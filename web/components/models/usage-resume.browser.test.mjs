@@ -93,6 +93,7 @@ try{
     {entry_id:'one',provider:'deepseek',model:'model-one',display_name:'One active',health:health({})},
     {entry_id:'checking',provider:'deepseek',model:'model-three',display_name:'Checking row',health:health({active:false,reason:'transient',checking:true,can_clear:true})},
     {entry_id:'credit',provider:'deepseek',model:'model-four',display_name:'Credit row',health:health({active:false,reason:'catalog_credit',credit:true})},
+    {entry_id:'closed',provider:'deepseek',model:'model-five',display_name:'Closed row',health:health({active:false,reason:'administrators_only',credit:true})},
    ];
    const catalogRoster=[
     {entry_id:'opus',provider:'deepseek',model:'model-opus',display_name:'Opus inactive',catalog_origin:'platform',health:health({active:false,reason:'quota_exhausted',can_clear:true})},
@@ -151,6 +152,8 @@ try{
   const healthCredit=await rowInfo('Credit row');
   assert.equal(healthCredit.badge,'Inactive',label+': a credit-refused row is inactive');
   assert.match(healthCredit.notice.label,/Catalog credit used up/,label+': the credit reason is shown');
+  const healthClosed=await rowInfo('Closed row');
+  assert.match(healthClosed.notice.label,/Not available for this account/,label+': a model for administrators only names its reason');
   await openRow('Credit row');
   const creditActions=await healthMenu();
   assert.equal(creditActions.some(a=>a.section==='Health'),false,label+': no Health section for a credit row');

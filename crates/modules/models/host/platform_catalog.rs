@@ -66,8 +66,8 @@ impl PlatformModelsStoreExt for Store {
 }
 #[cfg(test)]
 mod persistence_tests {
-    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use std::collections::BTreeMap;
     #[tokio::test]
     async fn encrypted_lifecycle_reload_and_revision_fences() {
@@ -105,9 +105,9 @@ mod persistence_tests {
 }
 #[cfg(test)]
 mod credential_tests {
-    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
     use crate::model_selection::Transport;
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use std::collections::{BTreeMap, BTreeSet};
     #[tokio::test]
     async fn rollback_never_restores_cleared_key_and_rotation_is_fenced() {
@@ -125,6 +125,7 @@ mod credential_tests {
             effort: None,
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         store
             .mutate_platform_roster(

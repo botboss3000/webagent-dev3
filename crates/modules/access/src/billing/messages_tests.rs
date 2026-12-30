@@ -27,7 +27,7 @@ fn the_examples_are_the_contracts() {
         .collect();
     assert_eq!(
         digest,
-        "bf5c805bfc068a2d168918e5368e0cbaed8c564e265ef21ebfcce5b614f19d2a"
+        "c82725dc7d6aed14e263b35b317a67a82a154ea55ae8e399278b25328ef6f4cb"
     );
 }
 
@@ -48,6 +48,15 @@ fn every_notice_and_alert_has_the_contracts_sentence() {
         }
         assert_eq!(known("something_else"), None);
     }
+}
+
+/// Somebody whose last payment failed is told how to continue, and not that they have Plus.
+#[test]
+fn an_unpaid_plan_leads_to_the_open_bill() {
+    assert_eq!(
+        link_refused("plan_unpaid"),
+        Some("Your last Plus payment failed. Open Billing details and pay the open bill to continue Plus.")
+    );
 }
 
 #[test]

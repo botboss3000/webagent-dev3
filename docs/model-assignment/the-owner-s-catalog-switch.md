@@ -20,6 +20,10 @@ and who pays are in [billing.md](../billing.md). `catalog_switch.rs` asks it and
 - **Covered:** every platform entry except the self-hosted ones (`Transport::Local`). The owner's
   own connected models are never covered, except on the built-in Designer once billing charges:
   there they are refused to everyone who is not an administrator, wherever a plan holds them.
+- **For administrators only:** a catalog model marked so, and every bridge model once billing charges, is
+  refused with `AdminsOnly` before the switch is asked, whatever the payer has, for pictures as for replies
+  ([billing.md](../billing.md#models-for-administrators-only)). It is the model that is closed, not the
+  catalog, so any other model of the plan may take over, catalog ones included.
 - **Asked at every new model call,** where its credential is read: `Runtime::tokens_for` (replies,
   summaries, run status, naming, guards, Scout, Helper, Manager, images, voice) and
   `platform_dispatch_tokens` (`decide_with_jev`). Never where a run's right to go on is checked
@@ -62,8 +66,8 @@ and who pays are in [billing.md](../billing.md). `catalog_switch.rs` asks it and
   model), then to the models the run answers with. With none, the call waits for the person's
   approval, and its card says no model is available for the safety check.
 - **Offering and saving:** the composer's model list, a new agent's first model and adoption leave
-  out or refuse catalog models. The Model page still names them to the payer when Plus or credit
-  would open them. A saved roster keeps the ones it has but takes no new ones. These
+  out or refuse catalog models, and single ones closed to the owner. The Model page still names the ones to the
+  payer that Plus or credit would open. A saved roster keeps the ones it has but takes no new ones. These
   choices ask only whether the plan and balance include catalog models, not whether billing is away
   right now, so a pause takes no model from an agent.
 
@@ -84,9 +88,10 @@ run again (`crates/modules/engine/src/balance_wait.rs`):
 - **As whom:** the person the run is for, a guest or someone in a shared chat too. Whoever may no
   longer use the agent or the chat is not continued.
 - **24 hours.** After that the row is removed and only a person continues the run, with Resume.
-- **It does not wait** when no balance helps (`AdminsOnly`: on the Designer, a model its owner connected
-  while catalog models are allowed), while a tool's effect is uncertain, or as one tool call of an
-  outside agent: it stops. A hidden Designer run ends as failed.
+- **It does not wait** when no balance helps (`AdminsOnly`: only models closed to the payer are left; on
+  the Designer also a model its owner connected while catalog models are allowed), while a tool's effect is uncertain, or as one tool call of an
+  outside agent: it stops. A hidden Designer run ends as failed. A run that already waits is looked at
+  again after each change of the catalog, and stops when only closed models are left.
 - **Until then:** Stop in the chat's notice, a typed stop, Stop everything and the end of a parent run
   cancel it. A message that the switch, a message limit or the daily calls refuse leaves it waiting;
   one that is accepted replaces it.
@@ -100,9 +105,9 @@ agent can't reply right now. Please try again later."
 
 | Reason | The payer reads |
 | --- | --- |
-| `NotIncluded` | Catalog models aren't included in your plan. Connect your own model on the agent's Model page. |
+| `NotIncluded` (billing charges nobody, or an administrator switched them off for the account) | Catalog models aren't included in your plan. Connect your own model on the agent's Model page. |
 | `BillingAway` | Catalog models are temporarily unavailable, then: This chat continues by itself. / Press Resume to try again. (after 24 hours) / Please try again later. (a refused message) |
-| `UsedUp`, `NoBalance` | That the usage and credit are used up, or that catalog models need Plus or credit. It offers credit only while it is for sale to this person and their buying is not paused (`can_buy`) |
+| `UsedUp`, `NoBalance` | That the usage and credit are used up, or that catalog models need Plus or credit (also a Free owner who never bought any, once billing charges). It offers credit only while it is for sale to this person and their buying is not paused (`can_buy`) |
 | `AdminsOnly` | This model isn't available for your account. Choose another model. |
 
 - `NoBalance`, `UsedUp`, `BillingAway` and the button need billing connected and charging
@@ -117,4 +122,5 @@ agent can't reply right now. Please try again later."
   ([billing.md](../billing.md#what-people-see)). An embedded chat never shows it. While a run waits, its
   notice carries `waits` for everyone and leaves out "write a new message", which would replace the
   run. With `can_stop` (the chat's owner and whoever asked for the run) it offers **Stop**.
-- The administrator detail says only that the payer's plan or balance does not allow catalog models.
+- The administrator detail says only that the payer's plan or balance does not allow catalog models, or
+  which model is for administrators only.

@@ -1,5 +1,4 @@
 //! Installation catalog lifecycle. Browser authentication and CSRF are inherited from api::router.
-use webagent_app_models::ModelsAppExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::State;
 use crate::{Api, App};
@@ -9,6 +8,7 @@ use axum::{
     Extension, Json, Router,
 };
 use serde_json::Value;
+use webagent_app_models::ModelsAppExt;
 pub use webagent_models::api::platform_catalog::{Draft, Fence, KeyUpdate, Rollback};
 
 async fn read(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
@@ -41,6 +41,8 @@ async fn publish(
     Extension(identity): Extension<Value>,
     Json(input): Json<Fence>,
 ) -> Api {
+    #[cfg(all(unix, feature = "server-bins"))]
+    crate::billing::check_publication(&app, input.expected_revision, None).await?;
     webagent_models::api::platform_catalog::publish(&app.models_runtime(), identity, input)
         .await
         .map_err(Into::into)
@@ -50,6 +52,8 @@ async fn rollback(
     Extension(identity): Extension<Value>,
     Json(input): Json<Rollback>,
 ) -> Api {
+    #[cfg(all(unix, feature = "server-bins"))]
+    crate::billing::check_publication(&app, input.expected_revision, Some(input.revision)).await?;
     webagent_models::api::platform_catalog::rollback(&app.models_runtime(), identity, input)
         .await
         .map_err(Into::into)
@@ -117,8 +121,8 @@ pub fn router() -> Router<App> {
 
 #[cfg(test)]
 mod tests {
-    use crate::platform_catalog::PlatformModelsStoreExt;
     use super::*;
+    use crate::platform_catalog::PlatformModelsStoreExt;
     use crate::platform_catalog::{Entry, Mutation};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -138,6 +142,7 @@ mod tests {
             effort: None,
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         let entries = BTreeMap::from([("model".into(), entry.clone())]);
         let _ = mutate(&app, &admin, 0, Mutation::Draft { entries })

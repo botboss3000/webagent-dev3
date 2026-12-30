@@ -1,10 +1,10 @@
 //! Stream B4 shadow: each record family an access decision reads moves the revision vector
 //! when it is changed from another account or handle, and the shadow answer then changes
 //! ("rebuild") on the next check with no disagreement. A missing revision reads as changed.
+use super::*;
 use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
-use super::*;
 use crate::runtime_tests::{conversation, fixture, share_chats};
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -345,6 +345,7 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
         effort: None,
         backups: Vec::new(),
         auto_resume_on_usage_reset: false,
+        administrators_only: false,
     };
     let entries = BTreeMap::from([("model".to_owned(), entry)]);
     app.store

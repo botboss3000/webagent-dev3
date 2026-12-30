@@ -2,21 +2,25 @@
 //! charging, gifted amounts, corrections and payments that wait for a decision. Billing keeps
 //! all of it, judges every value and records who did what; the app checks the right and names
 //! the signed-in person.
-use super::owner_routes::{open_to_owners, pages, Refused};
+use super::owner_routes::{open_to_owners, pages, sold, Refused};
 use super::session::code;
 use super::{Group, Hub, Unanswered};
 use crate::access::billing::wire::{Answer, Body};
 use crate::access::billing_link::{Situation, State};
 use crate::access::billing_store as stored;
 use crate::phase3_api::administrator;
+use crate::store::StoreRootExt;
 use crate::{Api, ApiError, App};
 use axum::extract::{Path, Query};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use webagent_accounts_host::AccountsStore;
+use webagent_models::platform_catalog::Entry;
 use webagent_usage::catalog_calls;
 
 /// The most models billing takes at the start of charging.
@@ -43,6 +47,16 @@ fn answered(kind: &str, answer: Result<Answer, Unanswered>) -> Response {
         Ok(answer) if answer.ok => Json(answer.body).into_response(),
         Ok(answer) => Refused::for_administrator(kind, &answer).into_response(),
     }
+}
+
+/// The refusal of a change about `user` when there is no such account: billing cannot know every
+/// account, so the app says whether this one exists.
+async fn unknown_account(app: &App, user: Option<&str>) -> anyhow::Result<Option<Refused>> {
+    let known = match user.filter(|user| crate::access::valid_id(user)) {
+        Some(user) => app.store.account_by_id(user).await?.is_some(),
+        None => false,
+    };
+    Ok((!known).then(|| Refused::field("user").saying("There is no such account.")))
 }
 
 /// The page's `body`, which may hold only `names`: who asks is never read from it, and billing
@@ -132,6 +146,7 @@ async fn overview(Extension(app): Extension<App>, Extension(identity): Extension
         },
         "state":link.state.map(State::name),
         "charging_since":standing.charging_since,
+        "bridges_closed":link.bridges_closed(),
         "prices_revision":standing.prices_revision,
         "lost_at":link.lost_at,
         "clock_start":clock_start,
@@ -183,6 +198,11 @@ async fn start(
         Err(refused) => return Ok(refused.into_response()),
         Ok(fields) => fields,
     };
+    let roster = app.store.models_repository().platform_roster().await?;
+    let published = roster.as_ref().and_then(|roster| roster.published());
+    if let Some(text) = published.and_then(|snapshot| unsellable(&snapshot.entries)) {
+        return Ok(Refused::field("open_models").saying(&text).into_response());
+    }
     let models: Vec<Value> = open_to_owners(&app)
         .await?
         .into_iter()
@@ -194,6 +214,90 @@ async fn start(
     }
     fields.insert("open_models".into(), Value::Array(models));
     change(&app, &identity, "start_charging", "charging", fields).await
+}
+
+/// The refusal for those of `entries` that are open to owners and can't be sold to them
+/// ([`Entry::unsellable`]), with each one's name and reason.
+fn unsellable(entries: &BTreeMap<String, Entry>) -> Option<String> {
+    let named: Vec<String> = entries
+        .values()
+        .filter_map(|entry| Some(format!("{} ({})", entry.display_name, entry.unsellable()?)))
+        .collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "Choose Administrators only first for: {}.",
+            named.join("; ")
+        )
+    })
+}
+
+/// Refuses a publication of the Model Catalog that would open a model to owners who can't be
+/// charged for it: one that can't be sold at all ([`unsellable`]), or one without a price that is
+/// new, runs on another provider model, or was closed to them until now. Asked only
+/// while calls are billing's to judge, so nothing changes without billing; and what is published
+/// already, a removed model and one for administrators only never need an answer from it.
+/// `expected` is the revision the page publishes from and `rollback` the earlier publication it
+/// goes back to; the publication itself judges both.
+pub async fn check_publication(
+    app: &App,
+    expected: u64,
+    rollback: Option<u64>,
+) -> Result<(), ApiError> {
+    let standing = stored::standing(&app.store.app_pool).await?;
+    if !standing.link.billable() {
+        return Ok(());
+    }
+    let roster = app.store.models_repository().platform_roster().await?;
+    let Some(roster) = roster.filter(|roster| roster.revision == expected) else {
+        return Ok(());
+    };
+    let next = match rollback {
+        None => Some(&roster.draft),
+        Some(revision) => roster
+            .history
+            .iter()
+            .find(|snapshot| snapshot.revision == revision)
+            .map(|snapshot| &snapshot.entries),
+    };
+    let Some(next) = next else {
+        return Ok(());
+    };
+    if let Some(text) = unsellable(next) {
+        return Err(ApiError(StatusCode::CONFLICT, text));
+    }
+    let before = roster.published().map(|snapshot| sold(&snapshot.entries));
+    let mut opened = sold(next);
+    opened.retain(|model| before.as_ref().is_none_or(|before| !before.contains(model)));
+    if opened.is_empty() {
+        return Ok(());
+    }
+    let priced = match Hub::of(app).wire() {
+        Some(wire) => pages(&wire, "get_prices", "entries", "revision").await.ok(),
+        None => None,
+    };
+    let Some((_, priced)) = priced else {
+        let text = "Billing is unavailable, so the prices of new models can't be checked. Try \
+                    again, or publish them for administrators only.";
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, text.into()));
+    };
+    let without: Vec<&str> = opened
+        .iter()
+        .filter(|(id, model)| {
+            !priced
+                .iter()
+                .any(|price| price["entry_id"] == *id && price["model"] == *model)
+        })
+        .filter_map(|(id, _)| next.get(id))
+        .map(|entry| entry.display_name.as_str())
+        .collect();
+    if without.is_empty() {
+        return Ok(());
+    }
+    let text = format!(
+        "Set a price before you publish, or choose Administrators only: {}.",
+        without.join(", ")
+    );
+    Err(ApiError(StatusCode::CONFLICT, text))
 }
 
 #[derive(Deserialize)]
@@ -231,6 +335,9 @@ async fn save_gift_allowance(
     match only(body, &["monthly_cents"]) {
         Err(refused) => Ok(refused.into_response()),
         Ok(mut fields) => {
+            if let Some(refused) = unknown_account(&app, Some(&user)).await? {
+                return Ok(refused.into_response());
+            }
             fields.insert("user".into(), json!(user));
             change(&app, &identity, "set_gift_allowance", &user, fields).await
         }
@@ -249,6 +356,9 @@ async fn adjust(
         Err(refused) => Ok(refused.into_response()),
         Ok(fields) => {
             let user = fields.get("user").and_then(Value::as_str);
+            if let Some(refused) = unknown_account(&app, user).await? {
+                return Ok(refused.into_response());
+            }
             let user = user.unwrap_or_default().to_owned();
             change(&app, &identity, "adjust_owner", &user, fields).await
         }
@@ -266,14 +376,8 @@ async fn settle_held_payment(
         Err(refused) => return Ok(refused.into_response()),
         Ok(fields) => fields,
     };
-    // Billing cannot know every account, so the app says whether this one exists.
     if let Some(user) = fields.get("user") {
-        let known = match user.as_str().filter(|user| crate::access::valid_id(user)) {
-            Some(user) => app.store.account_by_id(user).await?.is_some(),
-            None => false,
-        };
-        if !known {
-            let refused = Refused::field("user").saying("There is no such account.");
+        if let Some(refused) = unknown_account(&app, user.as_str()).await? {
             return Ok(refused.into_response());
         }
     }
@@ -291,6 +395,9 @@ async fn clear_purchase_block(
     match only(body, &["reason"]) {
         Err(refused) => Ok(refused.into_response()),
         Ok(mut fields) => {
+            if let Some(refused) = unknown_account(&app, Some(&user)).await? {
+                return Ok(refused.into_response());
+            }
             fields.insert("user".into(), json!(user));
             change(&app, &identity, "clear_purchase_block", &user, fields).await
         }

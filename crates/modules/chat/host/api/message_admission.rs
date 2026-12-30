@@ -710,67 +710,55 @@ async fn own_model_choice(app: &App, id: &str) -> anyhow::Result<Option<Value>> 
         )
     }))
 }
+/// What a resume of a chat would run on now, before its models are pinned.
+struct Picked {
+    access: webagent_access::authority::LiveAccess,
+    catalog: model_selection::Catalog,
+    saved_model: Option<Value>,
+    mode: Value,
+    plan: model_selection::SelectionPlan,
+}
+/// Why no model of the chat's current pick may answer now, as the payer's catalog switch says;
+/// `None` when one may. The same pick as [`resume_model_plans`], whose refusal is only a
+/// sentence.
+pub(crate) async fn resume_blocked(
+    app: &App,
+    id: &str,
+    agent_id: &str,
+) -> anyhow::Result<Option<webagent_models::catalog_switch::CatalogBlocked>> {
+    let mut plan = picked(app, id, agent_id, None)
+        .await
+        .map_err(|error| anyhow::anyhow!("{}", error.1))?
+        .plan;
+    let engine = app.engine();
+    let pinned = engine.pin_model_plan_in(&mut plan, Some(id));
+    match webagent_boundary::future(pinned).await {
+        Ok(()) => Ok(None),
+        Err(error) => match webagent_models::catalog_switch::CatalogBlocked::in_error(&error) {
+            Some(blocked) => Ok(Some(blocked.clone())),
+            None => Err(error),
+        },
+    }
+}
 /// The model plans a manual resume runs on: the session's current pick — the composer's saved
 /// entry (`session_chat_controls`), else the chat's execution mode — resolved, entitled and
 /// pinned exactly as a new message's admission pins it, so a model or effort change made
 /// while the run was stopped applies when the user resumes. Nothing is written to the chat
-/// or the model's context: the run just re-runs its message on the current models. `picked` is
+/// or the model's context: the run just re-runs its message on the current models. `chosen` is
 /// asked about instead of the saved entry, for a message that names its own.
 pub(crate) async fn resume_model_plans(
     app: &App,
     id: &str,
     agent_id: &str,
-    picked: Option<&Value>,
+    chosen: Option<&Value>,
 ) -> std::result::Result<Value, ApiError> {
-    let access =
-        crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), id, agent_id)
-            .await
-            .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
-    if !access.admitted() {
-        return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
-    }
-    // The agent owner's models, whoever chats (`agent_rosters`).
-    let catalog = app.store.agent_model_catalog(agent_id).await?;
-    let mut saved_model = own_model_choice(app, id).await?;
-    let session = app
-        .store
-        .get(&key("session", id))
-        .await?
-        .unwrap_or_default();
-    let held = crate::chat_config::chat(&app.store, agent_id)
-        .await?
-        .held(&Viewer::of(&access));
-    if super::chat_sessions::persons_chat(&session) && !held.allows(Action::Model) {
-        if let Some(saved) = saved_model.as_mut() {
-            saved["entry_id"] = Value::Null;
-            saved["effort"] = Value::Null;
-        }
-    }
-    let persons = super::chat_sessions::persons_chat(&session);
-    let (chat_catalog, _) =
-        chat_models(app, agent_id, &access, &catalog, persons, &mut saved_model).await?;
-    let selected = picked
-        .or_else(|| saved_model.as_ref().and_then(|saved| saved.get("entry_id")))
-        .filter(|entry| !entry.is_null());
-    // Without a composer pick, the chat's execution mode chooses the text model.
-    let mode = match app.engine().session_mode(id).await {
-        Ok(mode) => mode["execution_mode"].clone(),
-        Err(_) => Value::Null,
-    };
-    let mut plan = match selected {
-        Some(Value::String(entry)) => chat_catalog.resolve_custom(agent_id, entry),
-        Some(_) => return Err(bad("Invalid custom model entry")),
-        None => chat_catalog.resolve_mode(agent_id, mode.as_str()),
-    }
-    .map_err(|_| conflict("Text model required, or selected model is unavailable"))?;
-    // Preserve the public forbidden response for live BYO entitlement denial.
-    for candidate in &plan.candidates {
-        if candidate.platform.is_none()
-            && !access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
-        {
-            return Err(ApiError(StatusCode::FORBIDDEN, "Model unavailable".into()));
-        }
-    }
+    let Picked {
+        access,
+        catalog,
+        saved_model,
+        mode,
+        mut plan,
+    } = picked(app, id, agent_id, chosen).await?;
     // By this chat's own access, which the background passes are not scoped to: a hidden Designer
     // chat admits its person where the agent itself does not.
     let engine = app.engine();
@@ -833,6 +821,70 @@ pub(crate) async fn resume_model_plans(
             .map(|v| v["effort"].clone())
             .unwrap_or(Value::Null),
     }))
+}
+/// The chat's current pick, checked but not pinned (see [`resume_model_plans`]).
+async fn picked(
+    app: &App,
+    id: &str,
+    agent_id: &str,
+    chosen: Option<&Value>,
+) -> std::result::Result<Picked, ApiError> {
+    let access =
+        crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), id, agent_id)
+            .await
+            .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
+    if !access.admitted() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
+    }
+    // The agent owner's models, whoever chats (`agent_rosters`).
+    let catalog = app.store.agent_model_catalog(agent_id).await?;
+    let mut saved_model = own_model_choice(app, id).await?;
+    let session = app
+        .store
+        .get(&key("session", id))
+        .await?
+        .unwrap_or_default();
+    let held = crate::chat_config::chat(&app.store, agent_id)
+        .await?
+        .held(&Viewer::of(&access));
+    if super::chat_sessions::persons_chat(&session) && !held.allows(Action::Model) {
+        if let Some(saved) = saved_model.as_mut() {
+            saved["entry_id"] = Value::Null;
+            saved["effort"] = Value::Null;
+        }
+    }
+    let persons = super::chat_sessions::persons_chat(&session);
+    let (chat_catalog, _) =
+        chat_models(app, agent_id, &access, &catalog, persons, &mut saved_model).await?;
+    let selected = chosen
+        .or_else(|| saved_model.as_ref().and_then(|saved| saved.get("entry_id")))
+        .filter(|entry| !entry.is_null());
+    // Without a composer pick, the chat's execution mode chooses the text model.
+    let mode = match app.engine().session_mode(id).await {
+        Ok(mode) => mode["execution_mode"].clone(),
+        Err(_) => Value::Null,
+    };
+    let plan = match selected {
+        Some(Value::String(entry)) => chat_catalog.resolve_custom(agent_id, entry),
+        Some(_) => return Err(bad("Invalid custom model entry")),
+        None => chat_catalog.resolve_mode(agent_id, mode.as_str()),
+    }
+    .map_err(|_| conflict("Text model required, or selected model is unavailable"))?;
+    // Preserve the public forbidden response for live BYO entitlement denial.
+    for candidate in &plan.candidates {
+        if candidate.platform.is_none()
+            && !access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+        {
+            return Err(ApiError(StatusCode::FORBIDDEN, "Model unavailable".into()));
+        }
+    }
+    Ok(Picked {
+        access,
+        catalog,
+        saved_model,
+        mode,
+        plan,
+    })
 }
 /// C5: refuses a message over the daily usage limits of the account level and of the agent, from
 /// the usage ledger (the same check runs before each model turn).

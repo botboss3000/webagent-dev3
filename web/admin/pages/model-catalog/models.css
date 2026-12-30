@@ -7,3 +7,17 @@
 .model-credential-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--fg-3); font-size: 12px; }
 .model-credential-state.is-configured { color: var(--success); }
 .model-credential-state.is-missing { color: var(--warning); }
+
+/* The Billing card, and "Administrators only" with the price in an opened model. */
+.catalog-billing { margin-bottom: 14px; }
+.catalog-billing .card-head .btn { margin-left: auto; }
+.catalog-billing .cfr-stage > .cfr-row + .cfr-row { border-top: var(--border-width) solid var(--border); }
+.catalog-billing .list-hint, .catalog-price .list-hint { display: block; margin-left: 0; overflow: visible; }
+.catalog-billing .list .list-hint, .catalog-price .list .list-hint { margin-left: 13px; }
+.catalog-billing-value { font-size: 13px; font-variant-numeric: tabular-nums; }
+.catalog-billing-held { margin: 14px 0 6px; }
+.catalog-price { margin: 10px 0; }
+.list-control > .catalog-price-input { width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+.catalog-price-unit { font-size: 12px; color: var(--fg-3); }
+.catalog-price-pays { margin: 8px 0 0; font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.catalog-price .btn { white-space: nowrap; }

@@ -152,3 +152,32 @@ fn only_a_run_paused_by_the_switch_waits() {
     assert_eq!(requested("balance-resume-x"), Some(None));
     assert_eq!(requested("limit-resume-7"), None);
 }
+
+/// Waiting runs are looked at once for each change of what the catalog closes, in parts.
+#[tokio::test]
+async fn closed_models_are_looked_for_once_for_each_change() {
+    let pool = pool().await;
+    for run in 0..=PER_PASS {
+        listed(&pool, &format!("r{run}"), "owner", 1_000).await;
+    }
+    listed(&pool, "other", "other", 1_000).await;
+    let owner = ["owner".to_owned()];
+    let mut retries = Retries::default();
+    let mut counts = Vec::new();
+    for seen in [(3, false), (3, false), (3, false), (4, false), (4, true)] {
+        let rows = retries.closed_rows(&pool, &owner, seen).await.unwrap();
+        assert!(rows.iter().all(|row| row.owner_id == "owner"));
+        counts.push(rows.len());
+    }
+    assert_eq!(counts, [PER_PASS, 1, 0, PER_PASS, PER_PASS]);
+    // One that could not be read comes once more without another change.
+    let mut rows = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
+    let row = rows.pop().unwrap();
+    let run = row.run_id.clone();
+    retries.closed_later(row);
+    let again = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].run_id, run);
+    let none = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
+    assert!(none.is_empty());
+}

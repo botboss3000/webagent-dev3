@@ -239,3 +239,12 @@ body.light-mode .members-policy-opt {
 }
 .guest-log-summary { cursor: pointer; padding: 6px 0; -webkit-tap-highlight-color: transparent; }
 .guest-log-summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+
+/* The monthly amount of a gifted Plus, and the panel for one account's catalog models and billing. */
+.members-monthly { width: 84px; }
+.members-monthly-note { flex-basis: 100%; white-space: normal; }
+.members-monthly-note:empty, .members-billing-done:empty { display: none; }
+.members-billing-part { margin-top: 16px; }
+.members-billing .list { margin-bottom: 10px; }
+.members-billing .list .list-hint { display: block; margin-left: 13px; overflow: visible; }
+.members-billing-done { margin: 0 0 10px; font-size: 12px; color: var(--fg-1); }

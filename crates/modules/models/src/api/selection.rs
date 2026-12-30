@@ -1,7 +1,8 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::{Api, ApiError};
+use crate::account_catalog::ResolvedSource;
 use crate::catalog_switch::{
-    covers, label, payer_reader, refused_text, CatalogBlocked, READER_TEXT,
+    self, covers, label, payer_reader, refused_text, CatalogBlocked, READER_TEXT,
 };
 use crate::{model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
@@ -68,19 +69,21 @@ pub async fn response<C: RuntimeStorage>(
             continue;
         }
         let allowed = if let Some(pin) = catalog.platform_sources.get(&entry.id) {
-            let switched_off = access.as_ref().is_some_and(|a| !a.owner_catalog.included);
-            !(switched_off && covers(&pin.entry.transport))
-                && app
-                    .store
-                    .resolve_account_model_source(
-                        &caller.user_id,
-                        &crate::account_catalog::Source {
-                            origin: crate::account_catalog::Origin::Platform,
-                            entry_id: crate::account_catalog::platform_id(&pin.entry.id),
-                        },
-                    )
-                    .await
-                    .is_ok()
+            let source = crate::account_catalog::Source {
+                origin: crate::account_catalog::Origin::Platform,
+                entry_id: crate::account_catalog::platform_id(&pin.entry.id),
+            };
+            match app
+                .store
+                .resolve_account_model_source(&caller.user_id, &source)
+                .await
+            {
+                Ok(ResolvedSource::Platform { entry, .. }) => access
+                    .as_ref()
+                    .is_none_or(|access| catalog_switch::offered(&access.owner_catalog, &entry)),
+                Ok(ResolvedSource::Byo { .. }) => true,
+                Err(_) => false,
+            }
         } else {
             access
                 .as_ref()
@@ -114,7 +117,8 @@ pub async fn response<C: RuntimeStorage>(
         .store
         .agent_model_adoptions(&caller.user_id, agent)
         .await?;
-    // Why the payer cannot use the catalog models left out of `available_entries`.
+    // Why the payer cannot use the catalog models left out of `available_entries`. One for
+    // administrators only says so in `health` instead.
     let mut catalog_label = None;
     if let Some(access) = &access {
         let refused = (!access.owner_catalog.included && access.payer_id == caller.user_id)
@@ -125,8 +129,9 @@ pub async fn response<C: RuntimeStorage>(
             catalog_label = label(reason, reader);
         }
     }
+    let closed = closed_entries(app, access.as_ref(), catalog).await?;
     // Models the owner's catalog switch refuses are not in the picker's ladder.
-    let refused: std::collections::BTreeSet<String> = if access
+    let mut refused: std::collections::BTreeSet<String> = if access
         .as_ref()
         .is_some_and(|access| !access.owner_catalog.allowed)
     {
@@ -139,6 +144,7 @@ pub async fn response<C: RuntimeStorage>(
     } else {
         std::collections::BTreeSet::new()
     };
+    refused.extend(closed.iter().cloned());
     let mut health = app
         .store
         .health_view(catalog, Some(agent), &caller.user_id, false, &refused)
@@ -164,11 +170,41 @@ pub async fn response<C: RuntimeStorage>(
             }
         }
     }
+    // Nor is a model for administrators only: its owner can't pay for it, whatever their balance.
+    for id in &closed {
+        if let Some(status) = health.get_mut(id) {
+            status["active"] = json!(false);
+            status["credit"] = json!(true);
+            status["reason"] = json!("administrators_only");
+            status["can_clear"] = json!(false);
+            status["backup_in_use"] = Value::Null;
+        }
+    }
     Ok(Json(
         json!({"adoptions":adoptions,"catalog_label":catalog_label,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],"health":health,
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
         "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","anthropic_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
     ))
+}
+/// The catalog models of `catalog` that are closed to the payer behind `access`, as they are
+/// published now ([`catalog_switch::closed`]).
+pub(super) async fn closed_entries<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    access: Option<&webagent_access::authority::LiveAccess>,
+    catalog: &Catalog,
+) -> anyhow::Result<std::collections::BTreeSet<String>> {
+    let mut found = std::collections::BTreeSet::new();
+    let roster = app.store.platform_roster().await?;
+    let published = roster.as_ref().and_then(|roster| roster.published());
+    if let (Some(access), Some(published)) = (access, published) {
+        for (id, pin) in &catalog.platform_sources {
+            let entry = published.entries.get(&pin.entry.id);
+            if entry.is_some_and(|e| catalog_switch::closed(&access.owner_catalog, e)) {
+                found.insert(id.clone());
+            }
+        }
+    }
+    Ok(found)
 }
 pub fn scoped(catalog: &Catalog, caller: &str, agent: &str) -> Catalog {
     let mut view = catalog.clone();
@@ -412,6 +448,8 @@ pub async fn save_catalog<C: RuntimeStorage>(
                 new_uses.insert(&appointment.entry_id);
             }
         }
+        let roster = app.store.platform_roster().await?;
+        let published = roster.as_ref().and_then(|roster| roster.published());
         // The owner's catalog switch also covers a model newly set for a mode or as a backup.
         // What is already saved stays, and works again when the switch does.
         let new_modes = models
@@ -425,16 +463,21 @@ pub async fn save_catalog<C: RuntimeStorage>(
                 .iter()
                 .filter(move |id| known.is_none_or(|known| !known.contains(id)))
         });
-        if !access.owner_catalog.included
-            && new_uses
-                .iter()
-                .copied()
-                .chain(new_modes)
-                .chain(new_backups)
-                .filter_map(|id| old.platform_sources.get(id))
-                .any(|pin| covers(&pin.entry.transport))
-        {
-            let blocked = CatalogBlocked::of(&access).map(CatalogBlocked::error);
+        // As published now; one that is gone is judged as the agent took it over.
+        let refused = new_uses
+            .iter()
+            .copied()
+            .chain(new_modes)
+            .chain(new_backups)
+            .filter_map(|id| old.platform_sources.get(id))
+            .map(|pin| {
+                published
+                    .and_then(|p| p.entries.get(&pin.entry.id))
+                    .unwrap_or(&pin.entry)
+            })
+            .find(|entry| !catalog_switch::offered(&access.owner_catalog, entry));
+        if let Some(entry) = refused {
+            let blocked = CatalogBlocked::of_entry(&access, entry).map(CatalogBlocked::error);
             let sentence = match &blocked {
                 Some(error) => refused_text(&app.store.access(), error).await,
                 None => None,

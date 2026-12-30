@@ -1086,6 +1086,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         effort: None,
         backups: Vec::new(),
         auto_resume_on_usage_reset: false,
+        administrators_only: false,
     };
     app.store
         .mutate_platform_roster(
@@ -2339,6 +2340,7 @@ async fn health_view_skips_a_refused_catalog_backup_for_an_own_backup() {
                 effort: None,
                 backups: Vec::new(),
                 auto_resume_on_usage_reset: false,
+                administrators_only: false,
             },
             credential_generation: "g".into(),
         },

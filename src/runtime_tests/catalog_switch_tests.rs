@@ -32,6 +32,7 @@ async fn catalog_model(app: &App, owner: &str, agent: &str) {
         effort: None,
         backups: Vec::new(),
         auto_resume_on_usage_reset: false,
+        administrators_only: false,
     };
     let entries = BTreeMap::from([("cloud".into(), cloud)]);
     let store = &app.store;

@@ -38,9 +38,39 @@ pub struct Entry {
     /// reset and resumes 60 s after it, for every agent using it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_resume_on_usage_reset: bool,
+    /// Only agents an administrator pays for may use this model. Never on a "Local" entry, whose
+    /// calls nobody pays for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub administrators_only: bool,
 }
 
 impl Entry {
+    /// Whether owners pay for this model, so it needs a price: neither one of the installation's
+    /// own ("Local"), nor one for administrators only, as a bridge entry always is once billing
+    /// charges ([`webagent_access::billing_link::Link::bridges_closed`]).
+    #[must_use]
+    pub fn sold(&self) -> bool {
+        crate::catalog_switch::covers(&self.transport)
+            && !self.administrators_only
+            && !self.transport.provider_id().is_bridge()
+    }
+    /// Why owners can't be charged fairly for this model at any price, for one that is open to
+    /// them ([`Self::sold`]).
+    #[must_use]
+    pub fn unsellable(&self) -> Option<&'static str> {
+        if !self.sold() {
+            None
+        } else if self.capabilities.contains("image") {
+            Some("it makes images, and there is no price per picture")
+        } else if !self.transport.counts_stopped_input() {
+            Some(
+                "its provider doesn't report the input of a stopped reply, so owners would pay \
+                 for an estimate",
+            )
+        } else {
+            None
+        }
+    }
     /// Why this entry's limits or effort do not fit its model in the live provider file, for
     /// a draft save: the ceiling within the model's own limit, the trigger at or below the
     /// fold point, and an effort the model offers. `app_output_tokens` is the app file's output
@@ -126,6 +156,7 @@ impl Roster {
                     || e.backups.iter().any(|b| b == id || !entries.contains_key(b))
                     || e.backups.iter().collect::<BTreeSet<_>>().len() != e.backups.len()
                     || (e.auto_resume_on_usage_reset && !e.transport.provider_id().is_bridge())
+                    || (e.administrators_only && e.transport == Transport::Local)
                 {
                     bail!("Invalid platform model metadata");
                 }
@@ -239,6 +270,7 @@ mod tests {
                 effort: None,
                 backups: Vec::new(),
                 auto_resume_on_usage_reset: false,
+                administrators_only: false,
             },
         );
         roster.validate().unwrap();
@@ -260,6 +292,7 @@ mod tests {
             effort: None,
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         roster.draft.insert("laya".into(), entry(&["decision"]));
         roster.validate().unwrap();
@@ -267,6 +300,10 @@ mod tests {
             roster.draft.insert("laya".into(), entry(capabilities));
             assert!(roster.validate().is_err());
         }
+        let mut closed = entry(&["decision"]);
+        closed.administrators_only = true;
+        roster.draft.insert("laya".into(), closed);
+        assert!(roster.validate().is_err(), "nobody pays for a Local model");
     }
     #[test]
     fn bridge_entries_name_exactly_one_catalog_client() {
@@ -284,6 +321,7 @@ mod tests {
             effort: None,
             backups: Vec::new(),
             auto_resume_on_usage_reset: true,
+            administrators_only: false,
         };
         roster.draft.insert(
             "beam".into(),
@@ -329,6 +367,7 @@ mod tests {
             effort: offered.first().cloned(),
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         assert_eq!(entry.limits_problem(None), None);
         let mut roster = roster();
@@ -367,6 +406,7 @@ mod tests {
             effort: None,
             backups: backups.iter().map(|b| (*b).to_owned()).collect(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         roster.draft.insert("one".into(), entry("one", &["two"]));
         roster.draft.insert("two".into(), entry("two", &["one"]));

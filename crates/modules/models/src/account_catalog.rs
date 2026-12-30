@@ -1,6 +1,7 @@
 //! Caller catalog projections and preferences. No connection or credential is client writable here.
 use crate::catalog_switch::{
-    covers, label, payer_reader, text, CatalogBlocked, CatalogReason, Stage,
+    closed, covers, label, offered, payer_reader, text, CatalogBlocked, CatalogReason,
+    OwnerCatalog, Stage,
 };
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -84,20 +85,28 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .await?
             .ok_or_else(|| anyhow::anyhow!("Tier unavailable"))
     }
-    /// The live tier of an active account and whether its agents may have catalog models: the
-    /// same rule as `LiveAccess::owner_catalog`, for choices made before an agent is named. A
-    /// choice, so it does not ask whether billing is away right now.
-    async fn catalog_account(&self, user: &str) -> Result<(Tier, bool)> {
+    /// The live tier of an active account and what its agents may do with catalog models: the
+    /// same rule as `LiveAccess::owner_catalog`, for choices made before an agent is named
+    /// (`catalog_switch::offered`, which does not ask whether billing is away right now).
+    async fn catalog_account(&self, user: &str) -> Result<(Tier, OwnerCatalog)> {
         let tier = self.catalog_tier(user).await?;
         let catalog = self.access().owner_catalog(user).await?;
-        Ok((tier, catalog.included))
+        Ok((tier, catalog))
     }
-    /// Why `user`, who pays, cannot choose a catalog model now, in the switch's own words.
-    async fn choice_refused(&self, user: &str) -> Result<anyhow::Error> {
-        let access = self.access();
-        let reason = access.owner_catalog(user).await?.reason;
-        let reader = payer_reader(&access, user).await?;
-        let reason = reason.unwrap_or(CatalogReason::NotIncluded);
+    /// Why `user`, who pays and has `catalog`, cannot choose a catalog model now, in the switch's
+    /// own words. `closed`: it is one for administrators only.
+    async fn choice_refused(
+        &self,
+        user: &str,
+        catalog: &OwnerCatalog,
+        closed: bool,
+    ) -> Result<anyhow::Error> {
+        let reader = payer_reader(&self.access(), user).await?;
+        let reason = if closed {
+            CatalogReason::AdminsOnly
+        } else {
+            catalog.reason.unwrap_or(CatalogReason::NotIncluded)
+        };
         Ok(anyhow::Error::msg(text(reason, Stage::Refused, reader)))
     }
     /// Rehydrate an account choice from live authority. This is not an adoption
@@ -177,12 +186,10 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// Catalog models are offered only while the account's agents may use them. When a plan or
     /// credit would open them, `locked_platform_models` names the rest, with `locked_label`.
     pub async fn account_model_choices(&self, user: &str) -> Result<Value> {
-        let tier = self.catalog_tier(user).await?;
-        let access = self.access();
-        let catalog = access.owner_catalog(user).await?;
-        let locked_label = match catalog.reason.filter(|_| !catalog.included) {
+        let (tier, owner_catalog) = self.catalog_account(user).await?;
+        let locked_label = match owner_catalog.reason.filter(|_| !owner_catalog.included) {
             Some(reason @ (CatalogReason::NoBalance | CatalogReason::UsedUp)) => {
-                label(reason, payer_reader(&access, user).await?)
+                label(reason, payer_reader(&self.access(), user).await?)
             }
             _ => None,
         };
@@ -195,8 +202,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .and_then(|r| r.published())
         {
             for entry in snapshot.entries.values() {
-                if !catalog.included && covers(&entry.transport) {
-                    if locked_label.is_some() {
+                if !offered(&owner_catalog, entry) {
+                    // Nothing they could buy opens a model for administrators only.
+                    if locked_label.is_some() && !closed(&owner_catalog, entry) {
                         locked.push(json!({"id":platform_id(&entry.id),"origin":"platform",
                             "display_name":entry.display_name,"transport":entry.transport,
                             "capabilities":entry.capabilities}));
@@ -250,16 +258,16 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         // Choices saved while this account's agents could use catalog models stay as they are;
         // only a new one is refused.
         let kept = self.account_model_preferences(user).await?;
-        let not_offered: BTreeSet<String> = self
-            .platform_roster()
-            .await?
+        let roster = self.platform_roster().await?;
+        let not_offered: BTreeMap<String, &crate::platform_catalog::Entry> = roster
             .as_ref()
             .and_then(|roster| roster.published())
             .into_iter()
-            .flat_map(|published| published.entries.keys().map(|id| platform_id(id)))
-            .filter(|id| !platform.contains(id))
+            .flat_map(|published| &published.entries)
+            .map(|(id, entry)| (platform_id(id), entry))
+            .filter(|(id, _)| !platform.contains(id))
             .collect();
-        let added = input
+        let added: Vec<_> = input
             .selected_platform_ids
             .difference(&kept.selected_platform_ids)
             .chain(
@@ -274,11 +282,14 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     .iter()
                     .filter(|id| kept.default_entry_id.as_ref() != Some(*id)),
             )
-            .any(|id| not_offered.contains(id));
-        if added {
-            return Err(self.choice_refused(user).await?);
+            .filter_map(|id| not_offered.get(id))
+            .collect();
+        if !added.is_empty() {
+            let catalog = self.access().owner_catalog(user).await?;
+            let closed = added.iter().all(|entry| closed(&catalog, entry));
+            return Err(self.choice_refused(user, &catalog, closed).await?);
         }
-        platform.extend(not_offered);
+        platform.extend(not_offered.into_keys());
         let byo: BTreeSet<String> = choices["entries"]
             .as_array()
             .into_iter()
@@ -499,9 +510,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             Err(_) => return Ok(false),
         };
         let name = match resolved {
-            // An owner without catalog models starts with no model, not with a refusal.
+            // An owner who may not use the model starts with no model, not with a refusal.
             ResolvedSource::Platform { entry, .. }
-                if covers(&entry.transport) && !self.catalog_account(user).await?.1 =>
+                if !offered(&self.catalog_account(user).await?.1, &entry) =>
             {
                 return Ok(false)
             }
@@ -555,12 +566,11 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let resolved = self
             .resolve_account_model_source(user, &input.source)
             .await?;
-        let catalog_models = self.catalog_account(user).await?.1;
+        let owner_catalog = self.catalog_account(user).await?.1;
         let platform_pin = match &resolved {
-            ResolvedSource::Platform { entry, .. }
-                if covers(&entry.transport) && !catalog_models =>
-            {
-                return Err(self.choice_refused(user).await?)
+            ResolvedSource::Platform { entry, .. } if !offered(&owner_catalog, entry) => {
+                let closed = closed(&owner_catalog, entry);
+                return Err(self.choice_refused(user, &owner_catalog, closed).await?);
             }
             ResolvedSource::Platform { .. } => {
                 Some(self.pin_platform_source(user, &input.source).await?)
@@ -590,7 +600,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 else {
                     continue;
                 };
-                if covers(&entry.transport) && !catalog_models {
+                if !offered(&owner_catalog, &entry) {
                     continue;
                 }
                 let Ok(backup_pin) = self.pin_platform_source(user, &backup_source).await else {
@@ -836,16 +846,8 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         pin: &PlatformPin,
     ) -> Result<Value> {
         let access = self.live_access(user, agent).await?;
-        if !access.admitted() {
-            bail!("Agent access revoked");
-        }
-        if covers(&pin.entry.transport) {
-            if let Some(blocked) = CatalogBlocked::of(&access) {
-                return Err(blocked.error());
-            }
-        }
         use crate::transport::meter::FACTS;
-        let mut tokens = self.platform_tokens_with_access(user, pin, &access).await?;
+        let mut tokens = self.platform_call_tokens(user, pin, &access).await?;
         if tokens[FACTS].is_object() {
             tokens[FACTS]["kind"] = json!("decision");
         }
@@ -855,7 +857,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// call: a run reads it with its own chat (a hidden Designer chat lifts its owner), which the
     /// plain agent check cannot see. Refused unless it admits; the account entitlement and the
     /// pin are checked here as well. Runs are recovered and their tools authorized through this
-    /// too, so the owner's catalog switch is asked by the callers that start a model call.
+    /// too, so it does not ask the owner's catalog switch ([`Self::platform_call_tokens`]).
     /// A catalog model's key carries who pays for its calls; the caller adds what the call is for.
     pub(crate) async fn platform_tokens_with_access(
         &self,
@@ -866,6 +868,36 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !access.admitted() {
             bail!("Agent access revoked");
         }
+        self.published_entry(user, pin).await?;
+        self.pinned_tokens(user, pin, access).await
+    }
+    /// [`Self::platform_tokens_with_access`] for a caller that starts a model call now: the
+    /// payer's catalog switch is asked, for the entry as it is published now and not as the run
+    /// pinned it, so a model closed since then is refused too.
+    pub(crate) async fn platform_call_tokens(
+        &self,
+        user: &str,
+        pin: &PlatformPin,
+        access: &webagent_access::authority::LiveAccess,
+    ) -> Result<Value> {
+        if !access.admitted() {
+            bail!("Agent access revoked");
+        }
+        let entry = self.published_entry(user, pin).await;
+        // A model that is gone is no reason to hide that the payer may use none.
+        let asked = entry.as_ref().unwrap_or(&pin.entry);
+        if let Some(blocked) = CatalogBlocked::of_entry(access, asked) {
+            return Err(blocked.error());
+        }
+        entry?;
+        self.pinned_tokens(user, pin, access).await
+    }
+    /// The entry behind `pin` as it is published now, which must still run on the same service.
+    async fn published_entry(
+        &self,
+        user: &str,
+        pin: &PlatformPin,
+    ) -> Result<crate::platform_catalog::Entry> {
         let source = Source {
             origin: Origin::Platform,
             entry_id: platform_id(&pin.entry.id),
@@ -878,6 +910,15 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if entry.transport != pin.entry.transport {
             bail!("Platform transport changed");
         }
+        Ok(entry)
+    }
+    /// The credential `pin` was made with and, for a catalog model, who pays.
+    async fn pinned_tokens(
+        &self,
+        user: &str,
+        pin: &PlatformPin,
+        access: &webagent_access::authority::LiveAccess,
+    ) -> Result<Value> {
         // Rename or publication alone cannot reroute the accepted upstream model.
         let mut tokens = self
             .platform_tokens_pinned(&pin.entry, &pin.credential_generation)

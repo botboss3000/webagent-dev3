@@ -3,7 +3,6 @@ use super::*;
 use crate::repository::{unix_now, PaidResult, PaidSource};
 use crate::storage::integration_tests::{Codec, Fixture};
 use crate::{AccountStatus, ADMINISTRATOR_TIER, FREE_TIER};
-use serde_json::json;
 
 const NOW: u64 = 1_000_000;
 const HOUR: i64 = 3_600;
@@ -79,6 +78,7 @@ fn the_rules_answer_in_their_order() {
     let off_now = link(false, State::Charging);
     let waiting = link(true, State::Waiting);
     let charging = link(true, State::Charging);
+    let check = link(true, State::CheckNeeded);
     let away = Link {
         lost_at: Some(NOW as i64 - HOUR),
         ..charging.clone()
@@ -135,7 +135,49 @@ fn the_rules_answer_in_their_order() {
             Some(NotIncluded),
         ),
         ("away, used up", "plus", None, &away, used_up, Some(UsedUp)),
-        ("away, free", "free", None, &away, None, Some(NotIncluded)),
+        ("away, free", "free", None, &away, None, Some(NoBalance)),
+        // 5 once billing charges: who never bought anything has no switch and is told to.
+        (
+            "never bought",
+            "free",
+            None,
+            &charging,
+            None,
+            Some(NoBalance),
+        ),
+        (
+            "never bought, check",
+            "free",
+            None,
+            &check,
+            None,
+            Some(NoBalance),
+        ),
+        ("bought credit", "free", None, &charging, ON, None),
+        (
+            "free, waiting",
+            "free",
+            None,
+            &waiting,
+            None,
+            Some(NotIncluded),
+        ),
+        (
+            "free, off now",
+            "free",
+            None,
+            &off_now,
+            None,
+            Some(NotIncluded),
+        ),
+        (
+            "free, own off",
+            "free",
+            Some(false),
+            &charging,
+            None,
+            Some(NotIncluded),
+        ),
     ] {
         let catalog = rule(tier, own, None, link, switch);
         assert_eq!(catalog.reason, refusal, "{name}");
@@ -515,6 +557,7 @@ async fn on_the_designer_the_person_pays_and_its_owner_never_does() {
     // Free without credit, then with it, then Plus: her switch, not the owner's.
     let live = access(&f, "alice", DESIGNER).await;
     assert!(!live.owner_catalog.allowed && live.own_models_closed());
+    assert_eq!(live.owner_catalog.reason, Some(CatalogReason::NoBalance));
     set_switch(&f, "admin", false, "used_up").await;
     set_switch(&f, "alice", true, "none").await;
     let live = access(&f, "alice", DESIGNER).await;
@@ -813,5 +856,30 @@ async fn nobody_buys_while_billing_paused_their_buying() {
             .unwrap();
         assert_eq!(f.repo().can_buy("alice").await.unwrap(), !blocked);
         assert!(f.repo().can_buy("admin").await.unwrap());
+    }
+}
+
+/// Bridge models close with the start of charging and stay closed; one marked for administrators
+/// only is closed at any time. Neither ever is to an administrator who pays.
+#[test]
+fn some_models_are_for_administrators_only() {
+    let since = |link: Link| Link {
+        charging_since: Some(5),
+        ..link
+    };
+    for (link, bridges_closed) in [
+        (Link::default(), false),
+        (link(true, State::Waiting), false),
+        (link(true, State::Charging), true),
+        (link(true, State::CheckNeeded), true),
+        (since(link(false, State::Charging)), true),
+        (since(link(true, State::Waiting)), true),
+    ] {
+        let owner = rule("plus", None, None, &link, ON);
+        assert_eq!(owner.closes(false, true), bridges_closed, "{link:?}");
+        assert!(owner.closes(true, false) && !owner.closes(false, false));
+        assert!(OwnerCatalog::nobody(&link).closes(true, false));
+        let administrator = rule("administrator", None, None, &link, None);
+        assert!(!administrator.closes(true, true));
     }
 }

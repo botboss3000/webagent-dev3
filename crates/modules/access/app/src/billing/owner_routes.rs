@@ -16,10 +16,11 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::Instant;
+use webagent_models::platform_catalog::Entry;
 
 const UNAVAILABLE: &str = "Billing is unavailable right now. Try again.";
 /// How long an answer about rates is used again.
@@ -309,19 +310,21 @@ pub(super) async fn pages(
     Err(Unanswered::Unknown)
 }
 
-/// The published catalog models owners can use and pay for, as catalog entry and provider model:
-/// all but the installation's own. The one place that leaves a model out of the prices people
-/// see and of what must have a price before charging starts.
+/// The published catalog models owners pay for ([`sold`]).
 pub(super) async fn open_to_owners(app: &App) -> Result<BTreeSet<(String, String)>> {
     let roster = app.store.models_repository().platform_roster().await?;
-    Ok(roster
-        .as_ref()
-        .and_then(|roster| roster.published())
-        .into_iter()
-        .flat_map(|snapshot| snapshot.entries.values())
-        .filter(|entry| webagent_models::catalog_switch::covers(&entry.transport))
+    let published = roster.as_ref().and_then(|roster| roster.published());
+    Ok(published.map_or_else(BTreeSet::new, |snapshot| sold(&snapshot.entries)))
+}
+
+/// Those of `entries` that owners pay for, as catalog entry and provider model. The one place
+/// that leaves a model out of the prices people see and of what must have a price.
+pub(super) fn sold(entries: &BTreeMap<String, Entry>) -> BTreeSet<(String, String)> {
+    entries
+        .values()
+        .filter(|entry| entry.sold())
         .map(|entry| (entry.id.clone(), entry.upstream_model.clone()))
-        .collect())
+        .collect()
 }
 
 /// The final prices of the published catalog models, in millionths of a dollar per million

@@ -622,7 +622,7 @@ fn example_models() -> [(String, String, Transport); 2] {
         ("example_text", "example-text-1"),
         ("example_large", "example/large:2"),
     ]
-    .map(|(id, model)| (id.into(), model.into(), Transport::Deepseek))
+    .map(|(id, model)| (id.into(), model.into(), Transport::AnthropicApi))
 }
 
 /// The example's greeting, answered as the example does, with `accounts` in the list.
@@ -936,7 +936,7 @@ async fn every_error_is_given_and_taken_as_the_contract_shows_it() {
             "{name}"
         );
     }
-    assert_eq!((played, list(&examples, "errors").len()), (102, 103));
+    assert_eq!((played, list(&examples, "errors").len()), (103, 104));
     world.stop().await;
 }
 

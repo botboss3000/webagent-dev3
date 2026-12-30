@@ -31,6 +31,7 @@
   "not_charging": "final",
   "not_enough": "final",
   "not_ready": "temporary",
+  "plan_unpaid": "final",
   "position_lost": "final",
   "protocol_mismatch": "final",
   "purchases_blocked": "final",
@@ -2703,6 +2704,15 @@
    "given": "The account has a Plus plan that renews.",
    "request": {"v": 2, "id": "a103", "type": "payment_link", "user": "u_owner_example", "offer": "plus_month"},
    "reply": {"v": 2, "re": "a103", "ok": false, "error": "already_subscribed"}
+  },
+  {
+   "name": "payment_link:plan_unpaid",
+   "type": "payment_link",
+   "error": "plan_unpaid",
+   "from": "app",
+   "given": "The last payment of the account's Plus plan failed, and the plan still exists with its open bill.",
+   "request": {"v": 2, "id": "a120", "type": "payment_link", "user": "u_owner_example", "offer": "plus_month"},
+   "reply": {"v": 2, "re": "a120", "ok": false, "error": "plan_unpaid"}
   },
   {
    "name": "payment_link:purchases_blocked",

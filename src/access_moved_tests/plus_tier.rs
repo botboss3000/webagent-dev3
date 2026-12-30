@@ -339,6 +339,16 @@ async fn a_tier_end_date_returns_the_account_to_free_through_its_due_row() {
     );
     assert_eq!(account(&app, &user).await["tier_until"], json!(until));
     assert_eq!(due_rows(&app, &user).await, [until]);
+    for mark in [
+        "INSERT INTO billing_catalog_access VALUES(?,0,'used_up',1)",
+        "INSERT INTO billing_purchases_blocked(user_id) VALUES(?)",
+    ] {
+        sqlx::query(mark)
+            .bind(&user)
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+    }
     let (_, list) = call(
         &app,
         "GET",
@@ -355,6 +365,12 @@ async fn a_tier_end_date_returns_the_account_to_free_through_its_due_row() {
         .unwrap()
         .clone();
     assert_eq!(listed["tier_until"], json!(until));
+    // What billing says about the accounts, beside them.
+    assert_eq!(
+        list["billing"],
+        json!({"catalog_access":{user.as_str():{"allowed":false,"reason":"used_up"}},
+            "purchases_blocked":[user]})
+    );
     // Before the end nothing changes; a due row ahead of the record only reschedules.
     assert_eq!(end_due_tiers(&app, until - 1).await.unwrap(), 0);
     webagent_engine::due::set(&app.store.app_pool, &user, TIER_END_DUE, Some(now))

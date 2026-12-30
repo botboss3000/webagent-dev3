@@ -1,7 +1,7 @@
 //! Models call admission, credential refresh and subscription authorization using existing shared handles.
 use crate::{
     account_catalog,
-    catalog_switch::CatalogBlocked,
+    catalog_switch::{CatalogBlocked, CatalogReason},
     model_selection, provider,
     storage::{Repository, RuntimeStorage},
     transport::meter::FACTS,
@@ -198,15 +198,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 .await?;
             // CATALOG-SWITCH: asked here, right before a new call's credential, and not in
             // `run_candidate`, which also authorizes the tools of an answer already received.
-            if let Some(blocked) = candidate
-                .as_ref()
-                .and_then(|c| CatalogBlocked::of_candidate(&access, c))
-            {
-                return Err(blocked.error());
-            }
             let mut tokens = self
                 .store
-                .platform_tokens_with_access(requester, pin, &access)
+                .platform_call_tokens(requester, pin, &access)
                 .await?;
             if tokens[FACTS].is_object() {
                 tokens[FACTS]["kind"] = json!(call_kind(run));
@@ -389,8 +383,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
     /// the backup policy. While the agent owner's catalog switch is off, catalog models are left
     /// out: the next allowed backup comes first, then the plan's stand-ins
     /// (`SelectionPlan::stand_ins`), and the saved order does not change. An own model without a
-    /// saved key or sign-in does not answer for a refused one. With no model left the error is
-    /// [`CatalogBlocked`].
+    /// saved key or sign-in does not answer for a refused one. A model for administrators only is
+    /// left out the same way for a payer who is none. With no model left the error is
+    /// [`CatalogBlocked`]; it names a balance only where one would open a model of the plan.
     pub async fn pin_model_plan<A: SessionAuthority>(
         &self,
         plan: &mut model_selection::SelectionPlan,
@@ -408,11 +403,14 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         let inactive = self.store.inactive_model_targets().await?;
         let mut candidates = std::mem::take(&mut plan.candidates);
         crate::health::retain_active_candidates(&mut candidates, &inactive);
-        let blocked = CatalogBlocked::of(&access).or_else(|| candidates.iter().find_map(refusal));
-        let refused = candidates.first().and_then(refusal).is_some();
+        let mut blocked =
+            CatalogBlocked::of(&access).or_else(|| candidates.iter().find_map(refusal));
+        let mut refused = candidates.first().and_then(refusal).is_some();
         let mut kept = Vec::with_capacity(candidates.len());
+        let mut left_out = Vec::new();
         for (index, candidate) in candidates.into_iter().enumerate() {
             if refusal(&candidate).is_some() {
+                left_out.push(candidate);
                 continue;
             }
             // Whoever answers for the refused model has to be able to.
@@ -425,14 +423,24 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 .pin_candidate(candidate, plan.role, actor, &access, index > 0)
                 .await?
             {
+                if let Some(closed) = refused_entry(&access, &candidate) {
+                    refused |= index == 0;
+                    blocked.get_or_insert(closed);
+                    continue;
+                }
                 kept.push(candidate);
             }
         }
         let stand_ins = std::mem::take(&mut plan.stand_ins);
         if let Some(blocked) = blocked.filter(|_| kept.is_empty()) {
-            for candidate in stand_ins.into_iter().filter(|c| {
-                refusal(c).is_none() && !inactive.contains(&crate::health::candidate_target(c))
-            }) {
+            for candidate in stand_ins {
+                if refusal(&candidate).is_some() {
+                    left_out.push(candidate);
+                    continue;
+                }
+                if inactive.contains(&crate::health::candidate_target(&candidate)) {
+                    continue;
+                }
                 if !self.credential_saved(&candidate).await? {
                     continue;
                 }
@@ -441,11 +449,14 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                     .pin_candidate(candidate, plan.role, actor, &access, true)
                     .await
                 {
-                    kept.push(candidate);
+                    if refused_entry(&access, &candidate).is_none() {
+                        kept.push(candidate);
+                    }
                 }
             }
             if kept.is_empty() {
-                return Err(blocked.error());
+                let closed = self.closed_whatever_paid(&access, &left_out).await?;
+                return Err(closed.unwrap_or(blocked).error());
             }
             kept.truncate(model_selection::MAX_CANDIDATES);
         }
@@ -454,6 +465,29 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         let level = access.capability_level.runtime.model_backup.as_ref();
         plan.backup_policy = Some(self.backup_policy_for(&plan.agent_id, level).await);
         Ok(())
+    }
+    /// The refusal of a plan whose catalog models a missing balance `left_out`, when the published
+    /// catalog closes all of them to the payer anyway: paying or waiting would not help.
+    async fn closed_whatever_paid(
+        &self,
+        access: &webagent_access::authority::LiveAccess,
+        left_out: &[model_selection::Candidate],
+    ) -> Result<Option<CatalogBlocked>> {
+        let roster = self.store.platform_roster().await?;
+        let published = roster.as_ref().and_then(|roster| roster.published());
+        let mut refusal = None;
+        for pin in left_out.iter().filter_map(|c| c.platform.as_ref()) {
+            // One that is gone from the catalog opens for nobody either.
+            let Some(entry) = published.and_then(|p| p.entries.get(&pin.entry.id)) else {
+                continue;
+            };
+            let blocked = CatalogBlocked::of_entry(access, entry);
+            if blocked.as_ref().map(|b| b.reason) != Some(CatalogReason::AdminsOnly) {
+                return Ok(None);
+            }
+            refusal = blocked;
+        }
+        Ok(refusal)
     }
     /// Whether an own model's key or sign-in is saved. A catalog entry's is not kept with it.
     async fn credential_saved(&self, candidate: &model_selection::Candidate) -> Result<bool> {
@@ -608,6 +642,15 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         });
         Ok(Json(answer))
     }
+}
+
+/// The refusal of a candidate that was just pinned to its live catalog entry.
+fn refused_entry(
+    access: &webagent_access::authority::LiveAccess,
+    candidate: &model_selection::Candidate,
+) -> Option<CatalogBlocked> {
+    let pin = candidate.platform.as_ref()?;
+    CatalogBlocked::of_entry(access, &pin.entry)
 }
 
 /// A finished device login (connected, failed or expired) keeps only what is read after it

@@ -543,7 +543,7 @@ export function mountModelTable(host, opts = {}) {
   // savedTitle of '' drops the card heading.
   const cardText = opts.cardText || {};
   const savedCard = card(cardText.savedTitle ?? (catalogOnly ? 'Catalog models' : 'Models'),
-    cardText.saved || (catalogOnly ? 'The models in the app catalog. Once published, every agent can use them.'
+    cardText.saved || (catalogOnly ? 'The models in the app catalog. Once published, agents can use them.'
       : 'The models this agent can use. Open a row for its details and roles.'));
   const saved = document.createElement('div');
   saved.className = 'list ac-model-config ac-model-saved-list';
@@ -565,7 +565,7 @@ export function mountModelTable(host, opts = {}) {
   // when any of them is an error, else an orange hazard triangle.
   const rowNotice = typeof opts.rowNotice === 'function' ? opts.rowNotice : null;
   // MODEL-HEALTH: a model's shared health status gives its badge, reason, backup line and controls.
-  const HEALTH_REASON = { quota_exhausted: 'Quota used up', invalid_credentials: 'Key rejected', model_unavailable: 'Model not found', transient: 'Temporary error', catalog_credit: 'Catalog credit used up' };
+  const HEALTH_REASON = { quota_exhausted: 'Quota used up', invalid_credentials: 'Key rejected', model_unavailable: 'Model not found', transient: 'Temporary error', catalog_credit: 'Catalog credit used up', administrators_only: 'Not available for this account' };
   // A row whose lock says what opens it needs no health badge saying less.
   const lockSays = p => !!(p.locked && p.health?.credit);
   function healthNotices(p) {
@@ -573,7 +573,8 @@ export function mountModelTable(host, opts = {}) {
     if (!h || h.active || lockSays(p)) return [];
     const title = 'Inactive\u2014' + (HEALTH_REASON[h.reason] || 'Model unavailable');
     const lines = [];
-    if (h.credit) lines.push('Catalog models are not included on this account\u2019s plan or credit.');
+    if (h.reason === 'administrators_only') lines.push('Choose another model for this agent.');
+    else if (h.credit) lines.push('Catalog models are not included on this account\u2019s plan or credit.');
     if (p.health.can_clear && !h.credit) lines.push('You can press Clear to make it active again.');
     if (h.backup_in_use) lines.push('backup in use: ' + h.backup_in_use);
     if (h.checking) lines.push('Checking\u2026');
@@ -3909,6 +3910,8 @@ export function mountModelTable(host, opts = {}) {
         // A catalog model's catalog backups (catalog page) and a bridge model's usage-limit resume.
         backups: Array.isArray(p.backups) ? p.backups.map(String) : [],
         auto_resume_on_usage_reset: !!p.auto_resume_on_usage_reset,
+        // A catalog model that only administrators may pay for (catalog page).
+        administrators_only: !!p.administrators_only,
         // The row's own default effort and compaction limits: a save writes every row's back,
         // so dropping them here would clear them on the next unrelated save.
         default_effort: p.default_effort || '',

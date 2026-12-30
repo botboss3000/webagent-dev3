@@ -6,6 +6,7 @@ import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { createRowCompaction } from '../../../pages/agent/model/compaction.js';
+import { createCatalogBilling } from './billing.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
 
@@ -25,7 +26,7 @@ export async function mountAppModels(host) {
       headers:{'Content-Type':'application/json',...(method==='GET'?{}:{'x-csrf-token':me.csrf_token})},
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw Error(data.error||data.message||'Request failed ('+response.status+')');
+    if(!response.ok)throw Object.assign(Error(data.message||data.error||'Request failed ('+response.status+')'),{body:data});
     if(!live())throw Error('Catalog page closed');return data;
   }
   const templateResponse=await fetch(new URL('./page.html',import.meta.url),{cache:'no-store',signal});
@@ -47,7 +48,8 @@ export async function mountAppModels(host) {
   const bridge=row=>String(row.provider||'').endsWith('_bridge');
   function rows(entries) {return Object.values(entries).map(e=>({entry_id:e.id,provider:e.transport,model:e.upstream_model,display_name:e.display_name,
     api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),bridge_clients:e.bridge_client?[e.bridge_client]:[],bridge_route:e.bridge_route||'',catalog_origin:'platform',
-    compaction:e.compaction||null,default_effort:e.effort||'',backups:e.backups||[],auto_resume_on_usage_reset:!!e.auto_resume_on_usage_reset,health:healthView[e.id]||null}));}
+    compaction:e.compaction||null,default_effort:e.effort||'',backups:e.backups||[],auto_resume_on_usage_reset:!!e.auto_resume_on_usage_reset,
+    administrators_only:!!e.administrators_only,health:healthView[e.id]||null}));}
   // The catalog entries the server stores, one per row.
   const entries=list=>Object.fromEntries(list.map(row=>[row.entry_id,{id:row.entry_id,display_name:row.display_name||row.model,upstream_model:row.model,transport:row.provider,
     capabilities:[...(row.decision_capable?['decision']:[]),...(row.text_capable?['text']:[]),...(row.vision_capable?['vision']:[]),...(row.image_capable?['image']:[]),...(row.voice_capable?['voice']:[]),...(row.video_capable?['video']:[])],
@@ -55,7 +57,8 @@ export async function mountAppModels(host) {
     // Context limits and effort every agent that adds the model starts from; its ceiling is the agents' limit.
     ...(row.compaction&&Object.keys(row.compaction).length?{compaction:row.compaction}:{}),...(row.default_effort?{effort:row.default_effort}:{}),
     // Catalog backups tried before an agent's aliases, and a bridge model's usage-limit resume.
-    ...(row.backups?.length?{backups:[...row.backups]}:{}),...(bridge(row)&&row.auto_resume_on_usage_reset?{auto_resume_on_usage_reset:true}:{})}]));
+    ...(row.backups?.length?{backups:[...row.backups]}:{}),...(bridge(row)&&row.auto_resume_on_usage_reset?{auto_resume_on_usage_reset:true}:{}),
+    ...(row.administrators_only&&row.provider!=='local'?{administrators_only:true}:{})}]));
   function setRoster(data) {
     roster=data.roster||{revision:0,draft:{},published_revision:null};
     published=(roster.history||[]).find(h=>h.revision===roster.published_revision)?.entries||{};
@@ -87,7 +90,7 @@ export async function mountAppModels(host) {
     if(keyRows.length)pendingKeys=(await request(path)).pending_keys||[];
     staged=rows(roster.draft);paint();
   }
-  const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route',compaction:'context limits',effort:'default effort',backups:'backups',auto_resume_on_usage_reset:'resume after usage limit'};
+  const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route',compaction:'context limits',effort:'default effort',backups:'backups',auto_resume_on_usage_reset:'resume after usage limit',administrators_only:'administrators only'};
   const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
   const label=e=>e.display_name||e.upstream_model;
   /** Each change from the published catalog, with an undo that writes the draft without it. */
@@ -184,6 +187,8 @@ export async function mountAppModels(host) {
     onHistoryCleared:model=>{table?.reload();showNotification({key:'usage-reset',title:'Usage history cleared for '+model,message:'Earlier usage is hidden from the all-users graph and totals.',actions:[{label:'Undo',kind:'approve',run:async()=>{
       await request('/admin/usage/models/undo','POST');await Promise.all([table?.reload(),analytics.reload()]);
     }}]});}});
+  const nameOf=id=>{const row=staged.find(r=>r.entry_id===id),old=published[id];return row?row.display_name||row.model:old?label(old):id;};
+  const billing=createCatalogBilling(q('#ac-model-billing'),{request,nameOf});
   async function load() {
     const generation=++loadGeneration;table?.destroy();table=null;
     status.textContent='Loading…';
@@ -192,18 +197,18 @@ export async function mountAppModels(host) {
     setRoster(data);status.textContent='';
     table=mountModelTable(q('#ac-model-host'),{adapter,draftSaves:true,catalogOnly:true,inlineCatalogAdd:true,manualModelEntry:true,usageScope:'global',fetchFn:unavailable,
       onRoster:r=>analytics?.setModelLabels(r),onModelFocus:m=>analytics?.setModelFocus(m),advancedExtra:body=>body.append(extras),
-      rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)});
-    markPending();paint();
+      rowDetailExtra:(body,row,save)=>{billing.mount(body,row,save);rowCompaction.mount(body,row,save);}});
+    markPending();paint();void billing.load();
   }
   // Save publishes the draft; Reset writes the published catalog back as the draft.
   pill=mountSavePill(q('.ac-category-body'),{leavePrompt:'The model catalog has unsaved changes. They stay as a draft. Leave the page?',
     onSave:()=>queued(async()=>{
       await request(path+'/publish','POST',{expected_revision:roster.revision});setRoster(await request(path));paint();
-      showNotification({key:'catalog-published',title:'Model catalog saved',message:'Its models are available to every user from their next model call.'});
+      showNotification({key:'catalog-published',title:'Model catalog saved',message:'The changes apply from the next model call of each agent.'});
     }),
     onReset:()=>queued(async()=>{for(const id of [...pendingKeys])await dropKey(id);await putDraft(entries(rows(published)));await table?.reload();})});
   observer=new MutationObserver(()=>{markPending();tint();});observer.observe(q('#ac-model-host'),{subtree:true,childList:true});
-  const dispose=()=>{if(disposed)return;disposed=true;++loadGeneration;controller.abort();observer?.disconnect();pill?.destroy();table?.destroy();analytics?.destroy?.();staged=[];host.replaceChildren();};
+  const dispose=()=>{if(disposed)return;disposed=true;++loadGeneration;controller.abort();observer?.disconnect();pill?.destroy();table?.destroy();analytics?.destroy?.();billing.destroy();staged=[];host.replaceChildren();};
   try{await load();}catch(e){error(e);}
   return dispose;
 }

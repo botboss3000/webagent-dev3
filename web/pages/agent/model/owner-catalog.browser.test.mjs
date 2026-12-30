@@ -29,12 +29,13 @@ const RATE = { entry_id: 'cloud', model: 'cloud-1', input: 3750000, cached_input
 const CLOUD = { id: 'platform:cloud', origin: 'platform', display_name: 'Cloud model', transport: 'deepseek', capabilities: ['text'] };
 const LABEL = 'Needs Plus or credit';
 
-/** The page for an agent of `u1`. `roster`: its models; `label`: why catalog models are locked; `open`: they can be chosen. */
-async function open(width, { roster = [], label = null, usable = false, billing = false, byo = true } = {}) {
+/** The page for an agent of `u1`. `roster`: its models; `label`: why catalog models are locked;
+ * `closed`: the catalog model is for administrators only; `open`: they can be chosen. */
+async function open(width, { roster = [], label = null, usable = false, closed = false, billing = false, byo = true } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width < 800, isMobile: width < 800, reducedMotion: 'reduce' }), errors = [];
   page.setDefaultTimeout(6000); page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  await page.evaluate(async ({ roster, label, usable, billing, byo, RATE, CLOUD }) => {
+  await page.evaluate(async ({ roster, label, usable, closed, billing, byo, RATE, CLOUD }) => {
     window.asked = [];
     const setup = { roster: { agent_id: 'one', entry_ids: roster, roles: roster.length ? { standard: { entry_id: roster[0] } } : {}, efforts: {}, aliases: {}, compaction: {} }, compaction: {} };
     const entry = (id, owner, connection, name) => ({ id, owner_id: owner, connection_id: connection, upstream_model: name, display_name: name, capabilities: ['text'], allowed_agents: ['one'], revision: 1 });
@@ -45,14 +46,14 @@ async function open(width, { roster = [], label = null, usable = false, billing 
       '/agents/one/embed': () => ({ config: { enabled: false } }),
       '/models/catalog': () => ({ can_manage: true, caller_id: 'u1', agent_owner_id: 'u1',
         // The shared health answer calls every refused catalog model inactive.
-        health: roster.includes('platform:cloud') && !usable ? { 'platform:cloud': { active: false, credit: true, reason: 'catalog_credit', can_clear: false } } : {}, adoptions: {}, catalog_label: label, available_entries: roster.filter((id) => usable || id === 'm1'),
+        health: roster.includes('platform:cloud') && !usable ? { 'platform:cloud': { active: false, credit: true, reason: closed ? 'administrators_only' : 'catalog_credit', can_clear: false } } : {}, adoptions: {}, catalog_label: label, available_entries: roster.filter((id) => usable || id === 'm1'),
         catalog: { entries: Object.fromEntries(roster.map((id) => [id, entries[id]])), connections: { c1: connection('c1', 'u1'), 'platform:cloud': connection('platform:cloud', 'app') },
           agent_models: { one: setup.roster }, platform_sources: roster.includes('platform:cloud') ? { 'platform:cloud': { entry: { id: 'cloud', display_name: 'Cloud model' } } } : {} } }),
       '/models/agents/one/model-draft': () => ({ revision: 0, draft: structuredClone(setup), published: structuredClone(setup), stale: false, problems: [], pending_keys: [], fixed_tokens: 0,
         models: Object.fromEntries(roster.map((id) => [id, { name: entries[id].display_name, context_tokens: 128000, max_output_tokens: 8192, limits: { output_tokens: 4096, trigger_tokens: 100000 } }])),
         defaults: { trigger_percent: 60, ceiling_tokens: 128000, output_tokens: 4096, tail_percent: 15, tail_floor_tokens: 8000, summary_tokens: 4000, max_summary_tokens: 16000, summary_reserve_tokens: 16000, merge_percent: 15, merge_floor_tokens: 8000, min_fold_tokens: 1000 } }),
       '/models/providers': () => ({ providers: [{ provider: 'deepseek', name: 'DeepSeek', base_url: 'https://api.deepseek.com', validated: true, efforts: [], models: [] }] }),
-      '/models/me/catalog': () => ({ entries: [], can_byo: byo, available_platform_models: usable ? [CLOUD] : [], locked_platform_models: label?.startsWith('Needs') ? [CLOUD] : [], locked_label: label?.startsWith('Needs') ? label : null, selected_platform_ids: [], aliases: {}, revision: 1, default_entry_id: null }),
+      '/models/me/catalog': () => ({ entries: [], can_byo: byo, available_platform_models: usable ? [CLOUD] : [], locked_platform_models: label?.startsWith('Needs') && !closed ? [CLOUD] : [], locked_label: label?.startsWith('Needs') ? label : null, selected_platform_ids: [], aliases: {}, revision: 1, default_entry_id: null }),
       '/models/agents/one/credentials': () => ({ credentials: [] }),
       '/models/bridge/clients': () => ({ clients: [] }),
       '/billing': () => ({ configured: billing, connected: billing, offers: [], summary: null }),
@@ -68,7 +69,7 @@ async function open(width, { roster = [], label = null, usable = false, billing 
     };
     const { mountSelectionTable } = await import('/web/pages/agent/model/page.js');
     await mountSelectionTable(document.getElementById('host'), { request, agentId: 'one', onAssignment: async () => {} });
-  }, { roster, label, usable, billing, byo, RATE, CLOUD });
+  }, { roster, label, usable, closed, billing, byo, RATE, CLOUD });
   return { page, width, asked: () => page.evaluate(() => window.asked), row: (id) => page.locator(`[data-entry-id="${id}"].ac-saved-injected`),
     step: page.locator('.model-first-step'), item: page.locator('.ac-model-item', { hasText: 'Cloud model' }),
     async look(name) {
@@ -99,6 +100,15 @@ for (const width of [390, 1280]) {
     await p.page.getByText('Cloud model: needs Plus or credit.').waitFor();
     assert.equal(await p.item.locator('input').count(), 0, 'nothing opens to add it');
     await p.look('models-locked');
+    await p.done();
+  });
+
+  test(`a model for administrators only is not offered for money, at ${width}px`, { timeout: 60000 }, async () => {
+    const p = await open(width, { roster: ['platform:cloud', 'm1'], label: LABEL, closed: true, billing: true }), row = p.row('platform:cloud');
+    await row.locator('.ac-health-badge').getByText('Inactive').waitFor();
+    assert.match(await row.locator('.ac-saved-notice').getAttribute('aria-label'), /Not available for this account/);
+    assert.equal(await p.page.locator('.ac-model-locked').count(), 0);
+    await p.look('models-closed');
     await p.done();
   });
 

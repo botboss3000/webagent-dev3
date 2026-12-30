@@ -4,9 +4,10 @@
 //! pays (`webagent_access::billing_link::payer`). It refuses new model calls only: nothing that runs tools, answers approval cards or recovers runs may ask it
 //! (`Runtime::run_candidate` does not).
 use crate::model_selection::{Candidate, FailureKind, Transport};
+use crate::platform_catalog::Entry;
 use serde_json::{json, Value};
 use webagent_access::authority::LiveAccess;
-pub use webagent_access::billing_link::CatalogReason;
+pub use webagent_access::billing_link::{CatalogReason, OwnerCatalog};
 use webagent_access::storage::{RecordCodec, Repository};
 
 /// What the payer reads when the plan has no catalog models.
@@ -178,6 +179,16 @@ impl CatalogBlocked {
             .flatten()
     }
 
+    /// The refusal for a call to the published catalog `entry` under `access`: a model closed to
+    /// its payer whatever they pay ([`closed`]) first, so nobody is told to pay for it.
+    #[must_use]
+    pub fn of_entry(access: &LiveAccess, entry: &Entry) -> Option<Self> {
+        if access.admitted() && closed(&access.owner_catalog, entry) {
+            return Some(Self::under(access, CatalogReason::AdminsOnly));
+        }
+        covers(&entry.transport).then(|| Self::of(access)).flatten()
+    }
+
     /// The refusal behind a choice the switch refused under `access`, whichever model it was.
     #[must_use]
     pub fn of_choice(access: &LiveAccess) -> Option<Self> {
@@ -288,6 +299,23 @@ pub fn choice_refusal(error: &anyhow::Error, general: &'static str) -> &'static 
 #[must_use]
 pub fn covers(transport: &Transport) -> bool {
     *transport != Transport::Local
+}
+
+/// Whether the published `entry` is for administrators only and the payer behind `catalog` is
+/// none. A "Local" entry is never closed.
+#[must_use]
+pub fn closed(catalog: &OwnerCatalog, entry: &Entry) -> bool {
+    covers(&entry.transport)
+        && catalog.closes(
+            entry.administrators_only,
+            entry.transport.provider_id().is_bridge(),
+        )
+}
+
+/// Whether the payer behind `catalog` may choose the published `entry` for their agents.
+#[must_use]
+pub fn offered(catalog: &OwnerCatalog, entry: &Entry) -> bool {
+    !covers(&entry.transport) || (catalog.included && !closed(catalog, entry))
 }
 
 impl Candidate {

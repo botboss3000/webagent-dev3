@@ -710,6 +710,13 @@ impl Transport {
             || self.provider_id().is_bridge()
             || self.provider_id().chat_endpoint().is_some()
     }
+    /// Whether the input of a reply that is stopped half-way is known: the provider reports it
+    /// at the start, or answers in one piece so that nothing is owed yet. The others report it
+    /// at the end only, and a stopped call of theirs is counted by an estimate.
+    #[must_use]
+    pub fn counts_stopped_input(&self) -> bool {
+        matches!(self, Self::AnthropicApi | Self::Typesafe | Self::Local)
+    }
     pub fn provider_id(&self) -> crate::provider::ProviderId {
         match self {
             Self::OpenaiSubscription => crate::provider::ProviderId::OpenaiSubscription,
@@ -1374,6 +1381,7 @@ mod tests {
                 effort: None,
                 backups: backups.iter().map(|b| (*b).to_owned()).collect(),
                 auto_resume_on_usage_reset: false,
+                administrators_only: false,
             },
             credential_generation: "g".into(),
         };

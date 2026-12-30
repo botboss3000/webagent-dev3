@@ -162,6 +162,26 @@ async fn a_page_cannot_name_somebody_else_or_an_unknown_account() {
             with(assign, "user", json!("No Id")),
             "user",
         ),
+        (
+            "POST",
+            "/adjustments",
+            json!({"reason":"why","user":"u_nobody","what":"credit","amount_cents":5,
+                "reference":"adj-1"}),
+            "user",
+        ),
+        ("POST", "/adjustments", json!({"reason":"why"}), "user"),
+        (
+            "PUT",
+            "/gift-allowances/u_nobody",
+            json!({"monthly_cents":5}),
+            "user",
+        ),
+        (
+            "POST",
+            "/purchase-block/u_nobody/clear",
+            json!({"reason":"why"}),
+            "user",
+        ),
         ("POST", "/purchase-block/admin/clear", json!([]), ""),
         ("GET", "/gift-allowances?users=", Value::Null, "users"),
         ("GET", "/gift-allowances?users=a,No", Value::Null, "users"),
@@ -191,7 +211,7 @@ async fn the_start_names_the_published_models_and_outlives_its_page() {
     let (mut world, billing, mut conn) = World::connected("waiting").await;
     let model = |id: &str, transport| (id.to_owned(), format!("{id}-model"), transport);
     let many: Vec<_> = (0..201)
-        .map(|n| model(&format!("m{n}"), Transport::Deepseek))
+        .map(|n| model(&format!("m{n}"), Transport::AnthropicApi))
         .collect();
     world.publish(&many).await;
     let start = json!({"prices_revision":4});
@@ -203,10 +223,23 @@ async fn the_start_names_the_published_models_and_outlives_its_page() {
     );
     conn.quiet(Duration::from_millis(50)).await;
 
+    // Neither does one that owners can't be charged for.
+    world.publish(&[model("odd", Transport::Deepseek)]).await;
+    let refused = world.admin("POST", "/start", start.clone()).await;
+    let (status, page) = refused.await.unwrap();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let text = page["message"].as_str().unwrap();
+    assert!(
+        text.contains("Administrators only") && text.contains("odd ("),
+        "{text}"
+    );
+    conn.quiet(Duration::from_millis(50)).await;
+
     world
         .publish(&[
-            model("cloud", Transport::Deepseek),
+            model("cloud", Transport::AnthropicApi),
             model("own", Transport::Local),
+            model("bridge", Transport::ClaudeBridge),
         ])
         .await;
     let page = world.admin("POST", "/start", start).await;
@@ -320,7 +353,7 @@ async fn the_overview_answers_without_billing() {
     assert_eq!(
         page,
         json!({"configured":false,"connected":false,"situation":"never_connected","state":null,
-            "charging_since":null,"prices_revision":0,"lost_at":null,"clock_start":null,
+            "charging_since":null,"bridges_closed":false,"prices_revision":0,"lost_at":null,"clock_start":null,
             "paused":false,"unread_calls":null,"waiting_changes":0,"service":null,
             "service_error":null})
     );
@@ -339,7 +372,7 @@ async fn the_overview_answers_without_billing() {
     assert_eq!(
         page,
         json!({"configured":true,"connected":false,"situation":"on","state":"charging",
-            "charging_since":NOW-86_400,"prices_revision":4,"lost_at":NOW,"clock_start":NOW,
+            "charging_since":NOW-86_400,"bridges_closed":true,"prices_revision":4,"lost_at":NOW,"clock_start":NOW,
             "paused":true,"unread_calls":3,"waiting_changes":1,"service":null,
             "service_error":null})
     );
@@ -359,5 +392,156 @@ async fn the_overview_answers_without_billing() {
             "{method} {path}"
         );
     }
+    world.stop().await;
+}
+
+/// Publishing asks for a price only once billing charges, and only for what opens to owners:
+/// a new model, one on another provider model, one that was for administrators only, and an
+/// earlier publication that has one. Everything else also works while billing is away.
+#[tokio::test]
+async fn a_model_is_published_to_owners_only_with_a_price() {
+    use Transport::{AnthropicApi, ClaudeBridge, Deepseek, Local, OpenaiApi};
+    let (mut world, billing, mut conn) = World::connected("waiting").await;
+    let model = |id: &str, transport| (id.to_owned(), format!("{id}-model"), transport);
+    let store = world.app.store.clone();
+    // Saves these entries as the draft; `closed` are for administrators only. Gives the revision.
+    let draft = async |models: &[(String, String, Transport)], closed: &[&str]| {
+        let mut entries = World::entries(models);
+        for id in closed {
+            entries.get_mut(*id).unwrap().administrators_only = true;
+        }
+        let known = store.models_repository().platform_roster().await.unwrap();
+        let known = known.map_or(0, |roster| roster.revision);
+        let roster = store.mutate_platform_roster(known, Mutation::Draft { entries }, "admin");
+        roster.await.unwrap().revision
+    };
+    let token = sign_in_as(&world.app, "admin").await;
+    let app = world.app.clone();
+    let publish = |route: &'static str, body: Value| {
+        let (app, token) = (app.clone(), token.clone());
+        let path = format!("/api/v3/admin/models/catalog/{route}");
+        tokio::spawn(async move { call(&app, "POST", &path, &token, body).await })
+    };
+    let now = |revision: u64| json!({"expected_revision":revision});
+    let a = model("a", AnthropicApi);
+    let renamed = ("a".to_owned(), "other-model".to_owned(), AnthropicApi);
+    let bridge = model("bridge", ClaudeBridge);
+
+    // Nobody is charged: as without billing.
+    let revision = draft(&[a.clone(), model("shown", AnthropicApi)], &["shown"]).await;
+    let (status, _) = publish("publish", now(revision)).await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let first = revision + 1;
+    conn.quiet(Duration::from_millis(20)).await;
+    world.sql("UPDATE billing_link SET state='charging'").await;
+
+    let price = |id: &str, model: &str| json!({"entry_id":id,"model":model,"input":1});
+    for (models, asked, priced, refused) in [
+        // Another provider model under the old id.
+        (
+            vec![renamed.clone()],
+            true,
+            vec![price("a", "a-model")],
+            true,
+        ),
+        (
+            vec![renamed.clone()],
+            true,
+            vec![price("a", "other-model")],
+            false,
+        ),
+        // New ones, of which only one is open to owners.
+        (
+            vec![
+                renamed.clone(),
+                model("b", AnthropicApi),
+                model("own", Local),
+                bridge.clone(),
+            ],
+            true,
+            vec![],
+            true,
+        ),
+        // Nothing opens.
+        (
+            vec![renamed.clone(), model("own", Local), bridge.clone()],
+            false,
+            vec![],
+            false,
+        ),
+    ] {
+        let revision = draft(&models, &[]).await;
+        let page = publish("publish", now(revision));
+        if asked {
+            let line = conn.expect("get_prices").await;
+            let list = json!({"ok":true,"revision":4,"markup_bp":0,"saved_at":NOW,"entries":priced,
+                "more":false});
+            conn.reply(&line, list).await;
+        }
+        let (status, page) = page.await.unwrap();
+        let expected = if refused {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::OK
+        };
+        assert_eq!(status, expected, "{models:?}: {page}");
+        if refused {
+            let text = page["error"].as_str().unwrap();
+            assert!(text.starts_with("Set a price before you publish"), "{text}");
+        }
+    }
+    // No price opens a model whose stopped replies would be charged by an estimate, or one that
+    // makes pictures, so billing is not asked. For administrators only both can be published.
+    for (transport, capability, why) in [
+        (Deepseek, "text", "its provider doesn't report"),
+        (OpenaiApi, "image", "it makes images"),
+    ] {
+        for closed in [false, true] {
+            let mut entries = World::entries(&[renamed.clone(), model("odd", transport.clone())]);
+            let odd = entries.get_mut("odd").unwrap();
+            odd.capabilities = [capability.to_owned()].into();
+            odd.administrators_only = closed;
+            let known = store.models_repository().platform_roster().await.unwrap();
+            let known = known.unwrap().revision;
+            let roster = store.mutate_platform_roster(known, Mutation::Draft { entries }, "admin");
+            let revision = roster.await.unwrap().revision;
+            let (status, page) = publish("publish", now(revision)).await.unwrap();
+            if closed {
+                assert_eq!(status, StatusCode::OK, "{page}");
+            } else {
+                assert_eq!(status, StatusCode::CONFLICT);
+                let text = page["error"].as_str().unwrap();
+                assert!(
+                    text.contains("Administrators only") && text.contains(&format!("odd ({why}"))
+                );
+            }
+        }
+    }
+    // Back to the first publication, which has a model that owners no longer see.
+    let revision = draft(&[renamed.clone()], &[]).await;
+    let back = json!({"expected_revision":revision,"revision":first});
+    let page = publish("rollback", back.clone());
+    let line = conn.expect("get_prices").await;
+    let list =
+        json!({"ok":true,"revision":4,"markup_bp":0,"saved_at":NOW,"entries":[],"more":false});
+    conn.reply(&line, list).await;
+    let (status, page) = page.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page["error"].as_str().unwrap().ends_with(": a."), "{page}");
+
+    // Billing is away: only what opens a model has to wait.
+    drop(conn);
+    drop(billing);
+    world
+        .until("SELECT lost_at IS NOT NULL FROM billing_link", 1)
+        .await;
+    let (status, _) = publish("rollback", back).await.unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let revision = draft(&[renamed, model("c", AnthropicApi)], &["c"]).await;
+    let (status, _) = publish("publish", now(revision)).await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let revision = draft(&[], &[]).await;
+    let (status, _) = publish("publish", now(revision)).await.unwrap();
+    assert_eq!(status, StatusCode::OK);
     world.stop().await;
 }

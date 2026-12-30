@@ -3,8 +3,8 @@
 use crate::{
     account_catalog::{Adoption, Origin, PlatformPin, Preferences, Source},
     catalog_switch::{
-        label, offers_credit, payer_reader, refusal_text, refused_text, text, CatalogBlocked,
-        CatalogReason, Reader, Stage, OWNER_TEXT, READER_TEXT,
+        closed, label, offered, offers_credit, payer_reader, refusal_text, refused_text, text,
+        CatalogBlocked, CatalogReason, Reader, Stage, OWNER_TEXT, READER_TEXT,
     },
     model_selection::{
         AgentModels, Catalog, FailoverState, FailureKind, ModelRole, RoleAssignment, SelectionPlan,
@@ -87,6 +87,7 @@ fn entry(id: &str, transport: Transport, capability: &str) -> Entry {
         effort: None,
         backups: Vec::new(),
         auto_resume_on_usage_reset: false,
+        administrators_only: false,
     }
 }
 
@@ -199,6 +200,30 @@ async fn roster(f: &Fixture, change: impl FnOnce(&mut AgentModels)) -> Catalog {
     repo.save_model_catalog(&catalog, catalog.revision)
         .await
         .unwrap()
+}
+
+/// Publishes the catalog again after `change`.
+async fn republish(f: &Fixture, change: impl FnOnce(&mut BTreeMap<String, Entry>)) {
+    let repo = f.repo();
+    let roster = repo.platform_roster().await.unwrap().unwrap();
+    let mut entries = roster.draft;
+    change(&mut entries);
+    for (after, operation) in [
+        Mutation::Draft { entries },
+        Mutation::Publish { rollback: None },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let revision = roster.revision + after as u64;
+        repo.mutate_platform_roster(revision, operation, "admin")
+            .await
+            .unwrap();
+    }
+}
+
+fn only_administrators(id: &str) -> impl FnOnce(&mut BTreeMap<String, Entry>) + '_ {
+    move |entries| entries.get_mut(id).unwrap().administrators_only = true
 }
 
 /// `role`'s plan as saved, before the switch is asked, as a run holds it.
@@ -670,6 +695,17 @@ async fn locked_catalog_models_are_named_only_when_a_plan_or_credit_opens_them()
     assert_eq!(page, words[usize::from(given_plus)]);
     // Somebody else on the same agent.
     assert_eq!(shown("admin").await.2, Value::Null);
+    // No plan or credit opens a model for administrators only, so it is not among them.
+    republish(&f, only_administrators("cloud")).await;
+    assert_eq!(
+        shown("alice").await,
+        (vec![json!(JUDGE)], page.clone(), page)
+    );
+    let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    let response = response(&runtime, &json!({"_user_id":"alice"}), AGENT, &catalog).await;
+    let health = response.unwrap().0["health"].clone();
+    assert_eq!(health[CLOUD]["reason"], "administrators_only");
+    assert_eq!(health[JUDGE]["reason"], "catalog_credit");
     for reason in REASONS {
         assert_eq!(label(reason, Reader::Other), None);
         let reader = |given_plus| Reader::Payer {
@@ -1081,4 +1117,237 @@ async fn billing_reasons_reach_the_refusal_and_never_an_administrators_agent() {
         let live = access.live_access("admin", "chat", "admins").await.unwrap();
         assert_eq!(CatalogBlocked::of(&live), None);
     }
+}
+
+/// A model marked "Administrators only" after a run took it over refuses the run's next call,
+/// whoever chats, because the payer is no administrator; the run itself stays authorized. The
+/// next allowed model answers instead, also another catalog one, and with none left the reason is
+/// the model and never a balance. An administrator's agent keeps it.
+#[tokio::test]
+async fn a_model_for_administrators_only_is_refused_by_its_payer() {
+    let f = fixture().await;
+    republish(&f, |entries| {
+        entries.insert("spare".into(), entry("spare", Transport::Deepseek, "text"));
+        entries.insert(
+            "painter".into(),
+            entry("painter", Transport::OpenaiApi, "image"),
+        );
+    })
+    .await;
+    for id in ["spare", "painter"] {
+        let revision = f.repo().platform_roster().await.unwrap().unwrap().revision;
+        f.repo()
+            .platform_credential_set(id, revision, Some("synthetic"), "admin")
+            .await
+            .unwrap();
+    }
+    republish(&f, |_| {}).await;
+    let (spare, painter) = ("platform:spare", "platform:painter");
+    adopt(&f, "alice", AGENT, spare).await.unwrap();
+    adopt(&f, "alice", AGENT, painter).await.unwrap();
+    let all = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    let access = Access(&f);
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let (cloud, owners) = run(&all, CLOUD, ModelRole::Standard, "alice");
+    let (_, members) = run(&all, CLOUD, ModelRole::Standard, "admin");
+    let judge = pin(&f, AGENT, JUDGE).await;
+    f.add_agent("admins", "admin").await;
+    adopt(&f, "admin", "admins", CLOUD).await.unwrap();
+    let theirs = pin(&f, "admins", CLOUD).await;
+    let refused = |plan: SelectionPlan| {
+        let (runtime, access) = (&runtime, &access);
+        async move {
+            let mut plan = plan;
+            let pinned = runtime.pin_model_plan(&mut plan, "alice", Some("chat"), access);
+            let error = pinned.await.unwrap_err();
+            CatalogBlocked::in_error(&error).unwrap().reason
+        }
+    };
+    let (paints, pictures) = run(&all, painter, ModelRole::Image, "alice");
+    assert!(runtime.tokens_for(&cloud, &owners, &access).await.is_ok());
+    assert!(runtime
+        .tokens_for(&paints, &pictures, &access)
+        .await
+        .is_ok());
+
+    republish(&f, only_administrators("cloud")).await;
+    republish(&f, only_administrators("judge")).await;
+    republish(&f, only_administrators("painter")).await;
+    // A picture is judged like a reply.
+    for (selection, run, owner) in [
+        (&cloud, &owners, true),
+        (&cloud, &members, false),
+        (&paints, &pictures, true),
+    ] {
+        let error = runtime
+            .tokens_for(selection, run, &access)
+            .await
+            .unwrap_err();
+        let blocked = CatalogBlocked::in_error(&error).unwrap();
+        assert_eq!(
+            (blocked.owner, blocked.reason, blocked.payer.as_str()),
+            (owner, CatalogReason::AdminsOnly, "alice")
+        );
+        assert!(runtime.run_candidate(run, &access).await.is_ok());
+    }
+    let error = f
+        .repo_as("alice")
+        .platform_dispatch_tokens("alice", AGENT, &judge)
+        .await
+        .unwrap_err();
+    assert!(CatalogBlocked::in_error(&error).is_some());
+    f.repo_as("admin")
+        .platform_dispatch_tokens("admin", "admins", &theirs)
+        .await
+        .unwrap();
+
+    // Without the owner's own model, which would stand in.
+    let catalog = roster(&f, |roster| roster.entry_ids.retain(|id| id != OWN)).await;
+    let alone = catalog.resolve(AGENT).unwrap();
+    assert_eq!(refused(alone.clone()).await, CatalogReason::AdminsOnly);
+    // Neither the plan nor a balance would open it, so nobody is told to pay and nothing waits.
+    switch(&f, false).await;
+    assert_eq!(refused(alone.clone()).await, CatalogReason::AdminsOnly);
+    let backed = roster(&f, |roster| {
+        roster.aliases.insert(CLOUD.into(), vec![spare.into()]);
+    })
+    .await
+    .resolve(AGENT)
+    .unwrap();
+    assert_eq!(refused(backed.clone()).await, CatalogReason::NotIncluded);
+    switch(&f, true).await;
+    let mut plan = backed;
+    runtime
+        .pin_model_plan(&mut plan, "alice", Some("chat"), &access)
+        .await
+        .unwrap();
+    assert_eq!(entries(&plan), [spare]);
+}
+
+/// Nobody but an administrator is offered or can take over a model for administrators only, and
+/// the refusal names the model and not the plan. What is saved already stays saved.
+#[tokio::test]
+async fn a_model_for_administrators_only_is_no_choice() {
+    use crate::api::selection::{manager_view, response, save_catalog};
+    const CLOSED: &str = "This model isn't available for your account. Choose another model.";
+    let f = fixture().await;
+    republish(&f, only_administrators("cloud")).await;
+    let repo = f.repo_as("alice");
+    let ids = |choices: Value| {
+        let models = choices["available_platform_models"].as_array().unwrap();
+        models.iter().map(|m| m["id"].clone()).collect::<Vec<_>>()
+    };
+    let choices = repo.account_model_choices("alice").await.unwrap();
+    assert_eq!(ids(choices), [JUDGE, LAYA]);
+    let choices = repo.account_model_choices("admin").await.unwrap();
+    assert_eq!(ids(choices), [CLOUD, JUDGE, LAYA]);
+    f.add_agent("second", "alice").await;
+    let error = adopt(&f, "alice", "second", CLOUD).await.unwrap_err();
+    assert_eq!(error.to_string(), CLOSED);
+    let saved = repo.account_model_preferences("alice").await.unwrap();
+    let error = repo
+        .save_account_model_preferences(
+            "alice",
+            &Preferences {
+                default_entry_id: Some(CLOUD.into()),
+                ..saved
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), CLOSED);
+
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let alice = json!({"_user_id":"alice"});
+    let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    let page = response(&runtime, &alice, AGENT, &catalog).await.unwrap().0;
+    assert_eq!(page["available_entries"], json!([OWN, JUDGE, LAYA]));
+    // Its row on the Models page says so, and nobody but an administrator can have it checked.
+    let health = &page["health"];
+    assert_eq!(health[CLOUD]["reason"], "administrators_only");
+    assert_eq!(
+        (&health[CLOUD]["active"], &health[CLOUD]["can_clear"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(health[JUDGE]["active"], true);
+    let ask = |entry: &str| crate::api::health::Request {
+        entry_id: entry.into(),
+        agent_id: Some(AGENT.into()),
+        catalog: false,
+    };
+    let refused = crate::api::health::check(&runtime, alice.clone(), ask(CLOUD)).await;
+    assert!(format!("{:?}", refused.unwrap_err()).contains(crate::api::health::CLOSED));
+    crate::api::health::check(&runtime, alice.clone(), ask(JUDGE))
+        .await
+        .unwrap();
+    let target = crate::health::admin_entry_target("cloud");
+    assert!(repo.probe_closed("alice", &target).await.unwrap());
+    assert!(!repo.probe_closed("admin", &target).await.unwrap());
+    let mut view = manager_view(&runtime, &alice, AGENT).await.unwrap();
+    let roles = &mut view.agent_models.get_mut(AGENT).unwrap().roles;
+    roles.insert(ModelRole::Helper, RoleAssignment::new(CLOUD));
+    let error = save_catalog(&runtime, &alice, AGENT, view, &BTreeSet::new())
+        .await
+        .unwrap_err();
+    assert!(format!("{error:?}").contains(CLOSED), "{error:?}");
+}
+
+/// What owners can't be charged for fairly: a picture, and a reply whose input nobody reports
+/// once it is stopped. For administrators only, any model will do.
+#[test]
+fn only_models_with_a_countable_stopped_reply_can_be_sold() {
+    use Transport::{AnthropicApi, Deepseek, Local, OpenaiApi, Typesafe};
+    for (transport, capability, sellable) in [
+        (AnthropicApi, "text", true),
+        (Typesafe, "decision", true),
+        (Local, "decision", true),
+        (AnthropicApi, "image", false),
+        (Deepseek, "text", false),
+        (OpenaiApi, "text", false),
+    ] {
+        let mut model = entry("model", transport, capability);
+        let what = format!("{:?} {capability}", model.transport);
+        assert_eq!(model.unsellable().is_none(), sellable, "{what}");
+        if model.transport != Local {
+            model.administrators_only = true;
+            assert!(model.unsellable().is_none(), "{what}");
+        }
+    }
+}
+
+/// Bridge models serve owners until billing starts to charge, and from then on administrators
+/// only, whatever the entry says and also when billing is switched off again.
+#[tokio::test]
+async fn bridge_models_close_when_charging_starts() {
+    let f = fixture().await;
+    let bridge = Entry {
+        bridge_client: Some("client".into()),
+        ..entry("claude", Transport::ClaudeBridge, "text")
+    };
+    assert!(!bridge.administrators_only && !bridge.sold());
+    let repo = f.repo();
+    for (change, open) in [
+        ("switched_on=1,first_connected_at=1,state='waiting'", true),
+        ("state='charging',charging_since=5", false),
+        ("state='check_needed'", false),
+        ("switched_on=0", false),
+    ] {
+        sqlx::raw_sql(&format!("UPDATE billing_link SET {change}"))
+            .execute(&f.storage.app)
+            .await
+            .unwrap();
+        for (payer, open) in [("alice", open), ("admin", true)] {
+            let catalog = repo.access().owner_catalog(payer).await.unwrap();
+            assert_eq!(!closed(&catalog, &bridge), open, "{payer}: {change}");
+            assert!(open || !offered(&catalog, &bridge));
+        }
+    }
+    let live = Access(&f)
+        .live_access("alice", "chat", AGENT)
+        .await
+        .unwrap();
+    let blocked = CatalogBlocked::of_entry(&live, &bridge).unwrap();
+    assert_eq!(blocked.reason, CatalogReason::AdminsOnly);
 }

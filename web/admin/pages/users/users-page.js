@@ -1,11 +1,13 @@
 import { el, request, button, openAccountManager } from './support.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { guestLogSection } from './guest-log.js';
+import { usersBilling } from './billing.js';
 const askAppoint=account=>confirmDialog({title:'Appoint '+account.username+' as an App Administrator?',text:'App Administrators can change every account and setting of this app.',approveLabel:'Appoint'});
 export async function mountUsers(host){
   const status=el('p','members-loading','Loading users…');status.setAttribute('role','status');host.replaceChildren(status);
   try{
     const [data,tiers,me]=await Promise.all([request('/admin/access/accounts'),request('/admin/access/tiers'),fetch('/api/v3/auth/me').then(r=>r.json())]);
+    const billing=await usersBilling(data,tiers.order);
     host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status,el('p','members-empty','Restrict stops an account from using the app and also stops its agents from serving anyone else, until it is authorized again.'),guestLogSection());status.textContent='';
     for(const [title,filter] of [['Admins',a=>a.role==='administrator'],['Users',a=>a.role==='user'],['Anonymous',a=>a.role==='guest']]){
       const section=el('section','members-section');section.append(el('div','members-policy-title',title));
@@ -17,6 +19,7 @@ export async function mountUsers(host){
         const tierCell=el('td'),select=el('select','ac-input ac-config-sel');select.setAttribute('aria-label','Tier for '+account.username);
         for(const tier of tiers.tiers){if(tier.id==='anonymous'&&account.role!=='guest')continue;const option=el('option','',tier.name||tier.id);option.value=tier.id;select.append(option);}select.value=account.tier_id;select.disabled=account.user_id==='admin'||account.role==='guest';tierCell.append(select);
         if(canEnd(tiers.order,account.tier_id))tierCell.append(endDate(account,(until,control)=>save({tier_until:until},control)));
+        const monthly=billing.monthly(account);if(monthly)tierCell.append(monthly);
         row.append(tierCell);
         row.append(el('td','members-num',String(account.session_count??'—')),el('td','members-num',String(account.message_count??'—')),el('td','',account.profile?.last_login_at?new Date(account.profile.last_login_at*1000).toLocaleString():'—'),el('td','members-status',account.status));
         const actions=el('td','members-actions');row.append(actions);
@@ -34,6 +37,8 @@ export async function mountUsers(host){
         // refuses both too, and answers when there is nothing to remove.
         if(account.role!=='guest'&&account.user_id!==me.user_id&&account.user_id!=='admin'){const factors=button('Remove passkeys & authenticator',async()=>{if(!await confirmDialog({title:'Remove every passkey and the authenticator app of '+account.username+'?',text:'Do this only after confirming who they are outside the app. All their sign-ins end, and they are told.\n\nAfterwards only the password opens this account: if they do not know it and have no confirmed email address, nobody can let them back in.',approveLabel:'Remove',danger:true}))return;factors.disabled=true;status.textContent='Removing…';try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/second-factors','DELETE');status.textContent='Removed. '+account.username+' signs in with the password and can add new ones.';}catch(e){status.textContent=e.message;}factors.disabled=false;});actions.append(factors);}
         const manage=button('Profile & sign-ins',()=>openAccountManager(account,host,status));actions.append(manage);
+        // Administrators and guests are never charged, so there is nothing to decide for them.
+        if(account.role==='user')actions.append(button('Catalog & billing',()=>billing.openPanel(account,host,()=>mountUsers(host))));
         tbody.append(row);
       }
       wrap.append(table);section.append(wrap);host.append(section);

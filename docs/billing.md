@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/access/src/billing_link.rs, crates/modules/access/src/billing_store.rs, crates/modules/access/src/billing.rs, crates/modules/access/src/billing/*, crates/modules/access/app/src/billing/*, crates/modules/accounts/src/account_tiers.rs, config/access/billing.json, config/access/billing.settings.json, web/components/plan-panel/*
-summary: The app's side of the private billing program - who pays, when catalog models may start or pause, tier changes, the connection and its faults, and what owners see
+covers: crates/modules/access/src/billing_link.rs, crates/modules/access/src/billing_store.rs, crates/modules/access/src/billing.rs, crates/modules/access/src/billing/*, crates/modules/access/app/src/billing/*, crates/modules/accounts/src/account_tiers.rs, config/access/billing.json, config/access/billing.settings.json, web/components/plan-panel/*, web/admin/billing-money.js, web/admin/pages/model-catalog/billing.js, web/admin/pages/users/billing.js
+summary: The app's side of the private billing program - who pays, when catalog models may start or pause, tier changes, the connection and its faults, what owners see, and the administrator's pages
 ---
 
 # Billing: the app's side
@@ -12,8 +12,7 @@ app's side. It names no prices and no payment company.
 
 **Off by default.** `socket_path` in `config/access/billing.json` is null in every copy of the app. Then
 there is no connection, nothing is billable, nothing pauses, and every owner has what their plan
-gives. **Planned**, in a later release: the administrator's pages for prices, the start of charging, gifted
-amounts and corrections. Their routes are here ([below](#what-administrators-do)); no page uses them yet.
+gives. The administrator's pages say that billing isn't set up ([below](#the-administrators-pages)).
 
 ## Three cases
 
@@ -52,7 +51,7 @@ person is refused (`review_scope`, `crates/modules/manager/src/runtime.rs`).
 | 2 | The administrator's own setting for the account (`catalog_models`) | `NotIncluded` |
 | 3 | Billing on and a row in `billing_catalog_access`: that | `NoBalance`, `UsedUp` |
 | 4 | Free (or lower) while billing is switched off or `waiting` | `NotIncluded` |
-| 5 | The tier's `owner_limits.catalog_models` | `NotIncluded` |
+| 5 | The tier's `owner_limits.catalog_models` | `NoBalance` while calls are billable (billing keeps no row for somebody who never had a plan or credit, and either opens catalog models), else `NotIncluded` |
 | 6 | Allowed so far, but paused | `BillingAway` |
 
 - `LiveAccess::owner_catalog` holds `included` (rules 1 to 5), `allowed` (all six), the reason, and
@@ -63,6 +62,8 @@ person is refused (`review_scope`, `crates/modules/manager/src/runtime.rs`).
   statement; nothing is cached. A row that is missing or cannot be read is an error, never "allowed".
 - It is not part of what a run's context is compared by (`context_fingerprint`): a balance that ends
   takes no running skill or tool away.
+- This answer is about the payer only. Whether one model is closed to them whatever they pay is asked first:
+  [Models for administrators only](#models-for-administrators-only).
 - Which calls are covered, what stands in for a refused model and what people read:
   [model-assignment.md](model-assignment.md#the-owners-catalog-switch). The payer reads the reason; a run that
   was refused waits and continues by itself.
@@ -70,6 +71,31 @@ person is refused (`review_scope`, `crates/modules/manager/src/runtime.rs`).
   `catalog credit used up` ([model-health.md](model-health.md)): no probe starts, it has no Check
   now or Clear button, and no health record or notice is written. The payer reads what opens it instead
   ([below](#what-people-see)).
+
+## Models for administrators only
+
+`OwnerCatalog::closes` says whether a catalog model is closed to a payer who is not an administrator,
+whatever they pay. `CatalogBlocked::of_entry` asks it before the balance, for every candidate of a call:
+the model, its backups and aliases, and the message review's list. The refusal is `AdminsOnly`.
+
+- **Marked:** `administrators_only` on the catalog entry, set in the Model Catalog and live once published.
+  The published entry counts, not the one a run started with. A Local entry cannot be marked: Local
+  models are never charged and stay outside all of this.
+- **Bridge models:** closed as soon as billing charges, whatever the entry says, and still closed after
+  billing is switched off again (`Link::bridges_closed`: a call is billable, or charging began once).
+  Before the first start of charging they serve owners as always. No page and no request can open one.
+- A closed model is not for sale: it needs no price at the start of charging and is not among the owners' prices.
+- **Publishing** (`check_publication`): only while calls are billable, a publication or rollback that opens a
+  model without a price to owners is refused with 409 and the model's name: a new one, one with another
+  upstream model, or one that was for administrators only. When billing cannot be asked it answers 503. Removing a
+  model, replacing a key and marking one for administrators only never ask billing.
+- **Never for sale** (`Entry::unsellable`), at any price: a model that makes images, because there is no price per
+  picture, and one whose provider reports a reply's input only at its end, because a stopped reply would then
+  be charged by an estimate. That leaves Anthropic's API and TypeSafe (it answers in one piece) for owners.
+  While calls are billable, a publication or rollback with another one open to owners is refused with 409, the name and
+  the reason, and so is the start of charging (400, `open_models`). For administrators only they can be published.
+- **Models pages** show an owner's row of a closed model as inactive, "Not available for this account", with no
+  Check now or Clear ([model-health.md](model-health.md)).
 
 ## The pause
 
@@ -174,7 +200,7 @@ All routes refuse guests, widgets, outside links and agent browsers. A refusal i
 | Route | Answer |
 | --- | --- |
 | `GET /api/v3/billing` | `configured`, `connected`, `test_mode`, `offers` (code, kind, label with the price; empty for a person who may not buy) and `summary`, the last one billing sent for the caller (kept in their own database). Without billing nothing is read |
-| `POST /api/v3/billing/link` | `{"offer": code}` or `{"details": true}` gives a one-time `url` for the caller. 409 with billing's code, 429, 503 without a connection, 504 `result_unknown` when the answer never came. Never repeated by the server, never logged |
+| `POST /api/v3/billing/link` | `{"offer": code}` or `{"details": true}` gives a one-time `url` for the caller. 409 with billing's code and its sentence (`link_refused` in `messages.rs`), 429, 503 without a connection, 504 `result_unknown` when the answer never came. Never repeated by the server, never logged |
 | `GET /api/v3/billing/rates` | The final prices of the published catalog models. One question for all who ask at once, kept for a minute or until prices are saved |
 
 **The Plan panel** (`web/components/plan-panel/`) shows the tier, the allowance, credit, what is owed, and
@@ -196,6 +222,8 @@ and the open chat in `sessionStorage` for an hour (`payment.js`). Billing's own 
 | `/app?tab=account` after the billing details | Nothing; the row is open |
 
 `tab=profile`, the page's former name, opens the same page. The mark `billing` leaves the address once it is read.
+While the last Plus payment failed and its bill is open, billing refuses another Plus (`plan_unpaid`). The panel then says to
+open Billing details and pay that bill.
 A payment another browser made says only that the figures change once it is confirmed.
 
 **The Model page of an agent** shows its owner the final price of each catalog model (`/billing/rates`), and beside those they
@@ -216,11 +244,11 @@ signed-in person's account (`by`), and checks again that this account is an admi
 
 | Route | What it does |
 | --- | --- |
-| `GET ""` | Billing's own status (`service`, or null with `service_error`), and what the app knows, which is there without billing too: `configured`, `connected`, `situation` (`never_connected`, `off`, `on`), `state`, `charging_since`, `prices_revision`, `lost_at`, `clock_start`, `paused`, `unread_calls` (null unless on) and `waiting_changes` |
+| `GET ""` | Billing's own status (`service`, or null with `service_error`), and what the app knows, which is there without billing too: `configured`, `connected`, `situation` (`never_connected`, `off`, `on`), `state`, `charging_since`, `bridges_closed`, `prices_revision`, `lost_at`, `clock_start`, `paused`, `unread_calls` (null unless on) and `waiting_changes` |
 | `GET /prices`, `PUT /prices` | The costs and markups, all pages of one revision; a save of changed ones with `revision`, `markup_bp` (optional), `entries` and `confirm_large_change` |
-| `POST /start` | Starts charging, with the page's `prices_revision`. The server names the models that must have a price: the published catalog models without Local entries (`open_to_owners`), 200 at most |
+| `POST /start` | Starts charging, with the page's `prices_revision`. The server names the models that must have a price: the published catalog models that are open to owners, so without Local ones and [those for administrators only](#models-for-administrators-only) (`open_to_owners`), 200 at most. Refused while one of them is [never for sale](#models-for-administrators-only) |
 | `GET /gift-allowances?users=a,b`, `PUT /gift-allowances/{user}` | The monthly amounts of gifted plans, 200 accounts at most; one new amount, `monthly_cents` |
-| `POST /adjustments` | A correction: `reason`, `user`, `what`, `amount_cents` and a `reference` made by the page, so that trying again counts once |
+| `POST /adjustments` | A correction: `reason`, `user`, `what`, `amount_cents` and a `reference` made by the page, so that trying again counts once. The account must exist, as for the two rows around this one |
 | `POST /held-payments/{held_id}` | A payment that waits for a decision: `reason`, `decision` (`assign` or `refunded`), `user`, `credit_cents`. The account must exist |
 | `POST /purchase-block/{user}/clear` | Lets an account buy again; `reason` |
 
@@ -239,6 +267,26 @@ A success is billing's own answer. A refusal has `error` and `message`:
 - Saving prices drops the kept answer behind `GET /billing/rates`, also when billing's answer is lost or comes late, because the prices may
   have been saved.
 
+### The administrator's pages
+
+`GET /admin/access/accounts` carries `billing` beside the accounts: billing's own catalog value per account
+(`catalog_access`) and the accounts whose buying is blocked (`purchases_blocked`), both from `app.db`.
+
+- **Model Catalog**, the Billing card (`web/admin/pages/model-catalog/billing.js`): billing's state, unread usage, models used
+  without a price, the general markup, **Start charging**, and the payments that wait for a decision.
+  An opened model has **Administrators only**, which belongs to the catalog's draft and applies after the page's Save, and its price
+  with a Save of its own, sent straight to billing. The page shows what owners pay with what is typed, rounded up as
+  billing charges it. There is no list of published prices in the app to fill in from. An unusually large change is billing's finding (409 `confirm_large_change`):
+  the page asks, then sends the same again confirmed.
+- **Users** (`web/admin/pages/users/billing.js`): the monthly amount under the level an administrator gave, $0 until one is
+  entered, and **Catalog & billing** for each user: the administrator's switch beside billing's value, a correction, and a
+  blocked purchase. After a lost answer (a 504, a broken connection, another server's
+  error page) the form of a correction stays locked and **Try again** sends the same `reference`, also after a 503 in between. It
+  opens again when billing made the correction, or refuses it with `not_enough` or `no_allowance_period`: billing looks
+  for the reference before it gives those two.
+- Without billing both pages say that it isn't set up and ask for no amount. The administrator's switch and
+  Administrators only work all the same.
+
 ## Tests
 
 - `crates/modules/access/src/billing_link_tests.rs`: rule order, the pause, the payer, tier changes,
@@ -256,4 +304,6 @@ A success is billing's own answer. A refusal has `error` and `message`:
 - `web/components/plan-panel/plan-panel.browser.test.mjs`: every state of the Plan panel, the way to the payment page and
   back, the Dashboard, and that guests and members get none; on a phone and a computer.
 - `web/pages/agent/model/owner-catalog.browser.test.mjs`: prices, locked catalog models and the first step.
+- `web/admin/pages/model-catalog/billing.browser.test.mjs`, `web/admin/pages/users/users-billing.browser.test.mjs`: the administrator's pages,
+  with and without billing, on a phone and a computer, light and dark.
 - `src/access_moved_tests/plus_tier.rs`: two grants together, the administrator's switch, the routes.

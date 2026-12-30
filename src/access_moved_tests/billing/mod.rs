@@ -13,6 +13,7 @@ use crate::runtime_tests::fixture;
 use crate::*;
 use pretend::{soon, Conn, Pretend};
 use sqlx::SqlitePool;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -136,8 +137,8 @@ impl World {
         .await;
     }
 
-    /// Publishes a Model catalog of these entries: their id, provider model and transport.
-    async fn publish(&self, models: &[(String, String, Transport)]) {
+    /// Catalog entries of an id, provider model and transport each.
+    fn entries(models: &[(String, String, Transport)]) -> BTreeMap<String, Entry> {
         let entry = |(id, model, transport): &(String, String, Transport)| {
             // The only thing a local model can do.
             let local = *transport == Transport::Local;
@@ -147,16 +148,22 @@ impl World {
                 upstream_model: model.clone(),
                 transport: transport.clone(),
                 capabilities: [if local { "decision" } else { "text" }.to_owned()].into(),
-                bridge_client: None,
+                bridge_client: transport.provider_id().is_bridge().then(|| "client".into()),
                 bridge_route: None,
                 compaction: Default::default(),
                 effort: None,
                 backups: Vec::new(),
                 auto_resume_on_usage_reset: false,
+                administrators_only: false,
             };
             (id.clone(), entry)
         };
-        let entries = models.iter().map(entry).collect();
+        models.iter().map(entry).collect()
+    }
+
+    /// Publishes a Model catalog of these entries.
+    async fn publish(&self, models: &[(String, String, Transport)]) {
+        let entries = Self::entries(models);
         let store = &self.app.store;
         let known = store.models_repository().platform_roster().await.unwrap();
         let known = known.map_or(0, |roster| roster.revision);

@@ -212,15 +212,22 @@ pub async fn payers(pool: &SqlitePool, now: u64) -> Result<Vec<String>> {
     Ok(payers)
 }
 
-/// The runs that could not be continued a moment ago and when each is tried again. Kept in
-/// memory: a restart only tries them sooner.
+/// The runs that could not be continued a moment ago and when each is tried again, and those to
+/// look at because the Model Catalog may have closed their models. Kept in memory: a restart only
+/// tries them sooner.
 #[derive(Default)]
-pub struct Retries(HashMap<(String, i64), u64>);
+pub struct Retries {
+    later: HashMap<(String, i64), u64>,
+    /// What decides which models are closed, as of the last look ([`Self::closed`]).
+    seen: Option<(u64, bool)>,
+    closed: VecDeque<Row>,
+}
 
 impl Retries {
     /// Tries `row` again after a pause.
     pub fn later(&mut self, row: &Row, now: u64) {
-        self.0.insert((row.run_id.clone(), row.wait), now + RETRY);
+        self.later
+            .insert((row.run_id.clone(), row.wait), now + RETRY);
     }
 
     /// The runs this pass continues: the oldest of each of `payers`, taken in turns.
@@ -230,17 +237,11 @@ impl Retries {
         payers: &[String],
         now: u64,
     ) -> Result<Vec<Row>> {
-        self.0.retain(|_, at| *at > now);
+        self.later.retain(|_, at| *at > now);
         let mut waiting = Vec::with_capacity(payers.len());
         for payer in payers {
-            let mut rows: VecDeque<Row> = sqlx::query_as(
-                "SELECT run_id,account,owner_id,agent_id,wait,since FROM balance_waits WHERE owner_id=? ORDER BY since,run_id",
-            )
-            .bind(payer)
-            .fetch_all(pool)
-            .await?
-            .into();
-            rows.retain(|row| !self.0.contains_key(&(row.run_id.clone(), row.wait)));
+            let mut rows: VecDeque<Row> = rows_of(pool, payer).await?.into();
+            rows.retain(|row| !self.later.contains_key(&(row.run_id.clone(), row.wait)));
             waiting.push(rows);
         }
         let mut taken = Vec::new();
@@ -257,6 +258,44 @@ impl Retries {
         }
         Ok(taken)
     }
+
+    /// The waiting runs of `payers`, who are still refused, that this pass looks at because the
+    /// models open to them changed: all of them once, over as many passes as they need, each time
+    /// the published catalog's revision or whether bridge models are closed (`now_seen`) is
+    /// another than before. A run that began to wait since then was judged by the new one.
+    pub async fn closed_rows(
+        &mut self,
+        pool: &SqlitePool,
+        payers: &[String],
+        now_seen: (u64, bool),
+    ) -> Result<Vec<Row>> {
+        if self.seen != Some(now_seen) {
+            let mut rows = VecDeque::new();
+            for payer in payers {
+                rows.extend(rows_of(pool, payer).await?);
+            }
+            self.closed = rows;
+            self.seen = Some(now_seen);
+        }
+        let count = self.closed.len().min(PER_PASS);
+        Ok(self.closed.drain(..count).collect())
+    }
+
+    /// Looks at a `row` of [`Self::closed_rows`] again in a later pass, because its run could not
+    /// be read.
+    pub fn closed_later(&mut self, row: Row) {
+        self.closed.push_back(row);
+    }
+}
+
+async fn rows_of(pool: &SqlitePool, payer: &str) -> Result<Vec<Row>> {
+    let rows = sqlx::query_as(
+        "SELECT run_id,account,owner_id,agent_id,wait,since FROM balance_waits WHERE owner_id=? ORDER BY since,run_id",
+    )
+    .bind(payer)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
 }
 
 /// What a pass does with one row.

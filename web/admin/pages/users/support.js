@@ -8,7 +8,7 @@ export async function request(path,method='GET',body){
   if(!auth.ok)throw Error('Sign in required');const me=await auth.json();
   if(!me.is_admin)throw Error('Administrator access required');
   const r=await fetch('/api/v3'+path,{method,credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',...(method==='GET'?{}:{'x-csrf-token':me.csrf_token})},...(body===undefined?{}:{body:JSON.stringify(body)})});
-  const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||data.message||'Request failed ('+r.status+')');return data;
+  const data=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(data.message||data.error||'Request failed ('+r.status+')'),{body:data,status:r.status});return data;
 }
 export function button(text,action){const b=el('button','btn btn-sm',text);b.type='button';b.onclick=action;return b;}
 export async function openAccountManager(account,host,status){

@@ -890,6 +890,16 @@ async fn notices_check(Extension(app): Extension<App>, Json(body): Json<Value>) 
     match app
         .store
         .models_repository()
+        .probe_closed(&requester, target)
+        .await
+    {
+        Ok(false) => {}
+        Ok(true) => return crate::bad(webagent_models::api::health::CLOSED).into_response(),
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    }
+    match app
+        .store
+        .models_repository()
         .request_model_probe(target, &requester, crate::now())
         .await
     {

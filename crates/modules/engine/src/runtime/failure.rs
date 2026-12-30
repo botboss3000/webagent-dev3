@@ -124,15 +124,19 @@ fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
     run["provider_retry_at"] = Value::Null;
     run["provider_recovery"] = Value::Null;
     let plan = plan_of(run);
-    let own_refused = plan.as_ref().and_then(|plan| own_refused(run, plan));
+    let own = plan.as_ref().is_some_and(|plan| own_refused(run, plan));
+    // No balance opens this one again.
+    let closed = own || blocked.reason == CatalogReason::AdminsOnly;
     if let Some((plan, next)) = plan.and_then(|plan| {
-        let next = next_allowed(run, &plan)?;
+        let next = next_allowed(run, &plan, blocked)?;
         Some((plan, next))
     }) {
-        // Noted, or a refused catalog model would hand the run back to it without end.
-        if let (Some(refused), Some(history)) =
-            (own_refused, run["failover_state"]["history"].as_array_mut())
-        {
+        // Noted, or a refused model would hand the run back to it without end.
+        let refused = current(run, &plan).map(|candidate| candidate.entry_id.clone());
+        if let (Some(refused), Some(history)) = (
+            refused.filter(|_| closed),
+            run["failover_state"]["history"].as_array_mut(),
+        ) {
             history.push(json!(model_selection::FailoverEvent {
                 from_entry_id: refused,
                 to_entry_id: plan.candidates[next].entry_id.clone(),
@@ -145,7 +149,6 @@ fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
         run["error"] = Value::Null;
         return true;
     }
-    let own = own_refused.is_some();
     end_refused(run, blocked, own);
     true
 }
@@ -156,7 +159,7 @@ fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
 /// one tool call of an outside agent, which nobody can resume: those stop. A hidden Chat designer
 /// run ends, since nobody can continue it and its page waits for an end. The run itself holds
 /// only the neutral sentence; the reason is in its mark. `own` says that the refused model was
-/// connected by the agent's owner, as one closed to all but administrators always is.
+/// connected by the agent's owner.
 pub fn end_refused(run: &mut Value, blocked: &CatalogBlocked, own: bool) {
     let hidden = run["designer_hidden"] == true;
     // An uncertain tool effect is settled first, by its own rules.
@@ -180,10 +183,17 @@ pub fn end_refused(run: &mut Value, blocked: &CatalogBlocked, own: bool) {
         crate::balance_wait::clear(run);
         run["catalog_refusal"] = json!({"reason":blocked.reason,"owner":blocked.owner});
     }
-    let detail = if own || blocked.reason == CatalogReason::AdminsOnly {
-        let model = run["provider_selection"]["model"]
-            .as_str()
-            .unwrap_or("unknown");
+    let closed = blocked.reason == CatalogReason::AdminsOnly;
+    let own = own || (closed && plan_of(run).is_some_and(|plan| own_refused(run, &plan)));
+    let model = run["provider_selection"]["model"]
+        .as_str()
+        .unwrap_or("unknown");
+    let detail = if closed && !own {
+        format!(
+            "{model} is for administrators only in the Model Catalog, so it was not asked, and the \
+             run has no other model to use instead."
+        )
+    } else if own {
         format!(
             "{model} is connected by the agent's owner and would run at the owner's cost, so it \
              was not asked, and the run has no catalog model to use instead."
@@ -200,22 +210,27 @@ pub fn end_refused(run: &mut Value, blocked: &CatalogBlocked, own: bool) {
     set_operator_detail(run, Some(detail));
 }
 
-/// The entry id of the refused model when the agent's owner connected it, which only the built-in
-/// Designer refuses (`LiveAccess::own_models_closed`).
-fn own_refused(run: &Value, plan: &SelectionPlan) -> Option<String> {
+/// The model of `plan` that `run` is on.
+fn current<'a>(run: &Value, plan: &'a SelectionPlan) -> Option<&'a model_selection::Candidate> {
     let index = run["failover_state"]["candidate_index"].as_u64()?;
-    let current = plan.candidates.get(usize::try_from(index).ok()?)?;
-    current.platform.is_none().then(|| current.entry_id.clone())
+    plan.candidates.get(usize::try_from(index).ok()?)
+}
+
+/// Whether the refused model is one the agent's owner connected, which only the built-in
+/// Designer refuses (`LiveAccess::own_models_closed`).
+fn own_refused(run: &Value, plan: &SelectionPlan) -> bool {
+    current(run, plan).is_some_and(|current| current.platform.is_none())
 }
 
 /// The candidate a run on a refused model moves to: the next one in the plan's order, else an
-/// earlier one the run left without a failure (a chat kept on its backup). A refused catalog
-/// model gives way to one that is not; a refused own model to a Model Catalog entry, whose own
-/// check comes with its call.
-fn next_allowed(run: &Value, plan: &SelectionPlan) -> Option<usize> {
+/// earlier one the run left without a failure (a chat kept on its backup). A catalog model
+/// refused for the payer's balance gives way to one that is not in the catalog, one for
+/// administrators only to any other, and a refused own model to a Model Catalog entry; the check
+/// of the next one comes with its call.
+fn next_allowed(run: &Value, plan: &SelectionPlan, blocked: &CatalogBlocked) -> Option<usize> {
     let state: model_selection::FailoverState =
         serde_json::from_value(run["failover_state"].clone()).unwrap_or_default();
-    let own_refused = own_refused(run, plan).is_some();
+    let own_refused = own_refused(run, plan);
     let count = plan.candidates.len();
     let after = state.candidate_index.saturating_add(1).min(count)..count;
     after
@@ -224,6 +239,8 @@ fn next_allowed(run: &Value, plan: &SelectionPlan) -> Option<usize> {
             let candidate = &plan.candidates[*index];
             let other_kind = if own_refused {
                 candidate.platform.is_some()
+            } else if blocked.reason == CatalogReason::AdminsOnly {
+                true
             } else {
                 !candidate.catalog_model()
             };
@@ -1611,6 +1628,31 @@ mod tests {
         assert_eq!(alone["status"], "stopped");
         let detail = operator_detail(&alone, READER_TEXT).unwrap();
         assert!(detail.contains("mine is connected by the agent's owner"));
+    }
+
+    /// A catalog model closed to its payer gives way to any other model of the plan, catalog ones
+    /// included; one of those refused for the balance then waits for it, and does not come back.
+    #[test]
+    fn a_closed_catalog_model_gives_way_to_any_other() {
+        let closed = blocked(true, CatalogReason::AdminsOnly).error();
+        let used_up = blocked(true, CatalogReason::UsedUp).error();
+        let mut run = answering_run(&["cloud", "spare"], 0);
+        model_failure(&mut run, &closed).unwrap();
+        assert_eq!(run["status"], "queued");
+        assert_eq!(run["failover_state"]["candidate_index"], 1);
+        assert_eq!(run["attempt"], 0, "no retry is used up");
+        let mut waits = run.clone();
+        model_failure(&mut waits, &used_up).unwrap();
+        assert_eq!(waits["status"], "paused");
+        assert_eq!(waits["balance_wait"]["reason"], "UsedUp");
+        model_failure(&mut run, &closed).unwrap();
+        assert_eq!(run["status"], "stopped");
+        assert_eq!(run["catalog_refusal"]["reason"], "AdminsOnly");
+        let detail = operator_detail(&run, READER_TEXT).unwrap();
+        assert!(
+            detail.contains("spare is for administrators only"),
+            "{detail}"
+        );
     }
 
     fn blocked(owner: bool, reason: CatalogReason) -> CatalogBlocked {

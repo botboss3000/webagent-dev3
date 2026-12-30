@@ -19,6 +19,9 @@ pub struct Request {
     pub catalog: bool,
 }
 
+/// What a check of a model for administrators only answers everybody else.
+pub const CLOSED: &str = "This model isn't available for this account";
+
 fn forbidden() -> Error {
     ApiError(StatusCode::FORBIDDEN, "Not allowed".into())
 }
@@ -71,6 +74,12 @@ async fn resolve<C: RuntimeStorage>(
                 .is_some_and(|pin| covers(&pin.entry.transport))
         {
             return Err(bad("This model is unavailable on your plan"));
+        }
+        if super::selection::closed_entries(app, access.as_ref(), &catalog)
+            .await?
+            .contains(&input.entry_id)
+        {
+            return Err(bad(CLOSED));
         }
     }
     Ok((

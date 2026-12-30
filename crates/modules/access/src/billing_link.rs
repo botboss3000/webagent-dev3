@@ -7,7 +7,7 @@ use crate::storage::{RecordCodec, Repository};
 use crate::{Principal, Tier};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use webagent_accounts::TierChange;
 use webagent_configuration::designer::AGENT as DESIGNER;
@@ -113,6 +113,8 @@ pub struct Link {
     pub pause_after: i64,
     pub first_connected_at: Option<i64>,
     pub state: Option<State>,
+    /// When billing began to charge; it stays when billing is switched off later.
+    pub charging_since: Option<i64>,
     pub lost_at: Option<i64>,
     pub check_needed_at: Option<i64>,
     /// Calls that finished before this count from it ([`Self::clock_start`]).
@@ -132,7 +134,7 @@ pub struct Switch {
 /// The columns [`Link::of`] and [`Switch::of`] read, of `billing_link` as `l` and
 /// `billing_catalog_access` as `b`.
 pub(crate) const COLUMNS: &str = "l.switched_on,l.pause_after,l.first_connected_at,l.state,
-    l.lost_at,l.check_needed_at,l.clock_floor,l.read_seq,b.allowed AS switch_allowed,b.reason AS switch_reason";
+    l.charging_since,l.lost_at,l.check_needed_at,l.clock_floor,l.read_seq,b.allowed AS switch_allowed,b.reason AS switch_reason";
 
 impl Link {
     pub(crate) fn of(row: &SqliteRow) -> Result<Self> {
@@ -144,6 +146,7 @@ impl Link {
                 .try_get::<Option<&str>, _>("state")?
                 .map(|name| State::named(name).ok_or_else(|| anyhow!("Unknown billing state")))
                 .transpose()?,
+            charging_since: row.try_get("charging_since")?,
             lost_at: row.try_get("lost_at")?,
             check_needed_at: row.try_get("check_needed_at")?,
             clock_floor: row.try_get("clock_floor")?,
@@ -168,6 +171,14 @@ impl Link {
     #[must_use]
     pub fn billable(&self) -> bool {
         self.on() && matches!(self.state, Some(State::Charging | State::CheckNeeded))
+    }
+
+    /// Whether bridge models are closed to everyone but administrators: from the start of
+    /// charging on, also while billing is switched off again. Their subscriptions are the
+    /// installation's own, so nobody may be charged for them.
+    #[must_use]
+    pub fn bridges_closed(&self) -> bool {
+        self.billable() || self.charging_since.is_some()
     }
 
     /// Whether Free stays off whatever its tier says: billing was connected before, and charges
@@ -267,14 +278,26 @@ pub struct OwnerCatalog {
     pub charged: bool,
     /// The payer has a paid plan running or a balance.
     pub paying: bool,
+    /// The payer is an administrator.
+    pub administrator: bool,
+    /// Bridge models are for administrators only now ([`Link::bridges_closed`]).
+    pub bridges_closed: bool,
 }
 
 impl OwnerCatalog {
+    /// Whether a catalog model is closed to the payer whatever they pay: one marked
+    /// `administrators_only`, and a `bridge` one while those are closed.
+    #[must_use]
+    pub fn closes(&self, administrators_only: bool, bridge: bool) -> bool {
+        !self.administrator && (administrators_only || (bridge && self.bridges_closed))
+    }
+
     /// The answer where nobody can pay ([`payer`] gives none).
     pub(crate) fn nobody(link: &Link) -> Self {
         Self {
             reason: Some(CatalogReason::NotIncluded),
             billable: link.billable(),
+            bridges_closed: link.bridges_closed(),
             ..Self::default()
         }
     }
@@ -298,6 +321,8 @@ pub(crate) fn owner_catalog(
             included: true,
             allowed: true,
             billable,
+            administrator: true,
+            bridges_closed: link.bridges_closed(),
             ..OwnerCatalog::default()
         };
     }
@@ -312,7 +337,13 @@ pub(crate) fn owner_catalog(
                 && payer
                     .tier
                     .is_some_and(|tier| tier.owner_limits.catalog_models != Some(false)),
-            CatalogReason::NotIncluded,
+            // Billing keeps no switch for somebody who never had a plan or credit. Once it
+            // charges, buying either is what opens catalog models to them.
+            if billable {
+                CatalogReason::NoBalance
+            } else {
+                CatalogReason::NotIncluded
+            },
         ),
     };
     let paused = included && link.paused(i64::try_from(now).unwrap_or(i64::MAX), unconfirmed);
@@ -329,6 +360,8 @@ pub(crate) fn owner_catalog(
         paying: billable
             && (payer.paid_until.is_some_and(|until| until > now)
                 || switch.is_some_and(|switch| switch.allowed)),
+        administrator: false,
+        bridges_closed: link.bridges_closed(),
     }
 }
 
@@ -457,6 +490,27 @@ impl<C: RecordCodec> Repository<'_, C> {
             crate::repository::unix_now(),
         )
         .await
+    }
+    /// What billing said about single accounts, for administrators: its switch for catalog models
+    /// (`catalog_access`: by account, whether it allows them and else why not) and who may not buy
+    /// (`purchases_blocked`).
+    pub async fn billing_marks(&self) -> Result<Value> {
+        let switches: Vec<(String, bool, String)> =
+            sqlx::query_as("SELECT user_id,allowed,reason FROM billing_catalog_access")
+                .fetch_all(self.app_pool)
+                .await?;
+        let blocked: Vec<String> =
+            sqlx::query_scalar("SELECT user_id FROM billing_purchases_blocked ORDER BY user_id")
+                .fetch_all(self.app_pool)
+                .await?;
+        let switches: serde_json::Map<String, Value> = switches
+            .into_iter()
+            .map(|(user, allowed, reason)| {
+                let reason = (!allowed).then_some(reason);
+                (user, json!({"allowed":allowed,"reason":reason}))
+            })
+            .collect();
+        Ok(json!({"catalog_access":switches,"purchases_blocked":blocked}))
     }
     /// Whether `user` can buy something from billing now. Never says who else can.
     pub async fn can_buy(&self, user: &str) -> Result<bool> {

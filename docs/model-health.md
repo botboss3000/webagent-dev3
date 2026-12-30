@@ -125,6 +125,12 @@ include it as `health` by entry id. Code: `health_view`, `admin_health_view` in
   "catalog credit used up" and has no Check now or Clear button. No probe starts and no health
   record is written for it. For the payer, the words that say what opens it stand there instead of the
   badge ([billing.md](billing.md#what-people-see)).
+- A catalog row that is for administrators only while the agent's owner is none
+  ([billing.md](billing.md#models-for-administrators-only)) is shown inactive with the reason "Not available for this
+  account", without Check now or Clear. The server refuses a check of it, from this page and from
+  a notification (`probe_closed`). The picker leaves such a model out of a run's plan like a refused one, and a refused
+  call never marks it. The automatic schedule still probes it: its record belongs to the
+  administrators' agents that use it.
 
 ## In-app notices
 

@@ -13,7 +13,7 @@ mod tiers;
 mod usage;
 mod wire;
 
-pub use admin_routes::admin_router;
+pub use admin_routes::{admin_router, check_publication};
 pub use owner_routes::router;
 pub use wire::{Group, Unanswered, Wire};
 

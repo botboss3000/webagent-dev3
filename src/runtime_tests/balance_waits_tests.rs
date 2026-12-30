@@ -391,6 +391,44 @@ async fn used_up_credit_is_told_to_the_payer_alone() {
     w.server.abort();
 }
 
+/// Billing holds no switch for a Free owner who never bought anything. Once it charges they read
+/// that a plan or credit opens catalog models, and a run that waits goes on after the first credit.
+#[tokio::test]
+async fn a_free_owners_first_credit_continues_the_waiting_run() {
+    let w = waiting().await;
+    let store = &w.app.store;
+    // Free itself does not include catalog models.
+    let mut free: access::Tier =
+        serde_json::from_value(store.read_access_policy().unwrap()["tiers"]["free"].clone())
+            .unwrap();
+    free.owner_limits.catalog_models = Some(false);
+    let revision = free.revision;
+    store.save_entitlement_tier(free, revision).await.unwrap();
+    w.billing(Err("no_balance")).await;
+    sqlx::query("DELETE FROM billing_catalog_access")
+        .execute(&store.app_pool)
+        .await
+        .unwrap();
+    w.approve().await;
+    let run = execute(&w.mine, w.id(), "second").await;
+    assert_eq!(run["status"], "paused", "{}", run["error"]);
+    assert_eq!(run["balance_wait"]["reason"], "NoBalance");
+    let reader = Reader::Payer {
+        can_buy: false,
+        given_plus: false,
+    };
+    assert_eq!(
+        w.notice_row(&w.owner).await["error"],
+        text(CatalogReason::NoBalance, Stage::Paused, reader)
+    );
+    assert_eq!(w.pass().await, 0);
+    w.billing_says(Ok(())).await;
+    assert_eq!(w.pass().await, 1);
+    let done = execute(&w.mine, w.id(), "third").await;
+    assert_eq!(done["status"], "completed", "{}", done["error"]);
+    w.server.abort();
+}
+
 /// With the day's own calls used up a charged catalog model still answers and counts nothing;
 /// the owner's own model is refused as before, and a run that moves to it is checked again.
 #[tokio::test]
@@ -855,5 +893,85 @@ async fn billings_own_messages_pause_a_run_and_continue_it_once() {
     assert!(w.listed().await.is_empty());
     // One answer before the wait, one after it, and the approved tool ran once.
     assert_eq!((w.webhooks().await, w.sent()), (1, 2));
+    w.server.abort();
+}
+
+/// Marks the catalog's only model "Administrators only".
+async fn close_the_model(app: &App) {
+    use crate::platform_catalog::Mutation;
+    let roster = app.store.platform_roster().await.unwrap().unwrap();
+    let mut entries = roster.draft;
+    entries.get_mut("cloud").unwrap().administrators_only = true;
+    let (store, revision) = (&app.store, roster.revision);
+    for (at, operation) in [
+        (revision, Mutation::Draft { entries }),
+        (revision + 1, Mutation::Publish { rollback: None }),
+    ] {
+        let saved = store.mutate_platform_roster(at, operation, "admin").await;
+        saved.unwrap();
+    }
+}
+
+/// A run whose only model was closed to its payer while it waited stops with the sentence about
+/// the model: with the balance back, and without it, where it is looked at once for each change
+/// of the catalog.
+#[tokio::test]
+async fn a_waiting_run_whose_model_is_closed_stops() {
+    for balance_back in [true, false] {
+        let w = waiting().await;
+        w.billing(Err("used_up")).await;
+        w.approve().await;
+        let run = execute(&w.mine, w.id(), "second").await;
+        assert_eq!(run["balance_wait"]["reason"], "UsedUp");
+        let mut retries = Retries::default();
+        let mut pass = async || {
+            crate::access_jobs::resume_waiting_runs(&w.app, &mut retries, crate::now())
+                .await
+                .unwrap()
+        };
+        assert_eq!(pass().await, 0);
+        assert_eq!(status_of(&w.mine, w.id()).await, "paused");
+        close_the_model(&w.app).await;
+        if balance_back {
+            w.billing_says(Ok(())).await;
+        }
+        assert_eq!(pass().await, 0);
+        let run = w.mine.run(w.id()).await.unwrap();
+        assert_eq!(run["status"], "stopped", "{balance_back}: {}", run["error"]);
+        assert!(run["balance_wait"].is_null());
+        assert_eq!(run["catalog_refusal"]["reason"], "AdminsOnly");
+        assert!(w.listed().await.is_empty());
+        let said = crate::shared_projection::payer_sentence(&w.mine, &run, &w.owner).await;
+        let payer = Reader::Payer {
+            can_buy: false,
+            given_plus: false,
+        };
+        let expected = text(CatalogReason::AdminsOnly, Stage::Refused, payer);
+        assert_eq!(said.unwrap(), expected);
+        assert_eq!(w.sent(), 1);
+        w.server.abort();
+    }
+}
+
+/// A limited run that nobody but an administrator may continue stops instead of being tried
+/// again and again.
+#[tokio::test]
+async fn a_limited_run_whose_model_is_closed_stops() {
+    use webagent_engine::due::{passed, set, LIMIT_RESUME};
+    let w = waiting().await;
+    let sid = chat(&w.mine, &w.agent).await;
+    let id = queued(&w.mine, &sid).await;
+    let mut run = w.mine.run(&id).await.unwrap();
+    run["status"] = json!("paused");
+    run["error"] = json!("Daily usage limit reached: it resets at 00:00 UTC.");
+    w.mine.save_override(&mut run).await.unwrap();
+    close_the_model(&w.app).await;
+    let (pool, at) = (&w.app.store.app_pool, crate::now());
+    set(pool, &w.owner, LIMIT_RESUME, Some(at)).await.unwrap();
+    let resumed = crate::access_jobs::resume_limited_runs(&w.app, at).await;
+    assert_eq!(resumed.unwrap(), 0);
+    assert_eq!(status_of(&w.mine, &id).await, "stopped");
+    let due = passed(pool, LIMIT_RESUME, u64::MAX / 2).await.unwrap();
+    assert!(due.is_empty() && w.listed().await.is_empty());
     w.server.abort();
 }

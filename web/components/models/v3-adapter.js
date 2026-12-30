@@ -127,8 +127,9 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo',
       // The caller's own saved model (My Models), which the row's More menu may delete.
       own_entry:e.owner_id===data.caller_id&&!catalog.platform_sources?.[e.id],
-      // Why the owner cannot use this catalog model now, in the server's words; empty when they can.
-      locked:catalog.platform_sources?.[e.id]&&!(data.available_entries||[]).includes(e.id)?data.catalog_label||'':'',
+      // Why the owner cannot use this catalog model now, in the server's words; empty when they can, and for
+      // one that is for administrators only: nothing they could buy opens it, and `health` says so.
+      locked:catalog.platform_sources?.[e.id]&&!(data.available_entries||[]).includes(e.id)&&data.health?.[e.id]?.reason!=='administrators_only'?data.catalog_label||'':'',
       // A catalog model's name in the Model Catalog, shown as its Model name.
       catalog_name:catalog.platform_sources?.[e.id]?(catalog.platform_sources[e.id].entry?.display_name||e.display_name):'',
       health:data.health?.[e.id]||null};

@@ -999,6 +999,22 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         Ok(())
     }
 
+    /// Whether `target` is a catalog model for administrators only and `user` is none, so that
+    /// they can't have it checked at the installation's cost.
+    pub async fn probe_closed(&self, user: &str, target: &str) -> Result<bool> {
+        let roster = self.platform_roster().await?;
+        let published = roster.as_ref().and_then(|roster| roster.published());
+        let entry = published.and_then(|snapshot| {
+            let mut entries = snapshot.entries.values();
+            entries.find(|entry| admin_entry_target(&entry.id) == target)
+        });
+        let Some(entry) = entry else {
+            return Ok(false);
+        };
+        let catalog = self.access().owner_catalog(user).await?;
+        Ok(crate::catalog_switch::closed(&catalog, entry))
+    }
+
     /// Ask the worker for one manual probe of `target` at once. The model stays inactive until
     /// the probe succeeds; a failed manual check does not move its automatic schedule.
     pub async fn request_model_probe(&self, target: &str, requester: &str, at: u64) -> Result<()> {

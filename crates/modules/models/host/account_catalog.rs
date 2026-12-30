@@ -281,6 +281,7 @@ mod source_tests {
             effort: None,
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         app.store
             .mutate_platform_roster(
@@ -474,6 +475,7 @@ mod platform_pin_tests {
             effort: None,
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
+            administrators_only: false,
         };
         app.store
             .mutate_platform_roster(

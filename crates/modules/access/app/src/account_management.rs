@@ -153,13 +153,14 @@ impl webagent_accounts::api::Host for AccountsHost {
     }
 }
 pub async fn accounts(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
-    webagent_accounts::api::accounts(
+    let mut page = webagent_accounts::api::accounts(
         &app.store.accounts_repository(),
         AccountsHost::of(&app),
         &identity,
     )
-    .await
-    .map_err(Into::into)
+    .await?;
+    page.0["billing"] = app.store.access_repository().billing_marks().await?;
+    Ok(page)
 }
 pub async fn guest_creations(
     State(app): State<App>,

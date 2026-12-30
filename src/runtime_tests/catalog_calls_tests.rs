@@ -143,6 +143,7 @@ pub(crate) async fn catalog_models(
         effort: None,
         backups: Vec::new(),
         auto_resume_on_usage_reset: false,
+        administrators_only: false,
     };
     let entries = BTreeMap::from([
         ("cloud".into(), entry("cloud", Transport::Deepseek, "text")),
@@ -839,11 +840,7 @@ const KEYS: &[(&str, &str, &str)] = &[
         "platform_dispatch_tokens",
         "adds what the call is for",
     ),
-    (
-        CATALOG,
-        "platform_tokens_with_access",
-        "attaches who pays to the key",
-    ),
+    (CATALOG, "pinned_tokens", "attaches who pays to the key"),
     (
         "crates/modules/models/src/runtime.rs",
         "tokens_for",
@@ -979,6 +976,7 @@ fn unrecorded(file: &str, code: &str, hosts: &[String]) -> Vec<String> {
     found.extend(uses(file, code, &sends, CALLERS));
     let keys = [
         ".platform_dispatch_tokens(",
+        ".platform_call_tokens(",
         ".platform_tokens_with_access(",
         ".platform_tokens_pinned(",
     ];
@@ -1051,6 +1049,7 @@ fn the_source_check_finds_planted_violations() {
         (other, "fn a() { provider.send_messages(body) }"),
         (DECISIONS, "fn ask() { send_decision(url, key, bytes) }"),
         (other, "fn a() { store.platform_dispatch_tokens(user) }"),
+        (other, "fn a() { store.platform_call_tokens(user) }"),
         (CATALOG, "fn a() { self.platform_tokens_pinned(entry) }"),
     ] {
         assert_eq!(unrecorded(file, &shipped(code), &hosts).len(), 1, "{code}");

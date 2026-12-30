@@ -469,6 +469,9 @@ pub fn link_refused(code: &str) -> Option<&'static str> {
     Some(match code {
         "unknown_offer" => "This is no longer for sale.",
         "already_subscribed" => "You already have Plus. It renews by itself.",
+        "plan_unpaid" => {
+            "Your last Plus payment failed. Open Billing details and pay the open bill to continue Plus."
+        }
         "purchases_blocked" => "Buying is paused for this account. Contact the administrator.",
         "not_a_test_buyer" | "not_charging" => "Billing isn't available for this account yet.",
         "link_refused" => "Billing is unavailable right now.",
