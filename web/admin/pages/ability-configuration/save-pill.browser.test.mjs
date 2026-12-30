@@ -58,6 +58,7 @@ test('drafts read as plain lines in the save pill, each with its own undo', asyn
       assert.equal(await page.getByRole('button', { name: 'Preview changes' }).count(), 0);
       await page.locator('.save-pill-more').click();
       const lines = page.locator('.popover.is-open .save-pill-list li');
+      await lines.nth(2).waitFor(); // the list opens a moment after the press
       assert.deepEqual(await lines.locator('span').allTextContents(), ['Web Access › web_fetch: effect read → write', 'Web Access › web_fetch: url, max length 100 → 200', 'Web Access guidance: 1 line added']);
       const box = await page.locator('.save-pill-popover').boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0, 'the list is on screen');

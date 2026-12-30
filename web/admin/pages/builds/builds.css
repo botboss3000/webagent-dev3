@@ -735,3 +735,9 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 .bq-menu .tp-queue-note[data-tone=danger]{color:var(--danger)}
 .bq-menu .btn{max-width:100%;overflow-wrap:anywhere}
 @media(pointer:coarse){.bq-menu .btn{min-height:44px}}
+/* Dragging a waiting chip: the chip dims, a copy follows the pointer, and a line shows where it would land. */
+#tab-builds .qchip.dragging{opacity:.4;cursor:grabbing}
+#tab-builds .qchip-ghost{position:fixed;left:0;top:0;z-index:50;pointer-events:none;box-shadow:0 4px 14px rgb(0 0 0/.45)}
+#tab-builds :is(.drop-before,.drop-after)::after{content:"";position:absolute;top:-3px;bottom:-3px;width:3px;border-radius:2px;background:var(--fg-1)}
+#tab-builds .drop-before::after{left:-5px}
+#tab-builds .drop-after::after{right:-5px}

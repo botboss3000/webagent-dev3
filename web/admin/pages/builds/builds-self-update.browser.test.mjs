@@ -9,14 +9,16 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 // card stays open, and nothing happens while the reader is busy. When the new copy cannot be loaded, the Reload bar shows.
 // The server stamps module imports with its release tag, as the broker does (build-service/README.md, "Web cache stamps").
 let tag='aaaaaaaaaaaa';
-let broken=false;
+let broken=false,waiting=false,moves=[];
+const line=()=>['p','q'].map((id,n)=>({...job(id),status:'queued',phase:'queued',queue_place:n+1}));
 const job=id=>({job_id:'job-'+id,task_id:'task-'+id,operation:'ui_deploy',status:'running',phase:'preparing_ui',
  created_at:1,started_at:1,summary:'Change '+id,session_name:'Owner chat'});
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
- if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[job('a'),job('b')],scheduler:{tasks:[]},resources:{},leftovers:[],board:{notes:[]},synchronization:null});return;}
+ if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[job('a'),job('b'),...(waiting?line():[])],scheduler:{tasks:[]},resources:{},leftovers:[],board:{notes:[]},synchronization:null});return;}
+ if(url.pathname.endsWith('/queue')){moves.push(url.pathname);reply({disposition:'moved'});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents:[],caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){reply({id:'build_audit',config:{},digest:'d'});return;}
  if(url.pathname.startsWith('/api/')){reply({});return;}
@@ -56,7 +58,7 @@ let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
  for(const mobile of[false,true]){
-  tag='aaaaaaaaaaaa';broken=false;
+  tag='aaaaaaaaaaaa';broken=false;waiting=false;moves=[];
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800}});
   const errors=[];page.on('pageerror',error=>errors.push(String(error)));
   await page.clock.install({time:new Date('2026-12-24T21:00:00Z')});
@@ -89,12 +91,38 @@ try{
   await minute(page);await minute(page);
   assert.equal(await page.evaluate(old),true,'updated once per release');
 
+  // A waiting chip in the hand, then its question: the update waits for both, and Move sends the move.
+  waiting=true;
+  await page.clock.runFor(10000);
+  await until(page,()=>Boolean(document.querySelector('.qchip[data-job="job-q"]')),'the waiting chips');
+  await page.evaluate(()=>{document.querySelector('#tab-builds .build-list').dataset.copy='old';});
+  const spot=id=>page.evaluate(id=>{const r=document.querySelector('.qchip[data-job="'+id+'"]').getBoundingClientRect();return {x:r.left+20,y:r.top+r.height/2};},id);
+  await page.evaluate(()=>{document.querySelector('.qchip[data-job="job-q"]').scrollIntoView({block:'nearest',inline:'center'});});
+  const from=await spot('job-q'),to=await spot('job-p');
+  await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(from.x-12,from.y);await page.mouse.move(Math.max(to.x-15,40),to.y);
+  tag='dddddddddddd';
+  await minute(page);await minute(page);
+  assert.equal(await page.evaluate(old),true,'the page waits while a chip is dragged');
+  await page.mouse.up();
+  await page.waitForSelector('dialog.confirm-dialog');
+  await minute(page);await minute(page);
+  assert.equal(await page.evaluate(old),true,'and while its question is open');
+  await page.locator('dialog.confirm-dialog button',{hasText:/^Move$/}).click();
+  for(let i=0;i<20&&!moves.length;i++){await page.clock.runFor(100);await new Promise(resolve=>setTimeout(resolve,50));}
+  assert.deepEqual(moves,['/api/v3/admin/builds/job-q/queue']);
+  await until(page,()=>Boolean(document.querySelector('[data-queue="dismiss-result"]')),'the result');
+  waiting=false;
+  await page.evaluate(()=>document.querySelector('[data-queue="dismiss-result"]').click());
+  await minute(page);await minute(page);
+  await until(page,()=>document.querySelector('#tab-builds .build-list')?.dataset.copy!=='old','the copy that waited');
+  await page.evaluate(()=>{document.querySelector('#tab-builds .build-list').dataset.copy='old';});
+
   // The next release cannot be loaded: the old copy goes on and offers a reload.
   tag='cccccccccccc';broken=true;
   await minute(page);await minute(page);
   await until(page,()=>document.querySelector('.nv-bar')?.hidden===false,'the Reload bar');
   assert.equal(await page.evaluate(old),true,'the old copy goes on');
-  assert.deepEqual(await styles(page),['?v=bbbbbbbbbbbb']);
+  assert.deepEqual(await styles(page),['?v=dddddddddddd']);
   assert.deepEqual(errors,[]);
   await page.close();
  }

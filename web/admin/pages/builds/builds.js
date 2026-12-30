@@ -9,6 +9,8 @@ import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside, mergeLead, mer
 import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
 import {cardActions, controlsArea, jobPhases} from './card-controls.js';
 import {createChipMenu} from './chip-menu.js';
+import {createChipDrag, moveEffect, moveQuestion} from './chip-drag.js';
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {hostAccess} from './host-access.js';
 import {archivedSection} from './archived.js';
 import {productionReleases} from './production.js';
@@ -1183,6 +1185,33 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     opened: id => { const target = chipTarget(id); if (target?.controls) void readControls(target.group); }});
   const chipMenuEvents = new AbortController();
   chipMenu.bind(chipMenuEvents.signal);
+  // Dragging a waiting chip (chip-drag.js): the page asks first, reads the queue again, and moves only what was asked about.
+  let renderHeld = false, moving = false;
+  const jobName = job => groupName({main: job, jobs: [job], task_id: job.task_id});
+  const chipDrag = createChipDrag({list, menu: chipMenu, line: () => frozen() ? [] : queueLine(snapshot.jobs),
+    ended: () => { if (renderHeld && !stopped) render(); }, drop: (jobId, to) => { moving = true; void dropChip(jobId, to).finally(() => { moving = false; }); }});
+  chipDrag.bind(chipMenuEvents.signal);
+  async function dropChip(jobId, to) {
+    const line = queueLine(snapshot.jobs), job = line.find(item => item.job_id === jobId), effect = job && moveEffect(jobId, to, line);
+    if (!effect) return;
+    const name = jobName(job), order = found => found && [found.position, ...found.passed.map(item => item.job_id)].join();
+    if (!await confirmDialog({...moveQuestion(name, effect, line.length, jobName), approveLabel: 'Move', from: list}) || stopped) return;
+    while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50));
+    const readBefore = snapshot.readAt;
+    await load();
+    if (stopped) return;
+    if (snapshot.readAt === readBefore) {
+      lastResult = {task: name, message: 'Not moved: the queue could not be read again. Try once more when the list is fresh.', failed: true};
+    } else if (order(moveEffect(jobId, to, queueLine(snapshot.jobs))) !== order(effect)) {
+      lastResult = {task: name, message: 'Not moved: the queue changed meanwhile. The lanes show the new order.', failed: true};
+    } else {
+      await changeQueue({main: job, task_id: job.task_id}, 'queue_move', to, 'first', 'Moved');
+      if (stopped) return;
+      const state = queueStates.get(jobId) || {};
+      lastResult = {task: name, message: state.message || 'Moved.', failed: Boolean(state.failed)};
+    }
+    render();
+  }
   // A redraw replaces the card, which would shut the phone's keyboard: one that comes on its own waits until the
   // reason has been typed. The short wait after leaving the field lets a tap on a button land first.
   let redrawDue = false;
@@ -1557,6 +1586,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (changed && !stopped) redraw();
   }
   function render() {
+    // The chip under the pointer must stay the same one until it is released.
+    renderHeld = chipDrag.busy();
+    if (renderHeld) return;
     redrawDue = false;
     links.update(snapshot, details.values());
     scheduler.update(snapshot);
@@ -1618,6 +1650,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     }
     renderBoard(snapshot.board);
     showSynchronization(synchronization, snapshot.synchronization);
+    // An older release may have changed since it was listed, such as by an audit asked for on its card.
+    const fresh = new Map((snapshot.older || []).map(row => [row.job_id, row]));
+    olderJobs = olderJobs.map(job => fresh.get(job.job_id) || job);
     const listed = new Set(snapshot.jobs.map(job => job.job_id));
     const jobs = [...snapshot.jobs, ...olderJobs.filter(job => !listed.has(job.job_id))];
     const groups = groupTasks(jobs);
@@ -1887,7 +1922,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   });
   // Whether the reader is in the middle of something a new copy of the page would lose.
   const busy = () => Boolean(controls || lastResult || lessons.busy() || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
-    || !auditorsUnsaved.hidden || chipMenu.isOpen()
+    || !auditorsUnsaved.hidden || chipMenu.isOpen() || chipDrag.busy() || moving
     || [...queueStates.values()].some(state => state.busy || state.asking)
     || panel.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,[contenteditable]'));
   if (view) {
