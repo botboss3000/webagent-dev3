@@ -68,7 +68,10 @@ finished runs below recovers with its next change:
   automation needs are approved once, on the card of the call that sets it up
   ([critical-tool-guard.md](critical-tool-guard.md), "Tools approved at setup").
 - An automation call the package refuses returns `rejected` with `no_effect: true` and its
-  reason: nothing was stored, so the agent can correct the call.
+  reason: nothing was stored, so the agent can correct the call. When Automation is switched off
+  for an agent, the refusal says so and where to switch it on (the agent's Abilities page) or to
+  ask its owner, and the Automations page shows that notice for the agent's manager before the
+  form is filled in.
 
 The modules use revisioned operations and request receipts. Destinations
 are explicit; `existing_chat` without a `session_id` is the chat of the call, and remind_me names

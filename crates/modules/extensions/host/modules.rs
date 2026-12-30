@@ -893,6 +893,7 @@ fn is_lasting_refusal(error: &anyhow::Error) -> bool {
     let text = error.to_string();
     [
         "Automation ability",
+        "Automation is switched off",
         "Agent not found",
         "Agent owner conflict",
     ]
@@ -941,6 +942,24 @@ fn accepted_call(run: &Value, pending_id: &str) -> bool {
             && (call["human_approved"] == true || call["guard"]["passed"] == true)
     })
 }
+/// The refusal for an agent whose Automation is switched off, naming the page that switches it
+/// on and, for someone who may not change the agent, its owner instead.
+async fn automation_off(app: &App, agent: &str) -> anyhow::Error {
+    let can_manage = app
+        .store
+        .agent_authority(app.store.current_user_id(), agent)
+        .await
+        .is_ok_and(|rights| rights["can_manage"] == true);
+    let page = format!("/app?tab=agents&agent={agent}&agentView=abilities");
+    let action = if can_manage {
+        "Switch it on"
+    } else {
+        "Ask its owner to switch it on"
+    };
+    anyhow!(
+        "Automation is switched off for this agent. {action} in the agent's Abilities page: {page}"
+    )
+}
 async fn execution_scope(
     app: &App,
     agent: &str,
@@ -951,19 +970,19 @@ async fn execution_scope(
         .store
         .live_access(app.store.current_user_id(), agent)
         .await?;
-    if !access.admitted() || access.ability_permission("automation") == access::Permission::Off {
+    if !access.admitted() {
         return Err(anyhow!("Automation ability unavailable"));
     }
-    let mut visibility = app
+    // The level's own exposure is already part of the permission: off there is Off here.
+    if access.ability_permission("automation") == access::Permission::Off {
+        return Err(automation_off(app, agent).await);
+    }
+    let visibility = app
         .store
         .for_agent(agent)
         .await?
         .agent_abilities_for(agent)
         .await?;
-    access.capability_level.decorate_visibility(&mut visibility);
-    if visibility["visibility"]["automation"] == "off" {
-        return Err(anyhow!("Automation ability disabled"));
-    }
     let mut settings = visibility["settings"]["automation"].clone();
     // The agent owner's plan caps the automations one account keeps alive (the service's own
     // default is 20).
@@ -1086,11 +1105,16 @@ pub(crate) async fn call_api(
     } else if id == "automation" {
         execution_scope(&app, agent, body["session_id"].as_str(), true)
             .await
-            .map_err(|_| {
-                ApiError(
-                    StatusCode::FORBIDDEN,
-                    "Automation ability unavailable".into(),
-                )
+            .map_err(|error| {
+                let message = error.to_string();
+                let message = if message == "Automation ability unavailable"
+                    || message.starts_with("Automation is switched off")
+                {
+                    message
+                } else {
+                    "Automation ability unavailable".to_owned()
+                };
+                ApiError(StatusCode::FORBIDDEN, message.into())
             })?
     } else {
         json!({})
@@ -2620,6 +2644,98 @@ mod tests {
             scope["settings"].is_object() || scope["settings"].is_null(),
             "{scope}"
         );
+    }
+
+    #[tokio::test]
+    async fn automation_off_says_where_to_switch_it_on() {
+        use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+        let (_fixture, app) = crate::runtime_tests::fixture().await;
+        add_tier(&app, "plus").await;
+        let alice = member(&app, "off-alice", "plus").await;
+        let own = owned_agent(&app, &alice).await;
+        let mut view = app.clone();
+        view.store = app.store.for_user(&alice).await.unwrap();
+        let error = execution_scope(&view, &own, None, true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "Automation is switched off for this agent. Switch it on in the agent's Abilities page: /app?tab=agents&agent={own}&agentView=abilities"
+            )
+        );
+        let bob = member(&app, "off-bob", "plus").await;
+        app.store
+            .set_agent_membership(&bob, &own, crate::access::Relationship::Member, 0)
+            .await
+            .unwrap();
+        let mut guest = app.clone();
+        guest.store = app.store.for_user(&bob).await.unwrap();
+        let error = execution_scope(&guest, &own, None, true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "Automation is switched off for this agent. Ask its owner to switch it on in the agent's Abilities page: /app?tab=agents&agent={own}&agentView=abilities"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn automation_off_call_carries_the_switch_page_and_other_refusals_stay_plain() {
+        let (_fixture, app) = crate::runtime_tests::fixture().await;
+        let account = app
+            .store
+            .create_user_account("off-caller", "fixture-long-password-hash")
+            .await
+            .unwrap();
+        let member = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(
+                &member,
+                "shared_default",
+                crate::access::Relationship::Member,
+                0,
+            )
+            .await
+            .unwrap();
+        let call = || {
+            json!({"action":"schedule_task","client_request_id":"off","agent_id":"shared_default",
+                "args":{"request_id":"off","prompt":"Write a poem daily"}})
+        };
+        let mut view = app.clone();
+        view.store = app.store.for_user(&member).await.unwrap();
+        let refused = crate::modules::call_api(
+            axum::Extension(view.clone()),
+            Path("automation".into()),
+            Json(call()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            refused.1,
+            "Automation is switched off for this agent. Ask its owner to switch it on in the agent's Abilities page: /app?tab=agents&agent=shared_default&agentView=abilities"
+        );
+        // An unrelated refusal still reads as before.
+        let mut unknown = call();
+        unknown["agent_id"] = json!("missing-agent");
+        let refused = crate::modules::call_api(
+            axum::Extension(view),
+            Path("automation".into()),
+            Json(unknown),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(refused.1, "Automation ability unavailable");
     }
 
     /// PERSONAL-REACH: an automation on Bob's agent takes events only from chats on Bob's

@@ -136,11 +136,14 @@ The settings page lists all this for the owner under "What gets reviewed when th
 `web/pages/agent/identity/manager.js`); a new way for a person's words to reach the agent is added there too.
 
 The words of a call or an automation are every text in its arguments, also a single word, and every field name that
-is not one plain word (`manager/src/written.rs`). Left out is only what cannot carry a message: ids and fixed words
-such as `kind` and `status` while they are one short ASCII word, dates, times and cron expressions in numbers, and
-time zones. A call or an automation without any other text asks no model.
+is not one short plain word: at most 24 ASCII letters, digits and underscores, with at most three underscores
+(`manager/src/written.rs`). A longer or multi-word name is reviewed too, and every name inside an automation's `only`
+object is always reviewed, whatever its length. Left out is only what cannot carry a message: ids and fixed words such
+as `kind` and `status` while they are one short ASCII word, dates, times and cron expressions in numbers, and time
+zones. A call or an automation without any other text asks no model.
 An automation's trigger, destination and event filter take only a fixed list of field names (`FILTER_FIELDS` and
-`TRIGGER_FIELDS` in the Automation package's `engine.rs`), so a made-up name cannot carry a message there.
+`TRIGGER_FIELDS` in the Automation package's `engine.rs`), and a critical-tools entry only `tool`, `purpose` and
+`only`, so a made-up name cannot carry a message there.
 Events a webhook received are written by whoever holds its token, so a page of them is
 reviewed when a reviewed person's agent reads it with `get_webhook_log`; a refused page shows the events without
 their content. Names people choose are not reviewed; the agent does not get them instead: a reviewed

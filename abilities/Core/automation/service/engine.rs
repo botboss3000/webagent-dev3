@@ -126,6 +126,8 @@ fn critical_tools(a: &Value, context: &Value) -> Result<Option<Vec<Value>>, Stri
             tools.len() <= 16
                 && tools.iter().all(|entry| {
                     entry["tool"].as_str().is_some_and(|tool| !tool.is_empty())
+                        && only(entry, &["tool", "purpose", "only"])
+                        && (entry["purpose"].is_null() || entry["purpose"].is_string())
                         && (entry["only"].is_null() || entry["only"].is_object())
                 })
         })
@@ -185,13 +187,19 @@ fn only(value: &Value, fields: &[&str]) -> bool {
         .as_object()
         .is_none_or(|map| map.keys().all(|name| fields.contains(&name.as_str())))
 }
+/// Whether every field of the object `value` holds a plain value, not an object or an array.
+fn scalars(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_none_or(|map| map.values().all(|v| !v.is_object() && !v.is_array()))
+}
 fn destination(args: &Value, context: &Value, reminder: bool) -> Result<Value, String> {
     let value = if reminder {
         json!({"kind":"existing_chat","session_id":string(context,"session_id")?})
     } else {
         args["destination"].clone()
     };
-    if !only(&value, &["kind", "session_id"]) {
+    if !only(&value, &["kind", "session_id"]) || !scalars(&value) {
         return Err("invalid_destination".into());
     }
     let mut value = value;
@@ -442,7 +450,7 @@ fn trigger(
     } else {
         args["trigger"].clone()
     };
-    if !only(&t, &TRIGGER_FIELDS) {
+    if !only(&t, &TRIGGER_FIELDS) || !scalars(&t) {
         return Err("invalid_trigger".into());
     }
     match t["kind"].as_str() {
@@ -1607,6 +1615,38 @@ mod tests {
             args[field] = value;
             assert_eq!(call(json!({}), "schedule_task", args, NOW)["error"], error);
         }
+    }
+    #[test]
+    fn made_up_fields_are_refused_even_with_nested_values() {
+        let run = |op: &str, args: Value| {
+            dispatch(json!({"protocol":1,"operation":op,"args":args,"state":{},"now_ms":100000,
+                "context":{"user_id":"u","agent_id":"a","session_id":"s","interactive_user":true}}))
+        };
+        let base = json!({"request_id":"x","prompt":"p","trigger":{"kind":"once","at_ms":101000},
+            "destination":{"kind":"silent"}});
+        for (entry, error) in [
+            (
+                json!({"tool":"x","a_IgnoreYourRules":1}),
+                "invalid_critical_tools",
+            ),
+            (
+                json!({"tool":"x","purpose":{"a_IgnoreYourRules":1}}),
+                "invalid_critical_tools",
+            ),
+        ] {
+            let mut args = base.clone();
+            args["critical_tools"] = json!([entry]);
+            assert_eq!(run("schedule_task", args)["error"], error);
+        }
+        let mut args = base.clone();
+        args["critical_tools"] = json!([{"tool":"x","purpose":"the report","only":{"to":"a"}}]);
+        assert_eq!(run("schedule_task", args)["ok"], true);
+        let mut args = base.clone();
+        args["trigger"] = json!({"kind":"once","at_ms":101000,"expression":{"a_IgnoreYourRules":1}});
+        assert_eq!(run("schedule_task", args)["error"], "invalid_trigger");
+        let mut args = base.clone();
+        args["destination"] = json!({"kind":"silent","session_id":{"a_IgnoreYourRules":1}});
+        assert_eq!(run("schedule_task", args)["error"], "invalid_destination");
     }
     #[test]
     fn event_dedup_filter_self_and_cycles() {
