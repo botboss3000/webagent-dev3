@@ -26,7 +26,7 @@ class AuditViewAheadTests(unittest.TestCase):
         self.tree = Path(self.item["workspace_path"]).parent
         (self.tree / "v3/README.md").write_text("one\ntwo\nthree\n")
         self.launch = {"id":"launch-1", "audit_id":"audit-1"}
-        audit = types.SimpleNamespace(launch_for_session=lambda s: self.launch if s == "auditor" else None,
+        audit = types.SimpleNamespace(launch_for_session=lambda s: self.launch if s == "auditor" else None, asked=lambda audit_id: None,
                                       snapshot=lambda _id: {"evidence":[]})
         report = types.SimpleNamespace(launch_for_session=lambda s: None)
         for name, store in (("audit", audit), ("report_audit", report)):

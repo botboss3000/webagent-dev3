@@ -23,4 +23,6 @@ export function parkedView(release, now, clock = String) {
   };
 }
 
+// "Audit now" on a finished release: the broker starts an audit of it, also while the auditors are off.
+export const auditNow = jobId => postAdmin('/api/v3/admin/builds/' + encodeURIComponent(jobId) + '/audit-now', {});
 export const extendPark = jobId => postAdmin('/api/v3/admin/builds/' + encodeURIComponent(jobId) + '/extend-park', {});

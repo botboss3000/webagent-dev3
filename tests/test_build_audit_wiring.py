@@ -537,6 +537,9 @@ class FakeBroker:
     def _audit_thread(self, *args):
         return host.Broker._audit_thread(self, *args)
 
+    def _audit_item(self, audit_id):
+        return host.Broker._audit_item(self, audit_id)
+
     def _audit_diff(self, *args, **kwargs):
         return host.Broker._audit_diff(self, *args, **kwargs)
 
@@ -1000,6 +1003,7 @@ class DeployHoldTests(unittest.TestCase):
             jobs={"j1": {"job_id": "j1", "task_id": "task-a", "operation": "check", "status": "completed",
                          "created_at": 1, "log": "secret log"},
                   "j2": {"job_id": "j2", "task_id": "task-b", "operation": "check", "created_at": 2}},
+            _audit_item=lambda audit_id: next((i for i in fake.work.values() if i.get("audit_id") == audit_id), None),
             _audit_diff=lambda audit_id, path=None: "+draft line", _report_request=lambda *_: None,
             _audit_files=lambda audit_id: [{"path": "src/a.rs", "added": 1, "removed": 0}],
         )
@@ -3313,7 +3317,7 @@ def late_fault(criterion, harm, confidence="proven", text="Fix the check", evide
 
 
 class LateAuditTests(HostAuditRequestTests):
-    """docs/build-audit.md "Late audit": a release that went live without a pre-build verdict is audited afterwards."""
+    """docs/build-audit/late-audit.md: a release that went live without a pre-build verdict is audited afterwards."""
 
     def setUp(self):
         super().setUp()
@@ -3766,3 +3770,170 @@ class LateAuditTests(HostAuditRequestTests):
         self.assertEqual([row for row in self.store.open_audit_chats() if row["audit_id"] in late], [])
         # The pending poll above copied each late audit's state onto its release job.
         self.assertEqual({self.broker.jobs[job["job_id"]].get("late_audit") for _, job in cases}, {"waiting"})
+
+
+class AskedAuditTests(HostAuditRequestTests):
+    """docs/build-audit/late-audit.md: an administrator starts a late audit of any finished release."""
+
+    def setUp(self):
+        super().setUp()
+        self.broker._audit_config = lambda: audit.assignments(self.setting)
+        self.broker._incoming_lease = lambda trusted: None
+        self.broker._commit_changes = host.Broker._commit_changes
+        self.broker._audit_changes = lambda item: host.Broker._audit_changes(self.broker, item)
+        self.broker._late_audit_sync = lambda: host.Broker._late_audit_sync(self.broker)
+        self.broker.administrator = lambda trusted: trusted["user_id"] == "admin"
+        self.broker.lock = host.BrokerLock()
+        self.started = []
+        self.broker._audit_thread = lambda name, target, *args: self.started.append((target, args))
+        self.repo = Path(self.temp.name) / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        (self.repo / "a.txt").write_text("old\n")
+        (self.repo / "gone.txt").write_text("bye\n")
+        self.commit()
+        (self.repo / "a.txt").write_text("new\nlines\n")
+        (self.repo / "b.txt").write_text("added\n")
+        (self.repo / "gone.txt").unlink()
+        self.head = self.commit()
+        patcher = unittest.mock.patch.object(host, "SOURCE", self.repo)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.setting = self.repo / "config/system/build-audit.json"
+        self.setting.parent.mkdir(parents=True)
+        self.assign()
+        self.broker.work["task-A"] = {"task_id": "task-A", "summary": "Add b [origin=codex]", "user_id": "admin"}
+        self.job = {"job_id": "job-a", "task_id": "task-A", "status": "completed", "operation": "build_deploy",
+                    "changed_paths": ["a.txt"], "rebuild_closeout": {"commit": self.head}}
+        self.broker.jobs["job-a"] = self.job
+
+    def assign(self, **roles):
+        self.setting.write_text(json.dumps({"prebuild": "", "report": "", "auditor": "", "steward": "", **roles}))
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+                              capture_output=True, check=True, text=True).stdout.strip()
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def ask(self, user="admin"):
+        return host.Broker._audit_now(self.broker, {"job_id": "job-a"}, {"user_id": user})
+
+    def briefed(self):
+        while self.started:
+            target, args = self.started.pop(0)
+            target(*args)
+
+    def handout(self):
+        return host.Broker._late_audit_handout(self.broker, self.store.pending_launches())
+
+    def test_it_runs_with_the_auditors_off_and_reads_the_commit(self):
+        audit = self.ask()["audit_id"]
+        self.assertEqual(("waiting", True), (self.job["late_audit"], self.job["late_audit_asked"]))
+        self.assertEqual([], self.handout())  # its brief is not written yet
+        self.briefed()
+        [launch] = self.handout()
+        self.assertEqual(("build_auditor", "postbuild"), (launch["agent_id"], launch["role"]))
+        self.assertIn("an administrator asked for this audit", launch["message"])
+        self.assertIn("Add b", launch["message"])
+        self.assertNotIn("origin=codex", launch["message"])
+        item = host.Broker._audit_item(self.broker, audit)
+        self.assertEqual([("v3/a.txt", "old\n", "new\nlines\n"), ("v3/b.txt", "", "added\n"), ("v3/gone.txt", "bye\n", "")],
+                         host.Broker._audit_changes(self.broker, item))
+        self.assertEqual("1\tnew\n2\tlines", host.Broker._audit_draft_file(self.broker, item, "a.txt", 1)["text"])
+        with self.assertRaisesRegex(ValueError, "not in this release"):
+            host.Broker._audit_draft_file(self.broker, item, "gone.txt", 1)
+
+    def test_the_agent_the_setting_keeps_is_used_while_off_or_report_only(self):
+        for roles in ({"auditor": "agent-x"}, {"report": "agent-x", "auditor": "agent-old"}):
+            self.assign(**roles)
+            audit_id = self.ask()["audit_id"]
+            self.briefed()
+            self.assertEqual("agent-x", self.handout()[0]["agent_id"])
+            self.store.end_late(audit_id)
+
+    def test_a_waiting_automatic_late_audit_makes_room_and_a_running_one_does_not(self):
+        own = self.store.create_audit("task-A", "chat", None, ["a.txt"], "t")["id"]
+        self.store.snapshot_intent(own, [{"role": "user", "text": "Write the guide"}], {})
+        self.store.freeze_intent(own, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        self.store.record_timeout(own, "pre", "agent-pre")
+        self.store.mark_deployed(own, "job-a", late={"agent_id": "agent-pre", "message": "Late"})
+        self.job["audit_id"] = own
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET late_audit='running' WHERE id=?", (own,))
+        with self.assertRaisesRegex(ValueError, "already waiting or running"):
+            self.ask()
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET late_audit='waiting' WHERE id=?", (own,))
+        asked = self.ask()["audit_id"]
+        self.assertEqual("never", self.store.snapshot(own)["late_audit"])
+        self.assertEqual(("waiting", True), (self.job["late_audit"], self.job["late_audit_asked"]))
+        self.briefed()
+        self.assertEqual([asked], [row["audit_id"] for row in self.handout()])
+        pipeline = self.store.metrics(30)["pipeline"]
+        self.assertEqual((0, 1), (pipeline["late"]["waiting"], pipeline["late"]["never"]))
+
+    def test_a_proven_fault_never_says_the_release_was_not_audited(self):
+        audit_id = self.ask()["audit_id"]
+        self.briefed()
+        launch = self.handout()[0]
+        self.store.acknowledge_launch(launch["id"], "chat-1", "model")
+        cid = self.store.snapshot(audit_id)["criteria"][0]["id"]
+        self.store.record_verdict(audit_id, "post", "build_auditor", "revise", [{
+            **finding(cid, "not met", "Fix a.txt"), "harm": "broken behaviour", "confidence": "proven"}], launch_id=launch["id"])
+        [row] = self.store.late_faults(0)
+        self.assertTrue(row["asked"])
+        texts = [entry["issue_request"]["symptom"] for entry in self.store.pending_feedback()]
+        texts += [found["summary"] for found in host.Broker._late_audit_incidents(self.broker, time.time()).values()]
+        self.assertEqual(2, len(texts))
+        for text in texts:
+            self.assertIn("an administrator asked for", text.replace("An audit an", "an"))
+            self.assertNotIn("without an audit", text)
+
+    def test_the_chosen_auditor_is_used_and_one_audit_at_a_time(self):
+        self.assign(prebuild="agent-pre")
+        self.ask()
+        with self.assertRaisesRegex(ValueError, "already waiting or running"):
+            self.ask()
+        self.briefed()
+        self.assertEqual("agent-pre", self.handout()[0]["agent_id"])
+
+    def test_the_tasks_own_audits_never_meet_it(self):
+        asked = self.ask()["audit_id"]
+        self.assertIsNone(self.store.latest_for_task("task-A"))
+        self.assertEqual({}, self.store.states(["task-A"]))
+        self.assertNotEqual(asked, self.store.create_audit("task-A", None, None, ["a.txt"], "next")["id"])
+
+    def test_it_judges_what_the_release_was_judged_by(self):
+        first = self.store.create_audit("task-A", "chat", None, ["a.txt"], "t")["id"]
+        self.store.snapshot_intent(first, [{"role": "user", "text": "Write the guide"}], {})
+        self.store.freeze_intent(first, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        self.job["audit_id"] = first
+        snap = self.store.snapshot(self.ask()["audit_id"])
+        self.assertEqual(["guide"], [item["id"] for item in snap["criteria"]])
+
+    def test_what_it_refuses(self):
+        with self.assertRaises(PermissionError):
+            self.ask("someone")
+        self.job["rebuild_closeout"] = {}
+        with self.assertRaisesRegex(ValueError, "no commit"):
+            self.ask()
+        self.job.update(status="failed", rebuild_closeout={"commit": self.head})
+        with self.assertRaisesRegex(ValueError, "Only a finished release"):
+            self.ask()
+
+    def test_a_verdict_ends_it_and_the_job_says_so(self):
+        audit = self.ask()["audit_id"]
+        self.briefed()
+        launch = self.handout()[0]
+        self.store.acknowledge_launch(launch["id"], "chat-1", "model")
+        self.assertEqual("running", self.store.snapshot(audit)["late_audit"])
+        criteria = [item["id"] for item in self.store.snapshot(audit)["criteria"]]
+        self.store.record_verdict(audit, "post", "build_auditor", "pass", [finding(cid) for cid in criteria],
+                                  launch_id=launch["id"])
+        host.Broker._late_audit_sync(self.broker)
+        self.assertEqual("passed", self.job["late_audit"])
+        self.assertTrue(self.ask()["audit_id"])  # and it may be asked again

@@ -152,7 +152,7 @@ class CancelledDraftTests(unittest.TestCase):
             path.write_text("{}")
             with unittest.mock.patch.object(prune,"CONFIG",path):self.assertEqual(prune.cancelled_draft_keep(),691200)
 class LateAuditDraftTests(unittest.TestCase):
-    """docs/build-audit.md "Late audit": a completed release's draft stays while its late audit waits or runs."""
+    """docs/build-audit/late-audit.md: a completed release's draft stays while its late audit waits or runs."""
     def plan(self,now,late):
         with tempfile.TemporaryDirectory()as root:
             root=Path(root);jid="0845a771-30b4-4e94-9149-ec723040144f";key="a"*64

@@ -11,7 +11,8 @@ host = qm.host
 class TaskViewTests(unittest.TestCase):
     def broker(self, files, diff=""):
         work = {"task": {"audit_id": "audit", "workspace_path": "/unused/v3"}}
-        return types.SimpleNamespace(work=work, _audit_changes=lambda item: files if item.get("audit_id") == "audit" else [],
+        return types.SimpleNamespace(work=work, _audit_item=lambda audit_id: work["task"] if audit_id == "audit" else None,
+                                     _audit_changes=lambda item: files if item.get("audit_id") == "audit" else [],
                                      _audit_diff=lambda audit_id, path=None: diff)
 
     def test_the_file_list_counts_lines_and_carries_no_text(self):

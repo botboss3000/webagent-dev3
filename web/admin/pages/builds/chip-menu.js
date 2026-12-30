@@ -14,6 +14,8 @@ export const SLOP_PX = 8;
 const AFTER_OPEN_MS = 700;
 /** How far the chip may move before a scroll closes the panel. */
 const MOVED_PX = 4;
+/** After a redraw the page puts a sideways-scrolled strip back: a scroll this soon is the page's own. */
+const REDRAW_MS = 300;
 
 /** Whether a key press asks for the context menu: the Menu key, or Shift+F10. */
 export const isMenuKey = event => event.key === 'ContextMenu' || (event.key === 'F10' && Boolean(event.shiftKey) && !event.ctrlKey && !event.altKey && !event.metaKey);
@@ -24,7 +26,7 @@ export const moved = (before, now) => Math.hypot(now.left - before.left, now.top
 
 const make = (tag, className, text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
 
-/** The panel's content. `target` is {name, session, actions, controls (false when the task has ended), disabled, loading};
+/** The panel's content. `target` is {name, session, actions, controls (false when the task has ended and no release is left to audit), disabled, loading};
     `state` is what is kept across redraws: {asking, reason, busy, message, failed}. */
 export function menuBody({target, state, onAsk, onRun}) {
   const root = make('div', 'bq-menu');
@@ -91,12 +93,14 @@ export function createChipMenu({list, resolve, run, opened = () => {}}) {
     current.popover.place();
     const chip = chipOf(current.id);
     if (chip) current.at = chip.getBoundingClientRect();
+    current.drawn = Date.now();
   }
   // A scroll that carries the chip away closes the panel; the page's own redraws put the chips back in place and do not.
   function scrolled(event) {
     if (!current || current.popover.element.contains(event.target)) return;
     const chip = chipOf(current.id);
-    if (chip && moved(current.at, chip.getBoundingClientRect())) close();
+    if (!chip || !moved(current.at, chip.getBoundingClientRect())) return;
+    if (Date.now() - current.drawn < REDRAW_MS) current.at = chip.getBoundingClientRect(); else close();
   }
   function open(chip, point) {
     const id = chip.dataset.job;

@@ -1188,6 +1188,21 @@ class BuildTests(unittest.TestCase):
             host.release.promote_checkout(root,before,after,["v3/README.md"],host.context_digest,standalone=True)
         self.assertEqual("other writer",(root/"README.md").read_text())
 
+    def test_the_dashboard_says_that_a_late_audit_was_asked_for(self):
+        """The page read names its job fields twice: one left out there never reaches the card."""
+        dashboard = {"user_id": "admin", "administrator": True, "session_id": "00000000-0000-0000-0000-000000000000",
+                     "lease_until": time.time() + 30, "access_fingerprint": "a" * 64}
+        with self.broker.lock:
+            self.broker.jobs["asked"] = {
+                "job_id": "asked", "task_id": "asked-task", "operation": "build_deploy", "status": "completed",
+                "phase": "completed", "created_at": time.time(), "finished_at": time.time(), "user_id": "admin",
+                "workspace": dashboard["session_id"], "inputs_sha256": "a" * 64, "images": {}, "log": "",
+                "late_audit": "waiting", "late_audit_asked": True}
+            self.broker._dashboard_cache = None
+        jobs = self.call("v3_build_dashboard", trusted=dashboard, workspace=dashboard["session_id"])["jobs"]
+        row = next(job for job in jobs if job["job_id"] == "asked")
+        self.assertEqual(("waiting", True), (row["late_audit"], row["late_audit_asked"]))
+
     def test_dashboard_is_admin_scoped_and_reports_confirmed_milestones(self):
         job_id = self.build()["job_id"]
         terminal = self.wait({"job_id": job_id})

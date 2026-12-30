@@ -2,7 +2,7 @@
 import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
 import {holdView, settleHold} from './queue-hold.js';
-import {parkedView, extendPark} from './parked.js';
+import {parkedView, extendPark, auditNow} from './parked.js';
 import {clearAllCard, stewardLane} from './steward.js';
 import {resourceCards} from './resources.js';
 import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside, mergeLead, mergedFirst} from './lanes.js';
@@ -1044,17 +1044,17 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     render();
     if (openIds.has(jobId) && [null, document.body].includes(document.activeElement)) focusQueue('extend', jobId);
   }
-  // A finished card keeps its Controls while its task is still open; a live card always has them.
+  // A live card always has Controls. A finished one has them while its task is open or its release can be audited.
   // The task row of a group (the broker's open-task list, or read on its own) and the actions Controls offers for it; the
   // chip popover shows the same ones.
   const taskOf = group => (snapshot.scheduler?.tasks || []).find(row => row.label === group.task_id) || taskRows.get(group.task_id);
-  const actionsOf = (group, task) => cardActions({job: group.main, task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === group.main.job_id),
+  const actionsOf = (group, task) => cardActions({job: group.main, release: group.jobs?.find(job => !isCheck(job)), task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === group.main.job_id),
     phases: isActive(group.main) ? jobPhases(measured, group.main.job_id) : []});
   function controlsFor(group) {
     const main = group.main, open = controls?.jobId === main.job_id;
     const task = taskOf(group);
-    // A task the broker no longer lists has ended (released or abandoned): its Controls close.
-    if (!isActive(main) && !task) { if (open) controls = null; return null; }
+    // A task the broker no longer lists has ended (released or abandoned): its Controls close, unless a release is left to audit.
+    if (!isActive(main) && !task && !actionsOf(group, task).length) { if (open) controls = null; return null; }
     const onToggle = () => {
       controls = open ? null : {jobId: main.job_id, name: groupName(group)};
       queueStates.delete(main.job_id);
@@ -1117,6 +1117,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const kind = action.id.split(':')[0], phase = action.phase;
     if (kind === 'stop') return stopJob(job);
     if (kind === 'extend') { await extendPark(job.job_id); return 'Added 5 minutes.'; }
+    if (kind === 'audit') { await auditNow(action.jobId); return 'The audit starts within a minute. Its result shows on this card.'; }
     if (kind === 'settle') { await settleHold(holdView(job.hold), reason); return 'Settled. The queue starts again.'; }
     if (phase) {
       const args = {job_id: phase.job_id, phase_id: phase.phase_id, expected_revision: phase.revision || 0};
@@ -1173,9 +1174,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const shape = row ? {...group, main: {job_id: group.cardId, status: 'completed', summary: row.summary}} : group, task = taskOf(shape);
     const session = {...sessionOf(group.main)}, holder = links.owner(group.task_id);
     if (!session.href && (!session.name || session.name === holder.name)) Object.assign(session, holder);
-    const controlled = isActive(shape.main) || Boolean(task);
+    const actions = actionsOf(shape, task), controlled = isActive(shape.main) || Boolean(task) || actions.length > 0;
     return {name: groupName(group), session, controls: controlled, disabled: frozen(), loading: isActive(shape.main) && !measured,
-      actions: controlled ? actionsOf(shape, task) : [], group: shape, task};
+      actions, group: shape, task};
   }
   const chipMenu = createChipMenu({list, resolve: chipTarget,
     run: (id, action, reason, state) => { const target = chipTarget(id); if (target) return runControl(target.group, target.task, action, reason, state); },

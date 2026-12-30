@@ -13,7 +13,7 @@ chat that stays in one mode.
 |---|---|---|
 | `prebuild` | What does this change break? | Yes |
 | `dispute` | Is this claim true? | Yes |
-| `postbuild` | This is live and nobody audited it: what is already broken? | Yes: the late audit (`docs/build-audit.md`, "Late audit") |
+| `postbuild` | This is live and nobody audited it: what is already broken? | Yes: the late audit (`docs/build-audit/late-audit.md`) |
 
 Three places, each with one job:
 

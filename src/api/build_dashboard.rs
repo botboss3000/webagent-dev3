@@ -22,6 +22,7 @@ pub(super) fn admin_router() -> Router<App> {
         .route("/admin/builds/{job_id}/cancel", post(cancel))
         .route("/admin/builds/{job_id}/reconcile", post(reconcile))
         .route("/admin/builds/{job_id}/extend-park", post(extend_park))
+        .route("/admin/builds/{job_id}/audit-now", post(audit_now))
         .route("/admin/builds/{job_id}/queue", post(queue_move))
         .route("/admin/builds/tasks/{task_id}/control", post(task_control))
         .route("/admin/builds/leftovers/{id}/review", post(review_leftover))
@@ -90,6 +91,11 @@ pub(crate) async fn reconcile(
 /// The Builds page's +5 min on a parked release.
 pub(crate) async fn extend_park(State(app): State<App>, Path(job_id): Path<String>) -> Api {
     Ok(Json(dashboard::extend_park(&Host(&app), &job_id).await?))
+}
+
+/// The Builds page's "Audit now" on a finished release.
+pub(crate) async fn audit_now(State(app): State<App>, Path(job_id): Path<String>) -> Api {
+    Ok(Json(dashboard::audit_now(&Host(&app), &job_id).await?))
 }
 
 /// The Builds page's queue buttons: move a waiting job, or send a running release back.
@@ -265,7 +271,7 @@ mod tests {
                     .status()
             }
         };
-        for action in ["extend-park", "queue"] {
+        for action in ["extend-park", "audit-now", "queue"] {
             assert_eq!(
                 status(request(action, false, "expected")).await,
                 StatusCode::UNAUTHORIZED

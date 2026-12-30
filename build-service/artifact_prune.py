@@ -156,7 +156,7 @@ def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept
         # Counted from the cancel, and a day longer than the broker's own seven-day archive of stale tasks (#398), which needs it.
         last=jobs.get(t.get("job_id"),{})
         reopenable=t.get("status")=="closed" and last.get("status")=="cancelled" and now-max(finished,last.get("finished_at") or 0)<draft_keep
-        # A late audit still reads this release's draft (docs/build-audit.md "Late audit"), at most a day and a little.
+        # A late audit still reads this release's draft (docs/build-audit/late-audit.md), at most a day and a little.
         late=last.get("late_audit") in ("waiting","running") and now-(last.get("finished_at") or 0)<26*3600
         for path in [*([] if reopenable or late else [root/"coordination/trees"/key]),root/"checks"/key]:
             if old(path) and not blocked(path):out.append(path)

@@ -356,6 +356,14 @@ pub async fn extend_park(host: &dyn AdministrationHost, job_id: &str) -> Result<
     broker(host, "v3_build_extend_park", json!({"job_id":job_id})).await
 }
 
+/// Start a late audit of a finished release (the "Audit now" button), also while the auditors are off.
+pub async fn audit_now(host: &dyn AdministrationHost, job_id: &str) -> Result<Value, ApiError> {
+    if !valid_job_id(job_id) {
+        return Err(bad("Invalid build job identifier"));
+    }
+    broker(host, "v3_build_audit_now", json!({"job_id":job_id})).await
+}
+
 /// Move a waiting job in the build queue, or send a running release back to it (the Builds
 /// page's queue buttons). The broker's refusal says why a job may not move.
 pub async fn queue_move(

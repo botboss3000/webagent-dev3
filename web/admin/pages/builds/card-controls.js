@@ -4,6 +4,8 @@
 import {cardButton} from './queue-order.js';
 import {plainPhase} from './card-detail.js';
 import {holdView} from './queue-hold.js';
+import {goesLive} from './release-state.js';
+import {isCheck} from './sections.js';
 
 const SETTLED = new Set(['completed', 'failed', 'cancelled', 'stale']);
 const PAUSABLE = ['compile_test', 'compile_release', 'plugin_compile'];
@@ -14,14 +16,22 @@ const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 export const jobPhases = (phases, jobId) => Object.values(phases || {}).filter(phase => phase.job_id === jobId
   && ['running', 'recovery_required', ...HELD].includes(phase.state));
 
-// The actions for one card, in the order shown. `task` is the task's row in the broker's open-task list, `jobs` the
+// The actions for one card, in the order shown. `release` is the card's newest release, `task` is the task's row in the broker's open-task list, `jobs` the
 // task's jobs, `phases` this job's measured steps. Each: {id, label, about, why (set when it is off), ask (the
 // question before it runs, or null), confirm, reason (the text offered when the broker needs one), danger, phase}.
-export function cardActions({job, task, jobs = [], phases = []}) {
+export function cardActions({job, release, task, jobs = [], phases = []}) {
   const list = [];
   const hold = holdView(job.hold);
   if (hold?.action) list.push({id: 'settle', label: hold.label, about: 'Settles this release and starts the queue again.', why: '', ask: hold.ask, confirm: hold.label, reason: hold.reason});
   if (job.parking) list.push({id: 'extend', label: '+5 min', about: 'Gives its audit five more minutes.', why: job.parking.extendable ? '' : 'It has waited as long as allowed.', ask: null});
+  // The card's newest release, once it is live and nothing of the card runs. The broker says when it cannot be read.
+  if (release?.status === 'completed' && !isCheck(release) && (goesLive(release) || release.rebuild_closeout?.commit)
+    && ![job, ...jobs].some(other => !SETTLED.has(other.status))) {
+    // An automatic late audit that only waits makes room for one asked for here.
+    const under = release.late_audit === 'running' || release.late_audit === 'waiting' && release.late_audit_asked;
+    list.push({id: 'audit', label: 'Audit now', about: 'A build auditor reads this release for faults, also while auditors are off. The release stays as it is.',
+      why: under ? 'An audit of this release is ' + (release.late_audit === 'running' ? 'running.' : 'waiting to start.') : '', ask: null, jobId: release.job_id});
+  }
   const cancel = job.cancellation || {};
   const over = job.status === 'completed' || SETTLED.has(job.status) || ['uncertain', 'interrupted'].includes(job.status);
   if (cancel.available || (cancel.requested && !over)) {

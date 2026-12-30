@@ -88,6 +88,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 
 | Document | Summary | Status |
 | --- | --- | --- |
+| [Late audit](build-audit/late-audit.md) | Audits of releases that are already live — the automatic late audit of a release nobody judged, and "Audit now" on a build's card | living |
 | [Build audit: records, cards and tracker](build-audit/records.md) | What the build audit stores: the versioned intent record and its amendments, audit cards, shadow controls, tier log, feedback groups, accuracy and the performance tracker | living |
 | [Build audit: send-backs and disputes](build-audit/send-backs.md) | What happens after the build auditor sends a release back: repeat audits, questions to the user, recorded decisions, disputes and the messages a builder gets | living |
 

@@ -229,6 +229,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/builds"),
     none("/api/v3/admin/builds/{job_id}/cancel"),
     none("/api/v3/admin/builds/{job_id}/extend-park"),
+    none("/api/v3/admin/builds/{job_id}/audit-now"),
     none("/api/v3/admin/builds/{job_id}/queue"),
     none("/api/v3/admin/builds/{job_id}/reconcile"),
     none("/api/v3/admin/builds/{job_id}/result"),

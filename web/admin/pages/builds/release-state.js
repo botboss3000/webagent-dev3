@@ -43,7 +43,7 @@ export function fileGroups(paths = []) {
 const count = (number, one, many = one + 's') => number + ' ' + (number === 1 ? one : many);
 export const filesLine = groups => groups.map(group => group.name + ' (' + count(group.files.length, 'file') + ')').join(', ');
 
-// A release that went live without a pre-build verdict and its late audit (docs/build-audit.md "Late audit"):
+// A release that went live without a pre-build verdict and its late audit (docs/build-audit/late-audit.md):
 // {tone, word, text} for the broker's `late_audit`, or null for a missing or unknown word.
 const LATE_AUDIT = {
   waiting: {tone: null, word: '', text: 'This release went live without an audit. A late audit is tried every hour, for one day after the release.'},
@@ -52,7 +52,18 @@ const LATE_AUDIT = {
   faults: {tone: 'warning', word: 'faults found after release', text: 'This release went live without an audit. A late audit found proven faults; each one is an entry in the issue tracker.'},
   never: {tone: 'warning', word: 'never audited', text: 'This release was never audited.'},
 };
-export const lateAudit = job => (Object.hasOwn(LATE_AUDIT, job?.late_audit ?? '') ? LATE_AUDIT[job.late_audit] : null);
+// The same words for an audit someone asked for with "Audit now" (`late_audit_asked`).
+const ASKED_AUDIT = {
+  waiting: {tone: null, word: '', text: 'An audit was asked for. It starts as soon as no other audit of a live release runs.'},
+  running: {tone: null, word: '', text: 'An audit was asked for. The auditor is reading this release now.'},
+  passed: {tone: null, word: '', text: 'The audit that was asked for found no proven fault; what it could not check is in its verdict.'},
+  faults: {tone: 'warning', word: 'faults found after release', text: 'The audit that was asked for found proven faults; each one is an entry in the issue tracker.'},
+  never: {tone: null, word: '', text: 'The audit that was asked for gave no answer. Press Audit now to try again.'},
+};
+export const lateAudit = job => {
+  const words = job?.late_audit_asked ? ASKED_AUDIT : LATE_AUDIT;
+  return Object.hasOwn(words, job?.late_audit ?? '') ? words[job.late_audit] : null;
+};
 
 // The symbol of each tone, so no state is told by color alone.
 export const ICONS = {success: '✓', running: '●', ready: '◆', warning: '‖', danger: '!', idle: '○'};

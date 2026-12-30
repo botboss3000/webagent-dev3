@@ -90,14 +90,18 @@ LATE_BRIEF_PENDING = "(the late audit's brief is being written)"
 LATE_REFUSAL = "Not recorded: a late audit answers only pass or revise; nobody is waiting for it."
 LATE_SECTION = (
     "## This release is already live\n"
-    "Release {job} went live without a pre-build verdict ({why}). You are its only audit. The files of this task are "
-    "the released ones; prebuild_audit_task_view shows each diff and each finished file.\n"
+    "{about} The files of this task are the released ones; prebuild_audit_task_view shows each diff and each finished "
+    "file.\n"
     "Your verdict holds, changes and takes back nothing. Every fault with a harm and the confidence proven becomes one "
     "entry in the issue tracker, written from your evidence and required_change, so write both for a reader who has "
     "not seen this change.\n"
     "Answer revise when you found at least one such fault, else pass. Never answer ask or stop: nobody is waiting for "
     "you. A request you could not check gets the verdict unclear, and its evidence says what you could not check; never "
     "call it met.")
+LATE_ABOUT = "Release {job} went live without a pre-build verdict ({why}). You are its only audit."
+# An administrator pressed "Audit now" on the release's card.
+ASKED_ABOUT = ("Release {job} is live, and an administrator asked for this audit of it. Another auditor may have judged it "
+               "before: judge it afresh. Code released since then may differ from it; report only a fault that is still there.")
 # How the question of a stage without a verdict begins (record_timeout); only such a question may a repeat close.
 NO_VERDICT_QUESTIONS = ("The auditor could not run (", "The auditor did not reply in time")
 # What a required change is about. Only a finding that names real harm (or, from an older auditor, names nothing) sends
@@ -540,7 +544,8 @@ class AuditStore:
             if column not in columns:
                 self.db.execute("ALTER TABLE audits ADD COLUMN " + column + " TEXT")
         # Added for send-backs: the decisions the last pre-build launch was shown, auditor wait and the late audit.
-        for column, kind in (("decisions", "TEXT"), ("wait_seconds", "REAL"), ("late_audit", "TEXT")):
+        for column, kind in (("decisions", "TEXT"), ("wait_seconds", "REAL"), ("late_audit", "TEXT"),
+                             ("asked_commit", "TEXT")):
             if column not in columns:
                 self.db.execute("ALTER TABLE audits ADD COLUMN " + column + " " + kind)
         if "launch_id" not in {row[1] for row in self.db.execute("PRAGMA table_info(verdicts)")}:
@@ -603,7 +608,7 @@ class AuditStore:
         if not isinstance(task_id, str) or not task_id.strip():
             raise AuditError("task_id is required")
         existing = self.db.execute(
-            "SELECT id FROM audits WHERE task_id=? AND state NOT IN ('complete','stopped')",
+            "SELECT id FROM audits WHERE task_id=? AND state NOT IN ('complete','stopped') AND asked_commit IS NULL",
             (task_id,),
         ).fetchone()
         if existing:
@@ -642,7 +647,7 @@ class AuditStore:
     def latest_for_task(self, task_id):
         """The newest audit snapshot for one broker task, or None."""
         row = self.db.execute(
-            "SELECT id FROM audits WHERE task_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
+            "SELECT id FROM audits WHERE task_id=? AND asked_commit IS NULL ORDER BY created_at DESC,id DESC LIMIT 1",
             (str(task_id),),
         ).fetchone()
         return self.snapshot(row["id"]) if row is not None else None
@@ -653,7 +658,7 @@ class AuditStore:
         for task_id in {str(value) for value in task_ids if value}:
             row = self.db.execute(
                 "SELECT state,prebuild_verdict,postbuild_verdict FROM audits WHERE task_id=? "
-                "ORDER BY created_at DESC,id DESC LIMIT 1", (task_id,),
+                "AND asked_commit IS NULL ORDER BY created_at DESC,id DESC LIMIT 1", (task_id,),
             ).fetchone()
             if row is not None:
                 found[task_id] = {"state": row["state"], "prebuild": row["prebuild_verdict"],
@@ -1007,7 +1012,7 @@ class AuditStore:
     def mark_deployed(self, audit_id, job_id=None, late=None):
         """Move a pre-build-passed audit to deployed, where post-build auditing applies. With late ({agent_id,
         message}) the release went live without a pre-build verdict: its late audit waits an hour for its first try
-        (docs/build-audit.md "Late audit"); an empty message (the draft could not be read) means it is never audited."""
+        (docs/build-audit/late-audit.md); an empty message (the draft could not be read) means it is never audited."""
         row = self._audit(audit_id)
         if row["state"] != "prebuild_passed":
             raise AuditError("only a passed pre-build audit may enter deployment")
@@ -1169,16 +1174,61 @@ class AuditStore:
         return self.launch_view(launch_id)
 
     def late_marks(self, since):
-        """[{job_id, late_audit}] of late audits changed since `since`, for the release's job record."""
-        rows = self.db.execute("SELECT job_id,late_audit FROM audits WHERE late_audit IS NOT NULL AND job_id IS NOT NULL "
-                               "AND updated_at>=?", (since,))
-        return [{"job_id": row["job_id"], "late_audit": row["late_audit"]} for row in rows]
+        """[{job_id, late_audit, asked}] of late audits changed since `since`, for the release's job record: each
+        release's newest one, asked when an administrator started it."""
+        rows = self.db.execute("SELECT job_id,late_audit,asked_commit FROM audits WHERE late_audit IS NOT NULL AND job_id "
+                               "IS NOT NULL AND updated_at>=? ORDER BY created_at,rowid", (since,))
+        return list({row["job_id"]: {"job_id": row["job_id"], "late_audit": row["late_audit"],
+                                     "asked": row["asked_commit"] is not None} for row in rows}.values())
+
+    def open_asked(self, job, task_id, commit, agent_id, messages):
+        """An administrator asks for a late audit of one released job (docs/build-audit/late-audit.md): an audit of its
+        own, so the task's other audits and its next release never meet it. It judges the requests the release was
+        judged by, else `messages`, and its first try is due at once. Its brief is written after this. An automatic late
+        audit that only waits makes room for it: with the auditors off it would wait a day and never run."""
+        earlier = self.db.execute("SELECT * FROM audits WHERE id=?", (job.get("audit_id"),)).fetchone()
+        under = self.db.execute("SELECT id,late_audit,asked_commit FROM audits WHERE job_id=? AND late_audit IN "
+                                "('waiting','running')", (job["job_id"],)).fetchall()
+        if any(row["late_audit"] == "running" or row["asked_commit"] is not None for row in under):
+            raise AuditError("An audit of this release is already waiting or running.")
+        for row in under:
+            self.end_late(row["id"])
+        tier, reasons, files = starting_tier(job.get("changed_paths") or [])
+        audit_id, now = "aud-" + uuid.uuid4().hex[:16], _now()
+        judged = dict(earlier) if earlier is not None and earlier["raw_messages"] and earlier["intent_version"] else None
+        if judged is None:
+            judged = {"raw_messages": _canonical(messages), "request_source": "summary", "intent_version": 1}
+            versions = [(1, _canonical(intent_criteria(messages)), "broker", "The task's own summary", now)]
+        else:
+            versions = [tuple(row) for row in self.db.execute(
+                "SELECT version,criteria,approver,reason,created_at FROM intent_versions WHERE audit_id=?", (earlier["id"],))]
+        kept = ("raw_messages", "task_list", "cited_requests", "part", "other_requests", "request_source", "later_messages",
+                "decisions", "intent_version", "session_id", "title")
+        row = {"id": audit_id, "task_id": task_id, "job_id": job["job_id"], "state": "postbuilding", "tier": tier,
+               "tier_reasons": _canonical(reasons), "tier_files": _canonical(files), "late_audit": "waiting",
+               "asked_commit": commit, "created_at": now, "updated_at": now,
+               **{key: judged[key] for key in kept if judged.get(key) is not None}}
+        with self.db:
+            self.db.execute("INSERT INTO audits(" + ",".join(row) + ") VALUES(" + ",".join("?" * len(row)) + ")",
+                            tuple(row.values()))
+            self.db.executemany("INSERT INTO intent_versions(audit_id,version,criteria,approver,reason,created_at) "
+                                "VALUES(?,?,?,?,?,?)", [(audit_id, *version) for version in versions])
+            self._insert_launch(self._audit(audit_id), "postbuild", "post", agent_id, LATE_BRIEF_PENDING, "launch", None, now,
+                                now + LATE_AUDIT_SECONDS, now)
+        return audit_id
+
+    def asked(self, audit_id):
+        """{audit_id, task_id, job_id, audit_commit} of an audit an administrator asked for, else None."""
+        row = self.db.execute("SELECT task_id,job_id,asked_commit FROM audits WHERE id=? AND asked_commit IS NOT NULL",
+                              (audit_id,)).fetchone()
+        return row and {"audit_id": audit_id, "task_id": row["task_id"], "job_id": row["job_id"],
+                        "audit_commit": row["asked_commit"]}
 
     def late_faults(self, since):
         """Late audits whose newest post-build verdict since `since` found proven faults, with each fault's entry."""
         found = []
         for row in self.db.execute(
-                "SELECT a.id,a.task_id,a.job_id,MAX(v.created_at) AS at FROM audits a JOIN verdicts v ON v.audit_id=a.id "
+                "SELECT a.id,a.task_id,a.job_id,a.asked_commit,MAX(v.created_at) AS at FROM audits a JOIN verdicts v ON v.audit_id=a.id "
                 "AND v.stage='post' WHERE a.late_audit='faults' GROUP BY a.id HAVING MAX(v.created_at)>=? ORDER BY at",
                 (since,)).fetchall():
             faults = []
@@ -1189,7 +1239,7 @@ class AuditStore:
                 faults.append({"number": item["number"], "harm": finding.get("harm"), "entry": item["issue_entry"],
                                "text": finding.get("required_change") or ""})
             found.append({"audit_id": row["id"], "task_id": row["task_id"], "job_id": row["job_id"], "at": row["at"],
-                          "faults": faults})
+                          "asked": row["asked_commit"] is not None, "faults": faults})
         return found
 
     def register_auditor(self, audit_id, role, agent_id, ability, model, family=None):
@@ -2991,7 +3041,8 @@ class AuditStore:
                 "labels": [FEEDBACK_LABEL], "issue_request": request,
             })
         for row in self.db.execute(
-                "SELECT f.audit_id,f.number,f.position,v.findings,a.task_id,a.job_id FROM audit_findings f JOIN verdicts v "
+                "SELECT f.audit_id,f.number,f.position,v.findings,a.task_id,a.job_id,a.asked_commit FROM audit_findings f "
+                "JOIN verdicts v "
                 "ON v.id=f.verdict_id JOIN audits a ON a.id=f.audit_id WHERE a.late_audit='faults' AND v.stage='post' AND "
                 "f.issue_entry IS NULL ORDER BY v.created_at,f.number").fetchall():
             pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + str(row["number"]),
@@ -3453,6 +3504,7 @@ class AuditStore:
         for verdict in verdicts:
             if verdict["stage"] == "pre":
                 newest_pre[verdict["audit_id"]] = verdict
+        audits = [row for row in audits if row["asked_commit"] is None]  # "Audit now" is no release of its own
         released = [row for row in audits if row["job_id"] is not None]
         late = {key: 0 for key in ("waiting", "running", "passed", "faults", "never")}
         for row in audits:
@@ -3636,7 +3688,7 @@ _AUDITOR_DETAILS = {
     "postbuild": {
         "name": "Post-build Auditor",
         "description": "Separate auditor agent that judges the deployed change against the frozen intent record.",
-        # A late audit: the Build Auditor's postbuild mode says how to judge (docs/build-audit.md "Late audit").
+        # A late audit: the Build Auditor's postbuild mode says how to judge (docs/build-audit/late-audit.md).
         "instructions": "",
         "tools": ["prebuild_audit_verdict"],
     },
@@ -3875,7 +3927,8 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     lines.append("Starting tier: " + record["tier"] + " ("
                  + "; ".join(record.get("tier_reasons") or []) + ").")
     if late:
-        lines.extend(["", LATE_SECTION.format(job=str(late["job_id"])[:8], why=late["why"])])
+        about = (ASKED_ABOUT if late.get("asked") else LATE_ABOUT).format(job=str(late["job_id"])[:8], why=late["why"])
+        lines.extend(["", LATE_SECTION.format(about=about)])
     lines.append("")
     lines.append("## Frozen intent record v" + str(record.get("intent_version") or 1))
     for item in criteria or []:
@@ -4050,8 +4103,9 @@ def _late_issue(row):
     request = {
         "action": "submit", "kind": "bug", "feature": _cut_bytes(item.get("area") or "General", 120),
         "title": _cut_bytes("Late audit of " + task + ": " + " ".join(change.split()), 200),
-        "symptom": _cut_bytes("Release " + job[:8] + " of task " + task + " went live without an audit. A later audit "
-                              "found proven harm (" + harm + ").\nWhat must change: " + change, 8000),
+        "symptom": _cut_bytes("Release " + job[:8] + " of task " + task + (
+            " is live. An audit an administrator asked for " if row["asked_commit"] is not None else
+            " went live without an audit. A later audit ") + "found proven harm (" + harm + ").\nWhat must change: " + change, 8000),
         "evidence": _cut_bytes(item.get("evidence") or "", 8000 - len(tail.encode())) + tail,
         "error_signature": "late-audit:" + key,
     }
@@ -4154,7 +4208,8 @@ CREATE TABLE IF NOT EXISTS audits (
   updated_at REAL NOT NULL,
   decisions TEXT,
   wait_seconds REAL,
-  late_audit TEXT
+  late_audit TEXT,
+  asked_commit TEXT
 );
 CREATE TABLE IF NOT EXISTS intent_versions (
   audit_id TEXT NOT NULL REFERENCES audits(id),

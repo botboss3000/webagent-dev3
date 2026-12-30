@@ -51,16 +51,8 @@ An unassigned pre-build stage launches no auditor and leaves no verdict row, job
 
 ## Late audit
 
-A release that goes live without a pre-build verdict is audited afterwards (`AuditStore.unaudited`: its newest pre-build verdict timed out, because the auditor crashed, was too slow, never started, audits were paused, or the user let a high-tier release go). It never holds, reverts, moves or sends back anything.
-
-- **When.** `_audit_released` asks `_late_audit_launch` for the brief and `mark_deployed(late=…)` stores the audit as `postbuilding` with `late_audit` `waiting` and one pending `postbuild` launch. The first try comes an hour after the release (`LATE_TRY_SECONDS`), or at once when any real pre-build verdict shows that audits work again (`late_due_now`); then hourly, each try a new launch row (the app keys the chat by launch id), until 24 hours after the release (`LATE_AUDIT_SECONDS`), when it becomes `never`. A crashed or slow try waits for the next one (`_late_next`); the short retries do not apply. A release whose pre-build stage is unassigned, or that has no pre-build verdict at all, gets none.
-- **Who.** The current pre-build auditor in its `postbuild` mode, with the same requests, decisions, later messages and settled findings, every changed path of the release, and the section "This release is already live" (`LATE_SECTION`). One late audit runs at a time, beside the three blocking auditors, and takes none of their places (`_late_audit_handout`, action `pending`); it never stops the automatic reruns (`open_launch_count`). A release whose draft is gone (no `baseline.tar`) is never audited; the artifact pruner keeps the draft while a late audit waits or runs, at most 26 hours. The brief reads the draft and its diff, so it is written in a short thread outside the broker lock (`_late_audit_brief`; every read of the audit store happens under the lock first); until then the launch holds a placeholder and is not handed out. A brief that fails ends the late audit as `never`; a placeholder older than 10 minutes (`LATE_BRIEF_STALE_SECONDS`, a broker restart or a lost thread) is written again once, then the late audit ends as `never`. A task the broker no longer knows, or whose draft is gone, ends as `never` at once (the broker's task table keeps closed tasks, so in practice only the draft can go).
-- **Verdicts.** Only `pass` or `revise`; `ask` and `stop` are refused with "Not recorded: a late audit answers only pass or revise; nobody is waiting for it." Either ends it: `faults` when a finding is unmet, harmful and `proven`, else `passed` (a pass may hold `unclear` findings; the pages say "no proven fault", never "passed"). No card, send-back, fix round or message to the builder or the operator board.
-- **Faults.** Each proven fault gets the audit's next finding number and becomes one bug entry in the issue tracker (`pending_feedback`, signature `late-audit:AUDIT#N`, priority high for security or data loss), filed once (`feedback_filed` with `AUDIT#N`). A builder who disagrees closes the entry as not a fault and names the code line or request that proves it. Administrators see the Steward problem "Late audit found a fault in a live release" (`late_audit_fault`, `_late_audit_incidents`) for 7 days or until cleared; it starts no Steward run.
-- **The five words** on the release job (`late_audit`, copied by `_late_audit_sync`): `waiting`, `running`, `passed`, `faults`, `never`. A new release of the same task sets a waiting or running one to `never`. Report-only audits get none.
-- **Known gap.** An install let through because the broker could not be reached has no pre-build verdict row, so it is not audited late and not listed.
-
-Tests: `tests/test_build_audit_wiring.py` (`LateAuditTests`), `tests/test_artifact_prune.py` (`LateAuditDraftTests`), `tests/test_builds_dashboard.py`.
+A release that went live without a pre-build verdict is audited afterwards, and an administrator can have any release audited with
+**Audit now**. Neither holds or changes the release: [build-audit/late-audit.md](build-audit/late-audit.md).
 
 ## Local operator releases
 
@@ -85,8 +77,8 @@ Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
   model, in the mode each launch names: `prebuild` validates the frozen intent and the change
   against the user's raw request (the raw request wins), `dispute` checks contested findings,
   `postbuild` runs the late audit.
-- **Late audit** (role `postbuild`): the Build Auditor in its `postbuild` mode, only for a release no pre-build
-  verdict judged (see "Late audit"). A release with a pre-build verdict completes when it deploys (`postbuild_verdict` `skipped`).
+- **Late audit** (role `postbuild`): the Build Auditor in its `postbuild` mode, for a release no pre-build
+  verdict judged, or for any finished release when an administrator presses **Audit now** (see "Late audit"). A release with a pre-build verdict completes when it deploys (`postbuild_verdict` `skipped`).
 - **Broker**: owns state, timing, gates, card delivery, feedback and shadow agreement.
   The broker orchestrates and never calls a model itself.
 
@@ -154,7 +146,7 @@ unassigned ("Unassigned stages"); with no pre-build auditor assigned no release 
 builds run unaudited. Old `postbuild`, `second` and `docs` keys are still accepted by the validator
 and ignored. Two optional keys hold no release: `report` (the report-only
 auditor) and `steward` (Broker Steward); a third, `auditor`, is the agent the Builds page
-keeps for the Build Auditor, and nothing runs from it. `config/system/build-audit.settings.json`
+keeps for the Build Auditor; only **Audit now** starts it. `config/system/build-audit.settings.json`
 has no descriptors; every key is excluded with a reason, so All Settings and the configuration composer cannot turn Blocking on. The file saves through the admin configuration API
 (`GET/PUT /api/v3/admin/configuration/build_audit`) with a digest fence; its validator
 is `crates/modules/configuration/src/build_audit.rs`.

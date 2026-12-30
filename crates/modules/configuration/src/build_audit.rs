@@ -7,7 +7,7 @@ pub const ROLES: [&str; 1] = ["prebuild"];
 
 /// Roles that hold no release, each optional; empty or absent starts none: the agent the app starts for Broker Steward
 /// runs, the report-only auditor, whose verdicts are recorded and never acted on, and `auditor`, the agent the Builds
-/// page remembers for the Build Auditor. Nothing runs from `auditor`. `postbuild`, `second` and `docs` are retired
+/// page remembers for the Build Auditor. Only "Audit now" on a release's card starts `auditor`. `postbuild`, `second` and `docs` are retired
 /// stages: ignored, not refused, because an older file or a Builds page that is still open holds them.
 pub const OPTIONAL_ROLES: [&str; 6] = [
     "steward",

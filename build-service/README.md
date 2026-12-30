@@ -2123,7 +2123,7 @@ are then simply never read.
 
 ## Audit gate and progress notes
 
-A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor. A release that goes live without a pre-build verdict is audited afterwards and never held; its job's `late_audit` says `waiting`, `running`, `passed`, `faults` or `never` (`docs/build-audit.md` "Late audit").
+A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor. A release that goes live without a pre-build verdict is audited afterwards and never held; its job's `late_audit` says `waiting`, `running`, `passed`, `faults` or `never` (`docs/build-audit/late-audit.md`).
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 
@@ -3029,7 +3029,7 @@ the job folder) for `scheduler.cancelled_draft_keep_seconds` (default 691200, 8 
 days). That is a day longer than the stale-task deletion (#398) waits, so that pass still finds the draft and can log its files. When a draft
 is gone, `reopen` says so and leaves the task closed (#561). A failed release's job folder is kept for the same time and
 until its task is abandoned, forgotten, or completed by a later release whose closeout is settled; uncertain and interrupted releases are never removed by age. A completed release whose late audit waits or runs
-(`late_audit` on its job) keeps its draft too, at most 26 hours after it finished (`docs/build-audit.md` "Late audit").
+(`late_audit` on its job) keeps its draft too, at most 26 hours after it finished (`docs/build-audit/late-audit.md`).
 
 A release that promoted its source but whose closeout never finished (the job ended before
 the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is

@@ -172,4 +172,7 @@ test('a late audit has one line for each word, warnings only for faults and neve
   assert.match(lateAudit({late_audit: 'passed'}).text, /no proven fault; what it could not check is in its verdict\.$/);
   assert.equal(lateAudit({late_audit: 'never'}).text, 'This release was never audited.');
   for (const job of [{}, null, {late_audit: 'later'}, {late_audit: 'toString'}]) assert.equal(lateAudit(job), null);
+  // One that was asked for never says the release went live without an audit.
+  for (const word of ['waiting', 'running', 'passed', 'faults', 'never']) assert.match(lateAudit({late_audit: word, late_audit_asked: true}).text, /asked for/);
+  assert.equal(lateAudit({late_audit: 'never', late_audit_asked: true}).tone, null);
 });

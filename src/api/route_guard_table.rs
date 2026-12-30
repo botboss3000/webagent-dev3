@@ -280,6 +280,7 @@ POST /api/v3/admin/builds/leftovers/{id}/review
 POST /api/v3/admin/builds/scheduler
 POST /api/v3/admin/builds/steward/dismiss
 POST /api/v3/admin/builds/tasks/{task_id}/control
+POST /api/v3/admin/builds/{job_id}/audit-now
 POST /api/v3/admin/builds/{job_id}/cancel
 POST /api/v3/admin/builds/{job_id}/extend-park
 POST /api/v3/admin/builds/{job_id}/queue

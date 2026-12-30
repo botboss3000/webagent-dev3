@@ -37,6 +37,8 @@ const server=http.createServer(async(req,res)=>{
   reply({});return;}
  let m=/^\/api\/v3\/admin\/builds\/([^/]+)\/cancel$/.exec(url.pathname);
  if(m&&req.method==='POST'){calls.push({what:'cancel',job:m[1],body:await body()});jobs=jobs.map(j=>j.job_id===m[1]?{...j,status:'cancelled',finished_at:now,cancellation:{}}:j);reply({disposition:'cancelled'});return;}
+ m=/^\/api\/v3\/admin\/builds\/([^/]+)\/audit-now$/.exec(url.pathname);
+ if(m&&req.method==='POST'){calls.push({what:'audit',job:m[1]});jobs=jobs.map(j=>j.job_id===m[1]?{...j,late_audit:'waiting',late_audit_asked:true}:j);reply({status:'waiting'});return;}
  m=/^\/api\/v3\/admin\/builds\/tasks\/([^/]+)\/control$/.exec(url.pathname);
  if(m&&req.method==='POST'){const b=await body();calls.push({what:'control',task:m[1],body:b});tasks=b.action==='suspend'?tasks.map(t=>t.label===m[1]?{...t,scopes:[]}:t):tasks.filter(t=>t.label!==m[1]);reply({status:'done'});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){reply({id:'build_audit',config:{},digest:'d'});return;}
@@ -219,6 +221,43 @@ try{
    assert.equal(await page.locator('#tab-builds .task-panel').count(),0,'the release after a long press opens no card');
    assert.equal(await popoverOpen(page),true);
   }
+
+  // Audit now: on a live release whose task has ended (no other control is left), and on one whose task is still open, where the
+  // card stands in with a job of its own. Both the card and the panel offer it, and the request names the release.
+  calls.length=0;
+  await page.keyboard.press('Escape');
+  await popoverGone(page);
+  const done=(id,task)=>job(id,task,'completed',{phase:'completed',finished_at:now-30,rebuild_closeout:{status:'complete',commit:'c'.repeat(40)}});
+  jobs=[done('job-live','ended-task'),done('job-open','idle-task')];
+  await redraw(page);
+  await page.locator(chipSel('job-live')).first().click({button:'right'});
+  await page.waitForSelector('.popover.is-open [data-queue="do-audit"]');
+  facts=await panelFacts(page);
+  assert.match(facts.text,/controls[\s\S]*Audit now[\s\S]*also while auditors are off/i);
+  assert.doesNotMatch(facts.text,/Release claims|Abandon/);
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/audit-now-'+(mobile?'phone':'desktop')+'.png'});
+  await page.locator('.popover [data-queue="do-audit"]').click();
+  await until(page,()=>/The audit starts within a minute/.test(document.querySelector('.popover')?.innerText||''),'the answer in the panel');
+  assert.deepEqual(calls.map(c=>[c.what,c.job]),[['audit','job-live']]);
+  assert.equal(await page.locator('.popover [data-queue="do-audit"]').isDisabled(),true,'one at a time');
+  await page.keyboard.press('Escape');
+  await popoverGone(page);
+  await page.locator(chipSel('job-live')).first().click();
+  await page.waitForSelector('#tab-builds .task-panel [data-queue="controls"]');
+  assert.match(await page.locator('#tab-builds .task-panel').innerText(),/An audit was asked for/);
+  await page.locator('#tab-builds .task-panel [data-queue="controls"]').click();
+  await page.waitForSelector('#tab-builds .tp-controls [data-queue="do-audit"]');
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/audit-now-card-'+(mobile?'phone':'desktop')+'.png'});
+  await page.locator(chipSel('job-live')).first().click();
+  await until(page,()=>!document.querySelector('#tab-builds .task-panel'),'the card to close');
+  calls.length=0;
+  const openChip=await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .qchip')].find(c=>/idle-task/.test(c.textContent))?.dataset.job);
+  await page.locator(chipSel(openChip)).first().click({button:'right'});
+  await page.waitForSelector('.popover.is-open [data-queue="do-audit"]');
+  assert.match((await panelFacts(page)).text,/Audit now[\s\S]*Release claims/);
+  await page.locator('.popover [data-queue="do-audit"]').click();
+  await until(page,()=>/The audit starts within a minute/.test(document.querySelector('.popover')?.innerText||''),'the answer for the open task');
+  assert.deepEqual(calls.map(c=>[c.what,c.job]),[['audit','job-open']]);
   assert.equal(errors.length,0);
   await context.close();
  }

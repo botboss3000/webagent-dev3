@@ -41,3 +41,22 @@ test('a compile can pause, resume and change rank within its limits', () => {
   assert.deepEqual(jobPhases(phase('running', 'test'), 'other'), []);
   assert.ok(by(cardActions({job: running, phases: jobPhases(phase('running', 'test', 2), 'r')}))['raise:p'].why);
 });
+
+test('a finished release can be audited, once at a time; a check, a running or a failed job cannot', () => {
+  const live = {job_id: 'r', status: 'completed', operation: 'build_deploy'};
+  const audit = more => by(cardActions({job: {...live, ...more}, release: {...live, ...more}})).audit;
+  assert.equal(audit().label, 'Audit now');
+  assert.equal(audit().why, '');
+  assert.equal(audit({late_audit: 'passed'}).why, '');
+  assert.match(audit({late_audit: 'running'}).why, /running/);
+  assert.match(audit({late_audit: 'waiting', late_audit_asked: true}).why, /waiting/);
+  assert.equal(audit({late_audit: 'waiting'}).why, '');
+  for (const more of [{status: 'running'}, {status: 'failed'}, {operation: 'check'}]) assert.equal(audit(more), undefined);
+  assert.ok(audit({operation: 'other', rebuild_closeout: {commit: 'c'}}));
+  // The card of an open task stands in with a job of its own: the release is still the one audited. Not while another job runs.
+  const stand = {job_id: 'task:t', status: 'completed'};
+  assert.equal(by(cardActions({job: stand, release: live, task})).audit.jobId, 'r');
+  assert.equal(by(cardActions({job: stand, release: live, task, jobs: [live, {job_id: 'c', status: 'running'}]})).audit, undefined);
+  // Without an open task the audit is all there is.
+  assert.deepEqual(cardActions({job: live, release: live, jobs: [live]}).map(action => action.id), ['audit']);
+});
