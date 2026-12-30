@@ -789,6 +789,20 @@ fn a_none_marker_resolves_to_null_and_agent_styles_travel_with_the_document() {
     assert!(plain.document.get("styles").is_none());
 }
 
+/// An agent saved before `session-shelf` became `session-button` keeps its button and its look.
+#[test]
+fn an_overlay_with_the_old_session_button_id_keeps_its_look() {
+    let overlay = json!({"header": {"common": {
+        "rows": [{"left": ["session-shelf"], "center": [], "right": []}],
+        "controls": {"session-shelf": {"surface": {"fill": "tint"}}}}}});
+    let resolved = resolve_file(&real_base(), "chat-header.json", "desktop", &overlay)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.dropped, Vec::<String>::new());
+    let look = &resolved.document["controls"]["session-shelf"];
+    assert_eq!(look["surface"]["fill"], "tint");
+}
+
 #[test]
 fn an_unknown_control_is_dropped_and_reported_once() {
     let base = fixed_base();

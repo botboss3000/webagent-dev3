@@ -1545,7 +1545,11 @@ async fn scope_request(
                 // Another agent's chat is refused, also when that agent cannot be read any more.
                 let chat = app.store.shared_directory(&id).await.ok().flatten();
                 let others = chat.is_some_and(|chat| chat["agent_id"] != agent);
-                return Err(if others { denied() } else { chat_refused(error) });
+                return Err(if others {
+                    denied()
+                } else {
+                    chat_refused(error)
+                });
             }
         };
         website_action(app, request, &parts, &access).await?;
@@ -4361,7 +4365,12 @@ mod shared_scope_tests {
         // 56: links, people and the answer to the agent's request for help. Before them 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
         // level in `website_action`. Before them 38: a signed-in person answers their own issue
         // report card in the widget; the handler refuses guests.
-        assert_eq!(listed.len(), 56);
+        assert_eq!(
+            listed.len(),
+            56,
+            "the routes a website chat may call changed: confirm that with the user, then set this count and \
+             `allowed.len()` in src/api/credential_routes_tests.rs"
+        );
         // The widget opens its visitor's Main Chat with its own agent only.
         assert_eq!(
             call("POST", "/api/v3/models/agents/other-agent/main-chat/open")

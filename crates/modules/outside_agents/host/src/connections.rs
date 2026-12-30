@@ -5,7 +5,7 @@ use crate::fixed::shown_end;
 use crate::hold::hold_key;
 use crate::routes::Door;
 use crate::standing::standing;
-use crate::store::{connection, connection_of, end, mark_stopped, unstopped, Unstopped};
+use crate::store::{connection, connection_of, end, mark_stopped, unstopped, Unstopped, COLUMNS};
 use anyhow::Result;
 use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
@@ -35,11 +35,10 @@ pub(crate) fn time() -> Result<i64> {
 /// those whose basis is gone, as any use of them would.
 pub(crate) async fn listed(store: &Store, now: i64) -> Result<Value> {
     let user = store.current_user_id();
-    let rows = sqlx::query(
-        "SELECT * FROM outside_connections WHERE user_id=? AND ended_at IS NULL AND expires_at>? \
-         ORDER BY created_at DESC,rowid DESC LIMIT ?",
-    )
-    .persistent(false)
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_connections c WHERE user_id=? AND ended_at IS NULL \
+         AND expires_at>? ORDER BY created_at DESC,rowid DESC LIMIT ?"
+    ))
     .bind(user)
     .bind(now)
     .bind(i64::try_from(LISTED + 1)?)
@@ -53,11 +52,10 @@ pub(crate) async fn listed(store: &Store, now: i64) -> Result<Value> {
 /// The same with one agent: everybody's for a person who manages it, otherwise only their own.
 pub(crate) async fn listed_of(store: &Store, agent: &str, now: i64) -> Result<Value> {
     let manage = manages(store, agent).await;
-    let rows = sqlx::query(
-        "SELECT * FROM outside_connections WHERE agent_id=? AND (?2 OR user_id=?3) \
-         AND ended_at IS NULL AND expires_at>?4 ORDER BY created_at DESC,rowid DESC LIMIT ?5",
-    )
-    .persistent(false)
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_connections c WHERE agent_id=? AND (?2 OR user_id=?3) \
+         AND ended_at IS NULL AND expires_at>?4 ORDER BY created_at DESC,rowid DESC LIMIT ?5"
+    ))
     .bind(agent)
     .bind(manage)
     .bind(store.current_user_id())

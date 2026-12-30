@@ -1,5 +1,5 @@
 //! How a connection stands now: its own record, then the person's present rights.
-use crate::store::{connection, connection_of, digest, end};
+use crate::store::{connection, connection_of, digest, end, COLUMNS};
 use anyhow::Result;
 use webagent_access::{outside_access::Settings, Principal};
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
@@ -29,13 +29,10 @@ pub async fn check(
     resource: &str,
     now: i64,
 ) -> Result<Option<Standing>> {
-    // A process that starts before the API adds a column must see the table's current shape on
-    // its next read, not a cached `SELECT *` statement prepared before the migration.
-    let row = sqlx::query(
-        "SELECT c.* FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
-         WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>?",
-    )
-    .persistent(false)
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
+         WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>?"
+    ))
     .bind(digest(token))
     .bind(now)
     .fetch_optional(&store.app_pool)
@@ -89,11 +86,11 @@ pub async fn carried_on(store: &StorageStore, id: &str, now: i64) -> Result<Carr
         Standing::Ended(EndReason::Expired) => {}
         Standing::Ended(_) => return Ok(Carried::Ended),
     }
-    let row = sqlx::query(
-        "SELECT * FROM outside_connections WHERE user_id=? AND agent_id=? AND way=? AND line_id=? \
-         AND ended_at IS NULL AND expires_at>? ORDER BY created_at DESC,rowid DESC LIMIT 1",
-    )
-    .persistent(false)
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_connections c WHERE user_id=? AND agent_id=? AND way=? \
+         AND line_id=? AND ended_at IS NULL AND expires_at>? \
+         ORDER BY created_at DESC,rowid DESC LIMIT 1"
+    ))
     .bind(&first.user_id)
     .bind(&first.agent_id)
     .bind(first.way.as_str())

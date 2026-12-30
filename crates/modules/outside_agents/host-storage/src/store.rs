@@ -80,6 +80,12 @@ pub struct Sealed {
     pub basis: Basis,
 }
 
+/// The columns `connection_of` reads, of the table named or aliased `c`. Never `SELECT *`: SQLite
+/// prepares a statement again when another process changed the table, and the driver panics on a
+/// row that then has more columns than it was told.
+pub const COLUMNS: &str = "c.id,c.line_id,c.user_id,c.agent_id,c.way,c.created_at,c.expires_at,\
+    c.last_used_at,c.unused_after,c.ended_at,c.end_reason,c.value";
+
 pub fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection> {
     let sealed: Sealed = serde_json::from_value(store.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
     let way = Way::parse(row.get("way")).ok_or_else(|| anyhow!("Unknown connection way"))?;
@@ -102,8 +108,7 @@ pub fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection
         created_at: row.get("created_at"),
         expires_at: row.get("expires_at"),
         last_used_at: row.get("last_used_at"),
-        // Not there until the API of this release made its tables; the loop may read before that.
-        unused_after: row.try_get("unused_after").ok().flatten(),
+        unused_after: row.get("unused_after"),
         ended,
         resource: sealed.resource,
         client: sealed.client,
@@ -112,13 +117,14 @@ pub fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection
 }
 
 pub async fn connection(store: &StorageStore, id: &str) -> Result<Option<Connection>> {
-    sqlx::query("SELECT * FROM outside_connections WHERE id=?")
-        .persistent(false)
-        .bind(id)
-        .fetch_optional(&store.app_pool)
-        .await?
-        .map(|row| connection_of(store, &row))
-        .transpose()
+    sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_connections c WHERE c.id=?"
+    ))
+    .bind(id)
+    .fetch_optional(&store.app_pool)
+    .await?
+    .map(|row| connection_of(store, &row))
+    .transpose()
 }
 
 /// An entry of the access audit; ids, way and reason only, never a token.
@@ -235,11 +241,10 @@ pub async fn mark_stopped(store: &StorageStore, id: &str, now: i64) -> Result<()
 /// number each time. A visitor's ended connection stays until its guest is removed, because it
 /// is the visitor's way back to its chats; and none goes before its work is known to be stopped.
 pub async fn pass(store: &StorageStore, now: i64) -> Result<()> {
-    let over = sqlx::query(
-        "SELECT * FROM outside_connections WHERE ended_at IS NULL AND (expires_at<=?1 \
-         OR COALESCE(last_used_at,created_at)+unused_after<=?1) LIMIT ?2",
-    )
-    .persistent(false)
+    let over = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_connections c WHERE ended_at IS NULL AND (expires_at<=?1 \
+         OR COALESCE(last_used_at,created_at)+unused_after<=?1) LIMIT ?2"
+    ))
     .bind(now)
     .bind(PASS_ROWS)
     .fetch_all(&store.app_pool)

@@ -230,10 +230,8 @@ async fn an_older_table_is_brought_up_to_date() {
         .execute(&store.app_pool)
         .await
         .unwrap();
-    // A process that starts on the old file, and may read before the API made the column.
+    // A process that starts on the old file.
     let started = Store::open(desk.fixture.root.path()).await.unwrap();
-    let read = check(&started, &tokens.access, RESOURCE, T0 + 1).await;
-    assert!(matches!(read.unwrap(), Some(Standing::Open(_))));
     schema(&started.app_pool).await.unwrap();
     schema(&started.app_pool).await.unwrap();
     let read = check(&started, &tokens.access, RESOURCE, T0 + 2).await;

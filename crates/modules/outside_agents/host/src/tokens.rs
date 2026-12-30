@@ -1,6 +1,6 @@
 //! Codes and tokens: 32 random bytes as hex behind a prefix, stored only as digests.
 use crate::standing::{address_leads, rights, standing, Rights};
-use crate::store::{audit, connection_of, digest, end_in, Sealed};
+use crate::store::{audit, connection_of, digest, end_in, Sealed, COLUMNS};
 use anyhow::Result;
 use rand::RngCore;
 use serde_json::json;
@@ -333,11 +333,10 @@ pub async fn refresh(
     now: i64,
 ) -> Result<std::result::Result<Tokens, Refusal>> {
     let hash = digest(sent.token);
-    let row = sqlx::query(
-        "SELECT c.* FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
-         WHERE t.token_hash=? AND t.kind=?",
-    )
-    .persistent(false)
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
+         WHERE t.token_hash=? AND t.kind=?"
+    ))
     .bind(&hash)
     .bind(REFRESH)
     .fetch_optional(&store.app_pool)
