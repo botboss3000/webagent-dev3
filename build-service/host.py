@@ -1486,6 +1486,15 @@ def failure_fields(error,limit=20):
             if at:where=at.group(1).removeprefix("/candidate/").removeprefix("v3/")
             elif name and len(tests)<limit:tests.append((name.group(1)[:120]+(" ("+where+")"if where else""))[:160]);where=""
             elif tests and not line and re.match(r"\w*Error\b",entry):line=entry[:500]
+        if tests and not line:
+            # A page test file that dies has only 'test failed' there; its message stands above its own ✖ line (#774).
+            stripped=[l.strip()for l in lines];errors=dict(node_errors(stripped));last=""
+            for index,entry in enumerate(stripped):
+                if index in errors:last=errors[index]
+                elif entry.startswith("\u2714 "):last=""
+                elif entry.startswith("\u2716 "):
+                    line=last
+                    break
         if tests:kind="test"
     if kind=="contract"and not line and not tests and getattr(error,"__traceback__",None)is not None:
         frames=traceback.extract_tb(error.__traceback__)
@@ -5540,16 +5549,39 @@ HAND_INSTALLED = frozenset(("local_models_relay.py", "sidekick_bootstrap.py"))
 AHEAD_TASKS = frozenset(("merge_precheck", "early_release"))
 
 
+_NODE_ERROR = re.compile(r"^(?:Uncaught )?\w*Error\b(?: \[\w+\])?: \S")
+
+
+def node_errors(lines):
+    """[(index, message)] of the errors a node test file printed, such as `AssertionError [ERR_ASSERTION]: ...`,
+    each with the lines that belong to it (both sides of the comparison) and without its stack."""
+    found = []
+    for index, line in enumerate(lines):
+        if not _NODE_ERROR.match(line):
+            continue
+        parts = [line]
+        for following in lines[index + 1:index + 8]:
+            if following.startswith("at ") or following == "{" or len(parts) == 4:
+                break
+            if following:
+                parts.append(following)
+        found.append((index, " ".join(parts)[:200]))
+    return found
+
+
 def failure_summary(text, limit=300):
     """The failing lines of a test run, not its first line: node's ✖ lines and "failing tests:" block,
     Rust's panics and FAILED tests. Falls back to the output's end, where the cause usually is."""
     text = text.removeprefix("fixed command failed: ")
     lines = [l.strip() for l in text.splitlines()]
-    keep = [l for i, l in enumerate(lines)
-            if l.startswith("✖") or " FAILED" in l or "panicked at" in l or (i and "panicked at" in lines[i - 1])
+    # A page test file that dies ends as just 'test failed'; its own message stands above that (#774).
+    errors = dict(node_errors(lines))
+    keep = [errors.get(i, l) for i, l in enumerate(lines)
+            if i in errors or l.startswith("✖") and l != "✖ failing tests:" or " FAILED" in l or "panicked at" in l or (i and "panicked at" in lines[i - 1])
             or "Error:" in l or "Timeout" in l or "timed out" in l]
     if "failing tests:" in text:
-        keep += [l.strip() for l in text.rsplit("failing tests:", 1)[1].splitlines() if l.strip()][:8]
+        keep += [l.strip() for l in text.rsplit("failing tests:", 1)[1].splitlines()
+                 if l.strip() and l.strip() != "'test failed'"][:8]
     seen = list(dict.fromkeys(l for l in keep if l))
     return ("; ".join(seen) if seen else " ".join(text.split())[-limit:])[:limit]
 
@@ -17166,7 +17198,7 @@ class Broker:
         # plugin_deploy, skipping the broker test gate and the helper-drift note); a docs-only change keeps its route.
         broker_change=any(p.startswith("v3/build-service/") for p in changed)
         def in_scope(p):
-            return self.in_host_scope(p) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md") and "/" not in p.removeprefix("v3/docs/"))
+            return self.in_host_scope(p) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md"))
         if not self.administrator(trusted) or not changed or not all(in_scope(p) for p in changed):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False

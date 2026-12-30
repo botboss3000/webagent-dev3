@@ -208,8 +208,12 @@ def outdated_names(root, pages):
     return _missing_from(root, named)
 
 
-_LESSON_FILE = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:rs|py|js|mjs|cjs|json|toml|md|css|html|sh))")
+_LESSON_FILE = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:rs|py|js|mjs|cjs|json|toml|md|css|html|sh))(?!\w)")
 _LESSON_PATH = re.compile(r"(?<![\w./-])((?:abilities|brand|build-service|config|crates|docs|plugins|src|tests|tools|web|ui)/[A-Za-z0-9_./*-]+)")
+
+
+# Tools of the operator's own computer: hints may name them, the checkout never holds them.
+_OPERATOR_TOOLS = {"broker-cycle.py", "broker-monitor.py", "v3-api.py"}
 
 
 def missing_names(root, text, tests=()):
@@ -220,10 +224,11 @@ def missing_names(root, text, tests=()):
     for match in _LESSON_FILE.finditer(body):
         tokens.append(match.group(1))
     for match in _LESSON_PATH.finditer(body):
-        tokens.append(match.group(1))
+        tokens.append(match.group(1).rstrip("."))  # the full stop of a sentence is no part of a path
     for test in tests or ():
         if isinstance(test, str) and test.strip():
             tokens.append(test.strip().rsplit("::", 1)[-1])
     extra = " ".join("`" + token.strip("`") + "`" for token in dict.fromkeys(tokens) if token)
     named = {"lesson": _code_names(body + ("\n\n" + extra if extra else ""))}
-    return _missing_from(root, named).get("lesson", [])
+    return [name for name in _missing_from(root, named).get("lesson", [])
+            if name.rsplit("/", 1)[-1] not in _OPERATOR_TOOLS]

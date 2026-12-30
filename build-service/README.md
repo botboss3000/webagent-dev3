@@ -215,7 +215,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    caller's check ("Time limit of waiting jobs"), an app session's stays valid
    for as long as the session renews its lease. At start the broker still refuses it when it was
    revoked, its task changed ownership or its draft changed, then narrows the lease to the run
-   window: `timeout_seconds` + 120 s (900 + 120 s for `ui_test`); a test group keeps the lease that
+   window: the check's own time limit ("Time limits") + 120 s (900 + 120 s for `ui_test`); a test group keeps the lease that
    covers every repetition. Before 12-20 the run window counted from queueing, so a check that
    waited longer than that behind releases was cancelled unrun with `host job authorization
    expired; no automatic replay` (job 9ac5b654).
@@ -541,7 +541,7 @@ in `_start_next` before `queue_eligible`, so the waiting check reserves no scope
 build slots are kept for releases". A queued release is due when it could start but for a slot, or waits only for
 something that ends by a deadline and frees no slot: an install's hold (it lapses), the release of a live uncommitted
 install (`install_release_grace_seconds`), or its build audit (`audit_wait_until`). A release parked for its audit
-counts too (the park ends after `park_after_minutes`), and so does another task's broker install inside
+counts too (the park ends after `audit_minutes`, "Time limits"), and so does another task's broker install inside
 `install_release_grace_seconds`: its own release is due. Not due: a release behind a running job (its scopes, the
 Rust build token, paths) or behind an earlier queued release, because that job frees its own slot when it ends and
 the release is due again in that pass, ahead of older checks; one whose ownership needs recovery; and, because they
@@ -2214,7 +2214,7 @@ A built release whose pre-build audit has not decided when it reaches deploy par
 holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `host.py`). It gets
 status `parked` and phase `parked_for_audit`, keeps its built images and its task's claims, and
 the slot serves other queued work. Merged batches and hot UI releases cannot park; if one starts
-undecided it polls the gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) until `park_after_minutes` after its finish.
+undecided it polls the gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) until `audit_minutes` after its finish.
 
 The audit store (`audit.sqlite`) holds one SQLite connection that every broker thread shares,
 so `Broker.audit` returns it wrapped in `LockedAudit`: each store call runs under one lock
@@ -2233,9 +2233,9 @@ pre-build auditor and the release parks again; a rebase that would change compil
 the parked build and the release rebuilds. A parked release with a question for the user returns
 to the queue at once and builds again after the answer. Parked releases survive a broker restart.
 
-`scheduler.park_after_minutes` (5–60, default 15) is the broker's one waiting limit: how long a
-release may stay parked, how long a release that cannot park waits, every tier's auditor timeout
-(set by `_audit_enqueue_launch`), and how long an ordinary failed release keeps its claims. It
+`audit_minutes` ("Time limits") is how long a release may stay parked, how long a release that cannot park
+waits, and every tier's auditor timeout (set by `_audit_enqueue_launch`). `scheduler.park_after_minutes`
+(5–60, default 15) is how long an ordinary failed release keeps its claims, and the install queue's limit. It
 replaced `failure_grace_seconds` (still accepted in config, ignored; the broker logs one startup
 warning per accepted-but-unread key: `config.ignored_keys` lists `gate_container`,
 `code_index_ledger_max_bytes`, `scheduler.failure_grace_seconds`, `note_ttl_seconds`,

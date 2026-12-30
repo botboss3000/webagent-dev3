@@ -1403,6 +1403,18 @@ class BuildTests(unittest.TestCase):
         rows = {b["name"]: b for b in host.job_progress(done, {}, now)["background"]}
         self.assertEqual((rows["early UI tests"]["status"], rows["early UI tests"]["result"]), ("failed", "\u2716 activity groups render; ui/chat/elements.test.cjs"))
         self.assertEqual(host.failure_summary("fixed command failed: docker save failed"), "docker save failed")
+        # #774: a page test file that dies ends as 'test failed'; its own message stands above its line.
+        died = ("fixed command failed: \u2714 /candidate/v3/web/a.browser.test.mjs (9ms)\nnode:internal/run_main:123\n    ^\n\n"
+                "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n'left' !== 'right'\n\n"
+                "    at file:///candidate/v3/web/b.browser.test.mjs:3:14 {\n  code: 'ERR_ASSERTION'\n}\n"
+                "\u2716 /candidate/v3/web/b.browser.test.mjs (24ms)\n\u2139 tests 2\n\n\u2716 failing tests:\n\n"
+                "test at web/b.browser.test.mjs:1:1\n\u2716 /candidate/v3/web/b.browser.test.mjs (24ms)\n  'test failed'\n")
+        message = "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 'left' !== 'right'"
+        self.assertTrue(host.failure_summary(died).startswith(message + "; \u2716 /candidate/v3/web/b.browser.test.mjs"))
+        self.assertNotIn("test failed'", host.failure_summary(died))
+        fields = host.failure_fields(RuntimeError(died))
+        self.assertEqual((fields["failure_kind"], fields["failure_line"]), ("test", message))
+        self.assertIn("web/b.browser.test.mjs", fields["failing_tests"][0])
         self.assertEqual(rows["rollback save"]["result"], "used")
         # A running job compiles as soon as a compile step appears, before job_class's 30 s mark,
         # and stages outside the class plan keep their pipeline place.

@@ -1,5 +1,7 @@
 """Release-time docs/index.md generation from document front matter and headings."""
 import importlib.util
+import subprocess
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -121,6 +123,17 @@ class CandidateHookTests(unittest.TestCase):
         unchanged, paths = fixtures.host.Broker._docs_index_candidate(None, blob, ["v3/docs/alpha.md"])
         self.assertEqual(unchanged, blob)
         self.assertEqual(paths, ["v3/docs/alpha.md"])
+
+
+class LessonNameTests(unittest.TestCase):
+    """Names in a build lesson's hint: only a name the checkout really lost is reported."""
+
+    def test_json_files_and_operator_tools_are_not_outdated(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            subprocess.run(["git", "init", "-q", temporary], check=True)
+            (Path(temporary) / "kept.py").write_text("x = 1\n")
+            hint = "Add it to settings-catalog.json and `x.settings.json`, run broker-cycle.py and kept.py, not lost.js or web/gone.js."
+            self.assertEqual(["lost.js", "web/gone.js"], sorted(docs_index.missing_names(temporary, hint)))
 
 
 class ContentDriftTests(unittest.TestCase):

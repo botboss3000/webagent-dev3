@@ -1272,10 +1272,10 @@ class InstalledWorkspacePublicationTests(unittest.TestCase):
      self.assertTrue(broker.host_source_only(changed,blob,{"administrator":True}))
      self.assertFalse(broker.host_source_only(changed,blob,{"administrator":False}))
      self.assertFalse(broker.host_source_only(changed+["v3/sandbox.py"],blob,{"local_caller":True}))
-     # 12-21: a broker change's own docs page stays in the host lane; docs alone (or a nested docs path) do not.
+     # 12-21: a broker change's own docs page stays in the host lane; docs alone do not. A docs folder's page counts too (#854).
      self.assertTrue(broker.host_source_only(changed+["v3/docs/host-administrator.md"],blob,{"local_caller":True}))
      self.assertFalse(broker.host_source_only(["v3/docs/host-administrator.md"],blob,{"local_caller":True}))
-     self.assertFalse(broker.host_source_only(changed+["v3/docs/roadmap/item.md"],blob,{"local_caller":True}))
+     self.assertTrue(broker.host_source_only(changed+["v3/docs/build-audit/records.md"],blob,{"local_caller":True}))
      (root/"workspace.py").write_bytes(b"different")
      self.assertFalse(broker.host_source_only(changed,blob,{"local_caller":True}))
      self.assertFalse(broker.host_source_only(changed,blob,{"administrator":True}))
