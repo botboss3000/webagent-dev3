@@ -112,7 +112,7 @@ function openLink(node, href) {
   if (/^https:/.test(href)) { node.target = '_blank'; node.rel = 'noopener'; }
 }
 // What is known of a session: its full name, which program it runs in, its full ID and the way to open it.
-function sessionPanel({name, href, id, harness}) {
+export function sessionPanel({name, href, id, harness}) {
   const root = make('div', 'session-panel'), facts = make('dl'), actions = make('div', 'session-panel-actions');
   const fact = (term, text, className) => facts.append(make('dt', '', term), make('dd', className, text));
   root.append(make('strong', '', name), facts);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AUDIT_MODES, readAuditor, writeAuditor} from './auditor-setting.js';
+import {AUDIT_MODES, BUILD_AUDITOR, readAuditSetting, readAuditor, writeAuditor} from './auditor-setting.js';
 
 test('a saved setting reads as one agent and one choice', () => {
   assert.deepEqual(readAuditor(null), {agent: '', mode: 'off'});
@@ -35,4 +35,24 @@ test('each choice writes the whole setting and keeps the agent', () => {
 
 test('the three choices are in order', () => {
   assert.deepEqual(AUDIT_MODES.map(([value]) => value), ['off', 'report', 'blocking']);
+});
+
+test('the page keeps the saved agent ids and names the built-in auditor when none is saved', () => {
+  assert.equal(BUILD_AUDITOR, 'build_auditor');
+  assert.deepEqual(readAuditSetting(null), {auditor: 'build_auditor', mode: 'off', steward: ''});
+  assert.deepEqual(readAuditSetting({auditor: 'x', steward: 's', report: 'x'}), {auditor: 'x', mode: 'report', steward: 's'});
+  assert.deepEqual(readAuditSetting({prebuild: 'b', auditor: 'a', steward: 's'}), {auditor: 'b', mode: 'blocking', steward: 's'});
+});
+
+test('saving a mode from the page writes the saved agent ids back unchanged', () => {
+  const saved = {_instructions: 'keep', prebuild: 'agent-p', report: '', auditor: 'agent-p', steward: 'agent-s'};
+  for (const mode of ['off', 'report', 'blocking']) {
+    const written = writeAuditor(saved, {...readAuditSetting(saved), mode});
+    assert.equal(written.auditor, 'agent-p');
+    assert.equal(written.steward, 'agent-s');
+    assert.equal(written.prebuild, mode === 'blocking' ? 'agent-p' : '');
+    assert.equal(written.report, mode === 'report' ? 'agent-p' : '');
+  }
+  // No auditor saved: the built-in one is written.
+  assert.equal(writeAuditor({}, {...readAuditSetting({}), mode: 'report'}).report, 'build_auditor');
 });

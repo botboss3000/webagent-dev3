@@ -519,8 +519,18 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bq-more .build-scheduler-controls{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
 /* Explanatory text inside an open row is muted. */
 #tab-builds .bq-more .build-retained-list>p{margin:0;color:var(--fg-3)}
-/* Entries inside an open row are small inset boxes with the same look in every section. */
-#tab-builds .bq-more .build-retained-list>article{padding:10px 12px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-1);font-size:.78rem}
+/* Entries inside an open row stand directly on the row: no box of their own. A hairline divides one from the next. */
+#tab-builds .bq-more :is(.build-retained-list,.build-lessons-rows,.build-lessons-editor)>:is(article,.build-card,.build-retained-notice){min-width:0;padding:10px 0;border:0;border-radius:0;background:none;box-shadow:none;font-size:.78rem}
+#tab-builds .bq-more :is(.build-retained-list,.build-lessons-rows)>:is(article,.build-card,.build-retained-notice)+:is(article,.build-card,.build-retained-notice){border-top:var(--border-width) solid var(--border-soft)}
+#tab-builds .bq-more :is(.build-retained-list,.build-lessons-rows):has(>:is(article,.build-card,.build-retained-notice)){gap:0}
+#tab-builds .bq-more .build-retained-list>:is(article,.build-card,.build-retained-notice):first-child,#tab-builds .bq-more .build-lessons-rows>article:first-child{padding-top:0}
+#tab-builds .bq-more .build-retained-list>:is(article,.build-card,.build-retained-notice):last-child,#tab-builds .bq-more .build-lessons-rows>article:last-child{padding-bottom:0}
+/* Text standing alone in an open row (a copied sentence, a preview of what a host action does, the steward's repeat counts) has no tint or frame either. */
+#tab-builds .bq-more :is(.build-archived-sentence,.ha-preview){padding:0;border:0;border-radius:0;background:none}
+#tab-builds .bq-more .build-steward-repeats{gap:4px 14px}
+#tab-builds .bq-more .build-steward-repeats li{padding:0;border:0;border-radius:0}
+#tab-builds .bq-more .build-steward-repeats li.is-recurring{font-weight:700;color:var(--warning)}
+#tab-builds .bq-more .build-lessons-count{padding:0;background:none}
 /* An entry's title is compact. */
 #tab-builds .bq-more .build-retained-list>article h4{margin:0 0 4px;font-size:.82rem;overflow-wrap:anywhere;word-break:break-word}
 /* An entry's lines sit close together. */
@@ -567,10 +577,15 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-auditors .build-retained-summary{flex-wrap:wrap}
 #tab-builds :is(.build-auditors-count,.build-settings-said){color:var(--fg-3);overflow-wrap:anywhere}
 #tab-builds .build-auditors-unsaved{font-size:.82rem;color:var(--warning)}
-#tab-builds .build-settings-body .list{width:100%}
+#tab-builds .build-settings-body .list{width:100%;border:0;border-radius:0;background:none;overflow:visible}
+/* The three audit choices are plain radio lines: no frame around them, no line between them. The chosen one is bold. */
+#tab-builds .build-settings-body .ctl-choices{border:0;border-radius:0;overflow:visible}
+#tab-builds .build-settings-body .ctl-choice{padding-left:0;padding-right:0}
+#tab-builds .build-settings-body .ctl-choice+.ctl-choice{border-top:0}
+#tab-builds .build-settings-body .ctl-choice:has(input:checked){background:none}
+#tab-builds .build-settings-body .ctl-choice:has(input:checked) .ctl-choice-title{font-weight:700}
 #tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
 #tab-builds .build-settings-body .list-control{flex:0 1 auto;max-width:100%;min-width:0}
-#tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}
 /* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
 #tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
 /* The last Controls result (#405): stays at the top of the list until dismissed. */
@@ -675,14 +690,14 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-lessons-group-head h3{font-size:.82rem}
 #tab-builds .build-lessons-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.8em;padding:1px 7px;border-radius:999px;background:var(--bg-1);color:var(--fg-2);font-size:.76rem;font-weight:700;font-variant-numeric:tabular-nums}
 #tab-builds .build-lessons-rows{display:grid;gap:8px;min-width:0}
-#tab-builds .bq-more .build-lesson-card{padding:10px 12px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-1);font-size:.78rem}
+#tab-builds .bq-more .build-lesson-card{font-size:.78rem}
 #tab-builds .build-lesson-card{min-width:0;max-width:100%;overflow-wrap:anywhere}
 #tab-builds .build-lesson-card p{margin:0 0 6px}
 #tab-builds .build-lesson-hint{color:var(--fg-1);font-weight:600;overflow-wrap:anywhere}
 #tab-builds .build-lesson-line,#tab-builds .build-lesson-meta,#tab-builds .build-lesson-warning{color:var(--fg-2);font-size:.78rem;overflow-wrap:anywhere}
 #tab-builds .build-lesson-meta{color:var(--fg-3);font-size:.74rem}
 #tab-builds .build-lesson-warning{color:var(--warning)}
-#tab-builds .bq-more .build-lesson-error{color:var(--danger);border-left:4px solid var(--danger)}
+#tab-builds .bq-more .build-lessons-rows>.build-lesson-error{color:var(--danger);border-left:4px solid var(--danger);padding-left:10px}
 #tab-builds .build-lesson-links{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.86rem}
 #tab-builds .build-lesson-links a,#tab-builds .build-lesson-example{overflow-wrap:anywhere}
 #tab-builds .build-lessons-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -700,3 +715,23 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-lessons-check{display:flex;align-items:flex-start;gap:6px;font-size:.86rem;overflow-wrap:anywhere;min-height:32px}
 #tab-builds .build-lessons-check input{flex:none;margin-top:2px}
 @media(pointer:coarse){#tab-builds .build-lessons .btn{min-height:44px}#tab-builds .build-lessons-check{min-height:44px}}
+
+/* The popover of a lane chip (chip-menu.js): the session's details, then the card's Controls, laid out flat in the panel. It
+   stands on the page's body, outside the page's own scope. A touch on a chip long-presses without the system's callout. */
+#tab-builds .qchip{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.bq-menu{display:grid;gap:10px;min-width:0;padding:4px;overflow-wrap:anywhere;font-size:.85rem}
+.bq-menu-title{margin:0;font-size:.95rem}
+.bq-menu-heading{margin:4px 0 0;font-size:.74rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-3)}
+.bq-menu-none{margin:0;color:var(--fg-3)}
+.bq-menu .session-panel{padding:0}
+.bq-menu .tp-controls{display:grid;gap:10px;width:100%}
+.bq-menu .tp-control{display:grid;gap:4px;justify-items:start}
+.bq-menu .tp-control p,.bq-menu .tp-controls>p{margin:0;color:var(--fg-3);font-size:.8rem}
+.bq-menu .tp-control-ask{display:grid;gap:8px;width:100%;padding:8px 0;border-top:var(--border-width) solid var(--border-soft);border-bottom:var(--border-width) solid var(--border-soft)}
+.bq-menu .tp-control-ask p{margin:0;color:var(--fg-2)}
+.bq-menu .tp-control-ask label{display:grid;gap:4px;color:var(--fg-2)}
+.bq-menu .tp-control-buttons{display:flex;flex-wrap:wrap;gap:6px}
+.bq-menu .tp-queue-note{margin:0}
+.bq-menu .tp-queue-note[data-tone=danger]{color:var(--danger)}
+.bq-menu .btn{max-width:100%;overflow-wrap:anywhere}
+@media(pointer:coarse){.bq-menu .btn{min-height:44px}}

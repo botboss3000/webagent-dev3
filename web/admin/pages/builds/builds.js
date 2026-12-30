@@ -8,6 +8,7 @@ import {resourceCards} from './resources.js';
 import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside, mergeLead, mergedFirst} from './lanes.js';
 import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
 import {cardActions, controlsArea, jobPhases} from './card-controls.js';
+import {createChipMenu} from './chip-menu.js';
 import {hostAccess} from './host-access.js';
 import {archivedSection} from './archived.js';
 import {productionReleases} from './production.js';
@@ -19,9 +20,9 @@ import {restState, closeoutOf, installState, heldBy, kindOf, plannedKind, fileGr
 import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
-import { createChoiceRow, createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
+import { createChoiceRow, createConfigForm, createConfigList } from '../../../components/config-rows/config-rows.js';
 import {limitsSection} from './limits.js';
-import {AUDIT_MODES, readAuditor, writeAuditor} from './auditor-setting.js';
+import {AUDIT_MODES, readAuditSetting, writeAuditor} from './auditor-setting.js';
 import {lessonsSection} from './lessons.js';
 
 // The broker reports local operators as "t480" or "t480/<harness>"; local owners also show their session name.
@@ -270,6 +271,8 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   // The one open Controls area, of the open card or of a Coming task (card-controls.js): {jobId, asking, reason, busy, message, failed}, or null when shut;
   // `measured` is the last read of the compile and test steps, `taskRows` tasks past the page's own list.
   let controls = null;
+  // The card of a chip's ID as the last redraw found it (the chip popover reads it); set in render().
+  let cardLookup = () => null;
   // The last Controls result, kept at the top of the list until dismissed: Release claims and Abandon take the card
   // away, so its own result line would never be seen (#405). {task, message, failed}, or null.
   let lastResult = null;
@@ -363,13 +366,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
   const steward = stewardLane(() => pageClock() / 1000 + serverOffset());
   more.append(...steward.more, lessons.root);
-  // Auditors: the Build Auditor (one agent; Off, Report only or Blocking) and the Broker Steward,
-  // saved together in config/system/build-audit.json (auditor-setting.js).
-  const auditorRoles = [
-    ['auditor', 'Build Auditor', 'The agent that judges each release before it goes live.', 'prebuild_audit', 'the pre-build audit ability (prebuild_audit)'],
-    ['steward', 'Broker Steward', 'Starts by itself when the broker meets a problem it cannot clear, and writes a fix for someone else to review and release.', 'broker_steward', 'the Broker Steward ability (broker_steward)']
-  ];
-  // A collapsed disclosure whose heading shows how many auditors are saved and whether edits are unsaved.
+  // Auditors: how builds are audited (Off, Report only or Blocking), saved in config/system/build-audit.json
+  // (auditor-setting.js). The Build Auditor and the Broker Steward are fixed agents, so no agent is chosen here.
+  // A collapsed disclosure whose heading shows the saved mode and whether the choice is unsaved.
   const auditors = document.createElement('details');
   auditors.className = 'build-retained build-auditors';
   auditors.setAttribute('aria-label', 'Build auditors');
@@ -399,39 +398,22 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   auditorsBody.append(auditorsStatus);
   const auditorForm = createConfigForm(auditorsBody, { saveLabel: 'Save auditors', showDirty: false, onSave: saveAuditors });
   const auditorsList = createConfigList(auditorsBody, {label: 'Build auditors'});
-  const auditorRows = new Map();
-  const auditorWarnings = new Map();
-  const auditorAbilities = new Map();
   let auditorDigest = '';
   let auditorConfig = {};
-  let auditModeRow = null;
-  let auditorRoster = [];
   let auditorBuilt = false;
-  let auditorRefresh = 0;
-  // The saved setting as the form's three values.
-  const savedAuditors = () => {
-    const {agent, mode} = readAuditor(auditorConfig);
-    return {auditor: agent, mode, steward: auditorConfig.steward || ''};
-  };
-  // The heading tells the saved state only; unsaved choices show as "Unsaved changes" until Save.
+  // The heading tells the saved mode only; an unsaved choice shows as "Unsaved changes" until Save.
   function paintAuditorsHeading() {
-    const saved = savedAuditors(), values = auditorForm.values();
-    const on = [saved.mode !== 'off', saved.steward].filter(Boolean).length;
-    auditorsCount.textContent = on + '/' + auditorRoles.length + ' enabled · build audits: ' + AUDIT_MODES.find(([value]) => value === saved.mode)[1];
-    auditorsUnsaved.hidden = !auditorBuilt || Object.keys(saved).every(key => (values[key] || '') === saved[key]);
+    const saved = readAuditSetting(auditorConfig);
+    auditorsCount.textContent = AUDIT_MODES.find(([value]) => value === saved.mode)[1];
+    auditorsUnsaved.hidden = !auditorBuilt || (auditorForm.values().mode || '') === saved.mode;
   }
-  // Without an agent only Off can be chosen; choosing an agent again turns nothing on by itself.
-  function limitAuditModes() {
-    const agent = auditorRows.get('auditor').getValue();
-    if (!agent && auditModeRow.getValue() !== 'off') { auditModeRow.setValue('off'); auditorForm.set('mode', 'off'); }
-    for (const input of auditModeRow.control.querySelectorAll('input')) input.disabled = !agent && input.value !== 'off';
-  }
+  // A save changes the mode only: the agent ids already in the saved setting are written back as they are.
   async function saveAuditors(values) {
     auditorsStatus.hidden = true;
     const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
     if (!identity.ok) throw Error('Sign in required');
     const me = await identity.json();
-    const config = writeAuditor(auditorConfig, values);
+    const config = writeAuditor(auditorConfig, {...readAuditSetting(auditorConfig), mode: values.mode});
     const response = await fetch('/api/v3/admin/configuration/build_audit', {
       method: 'PUT', credentials: 'same-origin', cache: 'no-store',
       headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
@@ -442,26 +424,16 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     auditorDigest = data.digest || auditorDigest;
     auditorConfig = config;
     paintAuditorsHeading();
-    void refreshAuditorWarnings();
   }
   async function loadAuditors() {
     try {
-      const [settingResponse, rosterResponse] = await Promise.all([
-        fetch('/api/v3/admin/configuration/build_audit', {credentials: 'same-origin', cache: 'no-store'}),
-        fetch('/api/v3/models/agents', {credentials: 'same-origin', cache: 'no-store'})
-      ]);
+      const settingResponse = await fetch('/api/v3/admin/configuration/build_audit', {credentials: 'same-origin', cache: 'no-store'});
       if (!settingResponse.ok) throw Error('Auditor settings unavailable (' + settingResponse.status + ')');
       const setting = await settingResponse.json();
       if (stopped) return;
       auditorConfig = setting.config && typeof setting.config === 'object' ? setting.config : {};
       auditorDigest = setting.digest || '';
-      if (!rosterResponse.ok) throw Error('Agent list unavailable (' + rosterResponse.status + ')');
-      const roster = await rosterResponse.json();
-      if (!Array.isArray(roster.agents)) throw Error('Agent list response is invalid');
-      if (stopped) return;
-      auditorRoster = roster.agents;
       buildAuditorRows();
-      void refreshAuditorWarnings();
     } catch (error) {
       if (!stopped) { auditorsStatus.hidden = false; auditorsStatus.textContent = error.message; }
     }
@@ -469,60 +441,11 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   function buildAuditorRows() {
     if (auditorBuilt) return;
     auditorBuilt = true;
-    const saved = savedAuditors();
-    const roster = [['', 'None'], ...auditorRoster.map(agent => [agent.id, agent.name || agent.id])];
-    for (const [key, title, hint] of auditorRoles) {
-      // An agent the setting names but the list lacks stays shown, so audits never read as Off and a save keeps it.
-      const options = saved[key] && !auditorRoster.some(agent => agent.id === saved[key])
-        ? [...roster, [saved[key], saved[key] + ' (not in your agent list)']] : roster;
-      const row = createSelectRow(auditorsList, {title, hint, options, value: saved[key], key, form: auditorForm});
-      const warning = document.createElement('p');
-      warning.className = 'build-auditor-warning';
-      warning.setAttribute('role', 'status');
-      warning.hidden = true;
-      row.row.append(warning);
-      auditorWarnings.set(key, warning);
-      auditorRows.set(key, row);
-      row.control.addEventListener('change', () => { limitAuditModes(); paintAuditorsHeading(); void refreshAuditorWarnings(); });
-      if (key === 'auditor') {
-        auditModeRow = createChoiceRow(auditorsList, {title: 'Build audits', hint: 'Report only and Blocking need a Build Auditor.',
-          options: AUDIT_MODES.map(([value, title, hint]) => ({value, title, hint})), value: saved.mode, key: 'mode', form: auditorForm});
-        auditModeRow.control.addEventListener('change', paintAuditorsHeading);
-      }
-    }
-    limitAuditModes();
+    const row = createChoiceRow(auditorsList, {title: 'Build audits', hint: 'Whether each release is judged before it goes live.',
+      options: AUDIT_MODES.map(([value, title, hint]) => ({value, title, hint})), value: readAuditSetting(auditorConfig).mode, key: 'mode', form: auditorForm});
+    row.control.addEventListener('change', paintAuditorsHeading);
     auditorForm.attach();
     paintAuditorsHeading();
-  }
-  function loadAuditorAbilities(id) {
-    if (!id) return Promise.resolve(null);
-    if (!auditorAbilities.has(id)) {
-      auditorAbilities.set(id, fetch('/api/v3/agents/' + encodeURIComponent(id) + '/abilities', {credentials: 'same-origin', cache: 'no-store'})
-        .then(response => response.ok ? response.json() : null).catch(() => null));
-    }
-    return auditorAbilities.get(id);
-  }
-  function setAuditorWarning(role, lines) {
-    const warning = auditorWarnings.get(role);
-    if (!warning) return;
-    warning.textContent = lines.join(' ');
-    warning.hidden = !lines.length;
-  }
-  async function refreshAuditorWarnings() {
-    if (stopped || !auditorBuilt) return;
-    const ticket = ++auditorRefresh;
-    const selected = auditorRoles.map(([key]) => auditorRows.get(key)?.getValue() || '');
-    const answers = await Promise.all(selected.map(loadAuditorAbilities));
-    if (stopped || ticket !== auditorRefresh) return;
-    // No answer means no warning.
-    const lacks = (data, ability) => {
-      if (!data) return false;
-      const entry = (Array.isArray(data.abilities) ? data.abilities : []).find(item => item && item.id === ability);
-      return !entry || entry.available !== true;
-    };
-    auditorRoles.forEach(([key, , , ability, words], index) => {
-      setAuditorWarning(key, selected[index] && lacks(answers[index], ability) ? ['This agent lacks ' + words + '.'] : []);
-    });
   }
   // A tab left open across a UI release loads the new page by itself, or offers a reload when it cannot.
   more.append(auditors, limitsSection());
@@ -1122,9 +1045,14 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (openIds.has(jobId) && [null, document.body].includes(document.activeElement)) focusQueue('extend', jobId);
   }
   // A finished card keeps its Controls while its task is still open; a live card always has them.
+  // The task row of a group (the broker's open-task list, or read on its own) and the actions Controls offers for it; the
+  // chip popover shows the same ones.
+  const taskOf = group => (snapshot.scheduler?.tasks || []).find(row => row.label === group.task_id) || taskRows.get(group.task_id);
+  const actionsOf = (group, task) => cardActions({job: group.main, task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === group.main.job_id),
+    phases: isActive(group.main) ? jobPhases(measured, group.main.job_id) : []});
   function controlsFor(group) {
     const main = group.main, open = controls?.jobId === main.job_id;
-    const task = (snapshot.scheduler?.tasks || []).find(row => row.label === group.task_id) || taskRows.get(group.task_id);
+    const task = taskOf(group);
     // A task the broker no longer lists has ended (released or abandoned): its Controls close.
     if (!isActive(main) && !task) { if (open) controls = null; return null; }
     const onToggle = () => {
@@ -1137,8 +1065,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (!open) return {open, onToggle};
     const state = controls;
     const area = controlsArea({state, disabled: frozen(), loading: isActive(main) && !measured,
-      actions: cardActions({job: main, task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === main.job_id),
-        phases: isActive(main) ? jobPhases(measured, main.job_id) : []}),
+      actions: actionsOf(group, task),
       onAsk: action => {
         const before = state.asking;
         Object.assign(state, {asking: action?.id || null, reason: undefined, message: '', failed: false});
@@ -1167,6 +1094,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       } catch { /* the area shows what it knows */ }
     }
     if (!stopped && controls?.jobId === group.main.job_id) redraw();
+    chipMenu.paint();
   }
   async function stopJob(job) {
     const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
@@ -1209,8 +1137,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (result.status === 'blocked') throw Error(result.message || 'The task still has work that is not settled.');
     return kind === 'release' ? 'Claims released. The task and its edits stay.' : 'The task is abandoned.';
   }
-  async function runControl(group, task, action, reason) {
-    const state = controls, job = group.main;
+  // `state` is the Controls area's own, or the chip popover's when that runs the action.
+  async function runControl(group, task, action, reason, state = controls) {
+    const job = group.main;
     if (!state || state.busy) return;
     Object.assign(state, {busy: true, message: 'Working on it…', failed: false});
     render();
@@ -1226,13 +1155,33 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     taskRows.delete(group.task_id);
     await load();
     if (stopped) return;
-    if (controls === state) await readControls(group);
+    await readControls(group);
     Object.assign(state, result, {busy: false});
     lastResult = {task: groupName(group), message: result.message, failed: Boolean(result.failed)};
     render();
     if (controls === state) bringIntoView('.bq-coming-note');
     if (controls === state && [null, document.body].includes(document.activeElement)) focusQueue('do-' + action.id, job.job_id);
   }
+  // The popover of a lane chip (chip-menu.js): the session's details and the Controls of the chip's card. It stands for any chip
+  // whose card exists (a build, a check or an open task); a Host, production or Steward chip has no card here and keeps the
+  // system's right-click menu. The queue buttons beside Controls on a card are not in it.
+  function chipTarget(id) {
+    const found = cardLookup(id);
+    if (!found) return null;
+    const {group} = found, row = group.row;
+    // As the card does for an open task that has no job: the task stands in as a finished job.
+    const shape = row ? {...group, main: {job_id: group.cardId, status: 'completed', summary: row.summary}} : group, task = taskOf(shape);
+    const session = {...sessionOf(group.main)}, holder = links.owner(group.task_id);
+    if (!session.href && (!session.name || session.name === holder.name)) Object.assign(session, holder);
+    const controlled = isActive(shape.main) || Boolean(task);
+    return {name: groupName(group), session, controls: controlled, disabled: frozen(), loading: isActive(shape.main) && !measured,
+      actions: controlled ? actionsOf(shape, task) : [], group: shape, task};
+  }
+  const chipMenu = createChipMenu({list, resolve: chipTarget,
+    run: (id, action, reason, state) => { const target = chipTarget(id); if (target) return runControl(target.group, target.task, action, reason, state); },
+    opened: id => { const target = chipTarget(id); if (target?.controls) void readControls(target.group); }});
+  const chipMenuEvents = new AbortController();
+  chipMenu.bind(chipMenuEvents.signal);
   // A redraw replaces the card, which would shut the phone's keyboard: one that comes on its own waits until the
   // reason has been typed. The short wait after leaving the field lets a tap on a button land first.
   let redrawDue = false;
@@ -1780,6 +1729,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       const more = isActive(group.main) && openTaskOf(group.task_id) ? historyOf(group.task_id).jobs.filter(job => !group.jobs.some(other => other.job_id === job.job_id)) : [];
       return {group: {...group, jobs: [...group.jobs, ...more], others: [...group.jobs.filter(job => job !== group.main), ...more]}, live: isActive(group.main)};
     };
+    cardLookup = cardId => cardOf(cardId, 'lane');
     const idOf = item => item.group.cardId || item.group.main.job_id, seen = new Set();
     const cards = (!all ? [openCard && cardOf(openCard.jobId, openCard.from)] : [...openCard.ids].map(cardId => cardOf(cardId, 'lane')))
       .filter(item => item && !(all && openCard.closed.has(idOf(item))) && !seen.has(idOf(item)) && seen.add(idOf(item)));
@@ -1824,6 +1774,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     void readHistories([...(first ? [first] : []), ...parts.coming.map(row => row.task)], single);
     // Step detail only for what is live, opened or linked; finished rows need no broker read.
     if (heldAt) list.querySelector(heldAt)?.focus({preventScroll: true});
+    chipMenu.paint();
     void loadDetails([...groups.filter(group => group.active || holds(group)), ...cards.map(item => item.group).filter(group => group.row && group.jobs.length)]);
   }
   // Each open note: its text, then which task it is on, who left it and when.
@@ -1935,7 +1886,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   });
   // Whether the reader is in the middle of something a new copy of the page would lose.
   const busy = () => Boolean(controls || lastResult || lessons.busy() || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
-    || !auditorsUnsaved.hidden
+    || !auditorsUnsaved.hidden || chipMenu.isOpen()
     || [...queueStates.values()].some(state => state.busy || state.asking)
     || panel.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,[contenteditable]'));
   if (view) {
@@ -1974,6 +1925,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   return Object.assign(() => {
     stopped = true;
     reading?.abort();
+    chipMenuEvents.abort();
     links.destroy();
     scheduler.destroy();
     host.destroy();

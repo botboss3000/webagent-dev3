@@ -5,24 +5,9 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 
-// The Auditors section: a collapsed heading with the saved count, the build-audit choice and an unsaved note;
-// one Build Auditor dropdown with Off / Report only / Blocking, and the Broker Steward over the
-// signed-in user's agents; a warning for a missing audit ability; and one digest-fenced save through the admin
-// config route.
-const agents=[
- {id:'aud-a',name:'Preflight reviewer',description:'',status:'active',revision:1,avatar_color:'#888888',can_manage:true,is_owner:true},
- {id:'aud-b',name:'Release reviewer',description:'',status:'active',revision:1,avatar_color:'#888888',can_manage:true,is_owner:true},
- {id:'aud-c',name:'Second reviewer',description:'',status:'active',revision:1,avatar_color:'#888888',can_manage:true,is_owner:true},
- {id:'aud-d',name:'Docs helper',description:'',status:'active',revision:1,avatar_color:'#888888',can_manage:true,is_owner:true},
- {id:'aud-e',name:'Independent reviewer',description:'',status:'active',revision:1,avatar_color:'#888888',can_manage:true,is_owner:true}
-];
-const granted={
- 'aud-a':['prebuild_audit'],
- 'aud-b':[],
- 'aud-c':[],
- 'aud-d':[],
- 'aud-e':[]
-};
+// The Auditors section: a collapsed heading with the saved mode and an unsaved note; one row with the three choices
+// Off / Report only / Blocking as plain radio lines (no agent menus: the Build Auditor and the Broker Steward are fixed
+// agents); and one digest-fenced save through the admin config route that keeps the agent ids already saved.
 // An old file without `auditor`: the report-only auditor runs, and retired roles still name agents.
 const oldConfig=()=>({_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-c',docs:'',report:'aud-a'});
 let config=oldConfig();
@@ -52,7 +37,6 @@ const server=http.createServer(async(req,res)=>{
  // An older job, outside the list: the direct link reads its receipt.
  if(url.pathname==='/api/v3/admin/builds/job-old-9/result'){reply({job:{job_id:'job-old-9',task_id:'task-old',operation:'ui_deploy',status:'failed',
   phase:'finished',created_at:1,started_at:1,finished_at:5,summary:'Old linked release',reason:'UI tests failed twice: v3/web/a.test.mjs',session_name:'Old chat'}});return;}
- if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/config-files/config/system/build-limits.json'){
   if(req.method==='PUT'){
    let raw='';for await(const chunk of req)raw+=chunk;
@@ -71,14 +55,6 @@ const server=http.createServer(async(req,res)=>{
    reply({id:'build_audit',digest,restart_required:false});return;
   }
   reply({id:'build_audit',config,digest});return;
- }
- const abilityMatch=/^\/api\/v3\/agents\/([^/]+)\/abilities$/.exec(url.pathname);
- if(abilityMatch){
-  const id=decodeURIComponent(abilityMatch[1]);const list=granted[id]||[];
-  reply({agent_id:id,abilities:[
-   {id:'prebuild_audit',available:list.includes('prebuild_audit')},
-   {id:'base',available:true}
-  ]});return;
  }
  if(url.pathname==='/fixture'){
   res.setHeader('content-type','text/html');
@@ -103,15 +79,6 @@ const server=http.createServer(async(req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 
-// Change one auditor dropdown the way the custom control does: set the value, fire change.
-async function choose(page,index,value){
- await page.evaluate(({index,value})=>{
-  const select=document.querySelectorAll('#tab-builds .build-auditors select')[index];
-  select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));
- },{index,value});
-}
-const warnings=page=>page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditor-warning')]
- .map(warning=>warning.hidden?'':warning.textContent));
 // The build-audit choice that is checked, and which choices are disabled.
 const modes=page=>page.evaluate(()=>{const inputs=[...document.querySelectorAll('#tab-builds .build-auditors input[type=radio]')];
  return {count:inputs.length,checked:inputs.find(i=>i.checked)?.value||'',disabled:inputs.filter(i=>i.disabled).map(i=>i.value)};});
@@ -119,17 +86,18 @@ const pick=(page,value)=>page.evaluate(value=>document.querySelector('#tab-build
 const auditStyle=page=>page.evaluate(()=>{
  const rows=[...document.querySelectorAll('#tab-builds .build-auditors .cfr-row')];
  const choices=[...document.querySelectorAll('#tab-builds .build-auditors .ctl-choice')];
- const selects=[...document.querySelectorAll('#tab-builds .build-auditors select')];
  const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary');
  // Each control is scrolled into view first, so what stands above it never pushes it off screen.
  const box=element=>{element.scrollIntoView({block:'center'});const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
   hit:(()=>{const x=r.left+r.width/2,y=r.top+r.height/2;const found=document.elementFromPoint(x,y);return found===element||element.contains(found);})()};};
- const warning=[...document.querySelectorAll('#tab-builds .build-auditor-warning')].find(w=>!w.hidden);
  const offenders=[...document.querySelectorAll('#tab-builds *')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+0.5||r.left<-0.5);})
   .slice(0,12).map(el=>{const r=el.getBoundingClientRect();return {tag:el.tagName,cls:String(el.className).slice(0,80),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width)};});
+ const borders=element=>['Top','Right','Bottom','Left'].map(side=>parseFloat(getComputedStyle(element)['border'+side+'Width'])||0);
  return {innerWidth,scrollWidth:document.documentElement.scrollWidth,offenders,
-  rows:rows.map(box),selects:selects.map(box),choices:choices.map(box),save:box(save),
-  warning:warning?{...box(warning),color:getComputedStyle(warning).color}:null,
+  rows:rows.map(box),choices:choices.map(box),save:box(save),
+  // The radio lines are plain: no frame around the three, none between them, none on the list holding the row.
+  frames:{choices:borders(document.querySelector('#tab-builds .build-auditors .ctl-choices')),list:borders(document.querySelector('#tab-builds .build-auditors .list')),
+   lines:choices.map(borders)},
   fg:getComputedStyle(document.body).getPropertyValue('--fg-1').trim()};
 });
 
@@ -144,14 +112,15 @@ try{
     colorScheme:light?'light':'dark'});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
    await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===1);
    if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
-   // The Auditors section starts collapsed; its heading counts the saved auditors.
+   // The Auditors section starts collapsed; its heading says the saved mode only.
    const heading=()=>page.evaluate(()=>{const d=document.querySelector('#tab-builds .build-auditors');
     return {open:d.open,text:d.querySelector('.build-auditors-summary').textContent,unsaved:!d.querySelector('.build-auditors-unsaved').hidden};});
    let head=await heading();
    assert.equal(head.open,false);
-   assert.match(head.text,/Auditors.*1\/2 enabled · build audits: Report only/);
+   assert.match(head.text,/^Auditors\s*Report only/);
+   assert.ok(!/enabled|\//.test(head.text),'the heading says the mode only: '+head.text);
    assert.equal(head.unsaved,false);
    await page.locator('#tab-builds .build-auditors-summary').click();
    assert.equal((await heading()).open,true);
@@ -166,34 +135,27 @@ try{
    assert.ok(look.visible&&look.fg!==look.bg,'the Save label differs from its background: '+look.fg+' on '+look.bg);
    assert.equal(new Set([...look.names,...look.hints]).size,1,'headings and help lines share one left edge: '+JSON.stringify(look));
    assert.deepEqual(look.clipped,[]);
-   // One Build Auditor at the saved report-only agent, three choices with Report only checked, nothing disabled.
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>s.value)),['aud-a','']);
+   // One row of three choices with Report only checked, nothing disabled, and no agent menus.
+   assert.equal(await page.locator('#tab-builds .build-auditors select').count(),0);
    assert.deepEqual(await modes(page),{count:3,checked:'report',disabled:[]});
    const text=await page.locator('#tab-builds .build-auditors').innerText();
-   assert.match(text,/Build Auditor[\s\S]*Build audits[\s\S]*Off[\s\S]*Report only[\s\S]*Blocking[\s\S]*Broker Steward/);
-   for(const gone of ['Pre-build auditor','Post-build auditor','Second auditor','Report-only auditor','Docs auditor'])assert.ok(!text.includes(gone),gone);
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>[...s.options].map(o=>o.textContent))),
-    Array(2).fill(['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer']));
-   // Choosing an agent without the ability warns beside it; the saved agent has it.
-   await choose(page,0,'aud-d');
-   await page.waitForFunction(()=>{const w=document.querySelectorAll('#tab-builds .build-auditor-warning')[0];return !w.hidden&&w.textContent.includes('pre-build audit ability');});
-   assert.match((await warnings(page))[0],/lacks the pre-build audit ability \(prebuild_audit\)/i);
-   // Dark or light: the warning is painted, the layout fits the viewport, and the controls are
+   assert.match(text,/Build audits[\s\S]*Off[\s\S]*Report only[\s\S]*Blocking/);
+   for(const gone of ['Build Auditor','Broker Steward','Pre-build auditor','Post-build auditor','Second auditor','Report-only auditor','Docs auditor','None','lacks'])assert.ok(!text.includes(gone),gone);
+   // Dark or light: the choices are plain lines, the layout fits the viewport, and the controls are
    // the elements at their own centres (a real tap reaches them at phone width).
    const style=await auditStyle(page);
+   assert.deepEqual(style.frames.choices,[0,0,0,0],'no frame around the three choices');
+   assert.deepEqual(style.frames.list,[0,0,0,0],'no frame around the list holding the row');
+   assert.deepEqual(style.frames.lines,[[0,0,0,0],[0,0,0,0],[0,0,0,0]],'no line around or between the choices');
    assert.equal(style.scrollWidth<=style.innerWidth+1,true,'the page does not scroll sideways at '+style.innerWidth+'px: '+JSON.stringify(style.offenders));
-   for(const row of [...style.rows,...style.selects,...style.choices,style.save])
+   for(const row of [...style.rows,...style.choices,style.save])
     assert.equal(row.left>=-0.5&&row.right<=style.innerWidth+0.5,true,'the auditor controls stay inside the viewport');
-   assert.equal(style.selects.every(s=>s.hit),true,'each auditor dropdown is the element at its own centre');
    assert.equal(style.save.hit,true,'the save button is the element at its own centre');
    assert.equal(style.choices.length,3);
    assert.equal(style.choices.every(c=>c.hit&&c.height>=44),true,'each build-audit choice is reachable and at least 44 px high');
-   assert.ok(style.warning&&style.warning.width>0&&style.warning.height>0,'the warning is visible');
-   assert.ok(style.warning.color&&style.warning.color!=='rgba(0, 0, 0, 0)'&&style.warning.color!=='transparent','the warning has a painted colour');
-   assert.equal(style.warning.left>=-0.5&&style.warning.right<=style.innerWidth+0.5,true,'the warning wraps inside the viewport');
-   await choose(page,0,'aud-a');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditor-warning')[0].hidden);
    assert.ok(style.fg,'the design tokens are loaded');
+   // The chosen line is still clear: bold title.
+   assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#tab-builds .build-auditors .ctl-choice:has(input:checked) .ctl-choice-title')).fontWeight),'700');
    // The Steward lane: waiting on the user first; its name opens every card, with the steward's chat, and shuts them again.
    await page.waitForSelector('#tab-builds .qstrip[data-lane=steward]');
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .qstrip[data-lane=steward] .qchip')].map(c=>c.dataset.job+' '+c.dataset.tone)),['steward:2 danger','steward:1 warning']);
@@ -248,12 +210,12 @@ try{
    limits={text:JSON.stringify({_instructions:'Limits.',check_compile_minutes:20,audit_minutes:15}),digest:'l-1'};
    // Save is disabled until a choice changes.
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .btn-primary').isDisabled(),true);
-   // None turns build audits Off and allows only Off; choosing the agent again leaves them Off.
-   await choose(page,0,'');
-   assert.deepEqual(await modes(page),{count:3,checked:'off',disabled:['report','blocking']});
+   // Choosing a mode shows "Unsaved changes" in the heading, which keeps saying the saved mode.
+   await pick(page,'off');
    assert.equal((await heading()).unsaved,true);
-   await choose(page,0,'aud-a');
-   assert.deepEqual(await modes(page),{count:3,checked:'off',disabled:[]});
+   assert.match((await heading()).text,/^Auditors\s*Report only/);
+   await pick(page,'report');
+   assert.equal((await heading()).unsaved,false);
    // Blocking, saved: the whole setting with the digest it was read at and the CSRF token; retired roles empty.
    await pick(page,'blocking');
    const savePoint=await page.evaluate(()=>{const b=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary');
@@ -263,7 +225,7 @@ try{
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',steward:'',report:'',auditor:'aud-a'}},csrf:'fixture-csrf'}]);
    head=await heading();
-   assert.match(head.text,/1\/2 enabled · build audits: Blocking/);
+   assert.match(head.text,/^Auditors\s*Blocking/);
    assert.equal(head.unsaved,false);
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .btn-primary').isDisabled(),true);
    // Off, saved with the next digest: nothing runs, the agent is kept.
@@ -273,20 +235,35 @@ try{
    assert.equal(puts.length,2);
    assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',steward:'',report:'',auditor:'aud-a'}});
    head=await heading();
-   assert.match(head.text,/0\/2 enabled · build audits: Off/);
+   assert.match(head.text,/^Auditors\s*Off/);
    assert.equal(head.unsaved,false);
-   // After a reload the remembered agent is still chosen, and audits stay Off.
+   // After a reload the audits stay Off.
    await page.reload();
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
-   assert.equal(await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors select').value),'aud-a');
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===1);
    assert.equal((await modes(page)).checked,'off');
-   // An agent outside the user's list stays shown, so running audits never read as Off.
-   config={docs:'',prebuild:'',postbuild:'',second:'',report:'agent-elsewhere',auditor:'agent-elsewhere'};
+   // A mode save writes the agent ids already saved back unchanged, whichever they are (and the steward's).
+   config={prebuild:'',report:'agent-elsewhere',auditor:'agent-elsewhere',steward:'steward-elsewhere'};
+   puts.length=0;
    await page.reload();
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
-   assert.equal(await page.evaluate(()=>{const s=document.querySelector('#tab-builds .build-auditors select');return s.options[s.selectedIndex].textContent;}),
-    'agent-elsewhere (not in your agent list)');
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===1);
    assert.equal((await modes(page)).checked,'report');
+   await page.locator('#tab-builds .build-auditors-summary').click();
+   await pick(page,'blocking');
+   await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary').click());
+   await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
+   assert.deepEqual(puts.map(put=>put.body.config),[{prebuild:'agent-elsewhere',steward:'steward-elsewhere',report:'',auditor:'agent-elsewhere'}]);
+   // No auditor saved: the built-in Build Auditor is named. Nothing is saved until Save is pressed.
+   config={};
+   puts.length=0;
+   await page.reload();
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===1);
+   assert.equal((await modes(page)).checked,'off');
+   assert.equal(puts.length,0,'reading the setting saves nothing');
+   await page.locator('#tab-builds .build-auditors-summary').click();
+   await pick(page,'report');
+   await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary').click());
+   await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
+   assert.deepEqual(puts.map(put=>put.body.config),[{prebuild:'',steward:'',report:'build_auditor',auditor:'build_auditor'}]);
    assert.equal(errors.length,0);
    await context.close();
   }
@@ -340,7 +317,7 @@ try{
   assert.equal(errors.length,0);
   await context.close();
  }
- console.log('builds auditors: collapsed heading with saved count, build-audit choice and unsaved note, one Build Auditor with Off/Report only/Blocking, Off keeps the agent, skipped-audit line, ability warning, digest-fenced save, desktop and phone, dark and light; direct job links (listed and older) pass');
+ console.log('builds page: collapsed Auditors heading with the saved mode only, one row of three plain radio choices, mode save keeping the agent ids, steward clearing, direct job links');
 }finally{
  await browser?.close();server.close();
 }

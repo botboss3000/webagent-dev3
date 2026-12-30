@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
+covers: build-service/audit.py, web/admin/pages/builds/auditor-setting.js, abilities/Administrator/prebuild_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
 summary: Broker-owned build audit pipeline — one Build Auditor (modes prebuild, dispute, postbuild) on a frontier model, versioned intent, test reviews, audit cards, tier rules, parked releases and the audit time limit, feedback, shadow controls, send-backs and dispute results delivered to the builder chat, the late audit of a release no pre-build verdict judged, the report-only auditor and the performance tracker; the audit judges the requests the task list cites, later chat messages re-judge ask cards, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
 ---
 
@@ -154,23 +154,20 @@ unassigned ("Unassigned stages"); with no pre-build auditor assigned no release 
 builds run unaudited. Old `postbuild`, `second` and `docs` keys are still accepted by the validator
 and ignored. Two optional keys hold no release: `report` (the report-only
 auditor) and `steward` (Broker Steward); a third, `auditor`, is the agent the Builds page
-remembers for the Build Auditor, and nothing runs from it. `config/system/build-audit.settings.json`
+keeps for the Build Auditor, and nothing runs from it. `config/system/build-audit.settings.json`
 has no descriptors; every key is excluded with a reason, so All Settings and the configuration composer cannot turn Blocking on. The file saves through the admin configuration API
 (`GET/PUT /api/v3/admin/configuration/build_audit`) with a digest fence; its validator
 is `crates/modules/configuration/src/build_audit.rs`.
 
-Administrator → Builds has a collapsed **Auditors** section. Its heading shows how many of its
-two entries are on and the saved choice for build audits, and "Unsaved changes" until Save.
-It holds the **Build Auditor** (one agent) with **Off**, **Report only** and **Blocking**, and
-the Broker Steward. Off empties `prebuild` and `report`; Report only sets
-`report`; Blocking sets `prebuild`. Each keeps the agent in `auditor`, which nothing runs from. A file with both `prebuild` and `report`
-shows as Blocking. The agent shown is the active key's; `auditor` is shown only while Off. An
-agent without the ability its entry needs gets a warning that does not block saving. All entries
-are saved together with a digest check (`web/admin/pages/builds/auditor-setting.js`). The app watcher records the model the auditor chat actually runs on: the
-roster's model for the new chat's execution mode, resolved as message admission resolves
-it (`audit_watch.rs` `auditor_model`). Browser coverage lives in
-`web/admin/pages/builds/builds.browser.test.mjs` (desktop and phone widths, dark and
-light themes).
+Administrator → Builds has a collapsed **Auditors** row in its lower list. Its heading says the saved
+mode only ("Blocking"), and "Unsaved changes" until Save. The row holds **Off**, **Report only** and
+**Blocking** as plain radio lines; no agent is chosen there.
+Off empties `prebuild` and `report`; Report only sets `report`; Blocking sets `prebuild`.
+A save changes the mode only: the agent ids already in the file (`prebuild` or `report`, `auditor` and
+`steward`) are written back as they are, `auditor` is `build_auditor` when none was saved, and nothing is
+saved until Save is pressed. A file with both keys shows as Blocking (`web/admin/pages/builds/auditor-setting.js`). The app watcher
+records the model the auditor chat actually runs on: the roster's model for the new chat's execution mode,
+resolved as message admission resolves it (`audit_watch.rs` `auditor_model`).
 
 ## Broker hooks
 
