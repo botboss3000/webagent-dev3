@@ -67,7 +67,7 @@ export const isInstalling = install => ['pending', 'approved', 'running'].includ
 // A broker update that has not gone in yet: what it waits for and what it holds back. `jobs` is the broker's list.
 export function installState(install, {jobs = [], installs = [], clock}) {
   const title = 'Broker update';
-  if (install.state === 'pending') return say('warning', 'needs approval', title + ' needs approval', ['Asked for at ' + clock(install.created_at) + '.', 'Decide opens the request.']);
+  if (install.state === 'pending') return say('warning', 'needs approval', title + ' needs approval', ['Asked for at ' + clock(install.created_at) + '.', 'Nothing of it runs until you decide.']);
   if (install.state === 'approved') {
     const first = installs.find(item => item.id === install.waiting_for), why = String(install.waiting_for || '').trim().replace(/\.$/, '');
     return say('warning', 'broker update waits', title + ' waits its turn', ['Approved at ' + clock(install.decided_at || install.created_at) + '.',
@@ -141,7 +141,7 @@ export function restState({task = null, jobs = [], installs = [], installsFrom =
   const broker = Boolean(install) || planned === KINDS.host_service_deploy[0], released = jobs.find(job => !isCheck(job)) || null;
   const at = job => clock(job.finished_at || job.created_at), whyOf = job => firstLine(job.reason).replace(/\.$/, '');
   const closing = closeoutOf(closeout), because = closing.why ? ': ' + closing.why : '';
-  if (task && isInstalling(install)) return inLane('broker', installState(install, {jobs: all, installs, clock}));
+  if (task && isInstalling(install)) return inLane(install.state === 'pending' ? 'host' : 'broker', installState(install, {jobs: all, installs, clock}));
   if (task && updateOpen(install, jobs)) {
     const since = 'The new broker runs since ' + clock(install.finished_at || install.decided_at || install.created_at) + '.', tried = released?.created_at > install.created_at && released.status !== 'completed' ? released : null;
     return inLane('broker', tried ? say(tried.status === 'cancelled' ? 'ready' : 'danger', 'live, not committed', 'Live, not committed', [since, 'Its own release, which commits it, ' + (ENDED[tried.status] || 'has the unknown status “' + tried.status + '”') + ' at ' + at(tried) + (whyOf(tried) ? ': ' + whyOf(tried) : '') + '.'])

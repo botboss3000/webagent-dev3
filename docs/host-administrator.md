@@ -79,7 +79,8 @@ host`, `buildctl host` and the board's clients send nothing when the answer does
   `build_work`. Both run only when the agent's owner and the caller are administrators
   (TOOL-3). The app passes `administrator: true` in the broker's trusted identity for such a
   caller.
-- **Administrator (human)**: approves host requests on the Builds page (admin cookie, CSRF,
+- **Administrator (human)**: approves host requests on the Builds page, in the Host lane; a broker update that waits
+  for approval stands there as its task, with Approve and Deny on the task's card (admin cookie, CSRF,
   Origin; HOSTACT-2), using the host approval passphrase for root-equivalent actions
   (HOSTACT-3, HOSTACT-5).
 - **Operator**: anyone with `ar`'s SSH key (the T480 control project, Claude Code, Codex,

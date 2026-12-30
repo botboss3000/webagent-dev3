@@ -3,41 +3,47 @@
 // becomes a link that opens that task's card, with the session that owns the task in brackets after it. taskLinks() watches
 // the page's section for new text, so whatever writes there only has to write the ID. The pure parts come first.
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {openPopover} from '../../../components/popover/popover.js';
 
-// Operator tasks carry their provenance at the end of the summary:
+// Operator tasks carry their provenance in the summary, at its end or its start:
 // "[origin=claude-code; session=<session name>; session_id=<id>; chat=<claude.ai session>]"; the last one is optional.
 // Task IDs and session names come from task summaries; they are rendered as text only.
 export function provenance(summary) {
   // A check's record may keep its test numbers under this name; only words are a description.
   const text = typeof summary === 'string' ? summary : '';
-  const match = /\s*\[([^\]]*\borigin=[^\]]*)\]\s*$/.exec(text);
+  const match = /\s*\[([^\]]*\borigin=[^\]]*)\]\s*/.exec(text);
   const fields = Object.fromEntries((match?.[1] || '').split(';')
     .map(part => part.split('=')).filter(part => part.length > 1)
     .map(([key, ...value]) => [key.trim(), value.join('=').trim()]));
   // Session names are not stored on the server; fall back to the short session ID.
   const session = fields.session || (fields.session_id ? fields.session_id.slice(0, 8) : '');
-  return {text: match ? text.slice(0, match.index) : text, origin: fields.origin || '', session, sessionId: fields.session_id || '', chat: fields.chat || ''};
+  return {text: match ? (text.slice(0, match.index) + ' ' + text.slice(match.index + match[0].length)).trim() : text, origin: fields.origin || '', session, sessionId: fields.session_id || '', chat: fields.chat || ''};
 }
 
-// The session behind a job or task row: {name, href}. A chat of this app opens here. An operator's session (Claude Code,
-// Codex, OpenCode) is not a chat of this app: it opens on claude.ai when its task says where, else it has no address.
-const OPERATOR = /^(t480|claude-code|codex|opencode)\b/;
+// The session behind a job or task row: {name, href, id, harness}. A chat of this app opens here. An operator's session (Claude
+// Code, Codex, OpenCode) is not a chat of this app: it opens on claude.ai when its task says where, else it has no address.
+// The broker sends a job's `provenance`, the bracketed part of its task's summary.
+const OPERATOR = /^(t480|claude-code|codex|opencode|capy)\b/;
+const HARNESS = {'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', capy: 'Capy'};
 export function sessionOf(row) {
-  const said = provenance(row?.summary), operator = OPERATOR.test(row?.origin || said.origin);
-  const id = row?.session_id || said.sessionId;
-  return {name: row?.session_name || row?.session || said.session || String(id || '').slice(0, 8),
-    href: operator ? (/^session_\w+$/.test(said.chat) ? 'https://claude.ai/code/' + said.chat : '') : id ? '/app?session_id=' + encodeURIComponent(id) : ''};
+  const said = provenance(row?.provenance || row?.summary), operator = OPERATOR.test(row?.origin || said.origin);
+  const id = String((operator ? said.sessionId || row?.session_id : row?.session_id || said.sessionId) || '');
+  return {name: row?.session_name || row?.session || said.session || id.slice(0, 8),
+    href: operator ? (/^session_\w+$/.test(said.chat) ? 'https://claude.ai/code/' + said.chat : '') : id ? '/app?session_id=' + encodeURIComponent(id) : '', id,
+    harness: operator ? HARNESS[said.origin] || said.origin || 'Outside the app' : id ? 'This app' : ''};
 }
 
-// Every task the page has read about, by ID, with its session: {name, href}, both '' while unknown. `data` is the broker's
+// Every task the page has read about, by ID, with its session (sessionOf), each part '' while unknown. `data` is the broker's
 // list answer and `details` the step reads (builds.js).
 export function taskOwners(data = {}, details = []) {
   const owners = new Map(), rows = value => (Array.isArray(value) ? value : []).filter(Boolean);
-  const add = (task, {name = '', href = ''} = {}) => {
+  const NOBODY = {name: '', href: '', id: '', harness: ''};
+  const add = (task, session = {}) => {
     if (typeof task !== 'string' || !task) return;
-    const known = owners.get(task) || {name: '', href: ''};
-    // The first row that names the session wins; an address counts only for the same session.
-    if (!known.name) Object.assign(known, {name, href}); else if (!known.href && known.name === name) known.href = href;
+    const known = owners.get(task) || {...NOBODY};
+    // The first row that names the session wins; its other parts count only for the same session.
+    if (!known.name) Object.assign(known, NOBODY, session);
+    else if (known.name === session.name) for (const key of ['href', 'id', 'harness']) known[key] ||= session[key] || '';
     owners.set(task, known);
   };
   for (const job of [...rows(data.jobs), ...rows(data.older), ...rows(data.leftovers)]) add(job.task_id, sessionOf(job));
@@ -52,10 +58,12 @@ export function taskOwners(data = {}, details = []) {
     for (const other of [read.queue?.blocker, more.waiting?.behind, ...rows(read.queued_behind), ...rows(more.merge?.members)]) add(other?.task_id, {name: other?.session || ''});
     add(more.totals?.resource_wait?.behind_task);
   }
-  // Another task of the same session can say where it opens, unless two sessions share the name.
-  const places = new Map();
-  for (const {name, href} of owners.values()) if (name && href) places.set(name, places.has(name) && places.get(name) !== href ? '' : href);
-  for (const owner of owners.values()) if (!owner.href) owner.href = places.get(owner.name) || '';
+  // Another task of the same session can fill in the rest, unless two sessions share the name.
+  for (const key of ['href', 'id', 'harness']) {
+    const said = new Map();
+    for (const owner of owners.values()) if (owner.name && owner[key]) said.set(owner.name, said.has(owner.name) && said.get(owner.name) !== owner[key] ? '' : owner[key]);
+    for (const owner of owners.values()) owner[key] ||= said.get(owner.name) || '';
+  }
   return owners;
 }
 
@@ -93,16 +101,56 @@ export function taskParts(text, owners, bare = () => false) {
 }
 
 // ── On the page ──
-// A session's name: a link where it has an address, else plain text.
-export function sessionNode({name, href}) {
-  const node = document.createElement(href ? 'a' : 'span');
-  node.className = href ? 'tp-session-link' : 'tp-session';
-  node.textContent = name;
+const make = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+};
+function openLink(node, href) {
+  node.href = href;
+  if (/^https:/.test(href)) { node.target = '_blank'; node.rel = 'noopener'; }
+}
+// What is known of a session: its full name, which program it runs in, its full ID and the way to open it.
+function sessionPanel({name, href, id, harness}) {
+  const root = make('div', 'session-panel'), facts = make('dl'), actions = make('div', 'session-panel-actions');
+  const fact = (term, text, className) => facts.append(make('dt', '', term), make('dd', className, text));
+  root.append(make('strong', '', name), facts);
+  fact('Runs in', harness || 'Not known');
+  fact('Session ID', id || 'Not known', id ? 'session-panel-id' : '');
   if (href) {
-    node.href = href;
-    node.title = 'Open session';
-    if (/^https:/.test(href)) { node.target = '_blank'; node.rel = 'noopener'; }
+    const open = make('a', 'btn btn-primary', harness === 'This app' ? 'Open chat' : 'Open session');
+    openLink(open, href);
+    actions.append(open);
+  } else fact('Link', harness && harness !== 'This app' ? 'None was recorded. Open it in ' + (harness === 'Outside the app' ? 'the program it runs in' : harness) + '.' : 'Not known');
+  if (id) {
+    const copy = make('button', 'btn', 'Copy ID');
+    copy.type = 'button';
+    copy.addEventListener('click', async event => {
+      requestTouchVibration(event);
+      try { await navigator.clipboard.writeText(id); copy.textContent = 'Copied'; } catch { copy.textContent = 'Not copied: select the ID'; }
+    });
+    actions.append(copy);
   }
+  if (actions.childNodes.length) root.append(actions);
+  return root;
+}
+// A session's name: pressing it shows its details. With an address it is also a link, which a new tab can open directly.
+export function sessionNode(session) {
+  const {name, href} = session, node = make(href ? 'a' : 'span', href ? 'tp-session-link' : 'tp-session', name);
+  if (href) openLink(node, href); else node.tabIndex = 0;
+  node.setAttribute('role', 'button');
+  node.setAttribute('aria-haspopup', 'dialog');
+  node.title = 'Session details';
+  const show = event => {
+    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    requestTouchVibration(event);
+    openPopover({anchor: node, content: sessionPanel(session), label: 'Session ' + name, placement: 'auto', width: 340});
+  };
+  node.addEventListener('click', show);
+  node.addEventListener('keydown', event => { if (event.key === ' ' || event.key === 'Enter' && !href) show(event); });
   return node;
 }
 
@@ -157,7 +205,7 @@ export function taskLinks(panel, open) {
   panel.addEventListener('click', press);
   return {
     update(data, details) { owners = taskOwners(data, details); },
-    owner: id => owners.get(id) || {name: '', href: ''},
+    owner: id => owners.get(id) || {name: '', href: '', id: '', harness: ''},
     flush() { read(observer.takeRecords()); },
     destroy() { observer.disconnect(); panel.removeEventListener('click', press); },
   };

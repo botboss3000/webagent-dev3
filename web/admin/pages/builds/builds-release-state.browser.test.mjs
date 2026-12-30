@@ -25,7 +25,7 @@ const EXPECT={
  'failed-release':['idle','danger','release failed',/Release failed[\s\S]*UI tests failed twice/],
  [HOLDER]:['broker','warning','broker update waits',/Broker update by [\s\S]*Broker update waits[\s\S]*Waits for 1 running build and 1 running check to end: run-task[^,]*, check-task[^.]*\. Holds 2 releases since[\s\S]*Test[\s\S]*Checks: Broker Python check passed ✓/],
  'behind-update':['broker','warning','broker update waits',/Another host change goes first: the broker update of task issue-fix-12-pending-record/],
- 'asks-update':['broker','warning','needs approval',/Broker update needs approval[\s\S]*Decide/],
+ 'asks-update':['host','warning','needs approval',/Broker update needs approval[\s\S]*Approve[\s\S]*Deny/],
  'installed-task':['broker','ready','live, not committed',/Live, not committed[\s\S]*The new broker runs since/],
  'failed-update':['idle','danger','broker update failed',/the trial broker did not start/],
  'uncommitted':['full','ready','live, not committed',/Live, not committed[\s\S]*Its commit is not known here yet/],
@@ -62,7 +62,8 @@ const jobs=[...receipts.slice(2).map(({phase_timings,changed_paths,rebuild_close
 receipts.push(...jobs.filter(row=>!receipts.some(other=>other.job_id===row.job_id)&&row.finished_at));
 const tasks=[task('draft-task',PAGE,{summary:'Usage page: the monthly total stands first [origin=claude-code; session=Chat of draft-task]',audit:{state:'intent_frozen'}}),task('checked-task',PAGE),task('half-checked',BROKER),task('failed-release',PAGE),
  task(HOLDER,BROKER),task('behind-update',BROKER),task('asks-update',BROKER),task('installed-task',BROKER),task('failed-update',BROKER),task('uncommitted',RUST),task('held-files',RUST),task('named-commit',RUST),task('closing-failed',RUST),task('run-task',RUST),task('check-task',PAGE),task('held-task',RUST),task('held-page',PAGE)];
-const pending=[install('i-ask','asks-update','pending')];
+const decisions=[];
+const pending=[install('i-ask','asks-update','pending',{preview:'Install broker tree 0123456789ab for task asks-update (stale-tree override).',undo:'exact',passphrase:true,root:true,expires_at:now+3000})];
 const recent=[install('i-hold',HOLDER,'running',{install_wait:{phase:'draining',gap:false,since:now-960,at:now-5}}),install('i-behind','behind-update','approved',{waiting_for:'i-hold'}),
  install('i-done','installed-task','done',{finished_at:now-300}),install('i-fail','failed-update','failed',{finished_at:now-300,error:'Traceback\nthe trial broker did not start'}),
  {...install('i-super','','running'),action:'supervisor_update',args:{},preview:'Update the host helper'}];
@@ -73,6 +74,7 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname==='/api/v3/auth/me')return reply({is_admin:true,csrf_token:'fixture-csrf'});
  if(url.pathname==='/api/v3/admin/builds')return reply({now:Date.now()/1000,jobs,resources:{},leftovers:[],synchronization:null,board:{notes:[]},scheduler:{tasks,total:tasks.length,offset:0,next_offset:null}});
  if(url.pathname==='/api/v3/admin/host/requests')return reply({pending,recent,windows:{},file_grants:{},terminal_grants:{},window_openers:['app'],approvers:['app']});
+ if(url.pathname==='/api/v3/admin/host/requests/i-ask/decision'){decisions.push(JSON.parse(body));return reply({state:'approved'});}
  if(url.pathname==='/api/v3/admin/production')return reply({releases:[],published_version:null});
  if(url.pathname==='/api/v3/admin/builds/scheduler'){
   const asked=JSON.parse(body||'{}');
@@ -111,7 +113,7 @@ try{
   await shot('lanes');
   // Every unfinished task stands in exactly one place, and a host action that belongs to no open task in the Host lane.
   const chips=await page.evaluate(()=>[...document.querySelectorAll('.qchip')].map(chip=>({task:chip.querySelector('.qchip-name').textContent,lane:chip.closest('.qstrip').dataset.lane,tone:chip.dataset.tone,icon:chip.querySelector('.tone-icon').textContent,job:chip.dataset.job})));
-  assert.deepEqual(chips.filter(chip=>chip.lane==='host').map(chip=>chip.task),['Update the host helper']);
+  assert.deepEqual(chips.filter(chip=>chip.lane==='host').map(chip=>chip.task),['asks-update','Update the host helper']);
   for(const [label,[lane,tone,word,says]] of Object.entries(EXPECT)){
    const mine=chips.filter(chip=>chip.task===label);
    assert.deepEqual(mine.map(chip=>chip.lane),[lane],label+' stands in one lane');
@@ -129,12 +131,26 @@ try{
   // The chip of a release never audited says so in its spoken name, not by colour alone.
   const spokenName=await page.evaluate(()=>{const chip=[...document.querySelectorAll('[data-lane=recent] .qchip')].find(node=>node.querySelector('.qchip-name')?.textContent==='done-stable');return [chip.getAttribute('aria-label'),chip.title,chip.innerText].join(' ');});
   assert.match(spokenName,/never audited/);
-  // The task's own words come first; a card whose request waits for a decision leads to it.
+  // The task's own words come first; a card whose request waits for a decision takes it.
   await page.click('.qchip[data-job="task:draft-task"]');
   assert.equal(await page.textContent('.tp-name'),'Usage page: the monthly total stands first');
   await page.click('.qchip[data-job="task:asks-update"]');
-  await page.click('.tp-queue [data-queue=decide]');
-  await page.waitForSelector('.ha-card [data-queue=approve]');
+  // Approve and Deny stand on the task's own card, reachable, and nothing else is needed to decide.
+  await page.waitForSelector('.task-panel[data-task-id=asks-update] .ha-approval [data-queue=approve]:not(:disabled)');
+  await page.waitForSelector('.task-panel[data-task-id=asks-update] .ha-approval [data-queue=deny]:not(:disabled)');
+  assert.equal(await page.evaluate(()=>{const b=document.querySelector('.ha-approval [data-queue=approve]');b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;}),true);
+  // The card says exactly what is approved, above the buttons; without the password nothing is sent.
+  const shown=await page.innerText('.ha-approval');
+  assert.match(shown,/\(stale-tree override\)[\s\S]*Expires[\s\S]*Host password[\s\S]*Approve/);
+  await shot('approval');
+  decisions.length=0;
+  await page.click('.ha-approval [data-queue=approve]');
+  await page.waitForFunction(()=>document.activeElement?.id==='ha-password-i-ask');
+  assert.equal(decisions.length,0);
+  await page.fill('#ha-password-i-ask','synthetic');
+  await page.click('.ha-approval [data-queue=approve]');
+  await page.waitForFunction(()=>!document.querySelector('.ha-approval [data-queue=approve]')?.disabled);
+  assert.deepEqual(decisions.map(row=>row.decision),['approve']);
   assert.deepEqual(errors,[]);
   await context.close();
  }

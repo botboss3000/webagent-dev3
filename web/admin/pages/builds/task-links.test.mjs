@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {taskParts, taskOwners, sessionOf} from './task-links.js';
+import {taskParts, taskOwners, sessionOf, provenance} from './task-links.js';
 
 const owners = new Map([['broker-ability-files', {name: 'Roadmap: skill validation', href: ''}], ['task-b', {name: 'Chat B', href: '/app?session_id=b'}], ['task-c', {name: '', href: ''}],
   ['docs', {name: 'Docs chat', href: ''}], ['task-b2', {name: 'Chat B', href: ''}]]);
@@ -31,9 +31,13 @@ test('quoted text gets links and no added words', () => {
   assert.equal(said('install (task task-b)', () => true), 'install (task [task-b])');
 });
 test('sessions: an app chat opens here, an operator’s on claude.ai when its task says where', () => {
-  assert.deepEqual(sessionOf({session_id: 's 1', session_name: 'App chat'}), {name: 'App chat', href: '/app?session_id=s%201'});
-  assert.deepEqual(sessionOf({origin: 't480/claude-code', summary: 'X [origin=claude-code; session=Mine; session_id=u-1]'}), {name: 'Mine', href: ''});
-  assert.deepEqual(sessionOf({origin: 't480/claude-code', summary: 'X [origin=claude-code; session=Mine; session_id=u-1; chat=session_01Ab]'}), {name: 'Mine', href: 'https://claude.ai/code/session_01Ab'});
+  assert.deepEqual(sessionOf({session_id: 's 1', session_name: 'App chat'}), {name: 'App chat', href: '/app?session_id=s%201', id: 's 1', harness: 'This app'});
+  assert.deepEqual(sessionOf({origin: 't480/claude-code', summary: 'X [origin=claude-code; session=Mine; session_id=u-1]'}), {name: 'Mine', href: '', id: 'u-1', harness: 'Claude Code'});
+  assert.deepEqual(sessionOf({origin: 't480/claude-code', summary: 'X [origin=claude-code; session=Mine; session_id=u-1; chat=session_01Ab]'}), {name: 'Mine', href: 'https://claude.ai/code/session_01Ab', id: 'u-1', harness: 'Claude Code'});
+  // A check's own summary says nothing: the broker sends its task's part as `provenance`, which may also stand first in a summary.
+  assert.deepEqual(sessionOf({origin: 't480', session_name: 'Mine', summary: 'Isolated check', provenance: '[origin=codex; session=Mine; session_id=u-2]'}), {name: 'Mine', href: '', id: 'u-2', harness: 'Codex'});
+  assert.deepEqual([provenance('[origin=codex; session=Mine] a fix').text, provenance('a fix [origin=codex; session=Mine]').text], ['a fix', 'a fix']);
+  assert.deepEqual(sessionOf({origin: 't480', session_name: 'Mine'}), {name: 'Mine', href: '', id: '', harness: 'Outside the app'});
   assert.equal(sessionOf({summary: 'X [origin=claude-code; session=Mine; chat=session_1/../evil]'}).href, '');
 });
 test('owners come from every part of the answer, and one session’s address serves its other tasks', () => {
@@ -41,6 +45,6 @@ test('owners come from every part of the answer, and one session’s address ser
     archived_tasks: [{task: 'a-4', restored_as: 'a-5', summary: ''}], steward: {open: [{task: 'a-6', task_session: 'Six', fix_task: 'a-7'}]}, board: {notes: [{from_task: 'a-8', to_task: 'a-9', session: 'Eight'}]}},
   [{task: {jobs: [{snapshot: {queue: {blocker: {task_id: 'b-1', session: 'B'}}, detail: {totals: {resource_wait: {behind_task: 'b-2'}}}}}]}}]);
   assert.deepEqual([...found.keys()].sort(), ['a-1', 'a-2', 'a-3', 'a-4', 'a-5', 'a-6', 'a-7', 'a-8', 'a-9', 'b-1', 'b-2']);
-  assert.deepEqual([found.get('a-2'), found.get('a-3'), found.get('a-9')], [{name: 'One', href: '/app?session_id=s1'}, {name: 'Two', href: ''}, {name: '', href: ''}]);
+  assert.deepEqual([found.get('a-2'), found.get('a-3'), found.get('a-9')], [{name: 'One', href: '/app?session_id=s1', id: 's1', harness: 'This app'}, {name: 'Two', href: '', id: '', harness: ''}, {name: '', href: '', id: '', harness: ''}]);
   assert.deepEqual([...taskOwners({}).keys()], []);
 });

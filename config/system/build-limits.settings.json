@@ -1,0 +1,48 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "system.build_limits.check_compile_minutes",
+      "description": "Minutes a build check may take when it compiles code.",
+      "type": "integer",
+      "pointer": "/check_compile_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give compiling checks 30 minutes",
+        "build checks run out of time while compiling"
+      ],
+      "areas": [
+        "builds",
+        "limits"
+      ],
+      "unit": "min",
+      "min": 10,
+      "max": 60,
+      "notes": "A combined check gets this once for each of its parts, 60 minutes at most. A check whose caller asked for a shorter limit keeps it."
+    },
+    {
+      "id": "system.build_limits.audit_minutes",
+      "description": "Minutes a build auditor has for its answer, and how long a finished build waits for it.",
+      "type": "integer",
+      "pointer": "/audit_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give the auditors 25 minutes",
+        "build audits time out too soon"
+      ],
+      "areas": [
+        "builds",
+        "limits"
+      ],
+      "unit": "min",
+      "min": 5,
+      "max": 60,
+      "notes": "Used from the next audit."
+    }
+  ],
+  "excluded": {}
+}

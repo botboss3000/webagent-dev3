@@ -33,7 +33,7 @@ test('a task whose broker update waits says so, names what it waits for and what
 
 test('a broker update is told from request to commit', () => {
   const words = (more, options = {}) => restState({task: task({label: TASK}), jobs: [check('python_test')], installs: [install({install_wait: null, ...more})], clock, ...options});
-  assert.deepEqual([words({state: 'pending'}).word, words({state: 'pending'}).lane], ['needs approval', 'broker']);
+  assert.deepEqual([words({state: 'pending'}).word, words({state: 'pending'}).lane], ['needs approval', 'host']);
   const behind = restState({task: task({label: TASK}), jobs: [], installs: [install({state: 'approved', waiting_for: 'other'}), {id: 'other', action: 'broker_install', state: 'running', args: {task_id: 'first-task'}, created_at: 1}], clock});
   assert.match(behind.text, /the broker update of task first-task/);
   assert.deepEqual([words({}).tone, words({}).word], ['running', 'broker update starting']);

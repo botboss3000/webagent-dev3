@@ -20,6 +20,7 @@ import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import { createChoiceRow, createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
+import {limitsSection} from './limits.js';
 import {AUDIT_MODES, readAuditor, writeAuditor} from './auditor-setting.js';
 import {lessonsSection} from './lessons.js';
 
@@ -258,7 +259,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   let lastLink = null;
   // What the page address's task_id asked for last, the tasks as last drawn, and what is said of a linked task that has no card.
   let lastTask = null;
-  let drawn = {now: [], coming: [], groups: []};
+  let drawn = {now: [], coming: [], groups: [], asking: []};
   let missing = '';
   // The cards under the lanes, whose chips are marked open.
   let openIds = new Set();
@@ -370,12 +371,12 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   ];
   // A collapsed disclosure whose heading shows how many auditors are saved and whether edits are unsaved.
   const auditors = document.createElement('details');
-  auditors.className = 'build-auditors';
+  auditors.className = 'build-retained build-auditors';
   auditors.setAttribute('aria-label', 'Build auditors');
   const auditorsSummary = document.createElement('summary');
-  auditorsSummary.className = 'build-auditors-summary';
+  auditorsSummary.className = 'build-retained-summary build-auditors-summary';
   const auditorsChevron = document.createElement('span');
-  auditorsChevron.className = 'build-auditors-chevron';
+  auditorsChevron.className = 'build-retained-chevron';
   auditorsChevron.setAttribute('aria-hidden', 'true');
   auditorsChevron.textContent = '▸';
   const auditorsTitle = document.createElement('h3');
@@ -387,14 +388,17 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   auditorsUnsaved.className = 'build-auditors-unsaved';
   auditorsUnsaved.textContent = 'Unsaved changes';
   auditorsUnsaved.hidden = true;
-  auditorsSummary.append(auditorsChevron, auditorsTitle, auditorsCount, auditorsUnsaved);
+  auditorsSummary.append(auditorsTitle, auditorsCount, auditorsUnsaved, auditorsChevron);
   const auditorsStatus = document.createElement('p');
   auditorsStatus.className = 'build-auditors-status';
   auditorsStatus.setAttribute('role', 'status');
   auditorsStatus.hidden = true;
-  const auditorForm = createConfigForm(auditors, { saveLabel: 'Save auditors', showDirty: false, onSave: saveAuditors });
-  auditors.append(auditorsSummary, auditorsStatus);
-  const auditorsList = createConfigList(auditors, {label: 'Build auditors'});
+  const auditorsBody = document.createElement('div');
+  auditorsBody.className = 'build-settings-body';
+  auditors.append(auditorsSummary, auditorsBody);
+  auditorsBody.append(auditorsStatus);
+  const auditorForm = createConfigForm(auditorsBody, { saveLabel: 'Save auditors', showDirty: false, onSave: saveAuditors });
+  const auditorsList = createConfigList(auditorsBody, {label: 'Build auditors'});
   const auditorRows = new Map();
   const auditorWarnings = new Map();
   const auditorAbilities = new Map();
@@ -413,7 +417,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   function paintAuditorsHeading() {
     const saved = savedAuditors(), values = auditorForm.values();
     const on = [saved.mode !== 'off', saved.steward].filter(Boolean).length;
-    auditorsCount.textContent = '· ' + on + '/' + auditorRoles.length + ' enabled · build audits: ' + AUDIT_MODES.find(([value]) => value === saved.mode)[1];
+    auditorsCount.textContent = on + '/' + auditorRoles.length + ' enabled · build audits: ' + AUDIT_MODES.find(([value]) => value === saved.mode)[1];
     auditorsUnsaved.hidden = !auditorBuilt || Object.keys(saved).every(key => (values[key] || '') === saved[key]);
   }
   // Without an agent only Off can be chosen; choosing an agent again turns nothing on by itself.
@@ -521,8 +525,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     });
   }
   // A tab left open across a UI release loads the new page by itself, or offers a reload when it cannot.
+  more.append(auditors, limitsSection());
   const newVersion = newVersionNotice({update});
-  panel.append(newVersion.root, resources.root, status, synchronization, auditors, list, scheduler.root, more, host.dialog);
+  panel.append(newVersion.root, resources.root, status, synchronization, list, scheduler.root, more, host.dialog);
 
   const fact = (facts, label, value) => {
     const item = document.createElement('div');
@@ -943,7 +948,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       nameOf: job => groupName({key: job.task_id || job.job_id, task_id: job.task_id || '', jobs: [job], main: job}),
       onMove: (move, to) => { void changeQueue(group, 'queue_move', to, move.id, move.done); },
       onReturn: to => { void changeQueue(group, 'queue_bump', to, 'ask', ''); },
-      lead: state && update?.state === 'pending' ? {label: 'Decide', key: 'decide', onPress: () => show({jobId: update.id, from: 'lane'})} : row ? null : leadOf(group, model),
+      lead: row ? null : leadOf(group, model),
       onAsk: asking => { controls = null; queueStates.set(main.job_id, {asking}); render(); focusQueue(asking ? 'next' : 'ask', main.job_id);
         // The question opens below its button, which can be the last thing on the screen.
         bringIntoView('.tp-returns'); }});
@@ -968,7 +973,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     drawEnd();
     parts.push({draw: drawEnd});
     body.append(caption);
-    if (needs) { parts.push(needs); body.append(needs.root, ...(queue ? [queue] : [])); }
+    if (needs) { parts.push(needs); body.append(needs.root, ...(state && update?.state === 'pending' ? [host.approval(update, {focus: focusQueue})] : []), ...(queue ? [queue] : [])); }
 
     // The stages, or for a waiting build the line it is in.
     const onStep = index => {
@@ -1231,7 +1236,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   // A redraw replaces the card, which would shut the phone's keyboard: one that comes on its own waits until the
   // reason has been typed. The short wait after leaving the field lets a tap on a button land first.
   let redrawDue = false;
-  const typing = () => Boolean(document.activeElement?.closest?.('.tp-control-ask input, .ha-card input, .ha-card select')) && list.contains(document.activeElement);
+  const typing = () => Boolean(document.activeElement?.closest?.('.tp-control-ask input, .ha-approval input, .ha-approval select')) && list.contains(document.activeElement);
   function redraw() {
     if (typing()) redrawDue = true; else render();
   }
@@ -1276,12 +1281,14 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     return root;
   }
   // The Host lane: the shield, what waits for approval, then the production releases: the one being built and the finished ones.
-  // The host actions with a chip there: those that wait for approval or run. A broker update of an open task is in that task's own lane.
-  const hostRequests = () => [...host.waiting(), ...host.going()].filter(request => !(request.action === 'broker_install' && request.args?.task_id && [...drawn.now.map(group => group.task_id), ...drawn.coming.map(row => row.label)].includes(request.args.task_id)));
+  // The host actions with a chip there: those that wait for approval or run. A broker update of an open
+  // task shows as that task: here while it waits for approval, else in the Broker lane. A task whose check runs meanwhile
+  // stays where the check is, and its request stands here by itself.
+  const hostRequests = () => [...host.waiting(), ...host.going()].filter(request => !(request.action === 'broker_install' && request.args?.task_id && [...(request.state === 'pending' ? [] : drawn.now.map(group => group.task_id)), ...drawn.coming.map(row => row.label)].includes(request.args.task_id)));
   function hostLane(keepScroll) {
     const asks = production.live().filter(release => release.status === 'awaiting_approval'), building = production.live().filter(release => !asks.includes(release)), requests = hostRequests();
-    const releaseChip = release => laneChip(production.chip(release, serverOffset()), 'Production release ' + production.chip(release).name), count = asks.length + requests.length + building.length;
-    const past = production.finished(), chips = [...asks.map(releaseChip), ...requests.map(request => laneChip(host.chip(request), 'Host action: ' + host.chip(request).name)), ...building.map(releaseChip), ...past.shown.map(releaseChip)];
+    const releaseChip = release => laneChip(production.chip(release, serverOffset()), 'Production release ' + production.chip(release).name), count = asks.length + requests.length + drawn.asking.length + building.length;
+    const past = production.finished(), chips = [...asks.map(releaseChip), ...drawn.asking.map(idleChip), ...requests.map(request => laneChip(host.chip(request), 'Host action: ' + host.chip(request).name)), ...building.map(releaseChip), ...past.shown.map(releaseChip)];
     if (past.more) chips.push(moreChip('Show older production releases', () => production.showAll()));
     if (past.unavailable) chips.push(Object.assign(document.createElement('span'), {className: 'qnote', textContent: 'Production releases unavailable'}));
     return laneCarousel({lane: {id: 'host', name: 'Host'}, items: [...Array(count)], label: host.label(count), chips}, count, keepScroll);
@@ -1414,7 +1421,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   const restingState = row => {
     const {jobs, complete} = historyOf(row.label), last = jobs.find(job => !isCheck(job)), heard = host.heardAt();
     const state = restState({task: row.task, jobs, complete, installs: host.installs(), installsFrom: host.listedFrom(), heard, all: snapshot.jobs, closeout: last && closeoutRecord(last), planned: plannedKind(row.task.scopes), clock});
-    return heard && state.lane === 'broker' ? {...state, text: state.text + ' The host helper last answered at ' + clock(heard) + '.'} : state;
+    return heard && ['broker', 'host'].includes(state.lane) ? {...state, text: state.text + ' The host helper last answered at ' + clock(heard) + '.'} : state;
   };
   // An open task as the group its card draws; `status: 'none'` stands in while it has no job.
   const rowGroup = row => {
@@ -1666,7 +1673,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const groups = groupTasks(jobs);
     const nowSeconds = Date.now() / 1000 + serverOffset();
     const parts = splitSections(groups, snapshot.scheduler?.tasks, nowSeconds);
-    drawn = {now: parts.now, coming: parts.coming, groups};
+    drawn = {now: parts.now, coming: parts.coming, groups, asking: []};
     if (fillRecent(parts.recent.length)) { render(); return; }
     // The address's job_id opens its card once; opening or closing a card afterwards wins over it.
     const address = new URL(location.href).searchParams, link = address.get('job_id'), task = address.get('task_id');
@@ -1739,12 +1746,13 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const busy = now.length || releasing.length || asking;
     // Every open task is in one place: an installing or uncommitted one in the lane of its kind, any other among the open tasks.
     // One that is live and committed but still holds file reservations stands with the finished releases.
-    const placed = parts.coming.map(row => ({row, lane: restingState(row).lane})).filter(item => item.lane), resting = placed.filter(item => item.lane !== 'recent'), elsewhere = parts.coming.filter(row => !placed.some(item => item.row === row));
+    const placed = parts.coming.map(row => ({row, lane: restingState(row).lane})).filter(item => item.lane), resting = placed.filter(item => !['recent', 'host'].includes(item.lane)), elsewhere = parts.coming.filter(row => !placed.some(item => item.row === row));
+    drawn.asking = placed.filter(item => item.lane === 'host').map(item => item.row);
     const installs = host.installs() || [], updating = label => {
       if (!openTaskOf(label)) return false;
       const {jobs} = historyOf(label), release = jobs.find(job => !isCheck(job));
       return updateOpen(installOf(installs, label), jobs) || release?.operation === 'host_service_deploy' && release.status === 'completed' && !closeoutOf(closeoutRecord(release)).committed;
-    }, waitingUpdates = parts.coming.filter(row => isInstalling(installOf(installs, row.label))).length;
+    }, waitingUpdates = resting.filter(({row}) => isInstalling(installOf(installs, row.label))).length;
     list.append(sectionHead('Builds', [busy ? '' : 'nothing running or waiting', settle ? settle + ' to settle' : '', asking ? asking + (asking === 1 ? ' needs approval' : ' need approval') : '', atWork ? atWork + ' running' : '', queued ? queued + ' waiting' : '', audits ? audits + ' in audit' : '',
       decisions ? decisions + (decisions === 1 ? ' needs a decision' : ' need a decision') : '',
       waitingUpdates ? waitingUpdates + (waitingUpdates === 1 ? ' broker update under way' : ' broker updates under way') : '', elsewhere.length ? elsewhere.length + ' open' + (elsewhere.length === 1 ? ' task' : ' tasks') : ''].filter(Boolean).join(' · ')));

@@ -171,11 +171,19 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-name{margin:0;font-size:1rem;font-weight:700;line-height:1.28;text-wrap:balance;overflow-wrap:anywhere}
 /* The task id and owner line is muted and may wrap. */
 #tab-builds .tp-meta{margin:0;font-size:.8rem;color:var(--fg-3);overflow-wrap:anywhere}
-#tab-builds .tp-session-link{color:var(--fg-2);text-decoration:underline;text-underline-offset:2px}
+#tab-builds :is(.tp-session-link,.tp-session){color:var(--fg-2);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+/* The details of a session, in the shared popover (task-links.js); it lies outside the page's section. */
+.session-panel{display:grid;gap:10px;padding:4px;overflow-wrap:anywhere}
+.session-panel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:.85rem}
+.session-panel dt{color:var(--fg-3)}
+.session-panel dd{margin:0}
+.session-panel .session-panel-id{font-family:var(--font-mono,monospace);user-select:text}
+.session-panel-actions{display:flex;flex-wrap:wrap;gap:8px}
+.session-panel-actions .btn{min-height:44px}
 /* A task ID anywhere in the page's text, which opens that task's card (task-links.js). */
 #tab-builds .task-link{color:inherit;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}
 #tab-builds .task-link:hover{text-decoration-thickness:2px}
-#tab-builds :is(.tp-session-link,.task-link):focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+#tab-builds :is(.tp-session-link,.tp-session,.task-link):focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
 /* An empty stale line takes no space. */
 #tab-builds .tp-stale:empty{display:none}
 /* The strip says a task's ID and where it stands, on two lines when long; other cards say their state, its time and where they usually finish. */
@@ -553,22 +561,15 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-steward-repeats{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;padding:0}
 #tab-builds .build-steward-repeats li{padding:2px 8px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);color:var(--fg-2);font-size:.85rem}
 #tab-builds .build-steward-repeats li.is-recurring{border-color:var(--warning);color:var(--fg-1)}
-#tab-builds .build-auditors{max-width:1200px;margin:4px auto 0}
-#tab-builds .build-auditors-title{margin:0;font-size:.95rem}
+/* The settings rows of the lower list, Auditors and Time limits: the saved state in words where other rows have a count. */
 #tab-builds .build-auditors .ctl-choice{min-height:44px}
-/* The Auditors disclosure heading: chevron, title, saved count and unsaved note on one wrapping line. */
-#tab-builds .build-auditors-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .build-auditors-summary::-webkit-details-marker{display:none}
-#tab-builds .build-auditors-summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .build-auditors-chevron{display:inline-block;transition:transform .15s ease}
-#tab-builds .build-auditors[open] .build-auditors-chevron{transform:rotate(90deg)}
-#tab-builds .build-auditors-count{font-size:.85rem;color:var(--fg-3)}
+#tab-builds .build-settings-body{min-width:0;padding:12px 16px 14px}
+#tab-builds .build-auditors .build-retained-summary{flex-wrap:wrap}
+#tab-builds :is(.build-auditors-count,.build-settings-said){color:var(--fg-3);overflow-wrap:anywhere}
 #tab-builds .build-auditors-unsaved{font-size:.82rem;color:var(--warning)}
-#tab-builds .build-auditors[open]>.build-auditors-summary{margin-bottom:8px}
-@media (prefers-reduced-motion:reduce){#tab-builds .build-auditors-chevron{transition:none}}
-#tab-builds .build-auditors .list{width:100%}
+#tab-builds .build-settings-body .list{width:100%}
 #tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
-#tab-builds .build-auditors .list-control{flex:0 1 auto;max-width:100%;min-width:0}
+#tab-builds .build-settings-body .list-control{flex:0 1 auto;max-width:100%;min-width:0}
 #tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}
 /* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
 #tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
@@ -616,11 +617,11 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .ha-meter i{display:block;height:100%;border-radius:inherit;background:var(--danger)}
 #tab-builds .ha-opener{display:grid;gap:12px}
 #tab-builds .ha-field{display:grid;gap:5px;min-width:0;color:var(--fg-2)}
-#tab-builds .ha-card .ha-field{width:100%;max-width:420px}
+#tab-builds .ha-approval .ha-field{width:100%;max-width:420px}
 #tab-builds .ha-limits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:3px;border-radius:var(--r-md);background:var(--bg-1)}
 #tab-builds .ha-dialog .btn:not(.ha-close){min-height:44px}
 #tab-builds .ha-dialog .ha-limits .btn{min-height:40px;padding:0 2px}
-#tab-builds .ha-card select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .ha-approval select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #tab-builds .ha-help{color:var(--fg-3);font-size:.8rem}
 #tab-builds .ha-boot{display:grid;gap:4px;min-width:0;padding:10px 12px;border:var(--border-width) solid var(--border);border-left-width:4px;border-left-color:var(--success,var(--accent));border-radius:var(--r-md);background:var(--bg-1);font-size:.8rem}
 #tab-builds .ha-boot[data-state=waiting],#tab-builds .ha-boot[data-state=off]{border-left-color:var(--warning)}
@@ -628,7 +629,7 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .ha-boot-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 #tab-builds .ha-boot-pill{padding:1px 7px;border-radius:999px;background:var(--bg-elev);color:var(--fg-2);font-size:.72rem;font-weight:600}
 #tab-builds .ha-boot-line{color:var(--fg-2);overflow-wrap:anywhere}
-#tab-builds :is(.ha-dialog,.ha-card) code{padding:1px 6px;border-radius:var(--r-sm);background:var(--bg-1);color:var(--fg-1);overflow-wrap:anywhere}
+#tab-builds :is(.ha-dialog,.ha-card,.ha-approval) code{padding:1px 6px;border-radius:var(--r-sm);background:var(--bg-1);color:var(--fg-1);overflow-wrap:anywhere}
 #tab-builds .ha-note{color:var(--fg-2)}
 #tab-builds .ha-note:empty{display:none}
 #tab-builds .ha-note[data-tone=danger],#tab-builds .ha-danger{color:var(--danger)}
@@ -641,11 +642,11 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 /* A host action that waits: exactly what it does, then the decision. */
 #tab-builds .ha-preview{margin:0;padding:10px 12px;max-height:220px;overflow:auto;border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-1);font-size:.78rem;white-space:pre-wrap;overflow-wrap:anywhere}
 #tab-builds .ha-card .bc-body{padding-bottom:16px}
-#tab-builds .ha-card .tp-queue{gap:10px}
-#tab-builds .ha-card .tp-queue-bar{align-items:center}
+#tab-builds .ha-approval{gap:10px}
+#tab-builds .ha-approval .tp-queue-bar{align-items:center}
 #tab-builds .ha-for{display:inline-flex;align-items:center;gap:6px;color:var(--fg-2)}
-#tab-builds .ha-card select{width:auto}
-@media(pointer:coarse){#tab-builds .ha-card select{min-height:44px}}
+#tab-builds .ha-approval select{width:auto}
+@media(pointer:coarse){#tab-builds .ha-approval select{min-height:44px}}
 #tab-builds .bq-more .ha-preview{margin:6px 0}
 
 /* A production release: its chip says its version and state in full, and its notes stand above the stages. */
@@ -659,8 +660,8 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bc-aside[data-tone=warning]{--state-tone:var(--warning)}
 #tab-builds .bc-aside[data-tone=danger]{--state-tone:var(--danger)}
 /* Every Auditors heading and its help line start on the same edge, and the help wraps in full. */
-#tab-builds .build-auditors .list-row::before{display:none}
-#tab-builds .build-auditors .list-hint{margin-left:0;display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}
+#tab-builds .build-settings-body .list-row::before{display:none}
+#tab-builds .build-settings-body .list-hint{margin-left:0;display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}
 
 /* Lessons (lessons.js): a row in the shared card of expandable rows below the build lanes, administrators only. */
 #tab-builds .build-lessons[hidden],#tab-builds .build-lessons-group[hidden],#tab-builds .build-lessons-editor[hidden],#tab-builds .build-lessons-status[hidden]{display:none}

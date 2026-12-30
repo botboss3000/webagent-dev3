@@ -111,7 +111,7 @@ function shield(open) {
   return box;
 }
 
-// Everything the page needs: {dialog, more (the two history sections), load, destroy, label, waiting, find, chip, card}. `redraw` draws the page again.
+// Everything the page needs: {dialog, more (the two history sections), load, destroy, label, waiting, find, chip, card, approval}. `redraw` draws the page again.
 export function hostAccess({redraw}) {
   let page = null, good = null, goodAt = 0, limit = 86400, stopped = false, shownOpen = '', secret = '', before = '';
   // What each waiting request's card keeps across redraws: {seconds, allow, ask, busy, message, failed, sent}.
@@ -301,31 +301,19 @@ export function hostAccess({redraw}) {
   }
   const chip = request => ({jobId: request.id, name: actionName(request.action), marker: request.state === 'running' ? 'building' : 'waiting', health: () => strip(request, Date.now() / 1000)});
 
-  // A request's card, in the form of a build's: what it does, who asks, then the decision.
-  function card(request, {onClose, focus}) {
-    const kept = stateOf(request.id), view = requestView(request, hostRules()), pending = request.state === 'pending';
-    const root = el('article', 'build-card task-panel ha-card'), head = cardStrip(() => strip(request, Date.now() / 1000)), body = el('div', 'bc-body'), titles = el('div', 'tp-titles'), close = el('button', 'tp-close', '×');
-    root.dataset.active = String(['pending', 'approved', 'running'].includes(request.state));
-    root.dataset.task = 'host:' + request.id;
-    close.type = 'button';
-    close.setAttribute('aria-label', 'Close ' + actionName(request.action));
-    close.addEventListener('click', event => { requestTouchVibration(event); onClose(); });
-    head.root.append(close);
-    titles.append(el('h3', 'tp-name', actionName(request.action)), el('p', 'tp-meta', 'Host action by ' + who(request.requester).replace(/^[AF]/, letter => letter.toLowerCase())));
-    const caption = el('p', 'bc-row bc-caption');
-    caption.append(el('span', '', 'Asked ' + clock(request.created_at)), el('span', '', pending ? (request.expires_at ? 'Expires ' + clock(request.expires_at) : '') : 'Decided ' + clock(request.decided_at || request.created_at)));
-    body.append(titles, caption, el('pre', 'ha-preview', request.preview));
-    const warn = el('p', 'bc-text' + (request.undo === 'none' || request.boot_disk ? ' ha-danger' : ''), (UNDO[request.undo] || request.undo) + '.' + (request.boot_disk ? ' Boot or disk change: a mistake can stop the server booting.' : ''));
-    body.append(warn);
-    if (request.error) body.append(el('p', 'bc-text ha-danger', request.error));
-    root.append(head.root, body);
-    if (!pending) return {root, draw: null};
+  // Exactly what a request does, and whether it can be undone.
+  const effect = request => [el('pre', 'ha-preview', request.preview),
+    el('p', 'bc-text' + (request.undo === 'none' || request.boot_disk ? ' ha-danger' : ''), (UNDO[request.undo] || request.undo) + '.' + (request.boot_disk ? ' Boot or disk change: a mistake can stop the server booting.' : ''))];
 
+  // The decision on a waiting request: what is approved, the password where it is needed, Approve and Deny. On the request's own card and on
+  // the card of the task whose broker update asks.
+  function approval(request, {focus}) {
+    const kept = stateOf(request.id), view = requestView(request, hostRules());
     const redrawAt = key => { redraw(); focus(key, request.id); };
     // Nothing is sent without a password it needs: the field opens here instead.
     async function act(path, data, key) {
       if (kept.busy) return;
-      if ('passphrase' in data && !data.passphrase) { Object.assign(kept, {ask: true, message: 'Type the host password first.', failed: true}); redraw(); document.getElementById('ha-card-password')?.focus(); return; }
+      if ('passphrase' in data && !data.passphrase) { Object.assign(kept, {ask: true, message: 'Type the host password first.', failed: true}); redraw(); document.getElementById('ha-password-' + request.id)?.focus(); return; }
       document.activeElement?.blur?.();
       Object.assign(kept, {busy: true, message: 'Sending…', failed: false});
       redraw();
@@ -335,14 +323,16 @@ export function hostAccess({redraw}) {
       await load();
       if (!stopped) { if (failed) redrawAt(key); else redraw(); }
     }
-    const path = '/api/v3/admin/host/requests/' + encodeURIComponent(request.id) + '/decision', actions = el('div', 'tp-queue'), bar = el('div', 'tp-queue-bar');
+    const path = '/api/v3/admin/host/requests/' + encodeURIComponent(request.id) + '/decision', actions = el('div', 'tp-queue ha-approval'), bar = el('div', 'tp-queue-bar');
     actions.dataset.for = request.id;
     actions.setAttribute('role', 'group');
     actions.setAttribute('aria-label', 'Approval');
+    actions.append(...effect(request));
+    if (request.expires_at) actions.append(el('p', 'bc-text', 'Expires ' + clock(request.expires_at) + '.'));
     const decide = () => { void act(path, {decision: 'approve', ...(view.needsPassword ? {passphrase: secret} : {}), ...(view.grant ? {seconds: kept.seconds} : {})}, 'approve'); };
     // The password once it is known on this page needs no field of its own.
     if (!view.sshOnly && ((view.needsPassword && !secret) || kept.ask)) {
-      const own = el('label', 'ha-field'), input = passwordInput('ha-card-password');
+      const own = el('label', 'ha-field'), input = passwordInput('ha-password-' + request.id);
       own.append(el('span', '', 'Host password'), input);
       input.addEventListener('keydown', event => { if (event.key === 'Enter' && view.needsPassword) { event.preventDefault(); decide(); } });
       actions.append(own);
@@ -368,7 +358,27 @@ export function hostAccess({redraw}) {
     }
     if (kept.message) { const said = el('p', 'tp-queue-note', kept.message); said.setAttribute('role', 'status'); if (kept.failed) said.dataset.tone = 'danger'; actions.append(said); }
     for (const node of actions.querySelectorAll('button')) node.disabled = Boolean(kept.busy);
-    body.append(actions);
+    return actions;
+  }
+  // A request's card, in the form of a build's: what it does, who asks, then the decision.
+  function card(request, {onClose, focus}) {
+    const pending = request.state === 'pending';
+    const root = el('article', 'build-card task-panel ha-card'), head = cardStrip(() => strip(request, Date.now() / 1000)), body = el('div', 'bc-body'), titles = el('div', 'tp-titles'), close = el('button', 'tp-close', '×');
+    root.dataset.active = String(['pending', 'approved', 'running'].includes(request.state));
+    root.dataset.task = 'host:' + request.id;
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close ' + actionName(request.action));
+    close.addEventListener('click', event => { requestTouchVibration(event); onClose(); });
+    head.root.append(close);
+    titles.append(el('h3', 'tp-name', actionName(request.action)), el('p', 'tp-meta', 'Host action by ' + who(request.requester).replace(/^[AF]/, letter => letter.toLowerCase())));
+    const caption = el('p', 'bc-row bc-caption');
+    caption.append(el('span', '', 'Asked ' + clock(request.created_at)), el('span', '', pending ? '' : 'Decided ' + clock(request.decided_at || request.created_at)));
+    body.append(titles, caption, ...(pending ? [] : effect(request)));
+    if (request.error) body.append(el('p', 'bc-text ha-danger', request.error));
+    root.append(head.root, body);
+    if (!pending) return {root, draw: null};
+
+    body.append(approval(request, {focus}));
     return {root, draw: head.draw};
   }
 
@@ -398,6 +408,6 @@ export function hostAccess({redraw}) {
   }
   const timer = setInterval(() => { if (!document.hidden) void load(); }, 15000), ticker = setInterval(() => { if (dialog.open) paint(); }, 1000);
   void load();
-  return {dialog, more: [recent.root, changes.root], load, label, waiting, going, installs, heardAt, listedFrom, find, chip, card,
+  return {dialog, more: [recent.root, changes.root], load, label, waiting, going, installs, heardAt, listedFrom, find, chip, card, approval,
     destroy() { stopped = true; secret = password.value = ''; if (dialog.open) dialog.close(); clearInterval(timer); clearInterval(ticker); }};
 }

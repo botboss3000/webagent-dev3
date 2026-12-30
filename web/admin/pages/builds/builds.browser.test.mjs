@@ -35,6 +35,7 @@ const steward={summary:{open:2,longest_wait_seconds:3900,runs_active:1,waiting_o
  recent_closed:[{id:'i-c',rule:'queued_idle',title:'Idle queue',task:'task-c',waited_seconds:600,cause:'stale claim',fix_task:'fix-claims',fix_commit:'abcdef0123456789'}],
  repeats:{queued_idle:3,stage_stalled:1}};
 const puts=[];
+let limits={text:JSON.stringify({_instructions:'Limits.',check_compile_minutes:20,audit_minutes:15}),digest:'l-1'};
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  const reply=body=>{res.end(JSON.stringify(body));};
@@ -52,6 +53,15 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname==='/api/v3/admin/builds/job-old-9/result'){reply({job:{job_id:'job-old-9',task_id:'task-old',operation:'ui_deploy',status:'failed',
   phase:'finished',created_at:1,started_at:1,finished_at:5,summary:'Old linked release',reason:'UI tests failed twice: v3/web/a.test.mjs',session_name:'Old chat'}});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents,caller_id:'admin',can_create_agent:true});return;}
+ if(url.pathname==='/api/v3/admin/config-files/config/system/build-limits.json'){
+  if(req.method==='PUT'){
+   let raw='';for await(const chunk of req)raw+=chunk;
+   const body=JSON.parse(raw);assert.equal(req.headers['x-csrf-token'],'fixture-csrf');
+   if(body.expected_digest!==limits.digest){res.statusCode=409;reply({error:'File changed; reload before saving'});return;}
+   limits={text:body.text,digest:limits.digest+'x'};
+  }
+  reply({...limits});return;
+ }
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){
   if(req.method==='PUT'){
    const body=await new Promise((resolve,reject)=>{let raw='';req.on('data',chunk=>raw+=chunk);req.on('end',()=>resolve(JSON.parse(raw)));req.on('error',reject);});
@@ -212,6 +222,30 @@ try{
    const sessionLink=await page.evaluate(()=>{const a=document.querySelector('#tab-builds .build-card.task-panel .tp-session-link');
     return a?{text:a.textContent,href:a.getAttribute('href')}:null;});
    assert.deepEqual(sessionLink,{text:'Owner chat',href:'/app?session_id=sess-owner-1'});
+   // Pressing the name shows the session's details, inside the window, and Escape closes them.
+   await page.locator('#tab-builds .build-card.task-panel .tp-session-link').first().click();
+   await page.waitForFunction(()=>document.querySelector('.popover .session-panel'));
+   const panel=await page.evaluate(()=>{const p=document.querySelector('.popover'),r=p.getBoundingClientRect(),a=p.querySelector('a.btn');
+    return {text:p.innerText,href:a.getAttribute('href'),inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,tall:a.offsetHeight};});
+   assert.match(panel.text,/Owner chat[\s\S]*Runs in[\s\S]*This app[\s\S]*Session ID[\s\S]*sess-owner-1[\s\S]*Open chat[\s\S]*Copy ID/);
+   assert.equal(panel.href,'/app?session_id=sess-owner-1');assert.ok(panel.inside&&panel.tall>=44,JSON.stringify(panel));
+   if(process.env.SHOTS){await page.waitForTimeout(400);await page.screenshot({path:process.env.SHOTS+'/session-'+(mobile?'phone':'desktop')+(light?'-light':'-dark')+'.png'});}
+   await page.keyboard.press('Escape');
+   await page.waitForFunction(()=>!document.querySelector('.popover'));
+   // Time limits stand in the lower list beside the auditors, and one save changes both.
+   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.bq-more>details')].slice(-2).map(d=>d.querySelector('h3').textContent)),['Auditors','Time limits']);
+   const limitsRow=page.locator('#tab-builds .build-limits');
+   await limitsRow.locator('summary').click();
+   assert.equal(await page.evaluate(()=>document.querySelectorAll('#tab-builds .build-limits .cfr-row').length),2);
+   assert.equal(await limitsRow.locator('.btn-primary').isDisabled(),true);
+   const field=limitsRow.locator('input').nth(1);
+   await field.fill('25');await field.press('Tab');
+   await limitsRow.locator('.btn-primary').click();
+   await page.waitForFunction(()=>/audit 25 min/.test(document.querySelector('#tab-builds .build-limits summary').textContent));
+   assert.deepEqual(JSON.parse(limits.text),{_instructions:'Limits.',check_compile_minutes:20,audit_minutes:25});
+   if(process.env.SHOTS){await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors').scrollIntoView());await page.screenshot({path:process.env.SHOTS+'/limits-'+(mobile?'phone':'desktop')+(light?'-light':'-dark')+'.png'});}
+   await limitsRow.locator('summary').click();
+   limits={text:JSON.stringify({_instructions:'Limits.',check_compile_minutes:20,audit_minutes:15}),digest:'l-1'};
    // Save is disabled until a choice changes.
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .btn-primary').isDisabled(),true);
    // None turns build audits Off and allows only Off; choosing the agent again leaves them Off.

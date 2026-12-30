@@ -278,5 +278,6 @@ The broker refuses a new line that types the product's name or address (`docs/br
 - `crates/modules/configuration/src/build_audit.rs`: `OPTIONAL_ROLES`, `validate`
 - `config/system/build-audit.json`: the auditor assignments
 - `config/system/build-audit.settings.json`: why no key is offered in All Settings ("Auditor assignments")
-- `web/admin/pages/builds/builds.js`: the Auditors section of the Builds page
+- `web/admin/pages/builds/builds.js`: the Auditors row in the lower list of the Builds page
+- `web/admin/pages/builds/limits.js`: the Time limits row beside it, which saves `config/system/build-limits.json`
 - `web/admin/pages/builds/auditor-setting.js`: `readAuditor`, `writeAuditor`, the Build Auditor's choices
