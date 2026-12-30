@@ -331,7 +331,7 @@
     },
     {
       "id": "shared-page-file-tests",
-      "hint": "Changed a file most pages share? Its release runs most page tests and may pass the 15-minute limit. If only your page needs it, make the change in that page's own files. If all pages do, release the shared change alone.",
+      "hint": "Most pages use this file, so most page tests will run and may reach the 30-minute limit. If only your page needs the change, make it in that page's own files.",
       "moments": [
         "edit",
         "failure"
