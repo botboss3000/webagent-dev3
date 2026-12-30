@@ -511,7 +511,6 @@ class CacheTests(unittest.TestCase):
                     self.assertIsNone(self.worker.cached_engine(self.blob,output))
                 self.assertFalse((output/"artifacts").exists())
 
-if __name__=="__main__":unittest.main()
 
 
 class FeatureProfileTests(unittest.TestCase):
@@ -1794,3 +1793,26 @@ class WorkspaceSnapshotTests(unittest.TestCase):
         output=self.root/"c";output.mkdir();self.metadata(output)
         with self.assertRaises(PermissionError):
             self.worker.workspace_snapshot({"job_id":"y","dependency_snapshot":{"decision":"hit","key":"k"*64,"downloads":"d"*64}},self.source,output)
+class TimingDataTests(unittest.TestCase):
+    """The data kept to explain a slow build: compile units, processor limits and what else was running."""
+    def test_a_timing_report_is_summarised_before_it_is_pruned(self):
+        with tempfile.TemporaryDirectory()as temp:
+            path=Path(temp)/"compile_release-1.html"
+            path.write_text('<td>Fresh units:</td><td>369</td>\n<td>Dirty units:</td><td>44</td>\n<td>Total units:</td><td>413</td>\n'
+                '<td>Max concurrency:</td><td>10 (jobs=10 ncpu=1)</td>\n<td>Total time:</td><td>633.6s</td>\n'
+                'const UNIT_DATA = [{"name":"a","target":"","duration":2.0},{"name":"b","target":" (bin)","duration":9.04}];\n')
+            self.assertEqual(module.timing_summary(path),{"fresh":369,"dirty":44,"total":413,
+                "concurrency":"10 (jobs=10 ncpu=1)","time":"633.6s","slowest":[["b (bin)",9.0],["a",2.0]]})
+            self.assertEqual(module.timing_summary(Path(temp)/"missing.html"),{})
+    def test_load_and_processor_limits_name_only_this_step(self):
+        loaded=importlib.util.spec_from_file_location("timing_resources",Path(__file__).parents[1]/"build-service/resources.py")
+        resources=importlib.util.module_from_spec(loaded);loaded.loader.exec_module(resources)
+        with tempfile.TemporaryDirectory()as temp:
+            held=resources.Resources(Path(temp),None,{},sampler=lambda:{"available":5,"pressure":{"cpu":1.0,"io":2.0,"memory":0.0}})
+            held.rows={"n":{"job_id":"j"*36,"phase":"compile_release","state":"running","cpu_millis":10000,
+                            "cpu_history":[{"at":50.0,"millis":1},{"at":100.0,"millis":100},{"at":104.5,"millis":10000}]}}
+            self.assertEqual(held.cpu_limits("j"*36,"compile_release",100.0),[[0,100],[4.5,10000]])
+            self.assertEqual(held.cpu_limits("j"*36,"test",100.0),[])
+            load=held.load_snapshot()
+            self.assertEqual((load["cpu_psi"],load["io_psi"],load["available"],load["phases"]),(1.0,2.0,5,["jjjjjjjj:compile_release:10000"]))
+if __name__=="__main__":unittest.main()

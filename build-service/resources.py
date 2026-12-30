@@ -927,19 +927,35 @@ class Resources:
         return(sample["pressure"]["memory"]>self.policy.get("memory_pressure_percent",5)
                and(not factor or sample["available"]<factor*self.reserve()))
 
+    def load_snapshot(self,sample=None):
+        """What else the server was doing: PSI some avg10, the 1 minute load average, free memory and every running
+        step with its processor limit in thousandths of a CPU. Timing data only; {} when unreadable."""
+        try:
+            sample=sample or self.sampler();pressure=sample.get("pressure")or{}
+            with self.lock:phases=sorted("%s:%s:%s"%(r["job_id"][:8],r["phase"],r.get("cpu_millis"))for r in self.rows.values()if r["state"]in {"running","parked"})
+            return {"cpu_psi":pressure.get("cpu"),"io_psi":pressure.get("io"),"memory_psi":pressure.get("memory"),
+                    "load1":round(os.getloadavg()[0],2),"available":sample.get("available"),"phases":phases[:16]}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):return {}
+    def cpu_limits(self,job_id,phase,since):
+        """[seconds after since, thousandths of a CPU] for each processor limit this job's step was given from since
+        on: a step starts at its floor and is raised by a later rebalance."""
+        with self.lock:
+            return [[round(max(0,h["at"]-since),1),h["millis"]]for r in self.rows.values()
+                    if r.get("job_id")==job_id and r.get("phase")==phase
+                    for h in r.get("cpu_history")or[]if h["at"]>=since-1][:32]
     def pressure_log(self,sample,now):
         """Keep memory history in scheduler/pressure.jsonl (this module's own folder): one line per tick while PSI is
-        over 1 % or free memory under three times the reserve, otherwise one a minute; rotated at 2 MB to
+        over 1 % or free memory under three times the reserve, otherwise one a minute; rotated at 8 MB to
         pressure.jsonl.1. Never raises."""
         try:
             notable=sample["pressure"]["memory"]>1 or sample["available"]<3*self.reserve()
             if not notable and now-getattr(self,"last_pressure_line",-60)<60:return
             self.last_pressure_line=now
             path=self.folder/"pressure.jsonl"
-            if path.exists()and path.stat().st_size>2*1024*1024:path.replace(self.folder/"pressure.jsonl.1")
+            if path.exists()and path.stat().st_size>8*1024*1024:path.replace(self.folder/"pressure.jsonl.1")
             with self.lock:phases=sorted(r["job_id"][:8]+":"+r["phase"]for r in self.rows.values()if r["state"]in {"running","parked"})
             line={"at":round(time.time(),1),"psi_some_avg10":sample["pressure"]["memory"],"available":sample["available"],
-                  "reserve":self.reserve(),"counts":self.pressure_counts(sample),"phases":phases}
+                  "reserve":self.reserve(),"counts":self.pressure_counts(sample),"phases":phases,"load":self.load_snapshot(sample)}
             with path.open("a")as stream:stream.write(json.dumps(line,separators=(",",":"))+"\n")
         except (OSError,ValueError,KeyError,TypeError):pass
 

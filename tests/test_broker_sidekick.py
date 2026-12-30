@@ -239,6 +239,14 @@ class SettingsTests(unittest.TestCase):
         w.sidekick_send_rg=lambda job,settings:{"rg":"a"*64}
         w._sidekick_workload({"job_id":"j"},"test",["x"],"engine:rust1.90:test",60,{"settings":SETTINGS,"image":"i","cargo_key":"k"})
         self.assertNotIn("private_raw",seen[-1])
+    def test_a_failed_control_verb_keeps_its_exit_code_and_says_why(self):
+        def command(argv,errors_file=None,**kwargs):
+            errors_file.write(b"ssh: connect to host: No route to host\n")
+            error=RuntimeError("fixed private command failed");error.exit_code=255;raise error
+        w=executor.Executor(types.SimpleNamespace(command=command),None,{"state_root":tempfile.mkdtemp(dir=STATE.name)})
+        with self.assertRaises(RuntimeError)as caught:w.sidekick_call(SETTINGS,"begin","j")
+        self.assertEqual(str(caught.exception),"sidekick begin failed, exit 255: ssh: connect to host: No route to host")
+        self.assertTrue(executor.Executor.sidekick_infrastructure(caught.exception))
     def test_ssh_pins_the_host_key_and_uses_only_the_broker_key(self):
         argv=executor.Executor.sidekick_argv(SETTINGS,"status")
         self.assertEqual(argv[-2:],["ar@100.126.37.96","status"])

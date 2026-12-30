@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import contextlib,ctypes,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,threading,time,types,uuid,tomllib
+import contextlib,ctypes,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 import importlib.util
 # The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
@@ -263,6 +263,26 @@ def with_timings(argv,name):
         lines.append(command+"--timings "+line[len(command):]if command else line)
     count=sum(line.startswith(commands)for line in argv[2].split("\n"))
     return ["sh","-c","\n".join(lines)],["timings/%s-%d.html"%(name,n)for n in range(1,count+1)]
+def timing_summary(path,limit=20):
+    """The numbers of one Cargo --timings report that explain a slow compile: units rebuilt and reused, the CPUs Cargo
+    saw, total seconds and the slowest units. The report is pruned with the job's output; this stays in the job.
+    {} when it cannot be read."""
+    try:
+        if path.stat().st_size>8*1024*1024:return {}
+        text=path.read_text(errors="replace")
+        def cell(label):
+            found=re.search(r"<td>%s:</td>\s*<td>([^<]*)</td>"%label,text)
+            return found[1].strip()if found else None
+        value={key:int(cell(label))for key,label in (("fresh","Fresh units"),("dirty","Dirty units"),("total","Total units"))if (cell(label)or"").isdigit()}
+        for key,label in (("concurrency","Max concurrency"),("time","Total time")):
+            if cell(label):value[key]=cell(label)[:80]
+        start=text.find("const UNIT_DATA = ")
+        if start>=0:
+            units=json.JSONDecoder().raw_decode(text,text.index("[",start))[0]
+            value["slowest"]=[[(str(u.get("name"))+str(u.get("target")or""))[:100],round(float(u.get("duration")or 0),1)]
+                              for u in sorted(units,key=lambda u:-float(u.get("duration")or 0))[:limit]]
+        return value
+    except (OSError,ValueError,TypeError,AttributeError):return {}
 # Compile ahead (Executor.compile_ahead): the token in its key, its sidekick program version, its compile time limit
 # and how many stored results are kept.
 AHEAD_RECIPE="compile-ahead-v1"
@@ -737,6 +757,7 @@ class Executor:
 
         sidekick (from sidekick_test_half) runs the container on the broker sidekick instead of here."""
         started=time.monotonic();wall=time.time();token=uuid.uuid4().hex;outcome="failed";report={}
+        load_start=None if sidekick else self.load_snapshot()
         job["active_verification"]={"id":token,"phase":phase,"recipe":profile,"started_at":time.time()}
         if getattr(self.runner,"job_context",None)is not None:self.runner.job_context.verification_id=token
         # Every running phase is listed: overlapping phases share one live observation.
@@ -756,15 +777,23 @@ class Executor:
             with self.job_lock():
                 # A sidekick phase has no local container record, so its timing carries its start and place for the stage table.
                 context=getattr(self.runner,"job_context",None)
+                load={}
+                if load_start:
+                    limits=getattr(self.resources,"cpu_limits",None)
+                    load={"load":{"start":load_start,"end":self.load_snapshot()},
+                          **({"cpu_limits":limits(job.get("job_id"),phase,wall)}if limits else{})}
                 marks=getattr(context,"phase_marks",None)if context is not None and not sidekick else None
                 if context is not None:context.phase_marks=None
-                job.setdefault("phase_timings",[]).append({"phase":phase,"recipe":profile,"seconds":round(time.monotonic()-started,3),"outcome":outcome,**({"marks":marks}if marks else{}),
+                job.setdefault("phase_timings",[]).append({"phase":phase,"recipe":profile,"seconds":round(time.monotonic()-started,3),"outcome":outcome,**({"marks":marks}if marks else{}),**load,
                     **({"where":"sidekick","started_at":wall}if sidekick else{}),**report})
                 job["phase_timings"]=job["phase_timings"][-128:]
                 job["active_phases"]=[a for a in job.get("active_phases",[])if a.get("id")!=token]
             if job.get("active_verification",{}).get("id")==token:job.pop("active_verification",None)
             getattr(self.runner,"resource_progress",lambda _:None)(job)
 
+    def load_snapshot(self):
+        take=getattr(self.resources,"load_snapshot",None)
+        return take()if take else{}
     def phase_marks_recorded(self,job,marks):
         """Attach a finished phase's step marks to its execution record (same verification id)."""
         token=getattr(self.runner.job_context,"verification_id",None)
@@ -1197,8 +1226,16 @@ class Executor:
             "-o","UserKnownHostsFile="+settings["known_hosts"],"-o","ConnectTimeout=10","-o","ServerAliveInterval=15",
             "-o","ServerAliveCountMax=4",settings["user"]+"@"+settings["host"],*words]
     def sidekick_call(self,settings,*words,stdin=None,timeout=120,output_file=None):
-        """A control verb; its small JSON reply is read raw, since the log scrubber masks hash-like values."""
-        return self.runner.command(self.sidekick_argv(settings,*words),stdin=stdin,timeout=timeout,output_file=output_file,private_raw=output_file is None)
+        """A control verb; its small JSON reply is read raw, since the log scrubber masks hash-like values. A failure
+        names the verb, the exit code and the end of the error output (ssh's or the sidekick's own message)."""
+        with tempfile.TemporaryFile()as errors:
+            try:return self.runner.command(self.sidekick_argv(settings,*words),stdin=stdin,timeout=timeout,output_file=output_file,private_raw=output_file is None,errors_file=errors)
+            except RuntimeError as error:
+                errors.seek(0,os.SEEK_END);errors.seek(max(0,errors.tell()-4000))
+                detail=" ".join(_masking.mask_credentials(errors.read().decode("utf-8","replace")).split())[-300:]
+                # The same error object: its exit_code still decides whether this counts against the sidekick.
+                error.args=("sidekick %s failed, exit %s: %s"%(words[0]if words else"command",getattr(error,"exit_code","?"),detail or error),)
+                raise
     def sidekick_json(self,settings,*words,**kwargs):
         return json.loads(self.sidekick_call(settings,*words,**kwargs))
     def sidekick_send_rg(self,job,settings):
@@ -1567,6 +1604,9 @@ class Executor:
         with self.job_lock():
             value=job.setdefault("cargo_timings",{"folder":folder,"reports":{}})
             value["reports"][name]=files
+            for file in files:
+                summary=timing_summary(output/"timings"/file)
+                if summary:value.setdefault("summaries",{})[file]=summary
     def linked_reference(self,job,application,output,state):
         """Linked reference: the root crate's default-features (linked) debug test binary, which compile_test
         built and the suite runs, executes the context smoke through an ignored test hook here."""

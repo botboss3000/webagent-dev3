@@ -66,7 +66,7 @@ running release fails. While `stacked` is set, `merge_precheck` and `compile_ahe
 failing merged set is found in its own build, not ahead of it.
 
 Memory pressure headroom (`scheduler.memory_pressure_headroom_factor`, 0-8, default 0, live value 2): with a factor set, memory pressure stops or holds work only while free memory is under that many times the
-reserve; free memory under the reserve always counts. Each pressure decision is kept in `scheduler/pressure.jsonl`.
+reserve; free memory under the reserve always counts. Each pressure decision is kept in `scheduler/pressure.jsonl`, with the server's load; each step run on this server also keeps its load and CPU limits in the job (`build-service/README.md` "Broker timings").
 
 Kept check folders (`scheduler.warm_check_targets`, default 0, at most `max_rust_checks`, live value 2):
 combined checks rename a kept Cargo target into place for their server compiles instead of compiling cold in an

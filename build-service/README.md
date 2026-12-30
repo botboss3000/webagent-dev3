@@ -1261,6 +1261,17 @@ work can be moved out of the lock by measured cost. The compile-ahead watcher's 
 `ahead_tick.held`, `ahead_tick.selection`, and `ahead_tick.rest` when it returns inside the hold; only steps of
 half a second or more are recorded (`PERF_FLOOR_SECONDS`), as the watcher ticks every 30 s.
 
+Data for explaining a slow build stays in the job:
+
+- A `phase_timings` entry of a step run on this server has `load` (`start` and `end`: CPU, disk and memory
+  pressure, 1 minute load average, free memory, and each running step with its CPU limit in thousandths)
+  and `cpu_limits` ([seconds after the step's start, limit] for each limit it was given).
+- `cargo_timings.summaries` keeps, per `--timings` report: rebuilt, reused and total units, the CPUs Cargo
+  saw, total time and the 20 slowest units. The HTML reports are still pruned with the execution output.
+- A failed sidekick control command names the verb, exit code and the end of its error output (credentials
+  masked), in the job's `sidekick.reason` and the sidekick's saved `last_error`.
+- `scheduler/pressure.jsonl` lines carry the same `load` values, a time series of the whole server.
+
 `buildctl progress JOB_ID` returns finished, running and upcoming stages for a
 job, each against its class p50/p90, plus a remaining-time range. Stages are
 built from step spans (`execution_history`, last 128 steps) and the job's
