@@ -97,9 +97,13 @@ class StartFailureTests(unittest.TestCase):
                      "failure_kind": "contract", "finished_at": 12.0, "task_id": "auditors-app-side",
                      "failure_line": "AdmissionTimeout at resources.py:433 in enter: Resource admission timed out: secret"})
         jobs.append({"job_id": "j8", "operation": "ui_deploy", "status": "failed", "phase": "deploying", "finished_at": 3.0})
+        jobs.append({"job_id": "j9", "operation": "build_deploy", "status": "failed", "phase": "admitted",
+                     "failure_kind": "contract", "finished_at": 14.0,
+                     "failure_line": "ValueError at host.py:23596 in _run: Index maintenance requires hot publication; container replacement is forbidden"})
         view = host.broker_failures(jobs, Path(self.folder.name) / install.START_FAILURES)
-        # #464 rule: listed only with a named exception (j7) or a missing or unknown kind (j8); input-drift (j1) and
-        # a policy refusal without an exception (j5) are outcomes the task's session already sees.
+        # #464 rule: listed only with a named exception (j7) or a missing or unknown kind (j8); input-drift (j1),
+        # a policy refusal without an exception (j5) and a ValueError refusal in words (j9) are outcomes the task's
+        # session already sees.
         self.assertEqual([row["job_id"] for row in view["releases"]], ["j7", "j8"])
         # #421: the fault's type and place, never its message.
         self.assertEqual(view["releases"][0]["reason"], "AdmissionTimeout at resources.py:433")

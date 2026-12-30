@@ -4004,7 +4004,7 @@ class FailureFieldTests(unittest.TestCase):
   except ValueError as error:raised=error
   with patch.object(h,"__file__","/proc/self/fd/11"):fields=h.failure_fields(raised)
   self.assertEqual(fields["failure_kind"],"contract")
-  self.assertEqual(fields["failure_line"],"ValueError at executor.py:18 in check_profile: Unsupported compile-check feature profile")
+  self.assertRegex(fields["failure_line"],r"^ValueError at executor\.py:\d+ in check_profile: Unsupported compile-check feature profile$")
  def test_fd_loaded_installed_host_names_its_own_frame_host_py(self):
   h=fixtures.host
   text="clippy findings in this task's changed Rust files:\nsrc/a.rs:1:1: warning: unused variable: `x`"

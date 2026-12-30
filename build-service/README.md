@@ -4671,7 +4671,9 @@ answer as `broker_failures`, the read the app's alert watch already makes; no me
 - `releases`: the newest 20 release jobs (not checks) that failed on the broker's own side, except audit holds: those
   whose `failure_line` names the exception and the broker's own code line that stopped them, and those whose `failure_kind` is
   missing or unknown (`kind: "unknown"`; the broker cannot say why). Known outcomes without an exception (input-drift,
-  policy refusals, authority, the task's own compile and test results) are not listed: the task's session sees them. Each row is `job_id`, `operation`, `phase`,
+  policy refusals, authority, the task's own compile and test results) are not listed: the task's session sees them. A
+  `ValueError` is how the broker refuses a request in words, so a release whose location starts with `ValueError at` is not
+  listed either, although its `failure_line` names it. Each row is `job_id`, `operation`, `phase`,
   `kind`, `finished_at` and `task`, taken from the job registry, plus `reason` (#421): the `<ExceptionType> at <file>.py:<line>`
   that starts the job's `failure_line`, when it has that form, without the message after it. Compile and test failures are the author's own and are not listed.
 

@@ -6039,6 +6039,10 @@ def broker_failures(jobs, start_file=None):
         # Which broker fault (#421): the exception type and code location that failure_fields puts first in
         # failure_line ("AdmissionTimeout at resources.py:433 in enter: ..."); the message text after it is never sent.
         where = BROKER_FAILURE_WHERE.match(str(job.get("failure_line") or ""))
+        # A ValueError is how the broker refuses a request in words, not a broker fault (the steward's
+        # _release_fault_incidents skips it too): policy refusals are not listed.
+        if where and where.group(1).startswith("ValueError at "):
+            where = None
         kind = job.get("failure_kind")
         unknown = kind not in KNOWN_FAILURE_KINDS
         if not where and not unknown:
