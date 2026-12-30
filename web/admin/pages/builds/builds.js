@@ -361,7 +361,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   more.className = 'bq-more';
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
   const steward = stewardLane(() => pageClock() / 1000 + serverOffset());
-  more.append(...steward.more);
+  more.append(...steward.more, lessons.root);
   // Auditors: the Build Auditor (one agent; Off, Report only or Blocking) and the Broker Steward,
   // saved together in config/system/build-audit.json (auditor-setting.js).
   const auditorRoles = [
@@ -522,7 +522,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   }
   // A tab left open across a UI release loads the new page by itself, or offers a reload when it cannot.
   const newVersion = newVersionNotice({update});
-  panel.append(newVersion.root, resources.root, status, synchronization, auditors, lessons.root, list, scheduler.root, more, host.dialog);
+  panel.append(newVersion.root, resources.root, status, synchronization, auditors, list, scheduler.root, more, host.dialog);
 
   const fact = (facts, label, value) => {
     const item = document.createElement('div');

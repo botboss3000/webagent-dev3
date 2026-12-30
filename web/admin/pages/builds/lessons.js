@@ -1,8 +1,9 @@
 'use strict';
-// Lessons on the Builds page: hints the broker shows to builders when they are about to repeat a known mistake.
-// Three administrator lists, empty ones hidden: reported as wrong (open flags), suggested candidates, and active
-// lessons. Every saved change edits config/system/build-lessons.json through the administrator route; the broker
-// re-reads the file without a build. All build text is shown as plain text, never as HTML.
+// The Lessons row on the Builds page: hints the broker shows to builders when they are about to repeat a known
+// mistake. A collapsed row in the shared card of expandable rows, with three administrator lists inside, empty ones
+// hidden: reported as wrong (open flags), suggested candidates, and active lessons. Every saved change edits
+// config/system/build-lessons.json through the administrator route; the broker re-reads the file without a build.
+// All build text is shown as plain text, never as HTML.
 import {cardButton} from './queue-order.js';
 
 export const MOMENT_TEXT = {edit: 'when a task begins or first edits files', failure: 'when a check or release fails'};
@@ -116,15 +117,19 @@ export function validLesson(lesson) {
     tests: lines(lesson.tests), errors: lines(lesson.errors), evidence: lines(lesson.evidence)};
 }
 
-// The section. `fetchImpl` and `now` are injectable for tests.
+// The Lessons row. `fetchImpl` is injectable for tests.
 export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
-  const root = el('section', 'card build-lessons');
+  const root = el('details', 'build-retained build-lessons');
   root.setAttribute('aria-label', 'Lessons');
   root.hidden = true;
-  const head = el('div', 'build-lessons-head');
-  const title = el('h2', 'build-lessons-title', 'Lessons');
+  const bar = el('summary', 'build-retained-summary');
+  const title = el('h3', '', 'Lessons');
+  const total = el('span', 'build-retained-count');
+  const chevron = el('span', 'build-retained-chevron', '▸');
+  chevron.setAttribute('aria-hidden', 'true');
+  bar.append(title, total, chevron);
+  const body = el('div', 'build-retained-list');
   const summary = el('p', 'build-lessons-summary');
-  head.append(title, summary);
   const status = el('p', 'build-lessons-status');
   status.setAttribute('role', 'status');
   status.hidden = true;
@@ -136,7 +141,8 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
   const activeBox = listBox('active', 'Active');
   const errorsBox = listBox('errors', 'File errors');
   lists.append(flaggedBox.box, suggestedBox.box, activeBox.box, errorsBox.box);
-  root.append(head, status, editor, lists);
+  body.append(summary, status, editor, lists);
+  root.append(bar, body);
 
   let view = normalizeView(null);
   let config = null, digest = '', stopped = false, busy = false, editing = false, csrfToken = '', accountName = '';
@@ -252,6 +258,7 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
     drawErrors();
     const any = view.flagged.length || view.suggested.length || view.active.length || view.broken.length || view.file_error;
     root.hidden = !any && !editing;
+    total.textContent = String(view.active.length);
     summary.textContent = [
       view.flagged.length ? view.flagged.length + ' reported' : '',
       view.suggested.length ? view.suggested.length + ' suggested' : '',

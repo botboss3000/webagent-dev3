@@ -662,26 +662,24 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-auditors .list-row::before{display:none}
 #tab-builds .build-auditors .list-hint{margin-left:0;display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}
 
-/* Lessons (lessons.js): reported flags, suggested candidates and active hints, administrators only. */
-#tab-builds .build-lessons{max-width:1200px;margin:0 auto 18px;box-sizing:border-box}
+/* Lessons (lessons.js): a row in the shared card of expandable rows below the build lanes, administrators only. */
 #tab-builds .build-lessons[hidden],#tab-builds .build-lessons-group[hidden],#tab-builds .build-lessons-editor[hidden],#tab-builds .build-lessons-status[hidden]{display:none}
 #tab-builds .build-lessons :is(h2,h3){margin:0;overflow-wrap:anywhere}
-#tab-builds .build-lessons-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-bottom:10px}
-#tab-builds .build-lessons-title{font-size:1rem}
-#tab-builds .build-lessons-summary{margin:0;color:var(--fg-3);font-size:.85rem;overflow-wrap:anywhere}
-#tab-builds .build-lessons-status{margin:0 0 10px;font-size:.85rem;color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .build-lessons-summary{margin:0;color:var(--fg-3);font-size:.8rem;overflow-wrap:anywhere}
+#tab-builds .build-lessons-status{margin:0;font-size:.8rem;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .build-lessons-status[data-tone=danger]{color:var(--danger)}
 #tab-builds .build-lessons-lists{display:grid;gap:14px;min-width:0}
 #tab-builds .build-lessons-group{display:grid;gap:8px;min-width:0}
 #tab-builds .build-lessons-group-head{display:flex;align-items:center;gap:8px;min-width:0}
-#tab-builds .build-lessons-group-head h3{font-size:.92rem}
+#tab-builds .build-lessons-group-head h3{font-size:.82rem}
 #tab-builds .build-lessons-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.8em;padding:1px 7px;border-radius:999px;background:var(--bg-1);color:var(--fg-2);font-size:.76rem;font-weight:700;font-variant-numeric:tabular-nums}
 #tab-builds .build-lessons-rows{display:grid;gap:8px;min-width:0}
+#tab-builds .bq-more .build-lesson-card{padding:10px 12px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-1);font-size:.78rem}
 #tab-builds .build-lesson-card{min-width:0;max-width:100%;overflow-wrap:anywhere}
 #tab-builds .build-lesson-card p{margin:0 0 6px}
 #tab-builds .build-lesson-hint{color:var(--fg-1);font-weight:600;overflow-wrap:anywhere}
-#tab-builds .build-lesson-line,#tab-builds .build-lesson-meta,#tab-builds .build-lesson-warning{color:var(--fg-2);font-size:.86rem;overflow-wrap:anywhere}
-#tab-builds .build-lesson-meta{color:var(--fg-3);font-size:.8rem}
+#tab-builds .build-lesson-line,#tab-builds .build-lesson-meta,#tab-builds .build-lesson-warning{color:var(--fg-2);font-size:.78rem;overflow-wrap:anywhere}
+#tab-builds .build-lesson-meta{color:var(--fg-3);font-size:.74rem}
 #tab-builds .build-lesson-warning{color:var(--warning)}
 #tab-builds .build-lesson-error{color:var(--danger);border-left:4px solid var(--danger)}
 #tab-builds .build-lesson-links{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.86rem}
@@ -700,5 +698,5 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-lessons-moments legend{padding:0 4px;font-size:.82rem;color:var(--fg-2)}
 #tab-builds .build-lessons-check{display:flex;align-items:flex-start;gap:6px;font-size:.86rem;overflow-wrap:anywhere;min-height:32px}
 #tab-builds .build-lessons-check input{flex:none;margin-top:2px}
-@media(max-width:700px){#tab-builds .build-lessons{padding:12px}#tab-builds .build-lesson-card{padding:9px 10px}}
+@media(max-width:700px){#tab-builds .build-lesson-card{padding:9px 10px}}
 @media(pointer:coarse){#tab-builds .build-lessons .btn{min-height:44px}#tab-builds .build-lessons-check{min-height:44px}}

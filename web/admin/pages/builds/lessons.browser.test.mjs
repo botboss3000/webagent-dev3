@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(new URL('../../../..', import.meta.url).pathname);
 
-// The Builds page Lessons section: three lists, every button, plain text safety, phone and desktop.
-// The fixture serves the real module, styles and a stateful mock of the four administrator routes.
+// The Builds page Lessons row in the shared card of expandable rows: three lists inside, every button, plain text
+// safety, phone and desktop. The fixture serves the real module, styles and a stateful mock of the four administrator routes.
 
 const lessonA = {
   id: 'reply-panel-layout', hint: 'Changing the reply panel? Run its test first.',
@@ -88,7 +88,7 @@ const server = http.createServer(async (req, res) => {
       '<link rel="stylesheet" href="/web/components/button/button.css">' +
       '<link rel="stylesheet" href="/web/admin/pages/builds/builds.css">' +
       '<style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0;padding:0}#tab-builds{padding:8px}</style>' +
-      '<div id="tab-builds"><div id="host"></div></div>' +
+      '<div id="tab-builds"><div id="host" class="bq-more"></div></div>' +
       '<script type="module">import {lessonsSection} from "/web/admin/pages/builds/lessons.js";' +
       'window.section=lessonsSection();document.querySelector("#host").append(window.section.root);window.loaded=window.section.load();</script>');
     return;
@@ -215,6 +215,14 @@ try {
       return root && !root.hidden && document.querySelectorAll('.build-lessons-group:not([hidden])').length === 3;
     }, 'three lesson lists');
 
+    // The Lessons row is one of the shared card's expandable rows, collapsed, and opens on its header.
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.bq-more > details.build-lessons.build-retained').length), 1,
+      'Lessons row in the shared list on ' + label);
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons').open), false, 'collapsed at first on ' + label);
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary h3').textContent), 'Lessons');
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary .build-retained-count').textContent), '4');
+    await press(page, '.build-lessons > summary');
+    await until(page, () => document.querySelector('.build-lessons').open, 'Lessons row open');
     // The reported flags come first, then suggested, then active.
     const order = await page.evaluate(() => [...document.querySelectorAll('.build-lessons-group:not([hidden])')].map(group => group.dataset.list));
     assert.deepEqual(order, ['flagged', 'suggested', 'active'], 'list order on ' + label);
@@ -264,6 +272,8 @@ try {
     assert.equal(retiredC.state, 'retired');
     assert.equal(retiredC.retired_reason, 'The check message now gives the fix.');
     assert.equal(await page.evaluate(() => Boolean(document.querySelector('.build-lesson-active[data-lesson="cargo-lock"]'))), false);
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary .build-retained-count').textContent), '3',
+      'active count after a retire on ' + label);
 
     // A flag whose lesson was removed offers only Keep; Keep clears it.
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.build-lesson-flag[data-flag="flag-removed"] .btn')].map(button => button.textContent)), ['Keep']);
@@ -290,6 +300,8 @@ try {
     const retiredD = state.config.lessons.find(item => item.id === 'gallery-manifest');
     assert.equal(retiredD.state, 'retired');
     assert.equal(retiredD.retired_reason, 'The gallery test now names the manifest entry.');
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary .build-retained-count').textContent), '2',
+      'active count after a second retire on ' + label);
 
     // Suggested: Fixed another way and Ignore, then Write a lesson opens a prefilled form.
     await press(page, '.build-lesson-suggested[data-key="test:fixed_case"] button[data-queue="fixed"]');
@@ -316,6 +328,8 @@ try {
     assert.equal(state.candidatePosts.at(-1).state, 'lesson');
     assert.match(await page.evaluate(() => document.querySelector('.build-lesson-active .build-lesson-hint').textContent), /reply-panel/);
     assert.equal(await page.evaluate(() => document.querySelectorAll('.build-lesson-active').length), 3);
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary .build-retained-count').textContent), '3',
+      'active count after adding a lesson on ' + label);
     await fits(page, 'final ' + label);
     assert.deepEqual(errors, [], 'page errors on ' + label);
     await context.close();

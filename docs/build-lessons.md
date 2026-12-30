@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, web/admin/pages/builds/lessons.js, docs/build-lessons.md
+covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, web/admin/pages/builds/lessons.js, web/admin/pages/builds/builds.js, web/admin/pages/builds/builds.css, docs/build-lessons.md
 summary: Build lessons: short approved hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
 ---
 
@@ -11,8 +11,8 @@ sees a hint at the moment it can act on it: once when it starts or first edits f
 the lesson, and once when a failing job matches the lesson's test or error text. The broker adds
 the hints to its normal reply; a lesson never blocks a build and never changes a verdict.
 
-The lesson list is empty until an administrator writes or approves lessons on **Admin > Builds >
-Lessons**. `enabled` in the live settings file turns all hints on or off without a build; it stays
+The lesson list is empty until an administrator writes or approves lessons in the **Lessons** row on
+**Admin > Builds**. `enabled` in the live settings file turns all hints on or off without a build; it stays
 `false` while the file is empty. The broker reads the file fresh, the administrator routes save it
 after the same validation, and the Builds page lists flags, suggestions and active lessons.
 
@@ -96,8 +96,9 @@ Deciding a flag never edits the lesson file itself; the file keeps its digest fe
 ## Numbers and the Builds page
 
 The Builds page reads `build_work action=lesson_admin` (`op: list`, `flag_decide`,
-`candidate_state`, `collect`) and shows three administrator lists, hiding empty ones, on phone
-and desktop:
+`candidate_state`, `collect`) and shows a collapsed **Lessons** row in the shared card of expandable
+rows below the build lanes, on phone and desktop. Its count is the number of active lessons; inside
+are three administrator lists, hiding empty ones:
 
 - **Reported as wrong** (open flags, with a count): hint, reason, proof, proof-job links, any
   lesson names that no source file has any more, and Retire, Change wording and Keep buttons.
