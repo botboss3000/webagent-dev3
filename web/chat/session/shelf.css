@@ -131,6 +131,11 @@
   border-color: var(--border);
 }
 
+.chat-shelf-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .chat-shelf-row:active {
   background: var(--bg-2);
 }
@@ -141,12 +146,13 @@
 }
 
 /* Swipe frame: the row slides left by --swipe-x and the Rename and Archive action buttons follow
-   it in from the right edge, one 72 px slot each; --actions-w is their total width. */
+   it in from the right edge, one 72 px slot each; --actions-w is their total width. It clips at
+   the row's own radius, so a template's small inner radius never cuts the row's border corners. */
 .chat-shelf-swipe {
   --swipe-x: 0px;
   position: relative;
   overflow: hidden;
-  border-radius: var(--r-md, 10px);
+  border-radius: var(--ap-radius-inner, var(--r-md, 10px));
 }
 
 .chat-shelf-swipe .chat-shelf-row {
@@ -250,7 +256,7 @@
   min-height: 44px;
   padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--ap-radius-inner, var(--r-md));
   background: none;
   color: inherit;
   font: inherit;

@@ -71,7 +71,9 @@ Tests: `crates/modules/webapp/src/web_config_tests.rs` checks every template aga
 validator, and `web/chat/chat-config.browser.test.mjs` measures each one at desktop and phone width
 (header, divider, messages and message box meet the card's edges evenly, and the divider line sits
 on the message box's top edge). `web/chat/composer/composer-layout.browser.test.mjs` checks the
-divider line sits on the bar at any inset.
+divider line sits on the bar at any inset. `web/chat/session/shelf.browser.test.mjs` checks the
+session shelf's swipe frame clips at its row's radius, and its buttons and popover rows follow the
+inner radius, under a look.
 `web/chat/widget/launcher-look.browser.test.mjs` draws each one's website button.
 
 To add a template, save the agent's overlay as a new `<id>.json` and add its row to `index.json`.

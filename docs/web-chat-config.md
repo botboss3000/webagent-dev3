@@ -548,7 +548,9 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   painted colour: black on light fills, white on dark ones.
 - **Shape.** `misc` takes `theme.shape` with its own `shape` laid over. Inside a panel, rows,
   buttons and inputs read `--ap-radius-inner`: concentric (outer radius less 8px) by default, or
-  outer × `inner_scale`. A null radius on the composer, its controls and bubbles stays a pill
+  outer × `inner_scale`. The session shelf's swipe frame clips at its row's radius, so a template's
+  small inner radius never cuts a row's border corners, and the shelf's popover rows and swipe
+  buttons follow the inner radius too. A null radius on the composer, its controls and bubbles stays a pill
   (half the height of one line, or of the controls inside), never the panel radius.
 - **Layers.** Outside `common` only `shape` keys may change: colours and fonts are the same in every
   layout for an agent.

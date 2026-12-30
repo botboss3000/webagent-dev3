@@ -21,7 +21,7 @@
   min-height: 34px;
   padding: 0 14px;
   border: var(--border-width) solid var(--btn-edge, var(--border));
-  border-radius: var(--btn-radius, var(--r-md));
+  border-radius: var(--btn-radius, var(--ap-radius-inner, var(--r-md)));
   background: var(--btn-fill, var(--bg-elev));
   color: var(--fg-1);
   font-family: inherit;
@@ -101,7 +101,7 @@
 
 .btn-lg {
   min-height: 44px;
-  border-radius: var(--btn-radius, 14px);
+  border-radius: var(--btn-radius, var(--ap-radius-inner, 14px));
   font-weight: 600;
 }
 

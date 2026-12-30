@@ -19,7 +19,7 @@
    Item states: is-checked (shows the tick), is-danger, is-armed (press again to confirm), disabled.
    Its text never selects: the long press that opens a menu often still rests on it. */
 .popover-menu { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; display: flex; flex-direction: column; gap: 2px; min-width: 180px; }
-.popover-item { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.popover-item { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: var(--ap-radius-inner, 12px); background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 @media (pointer: coarse) { .popover-item { min-height: 44px; } }
 .popover-item:hover:not(:disabled), .popover-item:focus-visible { background: var(--bg-tint); outline: none; }
 .popover-item:disabled { opacity: 0.5; cursor: not-allowed; }

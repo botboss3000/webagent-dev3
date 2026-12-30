@@ -345,6 +345,34 @@ try {
     assert.ok(contained.shelfRightGap <= 1, `the shelf rests on the card's right edge ${JSON.stringify(contained)}`);
     assert.equal(contained.panelSlide, true, 'the contained shelf slides in');
     assert.equal(contained.backdropFade, true, 'the contained backdrop fades in');
+    // The swipe frame clips at the row's own radius, so a template look with small panel
+    // corners never cuts the row's border corners off; its buttons and popover rows follow the
+    // same inner radius.
+    const radii = await page.evaluate(async () => {
+      const { applyChatLook } = await import('/web/components/appearance/chat-look.js');
+      const shape = () => ['.chat-shelf-swipe', '.chat-shelf-row', '.chat-shelf-swipe-btn']
+        .map((selector) => getComputedStyle(document.querySelector(selector)).borderTopLeftRadius);
+      const plain = shape();
+      applyChatLook(document.body, { misc: { shape: { radius_px: 2 } } });
+      const square = shape();
+      document.querySelector('#shelf-card .chat-shelf-btn[aria-label="New session"]').click();
+      await new Promise((resolve) => {
+        const timer = setInterval(() => { if (document.querySelector('.popover .chat-shelf-agent')) { clearInterval(timer); resolve(); } }, 10);
+      });
+      const row = getComputedStyle(document.querySelector('.popover .chat-shelf-agent')).borderTopLeftRadius;
+      const item = document.querySelector('.popover .chat-shelf-agent');
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      applyChatLook(document.body, { misc: { shape: { radius_px: 24 } } });
+      const round = shape();
+      applyChatLook(document.body, null);
+      return { plain, square, round, row };
+    });
+    assert.deepEqual(radii.plain, ['8px', '8px', '14px'], 'the frame, row and buttons keep their app radii without a look');
+    assert.deepEqual(radii.square, ['0px', '0px', '0px'], 'a small-radius look squares the frame with its row and buttons');
+    assert.equal(radii.row, '0px', 'the shelf popover rows follow the inner radius too');
+    assert.deepEqual(radii.round, ['16px', '16px', '16px'], 'a large-radius look rounds the frame with its row and buttons');
+    await page.waitForSelector('.popover', { state: 'detached' });
     await page.evaluate(() => { window.shelfRuns = []; });
     await page.locator('.chat-shelf-backdrop').click({ position: { x: 8, y: 8 } });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
