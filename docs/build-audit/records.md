@@ -342,3 +342,13 @@ release), slot waits, finish-to-verdict seconds, releases, releases not audited,
 `metrics` action adds `report_only`, the report-only auditor's totals, outside the digest.
 
 Tests: `tests/test_build_audit.py` (`TrackerTests`, `DisputeTests`), `performance.rs` unit tests.
+
+## Lessons shown to the auditor
+
+An active build lesson that matches an `edit` lesson to the changed paths is copied into the
+opening message under **Known mistakes in these files**, at most 5, together with the note that a
+lesson is not a request and a missed one is a fault only with proven harm. The section is absent
+when no lesson matches, so a message with no matching lesson is byte-for-byte unchanged. The
+section is added by `auditor_message` in `build-service/audit.py` from the same live file the
+builder hints use; a broken lesson file means no section and never fails an audit. The lesson
+list, matching rules, flags and retention are in [build-lessons.md](../build-lessons.md).

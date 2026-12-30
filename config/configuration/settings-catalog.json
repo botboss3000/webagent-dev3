@@ -82,6 +82,10 @@
       "descriptors": "config/system/build-audit.settings.json"
     },
     {
+      "config": "config/system/build-lessons.json",
+      "descriptors": "config/system/build-lessons.settings.json"
+    },
+    {
       "config": "config/system/designer.json",
       "descriptors": "config/system/designer.settings.json"
     },

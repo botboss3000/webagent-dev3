@@ -91,6 +91,7 @@ GET /api/v3/admin/events/stream
 GET /api/v3/admin/host/requests
 GET /api/v3/admin/issues
 GET /api/v3/admin/issues/{id}
+GET /api/v3/admin/lessons
 GET /api/v3/admin/loop-runtime
 GET /api/v3/admin/mail
 GET /api/v3/admin/models/catalog
@@ -290,6 +291,8 @@ POST /api/v3/admin/host/files/revoke
 POST /api/v3/admin/host/requests/{id}/decision
 POST /api/v3/admin/issues/manage
 POST /api/v3/admin/issues/write
+POST /api/v3/admin/lessons/candidates
+POST /api/v3/admin/lessons/flags/{id}/decide
 POST /api/v3/admin/mail/test
 POST /api/v3/admin/models/catalog/preview
 POST /api/v3/admin/models/catalog/publish
@@ -442,6 +445,7 @@ PUT /api/v3/admin/config-files/{*path}
 PUT /api/v3/admin/configuration/{id}
 PUT /api/v3/admin/context-compaction
 PUT /api/v3/admin/engine-components/{id}
+PUT /api/v3/admin/lessons
 PUT /api/v3/admin/loop-runtime
 PUT /api/v3/admin/models/catalog
 PUT /api/v3/admin/models/catalog/entries/{entry_id}/credential

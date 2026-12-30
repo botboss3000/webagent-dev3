@@ -16,7 +16,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["check", "check_release_cancel", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "dispute", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request"]
+        "enum": ["check", "check_release_cancel", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "dispute", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request", "lesson_flag"]
       },
       "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
       "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
@@ -56,7 +56,9 @@
       "candidate_job": {"type": "string", "pattern": "^[0-9a-f-]{36}$"},
       "bump": {"type": "string", "enum": ["patch", "minor", "major"]},
       "notes": {"type": "string", "maxLength": 4000},
-      "summary": {"type": "string", "maxLength": 200}
+      "summary": {"type": "string", "maxLength": 200},
+      "lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80},
+      "proof": {"type": "string", "minLength": 4, "maxLength": 500}
     },
     "required": ["action"],
     "additionalProperties": false
@@ -68,7 +70,8 @@
       "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part, decisions (who decided what, why and the accepted downside) and if_checked. The begin summary is the release note.",
       "reopen": "reopen takes expected_revision, expected_epoch and request_id from build_status status; only for a release that failed before deploying.",
       "dispute": "dispute takes broker_id and findings: 1 to 16 objects of exactly {number, reason}. number is the finding's number in the send-back message; reason (1 to 2000 characters) says why the finding is wrong and names proof an auditor can open: a file and line, a check job, a user message or a decision made before the send-back. Contest every finding you dispute in one call: a send-back can be disputed once.",
-      "wait": "wait takes job_id, or none to follow your task's queued claim request. When nothing else is left, end your turn: a notice resumes you."
+      "wait": "wait takes job_id, or none to follow your task's queued claim request. When nothing else is left, end your turn: a notice resumes you.",
+      "lesson_flag": "lesson_flag takes task_id, lesson_id, reason (10 to 500 characters) and proof (job:<id> of the task, file:<path>:<line>, or error:<text>): report a hint the task was shown as wrong or misleading."
     }
   }
 }

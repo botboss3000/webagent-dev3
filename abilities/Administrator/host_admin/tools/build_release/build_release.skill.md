@@ -19,6 +19,14 @@ ignored with a one-line `warning` instead of refused.
 | `reconcile`, `rebuild_checkout` | administrators; see their hints |
 | `prepare_dependency_cache`, `retry_verified_failed_release`, `retry_packaging_release` | for "Verified runtime dependency bases unavailable": cache refresh, then retry with `job_id`, `expected_revision`, `expected_epoch` |
 | `production_request` | optional `bump`, `notes`; an administrator approves it on the Builds page |
+| `lesson_flag` | `task_id`, `lesson_id`, `reason` (10 to 500 characters), `proof` (`job:<id>`, `file:<path>:<line>` or `error:<text>`): report a hint that was wrong or misleading |
+
+## Build lessons
+
+A broker reply can carry `lessons`: short hints from earlier mistakes, with `lessons_note`.
+Read a fitting hint and follow it. If it is wrong or misleading, flag it once with
+`action=lesson_flag` (the task must have been shown that lesson; use a job of the task as proof
+when you can). Other sessions see the hint marked flagged; your words stay private.
 
 ## Checks, in order
 

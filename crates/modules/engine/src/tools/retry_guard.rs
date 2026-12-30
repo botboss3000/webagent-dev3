@@ -43,6 +43,7 @@ const READ_ACTIONS: &[(&str, &[&str])] = &[
             "takeover_preview",
             "wait",
             "notes",
+            "lessons",
         ],
     ),
     ("host_admin", &["check", "status"]),
@@ -630,6 +631,15 @@ mod tests {
             );
             let ok = json!({"status":"success"});
             record(&mut run, "build_work", &status, id, Some(&ok), &high());
+        }
+        let lessons = json!({"action":"lessons","paths":["src/lib.rs"]});
+        for id in ["l1", "l2"] {
+            assert_eq!(
+                admit(&mut run, "build_work", &lessons, id, &high(), None),
+                Admission::Run
+            );
+            let ok = json!({"status":"success"});
+            record(&mut run, "build_work", &lessons, id, Some(&ok), &high());
         }
         let finish = json!({"action":"finish","task_id":"t"});
         assert_eq!(

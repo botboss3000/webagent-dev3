@@ -1595,7 +1595,8 @@ fn job_title(follow: &Value) -> String {
 
 /// The ended job's result as the agent receives it. It carries the broker's `next_step` (the
 /// reopen call after a failed release, the evidence the build audit still needs after an
-/// audited one) and the failing tests and line that the failure notice tells the agent to read.
+/// audited one), the failing tests and line that the failure notice tells the agent to read,
+/// and any build-lessons hints with their one-line flag reminder.
 fn ended_output(
     task: Option<&str>,
     job_id: &str,
@@ -1608,7 +1609,14 @@ fn ended_output(
     "stages":progress,"closeout":job["rebuild_closeout"]});
     // `failure_kind` tells the agent's next step (`next_step`) and Auto-plus counting
     // (docs/auto-plus.md) whether the agent caused the failure.
-    for key in ["next_step", "failing_tests", "failure_line", "failure_kind"] {
+    for key in [
+        "next_step",
+        "failing_tests",
+        "failure_line",
+        "failure_kind",
+        "lessons",
+        "lessons_note",
+    ] {
         if !job[key].is_null() {
             output[key] = job[key].clone();
         }
@@ -2245,10 +2253,14 @@ mod tests {
     #[test]
     fn an_ended_job_keeps_the_brokers_next_step_and_failures() {
         let job = json!({"phase":"finished","next_step":"Record evidence for s1",
-                         "failing_tests":["t::a"],"failure_line":"panicked"});
+                         "failing_tests":["t::a"],"failure_line":"panicked",
+                         "lessons":[{"id":"cargo-lock","hint":"Update Cargo.lock","flagged":false}],
+                         "lessons_note":"Wrong or misleading? Flag it."});
         let output = ended_output(Some("task-1"), "j1", "completed", &job, None);
         assert_eq!(output["next_step"], "Record evidence for s1");
         assert_eq!(output["failing_tests"], json!(["t::a"]));
+        assert_eq!(output["lessons"], job["lessons"]);
+        assert_eq!(output["lessons_note"], job["lessons_note"]);
         let follow = json!({"pending":{"arguments":{"action":"finish"}}});
         assert_eq!(
             next_step(&follow, &output).unwrap(),

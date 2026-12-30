@@ -51,12 +51,14 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
             "retry_packaging_release",
             "prepare_dependency_cache",
             "production_request",
+            "lesson_flag",
         ],
     ),
     (
         "build_status",
         &[
             "status",
+            "lessons",
             "notes",
             "receipt",
             "preflight",
@@ -423,6 +425,8 @@ mod tests {
             call("file_read", "status"),
             call("build_release", "dispute"),
             call("build_status", "dispute"),
+            call("build_release", "lesson_flag"),
+            call("build_status", "lessons"),
         ];
         canonical_build_calls(&mut output);
         let names: Vec<_> = output.iter().map(|item| item["name"].clone()).collect();
@@ -435,7 +439,9 @@ mod tests {
                 "build_status",
                 "file_read",
                 "build_work",
-                "build_status"
+                "build_status",
+                "build_work",
+                "build_work"
             ]
         );
     }

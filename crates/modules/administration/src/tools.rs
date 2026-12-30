@@ -94,6 +94,7 @@ pub fn then_release(name: &str, args: &serde_json::Value) -> bool {
 /// `broker_id`, `task_id` and `request_id`; read actions are not listed and pass unchanged.
 const ACTION_FIELDS: &[(&str, &[&str])] = &[
     ("begin", &["label", "summary", "paths"]),
+    ("lesson_flag", &["lesson_id", "reason", "proof"]),
     ("review", &[]),
     ("reservations", &[]),
     ("reserve", &["paths", "expected_revision", "expected_epoch"]),
@@ -340,6 +341,13 @@ mod tests {
         let warning = drop_unknown_fields(&mut finish).unwrap();
         assert_eq!(warning, "Ignored summary (not taken by finish).");
         assert!(finish.get("summary").is_none() && finish["expected_inputs_sha256"] == "a");
+        let mut flag = serde_json::json!({"action":"lesson_flag","lesson_id":"x","reason":"r","proof":"file:a:1","summary":"stray"});
+        let warning = drop_unknown_fields(&mut flag).unwrap();
+        assert_eq!(warning, "Ignored summary (not taken by lesson_flag).");
+        assert!(flag.get("summary").is_none());
+        assert_eq!(flag["lesson_id"], "x");
+        assert_eq!(flag["reason"], "r");
+        assert_eq!(flag["proof"], "file:a:1");
         let mut reopen = serde_json::json!({"action":"reopen","reason":"r","expected_epoch":1});
         assert!(drop_unknown_fields(&mut reopen).unwrap().contains("reason"));
         let mut status = serde_json::json!({"action":"status","anything":1});

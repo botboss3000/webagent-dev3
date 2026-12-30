@@ -39,6 +39,7 @@ struct Fake {
     /// Whether Codebase Admin supplies the call, so live-checkout tools get the grant.
     checkout: bool,
     broker_reply: fn(&str, &Value) -> Value,
+    broker_unreachable: bool,
     worker_reply: fn(&str, &Value) -> Value,
     events: Mutex<Vec<(String, String)>>,
     /// The agents opted into repository notices (`None`: unknown).
@@ -58,6 +59,7 @@ impl Fake {
             settings: json!({}),
             checkout: false,
             broker_reply: |_, _| json!({"status":"success","output":{"status":"success"}}),
+            broker_unreachable: false,
             worker_reply: |_, _| json!({"status":"success","output":"worker"}),
             events: Mutex::new(Vec::new()),
             notice_agents: None,
@@ -178,6 +180,18 @@ impl AdministrationHost for Fake {
         _cancel: CancellationToken,
     ) -> Pending<'a, Result<Value>> {
         self.push("broker", name, args, trusted);
+        if self.broker_unreachable {
+            return Box::pin(async {
+                Err(
+                    anyhow::anyhow!("Tool failure: ResponseRead/DisconnectedResponse").context(
+                        webagent_host_core::BrokerUnreachable {
+                            stage: "ResponseRead".into(),
+                            code: "DisconnectedResponse".into(),
+                        },
+                    ),
+                )
+            });
+        }
         let reply = (self.broker_reply)(name, args);
         Box::pin(async move { Ok(reply) })
     }
@@ -1017,4 +1031,32 @@ async fn a_filed_host_request_keeps_the_run_that_asked_for_it() {
     let key = crate::host_tool::origin_key("request-1");
     let origin = host.store.get(&key).await.unwrap().unwrap();
     assert_eq!(origin, json!({"session_id":SID,"run_id":RUN}));
+}
+
+#[tokio::test]
+async fn lessons_flag_refusal_reaches_the_page_and_list_unreachable_is_503() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |name, args| {
+        assert_eq!(name, "v3_build_work");
+        assert_eq!(args["action"], "lesson_admin");
+        json!({"status":"error","output":"Save the lesson as retired before deciding this flag"})
+    };
+    let refused = dashboard::lessons(
+        &host,
+        json!({"action":"lesson_admin","op":"flag_decide","flag_id":"f","decision":"retire"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.0.as_u16(), 409);
+    assert_eq!(
+        refused.1,
+        "Save the lesson as retired before deciding this flag"
+    );
+    host.broker_unreachable = true;
+    let unavailable = dashboard::lessons(&host, json!({"action":"lesson_admin","op":"list"}))
+        .await
+        .unwrap_err();
+    assert_eq!(unavailable.0.as_u16(), 503);
+    assert_eq!(unavailable.1, "Build status is unavailable");
 }

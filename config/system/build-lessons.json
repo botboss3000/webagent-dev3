@@ -1,0 +1,5 @@
+{
+  "_instructions": "Approved hints for building sessions, edited on Admin > Builds > Lessons and checked by build-service/lessons.py and webagent_configuration::build_lessons. Keep enabled false until the file holds lessons someone approved; see docs/build-lessons.md.",
+  "enabled": false,
+  "lessons": []
+}

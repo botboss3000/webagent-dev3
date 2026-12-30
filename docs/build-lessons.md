@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, docs/build-lessons.md
+covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, docs/build-lessons.md
 summary: Build lessons: short approved hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
 ---
 
@@ -12,10 +12,12 @@ the lesson, and once when a failing job matches the lesson's test or error text.
 the hints to its normal reply; a lesson never blocks a build and never changes a verdict.
 
 The lesson list is empty until an administrator writes or approves lessons on **Admin > Builds >
-Lessons** (planned with the app stages; this broker stage only reads the file when it is present).
-`enabled` in the live settings file turns all hints on or off without a build; it stays `false`
-while the file is empty. The settings file and its descriptor, the administrator routes, the Rust
-validator and the Builds page ship in the app task after this broker stage.
+Lessons** (the page ships with stage 3; until then the settings file is edited by hand or through
+the administrator routes). `enabled` in the live settings file turns all hints on or off without a
+build; it stays `false` while the file is empty. The settings file, its descriptor, the
+administrator routes and the Rust validator are live: GET and PUT `/admin/lessons`, POST
+`/admin/lessons/flags/{id}/decide` and POST `/admin/lessons/candidates`. Saves use the digest fence
+and the live committer and keep the same validation rules as the broker.
 
 ## Terms
 
@@ -33,7 +35,7 @@ validator and the Builds page ship in the app task after this broker stage.
 
 ## File format
 
-The settings file `config/system/build-lessons.json` (planned) has `enabled` (boolean), `lessons`
+The settings file `config/system/build-lessons.json` has `enabled` (boolean), `lessons`
 (list) and an optional `_instructions` text. Each lesson has:
 
 | Field | Rule |
@@ -50,10 +52,9 @@ The settings file `config/system/build-lessons.json` (planned) has `enabled` (bo
 | `approved_by`, `approved_at`, `review_after` | optional; approved_at and review_after use `YYYY-MM-DD` |
 
 An active lesson needs at least one of `paths`, `tests` or `errors`. The same rules are enforced
-by `build-service/lessons.py`; the Rust validator for the administrator routes and the
-configuration composer, and the Builds page that names broken entries, are planned with the app
-stages. A broken file or a broken entry means no hints from that entry, and a broken file never
-fails a build.
+by `build-service/lessons.py` and by `webagent_configuration::build_lessons` on the administrator
+save route. The Builds page (stage 3) names broken entries. A broken file or a broken entry means
+no hints from that entry, and a broken file never fails a build.
 
 ## Moments, order and limits
 

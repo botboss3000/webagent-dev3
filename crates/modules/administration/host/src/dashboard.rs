@@ -27,6 +27,9 @@ fn read_only(name: &str, arguments: &Value) -> bool {
             | "v3_supply_chain"
             | "v3_opt_in_tests"
     ) || (name == "v3_build_audit" && arguments["action"] == "pending")
+        || (name == "v3_build_work"
+            && arguments["action"] == "lesson_admin"
+            && arguments["op"] == "list")
         || (name == "v3_production" && arguments["action"] == "list")
 }
 
@@ -393,6 +396,11 @@ pub async fn scheduler(
 /// One build-audit broker call: pending launches, acknowledgements, verdicts and snapshots.
 pub async fn audit(host: &dyn AdministrationHost, arguments: Value) -> Result<Value, ApiError> {
     broker(host, "v3_build_audit", arguments).await
+}
+
+/// One build-lessons broker call: the administrator lists, flag decisions and candidate state.
+pub async fn lessons(host: &dyn AdministrationHost, arguments: Value) -> Result<Value, ApiError> {
+    broker(host, "v3_build_work", arguments).await
 }
 
 /// A production-release broker call; the broker's refusal reaches the page as a conflict.

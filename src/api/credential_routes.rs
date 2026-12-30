@@ -256,6 +256,9 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/host/files/revoke"),
     none("/api/v3/admin/host/requests"),
     none("/api/v3/admin/host/requests/{id}/decision"),
+    none("/api/v3/admin/lessons"),
+    none("/api/v3/admin/lessons/candidates"),
+    none("/api/v3/admin/lessons/flags/{id}/decide"),
     none("/api/v3/admin/loop-runtime"),
     // Mail section: settings view and counts, and the test mail (administrators only).
     none("/api/v3/admin/mail"),

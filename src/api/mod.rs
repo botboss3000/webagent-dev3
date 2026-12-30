@@ -114,6 +114,9 @@ pub(crate) mod host_admin;
 pub(crate) mod inference;
 #[path = "../../crates/modules/issue_reporting/host/api.rs"]
 pub(crate) mod issues_admin;
+#[cfg(all(unix, feature = "administrator"))]
+#[path = "../../crates/modules/administration/host/api/lessons.rs"]
+mod lessons;
 #[path = "../../crates/modules/configuration/host/api.rs"]
 pub(crate) mod live_configuration;
 mod loop_settings;
@@ -221,6 +224,14 @@ async fn context_config_put(State(app): State<App>, Json(body): Json<Value>) -> 
 fn performance_routes() -> Router<App> {
     #[cfg(all(unix, feature = "administrator"))]
     return performance::admin_router();
+    #[cfg(not(all(unix, feature = "administrator")))]
+    Router::new()
+}
+
+/// Admin > Builds > Lessons; empty without the Administrator tier on Unix.
+fn lessons_routes() -> Router<App> {
+    #[cfg(all(unix, feature = "administrator"))]
+    return lessons::admin_router();
     #[cfg(not(all(unix, feature = "administrator")))]
     Router::new()
 }
@@ -352,6 +363,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/admin/ability-drift/rebuild", post(ability_drift::rebuild))
         .merge(build_dashboard::admin_router())
         .merge(performance_routes())
+        .merge(lessons_routes())
         .merge(billing_admin_routes())
         .merge(app_defaults::admin_router())
         .route("/admin/guard/probe", post(guard_probe))

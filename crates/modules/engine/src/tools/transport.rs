@@ -544,8 +544,9 @@ const BROKER_RESTART_WAITS: [std::time::Duration; 7] = [
 /// Broker actions that only read: a reply lost to a broker restart is asked again once
 /// (#360). A fixed list, so a call that can change anything is never repeated (`notes` is
 /// left out: it hands over one-time notices and deletes them).
-const BROKER_READS: [&str; 8] = [
+const BROKER_READS: [&str; 9] = [
     "status",
+    "lessons",
     "reservations",
     "takeover_preview",
     "resources",
@@ -1004,6 +1005,18 @@ mod ack_tests {
         )
         .await
         .expect("call finished")
+    }
+
+    #[test]
+    fn lessons_is_a_broker_read_but_lesson_flag_is_not() {
+        assert!(crate::tools::transport::broker_read(
+            "build_work",
+            &json!({"action":"lessons"})
+        ));
+        assert!(!crate::tools::transport::broker_read(
+            "build_work",
+            &json!({"action":"lesson_flag"})
+        ));
     }
 
     /// #360: a broker read whose reply a restart cut off is asked once more; a change never.

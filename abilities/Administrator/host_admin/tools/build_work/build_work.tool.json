@@ -44,6 +44,8 @@
         "type": "string",
         "enum": [
           "status",
+          "lessons",
+          "lesson_flag",
           "begin",
           "finish",
           "abandon",
@@ -462,7 +464,12 @@
         },
         "maxItems": 64,
         "description": "rebase only: files whose change you drop from the draft entirely"
-      }
+      },
+      "lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80},
+      "proof": {"type": "string", "minLength": 4, "maxLength": 500},
+      "error": {"type": "string", "minLength": 1, "maxLength": 1000},
+      "tests": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 300}},
+      "moment": {"type": "string", "enum": ["edit", "failure"]}
     },
     "required": [
       "action"
@@ -472,7 +479,7 @@
   "usage_hint": "Send only the arguments this action takes, plus broker_id when you need other than your current work.",
   "hints": {
     "arguments": {
-      "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel.",
+      "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel. lessons looks up build hints; lesson_flag reports a wrong or misleading hint.",
       "criterion": "criterion is one criterion id the release result's next_step lists (for example s1.2 or task-1); evidence action only; use it only when a release result's next_step asks for it.",
       "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only.",
       "findings": "findings is for the dispute action only: 1 to 16 objects of exactly {number (from the send-back message), reason (1 to 2000 characters)}, no number twice.",
@@ -496,7 +503,12 @@
       "sync_decision": "sync_decision answers a preflight synchronization question: synchronize, proceed or cancel. It never authorises overwriting another writer.",
       "expected_sync_digest": "expected_sync_digest is the 64-hex digest the preflight synchronization question reported.",
       "task_key": "task_key is administrator-only: the task.id from takeover_preview of the other caller's task.",
-      "reason": "reason is 1 to 500 characters: the text of a note, why an administrator acts on another task or clears a note, or why a job goes ahead of other sessions' jobs (queue_move, queue_bump; shown to every session passed).",
+      "reason": "reason is 1 to 500 characters: the text of a note, why an administrator acts on another task or clears a note, or why a job goes ahead of other sessions' jobs (queue_move, queue_bump; shown to every session passed). For lesson_flag it is 10 to 500 characters and says what was wrong or misleading.",
+      "lesson_id": "lesson_flag only: the id of the lesson to report.",
+      "proof": "lesson_flag only: job:<job id> of this task, file:<path>:<line>, or error:<text> (a quoted error also works).",
+      "error": "lessons lookup only: failure text to match hints against (max 1000 characters).",
+      "tests": "lessons lookup only: failing test names to match hints against.",
+      "moment": "lessons lookup only: edit (match paths) or failure (match tests or errors).",
       "reconcile": "reconcile answers an uncertain release holding the queue (named by queue_held_by, waiting_reason or maintenance held_by): adopt (verify what is serving and promote its checked source) or mark_not_installed (close a hot UI release whose assets never went live). It takes job_id and reason and never rebuilds, restores or rolls back. Before choosing, read the broker's own check of that release: its note on the release's task board says what is served and which choice it proves (or why neither), and the receipt keeps it as uncertain_auto.",
       "target_task_id": "target_task_id is the Broker ID of the other task, for example the blocking task a wait, progress read or cycle names; with status it reads that task, as task_id does.",
       "note_id": "note_id is a note's id from a notes read.",
@@ -559,7 +571,9 @@
       "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Call it only when a release result's next_step asks for it; that step says what is needed.",
       "rebase": "rebase moves your open task's draft onto current live source. It takes broker_id, expected_revision, expected_epoch and request_id (from status), plus optional path lists keep_draft (keep your version of a conflicting file), take_live (take the live version) and revert (drop your change to the file). Use it when a release or status reports conflicts with unblock \"rebase\"; files changed on separate lines merge by themselves. A closed task is reopened first; a running release or check of the task must end first.",
       "queue_move": "queue_move takes job_id, place and, for before or after, target_job_id. It moves one queued job in the build queue. Moving your own job back, or ahead of only your own jobs, needs nothing more; passing another session's job or moving another session's job needs an administrator and a reason, which every session passed is told; a job already passed three times can only be passed by the user on the Builds page. The release of a live broker install always stays first. Use it only when the user asks for a different order.",
-      "queue_bump": "queue_bump takes job_id, place and, for before or after, target_job_id. It stops a running release build before any deployment effect and returns it to that place in the queue; its partial work is not kept. Bumping another session's build needs an administrator and a reason. Refused once deployment began; if deployment begins before the stop lands, the release finishes and the bump is dropped (queue_moves on the job says which). Use it only when the user asks to make room for a more urgent release."
+      "queue_bump": "queue_bump takes job_id, place and, for before or after, target_job_id. It stops a running release build before any deployment effect and returns it to that place in the queue; its partial work is not kept. Bumping another session's build needs an administrator and a reason. Refused once deployment began; if deployment begins before the stop lands, the release finishes and the bump is dropped (queue_moves on the job says which). Use it only when the user asks to make room for a more urgent release.",
+      "lessons": "lessons takes optional paths, error or tests (and moment edit or failure), no task_id. It returns fitting active build hints and lessons_note without recording them as shown.",
+      "lesson_flag": "lesson_flag takes task_id, lesson_id, reason (10 to 500 characters) and proof (job:<id> of the task, file:<path>:<line>, or error:<text>). It reports a hint the task was shown as wrong or misleading, once per lesson and task."
     }
   },
   "match": {

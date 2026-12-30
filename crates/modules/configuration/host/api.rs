@@ -8,9 +8,10 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 26] = [
+const IDS: [&str; 27] = [
     "app_settings",
     "build_audit",
+    "build_lessons",
     "designer",
     "app_ui",
     "chat",
@@ -58,6 +59,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "message_review" => webagent_manager::decision_settings::FILE,
         "shared_chats" => webagent_chat::shared_settings::FILE,
         "build_audit" => "config/system/build-audit.json",
+        "build_lessons" => "config/system/build-lessons.json",
         "designer" => webagent_configuration::designer::LIVE,
         #[cfg(feature = "local-worker")]
         "command_limits" => webagent_worker::limits::LIVE_LIMITS,
@@ -203,6 +205,7 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
             webagent_notifications::push::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "build_audit" => webagent_configuration::build_audit::validate(value)?,
+        "build_lessons" => webagent_configuration::build_lessons::validate(value)?,
         "designer" => webagent_configuration::designer::validate(value)?,
         #[cfg(feature = "local-worker")]
         "command_limits" => {

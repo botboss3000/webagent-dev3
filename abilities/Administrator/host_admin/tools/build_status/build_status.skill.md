@@ -2,8 +2,12 @@
 
 Read broker work; never changes anything. Calls run as the internal `build_work` tool.
 
+Use `lessons` to look up fitting build hints before or during work: pass `paths`, `error` or
+`tests` (optional `moment`), and no `task_id`. Replies also push hints by themselves.
+
 | Action | Takes |
 | --- | --- |
+| `lessons` | optional `paths`, `error`, `tests`, `moment` (`edit` or `failure`): fitting hints |
 | `status` | optional `job_id` (+ `detail` tests/artifacts/preparation/phases/log/record, `offset`; for a log use `detail=log` with `focus`, or `offset` -1 for its last page), or `task_id` (label or 64-hex id) or `target_task_id` to read another task |
 | `notes` | optional `target_task_id`, `archived` |
 | `receipt` | `request_id` of an earlier call |

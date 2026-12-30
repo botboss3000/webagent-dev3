@@ -62,6 +62,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/administration/host/api/lessons.rs",
+        "fn admin_router",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "src/api/agent_members.rs",
         "pub fn router()",
         Some("/api/v3"),
@@ -473,6 +479,28 @@ fn every_route_is_classified() {
         if route.agent_browser {
             assert!(methods.contains("GET"), "{path}: agent browsers only read");
         }
+    }
+}
+
+/// The build-lesson administrator routes accept no widget or agent-browser credential.
+#[test]
+fn lesson_routes_are_administrator_only() {
+    for path in [
+        "/api/v3/admin/lessons",
+        "/api/v3/admin/lessons/candidates",
+        "/api/v3/admin/lessons/flags/{id}/decide",
+    ] {
+        let route = ROUTES
+            .iter()
+            .find(|route| route.path == path)
+            .unwrap_or_else(|| panic!("{path} is missing from the credential route table"));
+        assert!(
+            route.widget.is_empty()
+                && route.page.is_empty()
+                && !route.agent_browser
+                && !route.public,
+            "{path} must stay administrator-only"
+        );
     }
 }
 

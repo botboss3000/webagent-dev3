@@ -1,0 +1,26 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "system.build_lessons.enabled",
+      "description": "Whether approved build lessons add hints to building sessions at edit and failure moments. Off means no hint is added, even when the file holds lessons.",
+      "type": "boolean",
+      "pointer": "/enabled",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "turn on build lesson hints",
+        "stop showing build lessons to builders"
+      ],
+      "areas": [
+        "builds",
+        "lessons"
+      ],
+      "notes": "The lessons themselves are edited on Admin > Builds > Lessons, which checks them with the same validator and a digest fence."
+    }
+  ],
+  "excluded": {
+    "/lessons": "The lesson list is edited on Admin > Builds > Lessons with validation and a digest fence; the configuration composer only offers the on/off switch."
+  }
+}

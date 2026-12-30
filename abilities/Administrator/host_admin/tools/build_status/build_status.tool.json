@@ -16,7 +16,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["status", "notes", "receipt", "preflight", "dependency_cache_status", "production_status", "production_list", "maintenance", "takeover_preview"]
+        "enum": ["status", "lessons", "notes", "receipt", "preflight", "dependency_cache_status", "production_status", "production_list", "maintenance", "takeover_preview"]
       },
       "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
       "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
@@ -29,7 +29,11 @@
       "archived": {"type": "boolean"},
       "release_id": {"type": "string", "minLength": 36, "maxLength": 36},
       "mode": {"type": "string", "enum": ["status"]},
-      "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+      "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+      "paths": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 240}},
+      "error": {"type": "string", "minLength": 1, "maxLength": 1000},
+      "tests": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 300}},
+      "moment": {"type": "string", "enum": ["edit", "failure"]}
     },
     "required": ["action"],
     "additionalProperties": false
@@ -41,11 +45,16 @@
       "offset": "offset is where a detail page starts; next_offset is the next page. With detail=log only, -1 is the last page, where a failure usually is.",
       "target_task_id": "target_task_id is the Broker ID of another task: notes reads its notes, status reads it as task_id does.",
       "focus": "Only with status, job_id and detail=log: a sentence naming what you need from the log; only matching lines come back.",
-      "mode": "maintenance here reads the queue (mode status, administrators only); drain and resume stay on build_work."
+      "mode": "maintenance here reads the queue (mode status, administrators only); drain and resume stay on build_work.",
+      "paths": "lessons only: changed paths to match hints against (moment edit).",
+      "error": "lessons only: failure text to match hints against (moment failure).",
+      "tests": "lessons only: failing test names to match hints against (moment failure).",
+      "moment": "lessons only: edit or failure; inferred from the fields you pass."
     },
     "actions": {
       "status": "status takes broker_id, optional job_id (detail, offset, focus) or task_id or target_task_id (another task, read-only). Over 16 KB the result is a summary view naming omitted_fields and their sizes.",
-      "receipt": "receipt takes the request_id of an earlier call and returns its recorded result."
+      "receipt": "receipt takes the request_id of an earlier call and returns its recorded result.",
+      "lessons": "lessons takes optional paths, error or tests (and moment edit or failure), no task_id. It returns fitting active build hints and lessons_note."
     }
   }
 }

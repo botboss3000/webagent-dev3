@@ -59,6 +59,7 @@
     "config/storage/storage-settings.json",
     "config/system/*.settings.json",
     "config/system/build-audit.json",
+    "config/system/build-lessons.json",
     "config/system/designer.json",
     "config/system/capacity.json",
     "config/system/logging.json",
