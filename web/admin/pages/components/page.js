@@ -1,6 +1,5 @@
-// Components: the component gallery inside the app's main panel, so the sidebar opens it like
-// every other section instead of leaving the app. The cards themselves come from
-// gallery/gallery.js, which the standalone gallery page draws too. A subpage list keeps the
+// Components: every shared component, shown live. samples.js draws the cards, component-usage.js finds
+// where each is used, and the tests open this same page (page-fixture.mjs). A subpage list keeps the
 // inventory short: building blocks, full features, behaviours, then the chat's own parts and the
 // page that connects an outside agent. Which block to use when: docs/ui-components.md.
 // Gated by web/admin/.
@@ -9,8 +8,8 @@ import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpage, createSubpageList } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { components, chatComponents } from '../../../components/components.js';
-import { mountComponentCards, mountChatControlCards, mountChatPanelCards, mountConnectCard } from '../../gallery/gallery.js';
-import { surfaceStylesCard } from '../../gallery/surface-styles.js';
+import { mountComponentCards, mountChatControlCards, mountChatPanelCards, mountConnectCard } from './samples.js';
+import { surfaceStylesCard } from './surface-styles.js';
 
 export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory', wide: true };
 
@@ -58,17 +57,17 @@ const CATEGORIES = [
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {
-    // The shell already links the primitive stylesheets; these are the gallery's and the list's own.
+    // The shell already links the primitive stylesheets; these are the samples' and the list's own.
     css: [
       '../../../components/popover/popover.css',
       '../../../components/session-menu/session-menu.css',
       '../../../components/subpage-list/subpage-list.css',
       '../../../components/page-search/page-search.css',
-      '../../gallery/gallery.css',
+      './samples.css',
     ],
   });
   const page = document.createElement('div');
-  page.className = 'gallery-page gallery-page-panel';
+  page.className = 'gallery-page';
   const search = createPageSearch({ label: 'Search components', placeholder: 'Search components, controls and panels', root: page });
   page.append(search.element);
   const register = createSubpageList(page, { label: 'Component categories', categories: CATEGORIES });
@@ -104,6 +103,6 @@ export async function start(mount) {
   }
   // The matching cards replace the category list while a query is present.
   search.setList(register.shell);
-  // Attached only once every card is in place, so the panel never shows a half-drawn gallery.
+  // Attached only once every card is in place, so the panel never shows half the cards.
   mount.append(page);
 }

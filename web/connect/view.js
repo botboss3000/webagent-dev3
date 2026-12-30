@@ -2,7 +2,7 @@
 // without an account where the agent takes visitors. The server says what to show; every name comes from
 // the app that asks or from an agent's owner, so it is only ever set as text. On the common link the
 // person first finds the agent by name. Allow sends back what was shown, sealed by the server.
-// The Components page draws the same view with sample answers (admin/gallery/connect-demo.js).
+// The Components page draws the same view with sample answers (admin/pages/components/connect-demo.js).
 import { brand } from '../shared-assets/brand/brand.js';
 import { agentAvatarElement } from '../components/agent-avatar/agent-avatar.js';
 import { createChoiceCards } from '../components/config-controls/config-controls.js';

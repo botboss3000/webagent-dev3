@@ -1,25 +1,25 @@
-// Component gallery: lists every component in components.js and shows it live.
-// Administrators only — this page lives under web/admin/, which the server gates.
+// The cards of the Components page (page.js): one per entry in components.js, with a live specimen.
+// Administrators only: the server gates the whole web/admin/ folder.
 //
 // A new component adds its specimen here when it lands.
 
-import { brand } from '../../shared-assets/brand/brand.js';
-import { makeCarousel } from '../../components/carousel/carousel.js';
-import { stretchable } from '../../components/rubber-band/rubber-band.js';
-import { components, chatComponents } from '../../components/components.js';
-import { agentAvatarHtml } from '../../components/agent-avatar/agent-avatar.js';
-import { icon, iconNames } from '../../components/icon/icon.js';
-import { installPress } from '../../components/press/press.js';
-import { installSelectLists } from '../../components/select-list/select-list.js';
-import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
+import { brand } from '../../../shared-assets/brand/brand.js';
+import { makeCarousel } from '../../../components/carousel/carousel.js';
+import { stretchable } from '../../../components/rubber-band/rubber-band.js';
+import { components, chatComponents } from '../../../components/components.js';
+import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
+import { icon, iconNames } from '../../../components/icon/icon.js';
+import { installPress } from '../../../components/press/press.js';
+import { installSelectLists } from '../../../components/select-list/select-list.js';
+import { applySurface, loadSharedStyles, resolveSurface } from '../../../components/appearance/appearance.js';
 
-import { installHoverTips, tipBadge } from '../../components/tooltip/tooltip.js';
-import { createConfigText } from '../../components/config-text/config-text.js';
-import { createSwitch } from '../../components/config-controls/config-controls.js';
-import { stampedModule } from '../../shell/version.js';
-import { applyChatLook } from '../../components/appearance/chat-look.js';
+import { installHoverTips, tipBadge } from '../../../components/tooltip/tooltip.js';
+import { createConfigText } from '../../../components/config-text/config-text.js';
+import { createSwitch } from '../../../components/config-controls/config-controls.js';
+import { stampedModule } from '../../../shell/version.js';
+import { applyChatLook } from '../../../components/appearance/chat-look.js';
 import { ENTRY_FILES, placesOf, readComponentUsage, servedAt } from './component-usage.js';
-const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
+const COMPONENTS_BASE = new URL('../../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
 async function live(body, path, draw) {
@@ -48,7 +48,7 @@ function bothLooks(body, draw) {
 }
 
 // One specimen per component id. A component without a specimen is still listed,
-// with a note saying so, so the gallery can never quietly skip a component.
+// with a note saying so, so the page can never quietly skip a component.
 // Three invented plans in the shape loadPlans() gives (components/plan-cards/plan-data.js).
 const SPECIMEN_PLANS = {
   content: { people: { question: 'How many people?', stops: [10, 100, 1000], start: 1, beyond: 'Talk to us' } },
@@ -83,7 +83,7 @@ const SPECIMENS = {
       ${agentAvatarHtml({ name: 'Notes', avatar_color: '#B91C1C' }, 24)}
     </div>`,
   // Every recipe in config/web/styles.json, painted by the appearance resolver itself, with the
-  // keys it sets. A new recipe or key shows up here without editing the gallery.
+  // keys it sets. A new recipe or key shows up here without editing this file.
   appearance: async (body) => {
     const styles = await loadSharedStyles();
     const names = Object.keys(styles);
@@ -148,7 +148,7 @@ const SPECIMENS = {
       <span class="avatar avatar-accent">A</span>
     </div>`,
   // Plain class names; the last row's Archive is made by button.js and asks for a second press (it does nothing here).
-  button: (body) => live(body, '../../components/button/button.js', ({ createButton }) => {
+  button: (body) => live(body, '../../../components/button/button.js', ({ createButton }) => {
     const b = (text, names = '', rest = '') => `<button type="button" class="btn ${names}" ${rest}>${text}</button>`;
     body.innerHTML = [
       b('Ordinary') + b('Primary', 'btn-primary') + b('Quiet', 'btn-quiet') + b('Danger', 'btn-danger') + b('Disabled', '', 'disabled'),
@@ -266,7 +266,7 @@ const SPECIMENS = {
     <p class="card-note">On a phone (or at phone width), swipe in from the left edge: the sidebar follows your finger.
       Swipe back toward the edge before letting go to cancel. Swipe anywhere on an open drawer to push it closed.</p>`,
   // The form itself, out of reach: a real sign-in would leave this administrator's own.
-  'connected-agents': (body) => live(body, '../../components/connected-agents/connected-agents.js', ({ mountConnectedAgents }) => {
+  'connected-agents': (body) => live(body, '../../../components/connected-agents/connected-agents.js', ({ mountConnectedAgents }) => {
     // Samples only: Cancel and Create a token change this list and nothing else.
     const now = Math.floor(Date.now() / 1000), day = 86400;
     const one = (id, over) => ({ id, name: 'Claude', host: 'claude.ai', checked: true, token: false, agent_name: 'Workshop helper', way: 'mcp_agent',
@@ -285,13 +285,13 @@ const SPECIMENS = {
       return { available: true, more: false, connections: list };
     });
   }),
-  'account-sign-in': (body) => live(body, '../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => {
+  'account-sign-in': (body) => live(body, '../../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => {
     const form = createAccountSignIn({ register: true }).element;
     form.inert = true;
     form.style.maxWidth = '360px';
     body.append(form);
   }),
-  'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => bothLooks(body, (stage) => {
+  'confirm-dialog': (body) => live(body, '../../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => bothLooks(body, (stage) => {
     const text = 'Nothing happens either way.';
     for (const [label, options] of [
       ['Open the dialog', { title: 'Try the dialog?', text }],
@@ -304,7 +304,7 @@ const SPECIMENS = {
     }
   })),
   // The context panel's footer: the pencil grows into a note composer over its neighbour; sending does nothing here.
-  'expanding-composer': (body) => live(body, '../../components/expanding-composer/expanding-composer.js', ({ createExpandingComposer }) => {
+  'expanding-composer': (body) => live(body, '../../../components/expanding-composer/expanding-composer.js', ({ createExpandingComposer }) => {
     const row = document.createElement('div');
     row.className = 'g-row';
     row.style.cssText = 'max-width: 360px; flex-wrap: nowrap; align-items: flex-end';
@@ -323,7 +323,7 @@ const SPECIMENS = {
   // Page parts ported from the old UI. Each draws with its own module; a part that needs the
   // running app says so instead of failing the page.
   // Opens inside the box, as a phone's session list opens inside the chat card.
-  shelf: (body) => live(body, '../../components/shelf/shelf.js', ({ createShelf }) => {
+  shelf: (body) => live(body, '../../../components/shelf/shelf.js', ({ createShelf }) => {
     linkCss(new URL('shelf/shelf.css', COMPONENTS_BASE).href);
     const stage = document.createElement('div');
     stage.className = 'g-frame g-shelf-stage';
@@ -340,7 +340,7 @@ const SPECIMENS = {
     stage.append(button);
     body.append(stage);
   }),
-  'control-popover-panel': (body) => live(body, '../../components/control-popover-panel/control-popover-panel.js', ({ createControlPanel, panelActions }) => {
+  'control-popover-panel': (body) => live(body, '../../../components/control-popover-panel/control-popover-panel.js', ({ createControlPanel, panelActions }) => {
     linkCss(new URL('control-popover-panel/control-popover-panel.css', COMPONENTS_BASE).href);
     const panel = createControlPanel();
     panel.head.append('Pinned heading');
@@ -352,7 +352,7 @@ const SPECIMENS = {
   }),
   'agent-chat': `
     <p class="card-note">Nothing to see: it starts a chat with an agent and sends the first message. Save to JSON in the appearance settings uses it.</p>`,
-  actions: (body) => live(body, '../../components/actions/actions-list.js', ({ renderActions }) => {
+  actions: (body) => live(body, '../../../components/actions/actions-list.js', ({ renderActions }) => {
     const now = Date.now() / 1000;
     renderActions(body, [
       { id: 'a1', tool: 'file_write', state: 'completed', created_at: now - 300, args: { path: 'notes.md' } },
@@ -361,7 +361,7 @@ const SPECIMENS = {
   }),
   // Every row type, first saving as you go, then collected into a form with Save and Reset.
   // Saving does nothing here, so every row can be tried.
-  'config-rows': (body) => live(body, '../../components/config-rows/config-rows.js', (rows) => {
+  'config-rows': (body) => live(body, '../../../components/config-rows/config-rows.js', (rows) => {
     const saved = async () => {};
     const list = rows.createConfigList(body, { label: 'Rows that save as you go' });
     rows.createToggleRow(list, { title: 'Toggle row', hint: 'createToggleRow: a switch', value: true, onSave: saved });
@@ -406,7 +406,7 @@ const SPECIMENS = {
     body.append(heading, switches, demo);
   }),
   // The table draws no box. The wide one runs to the edges of a card; the narrow one stands on its own.
-  'data-table': (body) => live(body, '../../components/data-table/data-table.js', ({ createDataTable }) => {
+  'data-table': (body) => live(body, '../../../components/data-table/data-table.js', ({ createDataTable }) => {
     const rows = [['Morning report', 128, 'Daily', 'Dec 26', '2 min', '$0.42'], ['Inbox triage', 1904, 'Hourly', 'Dec 26', '14 s', '$3.10'], ['Release notes', 12, 'Weekly', 'Dec 22', '6 min', '$1.75']]
       .map(([name, runs, repeats, last, took, cost]) => ({ id: name, name, runs, repeats, last, took, cost }));
     for (const width of ['100%', '340px']) {
@@ -427,7 +427,7 @@ const SPECIMENS = {
       body.append(box);
     }
   }),
-  narrow: (body) => live(body, '../../components/narrow/narrow.js', ({ NARROW, isNarrow }) => {
+  narrow: (body) => live(body, '../../../components/narrow/narrow.js', ({ NARROW, isNarrow }) => {
     const note = document.createElement('p');
     note.className = 'card-note';
     const say = () => { const width = Math.round(body.clientWidth); note.textContent = `This specimen is ${width}px wide: ${isNarrow(width) ? 'narrow' : 'not narrow'} (${NARROW}px or less).`; };
@@ -442,7 +442,7 @@ const SPECIMENS = {
       <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
     </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
-  'config-controls': (body) => live(body, '../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
+  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
     const row = document.createElement('div');
     row.className = 'g-row';
     row.append(
@@ -456,7 +456,7 @@ const SPECIMENS = {
     more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone">';
     body.append(more);
   }),
-  'expand-list': (body) => live(body, '../../components/expand-list/expand-list.js', ({ createExpandList }) => {
+  'expand-list': (body) => live(body, '../../../components/expand-list/expand-list.js', ({ createExpandList }) => {
     const list = createExpandList({ label: 'Specimen tasks' });
     list.update([
       { id: 't1', title: 'Move the components', status: 'in-progress', subtasks: [{ id: 's1', title: 'Rewrite imports', status: 'completed' }, { id: 's2', title: 'Add specimens', status: 'pending' }] },
@@ -464,7 +464,7 @@ const SPECIMENS = {
     ]);
     body.append(list.element);
   }),
-  'grab-handle': (body) => live(body, '../../components/grab-handle/grab-handle.js', ({ createGrabHandle }) => {
+  'grab-handle': (body) => live(body, '../../../components/grab-handle/grab-handle.js', ({ createGrabHandle }) => {
     const panel = document.createElement('div');
     panel.className = 'card';
     panel.style.cssText = 'position: relative; padding-top: 18px';
@@ -476,7 +476,7 @@ const SPECIMENS = {
     panel.append(grab.element, more);
     body.append(panel);
   }),
-  models: (body) => live(body, '../../components/models/delete-control.js', ({ resetDeleteBtn, advanceDeleteBtn }) => {
+  models: (body) => live(body, '../../../components/models/delete-control.js', ({ resetDeleteBtn, advanceDeleteBtn }) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn';
@@ -492,20 +492,20 @@ const SPECIMENS = {
       <span class="health-dot health-dot-green"></span><span class="health-dot health-dot-orange"></span><span class="health-dot health-dot-red"></span>
     </div>
     <p class="card-note">These rules apply only inside a page area (#page-body), so ported pages keep their old buttons, dots and menus.</p>`,
-  'page-control-feedback': (body) => live(body, '../../components/page-control-feedback/page-control-feedback.js', ({ mountPageControlFeedback }) => {
+  'page-control-feedback': (body) => live(body, '../../../components/page-control-feedback/page-control-feedback.js', ({ mountPageControlFeedback }) => {
     const box = document.createElement('div');
     box.className = 'g-row';
     box.innerHTML = '<button type="button" class="btn">Press me</button><a href="#components">A link</a>';
     body.append(box);
     mountPageControlFeedback(box);
   }),
-  'page-directory': (body) => live(body, '../../components/page-directory/page-directory.js', ({ renderPageDirectory }) => {
+  'page-directory': (body) => live(body, '../../../components/page-directory/page-directory.js', ({ renderPageDirectory }) => {
     let favorites = ['identity'];
     const pages = [{ id: 'identity', title: 'Identity', hint: 'Name and avatar' }, { id: 'model', title: 'Model', hint: 'Assignments' }];
     const draw = () => { body.replaceChildren(); renderPageDirectory(body, pages, () => {}, favorites, (id) => { favorites = favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id]; draw(); }); };
     draw();
   }),
-  'page-search': (body) => live(body, '../../components/page-search/page-search.js', ({ createPageSearch }) => {
+  'page-search': (body) => live(body, '../../../components/page-search/page-search.js', ({ createPageSearch }) => {
     // The specimen keeps its rows in one list, which a query replaces with the rows that match.
     const demo = document.createElement('div');
     const group = (id, title) => {
@@ -537,44 +537,44 @@ const SPECIMENS = {
     search.setList(demo);
   }),
   // Two app pictures stand in for an agent's images; uploading and deleting do nothing here.
-  'image-picker': (body) => live(body, '../../components/image-picker/image-picker.js', ({ imagePicker }) => {
+  'image-picker': (body) => live(body, '../../../components/image-picker/image-picker.js', ({ imagePicker }) => {
     const images = ['compass-dial', 'pup-face'].map((id) => ({ id, src: `/web/chat-images/button-${id}.svg`, in_use: true }));
     const library = { images, load: async () => {}, add: async () => images[0], remove: async () => {} };
     const draw = (value) => body.replaceChildren(imagePicker({ library, value, name: 'Picture', onPick: draw }));
     draw(images[0].src);
   }),
-  passkey: (body) => live(body, '../../components/passkey/passkey.js', ({ passkeysSupported }) => {
+  passkey: (body) => live(body, '../../../components/passkey/passkey.js', ({ passkeysSupported }) => {
     const note = document.createElement('p');
     note.className = 'card-note';
     note.textContent = passkeysSupported() ? 'This browser supports passkeys. Sign-in and Account → Passkeys use these helpers.' : 'This browser has no passkey support.';
     body.append(note);
   }),
-  'new-version': (body) => live(body, '../../components/new-version/new-version.js', ({ newVersionNotice }) => {
+  'new-version': (body) => live(body, '../../../components/new-version/new-version.js', ({ newVersionNotice }) => {
     const notice = newVersionNotice({ booted: 'specimen-old', read: async () => "export const WEB_ASSET_VERSION = 'specimen-new';" });
     body.append(notice.root);
     void notice.check();
   }),
   'canvas-stage': `
     <p class="card-note">Draws nothing by itself: Silk lines and Chat bubbles are drawn on it.</p>`,
-  'chat-bubbles': (body) => live(body, '../../components/chat-bubbles/chat-bubbles.js', ({ mountChatBubbles }) => {
+  'chat-bubbles': (body) => live(body, '../../../components/chat-bubbles/chat-bubbles.js', ({ mountChatBubbles }) => {
     const card = document.createElement('div');
     card.className = 'card'; card.style.minHeight = '96px'; card.textContent = 'Words on top of the bubbles';
     body.append(card); mountChatBubbles(card);
   }),
-  'plan-cards': (body) => live(body, '../../components/plan-cards/plan-cards.js', ({ mountPlanCards }) => {
+  'plan-cards': (body) => live(body, '../../../components/plan-cards/plan-cards.js', ({ mountPlanCards }) => {
     mountPlanCards(body, { ...SPECIMEN_PLANS, action: (plan) => ({ label: 'Choose ' + plan.name }) });
   }),
-  'plan-credit': (body) => live(body, '../../components/plan-credit/plan-credit.js', ({ mountPlanCredit }) => {
+  'plan-credit': (body) => live(body, '../../../components/plan-credit/plan-credit.js', ({ mountPlanCredit }) => {
     const width = document.createElement('div'); // the plan cards' element, whose width the top-ups follow
     width.className = 'plan-cards'; body.append(width);
     mountPlanCredit(width, { content: SPECIMEN_CREDIT, plans: SPECIMEN_PLANS.plans, own: 'small', action: (amount) => ({ label: `Add $${amount} credit` }) });
   }),
-  'silk-lines': (body) => live(body, '../../components/silk-lines/silk-lines.js', ({ mountSilkLines }) => {
+  'silk-lines': (body) => live(body, '../../../components/silk-lines/silk-lines.js', ({ mountSilkLines }) => {
     const heading = document.createElement('div'), spot = document.createElement('span');
     heading.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:36px'; spot.style.cssText = 'width:110px;height:104px';
     heading.append(spot); body.append(heading); mountSilkLines(heading, { drawing: 'tag', spot });
   }),
-  'plan-panel': (body) => live(body, '../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
+  'plan-panel': (body) => live(body, '../../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
     renderPlanPanel(body, { plan: { tier: 'plus', name: 'Plus', until: Date.now() / 1000 + 86400 * 30, source: 'paid' },
       billing: { configured: true, connected: true, test_mode: true, offers: [{ code: 'credit_5', kind: 'credit', label: '$5 credit', renews: false }],
         summary: { allowance_cents: 1500, allowance_used_cents: 421, credit_cents: 500, owed_cents: 0, ready_cents: 12, period_ends: Date.now() / 1000 + 86400 * 20, renewal: 'renews', renewal_at: Date.now() / 1000 + 86400 * 28 } },
@@ -582,11 +582,11 @@ const SPECIMENS = {
   }),
   'remaining-control-feedback': `
     <p class="card-note">Runs by itself when loaded: setup, private access and embed sign-in pages link it to get the press highlight and vibration.</p>`,
-  'rich-text-editor': (body) => live(body, '../../components/rich-text-editor/rich-text-editor.js', ({ createRichTextEditor }) => {
+  'rich-text-editor': (body) => live(body, '../../../components/rich-text-editor/rich-text-editor.js', ({ createRichTextEditor }) => {
     const editor = createRichTextEditor({ value: '**Bold** and _italic_ text.', label: 'Specimen editor', minHeight: 80 });
     body.append(editor.element);
   }),
-  'save-pill': (body) => live(body, '../../components/save-pill/save-pill.js', ({ mountSavePill }) => {
+  'save-pill': (body) => live(body, '../../../components/save-pill/save-pill.js', ({ mountSavePill }) => {
     const clear = async () => pill.set({ changes: [] });
     const pill = mountSavePill(body, { leavePrompt: null, onSave: clear, onReset: clear });
     const change = document.createElement('button'); change.type = 'button'; change.className = 'btn btn-sm'; change.textContent = 'Make a change';
@@ -596,7 +596,7 @@ const SPECIMENS = {
       refusal: () => ({ text: 'A level that cannot be edited now says why here.', link: { label: 'Open Components', href: '#/admin/components' } }) }] });
     show('operator');
   }),
-  'search-field': (body) => live(body, '../../components/search-field/search-field.js', ({ createSearchField }) => {
+  'search-field': (body) => live(body, '../../../components/search-field/search-field.js', ({ createSearchField }) => {
     body.append(createSearchField({ label: 'Search the example', placeholder: 'Search sessions' }).element,
       createSearchField({ label: 'Search the filled example', value: 'with text' }).element);
   }),
@@ -605,10 +605,10 @@ const SPECIMENS = {
       <div class="sk-shimmer sk-line" style="width: 80%"></div>
       <div class="sk-shimmer sk-line" style="width: 60%"></div>
     </div>`,
-  'subpage-list': (body) => live(body, '../../components/subpage-list/subpage-list.js', ({ createSubpageLinks }) => {
+  'subpage-list': (body) => live(body, '../../../components/subpage-list/subpage-list.js', ({ createSubpageLinks }) => {
     createSubpageLinks(body, { label: 'Specimen settings', items: [{ id: 'one', title: 'General', hint: 'Name and language' }, { id: 'two', title: 'Privacy', hint: 'What is kept' }] });
   }),
-  vibrate: (body) => live(body, '../../components/vibrate/vibrate.js', ({ requestTouchVibration }) => {
+  vibrate: (body) => live(body, '../../../components/vibrate/vibrate.js', ({ requestTouchVibration }) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn';
@@ -618,7 +618,7 @@ const SPECIMENS = {
   }),
 };
 
-const CHAT_BASE = new URL('../../chat/', import.meta.url);
+const CHAT_BASE = new URL('../../../chat/', import.meta.url);
 
 // A chat component's own stylesheet, added once, so its specimen paints as it does in the chat.
 function linkCss(href) {
@@ -1044,45 +1044,9 @@ export function mountChatPanelCards(host) {
 /* Draws the two pages an outside agent sends a person to, with samples: the one that connects it, and
    the one behind its links. Their forms' own styles come with the component cards above. */
 export async function mountConnectCard(host) {
-  linkCss(new URL('../../connect/connect.css', import.meta.url).href);
-  linkCss(new URL('../../handover/handover.css', import.meta.url).href);
+  linkCss(new URL('../../../connect/connect.css', import.meta.url).href);
+  linkCss(new URL('../../../handover/handover.css', import.meta.url).href);
   const [{ connectDemo }, { needsYouDemo }] = await Promise.all(['./connect-demo.js', './needs-you-demo.js']
     .map((file) => import(stampedModule(new URL(file, import.meta.url).href))));
   host.append(panelCard('connect', 'Connect page', connectDemo()), panelCard('needs-you', 'Page behind an assistant’s link', needsYouDemo()));
-}
-
-/* Draws the whole inventory with section headings for the standalone gallery page; the
-   Components page draws one category per subpage with the mount functions above. */
-export function mountGallery(host) {
-  mountComponentCards(host);
-  const heading = document.createElement('h2');
-  heading.className = 'gallery-section';
-  heading.textContent = 'Chat controls and elements';
-  host.append(heading);
-  mountChatControlCards(host);
-  const panels = document.createElement('h2');
-  panels.className = 'gallery-section';
-  panels.textContent = 'Chat action panels';
-  host.append(panels);
-  void mountChatPanelCards(host);
-  const outside = document.createElement('h2');
-  outside.className = 'gallery-section';
-  outside.textContent = 'Connecting outside agents';
-  const demo = document.createElement('div');
-  host.append(outside, demo);
-  void mountConnectCard(demo);
-}
-
-function boot() {
-  const host = document.getElementById('gallery-grid');
-  if (!host) return;
-  mountGallery(host);
-  const count = document.getElementById('gallery-count');
-  if (count) count.textContent = String(components.length + chatComponents.length);
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', boot, { once: true });
-} else {
-  boot();
 }

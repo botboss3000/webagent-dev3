@@ -1,7 +1,7 @@
 ---
 status: current
 summary: The page behind an outside agent's link, the person's messages and Stop, and why the agent cannot answer itself
-covers: crates/modules/outside_agents/host/src/handover_page.rs, crates/modules/outside_agents/host/src/hold.rs, crates/modules/chat/host/api/session_stop.rs, web/handover/*, web/connect/parts.js, web/chat/session/outside-chat.js, web/admin/gallery/needs-you-demo.js
+covers: crates/modules/outside_agents/host/src/handover_page.rs, crates/modules/outside_agents/host/src/hold.rs, crates/modules/chat/host/api/session_stop.rs, web/handover/*, web/connect/parts.js, web/chat/session/outside-chat.js, web/admin/pages/components/needs-you-demo.js
 ---
 
 # Outside agents: the link, its page, messages and Stop
@@ -47,7 +47,7 @@ Refusals, always `{error, code}`:
 Files: `web/handover/handover.html`, `.js`, `.css`. First script line: read `location.hash`, then `history.replaceState` without it (pattern
 `web/shell/sign-in/email-link.js:1-9`). The page depends on no hover and no width-specific logic: one card, at most 420 px wide, buttons at least 44 px high.
 
-**The look** is that of the page where a person connects an outside agent: both draw the asking app, the arrow and the agent with `web/connect/parts.js` and `web/connect/connect.css`. The title is "claude.ai needs you" where the app's address is proven, else "An app needs you" with the warning "We could not verify this app. It says its name is “NAME”. Continue only if you started this yourself."; below it "For your chat with AGENT". The app's own picture comes from `GET /outside-agents/chats/{sid}/icon`, asked apart because the app's site may be slow, and only for a proven app. The Components page draws every state with samples (`web/admin/gallery/needs-you-demo.js`).
+**The look** is that of the page where a person connects an outside agent: both draw the asking app, the arrow and the agent with `web/connect/parts.js` and `web/connect/connect.css`. The title is "claude.ai needs you" where the app's address is proven, else "An app needs you" with the warning "We could not verify this app. It says its name is “NAME”. Continue only if you started this yourself."; below it "For your chat with AGENT". The app's own picture comes from `GET /outside-agents/chats/{sid}/icon`, asked apart because the app's site may be slow, and only for a proven app. The Components page draws every state with samples (`web/admin/pages/components/needs-you-demo.js`).
 
 **No step before the question.** A visitor's link shows what waits at once: the page asks what the link is for (`inspect`, which uses nothing up), waits until somebody looks at it, since a browser may load a page unseen, and then opens it (`visit`). Until 2026-12-27 a card with the button "Open" stood before it.
 **Above every credential and Git access field on this page:** "What you type here goes to the visitor connection of ADDRESS (or: this app), not to an account of yours. Only continue if you started this yourself." The page adds this line; the panel itself is the app's own.

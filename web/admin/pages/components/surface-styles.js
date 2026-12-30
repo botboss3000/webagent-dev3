@@ -3,9 +3,9 @@
 // default each part falls back to and the fill, border and elevation knobs a style can carry.
 // A playground at the top turns those levers by hand and shows the config they make.
 
-import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
-import { BORDERS, ELEVATIONS, TONES, createSurfaceLevers } from '../../components/control-popover-panel/control-popover-panel.js';
-import { icon } from '../../components/icon/icon.js';
+import { applySurface, loadSharedStyles, resolveSurface } from '../../../components/appearance/appearance.js';
+import { BORDERS, ELEVATIONS, TONES, createSurfaceLevers } from '../../../components/control-popover-panel/control-popover-panel.js';
+import { icon } from '../../../components/icon/icon.js';
 
 // The coded defaults each chat part falls back to with no config; kept in step with
 // composer.js (BAR_DEFAULT, CONTROL_DEFAULT), header.js (CONTROL_DEFAULT) and bubble.js.

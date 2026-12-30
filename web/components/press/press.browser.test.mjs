@@ -1,45 +1,12 @@
-// Browser fixture for the press effect, on the gallery's press specimen: a full press shrinks,
+// Browser fixture for the press effect, on the Components page's press specimen: a full press shrinks,
 // washes, activates once and fades back; a drag-off cancels with no click; touch vibrates on
 // down and release, and only on down when cancelled.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
+import { openCategory, openComponentsPage, startServer } from '../../admin/pages/components/page-fixture.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WEB = path.resolve(HERE, '../..');
-const CONFIG = path.resolve(WEB, '../config/web/press.json');
-
-const TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-};
-
-function startServer() {
-  const server = createServer(async (request, response) => {
-    const url = new URL(request.url, 'http://127.0.0.1');
-    const send = (status, body, type = 'application/json; charset=utf-8') => {
-      response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
-      response.end(body);
-    };
-    try {
-      if (url.pathname === '/config/web/press.json') return send(200, await readFile(CONFIG));
-      if (!url.pathname.startsWith('/web/')) return send(404, '{}');
-      const file = path.join(WEB, url.pathname.slice('/web/'.length));
-      return send(200, await readFile(file), TYPES[path.extname(file)] || 'application/octet-stream');
-    } catch {
-      return send(404, '{}');
-    }
-  });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` }));
-  });
-}
-
+// The server has no config/web/press.json, so the effect runs with the defaults in press.js.
 const ROUND = '[data-component="press"] .btn-icon';
 const WIDE = '[data-component="press"] .btn:not(.btn-icon)';
 
@@ -64,15 +31,18 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
         if (event.target.closest?.('[data-component="press"]')) window.__clicks += 1;
       });
     });
-    await page.goto(`${origin}/web/admin/gallery/index.html`, { waitUntil: 'load' });
+    await openComponentsPage(page, origin);
+    await openCategory(page, 'behaviours', ROUND);
     // A sideways touch drag at a page that cannot scroll sideways is Chromium's back swipe: on a
     // busy runner it navigated back to about:blank and cleared the recorded pulses.
     await page.addStyleTag({ content: 'html, body { overscroll-behavior: none; }' });
     await page.waitForSelector(ROUND);
+    // Each card's list of where it is used is filled in once the app's files are read, and makes it taller.
+    await page.waitForFunction(() => !document.querySelector('.spl-detail-body').textContent.includes('checking the app…'), null, { timeout: 30000 });
     // Specimens above load on their own time and push the buttons down: wait until the page has kept
     // one height for a second, so a measured place stays right.
     await page.waitForFunction(() => {
-      const height = document.body.scrollHeight;
+      const height = document.getElementById('page-body').scrollHeight;
       if (window.__height !== height) { window.__height = height; window.__steadySince = performance.now(); }
       return performance.now() - window.__steadySince > 1000;
     }, null, { polling: 100, timeout: 20000 });

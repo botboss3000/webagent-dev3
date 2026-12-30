@@ -25,7 +25,7 @@
     gap: 10px;
     min-width: 0;
 }
-/* The gallery's own specimen list: the short rows the field above it filters. */
+/* The Components page's own specimen list: the short rows the field above it filters. */
 .page-search-demo {
     display: flex;
     flex-direction: column;

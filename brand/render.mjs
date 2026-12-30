@@ -4,7 +4,7 @@
 
 /** Pages and classic scripts holding the name (and the landing page the tagline) as plain text. */
 export const TEXT_FILES = [
-  'admin/gallery/index.html', 'browser-extension/install.html', 'browser-extension/privacy.html', 'embed/embed.html',
+  'browser-extension/install.html', 'browser-extension/privacy.html', 'embed/embed.html',
   'embed/loader.js', 'index.html', 'landing/landing.html', 'panel/panel.html', 'push/worker.js', 'setup/setup.html',
 ];
 /** Folder under web/ holding nothing but copies made here (and their test). */

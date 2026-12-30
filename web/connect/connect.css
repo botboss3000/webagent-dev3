@@ -1,5 +1,5 @@
 /* The page where a person allows an outside agent: one column, the same at every
-   width. The Components page draws it in a card (admin/gallery/connect-demo.js). */
+   width. The Components page draws it in a card (admin/pages/components/connect-demo.js). */
 
 body:has(> .connect) {
   min-height: 100dvh;

@@ -1,11 +1,11 @@
-// The component inventory. The gallery and the pages both read this list, and a
+// The component inventory. The Components page and the tests both read this list, and a
 // fixture checks it against the folders on disk, so it cannot drift silently.
 //
 // `group` is where the Components page lists an entry: 'block' (a standard part to build pages
 // from), 'feature' (a finished piece that does one job) or 'behaviour' (works without being seen).
 // `options` says in words what a block can vary. `mergesInto` names the block an entry will
 // become part of. `classes` are the class names that count as using a
-// styles-only entry; where each entry is used is read from the app itself (admin/gallery/component-usage.js).
+// styles-only entry; where each entry is used is read from the app itself (admin/pages/components/component-usage.js).
 // Which block to use when, and when a new one is justified: docs/ui-components.md.
 
 export const components = [

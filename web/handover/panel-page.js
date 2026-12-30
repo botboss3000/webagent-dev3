@@ -1,7 +1,7 @@
 // What an outside agent's link opens (docs/outside-agents/handover.md 6.2): only what waits for the
 // person in that chat, drawn by the chat's own panels, and a way to the whole chat. It loads none
 // of the chat. After the last answer it says so and closes its tab, unless something new is asked.
-// The Components page draws the same with sample answers (admin/gallery/needs-you-demo.js).
+// The Components page draws the same with sample answers (admin/pages/components/needs-you-demo.js).
 import { mountPanels } from '../chat/panels/panels.js';
 import { decisions } from '../chat/core/decisions.js';
 import { credentialRequest, accessRequest, siteRequest } from '../chat/core/app-control.js';

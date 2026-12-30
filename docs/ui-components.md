@@ -13,9 +13,13 @@ from the app's tokens (`web/shell/tokens.css`) and takes only the open chat's co
 - **Inventory:** `web/components/components.js`, one entry per folder in `web/components/`.
 - **Components page:** `/app#/admin/components` draws each entry live, with its options, what will
   replace it and where the app uses it. The places are read from the app's own files
-  (`web/admin/gallery/component-usage.js`), so nobody keeps that list by hand.
-- **Tests:** `web/admin/gallery/component-usage.test.mjs` (inventory), `tests/test_components_guide.py` (this page
-  against the inventory).
+  (`web/admin/pages/components/component-usage.js`), so nobody keeps that list by hand. The page, its
+  live examples (`samples.js`) and its tests share one folder, `web/admin/pages/components/`; there is no
+  second page for tests.
+- **Tests:** in that folder, `component-usage.test.mjs` (inventory) and `components.browser.test.mjs` (the
+  page itself). A browser test that needs a live example opens this page through `page-fixture.mjs`, which takes
+  the frame and the style list from `web/index.html`. `tests/test_components_guide.py` checks this guide against the
+  inventory.
 
 ## Which one to use
 
@@ -73,7 +77,7 @@ and are not this button; rows, tabs and menu entries that can be pressed are not
 a plain button itself.
 
 When you remove something the app draws, remove its styles with it: a test
-(`web/admin/gallery/component-usage.test.mjs`) fails on a style that names nothing the app draws.
+(`web/admin/pages/components/component-usage.test.mjs`) fails on a style that names nothing the app draws.
 
 ## List
 
@@ -126,9 +130,9 @@ holds behaviour worth testing alone. It then ships in one change with:
 1. its folder in `web/components/<id>/` (a part only the chat has lives in `web/chat/`, listed in
    `chatComponents`),
 2. its inventory entry: `group`, `summary`, `options`, and `classes` when it is styles only,
-3. a live example in `web/admin/gallery/gallery.js`.
+3. a live example in `web/admin/pages/components/samples.js`.
 
 Layout that belongs to one page stays in that page's stylesheet. Page styles place a shared
 component (its width, its position); they do not restyle its fill, border, corners or shadow.
 A change to a component's options changes its entry and example too. A component nothing uses is
-deleted with its entry; `web/admin/gallery/component-usage.test.mjs` fails otherwise.
+deleted with its entry; `web/admin/pages/components/component-usage.test.mjs` fails otherwise.

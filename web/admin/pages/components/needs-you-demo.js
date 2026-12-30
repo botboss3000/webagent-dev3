@@ -1,7 +1,7 @@
 // The page behind an outside agent's link (handover/panel-page.js) in each of its states, with samples and
 // answers made here: nothing is asked of the server or sent, and no tab is closed.
-import { showPanels } from '../../handover/panel-page.js';
-import { button, node, plainPage } from '../../connect/parts.js';
+import { showPanels } from '../../../handover/panel-page.js';
+import { button, node, plainPage } from '../../../connect/parts.js';
 import { APP_ICON } from './connect-demo.js';
 
 const SESSION = '00000000-0000-4000-8000-000000000000';

@@ -1,7 +1,7 @@
 // The page where a person connects an outside agent (connect/view.js), with sample agents and answers
 // made here: nothing is asked of the server or sent.
-import { createAccountSignIn } from '../../components/account-sign-in/account-sign-in.js';
-import { mountConnect } from '../../connect/view.js';
+import { createAccountSignIn } from '../../../components/account-sign-in/account-sign-in.js';
+import { mountConnect } from '../../../connect/view.js';
 
 const AGENTS = [
   { name: 'Basil & Ember', short_name: 'basil-ember', description: 'Restaurant host: tables and menu', avatar_color: '#B45309', visitors: true },

@@ -1,14 +1,14 @@
-// The component inventory against the app's own files: every entry says what it is, and none is
-// kept that nothing uses.
+// The component inventory against the app's own files: every folder is listed, every entry says what
+// it is, and none is kept that nothing uses.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { components } from '../../components/components.js';
+import { components, chatComponents } from '../../../components/components.js';
 import { classesWrittenIn, filesNamedIn, placesOf, readComponentUsage } from './component-usage.js';
 
-const WEB = fileURLToPath(new URL('../..', import.meta.url));
+const WEB = fileURLToPath(new URL('../../..', import.meta.url));
 const read = async (path) => {
   try {
     return await readFile(WEB + path.slice('/web/'.length), 'utf8');
@@ -36,6 +36,12 @@ test('places are named as people know them, chat first', () => {
     ['Chat', '#/chat'], ['Agent settings: Model', ''], ['User policies', '#/admin/user-policies'], ['Other components', '']]);
 });
 
+test('the gallery lists exactly the component folders on disk', async () => {
+  const folders = (await readdir(WEB + 'components', { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  assert.deepEqual(components.map(({ id }) => id).sort(), folders.sort(), 'every folder in web/components/ has an entry in components.js and nothing extra');
+  assert.equal(new Set(chatComponents.map(({ id }) => id)).size, chatComponents.length, 'no chat part is listed twice');
+});
+
 test('every component has its group, and every one that stays is used', async () => {
   for (const component of components) {
     assert.ok(['block', 'feature', 'behaviour'].includes(component.group), `${component.id}: set group in components.js`);
@@ -45,7 +51,7 @@ test('every component has its group, and every one that stays is used', async ()
   assert.ok(files.length > 300, `the app's files are reached (${files.length})`);
   assert.ok(users.get('popover').includes('/web/chat/controls/mode/mode.js'), 'a known user is found');
   const unused = components.filter(({ id, mergesInto }) => !mergesInto && !users.get(id).length).map(({ id }) => id);
-  assert.deepEqual(unused, [], 'delete a component nothing uses, with its entry in components.js and its specimen in gallery.js');
+  assert.deepEqual(unused, [], 'delete a component nothing uses, with its entry in components.js and its specimen in samples.js');
 });
 
 test('a merge names a block that exists and stays', () => {

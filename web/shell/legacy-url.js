@@ -15,7 +15,7 @@ const TABS = {
   wiki: '/wiki',
   // The Automations module page (#433); app-control's 'automation' destination still opens ?tab=automation.
   automation: '/automations',
-  // The read-only component gallery (no data, no actions); agent browsers may open it.
+  // The read-only Components page (no data, no actions); agent browsers may open it.
   components: '/admin/components',
 };
 // App sub-pages whose new route differs from their old id; the rest keep their id.

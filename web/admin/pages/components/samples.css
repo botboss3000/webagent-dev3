@@ -1,25 +1,8 @@
-/* Gallery page layout: one card per component, specimens rendered live. */
+/* The Components page: one card per component, specimens rendered live. The shell already pads the page. */
 
 .gallery-page {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 20px 16px 48px;
-}
-
-.gallery-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 18px;
-}
-
-.gallery-page-title {
-  margin: 0 0 4px;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
 }
 
 .gallery-grid {
@@ -116,10 +99,6 @@
 }
 
 @media (max-width: 700px) {
-  .gallery-page {
-    padding: 14px 10px 32px;
-  }
-
   .gallery-body {
     padding: 8px;
   }
@@ -133,11 +112,6 @@
 .g-connect-starts [aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-accent);
-}
-
-/* Inside the app's panel the shell already pads the page, so the gallery adds none of its own. */
-.gallery-page.gallery-page-panel {
-  padding: 0;
 }
 
 /* A long file path in the card head wraps instead of widening the card on a phone. */

@@ -15,7 +15,7 @@ export const servedAt = (path) => (path === '/web/index.html' ? '/app' : path);
 
 // Never read: libraries, tests, and the inventory with the pages that draw it, which name every
 // component without using one.
-const SKIPPED = /^\/web\/(vendor|admin\/gallery|admin\/pages\/components|chat\/lab)\/|\/components\/components\.js$|\.test\./;
+const SKIPPED = /^\/web\/(vendor|admin\/pages\/components|chat\/lab)\/|\/components\/components\.js$|\.test\./;
 const FILE_NAME = /["'`]([\w@./-]+\.(?:m?js|html))(?:\?[^"'`]*)?["'`]/g;
 // Where a class name is written: a class attribute, className, classList, or an element helper
 // called with a tag and a class, such as el('div', 'card') or node('p', text, 'card').

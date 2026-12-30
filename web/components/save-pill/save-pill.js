@@ -104,7 +104,7 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
   (column || host).append(el);
 
   let changes = [], blocked = [], busy = false, gone = false, armTimer = null, level = null, open = null, refusal = null, shown = 0;
-  // A null `leavePrompt` (the gallery specimen) skips the leaving guard.
+  // A null `leavePrompt` (the Components page's specimen) skips the leaving guard.
   const stopGuard = leavePrompt ? guardLeaving(host, leavePrompt, () => changes.length > 0) : () => {};
   // The shell keeps a visited page mounted but hidden, and the pill goes with it.
   const seen = new ResizeObserver(() => {
