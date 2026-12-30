@@ -163,6 +163,25 @@
       "approved_by": "user",
       "approved_at": "2026-12-29",
       "review_after": "2027-01-28"
+    },
+    {
+      "id": "clippy-changed-rust",
+      "hint": "The clippy gate rejects warnings in your changed Rust files. Run check=clippy on your changed files and fix each finding before finish.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "clippy findings in this task's changed Rust files"
+      ],
+      "evidence": [
+        "job:21-clippy-jobs-across-19-tasks"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
     }
   ]
 }
