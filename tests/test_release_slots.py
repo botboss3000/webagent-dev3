@@ -275,6 +275,16 @@ class RequeuedCheckPlaceTests(unittest.TestCase):
         with patch.dict(self.broker.scheduler.config.setdefault("scheduler", {}), {"max_rust_checks": 1}):
             self.assertTrue(self.broker.scheduler.execution_eligible(other, [self.broker.jobs[k] for k in self.broker.active_jobs]))
 
+    def test_a_format_check_compiles_nothing_and_takes_no_rust_place(self):
+        # 12-30: eight format checks of 0.4 min waited a median of 50 min for a Rust check place.
+        check = lambda task: {"job_id": task, "operation": "check", "check_task": task}
+        with patch.dict(self.broker.scheduler.config.setdefault("scheduler", {}), {"max_rust_checks": 1}):
+            eligible = lambda job, *active: self.broker.scheduler.execution_eligible(job, list(active))
+            self.assertTrue(eligible(check("fmt"), check("test")))
+            self.assertTrue(eligible(check("test"), check("fmt")))
+            for task in ("clippy", "crate", "combined"):
+                self.assertFalse(eligible(check(task), check("test")), task)
+
     def test_a_stopped_check_superseded_while_queued_leaves_no_place_behind(self):
         _, args, job = self.requeued("superseded")
         with patch.object(self.broker, "_start_next"):

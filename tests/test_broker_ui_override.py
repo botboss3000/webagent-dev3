@@ -69,6 +69,26 @@ class RerunAndPauseTests(unittest.TestCase):
         self.assertIsNone(ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev"))
         self.assertEqual(broker.runner.calls, [[B], [B]]);self.assertEqual(job["status"], "needs_decision")
 
+    def test_files_no_run_got_to_run_after_the_rerun(self):
+        """12-30: the time ran out after a failure; the rerun of the failing file alone must not count for the rest."""
+        late = failure(A); late.ui_unfinished = [B]
+        ui, broker, job, _ = unit([late, {"status": "passed"}, {"status": "passed"}])
+        result = ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
+        self.assertEqual(broker.runner.calls, [[A, B], [A], [B]])
+        self.assertEqual((result["status"], result["tests"], result["rerun_files"]), ("passed", [A, B], [A]))
+        # A file among them that fails gets its own rerun, then the pause.
+        late = failure(A); late.ui_unfinished = [B]
+        ui, broker, job, _ = unit([late, {"status": "passed"}, failure(B), failure(B)])
+        self.assertIsNone(ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev"))
+        self.assertEqual((job["status"], job["ui_test_failure"]["files"]), ("needs_decision", [B]))
+
+    def test_a_first_run_that_passes_on_rerun_still_runs_every_other_file(self):
+        ui, broker, job, _ = unit([failure(B), {"status": "passed"}, {"status": "passed"}])
+        job["retry_failed_first"] = {"from_job": "old", "rust": [], "ui": [B]}
+        result = ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
+        self.assertEqual(broker.runner.calls, [[B], [B], [A]])
+        self.assertEqual((result["status"], result["tests"]), ("passed", [A, B]))
+
     def test_rerun_passes_only_failing_files_and_continues(self):
         ui, broker, job, _ = unit([failure(A), {"status": "passed"}])
         result = ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
@@ -312,6 +332,19 @@ class CheckRerunTests(unittest.TestCase):
         self.assertGreater(self.job["lease_until"], time.time() + 300)
         self.assertTrue(fixtures.host.ui_check_summary(result).endswith("fix its timing or shared state)"))
         self.assertIn("FLAKY: failed once, passed when rerun alone: " + A, fixtures.host.ui_check_summary(result))
+
+    def test_a_check_runs_the_files_no_run_got_to(self):
+        late = failure(A); late.ui_unfinished = [B]
+        result, calls = self.run_check([late, {"status": "passed"}, {"status": "passed"}])
+        self.assertEqual(calls, [[A, B], [A], [B]])
+        self.assertEqual(("passed", [A, B], [A]), (result["status"], result["tests"], result["rerun_files"]))
+        row = lambda name, **more: {"status": "passed", "executed_tests": [name], "file_results": {name: "passed"}, "tests": [name]} | more
+        joined = publication.with_rest(row(A, rerun_files=[A]), row(B, status="passed_with_waivers"))
+        self.assertEqual(("passed_with_waivers", [A, B], [A]), (joined["status"], joined["executed_tests"], joined["rerun_files"]))
+        self.assertEqual({A: "passed", B: "passed"}, joined["file_results"])
+        late = failure(A); late.ui_unfinished = [B]
+        result, calls = self.run_check([late, row(A), failure(B), failure(B)])
+        self.assertIsInstance(result, RuntimeError); self.assertEqual(calls[-1], [B])
 
     def test_no_rerun_leaves_the_lease_alone(self):
         result, _ = self.run_check([{"status": "passed"}])

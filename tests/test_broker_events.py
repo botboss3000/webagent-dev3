@@ -190,6 +190,8 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(self.detect([job("j1",1799,memory),job("j2",1799,install)]),{})
         self.assertEqual(sorted(self.detect([job("j1",1801,memory),job("j2",1801,install)])),["wait_other:install:fix-b","wait_other:j1"])
         self.assertEqual(sorted(self.detect([job("j1",301,undo)])),["wait_other:install:broker-auto-revert"])
+        # A pause the user asked for ends at its own time.
+        self.assertEqual(self.detect([job("j1",9000,"the queue is paused until 18:00 (by session Speed): starts by itself then")]),{})
     def test_a_release_held_for_the_users_answer_to_its_audit_waits_for_the_user(self):
         # 12-26 (#786): shared-people-r2 waited 2 3/4 hours for an answer and looked like a wait on another task.
         n=self.N;job=lambda reason:{"job_id":"j1","task":"t1","status":"queued","waiting_reason":"waits for the build audit: "+reason,"queued_since":n-400}

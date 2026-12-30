@@ -459,7 +459,7 @@ def unsupported_arguments(action,extra):
 # Source reservations and completion. Config: build-service/scheduler-defaults.json -> mode, orphan_after_seconds; protected installation overrides at broker restart.
 
 # Check kinds that compile no Rust: they run beside any Rust work and take no Rust check slot.
-RUST_FREE_CHECKS=frozenset({"python_test","ui_test","dependencies","runtime_readability"})
+RUST_FREE_CHECKS=frozenset({"python_test","ui_test","dependencies","runtime_readability","fmt"})
 def rust_check(job):
     """A check that compiles the Rust workspace in its own output folder."""
     return job.get("operation")=="check"and job.get("check_task")not in RUST_FREE_CHECKS

@@ -200,6 +200,15 @@ SOURCE = Path(CONFIG["checkout_root"])
 
 STATE = Path(CONFIG["state_root"])
 UI_TEST_EVIDENCE_KEEP = 4096
+# Traced passes: the newest per page test (one per version of the files it read, so a draft's pass does not replace the
+# live source's), and in all.
+UI_TRACES_PER_TEST = 12
+UI_TRACE_KEEP = 6144
+# Page-test files per container run. The passes of a finished run are kept, so a time-out only leaves the rest.
+UI_TEST_BATCH = 40
+# Part of every reuse key beside the container command and the tracer: raise it when what the container sees
+# (release.ui_test_mount) or what counts as a pass (Runner.validate_selected_tests) changes.
+UI_RECIPE_VERSION = 1
 # Loaded into each node --test child of the UI fixture container (NODE_OPTIONS --require): it lists the
 # /candidate paths the fixture read, so a pass is reused while every one of them is byte-identical.
 UI_TRACER = r"""'use strict';
@@ -861,6 +870,8 @@ SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
 # it (_renew_queued). Its run window (timeout + 120 s; UI_TEST_SECONDS + 120 s for ui_test) starts when it starts.
 QUEUED_CHECK_SECONDS = 4 * 3600
 UI_TEST_SECONDS = 1800  # the longest one page test run may take (Runner.ui_test_timeout)
+# The reason of a release stopped by that limit (Runner.command's time-out text).
+PAGE_TESTS_OUT_OF_TIME = re.compile(r"fixed build task timeout after [0-9.]+s; stage frontend_tests\b")
 # README "Time limit of waiting jobs" (#541): the time a release gets when it is handed in and again when it starts,
 # and how long the broker keeps renewing a local caller's waiting job before it counts as forgotten.
 RELEASE_LEASE_SECONDS = 4 * 3600
@@ -3859,105 +3870,150 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         return value
 
     @staticmethod
-    def trim_ui_records(store):
+    def trim_ui_records(store,keep=None,pattern="*.json"):
         """Drop all but the most recent records. Other jobs trim the same folder, so a file may vanish at any moment."""
         aged=[]
-        for path in store.glob("*.json"):
+        for path in store.glob(pattern):
             try:aged.append((path.stat().st_mtime,path))
             except FileNotFoundError:continue
-        for _,path in sorted(aged)[:-UI_TEST_EVIDENCE_KEEP]:path.unlink(missing_ok=True)
+        for _,path in sorted(aged)[:-(keep or UI_TEST_EVIDENCE_KEEP)]:path.unlink(missing_ok=True)
 
     @staticmethod
     def record_ui_test(store,key,test,job_id,verified_at):
-        """Publish one verified fixture pass atomically; keep the most recent records only."""
+        """Publish one verified fixture pass atomically; the caller trims the store once per run."""
         if store.is_symlink():raise ValueError("UI test evidence store symlink")
         store.mkdir(mode=0o700,parents=True,exist_ok=True)
         temporary=store/(key+".tmp-"+uuid.uuid4().hex)
         temporary.write_text(json.dumps({"reuse_key":key,"test":test,"status":"passed","verified_job_id":job_id,"verified_at":verified_at},sort_keys=True))
         os.replace(temporary,store/(key+".json"))
-        Runner.trim_ui_records(store)
 
     @staticmethod
-    def ui_trace_inventory(root,paths,folders):
+    def ui_tree_reader(root):
+        """(file, folder) readers of one frozen candidate, each path read once: a file's digest ('missing', 'folder') and a
+        folder's names. ValueError when a path is unsafe to judge (a symlink or outside the UI trees)."""
+        import functools
+        # Fixtures run on the unstamped web tree (release.ui_test_mount), so traces compare those bytes:
+        # the stamped ones move on any web change (one release-wide version in every module import).
+        plain=release.web_unstamper(root/"v3/web")
+        def inside(rel):
+            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:raise ValueError("Outside the UI trees")
+            return root/rel
+        @functools.lru_cache(maxsize=None)
+        def linked(path):return path!=root and(path.is_symlink()or linked(path.parent))
+        @functools.lru_cache(maxsize=None)
+        def file(rel):
+            path=inside(rel)
+            if linked(path):raise ValueError("Symlink in the UI trees")
+            if not path.is_file():return"folder"if path.is_dir()else"missing"
+            body=path.read_bytes()
+            return hashlib.sha256(plain(rel[len("v3/web/"):],body)if rel.startswith("v3/web/")else body).hexdigest()
+        @functools.lru_cache(maxsize=None)
+        def folder(rel):
+            path=inside(rel)
+            if path.is_symlink():raise ValueError("Symlink in the UI trees")
+            return sorted(os.listdir(path))if path.is_dir()else None
+        return file,folder
+
+    @staticmethod
+    def ui_trace_inventory(root,paths,folders,reader=None):
         """Bytes of each traced candidate path ('missing' when absent) and each listed folder's names.
 
         None when a path is unsafe to judge (a symlink or outside the UI trees): no traced reuse then."""
         if len(paths)+len(folders)>20000:return None
-        files={};names={}
-        # Fixtures run on the unstamped web tree (release.ui_test_mount), so traces compare those bytes:
-        # the stamped ones move on any web change (one release-wide version in every module import).
-        plain=release.web_unstamper(root/"v3/web")
-        for rel in sorted(paths):
-            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:return None
-            path=root/rel
-            if any(part.is_symlink()for part in (path,*path.parents)if root in part.parents):return None
-            files[rel]=hashlib.sha256(plain(rel[len("v3/web/"):],path.read_bytes())if rel.startswith("v3/web/")else path.read_bytes()).hexdigest()if path.is_file()else"folder"if path.is_dir()else"missing"
-        for rel in sorted(folders):
-            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:return None
-            path=root/rel
-            if path.is_symlink():return None
-            names[rel]=sorted(os.listdir(path))if path.is_dir()else None
+        file,folder=reader or Runner.ui_tree_reader(root)
+        try:files={rel:file(rel)for rel in sorted(paths)};names={rel:folder(rel)for rel in sorted(folders)}
+        except ValueError:return None
         return {"files":files,"folders":names}
 
     @staticmethod
-    def ui_trace_record(store,key):
-        """A broker-written traced pass for this exact fixture key, or None."""
-        path=store/(key+".json")
-        try:
-            if store.is_symlink()or path.is_symlink()or not path.is_file()or path.stat().st_size>UI_TRACE_LIMIT:return None
-            value=json.loads(path.read_bytes())
-        except (OSError,ValueError):return None
-        if value.get("trace_key")!=key or value.get("status")!="passed"or not isinstance(value.get("inventory"),dict):return None
-        return value
+    def ui_trace_paths(store):
+        """The traced passes in the store by trace key, newest first; one listing serves a whole run."""
+        found={}
+        if store.is_symlink()or not store.is_dir():return found
+        for path in store.glob("*-*.json"):
+            try:found.setdefault(path.name.split("-",1)[0],[]).append((path.stat().st_mtime,path))
+            except FileNotFoundError:continue  # Another job trimmed it just now.
+        return {key:[path for _,path in sorted(rows,reverse=True)]for key,rows in found.items()}
+
+    @staticmethod
+    def ui_trace_match(paths,key,reader):
+        """The first of these traced passes whose every read file and listed folder is identical in the candidate, or None."""
+        file,folder=reader
+        for path in paths:
+            try:
+                if path.is_symlink()or not path.is_file()or path.stat().st_size>UI_TRACE_LIMIT:continue
+                value=json.loads(path.read_bytes())
+                inventory=value.get("inventory")
+                if value.get("trace_key")!=key or value.get("status")!="passed"or not isinstance(inventory,dict):continue
+                if(all(file(rel)==digest for rel,digest in inventory["files"].items())
+                   and all(folder(rel)==names for rel,names in inventory["folders"].items())):
+                    try:os.utime(path)
+                    except FileNotFoundError:pass  # Trimmed just now; what was read still holds.
+                    return value
+            except (OSError,ValueError,KeyError,AttributeError):continue
+        return None
 
     @staticmethod
     def record_ui_trace(store,key,test,job_id,verified_at,inventory):
-        """Publish one traced fixture pass atomically; keep the most recent records only."""
+        """Publish one traced fixture pass atomically beside the test's earlier ones, of which the newest stay."""
         body=json.dumps({"trace_key":key,"test":test,"status":"passed","verified_job_id":job_id,"verified_at":verified_at,"inventory":inventory},sort_keys=True)
         if len(body)>UI_TRACE_LIMIT:return
         if store.is_symlink():raise ValueError("UI test trace store symlink")
         store.mkdir(mode=0o700,parents=True,exist_ok=True)
         temporary=store/(key+".tmp-"+uuid.uuid4().hex)
         temporary.write_text(body)
-        os.replace(temporary,store/(key+".json"))
-        Runner.trim_ui_records(store)
+        os.replace(temporary,store/(key+"-"+hashlib.sha256(canonical(inventory)).hexdigest()[:16]+".json"))
+        Runner.trim_ui_records(store,UI_TRACES_PER_TEST,key+"-*.json")
+
+    @staticmethod
+    def ui_failures(errors,unfinished):
+        """One error for the runs of a page-test selection that had failing tests: node's failing-tests lists joined into
+        one at the end, where failing_tests and failing_fixtures read it. ui_unfinished: files no run got to."""
+        error=errors[0]
+        if len(errors)>1:
+            mark="failing tests:";parts=[str(e).rsplit(mark,1)for e in errors]
+            error=RuntimeError("\n".join(head.rstrip().removesuffix("\u2716").rstrip()for head,_ in parts)
+                +"\n\n\u2716 "+mark+"\n"+"\n".join(tail.rstrip("\n")for _,tail in parts)+"\n")
+            error.exit_code=getattr(errors[0],"exit_code",1)
+        error.ui_unfinished=sorted(unfinished)
+        return error
 
     def validate_selected_tests(self,job_id,root,evidence):
         """Execute dependency-selected frontend fixtures in one isolated browser-capable worker."""
         tests=evidence["tests"]
         names=evidence.get("test_names")or[];waivers=evidence.get("ui_waivers")or[]
         image=CONFIG.get("scheduler",{}).get("ui_test_image")
-        # Files run in separate node processes, so a pass does not depend on what ran beside it;
-        # the recipe still names a concurrency above 1 so such evidence stays apart from serial runs.
+        # Files run in separate node processes, so a pass does not depend on what ran beside it: the reuse keys leave the
+        # concurrency out, and changing that setting keeps every recorded pass. The evidence names it.
         concurrency=CONFIG.get("scheduler",{}).get("ui_test_concurrency",1)
-        recipe="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"+(":test-concurrency="+str(concurrency)if concurrency!=1 else"")
-        import inspect
-        recipe_sha256=hashlib.sha256(inspect.getsource(Runner.validate_selected_tests).encode()).hexdigest()
+        serial="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"
+        recipe=serial+(":test-concurrency="+str(concurrency)if concurrency!=1 else"")
+        recipe_sha256=hashlib.sha256(canonical({"version":UI_RECIPE_VERSION,"tracer":UI_TRACER,
+            "command":release.ui_test_command("/mount",str(image),CONFIG["app_uid"],CONFIG["app_gid"],[],[],1)})).hexdigest()
         environment={"uid":CONFIG["app_uid"],"gid":CONFIG["app_gid"]}
         job=getattr(self.job_context,"job",None)
         previous=(job or {}).get("ui_test_evidence",{})
         prior=previous.get("fixtures",{}) if previous.get("status")=="passed" else {}
         fixtures={};pending=[];reused=[];store=STATE/"ui-test-evidence";trace_store=STATE/"ui-test-traces"
         probe=(job or {}).get("check_source")=="published"
-        tracer_sha256=hashlib.sha256(UI_TRACER.encode()).hexdigest()
+        reader=Runner.ui_tree_reader(Path(root));traces=None
         def trace_key(test):
-            return hashlib.sha256(canonical({"test":test,"image":image,"recipe":recipe,"recipe_sha256":recipe_sha256,
-                "environment":environment,"tracer_sha256":tracer_sha256,"policy_sha256":evidence.get("policy_sha256")})).hexdigest()
+            return hashlib.sha256(canonical({"test":test,"image":image,"recipe":serial,"recipe_sha256":recipe_sha256,
+                "environment":environment})).hexdigest()
         def traced_pass(test):
             # A fixture whose reads the static graph cannot bound is reused only while every
-            # file its last passing run read (and every folder it listed) is byte-identical.
-            record=Runner.ui_trace_record(trace_store,trace_key(test))
-            if not record:return None
-            inventory=record["inventory"]
-            current=Runner.ui_trace_inventory(Path(root),set(inventory.get("files",{})),set(inventory.get("folders",{})))
-            return record if current==inventory else None
+            # file one of its passing runs read (and every folder it listed) is byte-identical.
+            nonlocal traces
+            if traces is None:traces=Runner.ui_trace_paths(trace_store)
+            key=trace_key(test)
+            return Runner.ui_trace_match(traces.get(key,()),key,reader)
         for test in tests:
             proof=evidence.get("test_inputs",{}).get(test)
             dependency=proof["sha256"] if proof else evidence["sha256"]
-            binding=hashlib.sha256(canonical({"dependencies":dependency,"runtime_images":evidence.get("runtime_images",{}),"image":image,"recipe":recipe,"recipe_sha256":recipe_sha256,"environment":environment,"test":test})).hexdigest()
+            binding=hashlib.sha256(canonical({"dependencies":dependency,"runtime_images":evidence.get("runtime_images",{}),"image":image,"recipe":serial,"recipe_sha256":recipe_sha256,"environment":environment,"test":test})).hexdigest()
             # Cross-release reuse leaves out runtime images: the fixture container sees only
             # the UI trees, and even an unresolved fixture's proof covers exactly those trees.
-            reuse_key=(hashlib.sha256(canonical({"dependencies":dependency,"image":image,"recipe":recipe,"recipe_sha256":recipe_sha256,"environment":environment,"test":test})).hexdigest()
+            reuse_key=(hashlib.sha256(canonical({"dependencies":dependency,"image":image,"recipe":serial,"recipe_sha256":recipe_sha256,"environment":environment,"test":test})).hexdigest()
                 if proof else None)
             saved=prior.get(test,{})
             stored=None if probe else (Runner.ui_test_record(store,reuse_key)if reuse_key else None)
@@ -3982,30 +4038,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if tests:
             if not isinstance(image,str)or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise ValueError("Protected pinned UI test runtime required")
             if len(tests)>512 or len(set(tests))!=len(tests)or any(not p.startswith(UI_SOURCE_PREFIXES)or ".."in Path(p).parts or not(root/p).is_file()for p in tests):raise ValueError("Bounded selected frontend fixtures required")
-        waived_failed=set();unwaived=None
-        if pending:
-            # The container sees only the candidate's UI trees: fixture results cannot
-            # depend on backend sources, which lets fixtures reuse evidence across
-            # backend-only releases.
-            # Copy, unstamp and open the UI trees (release.ui_test_mount); a broker install trial runs the same code.
-            mount=release.ui_test_mount(root,STATE/"ui-test-mounts",UI_TRACER)
-            try:
-                try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,pending,concurrency),
-                    timeout=self.ui_test_timeout(pending),kind="ui_test",traces=True)
-                except RuntimeError as error:
-                    failed=ui_publication_module.failing_tests(str(error))
-                    waived_ids={(w["test"],w["name"])for w in waivers}
-                    if not failed or any(f not in waived_ids for f in failed):
-                        # node ran every file to a summary that adds up with nothing cancelled; each file runs in
-                        # its own process. Below, a file outside the failing list that left its own trace in this
-                        # run is recorded as passed, so a repeat runs only the rest; then the failure is raised.
-                        if not failed or probe or names or not Runner.ui_summary_complete(str(error)):raise
-                        unwaived=error;reply=(None,getattr(error,"ui_traces",None))
-                    else:reply=None
-                    waived_failed=set(failed)
-            finally:
-                shutil.rmtree(mount,ignore_errors=True)
-            recorded=reply[1]if isinstance(reply,tuple)and len(reply)==2 else None
+        waived_failed=set();errors=[];unfinished=[]
+        def settle(batch,recorded,failed_files,unwaived):
+            """Record one finished run of these files: passes for reuse at once, so nothing later can lose them."""
             reads={}
             try:rows=json.loads(recorded)if recorded else[]
             except ValueError:rows=[]
@@ -4017,10 +4052,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 files,folders=reads.setdefault(rel(row["test"]),(set(),set()))
                 files.update(rel(p)for p in row.get("touched",())if mounted(p))
                 folders.update(rel(p)for p in row.get("listed",())if mounted(p))
-            failed_files={f for f,_ in waived_failed}
             traced_files={row["test"].removeprefix("/candidate/")for row in rows if isinstance(rows,list)and isinstance(row,dict)and isinstance(row.get("test"),str)}
-            for test in pending:
-                if unwaived is not None and test not in traced_files:
+            for test in batch:
+                if unwaived and test not in traced_files:
                     # No trace of its own: it may have crashed before or outside node's test reporting.
                     fixtures[test].update(status="unproven");continue
                 if probe or names or test in failed_files:
@@ -4036,9 +4070,52 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 direct=lambda rel:(Path(root)/rel).is_file()and re.search(rb"file://|pathToFileURL",(Path(root)/rel).read_bytes())
                 if proof and test in reads and not any(direct(rel)for rel in {test,*proof.get("static_inputs",())}):
                     files,folders=reads[test]
-                    inventory=Runner.ui_trace_inventory(Path(root),files|set(proof.get("static_inputs",()))|{test},folders)
+                    inventory=Runner.ui_trace_inventory(Path(root),files|set(proof.get("static_inputs",()))|{test},folders,reader)
                     if inventory:Runner.record_ui_trace(trace_store,trace_key(test),test,job_id,fixtures[test]["verified_at"],inventory)
-        if unwaived is not None:raise unwaived
+            Runner.trim_ui_records(store);Runner.trim_ui_records(trace_store,UI_TRACE_KEEP)
+        if pending:
+            # The container sees only the candidate's UI trees: fixture results cannot
+            # depend on backend sources, which lets fixtures reuse evidence across
+            # backend-only releases.
+            # Copy, unstamp and open the UI trees (release.ui_test_mount); a broker install trial runs the same code.
+            mount=release.ui_test_mount(root,STATE/"ui-test-mounts",UI_TRACER)
+            waived_ids={(w["test"],w["name"])for w in waivers}
+            # One time limit for all runs together. It moves later only by what index_command gave back to the job's
+            # lease: a wait for room, or a sidekick attempt that did not count.
+            limit=self.ui_test_timeout(pending);deadline=time.monotonic()+limit
+            try:
+                for start in range(0,len(pending),UI_TEST_BATCH):
+                    batch=pending[start:start+UI_TEST_BATCH];left=deadline-time.monotonic()
+                    began=time.monotonic();lease=(job or {}).get("lease_until")
+                    try:
+                        if start and left<30:
+                            raise TimeoutError("fixed build task timeout after %ds; stage %s"%(limit,(job or {}).get("phase")or"ui_test"))
+                        try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,batch,concurrency),
+                            timeout=min(self.ui_test_timeout(batch),left)if start else self.ui_test_timeout(batch),kind="ui_test",traces=True)
+                        finally:
+                            if lease is not None:deadline+=max(0,min(job["lease_until"]-lease,time.monotonic()-began))
+                    except TimeoutError as error:
+                        # Failing tests of an earlier run are the finding; the files left are run after their rerun.
+                        if errors:unfinished=pending[start:];break
+                        if start and not getattr(error,"recoverable_admission",False)and error.args:
+                            error.args=(re.sub(r"(?<=timeout after )[0-9.]+(?=s)","%d"%(time.monotonic()-deadline+limit),str(error.args[0]),count=1)
+                                +"; %d page test files passed before that and are kept, %d are left"%(start,len(pending)-start),*error.args[1:])
+                        raise
+                    except RuntimeError as error:
+                        failed=ui_publication_module.failing_tests(str(error))
+                        if not failed:raise
+                        if any(f not in waived_ids for f in failed):
+                            errors.append(error)
+                            # node ran every file to a summary that adds up with nothing cancelled; each file runs in
+                            # its own process. A file outside the failing list that left its own trace in this
+                            # run is recorded as passed, so a repeat runs only the rest; the failure is raised below.
+                            if probe or names or not Runner.ui_summary_complete(str(error)):continue
+                            settle(batch,getattr(error,"ui_traces",None),{f for f,_ in failed},True);continue
+                        waived_failed|=set(failed);settle(batch,None,{f for f,_ in failed},False);continue
+                    settle(batch,reply[1]if isinstance(reply,tuple)and len(reply)==2 else None,set(),False)
+            finally:
+                shutil.rmtree(mount,ignore_errors=True)
+        if errors:raise Runner.ui_failures(errors,unfinished)
         binding=hashlib.sha256(canonical({p:row["binding"]for p,row in fixtures.items()})).hexdigest()
         hit=waived_failed
         waived=[{**w,"outcome":"failed"if(w["test"],w["name"])in hit else"passed"if w["test"]in pending else"not_run"}for w in waivers]
@@ -9779,7 +9856,7 @@ class Broker:
         for job in pending:
             if not(job.get("isolated")and job["status"]=="queued"and job.get("operation")in RELEASE_OPERATIONS and job["job_id"]not in self.active_jobs):continue
             # A stacked release waiting for its base task's release is not due: that wait has no deadline ("Stacked tasks").
-            if self._stack_waiting(job):continue
+            if self._stack_waiting(job)or self._queue_pause(job.get("task_id")):continue
             if self._release_held(job,owners)or self._audit_queue_wait(job):
                 if self.scheduler.execution_eligible(job,active):return True
             elif self.scheduler.queue_eligible(job,active,reserved):return True
@@ -9908,6 +9985,22 @@ class Broker:
         if self.maintenance_file.is_symlink():raise PermissionError("Maintenance state replaced")
         try:return json.loads(self.maintenance_file.read_text())
         except FileNotFoundError:return {"drained":False,"task_id":None}
+    @staticmethod
+    def _new_queue_pause(args,trusted):
+        """A pause as kept in maintenance.json: when it ends, the tasks that may still start, and who set it."""
+        minutes=args.get("minutes",CONFIG.get("scheduler",{}).get("queue_pause_minutes",60));allow=args.get("allow_tasks",[])
+        if type(minutes)is not int or not 1<=minutes<=1440:raise ValueError("pause minutes must be a whole number from 1 to 1440")
+        if not isinstance(allow,list)or len(allow)>20 or not all(isinstance(t,str)and 0<len(t)<=200 for t in allow):
+            raise ValueError("pause allow_tasks must be a list of up to 20 task names")
+        return {"until":time.time()+60*minutes,"allow_tasks":allow,"session":session_name(trusted)}
+    def _queue_pause(self,task_id=None):
+        """Why this task's queued job must not start while the queue is paused (maintenance "pause"), else None. A pause ends
+        at its own time or by "unpause", never by an install's drain or resume (README "Pausing the queue")."""
+        pause=self._maintenance().get("pause")
+        if not pause or time.time()>=pause["until"] or task_id is not None and task_id in pause["allow_tasks"]:return None
+        self._wake_queue_at(pause["until"])
+        return "the queue is paused until %s (by session %s): starts by itself then"%(
+            time.strftime("%H:%M",time.localtime(pause["until"])),pause.get("session")or"unknown")
     def _drain_fast_lane_open(self):
         """While a broker install drains and still waits on a long job (a build or deploy), fast releases keep starting:
         the install waits for that job anyway. Once no long job runs nothing new starts, so the install is never
@@ -9947,6 +10040,8 @@ class Broker:
         each new check pushed the install back. Running checks still finish (or are requeued by the restart); held
         ones start at resume, which every install end (success, failure, timeout) runs. A drain naming no task (an
         operator's) holds no checks, as before; the installing task's own checks still start."""
+        paused=self._queue_pause(job.get("task_id"))
+        if paused:return paused
         hold=self._install_hold()
         if hold is not None and job.get("task_id")!=hold:
             return "broker install pending (task "+str(hold)+"): new checks wait so the install finds a gap"
@@ -11064,7 +11159,7 @@ class Broker:
                 elif job.get("isolated"):
                     # A release that something else holds names that hold; a full slot is its reason only when nothing
                     # else holds it (#426: six releases said "slot" while they waited for an install's own release).
-                    self._waiting(job,self._release_held(job,owners) or self._audit_queue_wait(job) or full)
+                    self._waiting(job,self._queue_pause(job.get("task_id")) or self._release_held(job,owners) or self._audit_queue_wait(job) or full)
             return
         self._adopt_between_jobs()
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
@@ -11114,7 +11209,9 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs or held:continue
-            reason=self._audit_queue_hold(job,owners) or self._stack_hold(job)
+            # The release of a live, uncommitted broker install is never paused: unreleased, that install would be reverted.
+            paused=None if job.get("task_id")in first else self._queue_pause(job.get("task_id"))
+            reason=paused or self._audit_queue_hold(job,owners) or self._stack_hold(job)
             if reason:
                 self._waiting(job,reason);continue
             job.pop("waiting_on_base",None)
@@ -12768,6 +12865,7 @@ class Broker:
                 with self.lock:  # _prepare_group chooses without it
                     return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
                             and self._stack_joins(job, head)
+                            and self._queue_pause(job.get("task_id")) is None
                             and not self.task_ui_waivers(job)
                             and (reserved is None or self.scheduler.queue_eligible(job, active, set(reserved)))
                             and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
@@ -14227,8 +14325,8 @@ class Broker:
     def _merge_clear(self):
         """Queued releases of a failed merged build that are not to blame may merge with anyone again (12-23: two of six
         waiting releases built alone for failures that were not theirs): once another member of that build has failed or
-        was withdrawn since, or when the build only failed because live source changed under it (input-drift). A
-        release at the round limit keeps building alone. Caller holds self.lock."""
+        was withdrawn since, or when the build only failed because live source changed under it (input-drift) or its page
+        tests ran out of time and its log shows no failed one. A release at the round limit keeps building alone. Caller holds self.lock."""
         held = [job for job in self.jobs.values() if job.get("status") == "queued" and isinstance(job.get("merge"), dict)
                 and (job["merge"].get("alone") or job["merge"].get("cohort"))
                 and job["merge"].get("round", 0) < scheduler_module.MERGE_MAX_ROUNDS]
@@ -14241,7 +14339,10 @@ class Broker:
             if group is None:
                 continue
             others = [self.jobs.get(key) or {} for key in group["merge_members"] if key != job["job_id"]]
-            if group.get("failure_kind") == "input-drift" or any(other.get("status") in ("failed", "cancelled") for other in others):
+            log = str(group.get("log") or "")
+            out_of_time = (PAGE_TESTS_OUT_OF_TIME.match(str(group.get("reason"))) and log
+                           and not re.search("(?m)^\u2716 ", log))
+            if group.get("failure_kind") == "input-drift" or out_of_time or any(other.get("status") in ("failed", "cancelled") for other in others):
                 job["merge"] = {key: value for key, value in job["merge"].items() if key not in ("alone", "cohort")}
                 self._save(job)
                 broker_log("merge: " + str(job.get("task_id")) + " may merge again (merged build " + group["job_id"][:8] + ")")
@@ -21469,17 +21570,23 @@ class Broker:
             return self.lessons_admin(args,trusted)
         with self.lock:
             if name == "build_service_maintenance":
-                if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume","hold"}:raise PermissionError("Operator or administrator maintenance required")
+                if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"}-({"minutes","allow_tasks"}if args.get("action")=="pause"else set()) or args.get("action") not in {"status","drain","resume","hold","pause","unpause"}:raise PermissionError("Operator or administrator maintenance required")
                 if args["action"]!="status":
                     # hold (12-21): a broker install is pending - no new check or release starts (the installing task's
                     # own work excepted) and running ones finish, so its gap comes within one job length; resume clears it.
-                    state={"drained":args["action"]=="drain","task_id":args.get("task_id") if args["action"]in("drain","hold") else None,
-                           **({"held":True,"since":time.time()}if args["action"]=="hold"else{})}
+                    # A pause is kept beside the install's own hold and drain, so an install's resume does not end it.
+                    before=self._maintenance();pause=before.pop("pause",None)
+                    if args["action"]in("pause","unpause"):
+                        state=before;pause=self._new_queue_pause(args,trusted)if args["action"]=="pause"else None
+                    else:
+                        state={"drained":args["action"]=="drain","task_id":args.get("task_id") if args["action"]in("drain","hold") else None,
+                               **({"held":True,"since":time.time()}if args["action"]=="hold"else{})}
+                    if pause and time.time()<pause["until"]:state["pause"]=pause
                     temporary=self.maintenance_file.with_suffix(".tmp")
                     fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
                     with os.fdopen(fd,"w") as stream:json.dump(state,stream);stream.flush();os.fsync(stream.fileno())
                     os.replace(temporary,self.maintenance_file)
-                    self.log_event("maintenance_drain"if state["drained"]else"maintenance_resume",detail={"task_id":state["task_id"],"local":bool(trusted.get("local_caller"))},
+                    self.log_event("maintenance_"+args["action"]if args["action"]in("pause","unpause")else"maintenance_drain"if state["drained"]else"maintenance_resume",detail={"task_id":state["task_id"],"local":bool(trusted.get("local_caller"))},
                                    session_name=session_name(trusted),session_id=trusted["session_id"])
                     if not state["drained"] and not state.get("held"):
                         self._start_next()

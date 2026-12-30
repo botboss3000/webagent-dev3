@@ -5,7 +5,8 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 
-VERSION = 4
+# Part of every proof and so of every recorded pass: raise it when the rules below change what a proof means.
+VERSION = 5
 UI_TREES = ("v3/ui/", "v3/web/", "v3/brand/", "ui/")  # the only candidate trees mounted into the UI fixture container
 SERVED = ("v3/ui/", "v3/web/")  # trees the app serves: /ui/... and /web/...
 IMPORT = re.compile(r"(?:\bimport\s+(?:[^;]+?\s+from\s+)?|\bexport\s+[^;]+?\s+from\s+|\bimport\s*\()\s*['\"]([^'\"]+)['\"]")
@@ -77,7 +78,8 @@ def dependencies(files, changed):
     # Select conservatively, but bind resolved fixtures to their transitive inputs.
     # Unresolved fixture reads retain every candidate input, including shared assets.
     test_inputs = {}
-    policy_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    # Each file's row once: most tests list every UI file, and hashing them again per test took 20 s a call.
+    rows = {p: {"sha256": hashlib.sha256(files[p][1]).hexdigest(), "mode": files[p][0]} for p in files if p.startswith(UI_TREES)}
     for test in tests:
         inputs = {test}; queue = [test]
         while queue:
@@ -91,9 +93,8 @@ def dependencies(files, changed):
             # The fixture container sees only the UI trees, so an unresolved fixture
             # depends on at most those files (plus the pinned image and recipe).
             inputs = {p for p in files if p.startswith(UI_TREES)}
-        inventory = {p: {"sha256": hashlib.sha256(files[p][1]).hexdigest(), "mode": files[p][0]}
-                     for p in sorted(inputs) if p in files}
-        proof = {"version": VERSION, "policy_sha256": policy_hash, "test": test,
+        inventory = {p: rows[p] for p in sorted(inputs) if p in rows}
+        proof = {"version": VERSION, "test": test,
                  "dependencies": inventory, "unresolved": unresolved, "conservative": bool(unresolved),
                  "static_inputs": static_inputs}
         proof["sha256"] = hashlib.sha256(json.dumps(proof, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

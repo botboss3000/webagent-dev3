@@ -1077,6 +1077,8 @@ INSTALL_WAIT=re.compile(r"(?:install pending \(task |broker install of task |rel
 # Those waits, and a check set aside for a release's memory (host.py _stopped_check_held), end by themselves, and nearly every
 # card of 12-24 to 12-27 was one: a problem only past this. An undo of an install (UNDO_DRAIN) is no ordinary wait.
 MEMORY_WAIT=re.compile(r"stopped for release \S+ .* to free memory")
+# A queue paused on purpose (host.py _queue_pause) ends at its own time: never a problem.
+PAUSE_WAIT=re.compile(r"the queue is paused until ")
 ORDINARY_WAIT_SECONDS=30*60
 UNDO_DRAIN="broker-auto-revert"  # the drain's task label while the host helper undoes an install (host_helper.REVERT_LABEL)
 # A release its build audit holds for the user's answer (audit.py deploy_gate): nobody but the user can end that wait (#786).
@@ -1160,6 +1162,7 @@ def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,p
             if AUDIT_QUESTION.match(str(job["waiting_reason"])):
                 add("audit_question",ident,job.get("queued_since")or now,"Job %s %s"%(job["job_id"],str(job["waiting_reason"])[:300]),
                     p["wait_other_seconds"],detail={**base,"waiting_reason":job["waiting_reason"]},user=True,**who);continue
+            if PAUSE_WAIT.match(str(job["waiting_reason"])):continue
             slot=SLOT_WAITS.match(str(job["waiting_reason"]))
             if slot and now-(job.get("queued_since")or now)<SLOT_WAIT_SECONDS:continue
             install=None if slot else INSTALL_WAIT.search(str(job["waiting_reason"]))

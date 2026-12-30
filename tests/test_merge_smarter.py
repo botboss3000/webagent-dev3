@@ -67,11 +67,11 @@ class ClearedTests(unittest.TestCase):
     tearDown = qm.QueueMergeTests.tearDown
     queued = qm.QueueMergeTests.queued
 
-    def after(self, kind, other, round_=1, **merge):
+    def after(self, kind, other, round_=1, group=None, **merge):
         mine = self.queued({LIB % "a": "a1"}, session="m", merge={"round": round_, **merge})
         culprit = self.queued({LIB % "c": "c1"}, session="c")
         culprit["status"] = other
-        self.broker.jobs["g"] = {"job_id": "g", "status": "failed", "failure_kind": kind, "finished_at": 5,
+        self.broker.jobs["g"] = {"job_id": "g", "status": "failed", "failure_kind": kind, "finished_at": 5, **(group or {}),
                                  "merge_members": [mine["job_id"], culprit["job_id"]]}
         with self.broker.lock:
             self.broker._merge_clear()
@@ -83,6 +83,16 @@ class ClearedTests(unittest.TestCase):
 
     def test_live_source_that_changed_is_nobodys_fault(self):
         self.assertEqual({"round": 1}, self.after("input-drift", "queued", alone=True, cohort=None))
+
+    def test_page_tests_that_ran_out_of_time_with_none_failing_blame_nobody(self):
+        late = {"reason": "fixed build task timeout after 898s; stage frontend_tests; last test reported: x", "log": "ok\n✔ x (1ms)\n"}
+        kept = {"round": 1, "alone": True}
+        self.assertEqual({"round": 1}, self.after("contract", "queued", group=late, alone=True))
+        # A failed page test in the log (aa2acbbc, 12-30), no log to judge by, or a time-out elsewhere: still suspect.
+        for change in ({"log": "✔ x (1ms)\n✖ a street door (34147.5ms)\n"}, {"log": ""}, {"log": None},
+                       {"reason": "fixed build task timeout after 898s; stage testing"}):
+            self.assertEqual(kept, self.after("contract", "queued", group={**late, **change}, alone=True), change)
+        self.assertEqual({"round": 3, "alone": True}, self.after("contract", "queued", 3, group=late, alone=True))
 
     def test_an_open_suspicion_and_the_round_limit_stay(self):
         kept = {"round": 1, "alone": True, "cohort": "g:b"}

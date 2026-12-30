@@ -67,9 +67,10 @@ class TracedFixtureReuseTests(unittest.TestCase):
         (store / "gone.json").symlink_to(store / "missing")  # Listed, but reading its age fails.
         with patch.object(host, "UI_TEST_EVIDENCE_KEEP", 3):
             host.Runner.record_ui_test(store, "a", "v3/ui/a.test.mjs", "job", 1.0)
+            host.Runner.trim_ui_records(store)
             self.assertEqual({"a.json", "newest.json", "middle.json"}, {p.name for p in store.glob("*.json")} - {"gone.json"})
-            host.Runner.record_ui_trace(store, "b", "v3/ui/b.test.mjs", "job", 1.0, {})
-            self.assertEqual({"a.json", "b.json", "newest.json"}, {p.name for p in store.glob("*.json")} - {"gone.json"})
+            host.Runner.trim_ui_records(store, 1)
+            self.assertEqual({"a.json"}, {p.name for p in store.glob("*.json")} - {"gone.json"})
 
     def test_a_record_removed_while_read_counts_as_read_or_absent(self):
         store = self.root / "records"
@@ -86,6 +87,28 @@ class TracedFixtureReuseTests(unittest.TestCase):
         self.assertIn("v3/ui/b.test.mjs", second["reused_tests"])
         self.assertTrue(second["fixtures"]["v3/ui/b.test.mjs"]["traced"])
         self.assertEqual(second["fixtures"]["v3/ui/b.test.mjs"]["reused_from"], first["fixtures"]["v3/ui/b.test.mjs"]["verified_job_id"])
+
+    def test_a_drafts_pass_stays_beside_the_live_sources(self):
+        """12-30: each draft's run replaced the only trace of a test, so the next release of the live source ran it again."""
+        self.run_tests()
+        for body in ("draft one", "draft two"):
+            self.write({"v3/ui/page.html": body})
+            self.assertIn("v3/ui/b.test.mjs", self.run_tests()["executed_tests"])
+        for body in ("<p>page</p>", "draft one", "draft two"):
+            self.write({"v3/ui/page.html": body, "v3/ui/unrelated.js": "const other='" + body + "';"})
+            self.assertEqual([], self.run_tests()["executed_tests"], body)
+
+    def test_the_newest_traces_of_a_test_are_kept(self):
+        store = self.root / "traces"
+        with patch.object(host, "UI_TRACES_PER_TEST", 2):
+            for n in range(4):
+                host.Runner.record_ui_trace(store, "k", "t", "job" + str(n), n, {"files": {"v3/ui/x": str(n)}, "folders": {}})
+                for path in store.glob("*.json"):
+                    os.utime(path, (json.loads(path.read_text())["verified_at"] + 1,) * 2)
+            host.Runner.record_ui_trace(store, "other", "t", "job", 1.0, {"files": {}, "folders": {}})
+        found = host.Runner.ui_trace_paths(store)
+        self.assertEqual(["job3", "job2"], [json.loads(p.read_text())["verified_job_id"] for p in found["k"]])
+        self.assertEqual(1, len(found["other"]))
 
     def test_read_change_new_file_listing_change_or_test_change_executes(self):
         changes = [{"v3/ui/page.html": "<p>changed</p>"}, {"v3/ui/absent.json": "{}"},
@@ -194,6 +217,111 @@ class TracedFixtureReuseTests(unittest.TestCase):
         self.assertEqual(plain("shell/version.js", (self.root / "v3/web/shell/version.js").read_bytes()), b"export const WEB_ASSET_VERSION='dev';")
 
 
+class BatchTests(unittest.TestCase):
+    """12-30: a run that reached its time limit threw away the files that had passed (sidekick 1802 s, then all again)."""
+    COMPLETE = TracedFixtureReuseTests.COMPLETE
+
+    def setUp(self):
+        self.case = case = TracedFixtureReuseTests("test_unread_change_reuses_the_traced_pass")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        self.names = ["v3/ui/t%d.test.mjs" % n for n in range(6)]
+        shutil.rmtree(case.root / "v3")
+        case.write({"v3/ui/a.js": "export const a=1;", **{name: "import './a.js'; // " + name for name in self.names}})
+        self.plan = []  # what each container run does; "ok" once it is empty
+        self.ran = []
+        self.timeouts = []
+        case.runner.index_command = self.index_command
+        batch = patch.object(host, "UI_TEST_BATCH", 2)
+        batch.start()
+        self.addCleanup(batch.stop)
+
+    def index_command(self, argv, timeout=None, **kwargs):
+        self.ran.append([a.removeprefix("/candidate/") for a in argv if a.endswith(".test.mjs")])
+        self.timeouts.append(timeout)
+        step = self.plan.pop(0) if self.plan else "ok"
+        if callable(step):
+            step = step()
+        if isinstance(step, BaseException):
+            raise step
+        return "ok", "[]"
+
+    def failure(self, name, traced=()):
+        error = RuntimeError("fixed command failed: ✖ t (1ms)\n" + self.COMPLETE + "\n✖ failing tests:\n\ntest at " + name
+                             + ":1:1\n✖ t fails (1.5ms)\n  AssertionError\n")
+        error.exit_code = 1
+        error.ui_traces = json.dumps([{"test": "/candidate/" + t, "touched": [], "listed": [], "unsafe": ""} for t in traced])
+        return error
+
+    late = staticmethod(lambda: TimeoutError("fixed build task timeout after 7s; stage frontend_tests; last test reported: x"))
+
+    def test_a_time_out_keeps_the_finished_runs_and_says_so(self):
+        self.plan = ["ok", self.late()]
+        with self.assertRaises(TimeoutError) as caught:
+            self.case.run_tests()
+        text = str(caught.exception)
+        self.assertRegex(text, r"^fixed build task timeout after \d+s; stage frontend_tests; last test reported: x; "
+                               r"2 page test files passed before that and are kept, 4 are left$")
+        self.assertTrue(host.PAGE_TESTS_OUT_OF_TIME.match(text))
+        self.ran.clear()
+        self.assertEqual(self.names[2:], self.case.run_tests()["executed_tests"])
+        self.assertEqual([self.names[2:4], self.names[4:]], self.ran)
+
+    def test_failing_tests_do_not_stop_later_runs_and_are_named_together(self):
+        self.plan = [self.failure(self.names[0], self.names[:2]), "ok", self.failure(self.names[5], self.names[4:])]
+        with self.assertRaises(RuntimeError) as caught:
+            self.case.run_tests()
+        text = str(caught.exception)
+        self.assertEqual([(self.names[0], "t fails"), (self.names[5], "t fails")], host.ui_publication_module.failing_tests(text))
+        self.assertEqual([self.names[0], self.names[5]], host.ui_publication_module.failing_fixtures(text, self.names))
+        self.assertEqual((1, []), (caught.exception.exit_code, caught.exception.ui_unfinished))
+        self.assertEqual("test", host.failure_fields(caught.exception)["failure_kind"])
+        self.assertEqual([self.names[0], self.names[5]], self.case.run_tests()["executed_tests"])
+
+    def test_time_out_after_a_failure_names_the_failure_and_the_files_left(self):
+        self.plan = [self.failure(self.names[1], self.names[:2]), self.late()]
+        with self.assertRaises(RuntimeError) as caught:
+            self.case.run_tests()
+        self.assertEqual([(self.names[1], "t fails")], host.ui_publication_module.failing_tests(str(caught.exception)))
+        self.assertEqual(self.names[2:], caught.exception.ui_unfinished)
+
+    def test_a_run_that_says_nothing_about_its_files_ends_it(self):
+        self.plan = [self.failure(self.names[0]), RuntimeError("UI tests exceeded memory budget")]
+        with self.assertRaisesRegex(RuntimeError, "memory budget"):
+            self.case.run_tests()
+        self.assertEqual(2, len(self.ran))
+
+    def test_the_runs_share_one_time_limit_that_only_a_given_back_lease_moves(self):
+        clock = [1000.0]
+        def spend(seconds, back=0):
+            def step():
+                clock[0] += seconds
+                self.case.job["lease_until"] += back
+                return "ok"
+            return step
+        self.case.job.update(lease_until=5000, phase="frontend_tests")
+        with patch.object(host.time, "monotonic", lambda: clock[0]):
+            self.plan = [spend(100)]
+            with self.assertRaisesRegex(TimeoutError, "^fixed build task timeout after 100s; stage frontend_tests; 2 page test files passed"):
+                self.case.run_tests()
+            self.assertEqual(1, len(self.ran))
+            # A sidekick attempt of 90 s that did not count is given back.
+            self.plan = [spend(100, 90)]
+            self.timeouts.clear()
+            self.assertEqual(4, len(self.case.run_tests()["executed_tests"]))
+            self.assertEqual([120, 110], [round(t) for t in self.timeouts])
+
+    def test_the_waived_failure_of_one_run_leaves_the_others_plain(self):
+        self.plan = [self.failure(self.names[0])]
+        evidence = host.ui_policy_module.dependencies(self.case.files(), ["v3/ui/a.js"])
+        evidence["ui_waivers"] = [{"test": self.names[0], "name": "t fails", "reason": "known"}]
+        with patch.object(host, "CONFIG", self.case.config):
+            result = host.Runner.validate_selected_tests(self.case.runner, "job", self.case.root, evidence)
+        self.assertEqual("passed_with_waivers", result["status"])
+        self.assertEqual({"waived", "passed"}, set(result["file_results"].values()))
+        self.assertEqual([self.names[0]], self.case.run_tests()["executed_tests"])
+
+
 @unittest.skipUnless(shutil.which("node"), "needs node")
 class HungPageTestFileTests(unittest.TestCase):
     def test_a_file_that_never_ends_is_stopped_and_named_and_the_others_finish(self):
@@ -229,19 +357,27 @@ class ParallelFixtureFilesTests(unittest.TestCase):
         self.assertIn("/tmp:rw,size=2048m,mode=1777", four)
         self.assertIn("--test-concurrency=4", four)
 
-    def test_concurrency_setting_reaches_the_run_and_keeps_its_evidence_apart(self):
+    def test_concurrency_setting_reaches_the_run_and_keeps_every_pass(self):
+        """12-30: 4 to 2 voided every recorded pass, so releases ran all 270 files and ran out of time."""
         case = TracedFixtureReuseTests("test_unread_change_reuses_the_traced_pass")
         case.setUp()
         self.addCleanup(case.doCleanups)
         recipes = {}
         for n in (1, 4):
             case.config["scheduler"] = {**case.config["scheduler"], "ui_test_concurrency": n}
+            case.write({"v3/ui/a.js": "export const a='" + str(n) + "';"})
             result = case.run_tests()
             recipes[n] = result["recipe"]
             self.assertIn("--test-concurrency=" + str(n), case.calls[-1])
-            self.assertIn("v3/ui/a.test.mjs", result["executed_tests"])  # 4 does not reuse serial evidence
+            self.assertIn("v3/ui/a.test.mjs", result["executed_tests"])
         self.assertEqual(recipes[1], "node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1")
         self.assertEqual(recipes[4], recipes[1] + ":test-concurrency=4")
+        case.config["scheduler"] = {**case.config["scheduler"], "ui_test_concurrency": 2}
+        self.assertEqual([], case.run_tests()["executed_tests"])
+        with patch.object(host, "UI_RECIPE_VERSION", 99):
+            self.assertEqual(2, len(case.run_tests()["executed_tests"]))
+        with patch.object(host, "UI_TRACER", host.UI_TRACER + "//"):
+            self.assertEqual(2, len(case.run_tests()["executed_tests"]))
 
     def test_setting_is_bounded(self):
         policy = {**host._config_module.scheduler_defaults()}

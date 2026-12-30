@@ -506,7 +506,8 @@ compare stage times. The build-speed keys:
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
-| `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. Above 1 the reuse recipe gains `:test-concurrency=N` (a one-time rerun) and memory is measured as its own profile. |
+| `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
+| `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 
 How the split works: each running step gets its floor, and the rest of the budget
@@ -754,6 +755,18 @@ any writer:
 URLs without a password (`host:port`, `git@host:path`, `user@host` outside an http(s) URL) stay unchanged; a password
 containing `/` is masked unless the part before its first `/` is all digits, which cannot be
 told from a port (`host:8081/path@x`); IPv6 hosts (`[::1]:8081/@x`) are never matched.
+
+## Pausing the queue
+
+`buildctl.py maintenance pause [--minutes N] [--allow-task TASK ...]` lets running jobs finish and starts no new check or
+release until the time is up; then the queue goes on by itself. Without `--minutes` it lasts `scheduler.queue_pause_minutes`
+(60, live). `--allow-task` names tasks whose jobs may still start, in their usual order. `maintenance unpause` ends it early,
+a new `pause` replaces it, and `maintenance status` shows it (`pause`: `until`, `allow_tasks`, `session`). Waiting jobs keep
+their places and say "the queue is paused until HH:MM". Editing, finishing and requesting checks go on, and broker installs
+run. Unlike `drain` and `hold`, which belong to an install and end with its resume, a pause is kept in `maintenance.json`
+beside them and survives installs and restarts. The release of a live, uncommitted broker install is never paused, since
+that install would be reverted. The Steward does not report paused jobs. Naming tasks to let through passes other sessions'
+jobs, so only do it when the user asked.
 
 ## Opt-in test groups
 
@@ -1834,6 +1847,8 @@ passed when rerun alone: <files>` (`ui_test_result` carries `rerun`, `rerun_file
 scrubbed `first_failure`). After a rerun, `executed`/`files` list only the rerun files. A
 published-source probe never reruns. The job view's `passed_on_rerun` counts, per fixture, how
 many of the last 30 releases (`build_deploy`, `ui_deploy`, `plugin_deploy`) needed the rerun.
+Files the time limit left without any run (below) run after that rerun, in a check and in a release, each group with its
+own time limit and its own single rerun; so do the other files when a retry's "failed last time" files needed the rerun.
 A rerun extends the check's lease by its own time limit when it starts; a check that reruns nothing keeps the lease it started with (32 minutes). An attempt on
 the sidekick that does not count is not taken off that time.
 
@@ -1865,14 +1880,30 @@ trees, never backend sources. Its pass is recorded under
 `build-jobs/ui-test-evidence/<reuse key>.json` and a later release with the
 same key reuses it, whatever runtime images it ships, so a backend-only
 release reuses every fixture. The runtime images stay in each fixture's
-provenance binding. Any UI-tree, test-image or recipe change invalidates the
-affected records. The most recent 4096
-records are kept; the store is rebuildable and safe to delete.
+provenance binding. A change of a file the test depends on, of the test image or of the recipe invalidates
+the affected records. The recipe in the key is the container command of a serial run (`release.ui_test_command`), the
+read tracer and `UI_RECIPE_VERSION`, which is raised by hand when what the container sees or what counts as a pass
+changes; `ui_policy.VERSION` does the same for the input proofs. Files at once is not in it, since each file has its own
+process, and neither is the text of the broker's code (until 12-30 any edit there ran every page test again). The most
+recent 4096 records are kept; the store is rebuildable and safe to delete.
 
-A page-test run that ends with failures still records the files that passed: when node ran every
+**Traced passes.** For an unresolved fixture the run also records what it read (`UI_TRACER`): every file with its digest
+and every folder it listed. The pass is reused while all of these are identical. `build-jobs/ui-test-traces/` keeps the
+newest 12 such passes of each test (`UI_TRACES_PER_TEST`; 6144 in all, `UI_TRACE_KEEP`), one per version of those files. Until
+12-30 there was one, so each draft's check replaced the pass the live source's next release needed.
+
+**Runs of 40 files.** The files to run go to the container in groups of 40 (`UI_TEST_BATCH`), one run after the other, each
+offered to the sidekick first. A finished run's passes are recorded before the next starts, so a time-out loses at most
+the run it stopped, and the next attempt starts from there: the time-out says how many files passed and how many are left. All
+runs together keep the one time limit (`Runner.ui_test_timeout`, at most 30 minutes); waiting for room and a sidekick
+attempt that did not count are not taken off it. Between two runs another waiting page test may take the slot. Failing
+tests do not stop the later runs; all of them are named together at the end. When the time runs out after a failure, the
+failure is reported, not the time-out, and the files left run after its rerun.
+
+A run that ends with failures still records the files that passed: when node ran every
 file to its summary with nothing cancelled (`ℹ cancelled 0`), each file outside the failing list is
 recorded as passed with its read trace, so a repeat (a rerun, a base move, an accepted failure) runs
-only the failing files and whatever read a changed file. A timeout, kill, memory stop, probe or
+only the failing files and whatever read a changed file. A run stopped by a timeout, kill or memory limit, a probe or a
 name-filtered run records nothing. The failure is still raised as before.
 
 ## Suite and live compile overlap
@@ -3982,9 +4013,9 @@ reserve no module, path or token: each reads a captured snapshot and compiles in
 own output folder (resource component `engine-check`, which phases of different checks share side by side:
 `Resources.SHARED_COMPONENTS`, 12-21, after a 9 s dependency step waited 521 s behind another task's
 check compile). Rust checks (`check`, `test`,
-lint and crate checks, opt-in test groups) share a counted pool of
-`scheduler.max_rust_checks` slots (default 2 since 12-24: a third compile side by side added about 3 % finished compile work and slowed every one) beside the release, and Python and UI
-checks take no slot, so a short Python check never waits behind Rust checks. All of
+Clippy and crate checks, opt-in test groups) share a counted pool of
+`scheduler.max_rust_checks` slots (default 2 since 12-24: a third compile side by side added about 3 % finished compile work and slowed every one) beside the release, and Python, UI
+and format checks (`fmt`, since 12-30: rustfmt compiles nothing) take no slot, so a short check never waits behind Rust checks. All of
 them stay under `scheduler.max_phases` (default 8) and normal memory and CPU
 admission. No execution limit blocks source edits.
 For each future module separation record: actual Cargo root and scope, dependency
@@ -4235,7 +4266,8 @@ own reconcile (reconcile the group; members follow it).
 
 Cleared again (`_merge_clear`, at each start decision, 12-23): a waiting release held to its half or to building alone
 merges with anyone once another member of that failed build has failed or was withdrawn, or when the build failed only
-because live source changed under it (`input-drift`); at the round limit it stays alone.
+because live source changed under it (`input-drift`) or its page tests ran out of time and its log shows no failed one
+(12-30); at the round limit it stays alone.
 
 Cancel: a member's cancel before effects stops the group and the others rebuild without it;
 after effects it is refused. Broker restart: a group that had not started effects is marked

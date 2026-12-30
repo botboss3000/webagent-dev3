@@ -19,6 +19,7 @@
   "registry_high_water": 800,
   "housekeeping_full_seconds": 30,
   "slow_hold_seconds": 2,
+  "queue_pause_minutes": 60,
   "slow_hold_report_gap_seconds": 10,
   "retention_days": 0,
   "reserve_bytes": 805306368,

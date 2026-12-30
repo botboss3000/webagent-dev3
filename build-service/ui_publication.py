@@ -54,6 +54,16 @@ def failing_tests(text):
 
 
 
+def with_rest(result,rest):
+    """The result of a page-test selection of which a part ran on its own afterwards (ui_unfinished)."""
+    merged={**rest,**result,"tests":sorted({*result["tests"],*rest["tests"]}),"reused":False}
+    for key in("fixtures","file_results"):merged[key]={**(rest.get(key)or{}),**(result.get(key)or{})}
+    for key in("executed_tests","reused_tests","waived","rerun_files"):
+        rows=[*(result.get(key)or[]),*(row for row in rest.get(key)or[]if row not in(result.get(key)or[]))]
+        if rows or key in result or key in rest:merged[key]=rows
+    if "passed_with_waivers"in(result.get("status"),rest.get("status")):merged["status"]="passed_with_waivers"
+    return merged
+
 # Prepare private candidates and serialize exact source/index publication. Config: build-service/scheduler-defaults.json -> concurrent_ui_preparation, max_ui_preparations.
 class UIPublication:
     """Keep stale preparation outside publication; host authorization owns every effect."""
@@ -297,21 +307,28 @@ class UIPublication:
             for path in [folder,*folder.rglob("*")]:
                 if not path.is_symlink():path.chmod(0o755 if path.is_dir()else path.stat().st_mode&0o777|0o444)
             arguments={**evidence,"runtime_images":{},"ui_waivers":self.broker.task_ui_waivers(job)}
-            try:
-                result=self.broker.runner.validate_selected_tests(job["job_id"],folder,arguments)
-            except RuntimeError as error:
-                failed=failing_fixtures(str(error),arguments["tests"])if rerun else None
-                if failed is None:raise
-                # The check's lease covers one run; the rerun gets its own budget only when it starts.
-                budget=getattr(self.broker.runner,"ui_test_timeout",lambda tests:900)(failed)
+            def lease(tests):
+                # The check's lease covers one run; each further run gets its own budget only when it starts.
+                budget=getattr(self.broker.runner,"ui_test_timeout",lambda tests:900)(tests)
                 job["lease_until"]=max(job.get("lease_until",0),time.time()+budget+120)
-                # A second failure propagates with its own output.
-                try:again=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":failed})
-                except TimeoutError as unadmitted:
-                    # The rerun never got its turn (#567): the first failure stands.
-                    if getattr(unadmitted,"recoverable_admission",False):raise error from unadmitted
-                    raise
-                result={**again,"status":"passed","tests":arguments["tests"],"rerun":True,"rerun_files":failed,"first_failure":self.scrub(str(error))[-4000:]}
+            def run(tests):
+                try:return self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":tests})
+                except RuntimeError as error:
+                    failed=failing_fixtures(str(error),tests)if rerun else None
+                    if failed is None:raise
+                    lease(failed)
+                    # A second failure propagates with its own output.
+                    try:again=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":failed})
+                    except TimeoutError as unadmitted:
+                        # The rerun never got its turn (#567): the first failure stands.
+                        if getattr(unadmitted,"recoverable_admission",False):raise error from unadmitted
+                        raise
+                    left=getattr(error,"ui_unfinished",None)or[]
+                    result={**again,"status":"passed","tests":[t for t in tests if t not in left],"rerun":True,"rerun_files":failed,"first_failure":self.scrub(str(error))[-4000:]}
+                    if not left:return result
+                    # The time ran out before these files had a run: only the failing ones were rerun above.
+                    lease(left);return with_rest(result,run(left))
+            result=run(arguments["tests"])
             return {**result,"partial":True,"skipped_tests":skipped}if files else result
         finally:shutil.rmtree(folder,ignore_errors=True)
 
@@ -329,9 +346,14 @@ class UIPublication:
         # A retry of a failed release runs the page tests that failed last time first (R1): a still-broken retry
         # fails within seconds and takes today's failure path; the full selection then runs as before.
         first=[t for t in (job.get("retry_failed_first")or{}).get("ui")or[]if t in tests and t not in accepted]
+        required=[t for t in tests if t not in accepted]
         try:
-            if first:run(job["job_id"],destination,{**evidence,"tests":first})
-            result=run(job["job_id"],destination,{**evidence,"tests":[t for t in tests if t not in accepted]})
+            if first:
+                try:run(job["job_id"],destination,{**evidence,"tests":first})
+                except RuntimeError as error:
+                    # Only the first ones ran: everything else still has to.
+                    error.ui_unfinished=[t for t in required if t not in first or t in(getattr(error,"ui_unfinished",None)or[])];raise
+            result=run(job["job_id"],destination,{**evidence,"tests":required})
         except RuntimeError as error:
             files=failing_fixtures(str(error),tests)
             if files is None:raise
@@ -354,7 +376,13 @@ class UIPublication:
                 return None
             with self.broker.lock:
                 job.setdefault("ui_verification_history",[]).append({"attempt":attempt,"base_release_id":revision,"rerun":True,"files":files,"result":rerun})
-            result={**rerun,"status":"passed","tests":tests,"rerun":True,"rerun_files":files}
+            left=getattr(error,"ui_unfinished",None)or[]
+            result={**rerun,"status":"passed","tests":[t for t in tests if t not in left],"rerun":True,"rerun_files":files}
+            if left:
+                # The time ran out before these files had a run: only the failing ones were rerun above.
+                rest=self.frontend_tests(job,destination,{**evidence,"tests":left},attempt,revision)
+                if rest is None:return None
+                result=with_rest(result,rest)
         if accepted:result={**result,"status":"accepted_override","tests":tests,"accepted_files":accepted,"override_reason":override["reason"]}
         return result
 

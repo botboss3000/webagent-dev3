@@ -1118,6 +1118,16 @@ class MaintenanceTests(unittest.TestCase):
   self.assertTrue(self.call("build_service_maintenance",{"action":"status"})["drained"])
   self.call("build_service_maintenance",{"action":"resume"})
   result=self.call("v3_build_work",{"action":"begin","task_id":"third-task","summary":"Allowed","mode":"isolated"});self.assertEqual(result["status"],"open")
+ def test_a_pause_outlives_an_installs_drain_and_a_restart(self):
+  act=lambda action,**args:self.call("build_service_maintenance",{"action":action,**args})
+  act("pause",minutes=30,allow_tasks=["mine"]);until=act("status")["pause"]["until"]
+  act("hold",task_id="install");act("drain",task_id="install");self.assertTrue(act("status")["drained"])
+  self.broker.shutdown();self.broker=fixtures.host.Broker(self.state,self.runner)
+  state=act("resume",task_id="install");self.assertEqual((state["drained"],state["pause"]["until"]),(False,until))
+  self.assertIn("paused until",self.broker._queue_pause("other"));self.assertIsNone(self.broker._queue_pause("mine"))
+  act("drain",task_id="install");state=act("unpause")
+  self.assertNotIn("pause",state);self.assertTrue(state["drained"])  # ending a pause never ends an install's drain
+  with self.assertRaises(PermissionError):act("drain",minutes=5)
  def test_app_cannot_open_maintenance_or_override_with_task_id(self):
   app={k:v for k,v in self.trusted.items() if k!="local_caller"}
   with self.assertRaises(PermissionError):self.call("build_service_maintenance",{"action":"drain"},app)
@@ -2263,6 +2273,19 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.assertIn("held by the broker install of task other-maintenance-task",job["waiting_reason"])
             self.call("build_service_maintenance",{"action":"resume","task_id":"other-maintenance-task"})
             self.assertEqual(job["status"],"running");submit.assert_called_once()
+    def test_a_pause_holds_a_check_and_a_release_until_it_ends(self):
+        item,args=self.request();self.broker.resources.enabled=True
+        act=lambda action,**more:self.call("build_service_maintenance",{"action":action,**more})
+        act("pause",minutes=30)
+        release=self.broker.jobs["r"*8]={"job_id":"r"*8,"task_id":"page","operation":"ui_deploy","status":"queued","isolated":True,
+                                         "created_at":1.,"user_id":"codex-local","workspace":"w"}
+        with patch.object(self.broker.pool,"submit")as submit,patch.object(self.broker,"_save"):
+            job=self.broker.jobs[self.call("build_work",args)["job_id"]]
+            submit.assert_not_called()
+            for held in (job,release):
+                self.assertEqual(held["status"],"queued");self.assertIn("the queue is paused until",held["waiting_reason"])
+            del self.broker.jobs["r"*8]
+            act("unpause");self.assertEqual(job["status"],"running");submit.assert_called_once()
     def test_an_uncertain_release_holds_releases_but_checks_still_start(self):
         # 12-18: uncertain release 63689b49 left six jobs from six sessions queued with none running.
         item,args=self.request();self.broker.resources.enabled=True

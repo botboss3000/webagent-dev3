@@ -1197,8 +1197,10 @@ def main():
     prod.add_argument("--bump",choices=("patch","minor","major"),default="patch")
     prod.add_argument("--notes",default="")
     maintenance=commands.add_parser("maintenance")
-    maintenance.add_argument("action",choices=("status","drain","resume","hold","stacks","memory"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator); memory: what the broker holds in memory, by name and type (operator)")
+    maintenance.add_argument("action",choices=("status","drain","resume","hold","pause","unpause","stacks","memory"),help="pause: nothing new starts for --minutes, installs included in between, then the queue goes on by itself; unpause ends it early; stacks: write every broker thread's stack to coordination/diagnostics (operator); memory: what the broker holds in memory, by name and type (operator)")
     maintenance.add_argument("--task-id")
+    maintenance.add_argument("--minutes",type=int,help="pause: how long, 1-1440 (default: the live setting queue_pause_minutes)")
+    maintenance.add_argument("--allow-task",action="append",help="pause: a task whose jobs may still start (repeatable)")
     succ=commands.add_parser("successor",help="hand an open task's draft and claims to a fresh empty replacement task (same chat, no unresolved job)")
     succ.add_argument("task_id",help="the fresh replacement task");succ.add_argument("--from",dest="source",required=True,help="the open task it replaces")
     succ.add_argument("--expected",required=True,help="the replacement's current inputs digest");succ.add_argument("--request-id")
@@ -1374,7 +1376,8 @@ def main():
         print(json.dumps(call("build_service_sidekick",{"action":args.action,**({"reason":args.reason}if args.reason else{}),**({"task":args.task}if args.task else{})}),sort_keys=True))
         return sidekick_wait(args.timeout)if args.wait else 0
     if args.command=="maintenance":
-        print(json.dumps(call("build_service_maintenance",{"action":args.action,**({"task_id":args.task_id} if args.task_id else {})}),sort_keys=True));return 0
+        print(json.dumps(call("build_service_maintenance",{"action":args.action,**({"task_id":args.task_id} if args.task_id else {}),
+            **({"minutes":args.minutes}if args.minutes is not None else{}),**({"allow_tasks":args.allow_task}if args.allow_task else{})}),sort_keys=True));return 0
     if args.command == "_beat":
         beat(args.task_id);return 0
     if args.command == "watch":

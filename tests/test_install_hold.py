@@ -18,7 +18,29 @@ def broker(state=None,jobs=None,owners=()):
     fake._install_owner_times=lambda:owners
     fake._install_wait_fits=lambda job:host.Broker._install_wait_fits(fake,job);fake._start_order=host.Broker._start_order
     fake.wakes=[];fake._wake_queue_at=fake.wakes.append
+    fake._queue_pause=lambda task=None:host.Broker._queue_pause(fake,task)
     return fake
+
+
+class QueuePauseTests(unittest.TestCase):
+    """12-30: an install's resume ended an operator's pause (maintenance drain) with the next change still to install."""
+    def test_a_pause_holds_checks_until_its_time_except_for_named_tasks(self):
+        until=time.time()+600
+        fake=broker({"drained":False,"task_id":None,"pause":{"until":until,"allow_tasks":["mine"],"session":"Speed"}})
+        self.assertIn("paused until",host.Broker._check_held(fake,{"task_id":"other"}))
+        self.assertIn("Speed",host.Broker._check_held(fake,{"task_id":None}))
+        self.assertIsNone(host.Broker._check_held(fake,{"task_id":"mine"}))
+        self.assertEqual(set(fake.wakes),{until})  # the queue looks again by itself when it ends
+        fake=broker({"drained":False,"task_id":None,"pause":{"until":time.time()-1,"allow_tasks":[],"session":None}})
+        self.assertIsNone(host.Broker._check_held(fake,{"task_id":"other"}))
+    def test_the_pause_request_is_bounded_and_defaults_to_the_live_setting(self):
+        new=lambda **args:host.Broker._new_queue_pause(args,{"session_name":"Speed"})
+        with patch.dict(host.CONFIG,{"scheduler":{"queue_pause_minutes":30}}):
+            self.assertAlmostEqual(new()["until"],time.time()+1800,delta=5)
+        self.assertAlmostEqual(new(minutes=5)["until"],time.time()+300,delta=5)
+        self.assertEqual(new(minutes=5,allow_tasks=["a"])["allow_tasks"],["a"])
+        for bad in ({"minutes":0},{"minutes":1441},{"minutes":True},{"minutes":5,"allow_tasks":"a"},{"minutes":5,"allow_tasks":[""]}):
+            with self.assertRaises(ValueError):new(**bad)
 
 
 class InstallHoldTests(unittest.TestCase):
