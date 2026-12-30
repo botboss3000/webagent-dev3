@@ -1795,6 +1795,15 @@ class WorkspaceSnapshotTests(unittest.TestCase):
             self.worker.workspace_snapshot({"job_id":"y","dependency_snapshot":{"decision":"hit","key":"k"*64,"downloads":"d"*64}},self.source,output)
 class TimingDataTests(unittest.TestCase):
     """The data kept to explain a slow build: compile units, processor limits and what else was running."""
+    def test_a_step_finished_after_a_reboot_is_kept_over_older_ones(self):
+        loaded=importlib.util.spec_from_file_location("history_resources",Path(__file__).parents[1]/"build-service/resources.py")
+        resources=importlib.util.module_from_spec(loaded);loaded.loader.exec_module(resources)
+        with tempfile.TemporaryDirectory()as temp:
+            held=resources.Resources(Path(temp),types.SimpleNamespace(),{},clock=lambda:5.0,sampler=lambda:{})
+            held.rows={"old%d"%i:{"state":"finished","finished":1000.0+i,"started_at":100.0+i}for i in range(64)}
+            held.rows["new"]={"state":"running","started_at":900.0,"profile":"p","paused_at":None,"paused_seconds":0,"metrics":{}}
+            held.finish("new",True)
+            self.assertIn("new",held.rows);self.assertNotIn("old0",held.rows);self.assertEqual(len(held.rows),64)
     def test_a_timing_report_is_summarised_before_it_is_pruned(self):
         with tempfile.TemporaryDirectory()as temp:
             path=Path(temp)/"compile_release-1.html"

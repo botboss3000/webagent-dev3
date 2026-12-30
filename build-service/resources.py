@@ -697,7 +697,8 @@ class Resources:
             peak=row.get("metrics",{}).get("peak_memory",0)
             row["diagnostic_complete"]=diagnostic_complete
             if peak>0 and (success or diagnostic_complete):self.profiles[row["profile"]]=(self.profiles.get(row["profile"],[])+[peak])[-20:]
-            completed=sorted((n for n,r in self.rows.items()if r["state"]in {"finished","failed"}),key=lambda n:self.rows[n].get("finished",0))
+            completed=sorted((n for n,r in self.rows.items()if r["state"]in {"finished","failed"}),key=lambda n:self.rows[n].get("started_at",0))
+            # Wall clock: "finished" is monotonic and restarts at a reboot, which kept old rows and dropped new ones.
             for old in completed[:-64]:del self.rows[old]
             if len(self.profiles)>512:self.profiles={k:self.profiles[k]for k in sorted(self.profiles)[-512:]}
             self.persist();self.condition.notify_all()
