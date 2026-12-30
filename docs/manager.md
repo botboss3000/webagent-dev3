@@ -129,6 +129,11 @@ model gives a verdict the text is not stored either, whatever `allow_unreviewed`
 sent again. Each person has `texts_per_day` such reviews a day per agent. They are not on the owner's list; their
 usage counts like that of any review.
 
+Apart from Main Notes an artifact has no text a person can edit: they open, approve, reject or delete it. Their words reach one only through a
+button of a UI element, which sends an ordinary message, and the Tasks panel, which rewrites a plan's checklist.
+The settings page lists all this for the owner under "What gets reviewed when this is on" (`REVIEWED` in
+`web/pages/agent/identity/manager.js`); a new way for a person's words to reach the agent is added there too.
+
 The words of a call or an automation are every text in its arguments, also a single word, and every field name that
 is not one plain word (`manager/src/written.rs`). Left out is only what cannot carry a message: ids and fixed words
 such as `kind` and `status` while they are one short ASCII word, dates, times and cron expressions in numbers, and

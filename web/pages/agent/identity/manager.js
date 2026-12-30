@@ -1,3 +1,4 @@
+import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 import {createActionRow,createConfigForm,createConfigList,createLongTextRow,createNumberRow,createSelectRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
 // The limits an owner may change, in the order shown: name, title, lowest value, unit, hint.
@@ -31,6 +32,27 @@ function renderLimits(body, form, chosen, {defaults, most}, disabled) {
     setDisabled:off=>{for(const [,row] of rows)row.setDisabled(off);},
   };
 }
+// Everything a reviewed person can send the agent, and what is left out (docs/manager.md, "Texts that are not messages").
+const REVIEWED=[
+  ['Messages','typed, dictated, sent while the agent works or from the website widget, events of the widget’s page, and what another agent sends.'],
+  ['Forms and panels','the answers a person gives in the agent’s forms, and what the buttons of a page in Artifacts send.'],
+  ['Pictures and files','as chosen under “Pictures and long files”. Of audio, video and scans only the name and type are checked.'],
+  ['Tasks and plans','new words in the Tasks panel, also when they change the steps of a saved plan.'],
+  ['Main Notes and memories','entries a person writes or approves, and memories they save.'],
+  ['Automations','the instructions and other words of an automation they save.'],
+  ['Outside agents and webhooks','what a person’s outside agent sends or saves here, and webhook events when the agent reads them.'],
+  ['Small texts','chat titles, the focus of /compact, the note sent with a problem report, and a result typed for an interrupted action.'],
+];
+const NOT_REVIEWED='Not reviewed: approving, rejecting, stopping or deleting something, because it carries no words; people’s names, which the agent does not see; and the People panel, which the agent never reads. Other artifacts, such as pages and scripts, have no text a person can edit.';
+function renderScope(body) {
+  const box=document.createElement('details');box.className='review-scope';
+  const summary=document.createElement('summary');summary.textContent='What gets reviewed when this is on';
+  summary.addEventListener('click',event=>{requestTouchVibration(event);});
+  const list=document.createElement('ul');
+  for(const [name,text] of REVIEWED){const item=document.createElement('li'),title=document.createElement('strong');title.textContent=name+': ';item.append(title,text);list.append(item);}
+  const rest=document.createElement('p');rest.textContent=NOT_REVIEWED;
+  box.append(summary,list,rest);body.append(box);
+}
 // Expansion and enablement are independent; prompt saves retain the saved enabled state.
 export function renderManager(content, agent, persist, request, agentId) {
   const settings=agent.manager_incoming_message;
@@ -38,6 +60,7 @@ export function renderManager(content, agent, persist, request, agentId) {
   const {body,toggle,setExpanded}=createSubpage(content,{id:'review-incoming-messages',title:'Review incoming messages',toggleLabel:'Enable incoming-message review'});
   toggle.disabled=!agent.can_manage;
   const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the settings with review on or off. Uses the models of the Message review job on this agent’s Model page. With letting through on, a message reaches the agent unreviewed when no review model answers because of an outage, a usage limit or a time-out. Reviewed pictures are checked by a text model of that job that can see images; without one they are refused. Of a reviewed long file the agent reads only the checked start. Allowed without review, pictures and long files reach the agent whole and only the words are checked.';
+  renderScope(body);
   // The rows save together with the Save button; the header switch saves them with the new state.
   const form=createConfigForm(body,{saveLabel:'Save review settings',onSave:()=>commit(saved.enabled)});
   const list=createConfigList(body,{label:'Incoming-message review settings'});

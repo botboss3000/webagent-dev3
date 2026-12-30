@@ -133,6 +133,14 @@ try{
   assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeReview);
   await page.getByLabel('Acceptance prompt',{exact:true}).fill('Accept relevant requests');
   await page.getByLabel('Reply to a refused message',{exact:true}).fill(' Ask us about clothes. ');
+  // What the review covers is folded above the settings, and opening it saves nothing.
+  const scope=page.locator('.review-scope'),scopeHead=scope.getByText('What gets reviewed when this is on',{exact:true});
+  assert.equal(await scope.getByRole('listitem').first().isVisible(),false);
+  await scopeHead.click();
+  assert.match(await scope.innerText(),/Messages: [\s\S]*Forms and panels: [\s\S]*Artifacts[\s\S]*Pictures and files: [\s\S]*Tasks and plans: [\s\S]*Main Notes and memories: [\s\S]*Automations: [\s\S]*Outside agents and webhooks: [\s\S]*Small texts: [\s\S]*Not reviewed: /);
+  {const box=await scope.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,JSON.stringify(box));}
+  if(process.env.SHOT){await scope.scrollIntoViewIfNeeded();await page.screenshot({path:process.env.SHOT+'scope'+page.viewportSize().width+(light?'light':'dark')+'.png'});}
+  await scopeHead.click();
   await page.getByText('Let messages through when no review model answers',{exact:true}).scrollIntoViewIfNeeded();
   await page.getByLabel('Pictures and long files',{exact:true}).selectOption({label:'Refuse them'});
   for(const name of ['Reply to a refused message','Let messages through when no review model answers','Pictures and long files']){const box=await page.getByLabel(name,{exact:true}).boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,name+' '+JSON.stringify(box));}

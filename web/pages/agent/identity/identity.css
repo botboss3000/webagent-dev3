@@ -61,6 +61,13 @@
 .identity-picture { flex-wrap: wrap; }
 .identity-picture > .list-control, .identity-picture .cfr-actions { flex: 1 1 100%; width: 100%; min-width: 0; }
 
+/* What the review covers, folded above its settings. */
+.review-scope{margin-bottom:16px;font-size:13px;line-height:1.5;color:var(--fg-2);overflow-wrap:anywhere}
+.review-scope summary{display:list-item;padding:10px 0;cursor:pointer;color:var(--fg-1);-webkit-tap-highlight-color:transparent}
+.review-scope ul{display:grid;gap:6px;margin:0;padding-left:20px}
+.review-scope strong{font-weight:600;color:var(--fg-1)}
+.review-scope p{margin:10px 0 0}
+
 /* The message test under the review settings. */
 .ac-hint.review-trial-about{margin-top:24px}
 /* The refused and failed messages under it. */
