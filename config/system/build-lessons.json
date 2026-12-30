@@ -4,13 +4,14 @@
   "lessons": [
     {
       "id": "setting-needs-description",
-      "hint": "Added a live config file or value? Describe each new value in the owner's .settings.json, or give a live file an owner or excluded_files reason in settings-catalog.json. Run check=test test_filter=catalog.",
+      "hint": "Added a live config file or value? Describe each value in the owner's .settings.json, or give the file an owner or excluded_files reason in settings-catalog.json. Removed a file? Remove its entry. Run check=test test_filter=catalog.",
       "moments": [
         "failure"
       ],
       "paths": [],
       "tests": [
-        "catalog::tests::every_live_setting_is_described_or_excluded_with_a_reason"
+        "every_live_setting_is_described_or_excluded_with_a_reason",
+        "every_excluded_file_is_still_a_live_file"
       ],
       "errors": [],
       "evidence": [
@@ -22,8 +23,8 @@
       ],
       "state": "active",
       "approved_by": "user",
-      "approved_at": "2026-12-29",
-      "review_after": "2027-01-28"
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
     },
     {
       "id": "catalog-shape-matches-live",
@@ -33,11 +34,9 @@
       ],
       "paths": [],
       "tests": [
-        "catalog::tests::checkout_catalog_loads_with_unique_valid_settings"
+        "checkout_catalog_loads_with_unique_valid_settings"
       ],
-      "errors": [
-        "called `Result::unwrap()` on an `Err` value:"
-      ],
+      "errors": [],
       "evidence": [
         "job:67ed0853",
         "job:ce7e139d",
@@ -48,8 +47,8 @@
       ],
       "state": "active",
       "approved_by": "user",
-      "approved_at": "2026-12-29",
-      "review_after": "2027-01-28"
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
     },
     {
       "id": "route-needs-row",
@@ -182,6 +181,153 @@
       "approved_by": "user",
       "approved_at": "2026-12-29",
       "review_after": "2027-01-28"
+    },
+    {
+      "id": "import-store-trait",
+      "hint": "Method not found on the store? It usually exists: store methods live in per-area traits (AccountsStore, for example). Import the trait the compiler's help names, or search `trait .*Store` for the method, before adding or renaming one.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "found for struct `webagent_store_host::Store`",
+        "found for struct `store::Store`",
+        "found for reference `&Store`",
+        "found for reference `&StorageStore`",
+        "found for reference `&store::Store`"
+      ],
+      "evidence": [
+        "job:cfeb4fc9",
+        "job:526f3cfc",
+        "job:ce6e393a",
+        "job:242c7f81",
+        "job:6cb78ed3",
+        "job:c08d2e35"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
+    },
+    {
+      "id": "callers-and-fixtures",
+      "hint": "Changed a function's arguments or a struct's fields? Search the whole checkout for its name and update every caller and initializer in one pass, tests and fixtures included; then check again.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "arguments were supplied",
+        "argument was supplied",
+        "in initializer of"
+      ],
+      "evidence": [
+        "job:15561fa9",
+        "job:0a61340c",
+        "job:d61fee0b",
+        "job:5ef18d05",
+        "job:4c55abab",
+        "job:c7421846"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
+    },
+    {
+      "id": "page-test-files",
+      "hint": "Page tests see only web/ and brand/; config/, abilities/ and crates/ are not in their copy. Put the values the test needs in the test itself instead of reading those files.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "no such file or directory, open '/candidate/",
+        "no such file or directory, scandir '/candidate/"
+      ],
+      "evidence": [
+        "job:fa1e090d",
+        "job:4ff18ae9",
+        "job:52fde5b4",
+        "job:3884d05f",
+        "job:f152075e",
+        "job:9ecd4f35"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
+    },
+    {
+      "id": "widget-route-count",
+      "hint": "Added or removed a route website visitors may call? This test counts them (src/api/embed.rs). Change the count only if visitors are meant to reach the route; otherwise take the widget off its row in ROUTES.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [
+        "widget_credentials_reach_only_allowlisted_routes"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:53322c75",
+        "job:0c84e92b",
+        "job:593f9c8f",
+        "job:8c69389f",
+        "job:b3177b1a",
+        "job:ada292a5"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
+    },
+    {
+      "id": "rust-format",
+      "hint": "Formatting is checked on your changed Rust files. Format them with the pinned rustfmt (operators: broker-cycle.py fmt TASK), apply, and run check=fmt before finish.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "fmt findings in this task's changed Rust files"
+      ],
+      "evidence": [
+        "job:c2b32f08",
+        "job:076a6e02",
+        "job:21d12b3c",
+        "job:d02f1faf",
+        "job:1a20d01f"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
+    },
+    {
+      "id": "check-name-exists",
+      "hint": "The check named nothing that exists. Take the package name from the crate's Cargo.toml and the test name from the source; a bare test name also works. Broker Python tests use check=python_test.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "test filter matched no Rust test",
+        "did not match any packages"
+      ],
+      "evidence": [
+        "job:b69fa6ed",
+        "job:7274e6ab"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
     }
   ]
 }
