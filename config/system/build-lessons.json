@@ -1,5 +1,168 @@
 {
-  "_instructions": "Approved hints for building sessions, edited on Admin > Builds > Lessons and checked by build-service/lessons.py and webagent_configuration::build_lessons. Keep enabled false until the file holds lessons someone approved; see docs/build-lessons.md.",
-  "enabled": false,
-  "lessons": []
+  "_instructions": "Approved hints for building sessions, edited on Admin > Builds > Lessons and checked by build-service/lessons.py and webagent_configuration::build_lessons. See docs/build-lessons.md.",
+  "enabled": true,
+  "lessons": [
+    {
+      "id": "setting-needs-description",
+      "hint": "Added a live config file or value? Describe each new value in the owner's .settings.json, or give a live file an owner or excluded_files reason in settings-catalog.json. Run check=test test_filter=catalog.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [
+        "catalog::tests::every_live_setting_is_described_or_excluded_with_a_reason"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:de9647c4",
+        "job:b3eab7c5",
+        "job:b703ab48",
+        "job:d10cdc54",
+        "job:aa479d9a"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    },
+    {
+      "id": "catalog-shape-matches-live",
+      "hint": "Catalog load error? A settings descriptor or settings-catalog entry needs a known type and valid shape, required examples, and pointers that exist in the live file; fix the file and cause named in the error.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [
+        "catalog::tests::checkout_catalog_loads_with_unique_valid_settings"
+      ],
+      "errors": [
+        "called `Result::unwrap()` on an `Err` value:"
+      ],
+      "evidence": [
+        "job:67ed0853",
+        "job:ce7e139d",
+        "job:e1c1f368",
+        "job:4254cd4c",
+        "job:dcda6c1d",
+        "job:9571819c"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    },
+    {
+      "id": "route-needs-row",
+      "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it; the error lists routes without a row.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [
+        "api::credential_routes::tests::every_route_is_classified"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:d2c7d45c",
+        "job:57695a27",
+        "job:511f8af1",
+        "job:b3177b1a"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    },
+    {
+      "id": "route-guard-table",
+      "hint": "Added or changed a signed-in route? Regenerate src/api/route_guard_table.rs so its signed-in route list matches ROUTES; the error lists the routes out of step.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [
+        "api::credential_routes::tests::route_guard_list_matches_signed_in_routes"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:33fa4f0a",
+        "job:00d3e1d2",
+        "job:80f0c658",
+        "job:8d85c0f1"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    },
+    {
+      "id": "cargo-lock-update",
+      "hint": "Changed a Cargo.toml? Update Cargo.lock to match: add the new dependency to that crate's [[package]] block and add any new workspace crate. Builds run cargo --locked.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "cannot update the lock file /build/Cargo.lock because --locked was passed"
+      ],
+      "evidence": [
+        "job:b47729d2",
+        "job:eca7b654",
+        "job:63c32606",
+        "job:c3063e61",
+        "job:5c0931c3"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    },
+    {
+      "id": "component-gallery-manifest",
+      "hint": "Added or moved a folder under web/components? Add its entry to the manifest in web/components/components.js; the gallery test compares folders on disk with that manifest.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [
+        "the gallery lists exactly the component folders on disk"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:b27b4a94",
+        "job:200c3f59",
+        "job:552665ba"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    },
+    {
+      "id": "reply-panel-check",
+      "hint": "Changing the reply panel? Run ui_test on web/chat/core/reply-panel.browser.test.cjs: it checks the phone Dismiss chip at the top right, composer hiding only with body.kb-open, and sizes matching the Tasks panel.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "web/chat/core/reply-panel*"
+      ],
+      "tests": [
+        "reply panel mobile dark",
+        "reply panel mobile light"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:d125e872",
+        "job:50a23b9a",
+        "job:fa0146a3"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-29",
+      "review_after": "2027-01-28"
+    }
+  ]
 }
