@@ -2273,6 +2273,40 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.assertIn("held by the broker install of task other-maintenance-task",job["waiting_reason"])
             self.call("build_service_maintenance",{"action":"resume","task_id":"other-maintenance-task"})
             self.assertEqual(job["status"],"running");submit.assert_called_once()
+    def test_the_same_passed_check_is_answered_from_its_result_and_a_failed_one_runs_with_a_hint(self):
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker.pool,"submit"):
+            first=self.broker.jobs[self.call("build_work",args)["job_id"]]
+            result={"task_id":item["task_id"],"job_id":first["job_id"],"status":"completed"}
+            def end(job,status):
+                self.broker.active_jobs.discard(job["job_id"])
+                job.update(status=status,finished_at=time.time(),check_result={**result,"job_id":job["job_id"],"status":status})
+            end(first,"completed")
+            again=self.call("build_work",{**args,"request_id":"second-request"})
+            self.assertEqual((again["job_id"],again["reused"]),(first["job_id"],True))
+            # Off, it runs again; a failed check always does, and says so.
+            with patch.dict(fixtures.host.CONFIG["scheduler"],{"check_reactions":{"reuse_passed":False}}):
+                third=self.call("build_work",{**args,"request_id":"third-request"})
+            self.assertNotEqual(third["job_id"],first["job_id"]);self.assertNotIn("reused",third)
+            end(self.broker.jobs[third["job_id"]],"failed")
+            fourth=self.call("build_work",{**args,"request_id":"fourth-request"})
+            self.assertEqual(self.broker.jobs[fourth["job_id"]]["status"],"running")
+            self.assertIn(fixtures.host.SAME_CHECK_HINT,fourth["note"])
+    def test_speed_hints_name_broad_filters_missing_compiles_and_wide_changes(self):
+        host=fixtures.host;on={"hints":True,"split_areas":3};item={"task_id":"hint-task"}
+        hints=lambda task,selected=None,parts=None,changed=(),settings=on:self.broker._check_hints(item,task,selected,parts,changed,False,settings)
+        self.assertEqual(hints("test","tests::"),[host.BROAD_FILTER_HINT])
+        self.assertEqual(hints("combined",None,["compile:live","test:route,test"]),[host.BROAD_FILTER_HINT])
+        self.assertEqual(hints("test","route::tests"),[])
+        rust=["v3/crates/modules/billing/src/a.rs"]
+        self.assertEqual(hints("crate",changed=rust),[])
+        self.assertEqual(hints("test","billing",changed=rust),[host.COMPILE_FIRST_HINT])
+        self.assertEqual(hints("test","billing",changed=rust),[])  # once per task
+        wide=rust+["v3/crates/modules/files/src/b.rs","v3/web/admin/pages/x.js","v3/docs/a.md","v3/tests/test_a.py"]
+        self.assertEqual(len(host.change_areas(wide)),3)
+        self.assertEqual(hints("test","tests::",changed=wide,settings={**on,"hints":False}),[])
+        self.assertEqual(hints("ui_test",changed=wide),[host.SPLIT_CHANGE_HINT])
+        for text in (host.SAME_CHECK_HINT,host.BROAD_FILTER_HINT,host.COMPILE_FIRST_HINT,host.SPLIT_CHANGE_HINT):self.assertLessEqual(len(text),240)
     def test_a_pause_holds_a_check_and_a_release_until_it_ends(self):
         item,args=self.request();self.broker.resources.enabled=True
         act=lambda action,**more:self.call("build_service_maintenance",{"action":action,**more})

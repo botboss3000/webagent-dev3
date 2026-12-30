@@ -925,6 +925,30 @@ def rejection_kind(error, text):
 
 
 
+# Speed hints (README "Speed hints and reused check results"): the user approved each wording on 2026-12-30.
+SAME_CHECK_HINT="This exact code already has a result for this check. Use that result, or change the code before checking again."
+BROAD_FILTER_HINT=("This filter matches a large part of the test suite and can take as long as all of it. Name the test or module you "
+                   "changed, or run the full test check once.")
+COMPILE_FIRST_HINT=("Run a crate check first. It compiles only the packages you changed and finds compile errors before a longer test check.")
+SPLIT_CHANGE_HINT=("This change touches several unrelated areas, so most tests must run. If the parts work on their own, release them "
+                   "separately.")
+
+
+def broad_test_filter(value):
+    """Whether one name of a test filter says nothing but "a test": nearly every Rust unit test sits in a module tests."""
+    return any(not set(name.strip(":").split("::"))-{"","t","te","tes","test","tests"}for name in value.split(","))
+
+
+def change_areas(paths):
+    """The separate parts of the app a change touches: module crates, page folders and abilities; docs and tests are none."""
+    depth={"crates":3,"web":3,"abilities":3,"src":2,"build-service":1}
+    areas=set()
+    for path in paths:
+        parts=path.removeprefix("v3/").split("/")
+        if parts[0]in depth and len(parts)>1:areas.add("/".join(parts[:-1][:depth[parts[0]]]))
+    return areas
+
+
 def session_name(trusted):
     """The chat title the runtime attached for the caller, bounded to one plain line."""
     name=trusted.get("session_name")
@@ -3579,16 +3603,19 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if traces:
             # A sidekick attempt does not use up the lease: the run here gets the time that was left before it.
             lease_left=job["lease_until"]-time.time()if "lease_until"in job else None
+            attempt=time.monotonic()
             remote=self.executor.sidekick_ui(job,arguments,timeout)
             if remote is not None:return remote
             if lease_left is not None and not job.get("revoked"):job["lease_until"]=max(job["lease_until"],time.time()+lease_left)
+            self.job_context.uncounted=getattr(self.job_context,"uncounted",0.0)+time.monotonic()-attempt
         name="webagent-build-"+CONFIG["instance"]+"-"+uuid.UUID(job["job_id"]).hex+"-"+phase+"-"+uuid.uuid4().hex[:8]
         cpus=arguments[arguments.index("--cpus")+1]if "--cpus"in arguments else"1"
         # A parallel run's memory is measured apart from serial runs (serial keeps its existing profile).
         profile=kind+":"+hashlib.sha256((Path(CONFIG["service_dir"])/"ui_policy.py").read_bytes()).hexdigest()+":"+image+(":files="+cpus if cpus!="1"else"")
         # Resource admission and execution have separate bounded budgets. Queue
         # contention must not silently consume the fixture's execution allowance.
-        resources.enter(name,job,phase,profile,kind,timeout=timeout)
+        waited=time.monotonic();resources.enter(name,job,phase,profile,kind,timeout=timeout)
+        self.job_context.uncounted=getattr(self.job_context,"uncounted",0.0)+time.monotonic()-waited
         deadline=time.monotonic()+timeout
         identity=None;success=False;oom=False
         # How much processor time a UI test run takes, and what else was running: kept in the job's ui_test_usage.
@@ -3998,8 +4025,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         probe=(job or {}).get("check_source")=="published"
         reader=Runner.ui_tree_reader(Path(root));traces=None
         def trace_key(test):
+            # The policy version too: raising ui_policy.VERSION voids traced passes, whose file lists came from its rules.
             return hashlib.sha256(canonical({"test":test,"image":image,"recipe":serial,"recipe_sha256":recipe_sha256,
-                "environment":environment})).hexdigest()
+                "environment":environment,"policy":evidence.get("test_inputs",{}).get(test,{}).get("version")})).hexdigest()
         def traced_pass(test):
             # A fixture whose reads the static graph cannot bound is reused only while every
             # file one of its passing runs read (and every folder it listed) is byte-identical.
@@ -4080,20 +4108,20 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             # Copy, unstamp and open the UI trees (release.ui_test_mount); a broker install trial runs the same code.
             mount=release.ui_test_mount(root,STATE/"ui-test-mounts",UI_TRACER)
             waived_ids={(w["test"],w["name"])for w in waivers}
-            # One time limit for all runs together. It moves later only by what index_command gave back to the job's
-            # lease: a wait for room, or a sidekick attempt that did not count.
+            # One time limit for all runs together. It moves later only by what index_command says did not count: a wait
+            # for room, or a sidekick attempt without a result. Never by the lease, which the app renews on its own.
             limit=self.ui_test_timeout(pending);deadline=time.monotonic()+limit
             try:
                 for start in range(0,len(pending),UI_TEST_BATCH):
                     batch=pending[start:start+UI_TEST_BATCH];left=deadline-time.monotonic()
-                    began=time.monotonic();lease=(job or {}).get("lease_until")
+                    self.job_context.uncounted=0.0
                     try:
                         if start and left<30:
                             raise TimeoutError("fixed build task timeout after %ds; stage %s"%(limit,(job or {}).get("phase")or"ui_test"))
                         try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,batch,concurrency),
                             timeout=min(self.ui_test_timeout(batch),left)if start else self.ui_test_timeout(batch),kind="ui_test",traces=True)
                         finally:
-                            if lease is not None:deadline+=max(0,min(job["lease_until"]-lease,time.monotonic()-began))
+                            deadline+=self.job_context.uncounted
                     except TimeoutError as error:
                         # Failing tests of an earlier run are the finding; the files left are run after their rerun.
                         if errors:unfinished=pending[start:];break
@@ -9999,8 +10027,8 @@ class Broker:
         pause=self._maintenance().get("pause")
         if not pause or time.time()>=pause["until"] or task_id is not None and task_id in pause["allow_tasks"]:return None
         self._wake_queue_at(pause["until"])
-        return "the queue is paused until %s (by session %s): starts by itself then"%(
-            time.strftime("%H:%M",time.localtime(pause["until"])),pause.get("session")or"unknown")
+        return "the queue is paused until %s%s: starts by itself then"%(time.strftime("%H:%M",time.localtime(pause["until"])),
+            " (by session %s)"%pause["session"]if pause.get("session")else"")
     def _drain_fast_lane_open(self):
         """While a broker install drains and still waits on a long job (a build or deploy), fast releases keep starting:
         the install waits for that job anyway. Once no long job runs nothing new starts, so the install is never
@@ -11159,7 +11187,7 @@ class Broker:
                 elif job.get("isolated"):
                     # A release that something else holds names that hold; a full slot is its reason only when nothing
                     # else holds it (#426: six releases said "slot" while they waited for an install's own release).
-                    self._waiting(job,self._queue_pause(job.get("task_id")) or self._release_held(job,owners) or self._audit_queue_wait(job) or full)
+                    self._waiting(job,(None if any(job.get("task_id")==task for task,_at in owners)else self._queue_pause(job.get("task_id"))) or self._release_held(job,owners) or self._audit_queue_wait(job) or full)
             return
         self._adopt_between_jobs()
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
@@ -13194,7 +13222,8 @@ class Broker:
             first = set(self._install_owner())
             pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
             head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
-                         and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
+                         and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs
+                         and self._queue_pause(job.get("task_id")) is None), None)
             if head is None or not self._merge_eligible(head):
                 return None
             # A new verdict (a split sends the next check to the older half) also changes what to check.
@@ -13927,7 +13956,7 @@ class Broker:
         """The queued releases of every kind in start order. Caller holds the lock."""
         # Filtered first: the job map holds thousands of finished records and this runs every EARLY_REVIEW_SECONDS.
         queued = [job for job in self.jobs.values() if job.get("status") == "queued" and job.get("operation") in RELEASE_OPERATIONS
-                  and job["job_id"] not in self.active_jobs]
+                  and job["job_id"] not in self.active_jobs and self._queue_pause(job.get("task_id")) is None]
         if len(queued) < 2:
             return queued
         first = set(self._install_owner())
@@ -17815,6 +17844,34 @@ class Broker:
         CONFIG["scheduler"].update(proof["values"])
         return result
 
+    @staticmethod
+    def _check_reactions():
+        """scheduler.check_reactions as it is now (README "Speed hints and reused check results")."""
+        policy=CONFIG.get("scheduler",{}).get("check_reactions")
+        return {**_config_module.scheduler_defaults()["check_reactions"],**(policy if isinstance(policy,dict)else{})}
+
+    def _same_check(self,task_id,signature,trusted,workspace):
+        """The newest finished check of this task with the same source, kind and selection, else None."""
+        return max((j for j in self.jobs.values()if j.get("operation")=="check"and j.get("task_id")==task_id
+                    and j.get("check_signature")==signature and j.get("status")in{"completed","failed"}and self._owned(j,trusted,workspace)),
+                   key=lambda j:j.get("finished_at")or 0,default=None)
+
+    def _check_hints(self,item,task,selected,parts,changed,failed_before,settings):
+        """The speed hints for this check request, at most two (user-approved wording). Advice only: the check runs as asked.
+        The two about the whole change are shown once per task, in item["speed_hints"]."""
+        if not settings["hints"]:return[]
+        hints=[];shown=item.setdefault("speed_hints",[])
+        filters=([selected]if selected else[])+[part[5:]for part in parts or()if part.startswith("test:")]
+        if failed_before:hints.append(SAME_CHECK_HINT)
+        if any(broad_test_filter(name)for name in filters):hints.append(BROAD_FILTER_HINT)
+        compiled=any(j.get("operation")=="check"and j.get("task_id")==item.get("task_id")and j.get("check_task")in{"check","crate","clippy","test","combined"}
+                     and j.get("status")in{"completed","failed"}for j in self.jobs.values())
+        if"compile"not in shown and task in{"test","combined"}and not compiled and any(p.endswith(".rs")for p in changed):
+            hints.append(COMPILE_FIRST_HINT);shown.append("compile")
+        if"split"not in shown and len(change_areas(changed))>=settings["split_areas"]:
+            hints.append(SPLIT_CHANGE_HINT);shown.append("split")
+        return hints[:2]
+
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
         if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","decisions","fmt_write"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
@@ -17946,6 +18003,11 @@ class Broker:
                 lint_paths=[name[3:]for name in changed if name.endswith(".rs")and(root/name).is_file()]
                 # #339: a crate outside the workspace is refused here, not after the queue.
                 if task=="crate"and lint_paths:executor_module.crate_packages(root/"v3",lint_paths,[])
+            settings=self._check_reactions();same=None
+            if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}and source=="draft"and not then_release and not fmt_write:
+                same=self._same_check(task_id,request_signature,trusted,workspace)
+                if same and settings["reuse_passed"]and same["status"]=="completed"and same.get("check_result"):
+                    return {**same["check_result"],"reused":True,"note":SAME_CHECK_HINT+" It passed as job "+same["job_id"]+"; nothing ran again."}
             changed_paths=None
             if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}:
                 # UI fixtures are selected by the task's changed paths, as a release selects them.
@@ -17955,6 +18017,7 @@ class Broker:
                 raise ValueError("This task already has pending execution")
             # A new check would replace the one the pending release is waiting for (finish reads the latest check).
             self._then_release_frozen(item,"A new check")
+            hints=self._check_hints(item,task,selected,parts,changed_paths or(),bool(same and same["status"]=="failed"),settings)
             ownership_value=None
             if self.scheduler.mode=="enforce":
                 if task in {"dependencies","runtime_readability"}:
@@ -17995,7 +18058,7 @@ class Broker:
         if request_id:
             return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
                     **({"superseded_job_ids":superseded,"superseded_note":"Cancelled this task's older queued check of the same kind; this check took its queue place."}if superseded else{}),
-                    **({"note":"Edit nothing in this task until the check ends: an edit makes its result stale."}if task_id is not None else{}),
+                    "note":" ".join(["Edit nothing in this task until the check ends: an edit makes its result stale.",*hints]),
                     **({"merge_note":merge_parts_note(parts)}if merge_parts_note(parts)else{})}
         # Legacy synchronous callers wait outside the coordination lock.
         deadline=time.monotonic()+timeout
@@ -21578,6 +21641,8 @@ class Broker:
                     before=self._maintenance();pause=before.pop("pause",None)
                     if args["action"]in("pause","unpause"):
                         state=before;pause=self._new_queue_pause(args,trusted)if args["action"]=="pause"else None
+                        if pause and not pause["session"]:  # a local operator's call carries no chat: its --task-id names one
+                            pause["session"]=task_session(self._task_named(args.get("task_id")))
                     else:
                         state={"drained":args["action"]=="drain","task_id":args.get("task_id") if args["action"]in("drain","hold") else None,
                                **({"held":True,"since":time.time()}if args["action"]=="hold"else{})}
@@ -21590,7 +21655,9 @@ class Broker:
                                    session_name=session_name(trusted),session_id=trusted["session_id"])
                     if not state["drained"] and not state.get("held"):
                         self._start_next()
-                return {**self._maintenance(),"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
+                shown=self._maintenance()
+                if shown.get("pause")and time.time()>=shown["pause"]["until"]:shown.pop("pause")
+                return {**shown,"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
             read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_build_audit","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
             # Isolated task work (edits, checks, finish) is admitted while drained; _start_next holds its jobs until resume.

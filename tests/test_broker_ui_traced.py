@@ -1,4 +1,5 @@
 """A UI fixture whose reads the import graph cannot bound reuses its pass while every file it read is unchanged."""
+import contextlib
 import json
 import os
 import shutil
@@ -291,12 +292,13 @@ class BatchTests(unittest.TestCase):
             self.case.run_tests()
         self.assertEqual(2, len(self.ran))
 
-    def test_the_runs_share_one_time_limit_that_only_a_given_back_lease_moves(self):
+    def test_the_runs_share_one_time_limit_that_only_uncounted_time_moves(self):
         clock = [1000.0]
         def spend(seconds, back=0):
             def step():
                 clock[0] += seconds
-                self.case.job["lease_until"] += back
+                self.case.job["lease_until"] += 180  # the app renews its checks' leases all the time: no reason to run longer
+                self.case.runner.job_context.uncounted += back
                 return "ok"
             return step
         self.case.job.update(lease_until=5000, phase="frontend_tests")
@@ -436,6 +438,19 @@ class ParallelFixtureFilesTests(unittest.TestCase):
             with patch.object(host, "CONFIG", config), self.assertRaises(PermissionError):
                 runner.index_command(argv, timeout=60, kind="ui_test", traces=True)
             self.assertAlmostEqual(entered[-1], expected, delta=5)
+        # The time an attempt without a result and a wait for room took is told to the shared limit of a page-test run.
+        clock = [1000.0]
+        def attempt(job, *a):
+            clock[0] += 90
+        def enter(*a, **k):
+            clock[0] += 30
+        def create(*a, **k):
+            raise RuntimeError("stop here")
+        runner.executor.sidekick_ui, resources.enter, runner.job_context.uncounted = attempt, enter, 0.0
+        with patch.object(host, "CONFIG", config), patch.object(host.time, "monotonic", lambda: clock[0]), \
+                patch.object(runner, "command", create), contextlib.suppress(RuntimeError):
+            runner.index_command(argv, timeout=60, kind="ui_test", traces=True)
+        self.assertEqual(runner.job_context.uncounted, 120)
 
 
 if __name__ == "__main__":

@@ -13,11 +13,11 @@ def memory_policy_digest(policy):
  return hashlib.sha256(json.dumps(memory_policy(policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()
 CPU_KEYS={"cpu_budget_millis","cpu_priority"}
 # Build tuning (see build-service/README.md "Tuning settings"); when each is taken over: how_applied.
-TUNING_KEYS={"cargo_build_jobs","test_threads","suite_side_threads","ui_test_concurrency","release_cpu_shares","early_confined_jobs","cpu_floor_millis","cpu_phase_weights","phase_pids_limit"}
+TUNING_KEYS={"cargo_build_jobs","test_threads","filtered_test_threads","suite_side_threads","ui_test_concurrency","release_cpu_shares","early_confined_jobs","cpu_floor_millis","cpu_phase_weights","phase_pids_limit"}
 def validate_tuning(policy):
  """Bound build parallelism and CPU sharing; values outside these ranges are refused."""
  cores=os.cpu_count()or 1
- for key,low,high in [("cargo_build_jobs",1,64),("test_threads",1,64),("suite_side_threads",0,64),("ui_test_concurrency",1,8),("release_cpu_shares",2,1024),("early_confined_jobs",1,64),("phase_pids_limit",256,16384)]:
+ for key,low,high in [("cargo_build_jobs",1,64),("test_threads",1,64),("filtered_test_threads",1,64),("suite_side_threads",0,64),("ui_test_concurrency",1,8),("release_cpu_shares",2,1024),("early_confined_jobs",1,64),("phase_pids_limit",256,16384)]:
   if type(policy.get(key))is not int or not low<=policy[key]<=high:raise ValueError("Invalid build tuning: "+key)
  floors=policy.get("cpu_floor_millis")
  if not isinstance(floors,dict)or "default"not in floors or any(not isinstance(k,str)or type(v)is not int or not 100<=v<=cores*1000 for k,v in floors.items()):raise ValueError("Invalid build tuning: cpu_floor_millis")
@@ -164,7 +164,7 @@ def ignored_keys(value):
 # Computed by validate() from the service and source accounts, never read from the file.
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 # Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
-SCHEDULER_KEYS=frozenset({"queue_pause_minutes","audit_timing","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
+SCHEDULER_KEYS=frozenset({"check_reactions","filtered_test_threads","queue_pause_minutes","audit_timing","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
 # Unknown scheduler keys a lenient validate let through in this process (load() names them once).
 NEWER_KEYS_SEEN=set()
 def validate(value,newer_keys=()):
@@ -335,6 +335,12 @@ def validate(value,newer_keys=()):
  for key in AUDIT_TIMING_SWITCHES:
   if type(timing.get(key,True))is not bool:raise ValueError("Invalid audit_timing policy: "+key)
  policy["audit_timing"]=timing
+ reactions=policy.get("check_reactions",{})
+ if not isinstance(reactions,dict)or set(reactions)-{"hints","reuse_passed","split_areas"}:raise ValueError("Invalid check_reactions policy")
+ reactions={**scheduler_defaults()["check_reactions"],**reactions}
+ if any(type(reactions[key])is not bool for key in("hints","reuse_passed"))or type(reactions["split_areas"])is not int or not 2<=reactions["split_areas"]<=100:
+  raise ValueError("Invalid check_reactions policy")
+ policy["check_reactions"]=reactions
  # Merged releases (build-service/README.md "Merged releases"): off unless exactly true; 1 member turns merging off too.
  if type(policy.get("merge_queued_releases",False))is not bool:raise ValueError("Invalid scheduler policy: merge_queued_releases")
  if type(policy.get("early_confined",False))is not bool:raise ValueError("Invalid scheduler policy: early_confined")
@@ -446,7 +452,7 @@ ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","
  "package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes",
  "install_release_grace_seconds","install_drain_seconds","park_after_minutes","orphan_after_seconds","closeout_grace_seconds",
  "registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","retention_days",
- "queue_pause_minutes","slow_hold_seconds","slow_hold_report_gap_seconds","candidate_tasks","cancelled_draft_keep_seconds","page_release_keep_seconds",
+ "check_reactions","filtered_test_threads","queue_pause_minutes","slow_hold_seconds","slow_hold_report_gap_seconds","candidate_tasks","cancelled_draft_keep_seconds","page_release_keep_seconds",
  "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward","audit_timing",
  "install_safety","production","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})
 # One job must see one value from start to end (thread counts are part of a kept test result's identity, the others say

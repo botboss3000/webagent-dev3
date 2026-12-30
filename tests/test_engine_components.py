@@ -130,7 +130,7 @@ class EngineTests(unittest.TestCase):
             job={"job_id":str(uuid.uuid4()),"test_filter":"engine_components::"};blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}"})
             worker.check(job,blob,"test",60,lambda path,data:fixtures.host.release.extract(path,data,fixtures.host.context_digest))
             runtime=worker.phase.call_args_list[-1].args[5]
-            self.assertEqual(runtime,["cargo","test","--locked","--offline","engine_components::","--","--test-threads=1","--nocapture"])
+            self.assertEqual(runtime,["cargo","test","--locked","--offline","--no-fail-fast","engine_components::","--","--test-threads=8","--nocapture"])
             self.assertNotIn("engine_components::",worker.phase.call_args_list[0].args[5])
             certificate=json.loads((Path(temporary)/"verification-certificates"/(job["verification_key"]+".json")).read_text())
             self.assertEqual(certificate["binding"]["source_sha256"],worker.verification_source(blob))
@@ -153,7 +153,7 @@ class EngineTests(unittest.TestCase):
             job={"job_id":str(uuid.uuid4()),"test_filter":names};blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}"})
             worker.check(job,blob,"test",60,lambda path,data:fixtures.host.release.extract(path,data,fixtures.host.context_digest))
             runs=[call.args[5]for call in worker.phase.call_args_list[1:]]
-            self.assertEqual(runs[0],["cargo","test","--locked","--offline","--","--exact","a::tests::one","b::tests::two","c::tests::three","--test-threads=4","--nocapture"])
+            self.assertEqual(runs[0],["cargo","test","--locked","--offline","--no-fail-fast","--","--exact","a::tests::one","b::tests::two","c::tests::three","--test-threads=8","--nocapture"])
             self.assertEqual(runs[1],["cargo","test","--locked","--offline","--","--exact","b::tests::two","--test-threads=1","--nocapture"])
             self.assertEqual(job["rerun_passed_alone"],["b::tests::two"])
             # Issue 326: bare test function names never equal a full path, so a list with one matches by substring.
@@ -162,7 +162,7 @@ class EngineTests(unittest.TestCase):
             job={"job_id":str(uuid.uuid4()),"test_filter":"revise_refiles,resolve_skips"}
             worker.check(job,blob,"test",60,lambda path,data:fixtures.host.release.extract(path,data,fixtures.host.context_digest))
             runs=[call.args[5]for call in worker.phase.call_args_list[1:]]
-            self.assertEqual(runs[0],["cargo","test","--locked","--offline","--","revise_refiles","resolve_skips","--test-threads=4","--nocapture"])
+            self.assertEqual(runs[0],["cargo","test","--locked","--offline","--no-fail-fast","--","revise_refiles","resolve_skips","--test-threads=8","--nocapture"])
             self.assertEqual(runs[1],["cargo","test","--locked","--offline","--","--exact","tests::resolve_skips","--test-threads=1","--nocapture"])
             self.assertEqual(job["rerun_passed_alone"],["tests::resolve_skips"])
     def test_fmt_and_clippy_report_only_the_task_changed_files(self):

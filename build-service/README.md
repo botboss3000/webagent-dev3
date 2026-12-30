@@ -505,6 +505,8 @@ compare stage times. The build-speed keys:
 | `cargo_build_jobs` | 10 | 1–64 | `CARGO_BUILD_JOBS` for engine compiles and tests (plugin and workspace builds keep 3). |
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
+| `filtered_test_threads` | 8 | 1–64 | Tests a filtered check (`test_filter`, `test:<filter>`) runs at once; a test that fails is run again alone before it counts. 1 runs them one by one, without that rerun. Live. |
+| `check_reactions` | see right | | Speed hints and reused check results (section of that name): `hints` (true), `reuse_passed` (true), `split_areas` (5, 2–100: from how many separate areas a change gets the split hint). Live. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
@@ -760,7 +762,7 @@ told from a port (`host:8081/path@x`); IPv6 hosts (`[::1]:8081/@x`) are never ma
 
 `buildctl.py maintenance pause [--minutes N] [--allow-task TASK ...]` lets running jobs finish and starts no new check or
 release until the time is up; then the queue goes on by itself. Without `--minutes` it lasts `scheduler.queue_pause_minutes`
-(60, live). `--allow-task` names tasks whose jobs may still start, in their usual order. `maintenance unpause` ends it early,
+(60, live). `--allow-task` names tasks whose jobs may still start, in their usual order; `--task-id` names your own task, whose session waiting jobs then name. `maintenance unpause` ends it early,
 a new `pause` replaces it, and `maintenance status` shows it (`pause`: `until`, `allow_tasks`, `session`). Waiting jobs keep
 their places and say "the queue is paused until HH:MM". Editing, finishing and requesting checks go on, and broker installs
 run. Unlike `drain` and `hold`, which belong to an install and end with its resume, a pause is kept in `maintenance.json`
@@ -1183,7 +1185,7 @@ Compiler checking, test compilation, test execution and release compilation use 
 
 Local operators may explicitly request compiler_memory_cap=4026531840 for checks or coordinated releases. Only engine compile_test/compile_release phases use it; runtime tests and publication retain their normal profiles. Admission retains the configured host reserve and requires actual kernel memory.max readback and zero swap allowance before compiler execution. Receipts record requested/observed cap, recipe, container identity, peak and OOM counters. Any OOM is a failed check and cannot calibrate successful memory history. Omission preserves normal uncapped behavior.
 
-Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names run side by side: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work. A list failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
+Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work. The matching tests run `scheduler.filtered_test_threads` (8, live) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
 
 check=fmt with `fmt_write: true` (`buildctl check --check fmt --fmt-write`, #180) runs rustfmt without `--check` on the check's copy and,
 when the draft is unchanged at the end, writes the formatted text of the task's own changed Rust files (`lint_paths`, nothing else)
@@ -3734,6 +3736,18 @@ Checks retain isolated source capture, ownership, input-integrity validation,
 compiler ceilings and resource admission. They do not deploy, promote source or
 start documentation/index maintenance. They supplement applicable tests and
 optimized linked/live equivalence; release gates still apply.
+
+### Speed hints and reused check results
+
+A check request is answered from what the broker already knows (`scheduler.check_reactions`, live):
+
+- **Reused result** (`reuse_passed`): when the task's newest finished check with the same source, kind, selection and options
+  passed, its result is returned with `reused: true` and that job's id, and nothing runs. A check that carries `then_release`
+  or `fmt_write`, a published-source probe, a dependency step and a failed or cancelled check always run.
+- **Speed hints** (`hints`): at most two sentences added to the reply's `note`: the same code already failed this check, a
+  filter that names nothing but "tests" (`broad_test_filter`), Rust changed and the task has no finished compile yet, or the
+  change touches `split_areas` or more separate module crates, page folders or abilities. The last two are shown once per
+  task. A hint never changes, delays or refuses the check. The wording is in `host.py`; the user approves each change to it.
 
 ### Combined checks
 

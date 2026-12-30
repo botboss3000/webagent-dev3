@@ -73,7 +73,7 @@ class FakeCargo:
         probe = output / "target" / "debug" / "deps" / "written-by-a-test"
         probe.parent.mkdir(parents=True, exist_ok=True); probe.write_text("test wrote this")
         if argv[:2] == ["sh", "-c"]:
-            files = [line.split("&& ", 1)[1].split()[0] for line in argv[2].splitlines() if line.startswith("cd ")]
+            files = [line.split("&& ", 1)[1].split()[0] for line in argv[2].splitlines() if line.lstrip("(").startswith("cd ")]
             bodies = [(output / f.removeprefix("/output/")).read_bytes() for f in files if "app-" in f]
             self.case["tests_from"] = "copies"
         else:

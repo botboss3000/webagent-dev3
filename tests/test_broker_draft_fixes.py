@@ -272,6 +272,7 @@ class FixedHelperTests(unittest.TestCase):
         self.assertNotIn("--exact", argv("tools::"))
         self.assertIn("--exact", argv("tools::one,engine::runs::one"))
         self.assertIn("--exact", argv("tools::one", 1, ["tools::one"]))
+        self.assertIn("--test-threads=8", argv("tools", 8))  # a single filter runs side by side as well
 
     def test_the_installer_takes_a_broker_file_as_large_as_a_draft_may_hold(self):
         spec = importlib.util.spec_from_file_location("fixes_install", Path(host.__file__).with_name("install.py"))

@@ -397,7 +397,7 @@ def package_cap(value):
     return value
 
 RERUN_TESTS_LIMIT=16
-RERUN_TEST_THREADS=4
+FILTERED_TEST_THREADS=8  # scheduler.filtered_test_threads
 
 def test_filter(value):
     """Allow a bounded Rust unit-name substring, or a comma-separated list of up to 16 test names
@@ -410,16 +410,17 @@ def test_filter(value):
     return value
 
 def test_run_argv(selected,threads=1,names=None):
-    """cargo test argv: a single filter as a substring; a list run side by side.
+    """cargo test argv: a single filter as a substring, or a list; the matching tests run threads at a time.
 
     A list whose names are all test paths (tests::name, as failing_tests gives them) and the
     rerun-alone names match exactly; a list with any bare name (a test function name, which never
     equals its full path tests::name) or a module ending in :: (tools::, every test in it; issue 330) matches every
-    name as a substring (issue 326)."""
-    base=["cargo","test","--locked","--offline"]
+    name as a substring (issue 326). Side by side, a failure may pass alone afterwards, so the run goes on to every
+    test executable (--no-fail-fast): the ones after the failing one must have run too."""
+    base=["cargo","test","--locked","--offline",*(["--no-fail-fast"]if selected is not None and threads>1 else[])]
     if selected is None:return base+["--","--test-threads=1"]
     listed=names if names is not None else selected.split(",")
-    if names is None and len(listed)==1:return base+[selected,"--","--test-threads=1","--nocapture"]
+    if names is None and len(listed)==1:return base+[selected,"--","--test-threads=%d"%threads,"--nocapture"]
     exact=["--exact"]if names is not None or all("::"in name and not name.endswith("::")for name in listed)else[]
     return base+["--",*exact,*listed,"--test-threads=%d"%threads,"--nocapture"]
 
@@ -459,6 +460,12 @@ def failure_log_excerpt(log,limit=8000):
     head=log[first.start():end if end!=-1 else len(log)][:FIRST_ERROR_CHARS]
     marker="\n[... first error above; end of the log below ...]\n"
     return _masking.mask_credentials(head)+marker+_masking.mask_credentials(log[-(limit-len(head)-len(marker)):])
+def rerun_alone_decides(error,failed):
+    """Whether running these failed tests alone can clear a side-by-side run: every test executable that began also
+    reported its result (none crashed) and no failure is missing from the list."""
+    text=getattr(error,"log",None)or str(error)
+    results=re.findall(r"^test result: .*?(\d+) failed;",text,re.M)
+    return bool(failed)and len(re.findall(r"^running \d+ tests?$",text,re.M))==len(results)and sum(map(int,results))<=len(failed)
 def test_failure_report(output):
     """failed_tests and failure_excerpt read from cargo test output; {} when it names no failed test.
 
@@ -2474,7 +2481,7 @@ class Executor:
         if task=="test":
             selected=test_filter(job.get("test_filter"))
             listed=selected.split(",")if selected else[]
-            runtime=test_run_argv(selected,RERUN_TEST_THREADS if len(listed)>1 else 1)
+            threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS);runtime=test_run_argv(selected,threads)
             # A compile slowed by other jobs can use the whole check budget, which left the test run
             # a 1-2 s budget and a cancel ("authorization expired") while it waited for the engine.
             # The run keeps at least half the budget, and the check's authority covers it.
@@ -2484,7 +2491,7 @@ class Executor:
                 log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
             except RuntimeError as error:
                 failed=[n for n in(getattr(error,"failed_tests",None)or[])if any(name in n for name in listed)]
-                if len(listed)<2 or not failed:raise
+                if threads<2 or not rerun_alone_decides(error,failed):raise
                 # Tests run side by side can disturb each other (shared statics); a failure counts
                 # only if it also fails alone, so rerun just those, one at a time, once.
                 budget=max(left(),60)
@@ -2603,7 +2610,7 @@ class Executor:
         def run_tests(run_argv):
             for part in tests if build_ok else[]:
                 selected=part[5:];listed=selected.split(",");started=time.monotonic()
-                argv=test_run_argv(selected,RERUN_TEST_THREADS if len(listed)>1 else 1)
+                threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS);argv=test_run_argv(selected,threads)
                 try:
                     text=self.phase(job,"test","test",application,output,run_argv(argv),"engine:rust1.90:test",left())
                 except PermissionError:raise
@@ -2612,7 +2619,7 @@ class Executor:
                     ended(part,error,started);logs.append(str(error));continue
                 except RuntimeError as error:
                     failed=[name for name in(getattr(error,"failed_tests",None)or[])if any(item in name for item in listed)]
-                    if len(listed)<2 or not failed:
+                    if threads<2 or not rerun_alone_decides(error,failed):
                         mark(part,"failed",started,failing_tests=list(getattr(error,"failed_tests",None)or[])[:20],reason=str(error)[-300:]);logs.append(str(error));continue
                     # As a single check: side-by-side names count as failed only if they also fail alone.
                     try:text=str(error)+self.phase(job,"test","test",application,output,run_argv(test_run_argv(selected,1,failed)),"engine:rust1.90:test",left())
@@ -4572,12 +4579,14 @@ class Executor:
     @staticmethod
     def warm_check_test_argv(runner,argv):
         """test_run_argv's cargo test as the run cargo would make: each test executable, from its package directory,
-        with the filter (before --) and the harness options (after --). set -e stops at the first failing executable,
-        as cargo test does without --no-fail-fast."""
-        rest=list(argv[4:])
+        with the filter (before --) and the harness options (after --). It stops at the first failing executable, as
+        cargo test does, unless argv has --no-fail-fast: then every one runs and the first failure's code ends it."""
+        rest=list(argv[4:]);keep_going="--no-fail-fast"in rest
+        if keep_going:rest.remove("--no-fail-fast")
         args=rest[:rest.index("--")]+rest[rest.index("--")+1:]if "--"in rest else rest
         export='export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
-        lines=["set -e",export]+["cd "+shlex.quote(directory)+" && /output/artifacts/"+file+" "+shlex.join(args)for file,directory in sorted(runner.items())]
+        runs=["cd "+shlex.quote(directory)+" && /output/artifacts/"+file+" "+shlex.join(args)for file,directory in sorted(runner.items())]
+        lines=["code=0",export,*("("+run+") || code=$?"for run in runs),"exit $code"]if keep_going else["set -e",export,*runs]
         return ["sh","-c","\n".join(lines)]
     def warm_check_return(self,job,error=None):
         """Give the folder back after a sound end, or delete it; then clear the marker. No-op unless this check owns a

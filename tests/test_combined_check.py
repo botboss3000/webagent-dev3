@@ -2,7 +2,7 @@
 dependency step once, ONE whole-workspace test build, every test filter run against it, compile:live beside it and
 compile:default from it when the build covers every target, one verdict and certificate per part. Measured case:
 task root-split-p2a, 8 check jobs in 99 minutes, each test check rebuilding the test executables (316-811 s)."""
-import tempfile, time, types, unittest, uuid
+import subprocess, tempfile, time, types, unittest, uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -118,11 +118,40 @@ class CombinedCheckTests(unittest.TestCase):
     def test_a_failed_filter_names_itself_and_the_others_still_pass(self):
         failing = RuntimeError("test tests::storage_quota ... FAILED")
         failing.failed_tests = ["tests::storage_quota"]
-        job, _, _, error = self.run_parts(["test:storage", "test:attachment"], Phases({"test:storage": failing}))
+        job, _, _, error = self.run_parts(["test:storage", "test:attachment"],
+                                          Phases({"test:storage": failing, "test:tests::storage_quota": failing}))
         rows = self.rows(job)
         self.assertEqual(("failed", "passed"), (rows["test:storage"]["status"], rows["test:attachment"]["status"]))
         self.assertEqual(["tests::storage_quota"], rows["test:storage"]["failing_tests"])
         self.assertEqual(["tests::storage_quota"], error.failed_tests)
+
+    def test_a_crash_or_an_unlisted_failure_is_not_cleared_by_running_the_named_tests_alone(self):
+        decides = lambda text, failed=("a",): module.rerun_alone_decides(RuntimeError(text), list(failed))
+        one = "running 2 tests\ntest a ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored\n"
+        self.assertTrue(decides(one))
+        self.assertTrue(decides(one + "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored\n"))
+        self.assertFalse(decides(one + "running 3 tests\nerror: test failed (signal: 6, SIGABRT)\n"))
+        self.assertFalse(decides(one.replace("1 failed", "2 failed")))
+        self.assertFalse(decides(one, ()))
+
+    def test_a_filters_failure_that_passes_alone_does_not_count_and_every_executable_ran(self):
+        failing = RuntimeError("test tests::storage_quota ... FAILED\n")
+        failing.failed_tests = ["tests::storage_quota"]
+        job, phases, _, error = self.run_parts(["test:storage"], Phases({"test:storage": failing}))
+        self.assertIsNone(error)
+        self.assertEqual(["tests::storage_quota"], self.rows(job)["test:storage"]["rerun_passed_alone"])
+        first, alone = [c[1] for c in phases.calls if c[0] == "test"]
+        self.assertIn("--no-fail-fast", first)
+        self.assertNotIn("--no-fail-fast", alone)
+
+    def test_the_kept_executables_all_run_after_a_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            argv = module.Executor.warm_check_test_argv({"a": folder, "b": folder}, module.test_run_argv("name", 8))
+            script = argv[2].replace("/output/artifacts/a", "false").replace("/output/artifacts/b", "echo ran-b")
+            script = "\n".join(line for line in script.splitlines() if not line.startswith("export"))
+            done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("ran-b name --test-threads=8", done.stdout)
 
     def test_a_part_with_a_passed_certificate_is_skipped(self):
         self.cached["test|default|storage"] = {"job_id": "c" * 36, "log": "ok"}

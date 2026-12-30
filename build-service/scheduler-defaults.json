@@ -61,6 +61,7 @@
   "cargo_build_jobs": 10,
   "test_threads": 8,
   "suite_side_threads": 3,
+  "filtered_test_threads": 8,
   "ui_test_concurrency": 1,
   "test_skip_shadow": false,
   "warm_target_in_place": false,
@@ -121,6 +122,11 @@
     "session_notes_per_task": 20,
     "automatic_notes_per_task": 8,
     "max_open": 500
+  },
+  "check_reactions": {
+    "hints": true,
+    "reuse_passed": true,
+    "split_areas": 5
   },
   "audit_timing": {
     "mode": "auto",
