@@ -11,6 +11,7 @@ import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { createRowCompaction } from './compaction.js';
 import { mountCompactionCard } from './compaction-slider.js';
 import { cardSection, renderPickers, SYSTEM_SLOTS } from './pickers.js';
+import { createFirstStep } from './first-step.js';
 import { levelRefusal } from '../visitor-level.js';
 import { lookHero } from '../settings-look/settings-look.js';
 
@@ -51,6 +52,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   group.append(hero);
   // One column spaces the page: the chart straight on the background, then a shared card for each part.
   const stack=document.createElement('div');stack.className='grid grid-one';group.append(stack);
+  const firstStepHost=document.createElement('div');stack.append(firstStepHost);
   // USAGE-CHART-LAYOUT: the usage chart heads the models it measures.
   stack.append(analyticsHost);
   tableHost=cardSection(stack,{label:'Your models',flush:true});
@@ -65,6 +67,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
   if(!canEdit){const note=document.createElement('p');note.className='card-note';note.style.margin='0';
     note.textContent='Only the agent\'s owner can change its models.';tableHost.before(note);}
+  const firstStep=canEdit?createFirstStep(firstStepHost,request):null;firstStepHost.hidden=true;
   const managed=canEdit&&!!bridge.draft.view();
   // A manager edits the modes themselves; their models stay the owner's.
   const managesModes=identity.value?.can_manage===true;
@@ -93,6 +96,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     card=mountCompactionCard(compactionHost,bridge.draft,{canManage:true,onExceptions:()=>table?.refreshNotices?.(),onRows:()=>table?.reload()});
   }else if(managesModes)shelf=mountDraftShelf(group,null,{modes,onChanged:async()=>{}});
   paintPickers=()=>{
+    void firstStep?.(!bridge.draft.roster()?.entry_ids?.length);
     modes.refresh();
     renderPickers(compactionPicker,bridge.draft,[['role','compaction','Compaction model','Writes the summary of older messages when a chat gets long.','text']],{canEdit:managed,beside:true});
     renderPickers(systemHost,bridge.draft,SYSTEM_SLOTS.map(slot=>['role',...slot]),{canEdit:managed});

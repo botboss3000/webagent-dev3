@@ -36,7 +36,8 @@ its prices, so change `plans.json` whenever its settings change. A plan gets the
 its price has a `year`.
 
 Nobody can buy a top-up on the page yet: the button says "Not on sale yet". Upgrade to Plus works once the billing
-service offers it: the page buys the offer whose `kind` is `plus` by its `code`. Until then the button is off and the page says
+service offers it: the page buys the offer whose `kind` is `plus` by its `code`, and the payer comes back to the Plan row of Manage
+account ([billing.md](billing.md#what-people-see)). Until then the button is off and the page says
 that plans cannot be bought on this server. The button is also off while buying is paused for the account.
 
 ## What is mock data

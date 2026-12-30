@@ -20,6 +20,32 @@ Code: `src/api/model_usage.rs` (routes, authorization, sample collection),
 | `GET /api/v3/admin/usage/models/totals` | administrator | catalog-model runs of every non-test user |
 | `GET /api/v3/admin/usage/models/analytics` | administrator | the chart for the same runs |
 
+## Who sees what a call cost
+
+A run's `known_cost_usd` is what the providers reported. `own_cost_usd` beside it is the part that models people connected
+themselves cost (`record_own_reply` and `record_own_cost` in `usage_ledger.rs`; `usage_agent` keeps it in `own_cost_micros`).
+**Only administrators read the cost of catalog models.** Everybody else gets the own part as the known cost, and at least
+one call of unknown cost when something was left out (`hide_catalog_cost`, `crates/modules/usage/src/lib.rs`). That holds for:
+
+| Answer | Where it is left out |
+| --- | --- |
+| A chat with its runs, a chat's usage, the session tree, the stream | `Held::strip_run` and `Held::usage` (`crates/modules/chat/src/controls.rs`) |
+| `/sessions/stats` | `session_statistics` (`src/api/user.rs`), through the same `Held::usage` |
+| Any other public run (`public_run`) | `crates/modules/engine/run-presentation` |
+| An agent's Dashboard | `agent_usage`, which then reads `own_cost_micros` |
+| The two `/usage/models` reports | `own_costs_only` (`src/api/model_usage.rs`); the chart's answer says `own_costs_only` when it left some out |
+| Message review answers | `public_usage` in `crates/store-host`: no cost for anybody |
+| The answer of `decide_with_jev` | The tool, when a catalog model answered |
+
+Every run has `own_cost_usd` from its first counted call on, 0 when no own model answered (`record`). Runs recorded
+before it existed do not say whose cost it is: it counts as unknown for everybody but administrators, except that the
+Model page goes by the model such a run ended with. When such a run goes on, only its new own cost is shown.
+
+The administrator's report is an estimate, and its page says so: what owners are charged comes from the billing
+program, which counts calls and its own prices ([billing.md](billing.md)).
+
+## Totals
+
 Totals take one row (`entry_id`, `model`, `include_unassigned=1`) or a batch:
 `items` is a JSON list of up to 100 `{entry_id, model, include_unassigned}` rows and the
 reply is `{"results": [...]}` in the same order. Each batch result is exactly the
@@ -126,7 +152,7 @@ A row holds ids, counts and times, never text, a chat or a run:
 | `seq`, `call_id` | Order of writing, and the call's own random id |
 | `owner_id`, `agent_id`, `requester_id` | Who pays (the agent's owner; on the built-in Designer the person it works for, [billing.md](billing.md#who-pays)), the agent, and who caused the call |
 | `entry_id`, `model` | The catalog's own id of the model, and the provider's name for it |
-| `kind` | `reply`, `summary`, `status`, `naming`, `safety_check`, `decision`, `helper`, `image`; `other` is the call that keeps a chat's cache warm |
+| `kind` | `reply`, `summary`, `status`, `naming`, `safety_check`, `decision`, `helper`, `image`; `other` is only the call that keeps a chat's cache warm, whose cost the payer reads on its own line ([billing.md](billing.md#what-people-see)) |
 | `input`, `cached_input`, `cache_write`, `output` | Tokens; input includes both cache counts |
 | `estimated`, `cost_micros` | Whether a count is estimated, and the cost when the provider names one |
 | `outcome` | `completed`, `stopped` or `failed` |

@@ -123,7 +123,8 @@ include it as `health` by entry id. Code: `health_view`, `admin_health_view` in
   by one worker.
 - A catalog row whose owner has no catalog credit or plan is shown inactive with the reason
   "catalog credit used up" and has no Check now or Clear button. No probe starts and no health
-  record is written for it.
+  record is written for it. For the payer, the words that say what opens it stand there instead of the
+  badge ([billing.md](billing.md#what-people-see)).
 
 ## In-app notices
 

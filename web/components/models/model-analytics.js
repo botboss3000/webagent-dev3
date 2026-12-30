@@ -68,7 +68,7 @@ function hash(text) {
 
 let analyticsInstanceCount = 0;
 
-export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', modelsOnly = false, legendPanel = false, frameless = false, onHistoryCleared = null }) {
+export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', costNote = '', modelsOnly = false, legendPanel = false, frameless = false, onHistoryCleared = null }) {
   if (!host || host.dataset.modelAnalyticsMounted === '1') return null;
   host.dataset.modelAnalyticsMounted = '1';
   const instanceId = ++analyticsInstanceCount;
@@ -154,7 +154,12 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
         </div>
       </div>
       <div class="ac-model-analytics-chart" aria-live="polite"></div>
+      <p class="ac-hint" data-model-analytics-note hidden></p>
     </section>`;
+  // What the cost figures are: the page's own words, or that the server left catalog models out.
+  const noteLine = host.querySelector('[data-model-analytics-note]');
+  const sayCosts = text => { noteLine.textContent = text; noteLine.hidden = !text; };
+  sayCosts(costNote);
 
   // The app Model Catalog shows catalog models only: agent and session breakdowns
   // belong to the agents' owners, so it offers no Group by choice.
@@ -638,6 +643,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       if (!data || data.error) throw new Error(data?.error || `HTTP ${response.status}`);
       if (version !== loadVersion) return;
       payload = data;
+      if (!costNote) sayCosts(data.own_costs_only ? 'Costs cover your own models. Catalog models are not priced here.' : '');
       selectedBuckets = null;
       renderModelPicker();
       render();

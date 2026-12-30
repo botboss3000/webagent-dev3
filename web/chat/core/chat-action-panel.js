@@ -2,11 +2,12 @@
 // One composer surface for confirmations issued by chat controls and the runtime.
 // Mount composer confirmation slots; decisions remain caller-owned guarded callbacks.
 // All chat notices use these card and action primitives, including notices owned by other controllers.
+import {planAddress} from '../../components/plan-panel/payment.js';
 import {createChatActionButton,createCodeBlock,createChatAction,buildApprovalCard} from './approval-card.js';
 export {createChatActionButton,createCodeBlock,createChatAction,ADD_CREDIT};
-// Opens Settings, where the Plan row sells credit. Shown only when the server names it (`add_credit`), and never
+// Opens the Plan row of Manage account, which sells credit and leads back to this chat. Shown only when the server names it (`add_credit`), and never
 // in a chat on somebody's website.
-const ADD_CREDIT={label:'Add credit',kind:'approve',run:()=>location.assign('/app?tab=account')};
+const ADD_CREDIT={label:'Add credit',kind:'approve',run:()=>location.assign(planAddress())};
 // Shared notices for any page: shown above the chat composer while it is on screen,
 // otherwise in a floating stack. A key replaces its earlier notice; actions close
 // the notice when they succeed and show their error otherwise. A notice with actions stays until it

@@ -1,6 +1,7 @@
 //! Model usage for the Models pages: the signed-in user's own runs, or, for the
 //! administrator Model Catalog, every user's runs of app catalog models with no
-//! agent or session identity. Only numeric public usage leaves here.
+//! agent or session identity. Only numeric public usage leaves here, and what catalog models
+//! cost only for administrators.
 //! Clearing history and resetting counters record time markers, and the latest
 //! one can be undone; run records, session totals and other users' views are
 //! never changed.
@@ -64,12 +65,40 @@ fn reset_key(user: Option<&str>, agent: &str) -> String {
     )
 }
 
+/// Takes the cost of catalog models out of a run's own `usage` and the `shares` already taken out
+/// of it. `entry` is the model the run ended with, by which a run from before `own_cost_usd` was
+/// kept is judged as a whole.
+fn own_costs_only(
+    usage: &mut serde_json::Value,
+    shares: &mut [serde_json::Value],
+    entry: &serde_json::Value,
+) {
+    use webagent_usage::own_entry;
+    let own = |entry: &serde_json::Value| entry.as_str().is_some_and(own_entry);
+    let mut in_shares = 0.;
+    for share in shares {
+        if own(&share["entry_id"]) {
+            in_shares += share["known_cost_usd"].as_f64().unwrap_or(0.);
+        } else {
+            share["known_cost_usd"] = serde_json::json!(0.);
+        }
+    }
+    let cost = match usage["own_cost_usd"].as_f64() {
+        Some(cost) => (cost - in_shares).max(0.),
+        None if own(entry) => return,
+        None => 0.,
+    };
+    usage["known_cost_usd"] = serde_json::json!(cost);
+}
+
 /// Runs with recorded usage, labelled with session titles. With `user`, only runs
 /// of agents that user may currently access are counted; administrators pass None.
+/// Without `all_costs` a sample costs what own models of it cost.
 async fn collect(
     store: &Store,
     user: Option<&str>,
     agent: Option<&str>,
+    all_costs: bool,
     samples: &mut Vec<Sample>,
     labels: &mut HashMap<String, String>,
 ) -> anyhow::Result<()> {
@@ -141,6 +170,9 @@ async fn collect(
                 &mut usage,
                 false,
             ));
+            if !all_costs {
+                own_costs_only(&mut usage, &mut shares, &view["model"]["entry_id"]);
+            }
             for share in shares {
                 samples.push(Sample {
                     at,
@@ -210,9 +242,19 @@ async fn respond(
 
 /// The message review calls of `agent` as samples marked `review`: numbers only, without a chat
 /// or a person. They belong to no run, so they are never counted twice.
-async fn reviews(store: &Store, agent: &str, samples: &mut Vec<Sample>) -> anyhow::Result<()> {
+async fn reviews(
+    store: &Store,
+    agent: &str,
+    all_costs: bool,
+    samples: &mut Vec<Sample>,
+) -> anyhow::Result<()> {
     let store = store.for_agent(agent).await?;
     for used in webagent_storage_host::review_usage::all(&store.agent_pool).await? {
+        let cost = if all_costs || webagent_usage::own_entry(&used.entry) {
+            used.cost
+        } else {
+            0.
+        };
         samples.push(Sample {
             at: used.at,
             session: String::new(),
@@ -220,7 +262,7 @@ async fn reviews(store: &Store, agent: &str, samples: &mut Vec<Sample>) -> anyho
             entry: used.entry,
             model: used.model,
             usage: serde_json::json!({"input_tokens":used.input,"output_tokens":used.output,
-                "reported_calls":used.calls,"known_cost_usd":used.cost,
+                "reported_calls":used.calls,"known_cost_usd":cost,
                 "unknown_cost_calls":used.unpriced,"review":true}),
         });
     }
@@ -232,10 +274,16 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
     let _turn = REPORTS.acquire().await.map_err(anyhow::Error::from)?;
     let (mut samples, mut labels) = (Vec::new(), HashMap::new());
     let user = app.store.current_user_id();
+    let account = app.store.account_by_id(user).await?;
+    let all_costs = account.is_some_and(|account| {
+        crate::access::Principal::from_account(&account)
+            .is_ok_and(|principal| principal.administrator())
+    });
     collect(
         &app.store,
         Some(user),
         args.agent_id.as_deref(),
+        all_costs,
         &mut samples,
         &mut labels,
     )
@@ -244,7 +292,7 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
     if let Some(agent) = args.agent_id.as_deref().filter(|agent| !agent.is_empty()) {
         let rights = app.store.agent_authority(user, agent).await;
         if rights.is_ok_and(|rights| rights["can_manage"] == true) {
-            reviews(&app.store, agent, &mut samples).await?;
+            reviews(&app.store, agent, all_costs, &mut samples).await?;
             labels.insert(String::new(), "Message review".into());
         }
     }
@@ -260,7 +308,13 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
             );
         }
     }
-    respond(&args, &samples, &resets, &labels, totals).await
+    let mut answer = respond(&args, &samples, &resets, &labels, totals).await?;
+    // The chart says that a catalog model's cost is left out, not nothing.
+    if !totals && !all_costs {
+        let left_out = |sample: &Sample| !webagent_usage::own_entry(&sample.entry);
+        answer.0["own_costs_only"] = samples.iter().any(left_out).into();
+    }
+    Ok(answer)
 }
 
 /// `sample` for the catalog totals, or `None` when it did not use a catalog model. Adopted
@@ -299,6 +353,7 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
             &app.store.for_user(&user).await?,
             None,
             args.agent_id.as_deref(),
+            true,
             &mut own,
             &mut labels,
         )
@@ -318,7 +373,7 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
         }
         let mut own = Vec::new();
         // A stopped agent cannot be read; the others still count.
-        if let Err(error) = reviews(&app.store, &agent, &mut own).await {
+        if let Err(error) = reviews(&app.store, &agent, true, &mut own).await {
             tracing::warn!("The review usage of an agent could not be read: {error}");
             continue;
         }

@@ -1,5 +1,6 @@
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {renderPlanPanel} from '../../../components/plan-panel/plan-panel.js';
+import {planAddress} from '../../../components/plan-panel/payment.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
 const number=value=>Number(value||0).toLocaleString();
 const time=seconds=>new Date(seconds*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
@@ -108,5 +109,8 @@ export async function renderDashboard(host,request,{agentId}){
   body.append(node('h3','Plan','dash-heading'));
   const plan=node('div');body.append(plan);
   renderPlanPanel(plan,{plan:data.plan,billing});
-  if(data.viewer_is_owner)body.append(node('p','Upgrade, credits and billing details are on your Profile page.','ac-hint'));
+  if(billing?.configured){
+    const line=node('p','','ac-hint'),link=node('a','Manage account');link.href=planAddress();
+    line.append('Buying a plan or credit, and your billing details, are in ',link,'.');body.append(line);
+  }
 }

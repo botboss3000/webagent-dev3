@@ -278,34 +278,30 @@ async fn session_statistics(
             .store
             .session_statistics_page(archived, args.offset.unwrap_or(0), limit)
             .await?;
-        // Whether the caller is admitted to each agent, and whether costs show there.
-        let mut admitted: HashMap<String, (bool, bool)> = HashMap::new();
+        // The controls the caller holds on each agent, `None` where they are not admitted.
+        let mut admitted = HashMap::new();
         let mut sessions = Vec::new();
         for mut item in page {
             let agent = item["agent_id"].as_str().unwrap_or("shared_default");
-            let (allowed, costs) = if let Some(known) = admitted.get(agent) {
-                *known
-            } else {
+            if !admitted.contains_key(agent) {
                 let access = app
                     .store
                     .live_access(app.store.current_user_id(), agent)
                     .await
                     .ok()
                     .filter(|access| access.admitted());
-                let costs = match &access {
-                    Some(access) => crate::chat_config::chat(&app.store, agent)
-                        .await?
-                        .held(&webagent_chat::controls::Viewer::of(access))
-                        .allows(Action::Cost),
-                    None => false,
+                let held = match &access {
+                    Some(access) => Some(
+                        crate::chat_config::chat(&app.store, agent)
+                            .await?
+                            .held(&webagent_chat::controls::Viewer::of(access)),
+                    ),
+                    None => None,
                 };
-                admitted.insert(agent.to_owned(), (access.is_some(), costs));
-                (access.is_some(), costs)
-            };
-            if allowed {
-                if !costs {
-                    item["usage"] = Value::Null;
-                }
+                admitted.insert(agent.to_owned(), held);
+            }
+            if let Some(held) = &admitted[agent] {
+                item["usage"] = held.usage(item["usage"].take());
                 sessions.push(item);
             }
         }

@@ -149,10 +149,22 @@ async fn schema_body(pool: &SqlitePool) -> Result<()> {
             .await?;
     }
     // Each agent's model calls and usage per model, per UTC day and month (`cost_micros` null
-    // while no flush of that model reported a cost).
-    sqlx::query("CREATE TABLE IF NOT EXISTS usage_agent(agent_id TEXT NOT NULL,period TEXT NOT NULL,number INTEGER NOT NULL,model TEXT NOT NULL,calls INTEGER NOT NULL DEFAULT 0,input_tokens INTEGER NOT NULL DEFAULT 0,cached_input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,compute_ms INTEGER NOT NULL DEFAULT 0,cost_micros INTEGER,PRIMARY KEY(agent_id,period,number,model)) WITHOUT ROWID")
+    // while no flush of that model reported a cost; `own_cost_micros` is the part of models the
+    // agent's owner connected, all that anybody but an administrator is shown).
+    sqlx::query("CREATE TABLE IF NOT EXISTS usage_agent(agent_id TEXT NOT NULL,period TEXT NOT NULL,number INTEGER NOT NULL,model TEXT NOT NULL,calls INTEGER NOT NULL DEFAULT 0,input_tokens INTEGER NOT NULL DEFAULT 0,cached_input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,compute_ms INTEGER NOT NULL DEFAULT 0,cost_micros INTEGER,own_cost_micros INTEGER,PRIMARY KEY(agent_id,period,number,model)) WITHOUT ROWID")
         .execute(pool)
         .await?;
+    // Tables made before the cost of the owner's own models was kept apart.
+    let has: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pragma_table_info('usage_agent') WHERE name='own_cost_micros'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if has == 0 {
+        sqlx::query("ALTER TABLE usage_agent ADD COLUMN own_cost_micros INTEGER")
+            .execute(pool)
+            .await?;
+    }
     sqlx::query("CREATE TABLE IF NOT EXISTS usage_daily(scope TEXT NOT NULL,id TEXT NOT NULL,day INTEGER NOT NULL,turns INTEGER NOT NULL DEFAULT 0,input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,cost_micros INTEGER NOT NULL DEFAULT 0,cpu_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope,id,day))")
         .execute(pool)
         .await?;
@@ -936,6 +948,35 @@ fn record_row<'run>(
     row
 }
 
+/// Count what the call just recorded as the run's latest cost as the cost of an own model, unless
+/// the entry that answered (`entry_id`) is of the Model catalog or not known: `usage.own_cost_usd`.
+/// Whoever is no administrator reads only that part (`webagent_usage::hide_catalog_cost`).
+pub fn record_own_cost(run: &mut Value, entry_id: &str) {
+    if entry_id.is_empty() || entry_id.starts_with("platform:") {
+        return;
+    }
+    let usage = &mut run["usage"];
+    if !usage["latest"].is_object() {
+        return;
+    }
+    let cost = usage["latest"]["cost_usd"].as_f64().unwrap_or(0.0);
+    usage["own_cost_usd"] = json!(usage["own_cost_usd"].as_f64().unwrap_or(0.0) + cost);
+    usage["latest"]["own"] = json!(true);
+}
+
+/// [`record_own_cost`] for a reply, which the run's current candidate gave.
+pub fn record_own_reply(run: &mut Value) {
+    let index = run["failover_state"]["candidate_index"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .unwrap_or(0);
+    let entry = run["selection_plan"]["candidates"][index]["entry_id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    record_own_cost(run, &entry);
+}
+
 /// Where a run keeps the shares the usage feed charges to the model that served them, and their
 /// name in the feed's marks. `compaction_feed` is apart from `compaction_usage`, whose older rows
 /// the feed already counted under the run's model.
@@ -951,6 +992,7 @@ pub fn record_status_share(
     model: &str,
     connection_owner_id: &str,
 ) {
+    record_own_cost(run, entry_id);
     record_fed_share(run, "status_usage", entry_id, model, connection_owner_id);
 }
 
@@ -962,6 +1004,7 @@ pub fn record_compaction_share(
     model: &str,
     connection_owner_id: &str,
 ) {
+    record_own_cost(run, entry_id);
     record_share(run, "compaction_usage", entry_id, model);
     record_fed_share(run, "compaction_feed", entry_id, model, connection_owner_id);
 }
@@ -1260,15 +1303,18 @@ pub struct ModelUsage {
     pub cost_micros: Option<i64>,
 }
 
-/// `agent`'s usage per model on UTC day `day` and in that day's month (one indexed read).
+/// `agent`'s usage per model on UTC day `day` and in that day's month (one indexed read). Only
+/// an administrator is shown what catalog models cost (`all_costs`).
 pub async fn agent_usage(
     pool: &SqlitePool,
     agent: &str,
     day: i64,
+    all_costs: bool,
 ) -> Result<(Vec<ModelUsage>, Vec<ModelUsage>)> {
     let rows: Vec<(String, ModelUsage)> = sqlx::query_as::<_, (String, String, i64, i64, i64, i64, i64, Option<i64>)>(
-        "SELECT period,model,calls,input_tokens,cached_input_tokens,output_tokens,compute_ms,cost_micros FROM usage_agent WHERE agent_id=? AND ((period='day' AND number=?) OR (period='month' AND number=?)) ORDER BY period,model",
+        "SELECT period,model,calls,input_tokens,cached_input_tokens,output_tokens,compute_ms,CASE WHEN ? THEN cost_micros ELSE own_cost_micros END FROM usage_agent WHERE agent_id=? AND ((period='day' AND number=?) OR (period='month' AND number=?)) ORDER BY period,model",
     )
+    .bind(all_costs)
     .bind(agent)
     .bind(day)
     .bind(month_of_day(day))
@@ -1400,7 +1446,7 @@ pub(crate) async fn flush_in(
                 .bind(added[3])
                 .execute(&mut **tx)
                 .await?;
-            sqlx::query("INSERT INTO usage_agent(agent_id,period,number,model,calls,input_tokens,cached_input_tokens,output_tokens,compute_ms,cost_micros) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id,period,number,model) DO UPDATE SET calls=calls+excluded.calls,input_tokens=input_tokens+excluded.input_tokens,cached_input_tokens=cached_input_tokens+excluded.cached_input_tokens,output_tokens=output_tokens+excluded.output_tokens,compute_ms=compute_ms+excluded.compute_ms,cost_micros=CASE WHEN excluded.cost_micros IS NULL THEN cost_micros ELSE COALESCE(cost_micros,0)+excluded.cost_micros END")
+            sqlx::query("INSERT INTO usage_agent(agent_id,period,number,model,calls,input_tokens,cached_input_tokens,output_tokens,compute_ms,cost_micros,own_cost_micros) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id,period,number,model) DO UPDATE SET calls=calls+excluded.calls,input_tokens=input_tokens+excluded.input_tokens,cached_input_tokens=cached_input_tokens+excluded.cached_input_tokens,output_tokens=output_tokens+excluded.output_tokens,compute_ms=compute_ms+excluded.compute_ms,cost_micros=CASE WHEN excluded.cost_micros IS NULL THEN cost_micros ELSE COALESCE(cost_micros,0)+excluded.cost_micros END,own_cost_micros=CASE WHEN excluded.own_cost_micros IS NULL THEN own_cost_micros ELSE COALESCE(own_cost_micros,0)+excluded.own_cost_micros END")
                 .bind(&party.agent)
                 .bind(period)
                 .bind(number)
@@ -1411,6 +1457,7 @@ pub(crate) async fn flush_in(
                 .bind(added[2])
                 .bind(added[4])
                 .bind((totals.known_cost_calls > 0).then_some(added[3]))
+                .bind((totals.known_cost_calls > 0 && !party.catalog).then_some(added[3]))
                 .execute(&mut **tx)
                 .await?;
         }
@@ -2119,6 +2166,34 @@ mod tests {
         ));
     }
 
+    /// A run that asks models of both kinds: a reply, its summary and its status.
+    #[test]
+    fn only_calls_to_own_models_count_as_own_cost() {
+        let mut run = json!({"failover_state":{"candidate_index":1},"selection_plan":{"candidates":[
+            {"entry_id":"platform:a"},{"entry_id":"byo:b"}]}});
+        let call = |run: &mut Value, cost: f64| {
+            run["usage"]["latest"] = json!({"input_tokens":1,"output_tokens":1,"cost_usd":cost});
+        };
+        call(&mut run, 0.5);
+        record_own_reply(&mut run);
+        assert_eq!(run["usage"]["own_cost_usd"], 0.5);
+        assert_eq!(run["usage"]["latest"]["own"], true);
+        call(&mut run, 0.25);
+        record_compaction_share(&mut run, "platform:a", "a", "admin");
+        assert!(run["usage"]["latest"]["own"].is_null());
+        call(&mut run, 0.125);
+        record_status_share(&mut run, "byo:b", "b", "owner");
+        assert_eq!(run["usage"]["own_cost_usd"], 0.625);
+        run["failover_state"]["candidate_index"] = json!(0);
+        call(&mut run, 2.0);
+        record_own_reply(&mut run);
+        // Neither a call nobody can name nor one without a report.
+        record_own_cost(&mut run, "");
+        run["usage"]["latest"] = Value::Null;
+        record_own_cost(&mut run, "byo:b");
+        assert_eq!(run["usage"]["own_cost_usd"], 0.625);
+    }
+
     #[tokio::test]
     async fn an_agents_day_and_month_totals_per_model_follow_its_runs() {
         let pool = pool().await;
@@ -2143,7 +2218,7 @@ mod tests {
         let mut elsewhere = party("m1", true);
         elsewhere.agent = "other".into();
         assert!(flush(&pool, "r3", Some(&elsewhere), totals(50, 5, 5), now).await);
-        let (today, month) = agent_usage(&pool, "agent", day).await.unwrap();
+        let (today, month) = agent_usage(&pool, "agent", day, true).await.unwrap();
         let m1 = ModelUsage {
             model: "m1".into(),
             calls: 16,
@@ -2163,9 +2238,27 @@ mod tests {
             cost_micros: None,
         };
         assert_eq!(today, vec![m1.clone(), m2.clone()]);
-        assert_eq!(month, vec![m1, m2]);
+        assert_eq!(month, vec![m1.clone(), m2.clone()]);
+        // The same model name from the owner's own connection: only that part of the cost is for
+        // the owner. An old row holds no such part.
+        assert!(
+            flush(
+                &pool,
+                "r4",
+                Some(&party("m1", false)),
+                totals(10, 1, 50),
+                now
+            )
+            .await
+        );
+        let cost = |rows: &[ModelUsage]| rows[0].cost_micros;
+        let (all, _) = agent_usage(&pool, "agent", day, true).await.unwrap();
+        let (own, own_month) = agent_usage(&pool, "agent", day, false).await.unwrap();
+        assert_eq!((cost(&all), cost(&own)), (Some(950), Some(50)));
+        assert_eq!((cost(&own_month), own[1].cost_micros), (Some(50), None));
+        assert_eq!(own[0].input_tokens, 170);
         // The next day has no day rows yet; the month still holds them.
-        let (tomorrow, month) = agent_usage(&pool, "agent", day + 1).await.unwrap();
+        let (tomorrow, month) = agent_usage(&pool, "agent", day + 1, true).await.unwrap();
         assert!(tomorrow.is_empty());
         assert_eq!(
             month.len(),

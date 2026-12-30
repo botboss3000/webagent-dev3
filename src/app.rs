@@ -12,7 +12,7 @@ use webagent_configuration::digest;
 use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};
 // The public run projection is pure and lives in its own small crate (root split run presentation).
-use webagent_run_presentation::{public_context_summary, public_run};
+use webagent_run_presentation::{public_context_summary, public_run, public_run_with_cost};
 use webagent_usage::catalog_calls::Recorder;
 // Shared handler helpers live below the root (root split T3.3).
 use webagent_app_chat_access::session_agent_id;
@@ -38,18 +38,19 @@ async fn public_runs(app: &App, views: Vec<Value>) -> Result<Vec<Value>> {
                         .ok_or_else(|| anyhow!("Run id missing"))?,
                 )
                 .await?;
-            result.push(public_run(&run));
+            result.push(public_run_with_cost(&run));
             parties.push(None);
         } else {
             parties.push(
                 view.get("requester_user_id")
                     .map(|_| shared_projection::party(app, &view)),
             );
-            result.push(public_run(&view));
+            result.push(public_run_with_cost(&view));
         }
     }
     // Row i's people are entry i: both vectors grow in the same loop pass.
     debug_assert_eq!(result.len(), parties.len());
+    // Leaves only the costs this reader may see (`Held::strip_run`).
     shared_projection::runs_with(app, &mut result, &parties).await?;
     Ok(result)
 }

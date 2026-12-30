@@ -203,7 +203,7 @@ for (const width of [390, 1280]) {
       await stopped;
       assert.deepEqual(own.calls.filter((path) => path.includes('/runs/')), ['/api/v3/runs/r1/cancel']);
       await card.getByRole('button', { name: 'Add credit' }).click();
-      await page.waitForURL('**/app?tab=account');
+      await page.waitForURL('**/app?tab=account&billing=buy&session_id=s1');
     }, own);
   });
 
@@ -221,7 +221,7 @@ for (const width of [390, 1280]) {
       const box = await card.boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= width, `on screen: ${JSON.stringify(box)}`);
       await card.getByRole('button', { name: 'Add credit' }).click();
-      await page.waitForURL('**/app?tab=account');
+      await page.waitForURL('**/app?tab=account&billing=buy&session_id=s1');
     }, own);
   });
 }

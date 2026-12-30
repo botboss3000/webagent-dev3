@@ -117,6 +117,11 @@ pub fn record(run: &mut Value, response: &Value) {
     } else {
         json!({"input_tokens":0,"output_tokens":0,"cached_input_tokens":0,"cache_write_tokens":0,"reported_calls":0,"unreported_calls":0,"known_cost_usd":0.0,"unknown_cost_calls":0,"unknown_cache_calls":0})
     };
+    // Always there, also when no own model answers: only a run last called before own costs were
+    // counted is without it, and a report judges that one by the model it ended with.
+    if usage["own_cost_usd"].is_null() {
+        usage["own_cost_usd"] = json!(0.0);
+    }
     if let Some(sample) = &sample {
         for field in [
             "input_tokens",
@@ -164,13 +169,54 @@ pub fn public(value: &Value) -> Value {
             .as_f64()
             .filter(|v| v.is_finite() && *v >= 0.)),
     );
-    if let Some(sample) = reported(&json!({"usage":value["latest"]})) {
+    if let Some(own) = value["own_cost_usd"].as_f64() {
+        result.insert("own_cost_usd".into(), json!(own));
+    }
+    if let Some(mut sample) = reported(&json!({"usage":value["latest"]})) {
+        if value["latest"]["own"] == true {
+            sample["own"] = json!(true);
+        }
         result.insert("latest".into(), sample);
     }
     if let Some(estimate) = cache_estimate(&value["cache_estimate"]) {
         result.insert("cache_estimate".into(), estimate);
     }
     Value::Object(result)
+}
+
+/// Whether roster entry `entry` is known to be a model somebody connected, not one of the Model
+/// catalog. A call that names no entry is not known.
+#[must_use]
+pub fn own_entry(entry: &str) -> bool {
+    !entry.is_empty() && !entry.starts_with("platform:")
+}
+
+/// Leaves in a public `usage` only what the models people connected themselves cost
+/// (`own_cost_usd`). What a catalog model costs is for administrators: beside the owners' price it
+/// would tell the markup. A cost whose model is not known, as in records made before this was
+/// counted, goes too; then a call of unknown cost is reported, so nobody reads the rest as the whole.
+pub fn hide_catalog_cost(usage: &mut Value) {
+    let Some(fields) = usage.as_object_mut() else {
+        return;
+    };
+    let own = fields
+        .remove("own_cost_usd")
+        .and_then(|own| own.as_f64())
+        .unwrap_or(0.);
+    let known = fields.get("known_cost_usd").and_then(Value::as_f64);
+    if known.is_some_and(|known| known - own > 1e-9) {
+        let unknown = fields.get("unknown_cost_calls").and_then(Value::as_u64);
+        fields.insert(
+            "unknown_cost_calls".into(),
+            json!(unknown.unwrap_or(0).max(1)),
+        );
+        fields.insert("known_cost_usd".into(), json!(own));
+    }
+    if let Some(latest) = fields.get_mut("latest").and_then(Value::as_object_mut) {
+        if latest.remove("own").is_none() {
+            latest.insert("cost_usd".into(), Value::Null);
+        }
+    }
 }
 
 /// The last call's prefix-match estimate, limited to its numbers and a fixed set of labels.
@@ -235,6 +281,12 @@ pub async fn stage_session_total<'a, 'c: 'a, R: SessionRecords>(
             - previous["known_cost_usd"].as_f64().unwrap_or(0.)
             + new_usage["known_cost_usd"].as_f64().unwrap_or(0.))
         .max(0.));
+        if new_usage["own_cost_usd"].is_number() {
+            total["own_cost_usd"] = json!((total["own_cost_usd"].as_f64().unwrap_or(0.)
+                - previous["own_cost_usd"].as_f64().unwrap_or(0.)
+                + new_usage["own_cost_usd"].as_f64().unwrap_or(0.))
+            .max(0.));
+        }
         records.write_total(tx, sid, &total).await?;
         // Aggregates are read from the database; they must not use the doc cache.
         records.invalidate_total(sid);
@@ -382,6 +434,59 @@ mod tests {
         assert_eq!(usage["output_tokens"], 60);
         assert_eq!(usage["known_cost_usd"], 0.75);
         assert!(take_shares(&Value::Null, &mut usage, true).is_empty());
+    }
+
+    /// Only the cost of own models is left; nobody but an administrator learns the rest.
+    #[test]
+    fn the_cost_of_catalog_models_leaves_with_its_traces() {
+        let mixed = json!({"usage":{"known_cost_usd":0.75,"own_cost_usd":0.25,
+            "unknown_cost_calls":0,"reported_calls":2,"input_tokens":9,
+            "latest":{"input_tokens":4,"output_tokens":1,"cost_usd":0.5}}});
+        let mut usage = public(&mixed["usage"]);
+        hide_catalog_cost(&mut usage);
+        assert_eq!(usage["known_cost_usd"], 0.25);
+        assert_eq!(usage["unknown_cost_calls"], 1);
+        assert_eq!(usage["input_tokens"], 9);
+        assert!(usage["latest"]["cost_usd"].is_null());
+        assert!(!usage.to_string().contains("0.75") && !usage.to_string().contains("0.5"));
+
+        // Own models only: nothing is lost, and nothing reads as unknown.
+        let mut own = public(&json!({"known_cost_usd":0.25,"own_cost_usd":0.25,
+            "latest":{"input_tokens":4,"output_tokens":1,"cost_usd":0.25,"own":true}}));
+        hide_catalog_cost(&mut own);
+        assert_eq!(own["known_cost_usd"], 0.25);
+        assert_eq!(own["unknown_cost_calls"], 0);
+        assert_eq!(own["latest"]["cost_usd"], 0.25);
+
+        // A record from before the two were told apart.
+        let mut old = public(&json!({"known_cost_usd":0.5,
+            "latest":{"input_tokens":4,"output_tokens":1,"cost_usd":0.5}}));
+        hide_catalog_cost(&mut old);
+        assert_eq!(old["known_cost_usd"], 0.0);
+        assert!(!old.to_string().contains("0.5"));
+        hide_catalog_cost(&mut Value::Null);
+
+        // Every counted call says what own models cost so far, also in a run that began before.
+        for mut run in [json!({}), json!({"usage":{"known_cost_usd":0.5}})] {
+            record(
+                &mut run,
+                &json!({"usage":{"input_tokens":4,"output_tokens":1,"cost":0.5}}),
+            );
+            assert_eq!(public(&run["usage"])["own_cost_usd"], 0.0);
+        }
+        // Own models that report no cost: the sum stays unknown, it does not become "nothing".
+        let mut quiet = json!({});
+        record(
+            &mut quiet,
+            &json!({"usage":{"input_tokens":4,"output_tokens":1}}),
+        );
+        record(&mut quiet, &json!({}));
+        let mut quiet = public(&quiet["usage"]);
+        hide_catalog_cost(&mut quiet);
+        assert_eq!(quiet["unknown_cost_calls"], 2);
+
+        assert!(own_entry("byo:one") && own_entry("fixture-model"));
+        assert!(!own_entry("platform:one") && !own_entry(""));
     }
 
     /// Run status calls move to their model too, without the compaction mark.
@@ -589,7 +694,19 @@ mod tests {
             (Some(30), Some(8), Some(3))
         );
         assert_eq!(t["known_cost_usd"], 0.5);
+        assert_eq!(t["own_cost_usd"], 0.0);
         assert!(!t.to_string().contains("secret"));
+        // What own models cost is a total of its own, and a second save adds nothing.
+        let mut own = json!({"id":"r4","session_id":"s","usage":{"known_cost_usd":0.25,
+            "own_cost_usd":0.25,"reported_calls":1}});
+        save(&pool, &docs, &own, true).await;
+        own["usage"]["reported_calls"] = json!(2);
+        save(&pool, &docs, &own, true).await;
+        let t = total(&pool).await.unwrap();
+        assert_eq!(
+            (&t["known_cost_usd"], &t["own_cost_usd"]),
+            (&json!(0.75), &json!(0.25))
+        );
         // A rolled-back save leaves the committed total untouched.
         record(
             &mut two,

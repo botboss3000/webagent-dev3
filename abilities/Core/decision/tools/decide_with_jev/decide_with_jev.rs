@@ -248,8 +248,13 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
     {
         bail!("Decision authority changed");
     }
+    let mut usage = answer["usage"].clone();
+    // What a catalog model costs is for administrators only (docs/billing.md).
+    if let Some(usage) = usage.as_object_mut().filter(|_| candidate.catalog_model()) {
+        usage.retain(|name, _| !name.contains("cost"));
+    }
     Ok(
-        json!({"model":answer["model"],"answers":answer["answers"],"usage":answer["usage"],
+        json!({"model":answer["model"],"answers":answer["answers"],"usage":usage,
         "source_kind":"untrusted_model_decision"}),
     )
 }

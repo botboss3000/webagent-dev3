@@ -577,8 +577,8 @@ const SPECIMENS = {
   'plan-panel': (body) => live(body, '../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
     renderPlanPanel(body, { plan: { tier: 'plus', name: 'Plus', until: Date.now() / 1000 + 86400 * 30, source: 'paid' },
       billing: { configured: true, connected: true, test_mode: true, offers: [{ code: 'credit_5', kind: 'credit', label: '$5 credit', renews: false }],
-        summary: { allowance_cents: 1500, allowance_used_cents: 421, credit_cents: 500, owed_cents: 0, period_ends: Date.now() / 1000 + 86400 * 20, renewal: 'renews', renewal_at: Date.now() / 1000 + 86400 * 28 } },
-      request: async () => { throw new Error('Specimen'); }, actions: true });
+        summary: { allowance_cents: 1500, allowance_used_cents: 421, credit_cents: 500, owed_cents: 0, ready_cents: 12, period_ends: Date.now() / 1000 + 86400 * 20, renewal: 'renews', renewal_at: Date.now() / 1000 + 86400 * 28 } },
+      open: async () => { throw new Error('Specimen'); } });
   }),
   'remaining-control-feedback': `
     <p class="card-note">Runs by itself when loaded: setup, private access and embed sign-in pages link it to get the press highlight and vibration.</p>`,

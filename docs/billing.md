@@ -68,7 +68,8 @@ person is refused (`review_scope`, `crates/modules/manager/src/runtime.rs`).
   was refused waits and continues by itself.
 - A catalog model that `allowed` refuses is shown inactive on Models pages with the reason
   `catalog credit used up` ([model-health.md](model-health.md)): no probe starts, it has no Check
-  now or Clear button, and no health record or notice is written.
+  now or Clear button, and no health record or notice is written. The payer reads what opens it instead
+  ([below](#what-people-see)).
 
 ## The pause
 
@@ -176,8 +177,36 @@ All routes refuse guests, widgets, outside links and agent browsers. A refusal i
 | `POST /api/v3/billing/link` | `{"offer": code}` or `{"details": true}` gives a one-time `url` for the caller. 409 with billing's code, 429, 503 without a connection, 504 `result_unknown` when the answer never came. Never repeated by the server, never logged |
 | `GET /api/v3/billing/rates` | The final prices of the published catalog models. One question for all who ask at once, kept for a minute or until prices are saved |
 
-The Plan panel (Manage account, and an agent's Dashboard without buttons) shows tier, allowance, credit, what is
-owed and the renewal. Notifications of billing (`billing_…`) and its alerts to administrators use the fixed sentences in
+**The Plan panel** (`web/components/plan-panel/`) shows the tier, the allowance, credit, what is owed, and
+"Renews", "Plan ends" or "Payment failed". In Manage account it has a button for each offer and for the billing
+details; on an agent's Dashboard only its owner sees the figures, with a link to Manage account. Without an
+allowance there is no allowance row. "Keeping chats ready between messages" (`ready_cents`) is what the calls that keep a
+chat's cache warm ([compaction.md](compaction.md)) cost the owner in the last 30 days. It is part of the figures
+above it, never extra; it shows only above zero, and a summary kept from before billing sent it has none. While billing is not configured nothing about money is shown. Without a
+connection the last figures stay and nothing can be bought.
+
+**A payment and the way back.** Add credit in a chat, and the links on the Model page and the Dashboard, open
+`/app?tab=account&billing=buy`: the Plan row opens by itself. Before the payment page opens, the tab keeps the figures
+and the open chat in `sessionStorage` for an hour (`payment.js`). Billing's own settings hold the return addresses:
+
+| Returns to | The Plan row says |
+| --- | --- |
+| `/app?tab=account&billing=done` | "Confirming your payment", without buy buttons, until the figures show the purchase: then the new balance and a link back to the chat. After a minute that it takes longer than usual; it is read again for ten minutes |
+| `/app?tab=account` after an offer | That the payment was not completed, unless the figures show it |
+| `/app?tab=account` after the billing details | Nothing; the row is open |
+
+`tab=profile`, the page's former name, opens the same page. The mark `billing` leaves the address once it is read.
+A payment another browser made says only that the figures change once it is confirmed.
+
+**The Model page of an agent** shows its owner the final price of each catalog model (`/billing/rates`), and beside those they
+cannot use what opens them (`catalog_switch::label`; `catalog_label` in `GET /models/catalog`, `locked_platform_models` in
+`GET /models/me/catalog`). An agent without a model shows a first step above the empty list (`first-step.js`).
+
+**What the provider asks for a catalog model** reaches administrators only, because beside the owner's price it would tell the
+markup: [model-usage.md](model-usage.md#who-sees-what-a-call-cost).
+
+When the included usage ends, billing sends one of two notices: that credit is being used now, or that catalog
+models are paused. Notifications of billing (`billing_…`) and its alerts to administrators use the fixed sentences in
 `messages.rs`; the event list in `config/notifications/admin-alerts.json` does not govern them.
 
 ## What administrators do
@@ -224,5 +253,7 @@ A success is billing's own answer. A refusal has `error` and `message`:
 - `crates/modules/models/src/catalog_switch_tests.rs`: the Designer's own models, choices during a pause.
 - `src/runtime_tests/live_access_statements_tests.rs`: no additional statement without billing; one more only while
   it charges and the call is allowed.
-- `web/pages/account/account-page.browser.test.mjs`: the Plan panel, on a phone and a computer.
+- `web/components/plan-panel/plan-panel.browser.test.mjs`: every state of the Plan panel, the way to the payment page and
+  back, the Dashboard, and that guests and members get none; on a phone and a computer.
+- `web/pages/agent/model/owner-catalog.browser.test.mjs`: prices, locked catalog models and the first step.
 - `src/access_moved_tests/plus_tier.rs`: two grants together, the administrator's switch, the routes.

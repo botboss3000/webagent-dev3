@@ -755,10 +755,23 @@ async fn people_see_their_own_offers_and_an_unknown_result() {
     let offers = json!([{"code":"credit_5","kind":"credit","label":"$5 credit","renews":false}]);
     let sale = json!({"test_mode":true,"offers":offers,"buyers":[world.owner]});
     assert_eq!(conn.request("offers", sale).await["result"], "applied");
-    let summary = json!({"user":world.owner,"as_of":NOW,"source":"paid","allowance_cents":1500,
-        "allowance_used_cents":421,"credit_cents":500,"owed_cents":0,"period_ends":NOW+9,
-        "renewal":"renews","renewal_at":NOW+9,"purchases_blocked":false});
-    conn.request("set_plan_summary", summary).await;
+    let mut summary = json!({"user":world.owner,"as_of":NOW,"source":"paid","allowance_cents":1500,
+        "allowance_used_cents":421,"credit_cents":500,"owed_cents":0,"ready_cents":12,
+        "period_ends":NOW+9,"renewal":"renews","renewal_at":NOW+9,"purchases_blocked":false});
+    let sent = summary.clone();
+    // A summary kept from before `ready_cents` is read without it, and billing's next one replaces it.
+    let own = world.app.store.for_user(&world.owner).await.unwrap();
+    let old = summary.as_object_mut().unwrap();
+    old.remove("user");
+    old.remove("ready_cents");
+    own.put("billing_plan_summary", &summary).await.unwrap();
+    let token = sign_in_as(&world.app, &world.owner).await;
+    let (status, page) = call(&world.app, "GET", "/api/v3/billing", &token, Value::Null).await;
+    assert_eq!((status, &page["summary"]), (StatusCode::OK, &summary));
+    assert_eq!(
+        conn.request("set_plan_summary", sent).await["result"],
+        "applied"
+    );
     let (owner, gift) = (
         sign_in_as(&world.app, &world.owner).await,
         sign_in_as(&world.app, &world.gift).await,
@@ -769,6 +782,7 @@ async fn people_see_their_own_offers_and_an_unknown_result() {
         (&offers, &json!(true))
     );
     assert_eq!(page["summary"]["credit_cents"], 500);
+    assert_eq!(page["summary"]["ready_cents"], 12);
     let (_, page) = call(&world.app, "GET", "/api/v3/billing", &gift, Value::Null).await;
     assert_eq!(
         (&page["offers"], &page["summary"]),
@@ -843,6 +857,10 @@ impl Write for Log {
 /// No link, no administrator's reason and nothing billing wrote stands in the log.
 #[tokio::test]
 async fn the_log_holds_no_content() {
+    // While only one subscriber exists, the first thread that reaches a log line decides for all
+    // whether it is wanted, by its own subscriber. A test beside this one has none, and would
+    // switch the line off here too. With a second one every line is asked of both.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let log = Log::default();
     let writer = log.clone();
     let _logging = tracing::subscriber::set_default(

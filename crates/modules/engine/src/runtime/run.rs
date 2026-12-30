@@ -6862,6 +6862,7 @@ impl<
                                 text = whole;
                             }
                             X::record_usage(&mut run, reply);
+                            crate::usage_ledger::record_own_reply(&mut run);
                             let paid = crate::usage_ledger::paid_step(&run, &access);
                             Self::ledger_turn(&app, &access, &run, paid).await;
                         }
@@ -6944,6 +6945,7 @@ impl<
                     }
                     Ok(response) => {
                         X::record_usage(&mut run, &response);
+                        crate::usage_ledger::record_own_reply(&mut run);
                         let paid = crate::usage_ledger::paid_step(&run, &access);
                         Self::ledger_turn(&app, &access, &run, paid).await;
                         super::cache_estimate::log_call(&sid, &id, &run);

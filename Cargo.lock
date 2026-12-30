@@ -3115,6 +3115,7 @@ dependencies = [
  "webagent-configuration",
  "webagent-models",
  "webagent-platform",
+ "webagent-usage",
  "webagent-webapp",
 ]
 

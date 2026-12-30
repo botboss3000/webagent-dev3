@@ -424,6 +424,11 @@
   white-space: nowrap;
 }
 .ac-saved-over[hidden] { display: none; }
+/* A catalog model the owner cannot use now: a few words, a link to the plan where buying opens it. */
+.ac-model-locked { flex-shrink: 0; margin-left: 6px; padding: 0 6px; border: var(--border-width) solid var(--border); border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 15px; color: var(--fg-2); white-space: nowrap; }
+.list-text > .ac-model-locked { display: inline-block; margin: 2px 0 0; }
+a.ac-model-locked { color: var(--fg-1); text-decoration: underline; }
+@media (pointer: coarse) { a.ac-model-locked { line-height: 24px; padding: 0 10px; } }
 /* ROW-NOTICE: the icon after a model's name, orange for a difference and red for an error; its tooltip says what it is. */
 .ac-saved-notice { display: inline-flex; flex-shrink: 0; margin: -4px -2px -4px 2px; padding: 4px; border-radius: 6px; color: var(--warning); cursor: help; -webkit-tap-highlight-color: transparent; }
 .ac-saved-notice[hidden] { display: none; }

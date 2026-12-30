@@ -8,6 +8,8 @@ const TABS = {
   // Host Admin is part of the Builds page.
   'host-admin': '/admin/builds',
   account: '/account',
+  // Manage account's former name; a payment page set up long ago still returns to it.
+  profile: '/account',
   notifications: '/notifications',
   'session-metrics': '/session-metrics',
   wiki: '/wiki',

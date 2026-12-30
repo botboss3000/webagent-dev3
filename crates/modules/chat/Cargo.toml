@@ -23,6 +23,7 @@ webagent-access = { path = "../access" }
 webagent-platform = { path = "../../platform" }
 webagent-configuration = { path = "../configuration" }
 webagent-models = { path = "../models" }
+webagent-usage = { path = "../usage" }
 webagent-webapp = { path = "../webapp" }
 
 [dev-dependencies]

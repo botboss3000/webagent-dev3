@@ -100,7 +100,7 @@ export function paintDashboard(views,data,metric,node){
  const note='Caller-owned active sessions with current access · '+usage.session_count+' sessions'+(data.scope.sessions_truncated?' · bounded at 2,000 sessions':'')+'. Only provider-reported usage is included.';
  set('tokens',[['Reported input tokens',usage.input_tokens],['Reported output tokens',usage.output_tokens],['Unreported calls',usage.unreported_calls],['Sessions without usage',usage.sessions_without_usage]],note,limited?'partial':'live');
  const knownCalls=usage.reported_calls+usage.unreported_calls-usage.unknown_cost_calls;
- set('cost',[['Known cost subtotal (USD)',knownCalls>0?fixed(usage.known_cost_usd,' USD'):'Unavailable'],['Calls with unknown cost',usage.unknown_cost_calls]],note+' Missing pricing is not treated as free.',usage.unknown_cost_calls||limited?'partial':'live');
+ set('cost',[['Known cost, estimate (USD)',knownCalls>0?fixed(usage.known_cost_usd,' USD'):'Unavailable'],['Calls with unknown cost',usage.unknown_cost_calls]],note+' Missing pricing is not treated as free.',usage.unknown_cost_calls||limited?'partial':'live');
  if(Array.isArray(usage.tools))set('tool_usage',[['Reported model calls',usage.reported_calls],...usage.tools.map(t=>[t.name,t.calls])],note+' Tool counts cover up to 500 admitted model interaction records.');
  if(Array.isArray(usage.agents))set('tokens_by_agent',usage.agents.map(a=>[a.agent,a.tokens]),note,limited?'partial':'live');
 }

@@ -158,6 +158,9 @@ mod account_management_moved_tests;
 #[path = "access_moved_tests/billing/mod.rs"]
 mod billing_moved_tests;
 #[cfg(test)]
+#[path = "access_moved_tests/catalog_costs.rs"]
+mod catalog_costs_moved_tests;
+#[cfg(test)]
 #[path = "access_moved_tests/owner_dashboard.rs"]
 mod owner_dashboard_moved_tests;
 #[cfg(test)]

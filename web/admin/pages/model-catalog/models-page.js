@@ -180,7 +180,7 @@ export async function mountAppModels(host) {
   for(const control of extras.querySelectorAll('input,select,button')) {
     control.disabled=true;const label=document.createElement('span');label.className='v3-contract-pending';label.textContent=MISSING;control.after(label);
   }
-  analytics=initModelAnalytics(q('#ac-model-analytics'),{fetchFn:usageFetch('/admin/usage/models'),apiPath:p=>p,scope:'global',modelsOnly:true,description:'Usage of the catalog models across all users.',
+  analytics=initModelAnalytics(q('#ac-model-analytics'),{fetchFn:usageFetch('/admin/usage/models'),apiPath:p=>p,scope:'global',modelsOnly:true,description:'Usage of the catalog models across all users.',costNote:'Costs here are an estimate from what the providers report. What owners are charged comes from the billing service.',
     onHistoryCleared:model=>{table?.reload();showNotification({key:'usage-reset',title:'Usage history cleared for '+model,message:'Earlier usage is hidden from the all-users graph and totals.',actions:[{label:'Undo',kind:'approve',run:async()=>{
       await request('/admin/usage/models/undo','POST');await Promise.all([table?.reload(),analytics.reload()]);
     }}]});}});

@@ -1,5 +1,7 @@
 //! Caller catalog projections and preferences. No connection or credential is client writable here.
-use crate::catalog_switch::{covers, payer_reader, text, CatalogBlocked, CatalogReason, Stage};
+use crate::catalog_switch::{
+    covers, label, payer_reader, text, CatalogBlocked, CatalogReason, Stage,
+};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -172,34 +174,47 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         Ok(preferences)
     }
     /// Safe public metadata only; drafts and shared agent credentials cannot enter the BYO lane.
-    /// Catalog models are offered only while the account's agents may use them.
+    /// Catalog models are offered only while the account's agents may use them. When a plan or
+    /// credit would open them, `locked_platform_models` names the rest, with `locked_label`.
     pub async fn account_model_choices(&self, user: &str) -> Result<Value> {
-        let (tier, catalog_models) = self.catalog_account(user).await?;
+        let tier = self.catalog_tier(user).await?;
+        let access = self.access();
+        let catalog = access.owner_catalog(user).await?;
+        let locked_label = match catalog.reason.filter(|_| !catalog.included) {
+            Some(reason @ (CatalogReason::NoBalance | CatalogReason::UsedUp)) => {
+                label(reason, payer_reader(&access, user).await?)
+            }
+            _ => None,
+        };
         let preferences = self.account_model_preferences(user).await?;
-        let mut platform = Vec::new();
+        let (mut platform, mut locked) = (Vec::new(), Vec::new());
         if let Some(snapshot) = self
             .platform_roster()
             .await?
             .as_ref()
             .and_then(|r| r.published())
         {
-            for entry in snapshot
-                .entries
-                .values()
-                .filter(|entry| catalog_models || !covers(&entry.transport))
-            {
+            for entry in snapshot.entries.values() {
+                if !catalog.included && covers(&entry.transport) {
+                    if locked_label.is_some() {
+                        locked.push(json!({"id":platform_id(&entry.id),"origin":"platform",
+                            "display_name":entry.display_name,"transport":entry.transport,
+                            "capabilities":entry.capabilities}));
+                    }
+                    continue;
+                }
                 platform.push(json!({"id":platform_id(&entry.id),"origin":"platform",
                     "display_name":entry.display_name,"transport":entry.transport,"capabilities":entry.capabilities,
                     "publication_revision":snapshot.revision,
                     "configured":self.platform_credential_configured(entry).await?}));
             }
         }
-        let catalog = self.model_catalog_of(user).await?;
+        let own = self.model_catalog_of(user).await?;
         let can_byo = tier.allows_own_models();
         let mut byo = Vec::new();
         if can_byo {
-            for entry in catalog.entries.values().filter(|e| e.owner_id == user) {
-                if let Some(connection) = catalog
+            for entry in own.entries.values().filter(|e| e.owner_id == user) {
+                if let Some(connection) = own
                     .connections
                     .get(&entry.connection_id)
                     .filter(|c| c.owner_id == user && !c.revoked)
@@ -211,6 +226,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         Ok(
             json!({"revision":preferences.revision,"available_platform_models":platform,"entries":byo,
+            "locked_platform_models":locked,"locked_label":locked_label,
             "selected_platform_ids":preferences.selected_platform_ids,"aliases":preferences.aliases,
             "default_entry_id":preferences.default_entry_id,"can_byo":can_byo,
             "max_byo_entries":tier.model_policy.as_ref().map(|p|p.max_byo_entries)}),

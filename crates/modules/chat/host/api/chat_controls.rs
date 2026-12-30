@@ -207,12 +207,7 @@ pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<Strin
     if latest.is_object() && !held.allows(Action::Cost) {
         latest["limits"] = Value::Null;
     }
-    let totals = if held.allows(Action::Cost) {
-        totals
-    } else {
-        Value::Null
-    };
-    Ok(Json(json!({"usage":totals,"latest":latest})))
+    Ok(Json(json!({"usage":held.usage(totals),"latest":latest})))
 }
 pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<String>) -> Api {
     let _guard = app.gate.lock().await;

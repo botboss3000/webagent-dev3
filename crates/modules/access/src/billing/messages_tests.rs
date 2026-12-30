@@ -27,7 +27,7 @@ fn the_examples_are_the_contracts() {
         .collect();
     assert_eq!(
         digest,
-        "c9fed53cd40c16ef359084d8b9039f7d7d6ccda85447cae8ea29746c6545c56b"
+        "bf5c805bfc068a2d168918e5368e0cbaed8c564e265ef21ebfcce5b614f19d2a"
     );
 }
 
@@ -93,6 +93,25 @@ fn fields_are_checked_one_by_one() {
         ("bad_request", Some("user"))
     );
     assert_eq!(wrong("payment_link", json!({})), ("unknown_type", None));
+    // What keeping chats ready cost is a whole number of cents that is always sent.
+    let mut summary = json!({"user":"u_1","as_of":9,"source":"none","allowance_cents":0,
+        "allowance_used_cents":0,"credit_cents":0,"owed_cents":0,"period_ends":null,
+        "renewal":"none","renewal_at":null,"purchases_blocked":false});
+    let field = ("bad_request", Some("ready_cents"));
+    assert_eq!(wrong("set_plan_summary", summary.clone()), field);
+    for bad in [json!(-1), json!(1.5), json!("12"), Value::Null] {
+        summary["ready_cents"] = bad;
+        assert_eq!(wrong("set_plan_summary", summary.clone()), field);
+    }
+    for good in [0, 12] {
+        summary["ready_cents"] = json!(good);
+        let Message::PlanSummary { summary: kept, .. } =
+            read("set_plan_summary", &body(summary.clone())).unwrap()
+        else {
+            panic!("another message");
+        };
+        assert_eq!(kept["ready_cents"], good);
+    }
 }
 
 #[test]

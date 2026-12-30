@@ -76,6 +76,12 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       client_request_id:crypto.randomUUID(),expected_roster_revision:catalog.agent_models?.[agentId]?.revision||0,source,alias});
     await readCatalog();return saved.entry_id;
   }
+  // The final prices of catalog models for owners, by the id a list shows; null while billing has none
+  // to give. A slow answer holds the lists back for a moment at most.
+  let rates=null;
+  const catalogRates=()=>rates??=Promise.race([
+    request('/billing').then(billing=>billing.connected?request('/billing/rates'):null).then(answer=>answer&&new Map(answer.rates.map(rate=>['platform:'+rate.entry_id,rate]))),
+    new Promise(done=>setTimeout(done,4000,null))]).catch(()=>null);
   const statuses=new Map();
   let queue=Promise.resolve();
   // Draft writes run one at a time, each over the revision the one before returned.
@@ -121,6 +127,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo',
       // The caller's own saved model (My Models), which the row's More menu may delete.
       own_entry:e.owner_id===data.caller_id&&!catalog.platform_sources?.[e.id],
+      // Why the owner cannot use this catalog model now, in the server's words; empty when they can.
+      locked:catalog.platform_sources?.[e.id]&&!(data.available_entries||[]).includes(e.id)?data.catalog_label||'':'',
       // A catalog model's name in the Model Catalog, shown as its Model name.
       catalog_name:catalog.platform_sources?.[e.id]?(catalog.platform_sources[e.id].entry?.display_name||e.display_name):'',
       health:data.health?.[e.id]||null};
@@ -259,10 +267,12 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       };
       if(provider!=='webagent_catalog'&&provider!=='my_models')return request('/models/discovery','POST',{provider,api_key});
       // WebAgent Catalog is the platform roster only; My Models is the account's saved BYO models.
-      const choices=await accountChoices();
-      return {models:((provider==='my_models'?choices.entries:choices.available_platform_models)||[]).map(c=>({
+      const own=provider==='my_models';
+      const [choices,prices]=await Promise.all([accountChoices(),own?null:catalogRates()]);
+      const locked=own?[]:(choices.locked_platform_models||[]).map(c=>({...c,locked:choices.locked_label}));
+      return {models:[...(own?choices.entries:choices.available_platform_models)||[],...locked].map(c=>({
         id:c.id,display_name:choices.aliases?.[c.id]||c.display_name,name:choices.aliases?.[c.id]||c.display_name,catalog_name:c.display_name,
-        ...catalogCapabilityFlags(c.capabilities,c.transport),origin:c.origin}))};
+        ...catalogCapabilityFlags(c.capabilities,c.transport),origin:c.origin,catalog_origin:c.origin,locked:c.locked||'',rate:prices?.get(c.id)||null}))};
     },
     // Context, output maximum and token estimate come only from the live provider file row.
     fetchModelInfo:async(model,provider)=>{
@@ -270,6 +280,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       return m?{...(m.context?{context:m.context}:{}),...(m.max_output?{max_output:m.max_output}:{}),
         ...(m.characters_per_token?{characters_per_token:m.characters_per_token}:{})}:{};
     },
+    // A catalog model's final price; its owner's plan or credit pays it.
+    fetchCatalogRate:async id=>(await catalogRates())?.get(id)||null,
     fetchModelUsage:batchedUsage(query=>request('/usage/models/totals?'+query),{agent_id:agentId}),
     saveDefaultEntryId:async(id)=>{
       const choices=await accountChoices();let sourceId=id;

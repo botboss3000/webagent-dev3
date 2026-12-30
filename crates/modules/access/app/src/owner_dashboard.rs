@@ -114,15 +114,14 @@ async fn dashboard(
         .map_err(anyhow::Error::from)?
         .ok_or_else(not_found)?;
     let viewer_is_owner = owner == user;
-    if !viewer_is_owner {
-        crate::phase3_api::administrator(&app, &identity)
-            .await
-            .map_err(|_| {
-                ApiError(
-                    StatusCode::FORBIDDEN,
-                    "Only the agent's owner sees its dashboard".into(),
-                )
-            })?;
+    let administrator = crate::phase3_api::administrator(&app, &identity)
+        .await
+        .is_ok();
+    if !viewer_is_owner && !administrator {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the agent's owner sees its dashboard".into(),
+        ));
     }
     // The owner's own view of the agent: their tier, limits and the agent's settings.
     let access = app.store.live_access(&owner, &agent).await?;
@@ -151,7 +150,7 @@ async fn dashboard(
     } else {
         Value::Null
     };
-    let (today, month) = ledger::agent_usage(pool, &agent, day).await?;
+    let (today, month) = ledger::agent_usage(pool, &agent, day, administrator).await?;
     let view = app.store.for_agent(&agent).await?;
     let member_access = view.access_repository().member_access(&agent).await?;
     let levels = view.capability_levels(&agent).await?;

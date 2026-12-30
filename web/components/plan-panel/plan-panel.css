@@ -1,4 +1,4 @@
-/* The Plan panel (Profile page and agent Dashboard): shared List rows; the purchase
+/* The Plan panel (Manage account and agent Dashboard): shared List rows; the purchase
    and billing-details buttons wrap under the list on phones. */
 .plan-row { flex-wrap: wrap; row-gap: 4px; }
 /* Read-only rows never expand: no chevron slot, so titles line up with their hints. */
@@ -7,9 +7,13 @@
 .plan-row .list-hint { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; margin-left: 0; }
 .plan-value { margin-left: auto; color: var(--fg-1); font-variant-numeric: tabular-nums; text-align: right; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.plan-actions[hidden] { display: none; }
+.plan-row[data-warn] .plan-value { color: var(--danger); }
+/* What became of a payment, above the figures. */
+.plan-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; max-width: 750px; margin-bottom: 12px; padding: 12px 16px; border-radius: var(--r-lg); background: var(--bg-tint); }
+.plan-notice-text { flex: 1 1 220px; color: var(--fg-1); }
+.plan-notice-text p { margin: 4px 0 0; }
 .plan-status:empty { display: none; }
 @media (max-width: 480px) {
   .plan-value { flex: 0 0 100%; text-align: left; margin-left: 0; }
-  .plan-actions .btn { min-height: 44px; }
+  .plan-actions .btn, .plan-notice .btn { min-height: 44px; }
 }

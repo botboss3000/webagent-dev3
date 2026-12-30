@@ -52,7 +52,7 @@ export async function readActivity(signal){
   for(const s of reported){const key=text(s.agent_id);byAgent.set(key,(byAgent.get(key)||0)+s.usage.input_tokens+s.usage.output_tokens);}
   tiles.set('tokens_by_agent',model([...byAgent].slice(0,12),scope+(byAgent.size>12?' Showing first 12 agents.':''),incomplete?'partial':'live'));
   const known=reported.filter(s=>numeric(s.usage.known_cost_usd)&&numeric(s.usage.unknown_cost_calls)&&s.usage.reported_calls+s.usage.unreported_calls>s.usage.unknown_cost_calls);
-  tiles.set('cost',model([['Known cost subtotal (USD)',known.length?'$'+known.reduce((n,s)=>n+s.usage.known_cost_usd,0).toFixed(4):'Unavailable'],['Calls with unknown cost',reported.length?sum('unknown_cost_calls'):'Unavailable']],scope+' Known subtotal only; no inferred subscription cost.','partial'));
+  tiles.set('cost',model([['Known cost, estimate (USD)',known.length?'$'+known.reduce((n,s)=>n+s.usage.known_cost_usd,0).toFixed(4):'Unavailable'],['Calls with unknown cost',reported.length?sum('unknown_cost_calls'):'Unavailable']],scope+' Known subtotal only; no inferred subscription cost.','partial'));
  }
  if(data.status){
   const runs=[...new Map(data.status.runs.filter(r=>typeof r.id==='string').map(r=>[r.id,r])).values()];

@@ -54,9 +54,12 @@ fn call_kind(run: &Value) -> &str {
         ModelRole::SessionNaming => "naming",
         ModelRole::Manager | ModelRole::ReviewDecision => "safety_check",
         ModelRole::Decision | ModelRole::DecisionDefault | ModelRole::Scout => "decision",
-        ModelRole::Helper => "helper",
+        // Never "other": that is only the call that keeps a chat's cache ready, which its payer
+        // reads on a line of its own.
+        ModelRole::Helper | ModelRole::SystemDefault | ModelRole::Voice | ModelRole::Dictation => {
+            "helper"
+        }
         ModelRole::Image => "image",
-        ModelRole::SystemDefault | ModelRole::Voice | ModelRole::Dictation => "other",
     }
 }
 impl<'a, C: RuntimeStorage> Runtime<'a, C> {
@@ -705,6 +708,39 @@ mod ownership_tests {
     use super::*;
     use crate::storage::fixtures::{byo_catalog, Fixture};
     use std::sync::atomic::Ordering;
+
+    /// The payer reads what `other` cost as the cost of keeping chats ready, so no role may give it.
+    #[test]
+    fn only_the_keep_alive_call_names_itself_other() {
+        use model_selection::ModelRole::*;
+        for role in [
+            Standard,
+            SystemDefault,
+            Image,
+            Voice,
+            Decision,
+            DecisionDefault,
+            Scout,
+            Helper,
+            Dictation,
+            Compaction,
+            SessionNaming,
+            RunStatus,
+            Manager,
+            ReviewDecision,
+        ] {
+            let run = json!({"selection_plan":{"role":role}});
+            assert_ne!(call_kind(&run), "other", "{}", role.label());
+        }
+        for role in [SystemDefault, Voice, Dictation] {
+            assert_eq!(
+                call_kind(&json!({"selection_plan":{"role":role}})),
+                "helper"
+            );
+        }
+        let ping = json!({"call_kind":"other","selection_plan":{"role":Standard}});
+        assert_eq!(call_kind(&ping), "other");
+    }
 
     #[tokio::test]
     async fn device_publication_rechecks_rotation_and_supersession_under_existing_gate() {

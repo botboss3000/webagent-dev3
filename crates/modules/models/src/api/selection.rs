@@ -1,6 +1,8 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::{Api, ApiError};
-use crate::catalog_switch::{covers, refused_text, CatalogBlocked, READER_TEXT};
+use crate::catalog_switch::{
+    covers, label, payer_reader, refused_text, CatalogBlocked, READER_TEXT,
+};
 use crate::{model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
@@ -112,6 +114,17 @@ pub async fn response<C: RuntimeStorage>(
         .store
         .agent_model_adoptions(&caller.user_id, agent)
         .await?;
+    // Why the payer cannot use the catalog models left out of `available_entries`.
+    let mut catalog_label = None;
+    if let Some(access) = &access {
+        let refused = (!access.owner_catalog.included && access.payer_id == caller.user_id)
+            .then_some(access.owner_catalog.reason)
+            .flatten();
+        if let Some(reason) = refused {
+            let reader = payer_reader(&app.store.access(), &caller.user_id).await?;
+            catalog_label = label(reason, reader);
+        }
+    }
     // Models the owner's catalog switch refuses are not in the picker's ladder.
     let refused: std::collections::BTreeSet<String> = if access
         .as_ref()
@@ -152,7 +165,7 @@ pub async fn response<C: RuntimeStorage>(
         }
     }
     Ok(Json(
-        json!({"adoptions":adoptions,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],"health":health,
+        json!({"adoptions":adoptions,"catalog_label":catalog_label,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],"health":health,
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
         "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","anthropic_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
     ))

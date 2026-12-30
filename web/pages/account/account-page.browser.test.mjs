@@ -1,6 +1,6 @@
 // Manage account (web/pages/account/): the rows and their states, one open at a time, the Profile form,
 // the parts of Password and Authentication, signing other browsers out, the connected outside agents,
-// the plan with billing, and what a guest sees. The real
+// and what a guest sees. The Plan row has its own file (components/plan-panel). The real
 // page with the app's own stylesheets, on a phone and on a computer; the server is a fake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,7 +41,7 @@ const account = (over = {}) => ({
     { id: 's2', user_agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2) Version/18.2 Safari/604.1', created_at: NOW - 3 * DAY, expires_at: NOW + 27 * DAY },
     { id: 's3', user_agent: 'Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0', created_at: NOW - 9 * DAY, expires_at: NOW + 21 * DAY }],
   outside: { available: false, more: false, connections: [] },
-  plan: { tier: 'free', name: 'Free', until: null, source: '' }, billing: { configured: false }, link: null,
+  plan: { tier: 'free', name: 'Free', until: null, source: '' }, billing: { configured: false },
   ...over,
 });
 /** Four connections: in use, one the person stopped with its second way, and one whose app made up its name. */
@@ -61,11 +61,6 @@ const pick = async (p, name, option) => {
 /** A connection made with a token, without an end. */
 const byToken = (id, over) => ({ id, name: 'Freebuff', host: 'Freebuff', checked: true, token: true, agent_name: 'Helper', way: 'mcp_tools',
   created_at: NOW, last_used_at: null, expires_at: null, unused_ends_at: null, paused: null, held: null, ...over });
-/** What an owner on Plus with some credit reads while billing is connected. */
-const billing = (over = {}, summary = {}) => ({ configured: true, connected: true, test_mode: false,
-  offers: [{ code: 'plus_month', kind: 'plus', label: 'Plus, $20.00 a month' }, { code: 'credit_10', kind: 'credit', label: '$10.00' }, { code: 'credit_50', kind: 'credit', label: '$50.00' }],
-  summary: { allowance_cents: 1000, allowance_used_cents: 250, period_ends: NOW + 20 * DAY, credit_cents: 730, owed_cents: 0, renewal: 'renews', renewal_at: NOW + 20 * DAY, purchases_blocked: false, ...summary }, ...over });
-const PLUS = { tier: 'plus', name: 'Plus', until: NOW + 20 * DAY, source: 'paid' };
 const GUEST = { me: { user: 'guest-1', user_id: 'g1', display_name: 'Guest', role: 'guest', csrf_token: 'token' } };
 
 function answer(s, method, route, body) {
@@ -104,7 +99,6 @@ function answer(s, method, route, body) {
     case 'GET /auth/session-policy': return ok({ days: s.days });
     case 'GET /plan': return ok(s.plan);
     case 'GET /billing': return ok(s.billing);
-    case 'POST /billing/link': return s.link ? s.link(s) : ok({ url: 'https://pay.example.test/once' });
     case 'GET /push': return ok({ available: false, account: guest });
     case 'GET /browser/devices': return ok({ devices: [] });
     case 'GET /browser/consents': return ok({ consents: [] });
@@ -391,69 +385,4 @@ test('Connected agents: empty, unreachable, and switched off by the administrato
   await off.toggle('connected'); await off.says('connected', 'Paused: the administrator switched outside agents off.');
   assert.equal(await off.row('connected').getByRole('button', { name: 'Cancel: Claude' }).count(), 1, 'it can still be cancelled');
   await off.done();
-});
-
-for (const width of [PHONE, COMPUTER]) {
-  test(`Plan: allowance, credit, renewal and what can be bought, at ${width}px in both themes`, { timeout: 30000 }, async () => {
-    const p = await open(width, { plan: PLUS, billing: billing({ test_mode: true }, { owed_cents: 120, renewal: 'payment_failed' }) }), body = p.row('plan').locator('.account-body');
-    await p.toggle('plan'); await p.says('plan', '$2.50 of $10.00 used');
-    const text = await body.textContent();
-    for (const part of ['$7.30', '$1.20', 'Your next purchase pays this first.', 'Payment failed', 'Update your billing details to keep your plan.', 'Billing is in test mode: no real money is taken.']) assert.ok(text.includes(part), part);
-    assert.equal(await body.getByRole('button', { name: /^Plus/ }).count(), 0, 'the plan they have is not for sale');
-    const credits = body.getByRole('button', { name: '$10.00' });
-    assert.equal(await credits.isVisible(), false);
-    await body.getByRole('button', { name: 'Buy credits' }).click(); await credits.waitFor();
-    for (const light of [false, true]) {
-      await p.page.evaluate((on) => document.body.classList.toggle('light-mode', on), light);
-      const wide = await p.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
-      assert.ok(wide[0] <= wide[1], `nothing sticks out sideways (${wide})`);
-      if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/plan-${width}-${light ? 'light' : 'dark'}.png`, fullPage: true });
-    }
-    if (width === PHONE) assert.deepEqual(await body.locator('button:visible').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().height).filter((h) => h < 43.9)), []);
-    await p.page.route('https://pay.example.test/**', (route) => route.fulfill({ contentType: 'text/html', body: 'pay here' }));
-    await credits.click(); await p.page.waitForURL('https://pay.example.test/once');
-    assert.deepEqual(p.writes().map((c) => [c.key, c.body, c.csrf]), [['POST /billing/link', { offer: 'credit_10' }, 'token']]);
-    await p.done();
-  });
-}
-
-test('Plan: Free is offered Plus, and every refusal is shown in the words the server sent', { timeout: 30000 }, async () => {
-  const p = await open(PHONE, { billing: billing({}, { allowance_cents: 0, allowance_used_cents: 0, period_ends: null, renewal: 'none', renewal_at: null }) }), body = p.row('plan').locator('.account-body');
-  const refuse = (status, error, message) => { p.state.link = () => ({ status, body: { error, message } }); };
-  await p.toggle('plan'); await p.says('plan', 'Credit');
-  assert.equal(await body.getByText('Monthly allowance').count(), 0);
-  const plus = body.getByRole('button', { name: 'Plus, $20.00 a month' });
-  refuse(409, 'already_subscribed', 'You already have a plan.');
-  await plus.click(); await p.says('plan', 'You already have a plan.');
-  refuse(429, 'rate_limited', 'Too many tries. Wait a minute.');
-  await body.getByRole('button', { name: 'All billing details' }).click(); await p.says('plan', 'Too many tries. Wait a minute.');
-  assert.deepEqual(p.writes().at(-1).body, { details: true });
-  refuse(409, 'unknown_offer', 'This is no longer for sale.');
-  p.state.billing = billing({ offers: [{ code: 'plus_new', kind: 'plus', label: 'Plus, $25.00 a month' }] }, { renewal: 'none', renewal_at: null });
-  await plus.click(); await body.getByRole('button', { name: 'Plus, $25.00 a month' }).waitFor();
-  await p.says('plan', 'This is no longer for sale.');
-  await p.done();
-});
-
-test('Plan: without a connection, for sale to nobody yet, and buying paused', { timeout: 30000 }, async () => {
-  const buttons = (p) => p.row('plan').locator('.account-body button').allTextContents();
-  const away = await open(COMPUTER, { plan: PLUS, billing: billing({ connected: false, offers: [], summary: null }) });
-  await away.toggle('plan'); await away.says('plan', 'Billing is unavailable right now.');
-  assert.deepEqual(await buttons(away), []);
-  await away.done();
-
-  const unlisted = await open(COMPUTER, { billing: billing({ offers: [] }) });
-  await unlisted.toggle('plan'); await unlisted.says('plan', 'Credit');
-  assert.deepEqual(await buttons(unlisted), ['All billing details']);
-  await unlisted.done();
-
-  const blocked = await open(COMPUTER, { billing: billing({}, { purchases_blocked: true }) });
-  await blocked.toggle('plan'); await blocked.says('plan', 'Buying is paused for this account. Contact the administrator.');
-  assert.deepEqual(await buttons(blocked), ['All billing details']);
-  await blocked.done();
-
-  const none = await open(COMPUTER);
-  await none.toggle('plan'); await none.says('plan', 'A smaller server allowance');
-  assert.deepEqual(await buttons(none), [], 'without billing nothing about money is shown');
-  await none.done();
 });

@@ -3,7 +3,7 @@
 use crate::{
     account_catalog::{Adoption, Origin, PlatformPin, Preferences, Source},
     catalog_switch::{
-        offers_credit, payer_reader, refusal_text, refused_text, text, CatalogBlocked,
+        label, offers_credit, payer_reader, refusal_text, refused_text, text, CatalogBlocked,
         CatalogReason, Reader, Stage, OWNER_TEXT, READER_TEXT,
     },
     model_selection::{
@@ -612,6 +612,74 @@ async fn catalog_models_are_offered_and_chosen_only_with_the_switch_on() {
     assert!(!repo.seed_new_agent_default("alice", "third").await.unwrap());
     switch(&f, true).await;
     assert!(repo.seed_new_agent_default("alice", "third").await.unwrap());
+}
+
+/// What the owner's pages show of catalog models they cannot use: billing's refusal names them with
+/// what would open them, a plan without them does not, and nobody but the payer reads why.
+#[tokio::test]
+async fn locked_catalog_models_are_named_only_when_a_plan_or_credit_opens_them() {
+    use crate::api::selection::response;
+    let f = fixture().await;
+    let repo = f.repo_as("alice");
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let shown = |user: &'static str| {
+        let (f, repo, runtime) = (&f, &repo, &runtime);
+        async move {
+            let choices = repo.account_model_choices("alice").await.unwrap();
+            let locked: Vec<Value> = choices["locked_platform_models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|model| model["id"].clone())
+                .collect();
+            let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+            let page = response(runtime, &json!({"_user_id":user}), AGENT, &catalog).await;
+            let label = page.unwrap().0["catalog_label"].clone();
+            (locked, choices["locked_label"].clone(), label)
+        }
+    };
+    let none = (Vec::new(), Value::Null, Value::Null);
+    assert_eq!(shown("alice").await, none);
+    switch(&f, false).await;
+    let plan = (Vec::new(), Value::Null, json!("Not in your plan"));
+    assert_eq!(shown("alice").await, plan);
+    f.repo()
+        .access()
+        .set_catalog_models("alice", None)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "UPDATE billing_link SET switched_on=1,first_connected_at=1,state='charging';
+        INSERT INTO billing_catalog_access VALUES('alice',0,'no_balance',1);",
+    )
+    .execute(&f.storage.app)
+    .await
+    .unwrap();
+    let (locked, choice, page) = shown("alice").await;
+    assert_eq!(locked, [CLOUD, JUDGE]);
+    assert_eq!(choice, page);
+    let given_plus = matches!(
+        payer_reader(&f.repo().access(), "alice").await.unwrap(),
+        Reader::Payer {
+            given_plus: true,
+            ..
+        }
+    );
+    let words = ["Needs Plus or credit", "Needs credit"];
+    assert_eq!(page, words[usize::from(given_plus)]);
+    // Somebody else on the same agent.
+    assert_eq!(shown("admin").await.2, Value::Null);
+    for reason in REASONS {
+        assert_eq!(label(reason, Reader::Other), None);
+        let reader = |given_plus| Reader::Payer {
+            can_buy: true,
+            given_plus,
+        };
+        let sold = matches!(reason, CatalogReason::NoBalance | CatalogReason::UsedUp);
+        assert_eq!(label(reason, reader(false)) == Some(words[0]), sold);
+        assert_eq!(label(reason, reader(true)) == Some(words[1]), sold);
+    }
 }
 
 /// The Model page: no blocked catalog model is available or newly appointed, while a save that

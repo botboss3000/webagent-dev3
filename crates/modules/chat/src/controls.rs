@@ -463,6 +463,21 @@ impl Held {
         );
         clear(Action::Cost, &["usage"]);
         clear(Action::ModelName, &["model"]);
+        if let Some(usage) = row.get_mut("usage").filter(|_| !self.administrator) {
+            webagent_usage::hide_catalog_cost(usage);
+        }
+    }
+
+    /// `usage`, the figures of a whole chat, as this reader may see them.
+    #[must_use]
+    pub fn usage(&self, mut usage: Value) -> Value {
+        if !self.allows(Action::Cost) {
+            return Value::Null;
+        }
+        if !self.administrator {
+            webagent_usage::hide_catalog_cost(&mut usage);
+        }
+        usage
     }
 }
 
@@ -993,6 +1008,32 @@ mod tests {
             row,
             json!({"id": "r", "usage": null, "model": {"model": "m"}})
         );
+    }
+
+    /// Whoever holds the cost control reads what own models cost; an administrator reads it all.
+    #[test]
+    fn only_an_administrator_reads_what_catalog_models_cost() {
+        let found = chat(json!({}), json!({}));
+        let usage = json!({"known_cost_usd": 0.75, "own_cost_usd": 0.25, "unknown_cost_calls": 0,
+            "latest": {"cost_usd": 0.5}});
+        let owner = Viewer::level(OPERATOR);
+        let administrator = Viewer {
+            administrator: true,
+            ..owner.clone()
+        };
+        for (viewer, known, latest) in [
+            (owner, 0.25, Value::Null),
+            (administrator, 0.75, json!(0.5)),
+        ] {
+            let held = found.held(&viewer);
+            let mut row = json!({"id": "r", "usage": usage});
+            held.strip_run(&mut row);
+            for shown in [&row["usage"], &held.usage(usage.clone())] {
+                assert_eq!(shown["known_cost_usd"], known);
+                assert_eq!(shown["latest"]["cost_usd"], latest);
+            }
+        }
+        assert!(Held::default().usage(usage).is_null());
     }
 
     #[test]

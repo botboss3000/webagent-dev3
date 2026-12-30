@@ -9,6 +9,7 @@ import { requestTouchVibration as touch } from '../../components/vibrate/vibrate
 import { mountPlanCards, mountPlanLimits } from '../../components/plan-cards/plan-cards.js';
 import { loadPlans } from '../../components/plan-cards/plan-data.js';
 import { mountPlanCredit } from '../../components/plan-credit/plan-credit.js';
+import { rememberPayment } from '../../components/plan-panel/payment.js';
 import { mountSilkLines } from '../../components/silk-lines/silk-lines.js';
 import { loadDisplayFont } from '../agent/settings-look/settings-look.js';
 
@@ -41,9 +42,9 @@ export async function start(mount) {
   const offers = connected && !paused ? billing.offers || [] : [];
   const own = plans.findIndex((plan) => plan.id === mine?.tier);
 
-  async function open(body, button) {
+  async function open(body, button, offer = null) {
     button.disabled = true; status.textContent = 'Opening…';
-    try { const { url } = await api('/billing/link', 'POST', body); status.textContent = ''; location.assign(url); }
+    try { const { url } = await api('/billing/link', 'POST', body); status.textContent = ''; rememberPayment(me.user_id, offer, { plan: mine, billing }); location.assign(url); }
     catch (error) { status.textContent = error.data?.message || 'Billing is unavailable right now.'; }
     finally { button.disabled = false; }
   }
@@ -64,7 +65,7 @@ export async function start(mount) {
     if (plan.mock) return { label: 'Upgrade to ' + plan.name, kind: at === own + 1 ? 'primary' : '', onClick: notYet };
     if (at < own) return { label: 'Switch to ' + plan.name, disabled: !connected, onClick: (button) => open({ details: true }, button) };
     const offer = offers.find((o) => o.kind === plan.id);
-    return { label: 'Upgrade to ' + plan.name, kind: at === own + 1 ? 'primary' : '', disabled: !offer, onClick: (button) => open({ offer: offer.code }, button) };
+    return { label: 'Upgrade to ' + plan.name, kind: at === own + 1 ? 'primary' : '', disabled: !offer, onClick: (button) => open({ offer: offer.code }, button, offer) };
   } });
   if (credit) mountPlanCredit(element, { content: credit, plans, own: plans[own]?.id, touch, balance: billing?.summary?.credit_cents,
     action: (amount) => (signedOut ? signUp : guest ? { label: 'Create an account', href: '#/account' } : { label: `Add $${amount} credit`, onClick: notYet }) });

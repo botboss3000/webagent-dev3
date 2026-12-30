@@ -8,7 +8,8 @@
 import { icon } from '../../components/icon/icon.js';
 import { createSubpageLinks } from '../../components/subpage-list/subpage-list.js';
 import { createAccountSignIn } from '../../components/account-sign-in/account-sign-in.js';
-import { loadOwnPlan, renderPlanPanel } from '../../components/plan-panel/plan-panel.js';
+import { loadOwnPlan, mountOwnPlan, planState } from '../../components/plan-panel/plan-panel.js';
+import { takePlanReturn } from '../../components/plan-panel/payment.js';
 import { actions, button, help, item, node, rows as list } from './parts.js';
 
 const OFFLINE = 'The app is unreachable. Check your connection.';
@@ -18,7 +19,6 @@ const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 /** One line of words in an open row, for what a guest can see but not change. */
 const note = async (host, title, text) => { const box = list(); item(box, title, text); host.append(box); };
-const dollars = (cents) => '$' + (Number(cents) / 100).toFixed(2);
 
 /* One entry per row; `icon` is a Lucide name. `state(read, me)` gives the words at the row's right edge: text, or {text, warn}
    when something waits for the person, or null to leave the row out. `watch` matches the writes that
@@ -46,15 +46,12 @@ const ROWS = {
   plan: { icon: 'gauge', title: 'Plan', watch: /^\/billing/,
     state: async (read, me) => {
       if (me.role === 'guest') return 'Guest';
-      const { plan, billing } = await loadOwnPlan(read), sum = billing?.configured ? billing.summary : null;
-      const name = plan.name || plan.tier;
-      return sum?.allowance_cents > 0 ? `${name}, ${dollars(sum.allowance_used_cents)} of ${dollars(sum.allowance_cents)}` : name;
+      return planState(await loadOwnPlan(read));
     },
     mount: async (host, page) => {
       // The server gives a guest no plan to read.
-      if (page.me().role === 'guest') { note(host, 'Guest', 'Guests have no plan of their own. Create an account to get one.'); return; }
-      const { plan, billing } = await loadOwnPlan(page.request);
-      renderPlanPanel(host, { plan, billing, request: page.request, actions: true });
+      if (page.me().role === 'guest') return note(host, 'Guest', 'Guests have no plan of their own. Create an account to get one.');
+      return mountOwnPlan(host, { request: page.request, user: page.me().user_id, changed: () => page.reread('plan') });
     } },
   security: { icon: 'lock', title: 'Password and Authentication', watch: /^\/auth\/(totp|recovery-codes|passkeys)/,
     state: async (read) => {
@@ -141,6 +138,7 @@ export function mountAccount(mount) {
   const page = {
     request, signal, me: () => me,
     update(profile) { me = { ...me, ...profile }; who(); void states(['profile', 'zone']); },
+    reread: (id) => void states([id]),
     signedInAgain(token) { csrf = token; signal('v3-csrf-changed', { token }); },
   };
 
@@ -257,7 +255,9 @@ export function mountAccount(mount) {
     csrf = me.csrf_token || '';
     who();
     build();
-    if (keep && rows.has(keep)) toggle(keep);
+    // Back from a payment page, or sent here to buy: the Plan row opens by itself.
+    const plan = me.role !== 'guest' && takePlanReturn(me.user_id) ? 'plan' : null;
+    if (rows.has(plan || keep)) toggle(plan || keep);
     await states([...rows.keys()]);
   }
 

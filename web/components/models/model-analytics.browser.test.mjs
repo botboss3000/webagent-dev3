@@ -69,6 +69,18 @@ try{
    };
   });
 
+  // What the cost figures are: silent, or that the server left catalog models out, or the page's own words.
+  const noted=(more,extra)=>page.evaluate(async([more,extra])=>{
+   const {initModelAnalytics}=await import('/web/components/models/model-analytics.js');
+   const host=document.getElementById('host');host.replaceChildren();
+   const data={models:['m1'],days:[{date:new Date().toISOString().slice(0,10),models:{m1:{usage_tokens:1200,cost_usd:0}}}],...more};
+   const chart=initModelAnalytics(host,{fetchFn:async()=>new Response(JSON.stringify(data),{status:200}),apiPath:p=>p,...extra});
+   await new Promise(r=>setTimeout(r,150));const line=host.querySelector('[data-model-analytics-note]');const text=line.hidden?'':line.textContent;chart?.destroy?.();host.replaceChildren();return text;
+  },[more,extra]);
+  assert.equal(await noted({},{}),'');
+  assert.match(await noted({own_costs_only:true},{}),/^Costs cover your own models\./);
+  assert.equal(await noted({own_costs_only:true},{costNote:'An estimate.'}),'An estimate.');
+
   // A new agent with two days of use still sees the whole week, its two bars at the right end.
   await mount('new');let s=await state();
   assert.equal(s.checked,'week',label+': the week is the default range');

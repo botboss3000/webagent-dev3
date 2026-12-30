@@ -936,11 +936,7 @@ pub(crate) async fn snapshot_query(
     };
     // The task list and the totals are of the whole chat.
     let task_list = task_list.filter(|_| !part && held.allows(Action::Tasks));
-    let usage = if !part && held.allows(Action::Cost) {
-        usage
-    } else {
-        Value::Null
-    };
+    let usage = if part { Value::Null } else { held.usage(usage) };
     let component_revision = app.store.base_component_revision(&id).await?;
     let app_view = tools::core_app_control::projection(&app, &id).await?;
     let designer_proposal = if part {

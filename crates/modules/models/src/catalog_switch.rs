@@ -91,6 +91,20 @@ pub fn text(reason: CatalogReason, stage: Stage, reader: Reader) -> &'static str
     }
 }
 
+/// The few words beside a catalog model its payer cannot use now. Only the payer reads them.
+#[must_use]
+pub fn label(reason: CatalogReason, reader: Reader) -> Option<&'static str> {
+    let Reader::Payer { given_plus, .. } = reader else {
+        return None;
+    };
+    Some(match reason {
+        CatalogReason::NoBalance | CatalogReason::UsedUp if given_plus => "Needs credit",
+        CatalogReason::NoBalance | CatalogReason::UsedUp => "Needs Plus or credit",
+        CatalogReason::NotIncluded => "Not in your plan",
+        CatalogReason::BillingAway | CatalogReason::AdminsOnly => "Not available now",
+    })
+}
+
 const REASONS: [CatalogReason; 5] = [
     CatalogReason::NotIncluded,
     CatalogReason::NoBalance,

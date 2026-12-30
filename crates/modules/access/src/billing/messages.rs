@@ -196,6 +196,7 @@ pub fn read(kind: &str, body: &Body) -> Result<Message, Refusal> {
                     "allowance_used_cents":cents("allowance_used_cents")?,
                     "credit_cents":cents("credit_cents")?,
                     "owed_cents":cents("owed_cents")?,
+                    "ready_cents":cents("ready_cents")?,
                     "period_ends":fields.time_or_null("period_ends")?,
                     "renewal":fields
                         .choice("renewal", &["renews", "ends", "payment_failed", "none"])?,

@@ -332,6 +332,8 @@ the cache is warm it earns the next ping even past the limit or in a switched-of
 dismissed flag stops pings for good. Nothing pings once the cache is gone; stopping marks
 the record stopped and empties the saved request. Each ping logs `keep-alive ping` with
 its input and cached tokens.
+A ping on a catalog model is a call like any other: while billing charges, whoever pays for the agent's
+calls pays it, and reads the total on its own line of the Plan panel ([billing.md](billing.md#what-people-see)).
 
 ## Where the code is
 

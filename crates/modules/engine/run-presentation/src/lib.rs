@@ -55,8 +55,16 @@ pub fn uncertain_calls(run: &Value) -> Value {
     });
     json!(calls)
 }
-// `error` is the chat user's wording; the full cause reaches operators through the notice.
+/// [`public_run_with_cost`] as everybody may read it: without what catalog models cost.
 pub fn public_run(run: &Value) -> Value {
+    let mut view = public_run_with_cost(run);
+    webagent_usage::hide_catalog_cost(&mut view["usage"]);
+    view
+}
+// `error` is the chat user's wording; the full cause reaches operators through the notice.
+/// Every cost in it, for a reader whose own rights then decide what stays
+/// (`webagent_chat::controls::Held::strip_run`).
+pub fn public_run_with_cost(run: &Value) -> Value {
     let mut view = json!({"id":run["id"],"session_id":run["session_id"],"status":run["status"],
         "error":run["error"].as_str().map(webagent_engine::runtime::failure::public_error),
         "component_pause":if run["status"]=="paused"&&run["component_pause"]["version"]==1&&run["component_pause"]["component"].as_str().is_some_and(webagent_engine::components::working_component) {json!({"version":1,"component":run["component_pause"]["component"],"reason":"component_unavailable"})}else{Value::Null},
@@ -136,6 +144,15 @@ mod tests {
         assert_eq!(public_context_summary(&run)["envelope_bytes"], 100);
         run["context_assembly_report"]["call"] = json!("SECRET");
         assert!(public_context_summary(&run).is_null());
+    }
+
+    /// The answers to run actions and the stored events go out as they are.
+    #[test]
+    fn public_run_leaves_out_what_a_catalog_model_cost() {
+        let run = json!({"id":"r","usage":{"known_cost_usd":0.875,"reported_calls":1,
+            "latest":{"input_tokens":4,"output_tokens":1,"cost_usd":0.875}}});
+        assert!(!public_run(&run).to_string().contains("0.875"));
+        assert_eq!(public_run_with_cost(&run)["usage"]["known_cost_usd"], 0.875);
     }
 
     #[test]

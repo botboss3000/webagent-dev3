@@ -62,7 +62,8 @@ and who pays are in [billing.md](../billing.md). `catalog_switch.rs` asks it and
   model), then to the models the run answers with. With none, the call waits for the person's
   approval, and its card says no model is available for the safety check.
 - **Offering and saving:** the composer's model list, a new agent's first model and adoption leave
-  out or refuse catalog models. A saved roster keeps the ones it has but takes no new ones. These
+  out or refuse catalog models. The Model page still names them to the payer when Plus or credit
+  would open them. A saved roster keeps the ones it has but takes no new ones. These
   choices ask only whether the plan and balance include catalog models, not whether billing is away
   right now, so a pause takes no model from an agent.
 
@@ -112,7 +113,8 @@ agent can't reply right now. Please try again later."
   after 24 hours. Outside the chat it is always the neutral one, also when the payer asks: an outside
   agent's answer, a tool result and an automation's last error (`catalog_switch::neutral`). Their notice then also carries `add_credit` when the sentence offers credit.
 - `add_credit` shows **Add credit** beside Resume, and beside a refused message, whose text goes back
-  into the box. It opens `/app?tab=account`. An embedded chat never shows it. While a run waits, its
+  into the box. It opens the Plan row of Manage account, which leads back to the chat
+  ([billing.md](../billing.md#what-people-see)). An embedded chat never shows it. While a run waits, its
   notice carries `waits` for everyone and leaves out "write a new message", which would replace the
   run. With `can_stop` (the chat's owner and whoever asked for the run) it offers **Stop**.
 - The administrator detail says only that the payer's plan or balance does not allow catalog models.

@@ -1503,8 +1503,11 @@ impl webagent_manager::storage::RecordEffects for Store {
     fn encode_user_record(&self, value: &Value) -> Result<Vec<u8>> {
         StoreCore::encode_user_record(self, value)
     }
+    /// The sender of the message reads it, so it names no cost of a catalog model.
     fn public_usage(&self, value: &Value) -> Value {
-        webagent_usage::public(value)
+        let mut usage = webagent_usage::public(value);
+        webagent_usage::hide_catalog_cost(&mut usage);
+        usage
     }
     fn record_usage(&self, record: &mut Value, response: &Value) {
         webagent_usage::record(record, response)

@@ -1,5 +1,6 @@
 'use strict';
 
+import { planAddress } from '../plan-panel/payment.js';
 import { brand } from '../../shared-assets/brand/brand.js';
 import { makeRowsReorderable } from './ordering.js';
 import { tipBadge, tipAnchor } from '../tooltip/tooltip.js';
@@ -145,14 +146,27 @@ function fmtPrice(inCost, outCost) {
   if (b) return `${b} out /1M`;
   return '';
 }
-// MODEL-PRICE-EDIT: a catalog row's price is the app admin's house-credit rate, so it
-// is rendered in credits rather than dollars — the same unit the model dropdown uses
-// for the same rows. Rates arrive per 1M tokens.
-function fmtCredits(inCredits, outCredits) {
-  const f = (v) => (typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : null);
-  const a = f(inCredits), b = f(outCredits);
-  if (a == null && b == null) return '';
-  return `${a ?? '—'} credits / 1M in · ${b ?? '—'} credits / 1M out`;
+// MODEL-PRICE-EDIT: a catalog model's price is what its owner pays, from the billing service
+// (`GET /billing/rates`): millionths of a dollar per million tokens. The provider's own price is
+// never sent to this page.
+const perMillion = (micros) => (Number.isFinite(micros) ? '$' + Number((micros / 1e6).toFixed(4)) : null);
+function fmtRate(rate) {
+  const a = perMillion(rate?.input), b = perMillion(rate?.output);
+  return a && b ? `${a} in · ${b} out per 1M tokens` : '';
+}
+/** The rest of a rate, for a model's details: cached tokens, and long requests when they cost more. */
+function fmtRateDetails(rate) {
+  const long = rate?.long_context;
+  return [['cached input', rate?.cached_input], ['cache write', rate?.cache_write]]
+    .map(([name, value]) => (perMillion(value) ? `${name} ${perMillion(value)}` : '')).filter(Boolean)
+    .concat(long && fmtRate(long) ? `requests above ${Number(long.above_input_tokens).toLocaleString()} input tokens: ${fmtRate(long)}` : []).join(' · ');
+}
+/** Why a catalog model cannot be used now; it leads to the plan when buying something opens it. */
+function lockedBadge(text) {
+  const buy = text.startsWith('Needs'), badge = document.createElement(buy ? 'a' : 'span');
+  badge.className = 'ac-model-locked'; badge.textContent = text;
+  if (buy) { badge.href = planAddress(); badge.title = 'Open your plan and credit'; badge.addEventListener('click', event => event.stopPropagation()); }
+  return badge;
 }
 // A stored cost is an override only when it is a real, non-negative number; a blank
 // or malformed value falls back to whatever the model catalog itself publishes.
@@ -552,9 +566,11 @@ export function mountModelTable(host, opts = {}) {
   const rowNotice = typeof opts.rowNotice === 'function' ? opts.rowNotice : null;
   // MODEL-HEALTH: a model's shared health status gives its badge, reason, backup line and controls.
   const HEALTH_REASON = { quota_exhausted: 'Quota used up', invalid_credentials: 'Key rejected', model_unavailable: 'Model not found', transient: 'Temporary error', catalog_credit: 'Catalog credit used up' };
+  // A row whose lock says what opens it needs no health badge saying less.
+  const lockSays = p => !!(p.locked && p.health?.credit);
   function healthNotices(p) {
     const h = p && p.health;
-    if (!h || h.active) return [];
+    if (!h || h.active || lockSays(p)) return [];
     const title = 'Inactive\u2014' + (HEALTH_REASON[h.reason] || 'Model unavailable');
     const lines = [];
     if (h.credit) lines.push('Catalog models are not included on this account\u2019s plan or credit.');
@@ -1233,12 +1249,7 @@ export function mountModelTable(host, opts = {}) {
       const isPlatformCatalogModel = m.catalog_origin === 'platform';
       const ctx = fmtContext(m.context);
       const out = (typeof m.max_output === 'number') ? 'out ' + fmtContext(m.max_output).replace(' ctx', '') : '';
-      const creditInput = m.credit_input_per_million;
-      const creditOutput = m.credit_output_per_million;
-      const credits = isPlatformCatalogModel && (creditInput !== undefined || creditOutput !== undefined)
-        ? `${creditInput ?? '—'} credits / 1M in · ${creditOutput ?? '—'} credits / 1M out`
-        : '';
-      const price = isPlatformCatalogModel ? credits : fmtPrice(m.cost_input, m.cost_output);
+      const price = isPlatformCatalogModel ? fmtRate(m.rate) : fmtPrice(m.cost_input, m.cost_output);
       // Provider files mark models usable on the harness's free plan (`free`).
       const free = m.free ? 'limited free usage' : '';
       const badges = [ctx, out, price, free].filter(Boolean).map(t => `<span class="ac-model-badge">${esc(t)}</span>`).join('');
@@ -1267,6 +1278,7 @@ export function mountModelTable(host, opts = {}) {
         + `</div>`
         + (badges ? `<div class="ac-model-item-badges">${badges}</div>` : '')
         + `<div class="ac-model-item-caps">${capBadges}</div>`;
+      if (m.locked) item.firstElementChild.append(lockedBadge(m.locked));
       if (S.currentProvider === 'my_models' && adapter.deleteMyModel && !catalogReadOnly) {
         const remove = document.createElement('button');
         remove.type = 'button';
@@ -1298,6 +1310,7 @@ export function mountModelTable(host, opts = {}) {
         item.setAttribute('aria-label', visibleModelName);
         const choose = () => {
           if (catalogReadOnly || catalogAddBusy) return;
+          if (m.locked) { setModelStatus(`${visibleModelName}: ${m.locked.toLowerCase().replace('plus', 'Plus')}.`); return; }
           if (m.manual && !m.id) {
             setModelStatus('Type the model ID in the search box first.');
             modelSearch.focus();
@@ -1720,9 +1733,11 @@ export function mountModelTable(host, opts = {}) {
         return;
       }
       S.allModels = data.models || [];
+      const open = S.allModels.filter(m => !m.locked).length;
       setModelStatus(data.preview
         ? (data.preview_message || 'Current GPT-6 models. Connect ChatGPT to confirm account access.')
-        : S.allModels.length ? (S.allModels.length + ' models available. Type to filter.')
+        : open ? (open + ' models available. Type to filter.')
+        : S.allModels.length ? S.allModels[0].locked + ' to use these models.'
         : isSubscriptionProvider() ? 'No models available for this ChatGPT account.' : 'No models available.');
       if (S.selectedModel) {
         const sel = S.allModels.find(m => m.id === S.selectedModel);
@@ -2039,11 +2054,12 @@ export function mountModelTable(host, opts = {}) {
   // Canonical cost string: prefer the published-price total_cost_usd (computed
   // per call at its own model's rate, summed across chat + background), falling
   // back to the provider-billed cents only when no USD figure is present.
-  function fmtUsageCost(u) {
+  // A catalog model's cost is the app's own, so the server says it only to administrators: not "$0".
+  function fmtUsageCost(u, hidden = false) {
     const usd = u && typeof u.total_cost_usd === 'number' && u.total_cost_usd > 0
       ? u.total_cost_usd
       : ((u && u.total_cost_cents) || 0) / 100;
-    if (!usd) return '$0';
+    if (!usd) return hidden ? '—' : '$0';
     if (usd < 0.01) return `$${usd.toFixed(4)}`;
     return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
@@ -2148,7 +2164,7 @@ export function mountModelTable(host, opts = {}) {
         const cell = stat.tokens.closest('.ac-saved-usage');
         if (cell) { cell.dataset.tokens = String(inT + outT); refreshUsageBars(); }
       }
-      if (stat.cost) stat.cost.textContent = fmtUsageCost(u);
+      if (stat.cost) stat.cost.textContent = fmtUsageCost(u, isCatalogRow(p) && !catalogOnly);
     }
   }
 
@@ -2295,8 +2311,8 @@ export function mountModelTable(host, opts = {}) {
     // ── MODEL-PRICE-EDIT ────────────────────────────────────────────────────
     // The price is a REFERENCE figure, and who owns it decides its unit and whether
     // it can be changed at all:
-    //   • a catalog row's price is set by the app admin and shown in house credits —
-    //     the buyer may read it and can never edit it;
+    //   • a catalog row's price is what the owner pays, from the billing service —
+    //     the owner may read it and can never edit it;
     //   • a bring-your-own row's price is the owner's own estimate, shown in dollars
     //     and click-to-edit, stored on the row as reference_cost_input/_output.
     const catalogRow = isCatalogRow(p);
@@ -2307,17 +2323,9 @@ export function mountModelTable(host, opts = {}) {
       `<div class="ac-model-meta-line ac-model-meta-priceline"><span class="ac-model-meta-k">Price:</span> ${valueHtml}</div>`;
     let priceHtml = '';
     if (catalogRow) {
-      const credits = fmtCredits(
-        numericCost(p.credit_input_per_million)
-          ?? (typeof meta.cost_input === 'number' ? meta.cost_input * 1000 : null),
-        numericCost(p.credit_output_per_million)
-          ?? (typeof meta.cost_output === 'number' ? meta.cost_output * 1000 : null),
-      );
-      const shown = credits || price;
-      if (shown) {
-        priceHtml = priceLine(metaValue(shown)
-          + '<span class="ac-model-price-note">set by the app admin</span>');
-      }
+      // Unknown while billing is off or away: then nothing is said about a price.
+      const rate = await adapter.fetchCatalogRate?.(p.entry_id), shown = fmtRate(rate), more = fmtRateDetails(rate);
+      if (shown) priceHtml = priceLine(metaValue(shown) + (more ? `<span class="ac-model-price-note">${esc(more)}</span>` : ''));
     } else {
       priceHtml = priceLine(
         '<span class="ac-model-meta-v ac-model-meta-editable" role="button" tabindex="0"'
@@ -2344,7 +2352,7 @@ export function mountModelTable(host, opts = {}) {
     if (usage.total_input_tokens != null) {
       const inT = usage.total_input_tokens || 0, outT = usage.total_output_tokens || 0;
       const scopeLabel = (usageScope === 'global' || readOnly) ? ' (all agents & users)' : '';
-      const usageSummary = `${fmtTokens(inT)} in · ${fmtTokens(outT)} out · ${fmtUsageCost(usage)}`;
+      const usageSummary = `${fmtTokens(inT)} in · ${fmtTokens(outT)} out · ${fmtUsageCost(usage, catalogRow && !catalogOnly)}`;
       usageHtml = metaLine(`Usage${scopeLabel}:`, metaValue(usageSummary));
     }
     // Capabilities are the five user-facing classes — Text / Vision / Image /
@@ -2403,7 +2411,7 @@ export function mountModelTable(host, opts = {}) {
       : '';
     // The "no data" hint keys off the model's own published figures, not off the
     // price line: a BYO row always renders that line so its owner can set an estimate.
-    const hasModelSpec = !!(ctx || out || price);
+    const hasModelSpec = !!(ctx || out || price || (catalogRow && priceHtml));
     body.innerHTML = automaticRouting + `<div class="ac-model-meta-list">${identityHtml + specHtml + usageHtml + capsHtml + aliasLineHtml + defaultLineHtml}</div>` + desc
       + (hasModelSpec ? '' : '<div class="ac-hint" style="margin:8px 0 0;">No token or cost data available for this model.</div>');
 
@@ -2885,7 +2893,7 @@ export function mountModelTable(host, opts = {}) {
         if (!seen) return;
         stat.tokens.textContent = fmtTokens(inT + outT);
         stat.tokens.parentElement.title = `${fmtTokens(inT)} input · ${fmtTokens(outT)} output tokens`;
-        stat.cost.textContent = fmtUsageCost({ total_cost_usd: usd });
+        stat.cost.textContent = fmtUsageCost({ total_cost_usd: usd }, models.some(isCatalogRow));
         cell.dataset.providerTokens = String(inT + outT);
         const max = Math.max(0, ...cells.map(c => Number(c.dataset.providerTokens) || 0));
         cells.forEach(c => { const fill = c.querySelector('.ac-saved-usage-bar i'); if (fill) fill.style.width = `${max > 0 ? ((Number(c.dataset.providerTokens) || 0) / max * 100).toFixed(1) : 0}%`; });
@@ -3046,12 +3054,14 @@ export function mountModelTable(host, opts = {}) {
       noticeIcons.add(entry);
       paintNotice(entry);
     }
-    if (p.health && !p.health.active) {
+    if (p.health && !p.health.active && !lockSays(p)) {
       const badge = document.createElement('span');
       badge.className = 'ac-health-badge';
       badge.textContent = p.health.checking ? 'Checking\u2026' : 'Inactive';
       label.querySelector('.ac-saved-model-name').appendChild(badge);
     }
+    // On its own line: beside the name it would push the name out on a phone.
+    if (p.locked) label.appendChild(lockedBadge(p.locked));
     // PROVIDER-DETAILS: shown while every account the model runs on reports it is over its limit.
     if (!readOnly && showsProviderDetails(p)) {
       const overFlag = document.createElement('span');
@@ -3303,7 +3313,7 @@ export function mountModelTable(host, opts = {}) {
       if (![...noticeIcons].some(entry => entry.mark === mark)) noticeIcons.add({ p, mark });
     }
     let badge = wrap.querySelector('.ac-health-badge');
-    if (p.health && !p.health.active) {
+    if (p.health && !p.health.active && !lockSays(p)) {
       if (!badge) {
         badge = document.createElement('span');
         badge.className = 'ac-health-badge';
@@ -3915,6 +3925,7 @@ export function mountModelTable(host, opts = {}) {
         // S.providers, so catalog presentation never fires and the My Agents save
         // path computes an empty platform_entry_ids set.
         catalog_origin: p.catalog_origin || '',
+        locked: p.locked || '',
         // An agent-derived BYO row is shown as available but is not part of the
         // account roster write lane (the adapter retains it for display only).
         catalog_entry_source: p.catalog_entry_source || '',

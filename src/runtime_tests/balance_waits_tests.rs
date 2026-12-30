@@ -795,8 +795,8 @@ async fn billings_own_messages_pause_a_run_and_continue_it_once() {
     };
     let summary = |as_of: i64, blocked: bool| {
         json!({"user":w.owner.clone(),"as_of":as_of,"source":"none","allowance_cents":0,
-            "allowance_used_cents":0,"credit_cents":0,"owed_cents":0,"period_ends":null,
-            "renewal":"none","renewal_at":null,"purchases_blocked":blocked})
+            "allowance_used_cents":0,"credit_cents":0,"owed_cents":0,"ready_cents":0,
+            "period_ends":null,"renewal":"none","renewal_at":null,"purchases_blocked":blocked})
     };
     let says = |can_buy| {
         let reader = Reader::Payer {
