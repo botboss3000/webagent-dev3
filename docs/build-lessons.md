@@ -104,8 +104,8 @@ and desktop:
   `scheduler-defaults.json`, different tasks): key, count, examples, and Write a lesson, Fixed
   another way and Ignore buttons.
 - **Active**: hint, when it applies, `shown` (hints given), `helped` (distinct tasks shown the
-  lesson that later had a completed job of the same task), `flags` (open), review date and
-  `outdated` names, with Change and Retire buttons. Retired lessons stay in the file with their
+  lesson that later had a completed job of the same task), `flags` (open) and review date, with
+  Change and Retire buttons. Retired lessons stay in the file with their
   reason and are not listed on the page.
 
 `shown` and `helped` are simple counts, not proof of a cause: a task can complete for unrelated
