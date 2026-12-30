@@ -229,6 +229,7 @@ mod tests {
 pub mod brand;
 pub mod build_audit;
 pub mod build_lessons;
+pub mod build_limits;
 pub mod catalog;
 pub mod designer;
 pub mod live;

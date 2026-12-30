@@ -152,6 +152,12 @@ impl Catalogue {
 
     fn control(&self, key: &str) -> Option<&Control> {
         let (group, id) = key.split_once('.')?;
+        // The old id of the session button: a saved arrangement may still place it.
+        let id = if id == "session-shelf" {
+            "session-button"
+        } else {
+            id
+        };
         self.controls.get(group)?.get(id)
     }
 
@@ -881,6 +887,15 @@ mod tests {
         assert!(broken
             .held(&Viewer::level("operator"))
             .allows(Action::Attach));
+    }
+
+    #[test]
+    fn the_old_session_button_id_follows_the_buttons_rules() {
+        let row = json!([{"left": ["session-shelf"], "center": [], "right": []}]);
+        let found = chat(json!({"header": {"common": {"rows": row}}}), json!({}));
+        for viewer in [Viewer::visitor(), member()] {
+            assert!(found.held(&viewer).has("chat.session-shelf"));
+        }
     }
 
     #[test]
