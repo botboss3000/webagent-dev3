@@ -34,7 +34,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  scroll-padding-inline: var(--dt-least, 0px) var(--dt-pin-right, 0px);
+  scroll-padding-inline: calc(var(--dt-text-x) + var(--dt-least, 0px)) var(--dt-pin-right, 0px);
   container: datatable / inline-size;
 }
 /* With nothing to scroll to, no room is kept for a bar (the shared scrollbar keeps it with !important). */
