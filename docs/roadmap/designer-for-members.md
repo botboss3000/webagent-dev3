@@ -53,6 +53,7 @@ Billing starts charging first. The AI designer then opens to members in a later 
 - the old per-day and per-week Designer message and picture limits are removed in that same release;
 - that release first adds a short list of named test accounts to the audience, for the live proof;
 - every row of the table above has been proven live;
+- message review is on again for the Designer and re-tested (section 6);
 - the user has asked for the audience to become everyone.
 
 ## 5. Pictures from a paid image model
@@ -62,5 +63,6 @@ exist.
 
 ## 6. Message review re-test
 
-After the message review's next release, a short re-test of the Designer's held messages (accepted, rejected and
-follow-ups) before anything above is switched on.
+"Review incoming messages" was switched off for the Designer agent on 2026-12-30 (user decision): only administrators can
+use it. Its acceptance prompt is kept. Before the audience becomes everyone, switch it on again and re-test the Designer's
+held messages (accepted, rejected and follow-ups).
