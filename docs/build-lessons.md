@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, docs/build-lessons.md
+covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, web/admin/pages/builds/lessons.js, docs/build-lessons.md
 summary: Build lessons: short approved hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
 ---
 
@@ -12,12 +12,9 @@ the lesson, and once when a failing job matches the lesson's test or error text.
 the hints to its normal reply; a lesson never blocks a build and never changes a verdict.
 
 The lesson list is empty until an administrator writes or approves lessons on **Admin > Builds >
-Lessons** (the page ships with stage 3; until then the settings file is edited by hand or through
-the administrator routes). `enabled` in the live settings file turns all hints on or off without a
-build; it stays `false` while the file is empty. The settings file, its descriptor, the
-administrator routes and the Rust validator are live: GET and PUT `/admin/lessons`, POST
-`/admin/lessons/flags/{id}/decide` and POST `/admin/lessons/candidates`. Saves use the digest fence
-and the live committer and keep the same validation rules as the broker.
+Lessons**. `enabled` in the live settings file turns all hints on or off without a build; it stays
+`false` while the file is empty. The broker reads the file fresh, the administrator routes save it
+after the same validation, and the Builds page lists flags, suggestions and active lessons.
 
 ## Terms
 
@@ -53,8 +50,8 @@ The settings file `config/system/build-lessons.json` has `enabled` (boolean), `l
 
 An active lesson needs at least one of `paths`, `tests` or `errors`. The same rules are enforced
 by `build-service/lessons.py` and by `webagent_configuration::build_lessons` on the administrator
-save route. The Builds page (stage 3) names broken entries. A broken file or a broken entry means
-no hints from that entry, and a broken file never fails a build.
+save route. The Builds page names broken entries. A broken file or a broken entry means no hints
+from that entry, and a broken file never fails a build.
 
 ## Moments, order and limits
 
@@ -97,16 +94,19 @@ Deciding a flag never edits the lesson file itself; the file keeps its digest fe
 
 ## Numbers and the Builds page
 
-The Builds page (planned with the app stages) reads `build_work action=lesson_admin` (`op: list`,
-`flag_decide`, `candidate_state`, `collect`) and will show:
+The Builds page reads `build_work action=lesson_admin` (`op: list`, `flag_decide`,
+`candidate_state`, `collect`) and shows three administrator lists, hiding empty ones, on phone
+and desktop:
 
-- active and retired lessons with `shown` (hints given), `helped` (distinct tasks shown the lesson
-  that later had a completed job of the same task), `flags` (open) and `outdated` names;
-- open flags with the hint, the task session link, the reason, proof and proof-job ids, and any
-  lesson names that no source file has any more;
-- suggested candidates with task count and examples, and the threshold (`candidate_tasks`,
-  default 3 from `scheduler-defaults.json`), with buttons to mark them as lesson, fixed or
-  ignored.
+- **Reported as wrong** (open flags, with a count): hint, reason, proof, proof-job links, any
+  lesson names that no source file has any more, and Retire, Change wording and Keep buttons.
+- **Suggested** (candidates with at least `candidate_tasks`, default 3 from
+  `scheduler-defaults.json`, different tasks): key, count, examples, and Write a lesson, Fixed
+  another way and Ignore buttons.
+- **Active**: hint, when it applies, `shown` (hints given), `helped` (distinct tasks shown the
+  lesson that later had a completed job of the same task), `flags` (open), review date and
+  `outdated` names, with Change and Retire buttons. Retired lessons stay in the file with their
+  reason and are not listed on the page.
 
 `shown` and `helped` are simple counts, not proof of a cause: a task can complete for unrelated
 reasons. Lessons are kept 90 days in `shown`; flags stay while their lesson exists and for 90

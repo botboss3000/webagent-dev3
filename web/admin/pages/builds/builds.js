@@ -21,6 +21,7 @@ import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import { createChoiceRow, createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 import {AUDIT_MODES, readAuditor, writeAuditor} from './auditor-setting.js';
+import {lessonsSection} from './lessons.js';
 
 // The broker reports local operators as "t480" or "t480/<harness>"; local owners also show their session name.
 const owner = (origin, session) => String(origin || '').startsWith('t480')
@@ -354,6 +355,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     return body;
   }});
   const production = productionReleases(news);
+  const lessons = lessonsSection();
   // The secondary sections share one bordered list of identical disclosure rows.
   const more = document.createElement('div');
   more.className = 'bq-more';
@@ -520,7 +522,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   }
   // A tab left open across a UI release loads the new page by itself, or offers a reload when it cannot.
   const newVersion = newVersionNotice({update});
-  panel.append(newVersion.root, resources.root, status, synchronization, auditors, list, scheduler.root, more, host.dialog);
+  panel.append(newVersion.root, resources.root, status, synchronization, auditors, lessons.root, list, scheduler.root, more, host.dialog);
 
   const fact = (facts, label, value) => {
     const item = document.createElement('div');
@@ -1924,7 +1926,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     lanes: [...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft])
   });
   // Whether the reader is in the middle of something a new copy of the page would lose.
-  const busy = () => Boolean(controls || lastResult || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
+  const busy = () => Boolean(controls || lastResult || lessons.busy() || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
     || !auditorsUnsaved.hidden
     || [...queueStates.values()].some(state => state.busy || state.asking)
     || panel.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,[contenteditable]'));
@@ -1943,6 +1945,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   }
   void load();
   void loadAuditors();
+  void lessons.load();
   // Every 10 s: the broker rebuilds its answer only when something changed, so a faster poll adds load, not news.
   const timer = setInterval(load, 10000);
   const ticker = setInterval(() => {
@@ -1967,6 +1970,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     scheduler.destroy();
     host.destroy();
     production.destroy();
+    lessons.destroy();
     clearInterval(timer);
     clearInterval(ticker);
     window.removeEventListener('resize', onResize);
