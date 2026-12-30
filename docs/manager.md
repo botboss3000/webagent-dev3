@@ -121,7 +121,8 @@ saved automation, what the person's outside agent has a writing tool save
 ([direct-tools.md](outside-agents/direct-tools.md)), and
 Main Notes entries the person writes or approves, with their progress, outcome, condition and timing
 (`Contribution::words`). Notes, automations, the title of a new chat and an outside agent's calls belong to
-no chat yet, so they are reviewed without a conversation (`admit_agent_text`); those who manage the agent skip it. `admit_text` (`manager/host/review.rs`) asks the same models with the same
+no chat yet, so they are reviewed without a conversation (`admit_agent_text`). Those who manage the agent skip it for Main
+Notes, also with Also review staff on; all other texts follow the same staff rule as messages. `admit_text` (`manager/host/review.rs`) asks the same models with the same
 criteria and conversation before anything is stored, and the request waits for the verdict. Only new
 words are reviewed: a tick, a restored request, an unchanged text or an empty focus asks no model.
 Refused, the person reads the owner's reply to a refused message or the standard text (HTTP 422). When no

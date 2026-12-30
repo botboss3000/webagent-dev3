@@ -38,7 +38,7 @@ const REVIEWED=[
   ['Forms and panels','the answers a person gives in the agent’s forms, and what the buttons of a page in Artifacts send.'],
   ['Pictures and files','as chosen under “Pictures and long files”. Of audio, video and scans only the name and type are checked.'],
   ['Tasks and plans','new words in the Tasks panel, also when they change the steps of a saved plan.'],
-  ['Main Notes and memories','entries a person writes or approves, and memories they save.'],
+  ['Main Notes and memories','entries a person writes or approves, and memories they save. Main Notes of people who manage the agent are never reviewed, also when staff are.'],
   ['Automations','the instructions and other words of an automation they save.'],
   ['Outside agents and webhooks','what a person’s outside agent sends or saves here, and webhook events when the agent reads them.'],
   ['Small texts','chat titles, the focus of /compact, the note sent with a problem report, and a result typed for an interrupted action.'],
