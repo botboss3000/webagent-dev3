@@ -62,7 +62,7 @@ Three levels, and configuration only ever touches the first:
 So naming a tone is the normal path, and it works in both themes for free. A hex is allowed
 for deliberate brand colour; a `{light, dark}` pair is the right way to say "near-black
 surface" and get a near-white one in light mode. A colour an agent chooses must be a tone or a pair, never a single literal
-(see [Validation](#validation)).
+(see [Validation](web-chat-config/per-agent-overrides.md#validation)).
 
 ### Worked example: blue in light, dark grey in dark
 
