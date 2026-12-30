@@ -116,7 +116,8 @@ impl QueueMoveRequest {
     }
 }
 
-/// An administrator's suspend (free the claims, keep the edits) or abandon of a task.
+/// An administrator's suspend (free the claims, keep the edits) or abandon of a task, or the
+/// "release alone" answer for a stacked task's waiting release (`stack_alone`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskControlRequest {
@@ -137,7 +138,7 @@ impl TaskControlRequest {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         };
-        let valid = matches!(self.action.as_str(), "suspend" | "abandon")
+        let valid = matches!(self.action.as_str(), "suspend" | "abandon" | "stack_alone")
             && token(task_id, 1..=80)
             && self.task_key.len() == 64
             && self
@@ -441,6 +442,13 @@ mod tests {
             )
         );
         assert!(valid.arguments("bad task").is_none());
+        let alone = request(
+            json!({"action":"stack_alone","task_key":KEY,"reason":"release it alone","request_id":"control-2"}),
+        );
+        assert_eq!(
+            alone.arguments("some-task").expect("stack_alone")["action"],
+            "stack_alone"
+        );
         let short_key = json!({"action":"suspend","task_key":"t-1","reason":"owner gone","request_id":"control-1"});
         assert!(request(short_key).arguments("some-task").is_none());
         let delete = json!({"action":"delete","task_key":KEY,"reason":"owner gone","request_id":"control-1"});

@@ -93,7 +93,8 @@ pub fn then_release(name: &str, args: &serde_json::Value) -> bool {
 /// The arguments each build_work edit or release action takes besides `action`,
 /// `broker_id`, `task_id` and `request_id`; read actions are not listed and pass unchanged.
 const ACTION_FIELDS: &[(&str, &[&str])] = &[
-    ("begin", &["label", "summary", "paths"]),
+    ("begin", &["label", "summary", "paths", "on"]),
+    ("stack_alone", &[]),
     ("lesson_flag", &["lesson_id", "reason", "proof"]),
     ("review", &[]),
     ("reservations", &[]),

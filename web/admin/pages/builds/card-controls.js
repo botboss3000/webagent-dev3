@@ -23,6 +23,11 @@ export function cardActions({job, release, task, jobs = [], phases = []}) {
   const list = [];
   const hold = holdView(job.hold);
   if (hold?.action) list.push({id: 'settle', label: hold.label, about: 'Settles this release and starts the queue again.', why: '', ask: hold.ask, confirm: hold.label, reason: hold.reason});
+  // A stacked task's release that reached its turn before the task it builds on released (README "Stacked tasks").
+  if (job.waiting_on_base) list.push({id: 'alone', label: 'Release alone', about: 'Stops waiting for task ' + job.waiting_on_base + '.',
+    why: job.task_key ? '' : 'Refresh the page first.',
+    ask: 'It no longer waits for task ' + job.waiting_on_base + '. Its release applies only its own changes on current source, and its full tests run on them. Its session is told.',
+    confirm: 'Release alone', reason: 'Released alone from the Builds page'});
   if (job.parking) list.push({id: 'extend', label: '+5 min', about: 'Gives its audit five more minutes.', why: job.parking.extendable ? '' : 'It has waited as long as allowed.', ask: null});
   // The card's newest release, once it is live and nothing of the card runs. The broker says when it cannot be read.
   if (release?.status === 'completed' && !isCheck(release) && (goesLive(release) || release.rebuild_closeout?.commit)

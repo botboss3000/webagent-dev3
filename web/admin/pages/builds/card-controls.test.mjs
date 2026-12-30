@@ -60,3 +60,14 @@ test('a finished release can be audited, once at a time; a check, a running or a
   // Without an open task the audit is all there is.
   assert.deepEqual(cardActions({job: live, release: live, jobs: [live]}).map(action => action.id), ['audit']);
 });
+
+test('a stacked release waiting for its base task can be released alone', () => {
+  const waiting = {job_id: 'w', status: 'queued', waiting_on_base: 'base-task', task_key: 'k'};
+  const alone = by(cardActions({job: waiting})).alone;
+  assert.equal(alone.label, 'Release alone');
+  assert.equal(alone.why, '');
+  assert.match(alone.ask, /no longer waits for task base-task/);
+  assert.equal(alone.reason, 'Released alone from the Builds page');
+  assert.match(by(cardActions({job: {...waiting, task_key: undefined}})).alone.why, /Refresh/);
+  assert.equal(by(cardActions({job: {...waiting, waiting_on_base: undefined}})).alone, undefined);
+});

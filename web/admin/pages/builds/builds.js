@@ -1001,6 +1001,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     }});
     if (controls?.jobId === main.job_id) return null;
     if (hold) return hold.action ? question('settle', hold.label, 'ask') : null;
+    if (main.waiting_on_base && main.task_key) return question('alone', 'Release alone?', 'ask');
     if (main.parking) return main.parking.extendable ? {label: '+5 min', key: 'extend', onPress: () => { void extendWait(group); }} : null;
     return model.mode === 'stuck' && main.cancellation?.available && !main.cancellation.requested ? question('stop', 'Stop build', 'stop') : null;
   }
@@ -1092,6 +1093,10 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const kind = action.id.split(':')[0], phase = action.phase;
     if (kind === 'stop') return stopJob(job);
     if (kind === 'extend') { await extendPark(job.job_id); return 'Added 5 minutes.'; }
+    if (kind === 'alone') {
+      await scheduler.control({id: job.task_key, label: job.task_id}, 'stack_alone', reason);
+      return 'It no longer waits for task ' + job.waiting_on_base + ' and releases alone at its turn.';
+    }
     if (kind === 'audit') { await auditNow(action.jobId); return 'The audit starts within a minute. Its result shows on this card.'; }
     if (kind === 'settle') { await settleHold(holdView(job.hold), reason); return 'Settled. The queue starts again.'; }
     if (phase) {

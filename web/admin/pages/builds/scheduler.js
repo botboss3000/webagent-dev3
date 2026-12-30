@@ -69,7 +69,7 @@ export function schedulerPanel() {
     requests.delete(key);
     return result;
   }
-  /** Suspend or abandon one whole task by its exact key, keeping one retry ID per decision. */
+  /** Suspend, abandon or release alone (stack_alone) one whole task by its exact key, keeping one retry ID per decision. */
   async function control(task, action, reason) {
     const meResponse = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
     if (!meResponse.ok) throw Error('Sign in required');

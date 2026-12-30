@@ -46,6 +46,8 @@ For `build-service/` changes, `python_test` with `python_tests: ["gate"]` runs e
 broker test gate runs; passed on unchanged inputs, the release skips its own gate.
 In Auto mode, add `then_release: true` to that last check to have the broker finish for you when it passes;
 your edits wait until then (`check_release_cancel` lifts it).
+A task begun with `on` waits for that task's release; when the board asks "release alone?" and the user says yes,
+send `stack_alone`: the release then applies only your own changes.
 Guidance and JSON need no Rust checks. A known unrelated UI failure: set `ui_waivers`
 with build_edit first.
 

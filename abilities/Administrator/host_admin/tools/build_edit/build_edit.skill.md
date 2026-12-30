@@ -33,5 +33,8 @@ with a one-line `warning` instead of refused.
   (same file, an import, a crate dependency), each with its session and purpose. Read each purpose; when your change
   affects theirs, leave a `note` on that task. When one of them releases, a board note names its landed files and
   commit: reread those files before your next edit.
+- To build on such a task's unreleased work instead of redoing it, `begin` with `on` (its Broker ID; one level):
+  your draft starts from its draft and holds only your change. The broker re-fits you when its draft changes and wakes
+  you, and moves you onto published source when it releases or ends. Your release waits for its release.
 - A Cargo.toml edit may add only crates already in Cargo.lock.
 - When you name another session's task, link it as `[<session name>](/app?session_id=<id>)`.
