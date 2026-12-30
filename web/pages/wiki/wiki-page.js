@@ -752,7 +752,7 @@ export async function start(mount) {
   // ── Initial load ───────────────────────────────────────────────────────────
 
   applyEditVisibility(false);
-  bindListTextarea(q('.wiki-editor-body'), { enterContinues: () => true, shiftContinues: () => false, newlineContinues: () => true });
+  bindListTextarea(q('.wiki-editor-body'), { enterContinues: () => true, shiftContinues: () => true, newlineContinues: () => true });
   setSidebarOpen(false);
   icons();
   await refreshList();

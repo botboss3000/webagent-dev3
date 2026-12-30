@@ -116,13 +116,16 @@ test('typing triggers normalize bullets to the centered dot and ordered markers 
   });
 });
 
-test('Shift+Enter is a soft break in list mode and continues the list in send mode, where Enter continues on a newline', async () => {
+test('Shift+Enter continues the list in both list_enter modes, and Enter continues on a newline in send mode', async () => {
   await withPage(async (page) => {
     await fresh(page, 'list');
     await page.keyboard.type('- soft');
     await page.keyboard.press('Shift+Enter');
     await page.keyboard.type('line');
-    assert.equal(await value(page), '• soft\nline');
+    assert.equal(await value(page), '• soft\n• line');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('next');
+    assert.equal(await value(page), '• soft\n• line\n• next');
 
     await fresh(page, 'send');
     await page.keyboard.type('- item');
@@ -188,6 +191,93 @@ test('paste is never reformatted and a pasted non-canonical marker continues wit
     await page.keyboard.press('Enter');
     await page.keyboard.type('next');
     assert.equal(await value(page), '- pasted\n1) paren\n2) next');
+  });
+});
+
+test('an ordered trigger formats the line as soon as its space is typed, before any next line', async () => {
+  await withPage(async (page) => {
+    await fresh(page);
+    await page.keyboard.press('1');
+    assert.equal(await value(page), '1');
+    await page.keyboard.press(')');
+    assert.equal(await value(page), '1)');
+    await page.keyboard.press('Space');
+    assert.equal(await value(page), '1. ', 'the ordered marker normalizes on the space itself');
+    await page.keyboard.type('first');
+    assert.equal(await value(page), '1. first');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('second');
+    assert.equal(await value(page), '1. first\n2. second');
+
+    await fresh(page);
+    await page.keyboard.type('1. ');
+    assert.equal(await value(page), '1. ', 'the canonical ordered marker is already formatted');
+    await page.keyboard.type('one');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('two');
+    assert.equal(await value(page), '1. one\n2. two');
+
+    await fresh(page);
+    await page.keyboard.type('12) twelve');
+    assert.equal(await value(page), '12. twelve');
+  });
+});
+
+test('an untrusted insertText event is never reformatted', async () => {
+  await withPage(async (page) => {
+    await fresh(page);
+    await page.evaluate(() => {
+      const field = document.querySelector('#host .composer-input');
+      field.value = '1) ';
+      field.focus();
+      field.setSelectionRange(3, 3);
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: null }));
+    });
+    assert.equal(await value(page), '1) ', 'only trusted typing is reformatted');
+  });
+});
+
+test('a continuation scrolls the field down so the new line is visible', async () => {
+  await withPage(async (page) => {
+    await page.evaluate(() => {
+      const host = document.querySelector('#host');
+      host.replaceChildren(Object.assign(document.createElement('textarea'), { className: 'composer-input' }));
+      const field = host.firstChild;
+      field.dataset.listEnter = 'list';
+      Object.assign(field.style, { height: '60px', width: '240px', overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', font: '14px/20px sans-serif', padding: '4px', boxSizing: 'border-box' });
+      field.value = '• one\n• two\n• three\n• four\n• five\n• six';
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.scrollTop = 0;
+      window.mountComposerLists(host);
+    });
+    assert.equal(await page.evaluate(() => document.querySelector('#host .composer-input').scrollTop), 0);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('seven');
+    const seen = await page.evaluate(() => {
+      const field = document.querySelector('#host .composer-input');
+      return { value: field.value, scrollTop: field.scrollTop, visible: field.scrollHeight - field.scrollTop - field.clientHeight, pad: parseFloat(getComputedStyle(field).paddingBottom) };
+    });
+    assert.equal(seen.value, '• one\n• two\n• three\n• four\n• five\n• six\n• seven');
+    assert.ok(seen.scrollTop > 0, 'the field scrolled down to the new line');
+    assert.ok(seen.visible <= seen.pad + 1, 'the new line sits at the bottom of the visible area');
+
+    await page.evaluate(() => {
+      const field = document.querySelector('#host .composer-input');
+      field.value = '• one\n• two\n• three\n• four\n• five\n• six';
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.scrollTop = 0;
+    });
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('seven');
+    const shifted = await page.evaluate(() => {
+      const field = document.querySelector('#host .composer-input');
+      return { value: field.value, scrollTop: field.scrollTop, visible: field.scrollHeight - field.scrollTop - field.clientHeight, pad: parseFloat(getComputedStyle(field).paddingBottom) };
+    });
+    assert.equal(shifted.value, '• one\n• two\n• three\n• four\n• five\n• six\n• seven');
+    assert.ok(shifted.scrollTop > 0, 'Shift+Enter also scrolls to the new line');
+    assert.ok(shifted.visible <= shifted.pad + 1);
   });
 });
 

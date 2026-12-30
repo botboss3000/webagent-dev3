@@ -10,6 +10,11 @@ export const BULLET = '\u2022';
 /** The bullet stored in Markdown and sent to the agent. */
 export const MARKDOWN_BULLET = '-';
 
+/** True when a DOM input event is a trusted text insertion that may complete a list trigger. */
+export function typedInsertion(event) {
+  return Boolean(event && event.isTrusted && event.inputType === 'insertText' && (!event.data || event.data.endsWith(' ')));
+}
+
 const BULLET_MARKERS = new Set(['-', '*', '+', BULLET]);
 const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})(.*)$/;
@@ -104,21 +109,15 @@ export function parseListItem(line) {
 export function normalizeTrigger(value, caret = value.length) {
   if (!Number.isInteger(caret) || caret < 0 || caret > value.length) return null;
   const start = lineStartOf(value, caret);
-  if (inFenceAt(value, lineEndOf(value, caret))) return null;
   const line = value.slice(start, caret);
   const bullet = /^([ \t]*)([-*+\u2022]) $/.exec(line);
-  if (bullet) {
-    if (bullet[2] === BULLET) return null;
-    const from = start + bullet[1].length;
-    return { from, to: caret, text: `${BULLET} `, caret };
-  }
-  const ordered = /^([ \t]*)(\d{1,9})([.)]) $/.exec(line);
-  if (ordered) {
-    if (ordered[3] === '.') return null;
-    const from = start + ordered[1].length;
-    return { from, to: caret, text: `${ordered[2]}. `, caret };
-  }
-  return null;
+  const ordered = bullet ? null : /^([ \t]*)(\d{1,9})([.)]) $/.exec(line);
+  if (!bullet && !ordered) return null;
+  if (bullet && bullet[2] === BULLET) return null;
+  if (ordered && ordered[3] === '.') return null;
+  if (inFenceAt(value, lineEndOf(value, caret))) return null;
+  if (bullet) return { from: start + bullet[1].length, to: caret, text: `${BULLET} `, caret };
+  return { from: start + ordered[1].length, to: caret, text: `${ordered[2]}. `, caret };
 }
 
 /**

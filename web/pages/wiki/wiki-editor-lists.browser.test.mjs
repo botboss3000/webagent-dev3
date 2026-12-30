@@ -81,7 +81,7 @@ try {
   assert.equal(sent[0][2], 'PATCH');
   assert.equal(sent[0][1].body, '- one\n- two\n\n```\n- code\n```\n- new');
 
-  // A new article: Enter continues, Shift+Enter breaks softly, Backspace removes a marker.
+  // A new article: Enter and Shift+Enter continue, an ordered trigger formats on its space, Backspace removes a marker.
   sent = [];
   await page.locator('.wiki-fab[data-act="new"]').click();
   assert.equal(await body.inputValue(), '');
@@ -91,20 +91,40 @@ try {
   await page.keyboard.type('second');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('more');
-  assert.equal(await body.inputValue(), '• first\n• second\nmore');
+  assert.equal(await body.inputValue(), '• first\n• second\n• more');
   await body.evaluate((el) => {
     const line = el.value.indexOf('\n• second') + 1;
     el.focus();
     el.setSelectionRange(line + 2, line + 2);
   });
   await page.keyboard.press('Backspace');
-  assert.equal(await body.inputValue(), '• first\nsecond\nmore');
+  assert.equal(await body.inputValue(), '• first\nsecond\n• more');
   await page.locator('.wiki-editor input[name="title"]').fill('Lists');
   await page.locator('[data-act="save"]').click();
   await until(1);
   assert.equal(sent[0][2], 'POST');
-  assert.equal(sent[0][1].body, '- first\nsecond\nmore');
+  assert.equal(sent[0][1].body, '- first\nsecond\n- more');
   assert.equal(sent[0][1].title, 'Lists');
+
+  // An ordered trigger formats its line as soon as the space is typed, and Shift+Enter continues it.
+  sent = [];
+  await page.locator('.wiki-fab[data-act="new"]').click();
+  assert.equal(await body.inputValue(), '');
+  await body.click();
+  await page.keyboard.press('1');
+  await page.keyboard.press(')');
+  assert.equal(await body.inputValue(), '1)');
+  await page.keyboard.press('Space');
+  assert.equal(await body.inputValue(), '1. ', 'the ordered marker formats on the space itself');
+  await page.keyboard.type('one');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('two');
+  assert.equal(await body.inputValue(), '1. one\n2. two');
+  await page.locator('.wiki-editor input[name="title"]').fill('Numbered');
+  await page.locator('[data-act="save"]').click();
+  await until(1);
+  assert.equal(sent[0][2], 'POST');
+  assert.equal(sent[0][1].body, '1. one\n2. two');
 
   // A fenced code block keeps typed list markers as written and saves them unchanged.
   sent = [];

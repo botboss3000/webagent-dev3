@@ -5,7 +5,7 @@
 // no framework or editor library, so any page can mount it.
 
 import { createGrabHandle } from '../grab-handle/grab-handle.js';
-import { BULLET, normalizeTrigger, continueList, removeMarker, toDisplayBullets, toStorageBullets } from '../../chat/core/composer-lists.js';
+import { BULLET, normalizeTrigger, continueList, removeMarker, typedInsertion, toDisplayBullets, toStorageBullets } from '../../chat/core/composer-lists.js';
 
 const STYLE_ID = 'rte-styles';
 const CSS = `
@@ -145,6 +145,40 @@ function caretState(doc) {
   return { model, offset: offsetAtPoint(model, selection.anchorNode, selection.anchorOffset) };
 }
 
+/* The vertical extent of a collapsed caret, or null when it has no rendered box. A range on an
+   element (an empty list item, or a block boundary) has no client rect, so its child or own
+   block gives the line instead. */
+function caretLine(doc, range, lineHeight) {
+  const rect = range.getClientRects()[0];
+  if (rect && (rect.width || rect.height || rect.top || rect.bottom)) {
+    return { top: rect.top, bottom: rect.height ? rect.bottom : rect.top + lineHeight };
+  }
+  const node = range.startContainer;
+  let element = null;
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const child = node.childNodes[range.startOffset] || node.childNodes[range.startOffset - 1] || null;
+    if (child) element = child.nodeType === Node.ELEMENT_NODE ? child : child.parentElement;
+    if (!element && node !== doc) element = node;
+  } else if (node.nodeType === Node.TEXT_NODE) {
+    element = node.parentElement;
+  }
+  if (!element || element === doc) return null;
+  const box = element.getBoundingClientRect();
+  if (!box || (!box.width && !box.height && box.top === 0 && box.bottom === 0)) return null;
+  return { top: box.top, bottom: box.top + lineHeight };
+}
+
+/* Scrolls the editable area just enough that the collapsed caret range is visible. */
+function revealDocCaret(doc, range) {
+  const lineHeight = parseFloat(getComputedStyle(doc).lineHeight) || 16;
+  const caret = caretLine(doc, range, lineHeight);
+  if (!caret) return;
+  const box = doc.getBoundingClientRect();
+  const pad = 4;
+  if (caret.top < box.top) doc.scrollTop = Math.max(0, doc.scrollTop - (box.top - caret.top + pad));
+  else if (caret.bottom > box.bottom) doc.scrollTop += caret.bottom - box.bottom + pad;
+}
+
 /* Applies one text edit through the browser's own editing commands, so undo keeps working. */
 function applyDocEdit(doc, edit) {
   const model = readDoc(doc);
@@ -174,13 +208,13 @@ function applyDocEdit(doc, edit) {
   collapsed.collapse(true);
   selection.removeAllRanges();
   selection.addRange(collapsed);
+  revealDocCaret(doc, collapsed);
 }
 
-/* List editing for the contenteditable: Enter continues or exits an item, Shift+Enter stays a
-   soft line break, Backspace at the content start removes the marker, and a typed trigger becomes
-   the centered-dot bullet or "N. ". Paste and IME composition are never reformatted. */
+/* List editing for the contenteditable: Enter and Shift+Enter continue or exit an item,
+   Backspace at the content start removes the marker, and a typed trigger becomes the
+   centered-dot bullet or "N. ". Paste and IME composition are never reformatted. */
 function bindListEditing(doc, { maxLength = 0 } = {}) {
-  let lastEnter = null;
   let composing = false;
   let busy = false;
 
@@ -204,10 +238,9 @@ function bindListEditing(doc, { maxLength = 0 } = {}) {
   };
 
   const onKeyDown = (event) => {
-    if (event.key !== 'Enter' && event.key !== 'Backspace') { lastEnter = null; return; }
+    if (event.key !== 'Enter' && event.key !== 'Backspace') return;
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (event.key === 'Backspace') {
-      lastEnter = null;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const state = caretState(doc);
       if (!state) return;
@@ -217,10 +250,9 @@ function bindListEditing(doc, { maxLength = 0 } = {}) {
       run(edit);
       return;
     }
-    if (event.ctrlKey || event.metaKey || event.altKey) { lastEnter = null; return; }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const state = caretState(doc);
-    lastEnter = { shiftKey: event.shiftKey };
-    if (!state || event.shiftKey) return;
+    if (!state) return;
     const edit = continueList(state.model.text, state.offset, state.offset);
     if (!edit) return;
     event.preventDefault();
@@ -232,9 +264,6 @@ function bindListEditing(doc, { maxLength = 0 } = {}) {
     if (event.isComposing) return;
     const type = event.inputType || '';
     if (type !== 'insertLineBreak' && type !== 'insertParagraph') return;
-    const pending = lastEnter;
-    lastEnter = null;
-    if (pending?.shiftKey) return;
     const state = caretState(doc);
     if (!state) return;
     const edit = continueList(state.model.text, state.offset, state.offset);
@@ -244,16 +273,13 @@ function bindListEditing(doc, { maxLength = 0 } = {}) {
   };
 
   const onInput = (event) => {
-    if (!busy) lastEnter = null;
-    if (busy || composing || !event.isTrusted) return;
-    if (event.inputType !== 'insertText' || !event.data || !event.data.endsWith(' ')) return;
+    if (busy || composing || !typedInsertion(event)) return;
     normalizeAtCaret();
   };
 
   const onCompositionStart = () => { composing = true; };
   const onCompositionEnd = () => {
     composing = false;
-    lastEnter = null;
     queueMicrotask(normalizeAtCaret);
   };
 

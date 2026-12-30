@@ -114,6 +114,36 @@ test('the composer shows and continues centered dots, sends "- " bullets and kee
   });
 });
 
+test('Shift+Enter continues a list in list mode too and scrolls the field to the new line', async () => {
+  await withPage(async (page) => {
+    await page.evaluate(() => {
+      const style = document.createElement('style');
+      style.textContent = '.composer-input { height: 60px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/20px sans-serif; padding: 4px; box-sizing: border-box; width: 240px; }';
+      document.head.append(style);
+      return window.openSession('s1');
+    });
+    await page.locator(field).click();
+    await page.evaluate(() => {
+      const input = document.querySelector('#composer .composer-input');
+      input.value = '• one\n• two\n• three\n• four\n• five\n• six';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.scrollTop = 0;
+    });
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('seven');
+    assert.equal(await value(page), '• one\n• two\n• three\n• four\n• five\n• six\n• seven');
+    assert.deepEqual(await sent(page), [], 'Shift+Enter does not send');
+    const scroll = await page.evaluate(() => {
+      const input = document.querySelector('#composer .composer-input');
+      return { top: input.scrollTop, visible: input.scrollHeight - input.scrollTop - input.clientHeight, pad: parseFloat(getComputedStyle(input).paddingBottom) };
+    });
+    assert.ok(scroll.top > 0, 'the field scrolled down to the new line');
+    assert.ok(scroll.visible <= scroll.pad + 1, 'the new line is at the bottom of the visible area');
+  });
+});
+
 test('in send mode Enter sends the list item as Markdown and Shift+Enter continues the list', async () => {
   await withPage(async (page) => {
     await page.evaluate(() => window.openSession('s1'));

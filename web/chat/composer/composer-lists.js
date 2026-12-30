@@ -1,9 +1,43 @@
 // List editing for the chat composer and the app's other plain-text Markdown fields: a typed
-// trigger becomes the centered-dot bullet or "N. ", Enter continues or exits the list, and
-// Backspace removes a marker at the content start. The pure rules live in chat/core/composer-lists.js.
-import { normalizeTrigger, continueList, removeMarker } from '../core/composer-lists.js';
+// trigger becomes the centered-dot bullet or "N. ", any line break continues or exits the list,
+// and Backspace removes a marker at the content start. The pure rules live in chat/core/composer-lists.js.
+import { normalizeTrigger, continueList, removeMarker, typedInsertion } from '../core/composer-lists.js';
 
 const BOUND = new WeakSet();
+
+/* Scrolls a textarea just enough that its caret is visible, for edits the browser did not type itself. */
+function revealCaret(field) {
+  if (field.scrollHeight <= field.clientHeight) return;
+  const host = field.parentElement;
+  if (!host) return;
+  const style = getComputedStyle(field);
+  const mirror = document.createElement('div');
+  for (const name of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'lineHeight', 'letterSpacing',
+    'wordSpacing', 'textTransform', 'textIndent', 'tabSize', 'whiteSpace', 'overflowWrap', 'wordBreak',
+    'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'boxSizing']) {
+    mirror.style[name] = style[name];
+  }
+  mirror.style.position = 'absolute';
+  mirror.style.left = '-9999px';
+  mirror.style.top = '0';
+  mirror.style.width = `${field.clientWidth}px`;
+  mirror.style.height = 'auto';
+  mirror.style.visibility = 'hidden';
+  mirror.style.pointerEvents = 'none';
+  mirror.textContent = field.value.slice(0, field.selectionStart);
+  const marker = document.createElement('span');
+  marker.textContent = '\u200b';
+  mirror.append(marker);
+  host.append(mirror);
+  const top = marker.offsetTop;
+  const lineHeight = parseFloat(style.lineHeight) || marker.offsetHeight || parseFloat(style.fontSize) * 1.35 || 16;
+  mirror.remove();
+  const bottom = top + lineHeight;
+  const viewTop = field.scrollTop;
+  const viewBottom = viewTop + field.clientHeight;
+  if (top < viewTop) field.scrollTop = Math.max(0, top);
+  else if (bottom > viewBottom) field.scrollTop = Math.min(field.scrollHeight - field.clientHeight, bottom - field.clientHeight);
+}
 
 /* Applies one edit with the browser's own undo history (execCommand), falling back to setRangeText. */
 function applyEdit(field, edit) {
@@ -24,22 +58,23 @@ function applyEdit(field, edit) {
     }));
   }
   field.setSelectionRange(edit.caret, edit.caret);
+  revealCaret(field);
 }
 
 /**
  * Binds list editing to one textarea. The hooks decide what a key does on a list item:
  *   enterContinues(event)   unmodified Enter continues or exits the list instead of its default
- *   shiftContinues(event)   Shift+Enter continues the list (otherwise it stays a soft line break)
+ *   shiftContinues(event)   Shift+Enter continues the list (otherwise it inserts a plain newline)
  *   newlineContinues(event) a line break with no handled Enter keydown continues the list
- * Returns a destroy function; a field is bound at most once.
+ * Every way of starting a new line continues a list item, so Enter and Shift+Enter both do
+ * unless a hook says otherwise. Returns a destroy function; a field is bound at most once.
  */
 export function bindListTextarea(field, options = {}) {
   if (!field || BOUND.has(field)) return { destroy() {} };
   BOUND.add(field);
   const enterContinues = options.enterContinues || (() => true);
-  const shiftContinues = options.shiftContinues || (() => false);
+  const shiftContinues = options.shiftContinues || (() => true);
   const newlineContinues = options.newlineContinues || (() => true);
-  let lastEnter = null;
   let composing = false;
   let busy = false;
 
@@ -51,10 +86,9 @@ export function bindListTextarea(field, options = {}) {
   };
 
   const onKeyDown = (event) => {
-    if (event.key !== 'Enter' && event.key !== 'Backspace') { lastEnter = null; return; }
+    if (event.key !== 'Enter' && event.key !== 'Backspace') return;
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (event.key === 'Backspace') {
-      lastEnter = null;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const edit = removeMarker(field.value, field.selectionStart, field.selectionEnd);
       if (!edit) return;
@@ -62,9 +96,8 @@ export function bindListTextarea(field, options = {}) {
       run(edit);
       return;
     }
-    if (event.ctrlKey || event.metaKey || event.altKey) { lastEnter = null; return; }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const edit = continueList(field.value, field.selectionStart, field.selectionEnd);
-    lastEnter = { shiftKey: event.shiftKey };
     const continues = event.shiftKey ? shiftContinues(event) : enterContinues(event);
     if (!edit || !continues) return;
     event.preventDefault();
@@ -76,9 +109,6 @@ export function bindListTextarea(field, options = {}) {
     if (event.isComposing) return;
     const type = event.inputType || '';
     if (type !== 'insertLineBreak' && type !== 'insertParagraph') return;
-    const pending = lastEnter;
-    lastEnter = null;
-    if (pending?.shiftKey) return;
     if (!newlineContinues(event)) return;
     const edit = continueList(field.value, field.selectionStart, field.selectionEnd);
     if (!edit) return;
@@ -94,16 +124,13 @@ export function bindListTextarea(field, options = {}) {
   };
 
   const onInput = (event) => {
-    if (!busy) lastEnter = null;
-    if (busy || composing || !event.isTrusted) return;
-    if (event.inputType !== 'insertText' || !event.data || !event.data.endsWith(' ')) return;
+    if (busy || composing || !typedInsertion(event)) return;
     normalizeAtCaret();
   };
 
   const onCompositionStart = () => { composing = true; };
   const onCompositionEnd = () => {
     composing = false;
-    lastEnter = null;
     queueMicrotask(normalizeAtCaret);
   };
 
@@ -127,7 +154,8 @@ export function bindListTextarea(field, options = {}) {
 /**
  * Gives the chat composer's field its list editing. The input control writes list_enter onto
  * the field (data-list-enter): "list" continues lists on Enter; "send" leaves Enter to
- * enter_behavior and continues lists on the newline keys (Shift+Enter, phone Enter, newline mode).
+ * enter_behavior. Shift+Enter and every other way of starting a new line continue a list item
+ * in both modes.
  */
 export function mountComposerLists(host) {
   const field = host?.querySelector('.composer-input');
@@ -135,7 +163,7 @@ export function mountComposerLists(host) {
   const mode = () => (field.dataset.listEnter === 'send' ? 'send' : 'list');
   return bindListTextarea(field, {
     enterContinues: () => mode() === 'list',
-    shiftContinues: () => mode() === 'send',
+    shiftContinues: () => true,
     newlineContinues: () => true,
   });
 }

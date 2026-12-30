@@ -98,7 +98,121 @@ test('typing triggers normalizes to the centered dot and the next number, and st
   });
 });
 
-test('Enter exits an empty item, Shift+Enter stays a soft break and Backspace removes a marker', async () => {
+test('an ordered trigger formats its line as soon as the space is typed, before any next line', async () => {
+  await withPage(async (page) => {
+    await mount(page, {});
+    await area(page).click();
+    await page.keyboard.press('1');
+    assert.equal(await shown(page), '1');
+    await page.keyboard.press(')');
+    assert.equal(await shown(page), '1)');
+    await page.keyboard.press('Space');
+    assert.equal(await shown(page), '1. ', 'the ordered marker formats on the space itself');
+    await page.keyboard.type('one');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('two');
+    assert.equal(await shown(page), '1. one\n2. two');
+    assert.equal(await stored(page), '1. one\n2. two');
+  });
+});
+
+test('a continuation scrolls the editor down so the new line is visible', async () => {
+  await withPage(async (page) => {
+    await mount(page, { minHeight: 40, maxHeight: 60, value: '- one\n- two\n- three\n- four\n- five\n- six' });
+    await page.evaluate(() => {
+      const doc = window.editor.area;
+      doc.focus();
+      const range = document.createRange();
+      range.selectNodeContents(doc);
+      range.collapse(false);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      doc.scrollTop = 0;
+    });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('seven');
+    const seen = await page.evaluate(() => {
+      const doc = window.editor.area;
+      return { text: window.editor.getValue(), scrollTop: doc.scrollTop, visible: doc.scrollHeight - doc.scrollTop - doc.clientHeight, pad: parseFloat(getComputedStyle(doc).paddingBottom) };
+    });
+    assert.equal(seen.text, '- one\n- two\n- three\n- four\n- five\n- six\n- seven');
+    assert.ok(seen.scrollTop > 0, 'the editor scrolled down to the new line');
+    assert.ok(seen.visible <= seen.pad + 1, 'the new line sits at the bottom of the visible area');
+  });
+});
+
+test('exiting a list in a scrolled editor keeps the caret line in view, and Backspace after a marker does too', async () => {
+  await withPage(async (page) => {
+    const caretView = () => page.evaluate(() => {
+      const doc = window.editor.area;
+      const box = doc.getBoundingClientRect();
+      const lineHeight = parseFloat(getComputedStyle(doc).lineHeight) || 16;
+      const range = getSelection().getRangeAt(0);
+      const first = range.getClientRects()[0];
+      let top;
+      let bottom;
+      if (first && (first.width || first.height || first.top || first.bottom)) {
+        top = first.top;
+        bottom = first.height ? first.bottom : first.top + lineHeight;
+      } else {
+        const node = range.startContainer;
+        let element = null;
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          const child = node.childNodes[range.startOffset] || node.childNodes[range.startOffset - 1] || null;
+          element = child ? (child.nodeType === Node.ELEMENT_NODE ? child : child.parentElement) : (node !== doc ? node : null);
+        } else if (node.nodeType === Node.TEXT_NODE) {
+          element = node.parentElement;
+        }
+        const rect = element ? element.getBoundingClientRect() : null;
+        top = rect ? rect.top : null;
+        bottom = rect ? rect.top + lineHeight : null;
+      }
+      return { text: window.editor.getValue(), scrollTop: doc.scrollTop, boxTop: box.top, boxBottom: box.bottom, top, bottom };
+    });
+    const atEnd = () => page.evaluate(() => {
+      const doc = window.editor.area;
+      doc.focus();
+      const range = document.createRange();
+      range.selectNodeContents(doc);
+      range.collapse(false);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      doc.scrollTop = doc.scrollHeight;
+    });
+    await page.evaluate(() => { document.querySelector('#host').style.paddingTop = '200px'; });
+    const LONG = '- one\n- two\n- three\n- four\n- five\n- six';
+
+    await mount(page, { minHeight: 40, maxHeight: 60, value: LONG });
+    await atEnd();
+    assert.ok(await page.evaluate(() => window.editor.area.scrollTop) > 0, 'the editor starts scrolled to the end');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    const exited = await caretView();
+    assert.equal(exited.text, LONG + '\n');
+    assert.ok(exited.scrollTop > 0, 'exiting the list keeps the editor scrolled down');
+    assert.ok(exited.top >= exited.boxTop - 1 && exited.bottom <= exited.boxBottom + 1, `the empty line stays in view (${JSON.stringify(exited)})`);
+
+    await mount(page, { minHeight: 40, maxHeight: 60, value: LONG });
+    await atEnd();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('seven');
+    await page.evaluate(() => { window.editor.area.scrollTop = window.editor.area.scrollHeight; });
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    const before = await page.evaluate(() => window.editor.area.scrollTop);
+    assert.ok(before > 0);
+    await page.keyboard.press('Backspace');
+    const removed = await caretView();
+    assert.equal(removed.text, LONG + '\nseven');
+    assert.ok(removed.scrollTop >= before - 1 && removed.scrollTop > 0, 'removing the marker keeps the editor scrolled down');
+    assert.ok(removed.top >= removed.boxTop - 1 && removed.bottom <= removed.boxBottom + 1, `the line stays in view (${JSON.stringify(removed)})`);
+  });
+});
+
+test('Enter exits an empty item, Shift+Enter continues the list and Backspace removes a marker', async () => {
   await withPage(async (page) => {
     await mount(page, {});
     await type(page, '- item');
@@ -112,8 +226,8 @@ test('Enter exits an empty item, Shift+Enter stays a soft break and Backspace re
     await type(page, '- soft');
     await page.keyboard.press('Shift+Enter');
     await page.keyboard.type('line');
-    assert.equal(await shown(page), '• soft\nline');
-    assert.equal(await stored(page), '- soft\nline');
+    assert.equal(await shown(page), '• soft\n• line');
+    assert.equal(await stored(page), '- soft\n- line');
 
     await mount(page, {});
     await type(page, '- abc');

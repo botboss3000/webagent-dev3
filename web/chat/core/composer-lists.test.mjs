@@ -7,6 +7,7 @@ import {
   continueList,
   enterContinuesList,
   removeMarker,
+  typedInsertion,
   toDisplayBullets,
   toStorageBullets,
 } from './composer-lists.js';
@@ -110,4 +111,16 @@ test('the fence scanner follows Markdown fence length, closing and info-string r
   assert.equal(toDisplayBullets('```code```\n- show'), '```code```\n' + BULLET + ' show');
   assert.equal(toDisplayBullets('```\n- keep\n``` extra\n- show'), '```\n- keep\n``` extra\n- show', 'a closing fence with text after it does not close');
   assert.equal(toDisplayBullets('~~~\n- keep\n~~~\n- show'), '~~~\n- keep\n~~~\n' + BULLET + ' show');
+});
+
+test('typedInsertion accepts trusted text insertions with or without input data', () => {
+  assert.equal(typedInsertion({ isTrusted: true, inputType: 'insertText', data: ' ' }), true);
+  assert.equal(typedInsertion({ isTrusted: true, inputType: 'insertText', data: null }), true);
+  assert.equal(typedInsertion({ isTrusted: true, inputType: 'insertText', data: '1) ' }), true);
+  assert.equal(typedInsertion({ isTrusted: true, inputType: 'insertText', data: 'a' }), false);
+  assert.equal(typedInsertion({ isTrusted: true, inputType: 'insertFromPaste', data: ' ' }), false);
+  assert.equal(typedInsertion({ isTrusted: true, inputType: 'insertCompositionText', data: ' ' }), false);
+  assert.equal(typedInsertion({ isTrusted: false, inputType: 'insertText', data: null }), false);
+  assert.equal(typedInsertion(null), false);
+  assert.deepEqual(normalizeTrigger('1) ', 3), { from: 0, to: 3, text: '1. ', caret: 3 }, 'the no-data event normalizes the ordered trigger');
 });
