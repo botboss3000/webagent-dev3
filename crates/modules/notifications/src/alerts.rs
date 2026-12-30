@@ -475,6 +475,15 @@ pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Value> {
     Ok(json!({"alerts":alerts,"unread":unread}))
 }
 
+/// Whether any alert is unread.
+pub async fn any_unread(pool: &SqlitePool) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM admin_alerts WHERE read_at IS NULL)")
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
 /// Mark one alert, or every unread alert when `id` is `None`, as read.
 pub async fn mark_read(pool: &SqlitePool, id: Option<i64>, now: i64) -> Result<u64> {
     let result = match id {
@@ -716,7 +725,9 @@ mod tests {
         let newest = page["alerts"][0]["id"].as_i64().unwrap();
         assert_eq!(mark_read(&pool, Some(newest), 6).await.unwrap(), 1);
         assert_eq!(list(&pool, 50).await.unwrap()["unread"], 1);
+        assert!(any_unread(&pool).await.unwrap());
         assert_eq!(mark_read(&pool, None, 7).await.unwrap(), 1);
+        assert!(!any_unread(&pool).await.unwrap());
         assert_eq!(prune(&pool, 5_000_000, 30).await.unwrap(), 1);
         assert_eq!(
             list(&pool, 50).await.unwrap()["alerts"]

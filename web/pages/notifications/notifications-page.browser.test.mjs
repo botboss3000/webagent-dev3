@@ -1,11 +1,12 @@
 // The Notifications page (web/pages/notifications/notifications-page.js): device entries get
 // their label, and the entry this browser caused (turning notifications on here, kept by
 // web/push/caused.js) shows as read and does not count as unread here, only here. People asking
-// for help come first and count in the menu number until their request is gone.
+// for help come first until their request is gone. The number beside the sidebar link is the
+// shell's (web/shell/notification-count.browser.test.mjs); the page only says when to read it again.
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/pages/notifications/notifications.css"></head><body><meta name="viewport" content="width=device-width,initial-scale=1"><button id="tab-button-notifications">Notifications</button><main id="tab-notifications"><div id="mount"></div></main></body></html>';
+const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/pages/notifications/notifications.css"></head><body><meta name="viewport" content="width=device-width,initial-scale=1"><main id="tab-notifications"><div id="mount"></div></main></body></html>';
 const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/fixture'){res.setHeader('content-type','text/html');res.end(FIXTURE);return;}const file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+'/'))throw Error('bad');const data=await fs.readFile(file);res.setHeader('content-type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(data);}catch{res.statusCode=404;res.end('Not found');}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 
@@ -20,6 +21,7 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0}}){
   if(url==='/api/v3/auth/me')return new Response(JSON.stringify({user_id:'u1',csrf_token:'c',is_admin:false,role:'user'}));
   if(url==='/api/v3/notices'){fixture.reads+=1;return new Response(JSON.stringify({notices:list,unread:list.filter(n=>n.read_at===null).length}));}
   if(url==='/api/v3/staff-requests')return fixture.help?new Response(JSON.stringify(fixture.help)):new Response('{}',{status:503});
+  if(url==='/api/v3/notices/read'){for(const n of list)n.read_at=1766400200;return new Response('{"marked":1}');}
   if(url==='/api/v3/notices/check'&&(options.method||'GET')==='POST'){
    if(fixture.refuseCheck)return new Response('{}',{status:500});
    fixture.checks.push({body:JSON.parse(options.body),csrf:options.headers['x-csrf-token']});
@@ -35,7 +37,6 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0}}){
 
 const read=page=>page.evaluate(()=>({
  heading:document.querySelector('#mount h2')?.textContent,
- badge:document.querySelector('#tab-button-notifications .alerts-badge')?.hidden?'':document.querySelector('#tab-button-notifications .alerts-badge')?.textContent,
  rows:[...document.querySelectorAll('#mount .alert-item')].map(row=>({read:row.dataset.read,button:Boolean(row.querySelector('button')),meta:row.querySelector('.alert-meta').textContent.split(' · ').pop()})),
  empty:document.querySelector('#mount .alerts-empty')?.textContent||null,
  news:document.querySelector('#mount .alerts-chat-news')?.textContent||null,
@@ -59,7 +60,7 @@ try{
  // The browser that turned notifications on: its entry is read here and not counted.
  let page=await open({caused:[40],notices:[DEVICE,STORAGE]});
  let seen=await read(page);
- assert.equal(seen.heading,'Your notifications (1 unread)');assert.equal(seen.badge,'1');
+ assert.equal(seen.heading,'Your notifications (1 unread)');
  assert.deepEqual(seen.rows,[{read:'true',button:false,meta:'Device'},{read:'false',button:true,meta:'Storage'}]);
  // A new entry found by web/push/caused.js redraws the page at once.
  const before=await page.evaluate(()=>fixture.reads);
@@ -70,14 +71,22 @@ try{
  // Another browser, or another person's entries kept here: counted as unread.
  for(const options of [{notices:[DEVICE,STORAGE]},{caused:[40],causedBy:'u2',notices:[DEVICE,STORAGE]}]){
   page=await open(options);seen=await read(page);
-  assert.equal(seen.heading,'Your notifications (2 unread)',JSON.stringify(options));assert.equal(seen.badge,'2');
+  assert.equal(seen.heading,'Your notifications (2 unread)',JSON.stringify(options));
   assert.deepEqual(seen.rows.map(r=>[r.read,r.button,r.meta]),[['false',true,'Device'],['false',true,'Storage']]);
   await page.close();
  }
 
+ // Marking read tells the shell, once the server has it.
+ page=await open({notices:[STORAGE]});
+ await page.evaluate(()=>{fixture.told=0;window.addEventListener('v3-notices-read',()=>{fixture.told+=1;});});
+ await page.getByRole('button',{name:'Mark read',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#mount h2').textContent==='Your notifications');
+ assert.equal(await page.evaluate(()=>fixture.told),1);
+ await page.close();
+
  // Already read on another device: nothing changes.
  page=await open({caused:[40],notices:[{...DEVICE,read_at:1766400100}]});
- seen=await read(page);assert.equal(seen.heading,'Your notifications');assert.equal(seen.badge,'');
+ seen=await read(page);assert.equal(seen.heading,'Your notifications');
  await page.close();
 
  // Nothing yet: the empty text names device changes too.
@@ -91,13 +100,13 @@ try{
  assert.equal(seen.key,false);
  await page.close();
 
- // People asking for help: first on the page, counted in the menu number, text shown as text.
+ // People asking for help: first on the page, text shown as text.
  const requests=[{session_id:'chat 1',agent:{id:'a1',name:'Basil'},person:'Maria Holm',requested_at:1766400000,reason:'<b>Refund</b> over the limit'},
   {session_id:'chat 2',agent:{id:'a1',name:'Basil'},person:'Tom',requested_at:1766300000,reason:null}];
  for(const mobile of [false,true]){
   page=await open({notices:[STORAGE],help:{requests,count:2}},mobile?{width:390,height:844}:{width:1200,height:800},mobile);
-  const titles=()=>page.locator('#mount h2').allTextContents(),badge=page.locator('#tab-button-notifications .alerts-badge');
-  assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);assert.equal(await badge.textContent(),'3');
+  const titles=()=>page.locator('#mount h2').allTextContents();
+  assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);
   const rows=page.locator('.alerts-help-requests .alert-item');
   assert.deepEqual(await rows.locator('.alert-message').allTextContents(),['Maria Holm asks for help with Basil','Tom asks for help with Basil']);
   assert.equal(await rows.first().locator('.alert-reason').textContent(),'Reason: <b>Refund</b> over the limit');assert.equal(await rows.locator('b').count(),0);
@@ -114,9 +123,9 @@ try{
   await hide(true);const count=await reads();await page.clock.runFor(61000);assert.equal(await reads(),count);
   await page.evaluate(()=>{fixture.help=null;});await hide(false);await page.waitForFunction(n=>fixture.reads===n+1,count);
   assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);
-  // Someone joined: gone at the next minute, section and number.
+  // Someone joined: gone at the next minute.
   await page.evaluate(()=>{fixture.help={requests:[],count:0};});await page.clock.runFor(61000);
-  await page.waitForFunction(()=>!document.querySelector('.alerts-help-requests'));assert.equal(await badge.textContent(),'1');
+  await page.waitForFunction(()=>!document.querySelector('.alerts-help-requests'));
   await page.close();
  }
  // Model problems: Check now is on the inactive entry only, and calls the server once.

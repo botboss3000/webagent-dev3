@@ -1,13 +1,14 @@
 //! Browser notifications on a person's own devices (Web Push): the server key and its signed
 //! tokens ([`keys`]), message encryption ([`crypto`]), the push-address rules ([`address`]),
-//! the outgoing request ([`send`]), the routes ([`routes`]), the list of requests for staff and the
-//! sender with its hourly clean-up ([`sender`]). The device records and live
+//! the outgoing request ([`send`]), the routes ([`routes`]), the list of requests for staff, the
+//! side menu's unread counts and the sender with its hourly clean-up ([`sender`]). The device records and live
 //! settings live in `webagent_notifications::push`, which the sign-in code also uses.
 //!
 //! Built apart from `webagent-notifications` (which `accounts` and `host-core` depend on), with
 //! its own routers, so the root package compiles none of it. The design and its state are in
 //! `docs/push-notifications.md`.
 pub mod address;
+mod counts;
 pub mod crypto;
 pub mod device_name;
 pub mod keys;

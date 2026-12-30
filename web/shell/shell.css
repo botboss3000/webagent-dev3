@@ -364,6 +364,61 @@ body.sidebar-collapsed .nav-group-action {
   color: var(--fg-3);
 }
 
+/* Beside the Notifications link (notification-count.js): the unread number, and the dot for
+   administrator alerts. On the icon rail the number, or else the dot, sits on the icon's corner. */
+.nav-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.nav-dot,
+body.has-unread .sidebar-button::after {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--danger);
+}
+
+body.has-unread .sidebar-button {
+  position: relative;
+}
+
+body.has-unread .sidebar-button::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+@media (min-width: 901px) {
+  body.sidebar-collapsed .nav-item:has(.nav-unread, .nav-dot) {
+    position: relative;
+  }
+
+  body.sidebar-collapsed .nav-unread,
+  body.sidebar-collapsed .nav-dot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+  }
+
+  body.sidebar-collapsed .nav-unread + .nav-dot {
+    display: none;
+  }
+}
+
 .nav-avatar {
   display: inline-flex;
   align-items: center;

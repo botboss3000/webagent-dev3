@@ -11,7 +11,7 @@ use webagent_chat_host_storage::SharedChatStore;
 pub(crate) mod fixture;
 use fixture::{team, Team, AGENT, CHAT, REASON};
 
-fn someone(user: &str, role: Role, kind: CredentialKind) -> Identity {
+pub(crate) fn someone(user: &str, role: Role, kind: CredentialKind) -> Identity {
     Identity {
         principal: Principal {
             user_id: user.into(),

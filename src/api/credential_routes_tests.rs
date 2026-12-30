@@ -582,6 +582,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         "/api/v3/chat-invitations/redeem",
         "/api/v3/sessions/{sid}/join",
         "/api/v3/staff-requests",
+        "/api/v3/notifications/counts",
         "/api/v3/agents/{id}/shared-sessions",
         "/api/v3/sessions/{sid}/queued/{message_id}",
     ] {

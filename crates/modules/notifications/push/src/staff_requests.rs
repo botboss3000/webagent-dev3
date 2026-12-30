@@ -20,7 +20,7 @@ pub(crate) async fn list(Extension(app): Extension<App>) -> Api {
     list_in(&app.store.0, app.identity.as_deref()).await
 }
 
-async fn list_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
+pub(crate) async fn list_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
     let refused = |status, text: &str| Err(ApiError(status, text.into()));
     let Some(identity) = identity else {
         return refused(StatusCode::UNAUTHORIZED, "Sign in required");

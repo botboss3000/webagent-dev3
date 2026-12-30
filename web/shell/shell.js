@@ -27,6 +27,7 @@ import { mountAccountPanel } from './account-panel.js';
 import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
 import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
+import { paintNotificationCount, startNotificationCount } from './notification-count.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -393,6 +394,7 @@ function renderNav() {
   ]));
 
   markActive();
+  paintNotificationCount();
 }
 
 function markActive() {
@@ -1159,6 +1161,7 @@ async function boot() {
   // A signed-out visitor starts with the account section open, where signing in is offered.
   if (signedOut) accountPanel?.open();
   renderNav();
+  if (!signedOut) startNotificationCount(state.me);
   // A visitor's first send made a guest account: reread the account and agents and redraw the sidebar.
   window.addEventListener('v3-guest-signed-in', async () => {
     state.me = await loadMe();
@@ -1166,6 +1169,7 @@ async function boot() {
     await loadAgentSidebar(state.agents, agentColor);
     if (roleHost) roleHost.textContent = 'Guest account';
     renderNav();
+    startNotificationCount(state.me);
   });
 
   // The content shell renders its own header: sidebar button left, chat button right.

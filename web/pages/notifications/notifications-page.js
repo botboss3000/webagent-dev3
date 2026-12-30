@@ -37,25 +37,10 @@ function when(seconds) {
 }
 
 export function start(mount) {
-  const badges = ['tab-button-notifications', 'mobile-nav-notifications']
-    .map(id => document.getElementById(id)).filter(Boolean)
-    .map(target => {
-      const badge = el('span', 'alerts-badge');
-      badge.hidden = true;
-      target.append(badge);
-      return badge;
-    });
   let me = null;
   let timer = null;
   let keySection = null;
   let help = { requests: [], count: 0 };
-
-  function setUnread(count) {
-    for (const badge of badges) {
-      badge.hidden = !count;
-      badge.textContent = count > 99 ? '99+' : String(count);
-    }
-  }
 
   async function markRead(path, body, button) {
     button.disabled = true;
@@ -66,6 +51,8 @@ export function start(mount) {
         body: JSON.stringify(body),
       });
       if (!response.ok) throw Error('Could not mark as read');
+      // The number beside the sidebar link (web/shell/notification-count.js).
+      window.dispatchEvent(new CustomEvent('v3-notices-read'));
       await load();
     } catch (error) {
       button.disabled = false;
@@ -244,7 +231,6 @@ export function start(mount) {
     const notices = seenHere(all);
     const shown = section ? alerts : null;
     help = waiting;
-    setUnread(help.count + notices.unread + (shown ? shown.unread : 0));
     const wrap = el('div', 'alerts-wrap');
     if (help.count) wrap.append(renderHelp());
     wrap.append(renderNotices(notices));
@@ -262,7 +248,6 @@ export function start(mount) {
     timer = null;
     keySection = null;
     help = { requests: [], count: 0 };
-    setUnread(0);
     mount.replaceChildren();
     const response = await fetch('/api/v3/auth/me', {credentials: 'same-origin'});
     me = response.ok ? await response.json() : null;

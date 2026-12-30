@@ -533,7 +533,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/push/devices"),
     none("/api/v3/push/devices/{id}"),
     public("/api/v3/push/stop"),
-    // Who waits for the caller as staff: their own sign-in only.
+    // The side menu's unread counts and who waits for the caller as staff: their own sign-in only.
+    none("/api/v3/notifications/counts"),
     none("/api/v3/staff-requests"),
     none("/api/v3/sessions/{id}/abilities/{ability_id}"),
     // The person's browser choice for the chat (Browser Control's `both`); signed-in people only.

@@ -833,6 +833,7 @@ pub fn router() -> Router<App> {
         .route("/push/device", put(opened))
         .route("/push/devices/{id}", patch(change).delete(remove))
         .route("/staff-requests", get(crate::staff_requests::list))
+        .route("/notifications/counts", get(crate::counts::counts))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 

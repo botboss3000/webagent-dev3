@@ -49,6 +49,10 @@ pub trait UserNotices {
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a;
     /// Newest notifications first, with the unread count.
     fn notices<'a>(&'a self) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
+    /// The ids of the unread notifications [`Self::notices`] lists, newest first; opens no text.
+    fn unread_notice_ids<'a>(
+        &'a self,
+    ) -> impl std::future::Future<Output = Result<Vec<i64>>> + Send + 'a;
     /// Mark one notification, or every unread one when `id` is `None`, as read.
     fn mark_notices_read<'a>(
         &'a self,
@@ -215,6 +219,18 @@ impl UserNotices for StorageStore {
                 notices.push(notice);
             }
             Ok(json!({"notices": notices, "unread": unread}))
+        })
+    }
+    fn unread_notice_ids<'a>(
+        &'a self,
+    ) -> impl std::future::Future<Output = Result<Vec<i64>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT id FROM user_notices WHERE read_at IS NULL ORDER BY id DESC LIMIT ?",
+            )
+            .bind(KEEP_ROWS)
+            .fetch_all(&self.pool)
+            .await?)
         })
     }
     fn mark_notices_read<'a>(
