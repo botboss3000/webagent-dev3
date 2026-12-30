@@ -61,16 +61,29 @@ class Control:
         relative=result.stdout.decode().strip()
         if not relative.startswith("/")or relative=="/"or".."in Path(relative).parts:raise ValueError("Build slice unavailable")
         return Path("/sys/fs/cgroup")/relative.lstrip("/")
+    def settings_module(self):
+        """The installed release's own config.py."""
+        spec=importlib.util.spec_from_file_location("root_memory_policy",Path(self.config["service_dir"])/"config.py");cfg=importlib.util.module_from_spec(spec);spec.loader.exec_module(cfg)
+        return cfg
+    def refresh(self):
+        """Take the memory reserve and disk limits (config.HELPER_KEYS) from the settings file when it changed; a file that
+        cannot be read or is invalid keeps the values in use, and is tried again at the next request."""
+        path=os.environ.get("WEBAGENT_BUILD_CONFIG")
+        if not path or not isinstance(self.config.get("scheduler"),dict):return
+        try:
+            info=os.stat(path);stamp=(info.st_ino,info.st_size,info.st_mtime_ns)
+            if stamp==getattr(self,"settings_stamp",None):return
+            cfg=self.settings_module();fresh=cfg.load(path)["scheduler"]
+            self.config["scheduler"].update({k:fresh[k]for k in cfg.HELPER_KEYS if k in fresh});self.settings_stamp=stamp
+        except Exception as error:print("settings file not taken over: "+type(error).__name__,file=sys.stderr,flush=True)
     # Protected compiler ceilings and live growth. Config: build-service/scheduler-defaults.json -> compiler_memory_default_bytes, compiler_memory_min_bytes, compiler_memory_max_bytes, allow_live_memory_increase; installation JSON overrides.
     def memory_policy(self):
         """Allow validated live CPU/memory settings; keep topology and other policy fixed."""
         path=os.environ.get("WEBAGENT_BUILD_CONFIG")
         current=self.config
         if path:
-            spec=importlib.util.spec_from_file_location("root_memory_policy",Path(self.config["service_dir"])/"config.py");cfg=importlib.util.module_from_spec(spec);spec.loader.exec_module(cfg)
-            current=cfg.load(path)
-            keys=cfg.RESOURCE_KEYS
-            if {k:v for k,v in current.items()if k!="scheduler"}!={k:v for k,v in self.config.items()if k!="scheduler"}or {k:v for k,v in current["scheduler"].items()if k not in keys}!={k:v for k,v in self.config["scheduler"].items()if k not in keys}:raise PermissionError("Non-resource installation change requires maintenance")
+            cfg=self.settings_module();current=cfg.load(path)
+            if cfg.restart_view(current)!=cfg.restart_view(self.config):raise PermissionError("Non-resource installation change requires maintenance")
         policy=current.get("scheduler",{})
         defaults={"compiler_memory_default_bytes":12*1024**3,"compiler_memory_min_bytes":1024**3,"compiler_memory_max_bytes":16*1024**3,"allow_live_memory_increase":False}
         values={k:policy.get(k,v)for k,v in sorted(defaults.items())}
@@ -239,6 +252,7 @@ class Control:
     def handle(self,args):
         """Operations are bounded and caller-independent; only the authenticated broker can reach them."""
         if os.geteuid()!=0:raise PermissionError("Protected root helper required")
+        self.refresh()
         if isinstance(args,dict)and args.get("operation")in {"retention_pin","disk_admit","disk_finish","retention_status"}:
             operation=args["operation"]
             if operation=="disk_admit"and not self.config.get("scheduler",{}).get("task_aware_cleanup"):raise PermissionError("Task-aware cleanup disabled")

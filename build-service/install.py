@@ -416,7 +416,10 @@ def archive_rollbacks():
         # Copy only what the Docker guard keeps: the newest rollback_keep_archives by export time, by the same rule as
         # its archive_time. Copies already held count too: a pruned job folder must not let an older export back in,
         # which the guard would delete and this would copy again (~2 GB) every guard run.
-        keep = CONFIG["scheduler"].get("rollback_keep_archives", 2)
+        # Read at each run: a live setting (README "Live settings"). An invalid file keeps the value from the start.
+        try: scheduler = _config_module.load()["scheduler"] if os.environ.get("WEBAGENT_BUILD_CONFIG") else CONFIG["scheduler"]
+        except (OSError, ValueError, KeyError): scheduler = CONFIG["scheduler"]
+        keep = scheduler.get("rollback_keep_archives", 2)
         # A time in the future (a clock jump) ranks last, or it would keep its place for good.
         now = time.time_ns()
         ranked = sorted(((at if at <= now else 0, name) for name, at in {**held, **exports}.items()), reverse=True)[:keep]

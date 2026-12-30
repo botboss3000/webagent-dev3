@@ -998,6 +998,30 @@ def sidekick_wait(timeout,poll=10,status=None,clock=time.monotonic,sleep=time.sl
         sleep(poll)
 
 
+def show_settings(args):
+    """`buildctl settings [KEY ...] [--set KEY=VALUE ...] [--apply]` (README "Live settings")."""
+    if args.set:
+        # Root writes the file (validated, the previous one kept); it runs the installed release's lifecycle.py only.
+        done=subprocess.run(["sudo","-n","python3","-B",str(Path(CONFIG["service_dir"])/"lifecycle.py"),"settings","--config",
+            os.environ["WEBAGENT_BUILD_CONFIG"],*(part for change in args.set for part in("--set",change))],capture_output=True,text=True)
+        if done.returncode:
+            print("not changed: "+((done.stderr.strip().splitlines()or["unknown error"])[-1])[:600],file=sys.stderr);return 1
+        print("written: "+done.stdout.strip())
+    result=call("build_service_settings",{"action":"apply"if args.set or args.apply else"show"});rows=result["settings"];report=result["report"]
+    names=args.names or[change.partition("=")[0].partition(".")[0]for change in args.set]
+    unknown=[name for name in names if name not in rows]
+    for name in sorted(names or rows):
+        if name in rows:
+            row=rows[name];print("%-38s %-13s %s%s"%(name,row["applies"],json.dumps(row["value"]),"  (default "+json.dumps(row["default"])+")"if"default"in row else""))
+    for name in unknown:print("no setting named "+name,file=sys.stderr)
+    if report.get("refused"):print("the edited file is refused, the values above stay in use: "+report["refused"],file=sys.stderr)
+    for key,why in(report.get("waiting")or{}).items():print("not taken over yet: "+key+": "+why)
+    if report.get("between_jobs"):print("taken over when no job runs: "+", ".join(report["between_jobs"]))
+    if report.get("restart"):print("needs a broker restart: "+", ".join(report["restart"]))
+    if report.get("unknown"):print("not a setting of this broker (a typo?): "+", ".join(report["unknown"]))
+    return 1 if unknown or report.get("refused")else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Coordinate V3 development builds with WebAgent")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1144,6 +1168,10 @@ def main():
     wait.add_argument("task_id")
     wait.add_argument("--timeout", type=int, default=MAX_WAIT_SECONDS,
                       help="seconds to poll an assigned job, 0-1800 (default: 1800)")
+    settings=commands.add_parser("settings",help="broker settings: show them and when an edit takes effect, or change them live (README \"Live settings\")")
+    settings.add_argument("names",nargs="*",metavar="KEY",help="show only these settings")
+    settings.add_argument("--set",action="append",default=[],metavar="KEY=VALUE",help="change a live setting (JSON value, or default; GROUP.KEY=VALUE for one value of a group); needs sudo")
+    settings.add_argument("--apply",action="store_true",help="take the edited file over now instead of within a minute")
     sidekick=commands.add_parser("sidekick",help="broker sidekick: status, or switch it on/off live (no restart)")
     sidekick.add_argument("action",choices=("status","on","off","checks-on","checks-off","checks-task","ui-on","ui-off"),
                           help="checks-on/checks-off: whether checks may use the sidekick (releases always come first); "
@@ -1330,6 +1358,8 @@ def main():
             body["release_id"]=args.release_id
         if args.action=="watch":return production_watch(args.release_id)
         print(json.dumps(call("v3_production",body),indent=1,sort_keys=True));return 0
+    if args.command=="settings":
+        return show_settings(args)
     if args.command=="sidekick":
         if args.wait and args.action not in ("off","checks-off"):raise SystemExit("--wait goes with off or checks-off")
         if not 1<=args.timeout<=7200:raise SystemExit("--timeout must be 1 to 7200 seconds")

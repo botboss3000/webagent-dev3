@@ -488,7 +488,8 @@ Build parallelism and CPU sharing are settings, not code. Defaults live in
 `build-service/scheduler-defaults.json` (released with the broker); the installed
 `/etc/webagent/development/build-service.json` (root-owned) overrides any key under
 `scheduler`. `config.py` validates every key and refuses unknown keys or values out
-of range. To change one: edit the installed file with sudo, then restart the broker
+of range. Most of them change live: see "Live settings" below. For one that needs a
+restart, edit the installed file with sudo, then restart the broker
 while it is idle (`sudo systemctl restart webagent-build-development.service`;
 `buildctl status` shows `busy`). Watch the next builds with `buildctl monitor` and
 compare stage times. The build-speed keys:
@@ -511,10 +512,35 @@ How the split works: each running step gets its floor, and the rest of the budge
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
 15 min)), rebalanced every few seconds as steps start and end.
 
+**Live settings** (user request 12-30, "make as many settings as possible live editable so we can tweak on the fly").
+`buildctl settings [KEY ...]` shows each setting in use, its reviewed default when that differs, and when a change
+takes effect. `buildctl settings --set KEY=VALUE` changes one (repeat `--set` for several at once; `GROUP.KEY=VALUE`
+changes one value of a group such as `release_priority` or `sidekick`; `KEY=default` drops the installation's own value):
+`lifecycle.py settings` checks the whole file as root, keeps the file before the change in `history/` (the newest 50, `settings-*.json`), writes it in one
+step, and the broker takes it over at once. A hand edit of the file is taken over within about a minute, or at once with
+`buildctl settings --apply`. The groups are named in `config.py`:
+
+- **live** (`ADOPT_KEYS`, `RESOURCE_KEYS` and the values of `sidekick` other than its machine and key): used at the next
+  decision or the next step; a step that runs keeps what it started with. CPU and memory policy needs the root
+  helper's agreement, and higher `cpu_floor_millis` values wait until the steps running now fit in the CPU budget.
+- **between jobs** (`IDLE_KEYS`: `test_threads`, `suite_side_threads`, `warm_target_in_place`, `early_confined`): one job
+  must see one value, so the broker takes them over at the first moment when no job runs and no release is parked for
+  its audit or waits to build again after it (or at a restart).
+- **restart**: everything else (accounts, paths, containers, `mode`, `container_capacity`, `board`, the RAM packaging
+  and package cache switches). `ui_file_reservations`, `component_indexing` and `concurrent_ui_preparation` decide which
+  claims and build path a job got when it was queued; `authorship_gate` and `session_reconcile` are protections, so
+  changing one stays a deliberate step; `startup_ready_seconds` is read only while a broker starts. `--set` refuses these. While such an edit waits for its restart, CPU and memory policy
+  does not change live either.
+
+`Broker.adopt_settings` does this on the 60 s tick. A file that is invalid, or whose live part does not fit the values
+still in use, changes nothing: the reason is in the broker log and in `buildctl settings`. Each change taken over is
+logged with its old and new value. The root resource helper takes the memory reserve and disk limits (`HELPER_KEYS`)
+from the same file at its next request.
+
 **Release priority** (user request 12-20, "the building task takes priority of resources";
 `scheduler.release_priority`, read from the installed settings file through
 `Broker._release_priority`, parsed again only when the file's inode, size or mtime changes, so a
-change needs no install or restart; an unreadable or invalid file keeps the values the broker started
+change needs no install or restart; an unreadable or invalid file keeps the values last taken over
 with). Three ranks while any release step runs (`Resources.rebalance_cpu`; each phase row records
 `release` for `build_deploy`/`build`, merged builds included, and `other_release` for `ui_deploy`,
 `plugin_deploy`, `host_service_deploy`, `deploy`): a Rust release's steps weigh
@@ -535,7 +561,7 @@ overlaps a release runs slower for those minutes; timing-sensitive check tests k
 floor.
 
 Releases also come first for build slots (`scheduler.release_slots`, default 2, 0-15; 0 turns it off, and at most
-half of `max_phases` take effect, so checks always keep the other half; read at broker start). While a release is
+half of `max_phases` take effect, so checks always keep the other half; a live setting). While a release is
 due, a check does not take the last `release_slots` of the `max_phases` slots (`Broker._release_wants_slot`, tested
 in `_start_next` before `queue_eligible`, so the waiting check reserves no scope); it waits with "waits: the last 2
 build slots are kept for releases". A queued release is due when it could start but for a slot, or waits only for
@@ -699,8 +725,7 @@ processes and anything started outside the app's own `main` cannot write a core 
 When it applies: every start of an app container by the broker (release, browser
 sync, rollback, restore) brings it to these values first, and a broker start updates
 the running containers live with `docker update` (no restart, no rebuild). So to
-change a value, edit the installed file and restart the broker while idle, as for the
-build keys above; the log prints `Container capacity <role>: updated`. One exception:
+change a value, edit the installed file and restart the broker while idle ("Tuning settings" above); the log prints `Container capacity <role>: updated`. One exception:
 a processor cap added back after a cap was removed live takes effect at the next
 release (Docker keeps a live-removed cap removed across restarts). Retained-image
 reconfiguration (`reconfigure.py`) keeps the HostConfig it selects. The build weight
@@ -1922,7 +1947,7 @@ for a narrower key before anyone trusts one.
   executable the narrow key would have skipped that then failed — with the job.
 - **Summary.** `buildctl test-skip-shadow [--last N]`: releases seen, traced releases, executables run, would
   have been skipped, seconds that would have been saved, wrong skips with their jobs.
-- **On and off.** Off by default (`scheduler.test_skip_shadow`, read at broker start). The live switch, read at
+- **On and off.** Off by default (`scheduler.test_skip_shadow`, a live setting). The live switch, read at
   each job start with no restart, wins: `buildctl test-skip-shadow on` (every job), `task TASK` (only that
   task's jobs), `off` (no job), `clear` (back to the installed setting), `status`; it is the file
   `<state_root>/coordination/test-skip-shadow.json`. A job decides once, so its suite and record agree.
@@ -2028,9 +2053,22 @@ finds a lower-priority job holding the sidekick pre-empts it: its `cancel` must 
 `SIDEKICK_PREEMPT_SECONDS` (60 s), then the claim is retried once; otherwise the claimant tests here as before
 and records why. The pre-empted check is a decline (no failure count or pause), keeps the suite steps it
 passed after its executables were verified, and finishes here at once (`sidekick.preempted`). A check that
-finds another check holding it waits up to `SIDEKICK_CHECK_WAIT_SECONDS` (900 s), shown as "waiting for the
-sidekick behind job X (a check)"; a release holding it sends the check here at once. Off, busy with a release
-or unreachable, a check runs here and never fails for that reason.
+finds another check holding it waits up to `SIDEKICK_CHECK_WAIT_SECONDS` (600 s) when that check has started its suite and the check compile slot
+here is busy, shown as "waiting for the sidekick behind job X (a check)"; otherwise it runs here at once, as it does
+when a release holds the sidekick. Off or unreachable, a check runs here and never fails for that reason.
+
+**Checks wait for the sidekick** (user request 12-30; `scheduler.checks_wait_for_sidekick`, default on, and
+`checks_sidekick_wait_minutes`, default 20; both live). While a release compiles on this server
+(`Broker._release_compile_pending(started_too=True)`: from its start until its release compile has finished), a check
+that can run on the sidekick waits for it behind any holder, a release's test half included, instead of compiling
+here beside that release (`Executor.leave_server_to_release`). It looks again every 15 s: the wait ends when the
+sidekick is free, when no release compiles any more (the rules above then decide), when the sidekick is switched off
+or paused, or after `checks_sidekick_wait_minutes` in all for that check; then it runs here. A sidekick that is
+unreachable, or refuses for another reason than being busy, is never waited for. The wait
+costs the check none of its own time limit (`sidekick_wait_seconds` on the job, also counted in
+`admission_wait_seconds`). A waiting check keeps its place in the Rust check pool (`max_rust_checks`). Not covered,
+because the sidekick cannot run them: lint and format checks, filtered tests, and the test build of a combined
+check; they run here as before.
 
 **Page tests on the sidekick.** Off by default: `buildctl sidekick ui-on|ui-off` (live, in `state.json` as `ui`). On,
 each page test run (`Runner.index_command`, for a check or a release) is first offered to the sidekick
@@ -2057,7 +2095,7 @@ cache cap, old crate stores and images), and the NUC's console dashboard.
 What was measured so far: `docs/switched-off-build-features.md`, "Compile ahead".
 
 `scheduler.sidekick.compile_ahead` is `"off"` (default), `"observe"` or `"on"`
-(read at broker start by both the watcher and the adoption step, so they always agree;
+(a live setting; the watcher and the adoption step read the same value, so they always agree;
 needs the sidekick on and its program at VERSION 6). It compiles the
 release that would start next, optimised, on the sidekick while the current build
 is still running. `"off"`: no watcher thread exists and no release looks for a
@@ -2304,8 +2342,7 @@ installers are built (the release says so). The same fallback applies when the s
 not configured, is switched off (`buildctl sidekick off`, which also stops dev test halves
 there) or stays busy for 30 minutes. The switch stops only new starts; `buildctl sidekick off --wait`
 (or `checks-off --wait`) returns once no broker job holds the sidekick any more (exit 0), or after
-`--timeout` seconds (default 1800) with exit 1 and the job still running named. Edit the installed file with sudo and restart the broker
-while idle, as for the other tuning settings.
+`--timeout` seconds (default 1800) with exit 1 and the job still running named. `production` is a live setting (README "Live settings").
 
 On the sidekick a release gets every CPU and no memory cap. If the sidekick changes (fewer
 cores, less memory, other work on it), set these in the sidekick's `/etc/broker-sidekick.json`
@@ -4280,7 +4317,7 @@ It is a release request made early, so:
   closed task is idempotent, so a pass repeated after a restart mid-submit returns the same job.
 - Nothing is sent when the check failed, went stale or was cancelled, a later check replaced it, the task was
   closed, abandoned or taken over (owner or ownership epoch changed), the check was revoked, or by the clock: its
-  lease lapsed or it ran `THEN_RELEASE_GRACE_SECONDS` (300) past its own time limit (a `ui_test` check: only its lease). The outcome is on the check
+  lease lapsed or it ran `THEN_RELEASE_GRACE_SECONDS` (300) past its own time limit, its waits for memory or the sidekick not counted (a `ui_test` check: only its lease). The outcome is on the check
   (`then_release_outcome`, `then_release_job`), the release says `submitted_by: then_release` and
   `then_release_check`, and an ended intent posts one board line on the task.
 - In the app (live since 21c1937b): build_work admits `then_release` under its own authority, which

@@ -519,17 +519,8 @@ class Scheduler:
         self.broker=broker;self.config=config
         policy=config.get("scheduler",{})
         self.mode=policy.get("mode","observe")
-        self.orphan_after=policy.get("orphan_after_seconds",300)
-        # Requests run the non-essential housekeeping parts at most this often; the 60 s tick always runs them.
-        self.housekeeping_full_seconds=policy.get("housekeeping_full_seconds",30);self.full_pass_at=0.
-        # park_after_minutes is the broker's one waiting limit: a failed release keeps its claims that long too.
-        self.failure_grace=policy.get("park_after_minutes",15)*60
-        self.closeout_grace=policy.get("closeout_grace_seconds",604800)
-        self.registry_retention=policy.get("registry_retention_seconds",604800)
-        self.registry_keep=policy.get("registry_keep_finished",200)
-        self.registry_high_water=policy.get("registry_high_water",800)
-        # Record retention (retention.py), 0 = off: at most one run a day, on its own thread outside the lock.
-        self.retention_days=policy.get("retention_days",0);self.retention_last=0.;self.retention_thread=None
+        self.full_pass_at=0.;self.retention_last=0.;self.retention_thread=None
+        self.refresh_policy()
         self.last_trim=0.
         self.store=ownership.Ownership(broker.work_dir/"ownership.sqlite")
         # The board's socket sits beside the broker's runtime folder (board_host.paths).
@@ -542,6 +533,21 @@ class Scheduler:
         except Exception:pass  # never block startup; such a record then needs the usual recovery
         try:self.reconcile_pending()
         except Exception:pass  # same: an unsettled record stays pending and its refusal names it
+    def refresh_policy(self):
+        """Take the time limits from the settings, at start and after a live change (Broker.adopt_settings)."""
+        policy=self.config.get("scheduler",{})
+        self.orphan_after=policy.get("orphan_after_seconds",300)
+        # Requests run the non-essential housekeeping parts at most this often; the 60 s tick always runs them.
+        self.housekeeping_full_seconds=policy.get("housekeeping_full_seconds",30)
+        # park_after_minutes is the broker's one waiting limit: a failed release keeps its claims that long too.
+        self.failure_grace=policy.get("park_after_minutes",15)*60
+        self.closeout_grace=policy.get("closeout_grace_seconds",604800)
+        self.registry_retention=policy.get("registry_retention_seconds",604800)
+        self.registry_keep=policy.get("registry_keep_finished",200)
+        self.registry_high_water=policy.get("registry_high_water",800)
+        # Record retention (retention.py), 0 = off: at most one run a day, on its own thread outside the lock.
+        self.retention_days=policy.get("retention_days",0)
+
     def steward_log(self,kind,item=None,detail=None):
         """Log one steward event through the broker, when it keeps an event log."""
         log=getattr(self.broker,"log_event",None)

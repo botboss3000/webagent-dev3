@@ -145,6 +145,17 @@ class ThenReleaseTests(unittest.TestCase):
         self.assertEqual(1, len(self.releases(item)))
         self.assertNotIn("then_release", item)
 
+    def test_waiting_for_memory_or_the_sidekick_is_not_the_checks_own_time(self):
+        """12-30: a check that waits for the sidekick while a release compiles kept its lease but lost its release."""
+        item, job = self.pending("then-release-waits")
+        job.update(status="running", check_task="check", check_timeout=600, started_at=time.time() - 1000, admission_wait_seconds=600)
+        self.broker._then_release_pass()
+        self.assertIn("then_release", item)
+        job["admission_wait_seconds"] = 0
+        self.broker._then_release_pass()
+        self.assertNotIn("then_release", item)
+        self.assertIn("ran past its own time limit", job["then_release_outcome"])
+
     def merges(self, during=None):
         """Each merge a finish makes, as whether it ran under the broker lock; during runs before the locked step."""
         made, real, locked = [], host.release.candidate, self.broker._handle

@@ -856,6 +856,9 @@ UI_TEST_SECONDS = 1800  # the longest one page test run may take (Runner.ui_test
 # and how long the broker keeps renewing a local caller's waiting job before it counts as forgotten.
 RELEASE_LEASE_SECONDS = 4 * 3600
 QUEUE_RENEW_SECONDS = 48 * 3600
+# Threads that can run jobs: the most scheduler.max_phases allows. How many jobs really run at once is max_phases, read at
+# each admission, so that it can change live; an unused thread is never started.
+JOB_THREADS = 16
 # README "Release when passed": the check kinds finish --if-checked takes as evidence, and how far past its own time
 # limit a running check may go before its pending release ends by the clock (the check is taken as lost).
 THEN_RELEASE_KINDS = ("test", "check", "combined", "ui_test")
@@ -5702,7 +5705,9 @@ def job_progress(job, baselines, now):
         blocker = (f" behind job {str(holder.get('job_id'))[:8]} ({holder.get('task_id') or 'no task'}, {holder.get('phase')})"
                    + (f" and {len(owners) - 1} more" if len(owners) > 1 else "") + f", {round(lease.get('elapsed_seconds') or 0)} s so far")
     if lease.get("resource") == "sidekick" and owners:
-        blocker = f" behind job {str(owners[0].get('job_id'))[:8]} (a check), {round(lease.get('elapsed_seconds') or 0)} s so far"
+        blocker = (f" behind job {str(owners[0].get('job_id'))[:8]} ({'a release' if owners[0].get('phase') == 'release' else 'a check'}), "
+                   + f"{round(lease.get('elapsed_seconds') or 0)} s so far"
+                   + (", while a release compiles on the server" if lease.get("reason") == "sidekick_busy_release_compiling" else ""))
     if lease.get("reason") == "waiting_in_line" and owners:
         blocker = (f", in line behind job {str(owners[0].get('job_id'))[:8]} ({owners[0].get('task_id') or 'no task'}), "
                    + ({"release": "a release", "stopped before": "which was stopped for a release before"}.get(owners[0].get("first_because"), "which has waited longer"))
@@ -6316,7 +6321,7 @@ class Broker:
             raise ValueError("development build broker already running")
         self.runner = runner or Runner()
         self.lock = BrokerLock()
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=CONFIG.get("scheduler",{}).get("max_phases",4)if CONFIG.get("scheduler",{}).get("mode")=="enforce"else 1,thread_name_prefix="job-runner")
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=JOB_THREADS if CONFIG.get("scheduler",{}).get("mode")=="enforce"else 1,thread_name_prefix="job-runner")
         self.ui_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1,thread_name_prefix="ui-runner")
         self.deploy_lock = threading.RLock()
         self.active_ui = None
@@ -6371,6 +6376,9 @@ class Broker:
         self.resources.preempt_checks=self._preempt_checks
         self.resources.page_tests=self._page_tests
         self.resources.release_compile_pending=self._release_compile_pending
+        self.runner.release_compiling=lambda:self._release_compile_pending(started_too=True)
+        # Live settings (README "Live settings"): the settings file as last taken over, and what still waits.
+        self._settings_lock=threading.Lock();self._settings_stamp=None;self._between_jobs={};self.settings_report={}
         self.resources.stopped_checks=lambda release:{job["job_id"] for job in list(self.jobs.values()) if self._stopped_by(job)==release}
         self.runner.early_release_join=self._early_join
         self.package_cache=packaging_cache_module.PackagingCache(self,CONFIG,release.entries,context_digest)
@@ -8885,7 +8893,8 @@ class Broker:
     # own finish --if-checked through handle(), the entry an external finish uses, under the identity the check was
     # requested with, and only while that identity still holds (lease renewed by the app, job not revoked, same owner
     # and ownership epoch). Anything else ends the intent with a reason and a board line. The intent also ends by the
-    # clock: when the check's lease lapses or it runs THEN_RELEASE_GRACE_SECONDS past its own time limit (a ui_test check: the lease alone).
+    # clock: when the check's lease lapses or it runs THEN_RELEASE_GRACE_SECONDS past its own time limit, its waits for memory or the sidekick
+    # not counted (a ui_test check: the lease alone).
 
     def _then_release_frozen(self, item, what):
         """Refuse a draft change while the task's release-when-passed is pending."""
@@ -8993,7 +9002,8 @@ class Broker:
                     reason = "the check's lease lapsed (its session stopped renewing it)"
                 # A page test check has no time limit of its own: its lease covers its runs, here and on the sidekick.
                 elif (job.get("status") == "running" and job.get("started_at") and job.get("check_task") != "ui_test"
-                      and now > job["started_at"] + job.get("check_timeout", 600) + THEN_RELEASE_GRACE_SECONDS):
+                      and now > job["started_at"] + job.get("check_timeout", 600)
+                      + job.get("admission_wait_seconds", 0) + THEN_RELEASE_GRACE_SECONDS):
                     reason = "the check ran past its own time limit"
                 else:
                     continue
@@ -11042,6 +11052,7 @@ class Broker:
                     # else holds it (#426: six releases said "slot" while they waited for an install's own release).
                     self._waiting(job,self._release_held(job,owners) or self._audit_queue_wait(job) or full)
             return
+        self._adopt_between_jobs()
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release. The release of the task whose broker
         # install is live and uncommitted goes first: until it commits, every other session runs on its untested bytes.
@@ -12355,7 +12366,7 @@ class Broker:
 
     def _release_priority(self):
         """scheduler.release_priority from the installed settings file, read live like _merge_policy so tuning
-        it needs no install or restart. An unreadable or invalid file keeps the values the broker started with."""
+        it needs no install or restart. An unreadable or invalid file keeps the values last taken over."""
         return dict(self._live_setting("_priority_cache", _config_module.release_priority))
 
     def _page_tests(self):
@@ -12380,9 +12391,97 @@ class Broker:
         except Exception:  # noqa: BLE001 - a bad live edit never stops admission
             return read(CONFIG.get("scheduler", {}))
 
-    def _release_compile_pending(self):
+    def adopt_settings(self, force=False):
+        """Take an edited settings file over without a restart (README "Live settings"): on the 60 s tick and at once for
+        `buildctl settings --apply`. The whole file must be valid, else every value in use stays. CPU and memory policy goes
+        through reload_resource_policy, which needs the root helper's agreement; what one job must see unchanged waits for
+        a moment without jobs (_adopt_between_jobs); anything else is reported as waiting for a restart. Returns the report."""
+        path = os.environ.get("WEBAGENT_BUILD_CONFIG")
+        if not path:
+            return dict(self.settings_report)
+        with self._settings_lock:
+            try:
+                info = os.stat(path)
+                stamp = (info.st_ino, info.st_size, info.st_mtime_ns)
+                if stamp == self._settings_stamp and not force and not self.settings_report.get("retry"):
+                    return dict(self.settings_report)
+                fresh = _config_module.load(path)
+                plan = _config_module.adoption(CONFIG, fresh)
+                # What runs next is the old file with the live changes, so that mixture must be valid too.
+                _config_module.validate({**CONFIG, "scheduler": {**CONFIG["scheduler"], **plan["live"], **plan["between_jobs"],
+                    **(_config_module.resource_policy(fresh["scheduler"]) if plan["resource"] else {})}}, newer_keys=True)
+            except Exception as error:  # noqa: BLE001 - a bad edit never stops the broker
+                reason = type(error).__name__ + ": " + str(error)[:300]
+                if self.settings_report.get("refused") != reason:
+                    broker_log("settings file not taken over, the values in use stay: " + reason)
+                self.settings_report = {**self.settings_report, "refused": reason, "retry": True}
+                return dict(self.settings_report)
+            waiting = {}
+            floors = plan["live"].get("cpu_floor_millis")
+            if floors and not self.resources.floors_fit(floors):
+                del plan["live"]["cpu_floor_millis"]
+                waiting["cpu_floor_millis"] = "the steps running now need more than the CPU budget at these floors; tried again every minute"
+            before = {key: CONFIG["scheduler"].get(key) for key in plan["live"]}
+            with self.lock:
+                self.resources.adopt_tuning(plan["live"])
+                CONFIG["scheduler"].update(plan["live"])
+                self.scheduler.refresh_policy()
+                self._between_jobs = plan["between_jobs"]
+            for key, old in sorted(before.items()):
+                broker_log("setting %s: %s -> %s (live)" % (key, json.dumps(old)[:200], json.dumps(plan["live"][key])[:200]))
+            if plan["resource"]:
+                try:
+                    self.reload_resource_policy({"action": "reload_resource_policy",
+                        "expected_policy_sha256": self.resources.resource_policy()["sha256"],
+                        "policy_sha256": _config_module.resource_policy_digest(fresh["scheduler"])}, {"local_caller": True})
+                    broker_log("CPU and memory policy taken over (live)")
+                except Exception as error:  # noqa: BLE001 - tried again on the next tick
+                    waiting["CPU and memory policy"] = type(error).__name__ + ": " + str(error)[:200]
+            self._settings_stamp = stamp
+            self.settings_report = {"at": time.time(), "changed": sorted(before), "waiting": waiting, "retry": bool(waiting),
+                                    "between_jobs": sorted(self._between_jobs), "restart": plan["restart"],
+                                    "unknown": sorted(set(fresh["scheduler"]) - _config_module.SCHEDULER_KEYS - {"install_drain_seconds"})}
+        with self.lock:
+            self._adopt_between_jobs()
+        return dict(self.settings_report)
+
+    def _adopt_between_jobs(self):
+        """The settings one job must see unchanged, taken over while no job runs. Under the broker lock. A release set
+        aside for its audit, or waiting to build again after one, is still that one job: its kept test result names them."""
+        if not self._between_jobs or self.active_jobs or self.active_ui is not None:
+            return
+        if any(job.get("status") == "parked" or job.get("status") == "queued" and job.get("rebuild_on_resume") for job in self.jobs.values()):
+            return
+        values, self._between_jobs = self._between_jobs, {}
+        for key, value in sorted(values.items()):
+            broker_log("setting %s: %s -> %s (no job running)" % (key, json.dumps(CONFIG["scheduler"].get(key)), json.dumps(value)))
+        self.resources.adopt_tuning(values)
+        CONFIG["scheduler"].update(values)
+        self.settings_report = {**self.settings_report, "between_jobs": []}
+
+    def settings_request(self, trusted, args):
+        """`buildctl settings`: every setting in use, when an edit of it takes effect, and what still waits."""
+        if set(args) - {"action"} or args.get("action") not in {"show", "apply"}:
+            raise ValueError("settings action is show or apply")
+        if not (trusted.get("local_caller") or self.administrator(trusted)):
+            raise PermissionError("Operator or administrator required for the broker settings")
+        report = self.adopt_settings(force=args["action"] == "apply")
+        if args["action"] == "apply":
+            self.queue_tick()
+        defaults = _config_module.scheduler_defaults(); rows = {}
+        for key, value in sorted(CONFIG["scheduler"].items()):
+            if key in {"secret_env_names", "operators"}:
+                continue
+            if key in {"sidekick", "remote_tests"} and isinstance(value, dict):
+                value = {k: v for k, v in value.items() if k not in _config_module.SIDEKICK_FIXED}
+            rows[key] = {"value": value, "applies": _config_module.how_applied(key), **({"default": defaults[key]} if key in defaults
+                         and key not in {"sidekick", "remote_tests"} and defaults[key] != value else {})}
+        return {"settings": rows, "report": report}
+
+    def _release_compile_pending(self, started_too=False):
         """Whether a running Rust release has not reached its release compile yet (README "Release priority"):
-        no compile_release in its finished or active phases and no deployment effect. A release that reuses a verified
+        no compile_release in its finished or active phases and no deployment effect. started_too: also while that
+        compile runs, so until it has finished (README "Checks wait for the sidekick"). A release that reuses a verified
         compile never has that phase, so it holds nothing (#567). Called under the resource
         lock, so it reads the job map without the broker lock (a snapshot; a race only delays one check round)."""
         for job in list(self.jobs.values()):
@@ -12390,7 +12489,7 @@ class Broker:
                     and job.get("phase") != "batched_waiting"  # a merged build's member: its group job compiles
                     and not job.get("compile_reused")
                     and not any(t.get("phase") == "compile_release" for t in job.get("phase_timings") or () if isinstance(t, dict))
-                    and not any(a.get("phase") == "compile_release" for a in job.get("active_phases") or ())):
+                    and (started_too or not any(a.get("phase") == "compile_release" for a in job.get("active_phases") or ()))):
                 return True
         return False
 
@@ -13205,9 +13304,8 @@ class Broker:
     AHEAD_DONE = 32
 
     def _ahead_on(self, settings=None):
-        """The switch exactly as the executor reads it (Executor.ahead_mode): from the configuration loaded at broker
-        start, never the live file, so the watcher and the adoption step can never disagree. A change of
-        scheduler.sidekick.compile_ahead takes effect with the next broker restart (README "Compile ahead")."""
+        """The switch exactly as the executor reads it (Executor.ahead_mode): from the settings in use, which
+        adopt_settings changes in place, so the watcher and the adoption step can never disagree (README "Compile ahead")."""
         side = (CONFIG.get("scheduler") or {}).get("sidekick") or {}
         return side.get("enabled") is True and side.get("compile_ahead") in ("observe", "on")
 
@@ -17577,7 +17675,7 @@ class Broker:
         """Only the protected operator may adopt allowlisted CPU/memory policy."""
         if not trusted.get("local_caller")or set(args)!={"action","expected_policy_sha256","policy_sha256"}:raise PermissionError("Protected operator resource reload required")
         fresh=_config_module.load()
-        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or {k:v for k,v in fresh["scheduler"].items()if k not in _config_module.RESOURCE_KEYS|_config_module.LIVE_KEYS}!={k:v for k,v in CONFIG["scheduler"].items()if k not in _config_module.RESOURCE_KEYS|_config_module.LIVE_KEYS}:raise ValueError("Other installation changes require maintenance")
+        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or _config_module.restart_view(fresh)!=_config_module.restart_view(CONFIG):raise ValueError("Other installation changes require maintenance")
         if args["policy_sha256"]!=_config_module.resource_policy_digest(fresh["scheduler"]):raise ValueError("Protected resource policy changed")
         proof=self.runner.resource_request({"operation":"memory_policy"})
         if proof["sha256"]!=_config_module.memory_policy_digest(fresh["scheduler"])or proof["values"]!=_config_module.memory_policy(fresh["scheduler"]):raise ValueError("Broker/helper memory policy mismatch")
@@ -17589,7 +17687,7 @@ class Broker:
         """Adopt only protected memory fields after the root helper confirms the same policy."""
         if not trusted.get("local_caller")or set(args)!={"action","expected_policy_sha256","policy_sha256"}:raise PermissionError("Protected operator memory reload required")
         fresh=_config_module.load()
-        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or {k:v for k,v in fresh["scheduler"].items()if k not in _config_module.MEMORY_KEYS|_config_module.LIVE_KEYS}!={k:v for k,v in CONFIG["scheduler"].items()if k not in _config_module.MEMORY_KEYS|_config_module.LIVE_KEYS}:raise ValueError("Other installation changes require maintenance")
+        if {k:v for k,v in fresh.items()if k!="scheduler"}!={k:v for k,v in CONFIG.items()if k!="scheduler"}or _config_module.restart_view(fresh)!=_config_module.restart_view(CONFIG)or _config_module.cpu_policy(fresh["scheduler"])!=_config_module.cpu_policy(CONFIG["scheduler"]):raise ValueError("Other installation changes require maintenance")
         expected=_config_module.memory_policy_digest(fresh["scheduler"])
         if args["policy_sha256"]!=expected:raise ValueError("Protected memory policy changed")
         proof=self.runner.resource_request({"operation":"memory_policy"})
@@ -21104,6 +21202,8 @@ class Broker:
             result=dict(self.ui_publication.rollback_preview(request,args))
             result["patch"]=checked_git_modes(result["patch"])
             return result
+        if name=="build_service_settings":
+            return self.settings_request(trusted,args)
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
@@ -24260,7 +24360,7 @@ async def serve(broker, listener, quiet=None, mark=None):
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
                     raise ValueError("unknown operator identity")
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production", "v3_build_audit"):
+                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "build_service_settings", "v3_production", "v3_build_audit"):
                     raise ValueError("local caller operation denied")
                 if request["name"] == "v3_build_audit" and (request.get("arguments") or {}).get("action") not in OPERATOR_AUDIT_ACTIONS:
                     raise ValueError("local callers use only these audit actions: " + ", ".join(OPERATOR_AUDIT_ACTIONS))
@@ -24393,14 +24493,13 @@ def main():
                       + ("; processor cap waits for the next deploy" if outcome["cap_waits_for_deploy"] else ""), flush=True)
         except Exception:
             print("Container capacity update deferred", flush=True)
-    slow_hold = CONFIG.get("scheduler", {}).get("slow_hold_seconds", 2)
-    report_gap = CONFIG.get("scheduler", {}).get("slow_hold_report_gap_seconds", 10)
     def lock_watchdog():
         """Names the code behind a long broker-lock hold while it runs (BrokerLock.watch_once)."""
         while True:
             time.sleep(0.5)
             try:
-                broker.lock.watch_once(slow_hold, min_gap=report_gap)
+                policy = CONFIG.get("scheduler", {})
+                broker.lock.watch_once(policy.get("slow_hold_seconds", 2), min_gap=policy.get("slow_hold_report_gap_seconds", 10))
             except Exception:  # noqa: BLE001 - diagnostics only; the broker must keep running
                 pass
     threading.Thread(target=lock_watchdog, name="lock-watchdog", daemon=True).start()
@@ -24446,6 +24545,10 @@ def main():
                     await asyncio.to_thread(call_labelled, "journal_rescan", broker.scheduler.journal_rescan)
                 except Exception:
                     print("Journal rescan deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "adopt_settings", broker.adopt_settings)
+                except Exception:
+                    print("Settings file check deferred", flush=True)
                 try:
                     # Holds that end by a clock are looked at without waiting for a request (12-21).
                     await asyncio.to_thread(call_labelled, "queue_tick", broker.queue_tick)

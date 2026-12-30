@@ -2852,7 +2852,8 @@ class BuildTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, key, msg=key):
                 config.validate({**config.defaults(), "scheduler": {**defaults, key: value}})
         source = Path(host.__file__).read_text()
-        self.assertIn("broker.lock.watch_once(slow_hold, min_gap=report_gap)", source)
+        # Read at each look, so a live change counts (README "Live settings").
+        self.assertIn('broker.lock.watch_once(policy.get("slow_hold_seconds", 2), min_gap=policy.get("slow_hold_report_gap_seconds", 10))', source)
 
     def test_idle_counts_between_commands_and_stall_watch_logs_once(self):
         now = 10_000.0

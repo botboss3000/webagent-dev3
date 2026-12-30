@@ -96,6 +96,8 @@
   "merge_wait_seconds": 0,
   "early_release_work": "off",
   "early_release_wait_seconds": 300,
+  "checks_wait_for_sidekick": true,
+  "checks_sidekick_wait_minutes": 20,
   "session_reconcile": "own",
   "uncertain_auto_resolve": "observe",
   "uncertain_alert_minutes": 5,

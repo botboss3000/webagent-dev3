@@ -828,6 +828,15 @@ class Resources:
         values={**self.memory_policy()["values"],"cpu_budget_millis":self.policy.get("cpu_budget_millis",0),"cpu_priority":self.policy.get("cpu_priority","balanced")}
         return {"values":values,"sha256":hashlib.sha256(json.dumps(values,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"effective_cpu_budget_millis":int(self.cpu_budget*1000),"cpu_capacity_millis":self.cpu_capacity(),"cpu_decision":self.cpu_decision}
 
+    def floors_fit(self,floors):
+        """Whether the steps admitted now keep their CPU floor under other cpu_floor_millis values."""
+        with self.condition:
+            reserved=sum(floors.get(r["phase"],floors.get("default",100))for r in self.rows.values()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"})
+            return reserved<=self.cpu_capacity()
+    def adopt_tuning(self,values):
+        """Take over live settings (Broker.adopt_settings) and let every waiting step look again."""
+        with self.condition:
+            self.policy.update(values);self.condition.notify_all()
     def adopt_resource_policy(self,policy,expected):
         """Reconcile desired policy and exact container allocations under the admission lock."""
         with self.condition:

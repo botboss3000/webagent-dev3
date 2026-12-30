@@ -69,7 +69,8 @@ A documentation, ability or page release may start while an application build ru
   (bounds, such as `max_phases`, `release_slots`, `max_rust_checks`, `warm_check_targets`)
 - `build-service/host.py`: `Broker._release_wants_slot` (checks leave the last
   `scheduler.release_slots` build slots to a due release), `Broker.__init__` (the job-runner pool of
-  `scheduler.max_phases` threads in enforce mode)
+  `JOB_THREADS` threads in enforce mode; `scheduler.max_phases` limits the jobs at each admission),
+  `Broker.adopt_settings` (takes an edited settings file over without a restart)
 - `build-service/scheduler-defaults.json`: the shipped `scheduler.*` defaults
 - `build-service/README.md`: the headings "Merged releases", "Code claims are advisory" and
   "Re-merge after each release", and the bold label "Release priority"

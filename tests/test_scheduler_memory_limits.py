@@ -367,7 +367,7 @@ class SupervisorLoadingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory()as temporary:
             policy={"instance":"development","service_dir":temporary,"scheduler":copy.deepcopy(POLICY)}
             fresh={**policy,"scheduler":{**policy["scheduler"],"cpu_budget_millis":1000,"cpu_priority":"broker"}}
-            stub="RESOURCE_KEYS="+repr(set(config.RESOURCE_KEYS))+"\ndef load(path):return "+repr(fresh)+"\n"
+            stub=(Path(__file__).parents[1]/"build-service/config.py").read_text()+"\ndef load(path=None,newer_keys=True):return "+repr(fresh)+"\n"
             (Path(temporary)/"config.py").write_text(stub)
             instance=namespace["Control"](copy.deepcopy(policy))
             with patch.dict(namespace["os"].environ,{"WEBAGENT_BUILD_CONFIG":"/protected/fixed.json"}):

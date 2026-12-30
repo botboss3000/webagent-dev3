@@ -1045,8 +1045,10 @@ class Executor:
     def sidekick_for_check(self,job):
         """The sidekick for a check when checks may use it and it is free of a release: a check holding it is waited
         for ("waiting for the sidekick behind <job>", at most SIDEKICK_CHECK_WAIT_SECONDS) when that check has started
-        its suite and this server's check compile slot is busy; a release holding it, a
-        switch that is off or anything failing sends the check to this server. Returns (settings, state) or None."""
+        its suite and this server's check compile slot is busy. While a release compiles on this server
+        (checks_wait_for_sidekick, README "Checks wait for the sidekick") it waits behind any holder instead, a release
+        included, for checks_sidekick_wait_minutes in all per check. Otherwise a release holding it, a switch that is
+        off or anything failing sends the check to this server. Returns (settings, state) or None."""
         if not self.sidekick_checks_on(job):self.free_own_hold(job);return None
         # Its early release job has the sidekick for the full suite; this check's compiles run here.
         if (job.get("early_release")or{}).get("state")=="running":return None
@@ -1062,18 +1064,39 @@ class Executor:
                     record=self.job_record(holder[0]) if holder else {}
                     # K4 (the design's rule): wait only for a check that has started its suite (it ends within
                     # minutes) and only while this server's check compile slot is busy; otherwise test here at once.
-                    if(not holder or self.sidekick_rank(record)!=1 or not Executor.suite_started(record)
-                       or self.server_check_slot_free(job)or time.monotonic()>=deadline or job.get("revoked")):raise
-                    job["resource_waiting"]={"state":"waiting","resource":"sidekick","reason":"sidekick_busy","since":since,
-                        "elapsed_seconds":round(time.time()-since),"owners":[{"job_id":holder[0],"phase":"check","state":"running"}]}
+                    leave=self.leave_server_to_release(job)
+                    if(not holder or job.get("revoked")or self.check_stopping()or not leave and(self.sidekick_rank(record)!=1
+                       or not Executor.suite_started(record)or self.server_check_slot_free(job)or time.monotonic()>=deadline)):raise
+                    job["resource_waiting"]={"state":"waiting","resource":"sidekick","reason":"sidekick_busy_release_compiling"if leave else"sidekick_busy","since":since,
+                        "elapsed_seconds":round(time.time()-since),"owners":[{"job_id":holder[0],"phase":"check"if record.get("operation")=="check"else"release","state":"running"}]}
                     getattr(self.runner,"resource_progress",lambda _:None)(job)
-                    time.sleep(15)
+                    self.sidekick_wait(job)
+                    # Switched off or paused meanwhile: test here now.
+                    if not self.sidekick_checks_on(job)or not self.sidekick(job):return None
         except PermissionError:raise
         except Exception as error:
             self.sidekick_note(job,settings,error,state,"claim",failed_step="claim");self.sidekick_release(settings,job,"fallback")
             return None
         finally:
             if job.pop("resource_waiting",None):getattr(self.runner,"resource_progress",lambda _:None)(job)
+    def leave_server_to_release(self,job):
+        """Whether this check should go on waiting for the sidekick because a release compiles on this server. Read
+        again at each look, so a changed setting, or the end of that compile, ends the wait at once."""
+        compiling=getattr(self.runner,"release_compiling",None)
+        return bool(self.tuning("checks_wait_for_sidekick",True)is True and compiling and compiling()
+                    and job.get("sidekick_wait_seconds",0)<60*self.tuning("checks_sidekick_wait_minutes",20))
+    def check_stopping(self):
+        """Whether this thread's check was cancelled or pre-empted, or the broker stops: its next step then ends it."""
+        event=getattr(getattr(self.runner,"job_context",None),"event",None);stop=getattr(self.runner,"cancel",None)
+        return any(value is not None and value.is_set()for value in(event,stop))
+    def sidekick_wait(self,job,seconds=15):
+        """One wait for the sidekick. Like a wait for memory it costs the check none of its own time: not its budget
+        (admission_wait_seconds, budget_left) and not its lease."""
+        left=job["lease_until"]-time.time()if "lease_until"in job else None
+        time.sleep(seconds)
+        with self.job_lock():
+            for key in("sidekick_wait_seconds","admission_wait_seconds"):job[key]=job.get(key,0)+seconds
+        if left is not None and left>0 and not job.get("revoked"):job["lease_until"]=max(job["lease_until"],time.time()+left)
     def sidekick(self,job,state=None):
         """The sidekick's settings when it should take this job's test half; otherwise None, with the reason on the job.
         state: the live record (sidekick_state()) when the caller read it before taking the broker lock."""

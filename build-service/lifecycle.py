@@ -1613,17 +1613,61 @@ def resource_policy(config_path,candidate_path,task_id,dry_run=False):
    record.update(status="needs_reconciliation");atomic(receipt,record);raise
   return {"status":"completed","receipt_id":receipt_id,"policy_sha256":desired,"restart_required":False}
 
+SETTINGS_HISTORY=50  # copies of the settings file `buildctl settings --set` keeps in history/
+def change_settings(config_path,changes):
+ """`buildctl settings --set`: change scheduler settings a running broker takes over, in one validated, atomic write.
+ changes are KEY=VALUE (VALUE is JSON, or `default` to drop the installation's own value); GROUP.KEY=VALUE changes one
+ value of a group such as release_priority or sidekick. A setting that needs a restart is refused. The file before the
+ change is kept in history/. The broker takes the change over when asked (buildctl) or within a minute."""
+ if os.geteuid()!=0:raise PermissionError("Changing the broker settings requires root")
+ folder=Path(config_path).parent;secure_dirs(folder)
+ fd=os.open(folder/"resource-policy.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+ with os.fdopen(fd,"a")as lock:
+  info=os.fstat(lock.fileno())
+  if info.st_uid!=0 or info.st_nlink!=1 or info.st_mode&0o022:raise PermissionError("Protected settings lock required")
+  fcntl.flock(lock,fcntl.LOCK_EX)
+  previous=cfg.load(config_path);body=Path(config_path).read_text();raw=json.loads(body);policy=raw.setdefault("scheduler",{});done={}
+  for change in changes:
+   name,separator,text=change.partition("=");key,dot,part=name.partition(".")
+   if not separator or not name:raise ValueError("A change is KEY=VALUE, not "+change[:80])
+   if key not in cfg.SCHEDULER_KEYS:raise ValueError("Unknown setting: "+key[:80])
+   if cfg.how_applied(key)=="restart":raise ValueError(key+" needs a broker restart: change it as build-service/README.md \"Tuning settings\" says")
+   if text=="default":
+    if dot:raise ValueError("default resets a whole setting, not one value of it: "+name)
+    if key=="sidekick":raise ValueError("sidekick names the machine and its key: change its values one by one")
+    policy.pop(key,None);done[name]="default";continue
+   try:value=json.loads(text)
+   except ValueError:value=text  # a bare word such as broker or stacked
+   if dot:
+    group=previous["scheduler"].get(key)if key not in policy else policy[key]
+    if not isinstance(group,dict):raise ValueError(key+" is not a group of settings")
+    policy[key]={**group,part:value}
+   else:policy[key]=value
+   done[name]=value
+  known=set(json.loads(body).get("scheduler")or{})-cfg.SCHEDULER_KEYS
+  fresh=cfg.validate(raw,newer_keys=known);plan=cfg.adoption(previous,fresh)
+  if plan["restart"]:raise ValueError("Needs a broker restart: "+", ".join(plan["restart"]))
+  if len((json.dumps(raw,sort_keys=True)+"\n").encode())>16384:raise ValueError("The settings file would be too large")
+  if Path(config_path).read_text()!=body:raise ValueError("The settings file changed meanwhile; try again")
+  history=folder/"history";secure_dirs(history);kept=history/("settings-"+hashlib.sha256(body.encode()).hexdigest()+".json")
+  atomic(kept,body);atomic(config_path,raw)
+  # Only this command's own copies are pruned; an install's receipts in the same folder stay.
+  for old in sorted(history.glob("settings-*.json"),key=lambda path:path.stat().st_mtime_ns,reverse=True)[SETTINGS_HISTORY:]:old.unlink(missing_ok=True)
+  return {"changed":done,"previous":str(kept)}
 def main():
- parser=argparse.ArgumentParser();parser.add_argument("action",choices=("install","trial","trial-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy","leave-queue","effects"))
+ parser=argparse.ArgumentParser();parser.add_argument("action",choices=("settings","install","trial","trial-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy","leave-queue","effects"))
  parser.add_argument("--config",default=os.environ.get("WEBAGENT_BUILD_CONFIG"));parser.add_argument("--instance",default="development")
  parser.add_argument("--checkout-root");parser.add_argument("--service-account",default="webagent-build")
  parser.add_argument("--api-container");parser.add_argument("--loop-container")
  parser.add_argument("--bind-address",default="127.0.0.1");parser.add_argument("--port",type=int,default=8081);parser.add_argument("--public-origin",default="http://127.0.0.1:8081")
  parser.add_argument("--install-tree");parser.add_argument("--task-id");parser.add_argument("--candidate-config");parser.add_argument("--dry-run",action="store_true")
- parser.add_argument("--code");parser.add_argument("--stages",default="");parser.add_argument("--scratch")
+ parser.add_argument("--code");parser.add_argument("--stages",default="");parser.add_argument("--set",action="append",default=[],metavar="KEY=VALUE");parser.add_argument("--scratch")
  parser.add_argument("--staged",help="trial/install: the root helper's root-only copy of the approved tree, install_root/staged/<id>")
  parser.add_argument("--allow-stale-tree",action="store_true",help="install even if the tree lacks changes in the installed release");args=parser.parse_args()
  if args.action=="install":install(args);return
+ if args.action=="settings":
+  if not args.config or not args.set:parser.error("--config and at least one --set KEY=VALUE are required")
+  print(json.dumps(change_settings(args.config,args.set)));return
  if args.action=="trial":
   result=trial(args);print(json.dumps(result))
   if "waiting" in result:raise SystemExit(TRIAL_WAIT)

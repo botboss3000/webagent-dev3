@@ -12,7 +12,7 @@ def memory_policy_digest(policy):
  import hashlib
  return hashlib.sha256(json.dumps(memory_policy(policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()
 CPU_KEYS={"cpu_budget_millis","cpu_priority"}
-# Build tuning (see build-service/README.md "Tuning settings"); read when the broker starts.
+# Build tuning (see build-service/README.md "Tuning settings"); when each is taken over: how_applied.
 TUNING_KEYS={"cargo_build_jobs","test_threads","suite_side_threads","ui_test_concurrency","release_cpu_shares","early_confined_jobs","cpu_floor_millis","cpu_phase_weights","phase_pids_limit"}
 def validate_tuning(policy):
  """Bound build parallelism and CPU sharing; values outside these ranges are refused."""
@@ -159,7 +159,7 @@ def ignored_keys(value):
 # Computed by validate() from the service and source accounts, never read from the file.
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 # Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
-SCHEDULER_KEYS=frozenset({"candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
+SCHEDULER_KEYS=frozenset({"candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
 # Unknown scheduler keys a lenient validate let through in this process (load() names them once).
 NEWER_KEYS_SEEN=set()
 def validate(value,newer_keys=()):
@@ -287,6 +287,9 @@ def validate(value,newer_keys=()):
  # (stage 2, for the release queued behind a running one); a release waits at most early_release_wait_seconds for
  # a running early job on its own inputs (0: never waits).
  if policy.get("early_release_work","off")not in("off","on","stacked"):raise ValueError("Invalid scheduler policy: early_release_work")
+ # README "Checks wait for the sidekick": while a release compiles, a Rust check waits this long at most for the sidekick.
+ if type(policy.get("checks_wait_for_sidekick",True))is not bool:raise ValueError("Invalid scheduler policy: checks_wait_for_sidekick")
+ if type(policy.get("checks_sidekick_wait_minutes",20))is not int or not 1<=policy.get("checks_sidekick_wait_minutes",20)<=60:raise ValueError("Invalid scheduler policy: checks_sidekick_wait_minutes")
  if type(policy.get("early_release_wait_seconds",300))is not int or not 0<=policy.get("early_release_wait_seconds",300)<=1800:raise ValueError("Invalid scheduler policy: early_release_wait_seconds")
  # Broker sidekick for the Rust test half (executor.sidekick_test_half); off unless the installation names one.
  # "remote_tests" is its name before the rename, still accepted so existing installation files load.
@@ -390,7 +393,7 @@ def layout(c):
   "/runtime":str(runtime),"/runtime/gate":str(runtime.parent/"gate-runtime")}
 # Checks leave the last release_slots build slots while a release is due (README "Release priority",
 # host.py Broker._release_wants_slot, #426; at most half of max_phases take effect); 0 lets checks take every
-# slot, as before. Read at broker start.
+# slot, as before.
 SCHEDULER_KEYS|=frozenset({"release_slots"})
 def load(path=None,newer_keys=True):
  """The installed settings. Starting tolerates scheduler keys of a newer release (newer_keys=True, named once);
@@ -418,3 +421,48 @@ def load(path=None,newer_keys=True):
  v=defaults();uid=os.getuid() or Path(v["checkout_root"]).stat().st_uid
  v.update(service_uid=uid,service_gid=os.getgid(),source_uid=Path(v["checkout_root"]).stat().st_uid,service_home=str(Path(v["checkout_root"])))
  return v
+# Which settings a running broker takes from the edited file (README "Live settings"; host.py Broker.adopt_settings).
+# Read once when a step starts or at each decision, so a change between two steps is harmless.
+ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","max_parked","max_ui_preparations",
+ "memory_pressure_percent","memory_pressure_headroom_factor","reserve_bytes","reserve_percent","cargo_build_jobs","early_confined_jobs",
+ "ui_test_concurrency","release_cpu_shares","cpu_floor_millis","cpu_phase_weights","phase_pids_limit","test_skip_shadow",
+ "warm_target_cold_rebuild_days","warm_check_targets","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch",
+ "rollback_keep_releases","rollback_keep_archives","disk_image_max_age_seconds","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds",
+ "package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes",
+ "install_release_grace_seconds","install_drain_seconds","park_after_minutes","orphan_after_seconds","closeout_grace_seconds",
+ "registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","retention_days",
+ "slow_hold_seconds","slow_hold_report_gap_seconds","candidate_tasks","cancelled_draft_keep_seconds","page_release_keep_seconds",
+ "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward",
+ "install_safety","production","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})
+# One job must see one value from start to end (thread counts are part of a kept test result's identity, the others say
+# where its compile folder comes from and goes back to): taken over at a moment when no job runs.
+IDLE_KEYS=frozenset({"test_threads","suite_side_threads","warm_target_in_place","early_confined"})
+# scheduler.sidekick: which machine it is, and with which key, only changes with a restart; its other values are live.
+SIDEKICK_FIXED=frozenset({"enabled","host","user","key","known_hosts"})
+# What the root resource helper takes over itself, from the same file (resource_control.Control.refresh).
+HELPER_KEYS=frozenset({"rollback_keep_releases","rollback_keep_archives","reserve_bytes","reserve_percent","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch",
+ "disk_image_max_age_seconds","cancelled_draft_keep_seconds"})
+def how_applied(key):
+ """"live", "between jobs" or "restart": when a running broker takes an edited value over."""
+ if key in ADOPT_KEYS or key in RESOURCE_KEYS or key=="sidekick":return "live"
+ return "between jobs"if key in IDLE_KEYS else"restart"
+def restart_view(value):
+ """The part of an installation config that only a broker restart changes; two equal views differ in live settings only."""
+ policy={k:v for k,v in(value.get("scheduler")or{}).items()if how_applied(k)=="restart"}
+ side=(value.get("scheduler")or{}).get("sidekick")
+ if isinstance(side,dict):policy["sidekick"]={k:v for k,v in side.items()if k in SIDEKICK_FIXED}
+ return {**{k:v for k,v in value.items()if k!="scheduler"},"scheduler":policy}
+def adoption(current,fresh):
+ """What an edited config (both validated) changes: {"live": {key: value}, "between_jobs": {key: value},
+ "resource": bool (CPU and memory policy, which needs the helper's agreement), "restart": [names]}."""
+ old,new=current.get("scheduler")or{},fresh.get("scheduler")or{}
+ changed=sorted(k for k in new if old.get(k)!=new[k])
+ live={k:new[k]for k in changed if k in ADOPT_KEYS}
+ restart=[k for k in changed if how_applied(k)=="restart"]+sorted("scheduler."+k for k in old if k not in new and how_applied(k)=="restart")
+ restart+=sorted(k for k in set(current)|set(fresh)if k!="scheduler"and current.get(k)!=fresh.get(k))
+ if "sidekick"in changed:
+  was=old.get("sidekick")if isinstance(old.get("sidekick"),dict)else{}
+  side={**{k:v for k,v in new["sidekick"].items()if k not in SIDEKICK_FIXED},**{k:v for k,v in was.items()if k in SIDEKICK_FIXED}}
+  if side!=was:live["sidekick"]=side
+  if any(was.get(k)!=new["sidekick"].get(k)for k in SIDEKICK_FIXED):restart.append("sidekick (its machine or key)")
+ return {"live":live,"between_jobs":{k:new[k]for k in changed if k in IDLE_KEYS},"resource":any(k in RESOURCE_KEYS for k in changed),"restart":restart}
