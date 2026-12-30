@@ -763,6 +763,43 @@ try{
   await sendText('Calmer');
   await page.evaluate(r=>{stub.status[r]='completed';stub.resumes[r]=true;},await lastRun());
   await ask.getByText('The Designer made no change. Try saying it another way.').waitFor({timeout:3000});
+  // Text typed while the request works stays after Stop; the sent text waits on a chip that swaps the two.
+  const putBack=ask.locator('.cd-ask-put-back');
+  assert.equal(await putBack.count(),0,'an empty box needs no chip');
+  const long='Make the corners of my messages a good deal rounder than they are now';
+  await sendText(long);
+  await field().fill('Actually squarer');
+  assert.equal(await putBack.count(),0,'no chip while it works');
+  await stop().click();
+  await putBack.waitFor();
+  assert.equal(await field().inputValue(),'Actually squarer','Stop leaves the newer text');
+  assert.equal(await putBack.textContent(),'Put back “Make the corners of my messa…”');
+  await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'put-back-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
+  assert.equal(await putBack.getAttribute('title'),long,'its title has the whole text');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'the chip makes no sideways scroll');
+  await putBack.click();
+  assert.equal(await field().inputValue(),long,'the sent text is back');
+  assert.equal(await putBack.textContent(),'Put back “Actually squarer”','the newer text took its place');
+  await putBack.click();
+  assert.equal(await field().inputValue(),'Actually squarer','and back again');
+  // The next request ends the chip; a run that fails keeps newer text the same way.
+  await sendText('Much squarer');
+  assert.equal(await putBack.count(),0,'a new request ends the chip');
+  await field().fill('Or a pill');
+  rid=await lastRun();
+  await page.evaluate(r=>{stub.status[r]='failed';},rid);
+  await ask.locator('.cd-ask-error').waitFor();
+  assert.equal(await field().inputValue(),'Or a pill','a failure leaves the newer text');
+  assert.equal(await putBack.textContent(),'Put back “Much squarer”');
+  // Another part ends it too.
+  if(touch){await page.keyboard.press('Escape');await shut();}
+  await openPart('Message box');
+  if(touch){await page.keyboard.press('Escape');await shut();}
+  await openPart('Your messages');
+  await field().waitFor();
+  assert.equal(await putBack.count(),0,'another part ends the chip');
+  assert.equal(await field().inputValue(),'Or a pill','the typed text is still there');
+  await field().fill('');
   await page.evaluate(()=>leavePage());
 
   // Leaving while a queued request waits for its run: that run is stopped once it starts.
@@ -845,6 +882,14 @@ try{
   await ask.locator('.cd-ask-ai').click();
   await ask.locator('.cd-ask-handover').getByText('This change needs the AI designer, which is not available yet. You can still change it in Options.').waitFor();
   assert.equal(await field().inputValue(),'make it blue','the typed text is kept on a hand-over');
+  // Newer text typed under the question stays; the words handed over wait on the "Put back" chip.
+  await ask.locator('.composer-btn-send').click();
+  await ask.locator('.cd-ask-ai').waitFor();
+  await field().fill('make it green');
+  await ask.locator('.cd-ask-ai').click();
+  await ask.locator('.cd-ask-put-back').getByText('Put back “make it blue”').waitFor();
+  assert.equal(await field().inputValue(),'make it green','a hand-over leaves the newer text');
+  await chipClear('Put back');
   // A mood is handed over at once: the same line, the text kept, and the tab still usable.
   await field().fill('make it feel cozy');await ask.locator('.composer-btn-send').click();
   await ask.locator('.cd-ask-handover').waitFor();

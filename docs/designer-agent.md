@@ -19,7 +19,9 @@ A picked part opens a message box beside the click, on a phone on top of the clo
 composer (`ask-composer.js` mounts `chat/composer` with the app's `chat-footer.json`, holding only the field, Send and
 Stop), so it looks as the chat's does; Stop replaces Send while a request works. What was done stands above it as
 chips: the answer's line (its title names the changed settings), Undo and "Not what I meant" in one row, the follow-ups
-in another, each row the shared carousel. Errors, questions and removed buttons are read as a line. A press away from
+in another, each row the shared carousel. A request that is stopped or fails gives its text back to the box; when
+something newer was typed there meanwhile, that stays and the sent text waits on a "Put back" chip, which swaps the two
+until the next request or another part. Errors, questions and removed buttons are read as a line. A press away from
 the chat, a second press on the part or Escape closes it. The session list has none: it has no look to change.
 
 `GET /designer` tells the page `{available, matcher, unlock_seconds}`: whether the Designer is on and the caller is in its

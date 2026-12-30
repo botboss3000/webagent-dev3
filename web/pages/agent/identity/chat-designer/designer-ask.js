@@ -26,6 +26,7 @@ export const SETTLE_UNLOCKS = 4;
 const TERMINAL = ['completed', 'failed', 'cancelled', 'interrupted', 'paused', 'stopped'];
 const resumes = run => run.status === 'paused' && run.resumes === true;
 const over = run => TERMINAL.includes(run.status) && !resumes(run);
+const PUT_BACK_CHARS = 28; // a longer sent text is cut on its chip; its title has it whole
 const RECENT = 3;
 /** What a hand-over says while the Designer is not available for this person (docs/designer-agent.md). */
 export const NEEDS_DESIGNER = 'This change needs the AI designer, which is not available yet. You can still change it in Options.';
@@ -216,6 +217,7 @@ export function createAsk(host) {
   const sessions = new Map(); // element key → hidden session id
   const results = new Map(); // element key → {summary, changed, removed, chips, undo, error, ready}
   const typed = new Map(); // element key → the text in its box
+  const aside = new Map(); // element key → the text its "Put back" chip holds
   const pictures = new Set(); // element keys whose next request makes a picture ("Make with AI")
   const recent = []; // the last results' summaries, for a new element's session
   const seen = new Set(); // proposal ids already taken
@@ -231,6 +233,14 @@ export function createAsk(host) {
     if (pending !== mine) return true;
     if (!host.alive()) { pending = null; return true; }
     return false;
+  };
+  /** Returns a request's text that did not go through: into the box, or, when something newer was typed there, onto
+   *  the "Put back" chip above it. */
+  const giveBack = (key, text) => {
+    const now = (typed.get(key) || '').trim();
+    if (now && now !== text) { aside.set(key, text); return; }
+    typed.set(key, text);
+    aside.delete(key);
   };
   const lockedKey = () => (pending?.locked ? pending.key : null);
   const lock = on => { if (!pending) return; pending.locked = on; if (!on) clearTimeout(pending.timer); host.onLock(lockedKey()); };
@@ -270,7 +280,8 @@ export function createAsk(host) {
   function applyMatch(key, change, text) {
     const result = {summary: change.summary, proposal: {patch: change.patch}, matched: text};
     apply(result);
-    typed.set(key, '');
+    if (typed.get(key) === text) typed.set(key, '');
+    aside.delete(key);
     results.set(key, result);
     host.onChange();
   }
@@ -291,21 +302,22 @@ export function createAsk(host) {
       }
     }
     if (host.designer && !host.designer()) {
-      typed.set(key, text);
+      giveBack(key, text);
       results.set(key, {handover: NEEDS_DESIGNER});
       host.onChange();
       return;
     }
     if (pending) {
       // A hand-over ("Not what I meant", the AI chip) while another request works keeps its text for later.
-      if (!fromChip) typed.set(key, text);
+      if (!fromChip) giveBack(key, text);
       results.set(key, {error: 'The Designer is still working on another request. Wait for it, or cancel it.'});
       host.onChange();
       return;
     }
     pending = {key, part, sub, text, fromChip, before: structuredClone(host.draft()), locked: true, cancelled: false, sid: '', rid: ''};
     const mine = pending;
-    if (!fromChip) typed.set(key, '');
+    if (!fromChip && typed.get(key) === text) typed.set(key, ''); // a hand-over leaves newer typing alone
+    aside.delete(key);
     results.delete(key);
     mine.timer = setTimeout(() => {
       // The element unlocks on time also while the message is still being sent; the send's own timer decides when
@@ -314,7 +326,7 @@ export function createAsk(host) {
       // Making the element's session has not answered: nothing was sent yet.
       if (mine.making) {
         results.set(key, {error: 'The server did not answer. Check the connection and send again.'});
-        if (!fromChip) typed.set(key, text);
+        if (!fromChip) giveBack(key, text);
         end();
         return;
       }
@@ -343,7 +355,7 @@ export function createAsk(host) {
           if (pending !== mine) return;
           mine.cancelled = true;
           results.set(key, {error: 'Could not confirm the request was sent. If it arrives it is cancelled; send again.'});
-          if (!fromChip) typed.set(key, text);
+          if (!fromChip) giveBack(key, text);
           end();
         }, (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
       };
@@ -361,7 +373,7 @@ export function createAsk(host) {
         mine.makeTimer = setTimeout(() => {
           if (pending !== mine) return;
           results.set(key, {error: 'The server did not answer. Check the connection and send again.'});
-          if (!fromChip) typed.set(key, text);
+          if (!fromChip) giveBack(key, text);
           end();
         }, (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
         const again = await ensureSession(key, part).finally(() => clearTimeout(mine.makeTimer));
@@ -391,7 +403,7 @@ export function createAsk(host) {
       clearTimeout(mine.postTimer);
       if (gone(mine)) return;
       results.set(key, {error: failure.message || 'The request failed.'});
-      if (!fromChip) typed.set(key, text);
+      if (!fromChip) giveBack(key, text);
       end();
     }
   }
@@ -421,7 +433,7 @@ export function createAsk(host) {
         // A refusal (signed out, no access, the Designer turned off, a limit) is final: say it, keep the text.
         if ((failure?.status && failure.status !== 429 && failure.status < 500) || failure?.status === 503) {
           results.set(mine.key, {error: failure.message || 'The request failed.'});
-          if (!mine.fromChip) typed.set(mine.key, mine.text);
+          if (!mine.fromChip) giveBack(mine.key, mine.text);
           end();
           return false;
         }
@@ -430,7 +442,7 @@ export function createAsk(host) {
       if (Date.now() >= until) {
         results.set(mine.key, {error: lost ? 'The server could not be reached. Check the connection and send again.'
           : 'The Designer is still finishing the last change. Send again in a moment.'});
-        if (!mine.fromChip) typed.set(mine.key, mine.text);
+        if (!mine.fromChip) giveBack(mine.key, mine.text);
         end();
         return false;
       }
@@ -459,7 +471,7 @@ export function createAsk(host) {
           }
           if (admission?.status === 'review_error') {
             results.set(mine.key, {error: 'Your request could not be checked. Try again.'});
-            if (!mine.fromChip) typed.set(mine.key, mine.text);
+            if (!mine.fromChip) giveBack(mine.key, mine.text);
             end();
             return;
           }
@@ -483,7 +495,7 @@ export function createAsk(host) {
           results.set(mine.key, {error: run.status === 'completed' ? 'The Designer made no change. Try saying it another way.'
             : ['failed', 'paused', 'stopped'].includes(run.status) ? 'The Designer could not finish this; try a simpler request.'
                 : 'The Designer could not finish (' + run.status + ').'});
-          typed.set(mine.key, mine.text);
+          giveBack(mine.key, mine.text);
           end();
           return;
         }
@@ -492,7 +504,7 @@ export function createAsk(host) {
         // reads are retried; the timed unlock already lets the person edit.
         if (failure?.timedOut && pending === mine) {
           results.set(mine.key, {error: 'The server stopped answering. Check the connection and send again.'});
-          if (!mine.fromChip) typed.set(mine.key, mine.text);
+          if (!mine.fromChip) giveBack(mine.key, mine.text);
           end();
           mine.queued && !mine.rid ? stopQueued(mine) : stopRun(mine);
           return;
@@ -566,13 +578,13 @@ export function createAsk(host) {
     look();
   }
 
-  /** Unlocks at once, also offline, puts the typed text back and stops the run (a queued one once it starts); a
+  /** Unlocks at once, also offline, gives the sent text back and stops the run (a queued one once it starts); a
    *  late result is ignored. */
   function cancel() {
     if (!pending) return;
     const mine = pending;
     mine.cancelled = true;
-    typed.set(mine.key, mine.text);
+    giveBack(mine.key, mine.text);
     end();
     if (mine.queued && !mine.rid) stopQueued(mine); else stopRun(mine);
   }
@@ -603,7 +615,10 @@ export function createAsk(host) {
   let shownPart = {part: '', sub: ''}; // the element the message box writes about now
   const composer = createAskComposer({agent: host.composerAgent,
     onInput: text => typed.set(keyOf(shownPart.part, shownPart.sub), text),
-    onSend: text => send(shownPart.part, shownPart.sub, text),
+    onSend: text => {
+      typed.set(keyOf(shownPart.part, shownPart.sub), text.trim()); // as sent: list marks are rewritten on the way out
+      send(shownPart.part, shownPart.sub, text);
+    },
     onStop: () => cancel()});
 
   /** What stands above one element's message box: a line only when something needs saying, else chips like the chat's
@@ -655,6 +670,16 @@ export function createAsk(host) {
         send(part, sub, result.matched, {handOver: true});
       }, 'cd-ask-chip cd-ask-not-meant');
     }
+    if (aside.has(key) && !pending) {
+      const text = aside.get(key), line = text.replace(/\s+/g, ' ').trim(), letters = [...line];
+      chip('Put back “' + (letters.length > PUT_BACK_CHARS ? letters.slice(0, PUT_BACK_CHARS).join('').trimEnd() + '…' : line) + '”', () => {
+        const now = typed.get(key) || '';
+        typed.set(key, text);
+        if (now.trim()) aside.set(key, now); else aside.delete(key);
+        host.onChange();
+        composer.focus();
+      }, 'cd-ask-put-back').title = text;
+    }
     for (const strip of [row, next]) if (strip.childElementCount) { makeCarousel(strip); box.append(strip); }
     return box;
   }
@@ -679,6 +704,7 @@ export function createAsk(host) {
     forget(part, sub) {
       const keep = keyOf(part, sub);
       for (const key of [...sessions.keys()]) if (key !== keep && key !== pending?.key) sessions.delete(key);
+      for (const key of [...aside.keys()]) if (key !== keep) aside.delete(key);
       for (const key of [...pictures]) if (key !== keep && key !== pending?.key) pictures.delete(key);
     },
     keyOf,
