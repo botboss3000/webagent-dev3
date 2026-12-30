@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const WEB = fileURLToPath(new URL('../../..', import.meta.url));
+const WEB = fileURLToPath(new URL('../../../..', import.meta.url));
 
 // The recipes the server answers with, copied from config/web/styles.json: the card must paint
 // every recipe the config names, and the tests must not depend on the live config file.

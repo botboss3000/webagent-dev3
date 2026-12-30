@@ -626,10 +626,99 @@ function linkCss(href) {
   document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
 }
 
+// A measured call for the Context summary sample, in the shape the usage read returns: tools,
+// three instruction parts, a summary block and recent history.
+const CONTEXT_USAGE = {
+  latest: {
+    context_controls: { bytes_per_token: 4, context_tokens: 200000, output_reserve_tokens: 16000 },
+    context_layout: {
+      schemas_bytes: 40000,
+      instruction_bytes: 30000,
+      instructions: [{ kind: 'prompt', bytes: 10000 }, { kind: 'skills', bytes: 12000 }, { kind: 'main_notes', bytes: 8000 }],
+      history_bytes: 90000,
+      history: [{ kind: 'summary', bytes: 30000 }, { kind: 'history', bytes: 60000, tail: true }],
+      per_step_bytes: 0,
+    },
+  },
+};
+
+// The newest run the ring on the Chat options button paints: 15,000 of its 40,000-token trigger.
+const CONTEXT_RUN = {
+  context_summary: { max_bytes: 400000, envelope_bytes: 60000 },
+  context_controls: { trigger_tokens: 40000, context_tokens: 200000, bytes_per_token: 4 },
+};
+
+/* The Context summary in the chat: the ring on the Chat options button, the Context row, and the
+   view the row opens. The sample's client answers from made-up data and compacts nothing. */
+async function contextSummarySpecimen(body) {
+  const { contextRing, panelItem } = await import(stampedModule(new URL('controls/context-summary/context-summary.js', CHAT_BASE).href));
+  linkCss(new URL('control-popover-panel/control-popover-panel.css', COMPONENTS_BASE).href);
+  const scope = document.createElement('div');
+  scope.className = 'g-row';
+  scope.dataset.session = 'sample';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'composer-btn composer-btn-chat-options';
+  const face = document.createElement('span');
+  face.className = 'chat-options-face';
+  face.append(contextRing());
+  button.append(face);
+  scope.append(button);
+  const view = document.createElement('div');
+  const context = {
+    session: 'sample',
+    client: {
+      usage: async () => CONTEXT_USAGE,
+      compact: async () => ({ status: 'nothing_to_fold', notice: 'Nothing to compact in this sample.' }),
+    },
+    note() {},
+    push(_title, opened) { view.replaceChildren(opened); },
+  };
+  const row = await panelItem(context);
+  const rows = document.createElement('div');
+  rows.className = 'chat-options-panel';
+  rows.append(row);
+  // Open the view once, as pressing the row does.
+  row.click();
+  body.append(scope, rows, view);
+  // Paint the ring as the session's chat:runs event does, once the card is in the page.
+  const paint = () => scope.dispatchEvent(new CustomEvent('chat:runs', { detail: { runs: [CONTEXT_RUN] }, bubbles: true }));
+  if (scope.isConnected) paint();
+  else {
+    const observer = new MutationObserver(() => {
+      if (!scope.isConnected) return;
+      observer.disconnect();
+      paint();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  }
+}
+
+/* The Chat configurator's sample-chat rows: Back to settings and Show a panel, whose list picks a
+   panel for the sample only. Nothing here navigates or changes a chat. */
+async function chatConfiguratorSpecimen(body) {
+  const { previewRows, panelList } = await import(stampedModule(new URL('controls/chat-configurator/chat-configurator.js', CHAT_BASE).href));
+  const rows = document.createElement('div');
+  rows.className = 'chat-options-panel';
+  const list = document.createElement('div');
+  const draw = (shown) => {
+    rows.replaceChildren(...previewRows(shown, { onShow: () => list.replaceChildren(panelList(shown, draw)) }));
+  };
+  draw('');
+  body.append(rows, list);
+}
+
+// Chat controls that need a chat's own data or actions draw a prepared sample instead of create().
+const CHAT_SPECIMENS = {
+  'context-summary': contextSummarySpecimen,
+  'chat-configurator': chatConfiguratorSpecimen,
+};
+
 // A chat specimen is the control or element its own module creates.
 async function chatSpecimen(component, body) {
   if (component.css) linkCss(new URL(component.css, CHAT_BASE).href);
   try {
+    if (CHAT_SPECIMENS[component.id]) return await CHAT_SPECIMENS[component.id](body);
     const module = await import(stampedModule(new URL(component.js, CHAT_BASE).href));
     const make = module.create || module.createTypingEllipsis;
     const made = make({});

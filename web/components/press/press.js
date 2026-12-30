@@ -60,12 +60,24 @@ function release(element, since) {
   element.dataset.pressTimer = String(setTimeout(() => delete element.dataset.pressWash, wait));
 }
 
-function cancel() {
+// A pointer that slid off stays blocked until the browser ends it: the click can arrive after any
+// delay, even when the pointer came back onto the control. The ending is pointerup, or
+// pointercancel when a touch becomes a scroll instead. A cancelled touch gets no pointerup.
+const AFTER_RELEASE_MS = 1000;
+function startExpiry(event) {
+  if (suppress && suppress.pointerId === event.pointerId && suppress.until == null) {
+    suppress.until = performance.now() + AFTER_RELEASE_MS;
+  }
+}
+
+function cancel(event) {
+  if (event?.type === 'pointercancel') startExpiry(event);
   if (!press) return;
-  const { element } = press;
+  const { element, pointerId } = press;
   delete element.dataset.pressState;
   delete element.dataset.pressWash;
-  suppress = { element, until: performance.now() + 1000 };
+  const ended = event?.type === 'pointerup' || event?.type === 'pointercancel';
+  suppress = { element, pointerId, until: ended ? performance.now() + AFTER_RELEASE_MS : null };
   press = null;
 }
 
@@ -91,12 +103,13 @@ function onPointerDown(event) {
 }
 
 function onPointerMove(event) {
-  if (press && event.pointerId === press.pointerId && outside(event)) cancel();
+  if (press && event.pointerId === press.pointerId && outside(event)) cancel(event);
 }
 
 function onPointerUp(event) {
+  startExpiry(event);
   if (!press || event.pointerId !== press.pointerId) return;
-  if (outside(event)) return cancel();
+  if (outside(event)) return cancel(event);
   release(press.element, press.since);
   vibrate(event, settings.vibrate?.up_ms);
   press = null;
@@ -104,7 +117,11 @@ function onPointerUp(event) {
 
 // A cancelled press must not activate, whatever the browser decides about the click.
 function onClick(event) {
-  if (!suppress || performance.now() > suppress.until) return;
+  if (!suppress) return;
+  if (suppress.until != null && performance.now() > suppress.until) {
+    suppress = null;
+    return;
+  }
   if (suppress.element.contains(event.target)) {
     event.preventDefault();
     event.stopImmediatePropagation();

@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openCategory, openComponentsPage, startServer } from '../../admin/pages/components/page-fixture.mjs';
+import { openCategory, openComponentsPage, startServer } from '../../admin/pages/components/__fixtures__/page-fixture.mjs';
 
 // The server has no config/web/press.json, so the effect runs with the defaults in press.js.
 const ROUND = '[data-component="press"] .btn-icon';
@@ -27,6 +27,8 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
       window.__pulses = [];
       navigator.vibrate = (ms) => (window.__pulses.push(ms), true);
       window.__clicks = 0;
+      window.__cancels = 0;
+      document.addEventListener('pointercancel', () => { window.__cancels += 1; }, true);
       document.addEventListener('click', (event) => {
         if (event.target.closest?.('[data-component="press"]')) window.__clicks += 1;
       });
@@ -133,6 +135,36 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
       `a cancelled touch pulses only on down (main-frame navigations: ${JSON.stringify(navigations)})`,
     );
     assert.equal(await page.evaluate(() => window.__clicks), 2, 'a cancelled touch does not activate');
+
+    // A touch that slides off and is then taken over by the browser (pointercancel, no pointerup)
+    // still ends its block, so the button can be activated again later.
+    await page.evaluate(() => { window.__pulses = []; window.__cancels = 0; });
+    round = await centre(ROUND);
+    await touch('touchStart', round);
+    await page.waitForFunction(() => window.__pulses.length === 1);
+    await touch('touchMove', { x: round.x + 80, y: round.y });
+    await touch('touchCancel');
+    await page.waitForFunction(() => window.__cancels > 0, null, { polling: 'raf' });
+    await page.waitForTimeout(1100);
+    await page.$eval(ROUND, (button) => button.click());
+    await page.waitForFunction(() => window.__clicks === 3, null, { polling: 'raf' });
+
+    // Stay off the button for over a second before coming back: the release must still be cancelled.
+    const slow = await centre(WIDE);
+    await page.mouse.move(slow.x, slow.y);
+    await page.mouse.down();
+    await settled(WIDE, '0.98');
+    await page.mouse.move(slow.x, slow.y + 120, { steps: 4 });
+    await page.waitForTimeout(1300);
+    await page.mouse.move(slow.x, slow.y, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => window.__clicks), 3, 'a slow slide-off does not activate');
+    // A new press right after the cancelled one works at once.
+    await page.mouse.move(slow.x, slow.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__clicks === 4, null, { polling: 'raf' });
 
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
     await context.close();

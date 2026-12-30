@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { brand } from '../../../shared-assets/brand/brand.js';
 import { components, chatComponents } from '../../../components/components.js';
-import { STYLES_DOC, openCategory, openComponentsPage, startServer } from './page-fixture.mjs';
+import { STYLES_DOC, openCategory, openComponentsPage, startServer } from './__fixtures__/page-fixture.mjs';
 
 // The cards come from the inventory itself, so adding a component needs no edit here; the page
 // draws the surface styles card on top of it.
@@ -174,6 +174,41 @@ test('the Components page opens each category as its own subpage', async () => {
       await open('chat-controls', '.gallery-card');
       const controls = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
       assert.ok(controls.includes('send') && controls.includes('typing-ellipsis'), 'the chat control cards are in their own subpage');
+
+      // Every chat sample draws: none says it needs the running chat.
+      await page.waitForFunction(() => {
+        const bodies = [...document.querySelectorAll('.spl-detail-body .gallery-card .gallery-body')];
+        return bodies.length > 0 && bodies.every((body) => body.childElementCount > 0);
+      }, null, { timeout: 15000 });
+      const chatSamples = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => ({
+        id: node.dataset.component,
+        text: node.textContent,
+      })));
+      assert.deepEqual(chatSamples.filter((sample) => /needs the running chat/.test(sample.text)).map((sample) => sample.id), [], `every chat sample draws at ${width}px`);
+
+      // The Context summary card draws the ring, the Context row and the view it opens.
+      const contextCard = page.locator('.spl-detail-body .gallery-card[data-component="context-summary"]');
+      await contextCard.locator('.context-panel .context-bar').waitFor();
+      assert.equal(await contextCard.locator('.context-ring').count(), 1, 'the context ring is drawn');
+      await contextCard.locator('.composer-btn-chat-options[aria-label^="Chat options."]').waitFor();
+      assert.match(await contextCard.locator('.composer-btn-chat-options').getAttribute('aria-label'), /38% of the compaction trigger/, 'the ring fills from the sample run');
+      assert.match(await contextCard.locator('.chat-options-row').innerText(), /Context[\s\S]*40,000\/200,000/, 'the row shows the sample total');
+      assert.ok(await contextCard.locator('.context-legend-row').count() >= 5, 'the opened view lists the sample layout');
+
+      // The Chat configurator card draws the sample chat's two rows and its panel list, all local.
+      const chatConfigCard = page.locator('.spl-detail-body .gallery-card[data-component="chat-configurator"]');
+      assert.deepEqual(await chatConfigCard.locator('.chat-options-row-label').allInnerTexts(), ['Back to settings', 'Show a panel']);
+      const pageUrl = page.url();
+      const askedNow = [];
+      page.on('request', (request) => { if (request.url().includes('/api/')) askedNow.push(request.url()); });
+      await contextCard.locator('.chat-options-row').evaluate((node) => node.click());
+      await chatConfigCard.locator('.chat-options-row').nth(1).evaluate((node) => node.click());
+      assert.equal(await chatConfigCard.locator('.chat-options-list button').count(), 16, 'Show a panel lists every sample panel');
+      await chatConfigCard.locator('.chat-options-list button[data-choice="approval"]').evaluate((node) => node.click());
+      assert.match(await chatConfigCard.locator('.chat-options-row').nth(1).innerText(), /Tool approval/, 'picking a panel is local');
+      await page.waitForTimeout(150);
+      assert.deepEqual(askedNow, [], 'pressing the samples asks the server nothing');
+      assert.equal(page.url(), pageUrl, 'pressing the samples stays on the page');
 
       // The chat table is one of those parts: its sample draws with the chat's table frame and styles.
       assert.ok(controls.includes('table'), 'the chat table card is in its own subpage');

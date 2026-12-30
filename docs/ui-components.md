@@ -17,7 +17,7 @@ from the app's tokens (`web/shell/tokens.css`) and takes only the open chat's co
   live examples (`samples.js`) and its tests share one folder, `web/admin/pages/components/`; there is no
   second page for tests.
 - **Tests:** in that folder, `component-usage.test.mjs` (inventory) and `components.browser.test.mjs` (the
-  page itself). A browser test that needs a live example opens this page through `page-fixture.mjs`, which takes
+  page itself). A browser test that needs a live example opens this page through `__fixtures__/page-fixture.mjs`, which takes
   the frame and the style list from `web/index.html`. `tests/test_components_guide.py` checks this guide against the
   inventory.
 

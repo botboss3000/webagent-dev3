@@ -1,5 +1,5 @@
 // Components: every shared component, shown live. samples.js draws the cards, component-usage.js finds
-// where each is used, and the tests open this same page (page-fixture.mjs). A subpage list keeps the
+// where each is used, and the tests open this same page (__fixtures__/page-fixture.mjs). A subpage list keeps the
 // inventory short: building blocks, full features, behaviours, then the chat's own parts and the
 // page that connects an outside agent. Which block to use when: docs/ui-components.md.
 // Gated by web/admin/.
