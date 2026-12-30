@@ -1,11 +1,12 @@
 //! One https request, read, get or post, to an address someone else chose (an outside agent, a
-//! shop's owner). The host is looked up once, every address
+//! shop's owner). The host is looked up once, every IPv4 address
 //! found must be public, and the connection goes to exactly those, so a name that changes its
-//! answer cannot lead into this server's network. No proxy and no redirect. Errors never name
-//! the address.
+//! answer cannot lead into this server's network. IPv6 is never used: the server and the devices
+//! in its own network have ordinary public IPv6 addresses, which no list of ranges can tell apart.
+//! No proxy and no redirect. Errors never name the address.
 use anyhow::{anyhow, bail, Result};
 pub use reqwest::header::HeaderMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 use webagent_platform::egress;
 
@@ -24,7 +25,7 @@ pub async fn read(url: &reqwest::Url, most: usize) -> Result<Vec<u8>> {
 /// Why a request got no answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
-    /// The host leads to an address that is not public.
+    /// The host leads to an address that is not public, or has no IPv4 address.
     Address,
     /// The host is not known, or nothing answers there.
     Connection,
@@ -173,22 +174,18 @@ fn failure(error: &reqwest::Error) -> Failure {
     }
 }
 
-/// A client that reaches the host of `url` at its present public addresses and nowhere else.
+/// A client that reaches the host of `url` at its present public IPv4 addresses and nowhere else.
 async fn pinned(url: &reqwest::Url) -> Result<reqwest::Client> {
     let host = url.domain().ok_or_else(|| anyhow!("host name missing"))?;
     if url.scheme() != "https" {
         bail!("not an https address");
     }
     let port = url.port().unwrap_or(443);
-    let addresses: Vec<SocketAddr> =
-        tokio::time::timeout(CONNECT, tokio::net::lookup_host((host, port)))
-            .await
-            .map_err(|_| Failure::Timeout)?
-            .map_err(|_| anyhow!("host lookup failed"))?
-            .collect();
-    if !all_public(addresses.iter().map(SocketAddr::ip)) {
-        return Err(Failure::Address.into());
-    }
+    let found = tokio::time::timeout(CONNECT, tokio::net::lookup_host((host, port)))
+        .await
+        .map_err(|_| Failure::Timeout)?
+        .map_err(|_| anyhow!("host lookup failed"))?;
+    let addresses = usable(found).ok_or(Failure::Address)?;
     client()
         .https_only(true)
         .connect_timeout(CONNECT)
@@ -197,9 +194,11 @@ async fn pinned(url: &reqwest::Url) -> Result<reqwest::Client> {
         .map_err(|_| anyhow!("client unavailable"))
 }
 
-fn all_public(addresses: impl IntoIterator<Item = IpAddr>) -> bool {
-    let mut addresses = addresses.into_iter().peekable();
-    addresses.peek().is_some() && addresses.all(egress::public)
+/// The IPv4 addresses among `found`; none if there are none or one of them is not public.
+fn usable(found: impl IntoIterator<Item = SocketAddr>) -> Option<Vec<SocketAddr>> {
+    let addresses: Vec<_> = found.into_iter().filter(SocketAddr::is_ipv4).collect();
+    let public = addresses.iter().all(|each| egress::public(each.ip()));
+    (public && !addresses.is_empty()).then_some(addresses)
 }
 
 fn client() -> reqwest::ClientBuilder {
@@ -234,6 +233,7 @@ async fn body(client: &reqwest::Client, url: &reqwest::Url, most: usize) -> Resu
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -368,9 +368,26 @@ mod tests {
         let url = "https://localhost/x".parse().unwrap();
         let kept = send_keeping_headers(&url, HeaderMap::new(), Some(vec![]), LIMIT, 4).await;
         assert_eq!(kept.unwrap_err(), Failure::Address);
-        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        assert!(all_public([ip("8.8.8.8")]));
-        assert!(!all_public([ip("8.8.8.8"), ip("10.0.0.1")]));
-        assert!(!all_public([]));
+    }
+
+    #[test]
+    fn only_public_ipv4_addresses_are_used() {
+        let all = |texts: &[&str]| -> Vec<SocketAddr> {
+            texts.iter().map(|text| text.parse().unwrap()).collect()
+        };
+        let (one, two) = ("8.8.8.8:443", "1.1.1.1:443");
+        assert_eq!(usable(all(&[one, two])), Some(all(&[one, two])));
+        // An ordinary public IPv6 address may be a device in this server's own network.
+        let six = "[2606:4700:4700::1111]:443";
+        assert_eq!(usable(all(&[six, one])), Some(all(&[one])));
+        for refused in [
+            &[six][..],
+            &[],
+            &["[::ffff:8.8.8.8]:443"],
+            &[one, "10.0.0.1:443"],
+            &[six, "127.0.0.1:443"],
+        ] {
+            assert_eq!(usable(all(refused)), None, "{refused:?}");
+        }
     }
 }

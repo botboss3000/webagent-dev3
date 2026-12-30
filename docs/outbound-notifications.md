@@ -164,9 +164,10 @@ event of the same callback is pending or sending. Each event gets at most
 `max_attempts` attempts with the fixed backoff schedule, a 1 KiB bounded response
 read, a timeout of at most 10 seconds, and no environment proxy or redirect. The
 host resolves an allowlisted host once (`https::post` in `webagent-outside-agents-host`, shared
-with the call-backs of outside agents), refuses the attempt when any answer is not
-globally routable (loopback, private, link-local, `100.64/10` or an IPv4-mapped
-private address), and pins the connection to the checked addresses.
+with the call-backs of outside agents) and uses only its IPv4 addresses; IPv6 answers
+are ignored and never contacted. It refuses the attempt when there is no IPv4 address or
+any of them is not globally routable (loopback, private, link-local, `100.64/10`), and pins
+the connection to the checked addresses.
 
 Bodies carry only event id, sequence, type, session id, run id, agent id,
 lifecycle status, source timestamp and schema version - never message text,

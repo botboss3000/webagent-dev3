@@ -196,10 +196,11 @@ on without the code, marked as not checked.
 
 ## Every request to the shop
 
-Requests go through the shared guarded web client (`crates/web-egress`): https only, a host
-whose every address is public, pinned to those addresses, no proxy, no redirect, 8 seconds and
-512 KiB per answer. The shop's host is the only one ever called. Errors never name the address,
-the secret or the shop's own error text.
+Requests go through the shared guarded web client (`crates/web-egress`): https and IPv4
+only, a host whose every IPv4 address is public, pinned to those addresses, no proxy, no
+redirect, 8 seconds and 512 KiB per answer. The shop's host is the only one ever called. Errors
+never name the address, the secret or the shop's own error text. A shop with only IPv6
+addresses cannot be connected ("address refused").
 
 ## The connection
 
