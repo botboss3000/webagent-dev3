@@ -247,6 +247,7 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
         return;
       }
       root.hidden = false;
+      total.textContent = 'Error';
       setStatus(error.message || 'Lessons could not be read.', true);
     }
   }
@@ -258,7 +259,7 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
     drawErrors();
     const any = view.flagged.length || view.suggested.length || view.active.length || view.broken.length || view.file_error;
     root.hidden = !any && !editing;
-    total.textContent = String(view.active.length);
+    total.textContent = view.file_error || view.broken.length ? 'Error' : String(view.active.length);
     summary.textContent = [
       view.flagged.length ? view.flagged.length + ' reported' : '',
       view.suggested.length ? view.suggested.length + ' suggested' : '',

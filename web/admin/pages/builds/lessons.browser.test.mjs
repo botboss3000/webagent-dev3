@@ -59,6 +59,7 @@ function initialState() {
       {key: 'test:checkout_catalog_loads_with_unique_valid_settings', source: 'failure', example: 'job:job8888bbbb',
         examples: ['job:job8888bbbb', 'audit:aud-42'], task_count: 5, first_at: 1798402000, last_at: 1798502000, state: 'new', note: ''},
     ],
+    failList: false, fileError: null, broken: [],
     puts: [], decisions: [], candidatePosts: [],
   };
 }
@@ -69,7 +70,7 @@ function viewOf(state) {
     enabled: state.config.enabled,
     active: state.config.lessons.filter(lesson => lesson.state === 'active').map(withStats),
     retired: state.config.lessons.filter(lesson => lesson.state !== 'active'),
-    broken: [], file_error: null,
+    broken: state.broken || [], file_error: state.fileError || null,
     flagged: state.flags, suggested: state.candidates.filter(item => item.state === 'new' && item.task_count >= 3),
     candidate_tasks: 3,
   };
@@ -94,7 +95,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/api/v3/auth/me') { reply({is_admin: true, user: 'fixture-admin', csrf_token: 'fixture-csrf'}); return; }
-  if (url.pathname === '/api/v3/admin/lessons' && req.method === 'GET') { reply(viewOf(state)); return; }
+  if (url.pathname === '/api/v3/admin/lessons' && req.method === 'GET') {
+    if (state.failList) { reply({error: 'Lessons are unavailable'}, 500); return; }
+    reply(viewOf(state)); return;
+  }
   if (url.pathname === '/api/v3/admin/config-files/config/system/build-lessons.json' && req.method === 'GET') {
     reply({path: 'config/system/build-lessons.json', text: JSON.stringify(state.config, null, 2) + '\n', digest: state.digest}); return;
   }
@@ -202,6 +206,7 @@ try {
     const label = phone ? 'phone' : 'desktop';
     const state = initialState();
     state.text = JSON.stringify(state.config, null, 2) + '\n';
+    state.failList = true;
     server.state = state;
     const context = await browser.newContext({viewport, isMobile: phone, hasTouch: phone});
     const page = await context.newPage();
@@ -210,6 +215,18 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/fixture');
     await page.waitForFunction(() => window.loaded);
+    // A failed first read still flags the collapsed row; the next good read restores the count.
+    await until(page, () => {
+      const root = document.querySelector('.build-lessons');
+      return root && !root.hidden && root.querySelector('.build-retained-count').textContent === 'Error';
+    }, 'error pill on first load');
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons').open), false, 'collapsed on read error ' + label);
+    assert.match(await page.evaluate(() => document.querySelector('.build-lessons-status').textContent), /Lessons are unavailable/);
+    state.failList = false;
+    await page.evaluate(() => window.section.refresh());
+    await until(page, () => document.querySelector('.build-lessons > summary .build-retained-count').textContent === '4'
+      && document.querySelectorAll('.build-lessons-group:not([hidden])').length === 3, 'good lesson lists after an error');
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons-status').hidden), true, 'error cleared on next good read ' + label);
     await until(page, () => {
       const root = document.querySelector('.build-lessons');
       return root && !root.hidden && document.querySelectorAll('.build-lessons-group:not([hidden])').length === 3;
@@ -331,6 +348,29 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary .build-retained-count').textContent), '3',
       'active count after adding a lesson on ' + label);
     await fits(page, 'final ' + label);
+
+    // A broken lesson file with no active lessons also flags the collapsed row.
+    const broken = initialState();
+    broken.config.lessons = [];
+    broken.flags = [];
+    broken.candidates = [];
+    broken.fileError = 'Broken lesson file: bad hint.';
+    broken.broken = [{id: 'bad-lesson', error: 'hint is missing'}];
+    server.state = broken;
+    await page.goto(origin + '/fixture');
+    await page.waitForFunction(() => window.loaded);
+    await until(page, () => {
+      const root = document.querySelector('.build-lessons');
+      return root && !root.hidden && root.querySelector('.build-retained-count').textContent === 'Error';
+    }, 'error pill on a broken lesson file');
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons').open), false, 'collapsed on a broken file ' + label);
+    await press(page, '.build-lessons > summary');
+    await until(page, () => document.querySelector('.build-lessons').open, 'broken-file row open');
+    assert.equal(await page.evaluate(() => document.querySelector('.build-lessons-group[data-list="errors"]').hidden), false, 'file errors listed ' + label);
+    assert.match(await page.evaluate(() => document.querySelector('.build-lessons-group[data-list="errors"]').innerText), /Broken lesson file: bad hint/);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.build-lesson-error')).borderLeftWidth), '4px',
+      'error card left border on ' + label);
+    await fits(page, 'broken file ' + label);
     assert.deepEqual(errors, [], 'page errors on ' + label);
     await context.close();
   }

@@ -97,8 +97,9 @@ Deciding a flag never edits the lesson file itself; the file keeps its digest fe
 
 The Builds page reads `build_work action=lesson_admin` (`op: list`, `flag_decide`,
 `candidate_state`, `collect`) and shows a collapsed **Lessons** row in the shared card of expandable
-rows below the build lanes, on phone and desktop. Its count is the number of active lessons; inside
-are three administrator lists, hiding empty ones:
+rows below the build lanes, on phone and desktop. Its count is the number of active lessons, or
+**Error** when the read fails or the lesson file has a fault; inside are three administrator lists,
+hiding empty ones:
 
 - **Reported as wrong** (open flags, with a count): hint, reason, proof, proof-job links, any
   lesson names that no source file has any more, and Retire, Change wording and Keep buttons.
