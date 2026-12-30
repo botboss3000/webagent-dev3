@@ -328,6 +328,41 @@
       "approved_by": "user",
       "approved_at": "2026-12-30",
       "review_after": "2027-01-29"
+    },
+    {
+      "id": "shared-page-file-tests",
+      "hint": "Changed a file most pages share? Its release runs most page tests and may pass the 15-minute limit. If only your page needs it, make the change in that page's own files. If all pages do, release the shared change alone.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "web/shell/**",
+        "web/components/appearance/**",
+        "web/components/button/**",
+        "web/components/carousel/**",
+        "web/components/config-controls/**",
+        "web/components/config-rows/**",
+        "web/components/confirm-dialog/**",
+        "web/components/drawer-swipe/**",
+        "web/components/popover/**",
+        "web/components/rubber-band/**",
+        "web/components/select-list/**",
+        "web/components/shelf/**",
+        "web/components/tooltip/**",
+        "web/components/vibrate/**"
+      ],
+      "tests": [],
+      "errors": [
+        "s; stage frontend_tests; last test reported"
+      ],
+      "evidence": [
+        "job:8c37b108"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-30",
+      "review_after": "2027-01-29"
     }
   ]
 }
