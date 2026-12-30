@@ -110,6 +110,14 @@ class EngineTests(unittest.TestCase):
             argv=["python3","-u","-c","import sys,time;sys.stderr.write('"+line+"');sys.stderr.flush();time.sleep(2)"]
             with self.subTest(line),self.assertRaisesRegex(TimeoutError,"last test reported: test_x.Case.test_slow"):
                 runner.command(argv,timeout=.3)
+    def test_command_timeout_says_when_the_compile_used_up_the_time(self):
+        import test_admin_build as fixtures
+        runner=fixtures.host.Runner();runner.secrets=[]
+        for phase,said in (("compile_test","still compiling, no test had started"),("test","no test reported yet")):
+            runner.job_context.job={"phase":"checking_source","active_phases":[{"id":"now","phase":phase},{"id":"other","phase":"compile_test"}]}
+            runner.job_context.verification_id="now"
+            with self.subTest(phase),self.assertRaisesRegex(TimeoutError,said):
+                runner.command(["python3","-c","import time;time.sleep(2)"],timeout=.3)
     def test_filtered_diagnosis_passes_only_a_bounded_name_to_runtime(self):
         import uuid
         import test_admin_build as fixtures

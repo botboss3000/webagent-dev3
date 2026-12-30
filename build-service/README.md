@@ -71,8 +71,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    (at most 200 characters; the Builds page and blocker messages name the session).
    A Claude Code session adds `; chat=<claude.ai session>` before the closing bracket when
    it fits in the 200 characters: `session_` then letters, digits or underscores, as in the
-   session's claude.ai/code address. The session's name on the Builds page is then a link
-   that opens it; without it the name is plain text.
+   session's claude.ai/code address. Pressing the session's name on the Builds page shows
+   its harness and session ID (each job row carries the bracketed part as `provenance`), with a link when `chat` is there.
    Then run `heartbeat TASK start`. Keep the heartbeat running until close.
 2. `workcopy TASK ~/scratch/TASK` copies the task's tree (its `v3/` sources) to a
    private folder. Edit there. Run quick checks there if useful (Python suites:
@@ -204,10 +204,12 @@ the live checkout or containers by hand. All commands below run **on the server*
    fails the check (`evidence_check` in the job). Until 12-20 it ran `cargo test` at one thread, compiled
    neither the live nor the Core build, and only on this server (job 91de6d11: 74 s + 377 s + 780 s).
    A filtered `check=test` runs as before.
-   Every check stops at `timeout_seconds` (default and at most 600, except an unfiltered
-   `check=test`, which gets the release suite's limit of 3600) with `fixed build task
+   Every check stops at `timeout_seconds` (default and at most 600) with `fixed build task
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
-   test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
+   test started, `still compiling, no test had started` when the compile used up the time).
+   Two kinds get longer at the default 600: an unfiltered `check=test` the release suite's 3600, and a
+   check that compiles Rust (`check`, a filtered `test`, `clippy`, `crate`, `combined`) the setting
+   `check_compile_minutes` (20; see "Time limits"), because a cold compile alone takes up to about 750 s. A shorter `timeout_seconds` is kept as asked. NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
    A check's lease (its host authorization) has two windows. Queued, the broker renews a local
    caller's check ("Time limit of waiting jobs"), an app session's stays valid
@@ -3617,7 +3619,7 @@ linked-context,stable-abilities`, the root without server-bins), `compile:stable
 --no-default-features --features webagent-v3/live-context,webagent-v3/stable-abilities`, no `dev-boundaries`, type-checked without
 the stable profile's optimization and thin LTO), `test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
 `check=test` (release-grade evidence, run the way a release runs it). Needs enforced resource admission; each compile
-or test part gets the budget a single check of its kind gets (`timeout_seconds` x parts, at most 3600 s).
+or test part gets the budget a single check of its kind gets (`check_compile_minutes`, or a shorter `timeout_seconds`, x parts, at most 3600 s).
 
 Inside the job (`Executor.combined_check`): the dependency step once; ONE `cargo test --locked --offline --no-run`
 (the build a filtered check uses: every test target of the workspace, so a test module no filter selects that does not
@@ -3915,6 +3917,19 @@ Every revoke records a `revoke_reason` on the job (`revoked: build permission ch
 lease says `host job authorization expired`. A trusted `revoke_reason` is accepted only
 with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
 revokes only its own `workspace_leases` entry, never the session's build jobs.
+
+### Time limits
+
+`config/system/build-limits.json` in the checkout holds the limits an administrator edits on the Builds page. The
+broker reads it at each use (`build_limit_seconds`), so a change needs no install; a missing file or a value outside
+its range means the default.
+
+| Key | Default | Range | What it limits |
+| --- | --- | --- | --- |
+| `check_compile_minutes` | 20 | 10-60 | A check that compiles Rust, when its caller asked for no shorter limit |
+| `audit_minutes` | `scheduler.park_after_minutes` (15) | 5-60 | One auditor or dispute check, and how long a built release waits for the verdict |
+
+`scheduler.park_after_minutes` still limits the install queue's front, and how long a failed release keeps its claims.
 
 ### Time limit of waiting jobs
 

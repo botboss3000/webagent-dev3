@@ -326,8 +326,38 @@ class CombinedRequestTests(unittest.TestCase):
         job = self.broker.jobs[result["job_id"]]
         self.assertEqual(("combined", ["dependencies", "compile:default", "test:storage", "test:attachment"]),
                          (job["check_task"], job["check_parts"]))
-        self.assertEqual(1800, job["check_timeout"])                       # three compile/test parts x 600 s
+        self.assertEqual(3600, job["check_timeout"])                       # three compile/test parts x 1200 s, capped
         self.assertEqual(job["job_id"], item["last_check_job_id"])
+
+    def test_a_compiling_check_gets_the_compile_limit_and_a_shorter_one_is_kept(self):
+        cases = [("clippy", {}, 1200), ("test", {"test_filter": "storage"}, 1200), ("check", {"timeout_seconds": 90}, 90),
+                 ("fmt", {}, 600), ("test", {}, 3600), ("combined", {"parts": ["compile:default"]}, 1200),
+                 ("combined", {"parts": ["compile:default", "test:a"], "timeout_seconds": 300}, 600)]
+        for index, (task, extra, expected) in enumerate(cases):
+            _, args = self.request("compile-limit-%d" % index)
+            with self.subTest(task=task, extra=extra), patch.object(self.broker.resources, "enabled", True), \
+                    patch.object(self.broker, "_start_next"):
+                result = self.call("v3_cargo_task", {**args, "task": task, **extra})
+                self.assertEqual(expected, self.broker.jobs[result["job_id"]]["check_timeout"])
+
+    def test_the_limits_file_is_read_live_and_a_retry_survives_its_change(self):
+        host = broker_tests.fixtures.host
+        with tempfile.TemporaryDirectory() as folder, patch.object(host, "SOURCE", Path(folder)):
+            path = Path(folder) / "config/system/build-limits.json"
+            path.parent.mkdir(parents=True)
+            both = lambda: (host.build_limit_seconds("check_compile_minutes"), host.build_limit_seconds("audit_minutes"))
+            self.assertEqual((1200, 900), both())                          # no file
+            for text in ("not json", "[]", '{"check_compile_minutes": 9, "audit_minutes": true}'):
+                path.write_text(text)
+                self.assertEqual((1200, 900), both())
+            path.write_text('{"check_compile_minutes": 30, "audit_minutes": 25}')
+            self.assertEqual((1800, 1500), both())
+        _, args = self.request("compile-limit-retry")
+        with patch.object(self.broker.resources, "enabled", True), patch.object(self.broker, "_start_next"):
+            first = self.call("v3_cargo_task", {**args, "task": "clippy"})
+            with patch.object(host, "build_limit_seconds", return_value=1800):
+                again = self.call("v3_cargo_task", {**args, "task": "clippy"})
+        self.assertEqual(first["job_id"], again["job_id"])
 
 
 class DashboardPartsTests(unittest.TestCase):

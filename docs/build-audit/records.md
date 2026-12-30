@@ -93,7 +93,7 @@ moves the audit to `prebuild_passed` once no other card is open, and `Stop this 
 a change to the frozen intent. While any card is open the deploy gate holds
 deployment. Only the no-verdict question and an auditor's own question answer themselves; a question about
 a finding never does, nor an ask beside a proven harmful finding. If the user does not answer, the low tier expires the card after its
-timeout (`park_after_minutes`, 15 minutes by default): a stage card proceeds on its best guess with the gap recorded
+timeout (`audit_minutes`, 15 minutes by default): a stage card proceeds on its best guess with the gap recorded
 on the audit (`gaps` in the snapshot), and an amendment card rejects the change and
 keeps the frozen intent; normal and high keep holding. Silence on `pass` sends
 nothing.

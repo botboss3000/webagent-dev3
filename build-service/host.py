@@ -92,6 +92,23 @@ def lessons_sibling():
             raise RuntimeError("build-lessons module is not installed yet") from None
     return _lessons_module
 
+# Time limits an administrator edits on the Builds page (config/system/build-limits.json, README "Time limits"): the
+# allowed minutes of each. Read at each use, so a change needs no broker restart.
+BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60)}
+
+
+def build_limit_seconds(name):
+    """One limit in seconds; a missing file or a value outside its range means the default."""
+    low, high = BUILD_LIMITS[name]
+    try:
+        value = json.loads((SOURCE / "config/system/build-limits.json").read_text(encoding="utf-8")).get(name)
+    except (OSError, ValueError, AttributeError):
+        value = None
+    if type(value) is not int or not low <= value <= high:
+        value = 20 if name == "check_compile_minutes" else CONFIG.get("scheduler", {}).get("park_after_minutes", 15)
+    return value * 60
+
+
 def lessons_for_auditor(paths):
     """Active edit lessons that match changed paths, for the auditor's message (max 5)."""
     try:
@@ -3186,9 +3203,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         hint=("; use check=test with test_filter for a focused test, or finish to run the full release suite"
                               if job and job.get("operation")=="check" and job.get("check_task")=="test"
                               and not job.get("test_filter") else "")
+                        # A compile that used up the time is no hung test: say so.
+                        current=getattr(self.job_context,"verification_id",None)
+                        compiling=any(a.get("id")==current and str(a.get("phase")).startswith("compile")for a in(job or{}).get("active_phases",[]))
                         error.args=("fixed build task timeout after %ds%s%s%s"%(timeout+paused,
                             "; stage "+str(job.get("phase"))if job and job.get("phase")else"",
-                            "; last test reported: "+last[-1]if last else"; no test reported yet",hint),)
+                            "; last test reported: "+last[-1]if last else"; still compiling, no test had started"if compiling else"; no test reported yet",hint),)
                         raise error
                     observe("flush")
                     if select.select([proc.stdout], [], [], .2)[0]:
@@ -6064,8 +6084,9 @@ def dashboard_index_row(view):
     row = {key: view.get(key) for key in ("job_id", "task_id", "operation", "status", "created_at", "started_at",
                                           "finished_at", "summary", "session_name", "session_id")}
     row["reason"] = reason[:200]
-    if view.get("late_audit"):
-        row["late_audit"] = view["late_audit"]
+    for key in ("late_audit", "provenance"):
+        if view.get(key):
+            row[key] = view[key]
     return row
 
 
@@ -10565,6 +10586,11 @@ class Broker:
                     # A WebAgent task's workspace is its session ID; operator tasks have no chat to link.
                     view["session_id"] = owner_provenance.get("session_id") or (
                         owner_item.get("workspace") if owner_provenance.get("origin") == "webagent" else None)
+                    # The bracketed part of an operator task's summary: harness, session ID and claude.ai session.
+                    # A check job's own summary has none of it.
+                    said = re.search(r"\[[^\]]*\borigin=[^\]]*\]", str(owner_item.get("summary") or ""))
+                    if said and job["user_id"] in scheduler_module.LOCAL_OPERATORS:
+                        view["provenance"] = said.group(0)
                     view["started_at"] = job.get("started_at")
                     view["finished_at"] = job.get("finished_at")
                     view["phase_history"] = job.get("phase_history", [])[-32:]
@@ -17374,7 +17400,7 @@ class Broker:
             if prior.get("audit_id"):
                 # A retry answers to the same audit: a revise or stop verdict holds for it too.
                 job.update(audit_id=prior["audit_id"],audit_inputs=prior.get("audit_inputs")or prior["inputs_sha256"],
-                           audit_wait_until=time.time()+CONFIG["scheduler"].get("park_after_minutes",15)*60)
+                           audit_wait_until=time.time()+build_limit_seconds("audit_minutes"))
             # A durable, non-executable receipt precedes the task linkage and queue admission.
             self._save(job)
             return self.finish_retry_registration(request,args,job)
@@ -17612,6 +17638,10 @@ class Broker:
         if then_release:signature+=[{"then_release":True}]
         if args.get("fmt_write")is True:signature+=[{"fmt_write":True}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
+        # 12-30: a cold compile alone takes up to 750 s, so 600 (the default) means the compile limit for a check that
+        # compiles; a shorter limit stays as asked. After the signature, so a retry matches when the setting changed.
+        if args.get("timeout_seconds",600)==600 and(task in{"check","clippy","crate","combined"}or task=="test"and selected is not None):
+            timeout=min(3600,build_limit_seconds("check_compile_minutes")*max(1,sum(1 for part in parts or()if part!="dependencies")))
         with self.lock:
             self._incoming_lease(trusted)
             if request_key:
@@ -18661,7 +18691,7 @@ class Broker:
             launch = store.acknowledge_launch(launch["id"], args.get("session_id"), args.get("model"), args.get("family"),
                                               args.get("agent_id"))
             if launch["status"] == "launched":
-                launch = store.restart_deadline(launch["id"], CONFIG["scheduler"].get("park_after_minutes", 15) * 60)
+                launch = store.restart_deadline(launch["id"], build_limit_seconds("audit_minutes"))
             return {"launch": launch, "audit": store.snapshot(audit_id)}
         if action == "launch_failed":
             return {"launch": store.fail_launch(launch["id"], args.get("reason"), one_clock=False)}
@@ -18899,7 +18929,7 @@ class Broker:
             answer_by = None
             if kind == "first" and message:
                 launch = self.audit.open_dispute(audit_id, claims, self._audit_config()["prebuild"], message,
-                                                 CONFIG["scheduler"].get("park_after_minutes", 15) * 60,
+                                                 build_limit_seconds("audit_minutes"),
                                                  user_id=item.get("user_id"))
                 answer_by = launch["deadline_at"]
             elif kind == "first":
@@ -19504,8 +19534,8 @@ class Broker:
         return {"message": message}
 
     def _audit_timeout(self):
-        """Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it."""
-        timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        """Every tier's auditor gets audit_minutes (build_limit_seconds); card timeouts follow it."""
+        timeout = build_limit_seconds("audit_minutes")
         audit_sibling().AUDITOR_TIMEOUT_SECONDS.update(dict.fromkeys(audit_sibling().TIERS, timeout))
         return timeout
 
@@ -19760,9 +19790,9 @@ class Broker:
             # A built release parks instead of holding its build slot while the auditor works.
             self._park_job(job, gate)
             return False
-        # Releases that cannot park (merged batches, hot UI) wait at most park_after_minutes, the same one limit.
+        # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit.
         # The limit counts from the finish, so time spent queued for the audit is not waited again.
-        deadline = job.get("audit_wait_until") or time.time() + CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        deadline = job.get("audit_wait_until") or time.time() + build_limit_seconds("audit_minutes")
         while gate.get("decision") == "hold" and time.time() < deadline and not job.get("cancel_request"):
             with self.lock:
                 job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
@@ -19804,7 +19834,7 @@ class Broker:
         now = time.time()
         with self.lock:
             job.update(status="parked", phase="parked_for_audit", parked_at=now, audit_resume=True, audit_gate=gate,
-                       park_expires_at=now + CONFIG["scheduler"].get("park_after_minutes", 15) * 60,
+                       park_expires_at=now + build_limit_seconds("audit_minutes"),
                        progress_note="Parked until the build audit decides: " + str(gate.get("reason", ""))[:200])
             job.setdefault("phase_history", []).append({"phase": "parked_for_audit", "at": now})
             self._save(job)
@@ -22607,7 +22637,7 @@ class Broker:
                            "administrator": trusted.get("administrator") is True,
                            "publication_policy_version":1 if CONFIG.get("scheduler",{}).get("concurrent_ui_preparation",False)else 0, "operation": plan["operation"], "task_id":task_id, "isolated": True, "inputs_sha256": current,
                            **({'audit_id': audit_id, 'audit_inputs': change if config else current, 'audit_wait_until':
-                               time.time() + CONFIG["scheduler"].get("park_after_minutes", 15) * 60} if audit_id else {}),
+                               time.time() + build_limit_seconds("audit_minutes")} if audit_id else {}),
                            **kept_place,
                            "created_at": time.time(), "status": "queued", "phase": "waiting", "compiler_memory_cap":cap,"package_memory_cap":package_cap,
                            "images": {}, "log": "", "tool_name": "v3_build_work",

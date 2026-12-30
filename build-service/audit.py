@@ -26,7 +26,7 @@ AUDITOR_ABILITIES = {
     "prebuild": "prebuild_audit", "postbuild": "prebuild_audit",
     "dispute": "prebuild_audit",
 }
-# Every tier gives an auditor the same time: the broker's park_after_minutes (default 15). The host
+# Every tier gives an auditor the same time: audit_minutes on the Builds page (default 15). The host
 # sets these before each launch (Broker._audit_enqueue_launch); this is the default until then.
 AUDITOR_TIMEOUT_SECONDS = dict.fromkeys(TIERS, 900)
 FEEDBACK_CAUSES = (

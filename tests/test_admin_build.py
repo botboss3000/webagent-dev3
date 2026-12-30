@@ -1216,6 +1216,19 @@ class BuildTests(unittest.TestCase):
         self.broker._dashboard_cache = None
         self.assertEqual("Earlier chat", earlier["jobs"][0]["session_name"])
         self.assertEqual("sid-workspace", earlier["jobs"][0]["session_id"])
+        self.assertNotIn("provenance", earlier["jobs"][0])
+        # An operator's job carries its task's bracketed provenance, whatever the job's own summary says; an older row keeps it.
+        said = "[origin=claude-code; session=Mine; session_id=u-1; chat=session_01Ab]"
+        owner = self.broker.jobs[job_id]["user_id"]
+        self.broker.jobs[job_id]["user_id"] = "t480"
+        self.broker.work["operator-task"] = {"task_id": "operator-task", "job_id": job_id, "status": "open", "summary": "A fix " + said}
+        self.broker._dashboard_cache = None
+        operator = self.call("v3_build_dashboard", trusted=dashboard, workspace=dashboard["session_id"])["jobs"][0]
+        self.broker.work.pop("operator-task")
+        self.broker.jobs[job_id]["user_id"] = owner
+        self.broker._dashboard_cache = None
+        self.assertEqual([said, None, "Mine"], [operator["provenance"], operator["session_id"], operator["session_name"]])
+        self.assertEqual(said, host.dashboard_index_row(operator)["provenance"])
         self.assertEqual("passed", view["jobs"][0]["rust_tests"]["status"])
         self.broker.jobs[job_id].pop("rust_tests")
         legacy = self.call("v3_build_dashboard", trusted=dashboard,
