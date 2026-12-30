@@ -849,8 +849,9 @@ REJECTION_KINDS=(
 # the task's last recorded action (a user away for hours still frees the claims for takeover).
 SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
 # How long a check queued by a local caller is valid at first; while it waits the broker renews
-# it (_renew_queued). Its run window (timeout + 120 s; 900 + 120 s for ui_test) starts when it starts.
+# it (_renew_queued). Its run window (timeout + 120 s; UI_TEST_SECONDS + 120 s for ui_test) starts when it starts.
 QUEUED_CHECK_SECONDS = 4 * 3600
+UI_TEST_SECONDS = 1800  # the longest one page test run may take (Runner.ui_test_timeout)
 # README "Time limit of waiting jobs" (#541): the time a release gets when it is handed in and again when it starts,
 # and how long the broker keeps renewing a local caller's waiting job before it counts as forgotten.
 RELEASE_LEASE_SECONDS = 4 * 3600
@@ -3552,6 +3553,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if kind!="ui_test"or arguments[entry+1]!="node":raise ValueError("Fixed protected verification recipe required")
         phase="ui_test"
         image=arguments[entry+2];program=arguments[entry+3:]
+        if traces:
+            # A sidekick attempt does not use up the lease: the run here gets the time that was left before it.
+            lease_left=job["lease_until"]-time.time()if "lease_until"in job else None
+            remote=self.executor.sidekick_ui(job,arguments,timeout)
+            if remote is not None:return remote
+            if lease_left is not None and not job.get("revoked"):job["lease_until"]=max(job["lease_until"],time.time()+lease_left)
         name="webagent-build-"+CONFIG["instance"]+"-"+uuid.UUID(job["job_id"]).hex+"-"+phase+"-"+uuid.uuid4().hex[:8]
         cpus=arguments[arguments.index("--cpus")+1]if "--cpus"in arguments else"1"
         # A parallel run's memory is measured apart from serial runs (serial keeps its existing profile).
@@ -3607,7 +3614,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if identity:
                     try:used=round(self.resource_request({"operation":"stats","container":name})["cpu_usec"]/1000000,1)
                     except Exception:pass
-                job["ui_test_usage"]=[*job.get("ui_test_usage",[]),{"seconds":round(time.monotonic()-run_started,1),"cpu_seconds":used,
+                job["ui_test_usage"]=[*job.get("ui_test_usage",[]),{"seconds":round(time.monotonic()-run_started,1),"where":"server","cpu_seconds":used,
                     "files_at_once":int(cpus),"cpu_limits":limits(job.get("job_id"),phase,run_wall)if limits else[],
                     "passed":success and not oom,"load":{"start":load_start,"end":load()if load else{}}}][-16:]
             finally:self.executor.finish_phase(name,identity,success and not oom)
@@ -3812,9 +3819,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     @staticmethod
     def ui_test_timeout(tests):
         """Bound the serial aggregate by selected fixture count, retaining every required fixture, plus the 240 s after
-        which one file that never ends stops itself (UI_TRACER), so it is named. From 15 files on the 900 s cap leaves less
+        which one file that never ends stops itself (UI_TRACER), so it is named. From 35 files on the UI_TEST_SECONDS cap leaves less
         room: a file that starts in the last 240 s and never ends is then not named."""
-        return min(900,max(300,45*len(tests))+240)
+        return min(UI_TEST_SECONDS,max(300,45*len(tests))+240)
 
     @staticmethod
     def ui_summary_complete(text):
@@ -8878,7 +8885,7 @@ class Broker:
     # own finish --if-checked through handle(), the entry an external finish uses, under the identity the check was
     # requested with, and only while that identity still holds (lease renewed by the app, job not revoked, same owner
     # and ownership epoch). Anything else ends the intent with a reason and a board line. The intent also ends by the
-    # clock: when the check's lease lapses or it runs THEN_RELEASE_GRACE_SECONDS past its own time limit.
+    # clock: when the check's lease lapses or it runs THEN_RELEASE_GRACE_SECONDS past its own time limit (a ui_test check: the lease alone).
 
     def _then_release_frozen(self, item, what):
         """Refuse a draft change while the task's release-when-passed is pending."""
@@ -8984,7 +8991,8 @@ class Broker:
             elif job.get("status") in ("queued", "running"):
                 if job.get("lease_until", 0) <= now:
                     reason = "the check's lease lapsed (its session stopped renewing it)"
-                elif (job.get("status") == "running" and job.get("started_at")
+                # A page test check has no time limit of its own: its lease covers its runs, here and on the sidekick.
+                elif (job.get("status") == "running" and job.get("started_at") and job.get("check_task") != "ui_test"
                       and now > job["started_at"] + job.get("check_timeout", 600) + THEN_RELEASE_GRACE_SECONDS):
                     reason = "the check ran past its own time limit"
                 else:
@@ -10098,7 +10106,7 @@ class Broker:
             timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
         job["revoked"] = False
         # Keeps the queue lease it was given (QUEUED_CHECK_SECONDS for local callers); the run window starts at start.
-        job["lease_until"] = max(job.get("lease_until", 0), time.time() + (900 if task == "ui_test" else timeout) + 120)
+        job["lease_until"] = max(job.get("lease_until", 0), time.time() + (UI_TEST_SECONDS if task == "ui_test" else timeout) + 120)
         event = self.job_cancellations.setdefault(job["job_id"], threading.Event())
         self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
         self._save(job)
@@ -14185,8 +14193,8 @@ class Broker:
     def sidekick_switch(self,trusted,args):
         """Live on/off for the broker sidekick (status needs no rights). Outside the broker lock: status probes the
         sidekick over SSH and on/off also sync its program, each bounded to seconds."""
-        if set(args)-{"action","reason","task"}or args.get("action")not in {"status","on","off","checks-on","checks-off","checks-task"}:
-            raise ValueError("sidekick action is status, on, off, checks-on, checks-off or checks-task")
+        if set(args)-{"action","reason","task"}or args.get("action")not in {"status","on","off","checks-on","checks-off","checks-task","ui-on","ui-off"}:
+            raise ValueError("sidekick action is status, on, off, checks-on, checks-off, checks-task, ui-on or ui-off")
         if args["action"]=="checks-task"and not(isinstance(args.get("task"),str)and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}",args["task"])):
             raise ValueError("checks-task needs task: the task id whose checks may use the sidekick")
         executor=self.runner.executor;settings=executor.sidekick_settings()or{}
@@ -14197,6 +14205,10 @@ class Broker:
                 # checks-on/off: whether checks may use the sidekick (design-sidekick-checks.md); releases are unaffected.
                 if args["action"]=="checks-task":
                     value.update(checks_tasks=sorted(set(value.get("checks_tasks")or[])|{args["task"]}),checks_changed_at=time.time());return
+                if args["action"].startswith("ui-"):
+                    # ui-on/off: whether page test runs may go to the sidekick (executor.sidekick_ui).
+                    value.update(ui=args["action"]=="ui-on",ui_changed_by=trusted.get("user_id","operator"),ui_changed_at=time.time(),ui_paused_until=0)
+                    return
                 if args["action"].startswith("checks-"):
                     value.update(checks=on,checks_changed_by=trusted.get("user_id","operator"),checks_changed_at=time.time())
                     if not on:value["checks_tasks"]=[]
@@ -14213,6 +14225,7 @@ class Broker:
                     "free_gb":round((status.get("free_bytes")or 0)/2**30),**record}
             except Exception as error:live={"reachable":False,"error":str(error)[:200]}
         return {"configured":settings.get("enabled")is True,"host":settings.get("host"),"enabled":state.get("enabled")is not False,"checks":state.get("checks")is True,"checks_tasks":state.get("checks_tasks")or[],
+            "ui":state.get("ui")is True,"ui_paused_until":state.get("ui_paused_until",0)if state.get("ui_paused_until",0)>time.time()else 0,"ui_last_error":state.get("ui_last_error",""),
             "paused_until":state.get("paused_until",0)if state.get("paused_until",0)>time.time()else 0,"failures":state.get("failures",0),
             "reason":state.get("reason",""),"last_error":state.get("last_error",""),"changed_by":state.get("changed_by"),"changed_at":state.get("changed_at"),"sidekick":live}
 
@@ -17732,7 +17745,7 @@ class Broker:
                 # The local operator may run the locked download step (check=dependencies) itself, so its checks run it
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
                 "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
-                "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
+                "inputs_sha256":before,"lease_until":time.time()+max((UI_TEST_SECONDS if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts,"core_part_required":True}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"fmt_write":True}if fmt_write else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
@@ -17886,7 +17899,7 @@ class Broker:
             self._lease(job)
             # The queue wait had its own lease; the run window starts now. It only narrows the lease, and a
             # test group keeps the one that covers every repetition.
-            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(900 if task=="ui_test"else timeout)+120)
+            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(UI_TEST_SECONDS if task=="ui_test"else timeout)+120)
             if event.is_set():raise PermissionError("Check cancelled before execution")
             if root is not None and context_digest(swap_safe_snapshot(root,TASK_CONTEXT))[0]!=before:
                 raise ValueError("Task changed before check execution"+self._changed_since(blob,swap_safe_snapshot(root,TASK_CONTEXT)))
@@ -17894,7 +17907,7 @@ class Broker:
             if task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
             elif task=="ui_test":
                 # Same fixture run as a release's early UI tests, never followed by publication;
-                # its own fixture timeout (at most 900 s) applies, which the lease above covers.
+                # its own fixture timeout (at most UI_TEST_SECONDS) applies, which the lease above covers.
                 # Inspection snapshots stay out of the fixture copy.
                 candidate=swap_safe_snapshot(root,CONTEXT)
                 if job.get("check_source")=="published":

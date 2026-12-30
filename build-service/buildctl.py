@@ -1145,9 +1145,10 @@ def main():
     wait.add_argument("--timeout", type=int, default=MAX_WAIT_SECONDS,
                       help="seconds to poll an assigned job, 0-1800 (default: 1800)")
     sidekick=commands.add_parser("sidekick",help="broker sidekick: status, or switch it on/off live (no restart)")
-    sidekick.add_argument("action",choices=("status","on","off","checks-on","checks-off","checks-task"),
+    sidekick.add_argument("action",choices=("status","on","off","checks-on","checks-off","checks-task","ui-on","ui-off"),
                           help="checks-on/checks-off: whether checks may use the sidekick (releases always come first); "
-                               "checks-task TASK: only that task's checks (measurements before it goes on)")
+                               "checks-task TASK: only that task's checks (measurements before it goes on); "
+                               "ui-on/ui-off: whether page test runs may use it")
     sidekick.add_argument("task",nargs="?")
     sidekick.add_argument("--reason",default="")
     sidekick.add_argument("--wait",action="store_true",help="off/checks-off: return only when no broker job still runs on the sidekick "

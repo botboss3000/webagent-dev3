@@ -270,7 +270,7 @@ class ParallelFixtureFilesTests(unittest.TestCase):
         runner = host.Runner.__new__(host.Runner)
         runner.resources, runner.command, runner.resource_request = resources, command, request
         runner.job_context = types.SimpleNamespace(job={"job_id": "1" * 32, "phase": "frontend_tests"})
-        runner.executor = types.SimpleNamespace(finish_phase=lambda *a: None)
+        runner.executor = types.SimpleNamespace(finish_phase=lambda *a: None, sidekick_ui=lambda *a: None)
         argv = host.release.ui_test_command("/m", "sha256:" + "1" * 64, 1, 2, [], ["v3/ui/a.test.mjs"], 4)
         config = {**host.CONFIG, "service_dir": str(Path(host.__file__).parent),
                   "scheduler": {**host.CONFIG.get("scheduler", {}), "component_indexing": True}}
@@ -279,6 +279,27 @@ class ParallelFixtureFilesTests(unittest.TestCase):
         self.assertIn("b.test.mjs", caught.exception.ui_traces)
         create = next(c for c in calls if c[:2] == ["docker", "create"])
         self.assertEqual(create[create.index("--memory-swap") + 1], "4g")
+        # A clean pass on the sidekick is the run's result; nothing runs here.
+        calls.clear()
+        runner.executor.sidekick_ui = lambda *a: ("output", "[]")
+        with patch.object(host, "CONFIG", config):
+            self.assertEqual(runner.index_command(argv, timeout=60, kind="ui_test", traces=True), ("output", "[]"))
+        self.assertEqual(calls, [])
+        # An attempt that does not count leaves the run here the time that was left before it, unless it was revoked.
+        entered = []
+        def enter(name, job, *a, **k):
+            entered.append(job["lease_until"] - host.time.time())
+            raise PermissionError("stop here")
+        resources.enter = enter
+        for revoked, expected in ((False, 100), (True, -500)):
+            job = runner.job_context.job = {"job_id": "1" * 32, "lease_until": host.time.time() + 100}
+            def attempt(job, *a):
+                job.update(revoked=revoked, lease_until=job["lease_until"] - 600)  # 600 s pass
+                return None
+            runner.executor.sidekick_ui = attempt
+            with patch.object(host, "CONFIG", config), self.assertRaises(PermissionError):
+                runner.index_command(argv, timeout=60, kind="ui_test", traces=True)
+            self.assertAlmostEqual(entered[-1], expected, delta=5)
 
 
 if __name__ == "__main__":

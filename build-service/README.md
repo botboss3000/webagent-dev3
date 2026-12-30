@@ -215,7 +215,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    caller's check ("Time limit of waiting jobs"), an app session's stays valid
    for as long as the session renews its lease. At start the broker still refuses it when it was
    revoked, its task changed ownership or its draft changed, then narrows the lease to the run
-   window: the check's own time limit ("Time limits") + 120 s (900 + 120 s for `ui_test`); a test group keeps the lease that
+   window: the check's own time limit ("Time limits") + 120 s (`UI_TEST_SECONDS`, 1800, + 120 s for `ui_test`); a test group keeps the lease that
    covers every repetition. Before 12-20 the run window counted from queueing, so a check that
    waited longer than that behind releases was cancelled unrun with `host job authorization
    expired; no automatic replay` (job 9ac5b654).
@@ -1267,7 +1267,8 @@ Data for explaining a slow build stays in the job:
   pressure, 1 minute load average, free memory, and each running step with its CPU limit in thousandths)
   and `cpu_limits` ([seconds after the step's start, limit] for each of the last 128 limits it was given), with
   `cpu_seconds`, the processor time its containers had used at their last reading.
-- `ui_test_usage` (last 16 UI test runs of a job, check or release): seconds, `cpu_seconds`, how many test files
+- `ui_test_usage` (last 16 UI test runs of a job, check or release): `where` it ran (`server` or `sidekick`; a sidekick
+  run that did not count has a `reason`, and no processor limits or load), seconds, `cpu_seconds`, how many test files
   ran at once (`files_at_once`), the processor limits it was given (`cpu_limits`, as for a step), whether it passed, and the server load at its start and end.
 - `cargo_timings.summaries` keeps, per `--timings` report: rebuilt, reused and total units, the CPUs Cargo
   saw, total time and the 20 slowest units. The HTML reports are still pruned with the execution output.
@@ -1807,7 +1808,8 @@ passed when rerun alone: <files>` (`ui_test_result` carries `rerun`, `rerun_file
 scrubbed `first_failure`). After a rerun, `executed`/`files` list only the rerun files. A
 published-source probe never reruns. The job view's `passed_on_rerun` counts, per fixture, how
 many of the last 30 releases (`build_deploy`, `ui_deploy`, `plugin_deploy`) needed the rerun.
-A rerun extends the check's lease by its own time limit when it starts; a check that reruns nothing keeps its 15-minute lease.
+A rerun extends the check's lease by its own time limit when it starts; a check that reruns nothing keeps the lease it started with (32 minutes). An attempt on
+the sidekick that does not count is not taken off that time.
 
 ## Per-test UI waivers
 
@@ -2029,6 +2031,15 @@ passed after its executables were verified, and finishes here at once (`sidekick
 finds another check holding it waits up to `SIDEKICK_CHECK_WAIT_SECONDS` (900 s), shown as "waiting for the
 sidekick behind job X (a check)"; a release holding it sends the check here at once. Off, busy with a release
 or unreachable, a check runs here and never fails for that reason.
+
+**Page tests on the sidekick.** Off by default: `buildctl sidekick ui-on|ui-off` (live, in `state.json` as `ui`). On,
+each page test run (`Runner.index_command`, for a check or a release) is first offered to the sidekick
+(`Executor.sidekick_ui`; its verbs `load-ui-image`, `ui` and `ui-result`): the same image by ID, the UI trees checked by digest, the same
+isolation, limits and files at once (`release.ui_test_command`). It needs no hold: page tests have one slot of their
+own (`ui.lock`), so they run beside a Rust test half, and a second run at the same time runs here. Only a clean pass
+counts. After failing tests, a taken slot, low disk or any fault, the same run is done here, so the sidekick never fails
+a page test. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
+sidekick status`; `ui-on` clears the pause). The job's `ui_test_usage` says where each run went and why one came back.
 
 **Sync.** `sidekick.py` ships in the broker release (install list) and reaches the sidekick
 automatically at its next job or `sidekick on`, so a broker install covers both machines.
@@ -4269,7 +4280,7 @@ It is a release request made early, so:
   closed task is idempotent, so a pass repeated after a restart mid-submit returns the same job.
 - Nothing is sent when the check failed, went stale or was cancelled, a later check replaced it, the task was
   closed, abandoned or taken over (owner or ownership epoch changed), the check was revoked, or by the clock: its
-  lease lapsed or it ran `THEN_RELEASE_GRACE_SECONDS` (300) past its own time limit. The outcome is on the check
+  lease lapsed or it ran `THEN_RELEASE_GRACE_SECONDS` (300) past its own time limit (a `ui_test` check: only its lease). The outcome is on the check
   (`then_release_outcome`, `then_release_job`), the release says `submitted_by: then_release` and
   `then_release_check`, and an ended intent posts one board line on the task.
 - In the app (live since 21c1937b): build_work admits `then_release` under its own authority, which

@@ -143,7 +143,7 @@ def fetch_allowed(job):
 # (2026-10-28: 15+ different flaky tests); lower these again on a smaller host.
 TEST_THREADS=8
 CARGO_BUILD_JOBS="10"
-SIDEKICK_PROTOCOL=7  # sidekick.py VERSION this broker requires
+SIDEKICK_PROTOCOL=8  # sidekick.py VERSION this broker requires
 SUITE_MARK="@@sidekick-step-passed "
 # Suite lanes (B2): the top-level package's test executable alone takes about 145 s of a 222 s suite and is not
 # CPU-bound (147 s on the server beside a full release compile). It runs in its own lane from the start with the
@@ -1086,6 +1086,50 @@ class Executor:
         if state.get("paused_until",0)>time.time():
             job["sidekick"]={"decision":"paused","until":state["paused_until"],"reason":state.get("last_error","")[:300]};return None
         return value
+    def sidekick_ui(self,job,arguments,timeout):
+        """One page test run (the docker arguments of release.ui_test_command) on the sidekick: (output, traces) after a
+        clean pass, else None and the caller runs the same tests here. It takes no job hold: the sidekick has a slot of
+        its own for page tests, so a run goes there beside a Rust test half, and a second one at the same time runs here.
+        A fault of the sidekick pauses only its page tests; failing tests and a taken slot pause nothing."""
+        state=self.sidekick_state()
+        settings=self.sidekick({"release_mode":job.get("release_mode")},state)
+        if not settings or state.get("ui")is not True or state.get("ui_paused_until",0)>time.time():return None
+        entry=arguments.index("--entrypoint");image=arguments[entry+2]
+        value=lambda flag:arguments[arguments.index(flag)+1]
+        mount=Path(re.fullmatch(r"type=bind,src=([^,]+),dst=/candidate,readonly",value("--mount"))[1])
+        record={"where":"sidekick","files_at_once":int(value("--cpus")),"passed":False};started=time.monotonic()
+        context=self.runner.job_context;outer=getattr(context,"observation_scope",None)
+        try:
+            if image not in self.sidekick_sync(settings,record).get("images",[]):
+                saver=subprocess.Popen(["docker","save",image],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+                try:loaded=self.sidekick_json(settings,"load-ui-image",image,stdin=saver.stdout,timeout=1800)
+                finally:saver.stdout.close();saver.wait(120)
+                if saver.returncode or not loaded.get("present"):raise ValueError("Page test image transfer to the sidekick failed")
+                record["image_transferred"]=True
+            tree,sha=self.sidekick_tree(mount);run=uuid.uuid4().hex
+            request=json.dumps({"image":image,"user":value("--user"),"files_at_once":record["files_at_once"],"arguments":arguments[entry+3:],"sha256":sha})
+            # As in index_command: only the run before publication marks the job's progress.
+            if job.get("phase")=="frontend_tests":context.observation_scope={"phase":"ui_test","recipe":"sidekick:"+image,"kind":"ui_test","target":"ui-fixtures"}
+            try:output=self.runner.command(self.sidekick_argv(settings,"ui",job["job_id"],run,str(int(timeout))),stdin=request.encode()+b"\n"+tree,timeout=int(timeout)+120)
+            finally:context.observation_scope=outer
+            # The pass is proven here; as on the server, traces that cannot be read only forgo traced reuse.
+            record["passed"]=True
+            try:result=self.sidekick_json(settings,"ui-result",run)
+            except PermissionError:raise
+            except Exception:result={}
+            record["cpu_seconds"]=result.get("cpu_seconds")
+            return output,result.get("traces")
+        except PermissionError:raise
+        except Exception as error:
+            record["reason"]="tests failed"if getattr(error,"exit_code",None)==1 else str(error)[-300:]
+            if self.sidekick_infrastructure(error):
+                until=time.time()+int(settings.get("pause_seconds",1800))
+                try:self.sidekick_update_state(lambda live:live.update(ui_paused_until=until,ui_last_error=str(error)[-300:]))
+                except OSError:pass
+            return None
+        finally:
+            record["seconds"]=round(time.monotonic()-started,1)
+            job["ui_test_usage"]=[*job.get("ui_test_usage",[]),record][-16:]
     @staticmethod
     def sidekick_test_failure(error):
         """The failing test names and first panic line when the error is a finished test result (not a

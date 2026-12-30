@@ -2998,7 +2998,7 @@ class FrontendAggregateBudgetTests(unittest.TestCase):
  def test_selected_serial_fixture_budget_is_bounded(self):
   self.assertEqual(fixtures.host.Runner.ui_test_timeout([]),540)
   self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*10),690)
-  self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*256),900)
+  self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*256),1800)  # 108 files took 701 s at four at once
 
 class PublicationWaitUnitTests(unittest.TestCase):
  def setUp(self):

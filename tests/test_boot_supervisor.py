@@ -248,6 +248,7 @@ class LeaseHoldersTests(unittest.TestCase):
         ("executor.py","wait_name_free","rm"),("executor.py","stop_early","kill"),("performance.py","kill","rm"),
         ("sidekick.py","cmd_run","kill"),("sidekick.py","cmd_run","rm"),("sidekick.py","cmd_run","start"),("sidekick.py","kill_containers","rm"),
         ("sidekick.py","run_installers","kill"),("sidekick.py","run_installers","rm"),("sidekick.py","run_installers","start"),
+        ("sidekick.py","ui_slot","rm"),("sidekick.py","cmd_ui","kill"),("sidekick.py","cmd_ui","rm"),("sidekick.py","cmd_ui","start"),
         ("host_helper.py","boot_extract","rm"),
         # The install front check's own uniquely named container (webagent-front-check-<tree>), removed before its
         # run and on timeout inside the install trial, plus any leftover webagent-front-check-<hex> container of a

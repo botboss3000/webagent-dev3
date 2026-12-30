@@ -345,6 +345,11 @@ class ThenReleaseTests(unittest.TestCase):
         self.assertNotIn("then_release", item)
         item, job = self.pending("then-release-overrun", status="running")
         job["started_at"] = time.time() - 600 - host.THEN_RELEASE_GRACE_SECONDS - 5
+        # A page test check may run longer, also after a sidekick attempt that did not count: only its lease ends it.
+        kind = job["check_task"]; job["check_task"] = "ui_test"
+        self.broker._then_release_pass()
+        self.assertNotIn("then_release_outcome", job)
+        job["check_task"] = kind
         self.broker._then_release_pass()
         self.assertEqual("not released: the check ran past its own time limit", job["then_release_outcome"])
         item, job = self.pending("then-release-still-running", status="running")

@@ -351,6 +351,98 @@ class InstallerPhaseTests(unittest.TestCase):
         self.assertEqual(mounts,["type=bind,src=%s,dst=/src"%helper.INSTALLER_SOURCE,"type=bind,src=%s,dst=/output"%(helper.OUTPUT/"installers"),
             "type=bind,src=%s,dst=/cache"%helper.INSTALLER_CACHE])
         self.assertIn(["docker","image","tag","sha256:"+"8"*64,helper.INSTALLER_TAG+":"+"8"*12],calls)
+class PageTestTests(unittest.TestCase):
+    """Page test runs on the sidekick: the server's own container recipe, a slot apart from the job hold, and only a
+    clean pass counts. The real sidekick program runs behind a pretend Docker."""
+    IMAGE="sha256:"+"9"*64;JOB="c"*8+"-0000-0000-0000-"+"0"*12
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();root=Path(self.temp.name);state=root/"sidekick"
+        self.release=load("release");names=("STATE","LOCK","STATUS","ACCEPTING","UI_SOURCE","UI_RESULTS","UI_LOCK","run","free_bytes","ui_counters")
+        self.saved={k:getattr(helper,k)for k in names};self.popen=helper.subprocess.Popen;self.stdin=helper.sys.stdin
+        helper.STATE=state;helper.LOCK=state/"job.lock";helper.STATUS=state/"status.json";helper.ACCEPTING=state/"accepting.json"
+        helper.UI_SOURCE=state/"ui/source";helper.UI_RESULTS=state/"ui/results";helper.UI_LOCK=state/"ui.lock"
+        helper.free_bytes=lambda:10**13;helper.ui_counters=lambda name:{"cpu_seconds":4.5,"oom":self.oom}
+        self.docker=[];self.oom=False;self.code=0;self.present=True;self.raw=[]
+        def run(argv,timeout=60,**kw):
+            self.docker.append(argv)
+            text=self.IMAGE if argv[1:3]==["image","inspect"]and self.present else'[{"test":"t"}]'if argv[1]=="exec"else""
+            return types.SimpleNamespace(stdout=text,returncode=0,stderr="")
+        helper.run=run
+        def popen(argv,**kw):
+            self.docker.append(argv);return types.SimpleNamespace(poll=lambda:self.code,returncode=self.code)
+        helper.subprocess.Popen=popen
+        self.mount=root/"mount";(self.mount/"v3/web").mkdir(parents=True);(self.mount/"v3/web/a.test.mjs").write_text("ok");(self.mount/".ui-trace.cjs").write_text("t")
+        self.arguments=self.release.ui_test_command(self.mount,self.IMAGE,1100,1100,["it works"],["v3/web/a.test.mjs"],2)
+        self.w=worker();self.w.runner.job_context=types.SimpleNamespace();self.w.runner.command=self.command
+        self.w.sidekick_sync=lambda settings,record:{"images":[self.IMAGE]}
+        self.w.sidekick_update_state(lambda v:v.update(ui=True))
+    def tearDown(self):
+        for k,v in self.saved.items():setattr(helper,k,v)
+        helper.subprocess.Popen=self.popen;helper.sys.stdin=self.stdin;self.temp.cleanup()
+    def command(self,argv,stdin=None,**kw):
+        """Runner.command of the SSH argv: the sidekick's verb runs here; its exit code is the command's."""
+        words=argv[argv.index(SETTINGS["user"]+"@"+SETTINGS["host"])+1:];self.raw.append(words[0]);out=io.StringIO()
+        helper.sys.stdin=types.SimpleNamespace(buffer=io.BytesIO(stdin or b""))
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(out):
+            out.buffer=None
+            try:helper.VERBS[words[0]](words[1:])
+            except SystemExit as stopped:
+                error=RuntimeError("fixed command failed: "+out.getvalue());error.exit_code=stopped.code;raise error
+        return out.getvalue()
+    def offer(self):
+        job={"job_id":self.JOB};return self.w.sidekick_ui(job,self.arguments,300),job.get("ui_test_usage",[{}])[-1]
+    def test_a_clean_pass_counts_and_brings_the_traces_back(self):
+        helper.STATE.mkdir();helper.LOCK.write_text(json.dumps({"job_id":"other","at":time.time()}))  # beside a Rust test half
+        reply,usage=self.offer()
+        self.assertEqual(reply,("",'[{"test":"t"}]'));self.assertEqual((usage["where"],usage["passed"],usage["cpu_seconds"]),("sidekick",True,4.5))
+        self.assertEqual((helper.UI_SOURCE/"v3/web/a.test.mjs").read_text(),"ok");self.assertEqual(list(helper.UI_RESULTS.iterdir()),[])
+        self.assertEqual(json.loads(helper.LOCK.read_text())["job_id"],"other")
+    def test_the_container_is_the_servers_own_recipe(self):
+        self.offer();create=next(a for a in self.docker if a[:2]==["docker","create"]);entry=self.arguments.index("--entrypoint")
+        recipe=[a.replace(str(self.mount),str(helper.UI_SOURCE))for a in self.arguments[3:entry]]
+        self.assertEqual(create[create.index("--network"):create.index("--entrypoint")],recipe)
+        ran=next(a for a in self.docker if a[1]=="exec"and"--test"in a);self.assertEqual(ran[4:],self.arguments[entry+3:])
+        self.assertNotIn(helper.LABEL+"="+self.JOB,create)  # a job hold's clean-up never ends a page test run
+        self.assertIn(helper.READ_UI_TRACES.replace('"',""),(SERVICE/"host.py").read_text().replace('"\n                  "',"").replace('"',""))
+    def test_failing_tests_and_a_taken_slot_run_here_and_pause_nothing(self):
+        self.code=1;reply,usage=self.offer();self.assertIsNone(reply);self.assertEqual(usage["reason"],"tests failed")
+        import gc;gc.collect()  # the first run's process has ended on a real sidekick, and its slot with it
+        self.code=0;guard=helper.ui_slot();reply,usage=self.offer();guard.close()
+        self.assertIsNone(reply);self.assertIn("slot busy",usage["reason"]);self.assertFalse(self.w.sidekick_state().get("ui_paused_until"))
+        self.assertIsNotNone(self.offer()[0])
+    def test_a_fault_runs_here_and_pauses_only_page_tests(self):
+        self.oom=True;reply,usage=self.offer();self.assertIsNone(reply);self.assertFalse(usage["passed"]);self.assertIn("out of memory",usage["reason"])
+        self.oom=False;calls=len(self.raw);self.assertIsNone(self.offer()[0]);self.assertEqual(len(self.raw),calls)
+        self.assertIsNotNone(self.w.sidekick({}));self.assertIn("out of memory",self.w.sidekick_state()["ui_last_error"])
+    def test_a_proven_pass_survives_unreadable_traces(self):
+        """Traces over the control reply's bound, or a lost connection after the run, only forgo traced reuse."""
+        real=self.w.sidekick_json
+        def reply(settings,*words,**kw):
+            if words[0]=="ui-result":raise ValueError("private inspect exceeds bound")
+            return real(settings,*words,**kw)
+        self.w.sidekick_json=reply;result,usage=self.offer()
+        self.assertEqual(result,("",None));self.assertTrue(usage["passed"]);self.assertNotIn("ui_paused_until",self.w.sidekick_state())
+    def test_an_unexpected_error_there_is_a_fault_not_failing_tests(self):
+        real=helper.run
+        def slow(argv,**kw):
+            if argv[:2]==["docker","create"]:raise helper.subprocess.TimeoutExpired("docker create",60)
+            return real(argv,**kw)
+        helper.run=slow;reply,usage=self.offer()
+        self.assertIsNone(reply);self.assertIn("TimeoutExpired",usage["reason"]);self.assertGreater(self.w.sidekick_state()["ui_paused_until"],time.time())
+    def test_a_stopped_job_stays_stopped(self):
+        def stop(argv,**kw):raise PermissionError("host job stop requested")
+        self.w.runner.command=stop
+        with self.assertRaises(PermissionError):self.offer()
+    def test_off_by_default_and_for_stable_releases(self):
+        self.assertIsNone(self.w.sidekick_ui({"job_id":self.JOB,"release_mode":"stable"},self.arguments,300))
+        self.w.sidekick_update_state(lambda v:v.pop("ui"));self.assertIsNone(self.offer()[0]);self.assertEqual(self.raw,[])
+    def test_other_requests_are_refused(self):
+        body={"image":self.IMAGE,"user":"1100:1100","files_at_once":2,"arguments":["--test"],"sha256":"x"}
+        for change in ({"user":"0:0"},{"files_at_once":9},{"arguments":["-e","x"]},{"arguments":["/candidate/v3/web/../../x"]},{"image":"node"}):
+            helper.sys.stdin=types.SimpleNamespace(buffer=io.BytesIO(json.dumps({**body,**change}).encode()+b"\n"))
+            with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit)as done:helper.cmd_ui([self.JOB,"a"*32,"60"])
+            self.assertEqual(done.exception.code,2)
+        self.assertFalse([a for a in self.docker if a[:2]==["docker","create"]])
 class FetchTests(unittest.TestCase):
     def setUp(self):self.temp=tempfile.TemporaryDirectory();self.output=Path(self.temp.name)
     def tearDown(self):self.temp.cleanup()
