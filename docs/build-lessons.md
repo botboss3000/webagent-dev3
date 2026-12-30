@@ -90,6 +90,7 @@ A flag is once per lesson and task. Administrators decide it:
   it was about.
 - **Keep**: keep the lesson active; an optional reply is posted as a note on the task's board.
 
+When the lesson is already gone from the file, its open flags offer only Keep.
 Deciding a flag never edits the lesson file itself; the file keeps its digest fence and history.
 
 ## Numbers and the Builds page

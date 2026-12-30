@@ -367,9 +367,12 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
       }
       const meta = el('p', 'build-lesson-meta', [flag.session ? 'Reported by ' + flag.session : '', timeText(flag.at)].filter(Boolean).join(' · '));
       card.append(meta);
+      const present = [...view.active, ...view.retired].some(item => item.id === flag.lesson_id);
       card.append(actionButtons([
-        button('Retire', 'retire', () => openFlagRetire(flag)),
-        button('Change wording', 'change', () => openFlagChange(flag)),
+        ...(present ? [
+          button('Retire', 'retire', () => openFlagRetire(flag)),
+          button('Change wording', 'change', () => openFlagChange(flag)),
+        ] : []),
         button('Keep', 'keep', () => openFlagKeep(flag)),
       ]));
       box.rows.append(card);

@@ -47,6 +47,9 @@ function initialState() {
       {id: 'flag-retire', lesson_id: 'cargo-lock', hint: lessonC.hint,
         reason: 'The check message now gives the fix.', proof: 'error:cannot update the lock file',
         proof_job_ids: [], proof_names_missing: [], session: 'Chat C', at: 1798500200, shown: 5, helped: 5, flags: 1},
+      {id: 'flag-removed', lesson_id: 'removed-lesson', hint: '(lesson removed)',
+        reason: 'This lesson was already deleted from the file.', proof: 'error:gone',
+        proof_job_ids: [], proof_names_missing: [], session: 'Chat D', at: 1798500300, shown: 12, helped: 0, flags: 1},
     ],
     candidates: [
       {key: 'test:fixed_case', source: 'failure', example: 'job:job5555eeee', examples: ['job:job5555eeee'], task_count: 4,
@@ -216,9 +219,9 @@ try {
     const order = await page.evaluate(() => [...document.querySelectorAll('.build-lessons-group:not([hidden])')].map(group => group.dataset.list));
     assert.deepEqual(order, ['flagged', 'suggested', 'active'], 'list order on ' + label);
     assert.equal(await page.evaluate(() => document.querySelector('.build-lessons-summary').textContent),
-      '3 reported · 3 suggested · 4 active');
+      '4 reported · 3 suggested · 4 active');
     assert.deepEqual(await buttonTexts(page), {
-      flagged: ['Retire', 'Change wording', 'Keep', 'Retire', 'Change wording', 'Keep', 'Retire', 'Change wording', 'Keep'],
+      flagged: ['Retire', 'Change wording', 'Keep', 'Retire', 'Change wording', 'Keep', 'Retire', 'Change wording', 'Keep', 'Keep'],
       suggested: ['Write a lesson', 'Fixed another way', 'Ignore', 'Write a lesson', 'Fixed another way', 'Ignore', 'Write a lesson', 'Fixed another way', 'Ignore'],
       active: ['Change', 'Retire', 'Change', 'Retire', 'Change', 'Retire', 'Change', 'Retire'],
     });
@@ -230,13 +233,15 @@ try {
     assert.match(await page.evaluate(() => document.querySelector('.build-lesson-flag[data-flag="flag-keep"]').innerText), /Shown to 7 tasks/);
     assert.equal(await page.evaluate(() => document.querySelector('.build-lesson-flag[data-flag="flag-keep"] a').getAttribute('href')),
       '/app?tab=builds&job_id=job1111aaaa');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.build-lesson-flag[data-flag="flag-removed"] .btn')].map(button => button.textContent)), ['Keep']);
+    assert.match(await page.evaluate(() => document.querySelector('.build-lesson-flag[data-flag="flag-removed"]').innerText), /\(lesson removed\)/);
     await fits(page, 'initial ' + label);
 
     // Keep, with a reply to the reporter.
     await press(page, '.build-lesson-flag[data-flag="flag-keep"] button[data-queue="keep"]');
     assert.equal(await field(page, 'Reply to the reporter', 'Thanks, I checked it.'), true);
     await press(page, '.build-lessons-form button[data-queue="confirm"]');
-    await page.waitForFunction(sel => document.querySelectorAll(sel).length === 2, '.build-lesson-flag');
+    await page.waitForFunction(sel => document.querySelectorAll(sel).length === 3, '.build-lesson-flag');
     assert.deepEqual(state.decisions.at(-1), {id: 'flag-keep', decision: 'keep', reply: 'Thanks, I checked it.'});
 
     // Change wording: the saved hint must differ first.
@@ -244,7 +249,7 @@ try {
     assert.equal(await fieldValue(page, 'New hint'), lessonB.hint);
     await field(page, 'New hint', 'Added a route? Add its row to ROUTES in src/api/credential_routes.rs.');
     await press(page, '.build-lessons-form button[data-queue="confirm"]');
-    await page.waitForFunction(sel => document.querySelectorAll(sel).length === 1, '.build-lesson-flag');
+    await page.waitForFunction(sel => document.querySelectorAll(sel).length === 2, '.build-lesson-flag');
     assert.deepEqual(state.decisions.at(-1), {id: 'flag-change', decision: 'change'});
     assert.equal(state.config.lessons.find(item => item.id === 'route-row').hint,
       'Added a route? Add its row to ROUTES in src/api/credential_routes.rs.');
@@ -253,12 +258,20 @@ try {
     await press(page, '.build-lesson-flag[data-flag="flag-retire"] button[data-queue="retire"]');
     await field(page, 'Why retire it', 'The check message now gives the fix.');
     await press(page, '.build-lessons-form button[data-queue="confirm"]');
-    await until(page, () => document.querySelector('[data-list="flagged"]').hidden, 'flagged list hidden');
+    await page.waitForFunction(sel => document.querySelectorAll(sel).length === 1, '.build-lesson-flag');
     assert.deepEqual(state.decisions.at(-1), {id: 'flag-retire', decision: 'retire'});
     const retiredC = state.config.lessons.find(item => item.id === 'cargo-lock');
     assert.equal(retiredC.state, 'retired');
     assert.equal(retiredC.retired_reason, 'The check message now gives the fix.');
     assert.equal(await page.evaluate(() => Boolean(document.querySelector('.build-lesson-active[data-lesson="cargo-lock"]'))), false);
+
+    // A flag whose lesson was removed offers only Keep; Keep clears it.
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.build-lesson-flag[data-flag="flag-removed"] .btn')].map(button => button.textContent)), ['Keep']);
+    await press(page, '.build-lesson-flag[data-flag="flag-removed"] button[data-queue="keep"]');
+    await field(page, 'Reply to the reporter', 'The lesson is removed.');
+    await press(page, '.build-lessons-form button[data-queue="confirm"]');
+    await until(page, () => document.querySelector('[data-list="flagged"]').hidden, 'flagged list hidden');
+    assert.deepEqual(state.decisions.at(-1), {id: 'flag-removed', decision: 'keep', reply: 'The lesson is removed.'});
 
     // Active Change edits the hint in place.
     await press(page, '.build-lesson-active[data-lesson="reply-panel-layout"] button[data-queue="edit"]');
