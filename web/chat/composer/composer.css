@@ -186,8 +186,17 @@
   min-width: 0;
 }
 
-.composer-zones-middle > .composer-surface {
+/* The bar unit: the divider line and the bar, stacked with no gap, so the line sits on the
+   bar's top edge whatever the zones' gap is; the side columns stay outside it. */
+.composer-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.composer-bar > .composer-surface {
   min-width: 0;
 }
 

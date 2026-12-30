@@ -112,10 +112,10 @@
   max-width: var(--chat-content-max-width, 1000px);
 }
 /* A docked message box runs across the whole card, so its divider meets both edges. */
-#composer:has(> .composer-zones > .composer-zones-middle > .composer-surface[data-shape="docked"]) {
+#composer:has(> .composer-zones > .composer-zones-middle > .composer-bar > .composer-surface[data-shape="docked"]) {
   max-width: none;
 }
-#composer:has(> .composer-zones > .composer-zones-middle > .composer-surface[data-shape="docked"]),
+#composer:has(> .composer-zones > .composer-zones-middle > .composer-bar > .composer-surface[data-shape="docked"]),
 #composer:has(> .composer-zones > .composer-zone-above > .composer-zone-row[data-align="start"]) {
   --composer-max-width: none;
 }

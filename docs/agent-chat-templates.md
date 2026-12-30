@@ -69,7 +69,9 @@ Send, and the website button: its shape, pictures, movements, message and count,
 The template's name shows on the agent as its own name; the header's subtitle line is part of the look.
 Tests: `crates/modules/webapp/src/web_config_tests.rs` checks every template against the server's
 validator, and `web/chat/chat-config.browser.test.mjs` measures each one at desktop and phone width
-(header, divider, messages and message box meet the card's edges evenly).
+(header, divider, messages and message box meet the card's edges evenly, and the divider line sits
+on the message box's top edge). `web/chat/composer/composer-layout.browser.test.mjs` checks the
+divider line sits on the bar at any inset.
 `web/chat/widget/launcher-look.browser.test.mjs` draws each one's website button.
 
 To add a template, save the agent's overlay as a new `<id>.json` and add its row to `index.json`.

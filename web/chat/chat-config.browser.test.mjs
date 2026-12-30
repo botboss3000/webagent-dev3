@@ -325,7 +325,8 @@ test('every file the mount reads is asked with its profile', async () => {
 });
 
 // Every chat style keeps the demo's geometry: the header band, its divider and a docked message box
-// reach the card's edges (or its inset frame line), and text, chips and buttons keep off the border.
+// reach the card's edges (or its inset frame line), the divider line sits on the message box's top
+// edge with no strip of transcript between them, and text, chips and buttons keep off the border.
 for (const [name, viewport, mountName] of [['desktop', { width: 620, height: 800 }, 'desktop'], ['phone', { width: 390, height: 844 }, 'mobile']]) {
   test(`${name}: every chat style's header, messages and message box meet the card's edges evenly`, async () => {
     await withPage(viewport, async (page, requests, errors) => {
@@ -345,10 +346,17 @@ for (const [name, viewport, mountName] of [['desktop', { width: 620, height: 800
             const rect = node.getBoundingClientRect();
             return [rect.left - box.left - border, box.right - border - rect.right].map((value) => Math.round(value * 10) / 10);
           };
+          const edges = (selector) => {
+            const node = document.querySelector(selector);
+            if (!node) return null;
+            const rect = node.getBoundingClientRect();
+            return { top: Math.round(rect.top * 10) / 10, bottom: Math.round(rect.bottom * 10) / 10 };
+          };
           return {
             inset, border, shape: document.querySelector('.composer-surface').dataset.shape,
             head: sides('.chat-panel-head'), headLine: sides('.chat-head-divider'), messages: sides('.chat-messages'), bar: sides('.composer-surface'),
-            barLine: sides('.composer-divider'), user: sides('.bubble-user'), shelf: sides('[data-chat-control="session-title"]'), send: sides('.composer-btn-send'),
+            barLine: sides('.composer-divider'), barEdges: edges('.composer-surface'), lineEdges: edges('.composer-divider'),
+            user: sides('.bubble-user'), shelf: sides('[data-chat-control="session-title"]'), send: sides('.composer-btn-send'),
             headFill: getComputedStyle(document.querySelector('.chat-panel-head')).backgroundColor, ink: card.hasAttribute('data-card-ink'),
           };
         });
@@ -356,6 +364,10 @@ for (const [name, viewport, mountName] of [['desktop', { width: 620, height: 800
         for (const part of ['head', 'messages']) for (const side of at[part]) near(side, at.inset, part);
         for (const line of ['headLine', 'barLine']) if (at[line]) near(at[line][0], at[line][1], line + ' left and right');
         for (const side of at.bar) near(side, at.shape === 'docked' ? at.inset : at.inset + 12, 'message box');
+        if (at.lineEdges) {
+          const gap = Math.round((at.barEdges.top - at.lineEdges.bottom) * 10) / 10;
+          assert.ok(Math.abs(gap) <= 1, `${id}: the divider line sits ${gap}px above the message box, not on its top edge`);
+        }
         assert.ok(at.user[1] >= at.inset + 12, `${id}: your messages keep off the edge (${at.user[1]}px)`);
         if (at.shelf) assert.ok(at.shelf[1] >= at.inset + 12, `${id}: the header's button keeps off the edge (${at.shelf[1]}px)`);
         assert.ok(at.send[1] >= at.inset + 8, `${id}: Send keeps off the edge (${at.send[1]}px)`);

@@ -236,18 +236,19 @@ function applyField(surface, profile) {
 }
 
 /* The line above the bar (divider.surface: border_width_px, border_style, border_tone), set in
-   by divider.inset_px; one zero-height box between the rows above and the bar. */
+   by divider.inset_px; one zero-height box at the top of the bar unit, directly on the bar's
+   edge (the unit stacks the line and the bar with no gap). */
 function applyDivider(surface, profile) {
-  const frame = surface.closest('.composer-zones');
-  if (!frame) return;
-  frame.querySelector(':scope > .composer-divider')?.remove();
+  const unit = surface.parentElement;
+  if (!unit) return;
+  unit.querySelector(':scope > .composer-divider')?.remove();
   const divider = profile?.divider;
   if (!divider?.surface) return;
   const line = Object.assign(document.createElement('div'), { className: 'composer-divider' });
   line.setAttribute('aria-hidden', 'true');
   const inset = typeof divider.inset_px === 'number' ? Math.max(0, Math.min(200, divider.inset_px)) : 0;
   line.style.marginInline = `${inset}px`;
-  frame.querySelector(':scope > .composer-zones-middle')?.before(line);
+  surface.before(line);
   void paintSurface(line, { style: 'plain', fill: null, ...divider.surface }, profile).then(() => {
     line.style.borderBottom = line.style.borderLeft = line.style.borderRight = 'none';
     line.style.borderRadius = '0';
@@ -413,12 +414,16 @@ async function renderComposer(host, profile, state) {
   const surface = document.createElement('div');
   surface.className = 'composer-surface';
   surface.append(grid);
+  // The bar unit: the bar and its divider line (applyDivider), stacked with no gap, so the line
+  // always sits on the bar's top edge and the zones' gap only spaces the bands around the unit.
+  const bar = Object.assign(document.createElement('div'), { className: 'composer-bar' });
+  bar.append(surface);
   // The zones frame the bar: rows above, then the left column, the bar and the right column,
   // then rows below. Empty zones are hidden and take no space.
   const zoneBox = (name) => Object.assign(document.createElement('div'), { className: `composer-zone composer-zone-${name}`, hidden: true });
   const frame = Object.assign(document.createElement('div'), { className: 'composer-zones' });
   const middle = Object.assign(document.createElement('div'), { className: 'composer-zones-middle' });
-  middle.append(zoneBox('left'), surface, zoneBox('right'));
+  middle.append(zoneBox('left'), bar, zoneBox('right'));
   frame.append(zoneBox('above'), middle, zoneBox('below'));
   // Strips other modules put in the composer (data-composer-keep: the notices strip) stay above the frame.
   host.replaceChildren(...host.querySelectorAll(':scope > [data-composer-keep]'), frame);
