@@ -296,6 +296,7 @@ export function createAsk(host) {
       if (found?.kind === 'sure') { applyMatch(key, found.change, text); return; }
       if (found?.kind === 'unsure') {
         typed.set(key, text);
+        aside.delete(key);
         results.set(key, {summary: 'Which setting did you mean?', choices: found.changes.slice(0, 3), matched: text});
         host.onChange();
         return;

@@ -890,6 +890,10 @@ try{
   await ask.locator('.cd-ask-put-back').getByText('Put back “make it blue”').waitFor();
   assert.equal(await field().inputValue(),'make it green','a hand-over leaves the newer text');
   await chipClear('Put back');
+  // A Send that is answered with a question ends the chip too.
+  await field().fill('make it blue');await ask.locator('.composer-btn-send').click();
+  await ask.locator('.cd-ask-ai').waitFor();
+  assert.equal(await ask.locator('.cd-ask-put-back').count(),0,'a question ends the chip');
   // A mood is handed over at once: the same line, the text kept, and the tab still usable.
   await field().fill('make it feel cozy');await ask.locator('.composer-btn-send').click();
   await ask.locator('.cd-ask-handover').waitFor();
@@ -912,6 +916,14 @@ try{
   await ask.locator('.cd-ask-not-meant').click();
   await ask.getByText('The Designer is still working on another request. Wait for it, or cancel it.').waitFor();
   assert.equal(await field().inputValue(),'bubble corner radius 4px','"Not what I meant" keeps the text while another request works');
+  // Newer text typed on the working part, then "Cancel it" from another part: both texts are there on return.
+  await openPart('Message box');
+  await field().fill('make it airy');
+  await openPart('Your messages');
+  await ask.locator('.cd-ask-cancel').click();
+  await openPart('Message box');
+  await ask.locator('.cd-ask-put-back').getByText('Put back “make the message box feel co…”').waitFor();
+  assert.equal(await field().inputValue(),'make it airy','the newer text stays on its part');
   await page.evaluate(()=>leavePage());
   await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'ask-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
   assert.deepEqual(errors,[]);
