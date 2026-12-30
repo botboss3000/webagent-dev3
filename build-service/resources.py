@@ -305,7 +305,7 @@ class Resources:
         if result.get("container_id")!=row["container_id"]:raise ValueError("CPU allocation container identity changed")
         if row.get("cpu_millis")!=millis:
             row.setdefault("cpu_history",[]).append({"at":time.time(),"millis":millis,"pressure_percent":self.host["pressure"]["cpu"]})
-            row["cpu_history"]=row["cpu_history"][-32:]
+            row["cpu_history"]=row["cpu_history"][-128:]
         row["cpu_millis"]=millis;row["cpu_floor_millis"]=self.cpu_floor(row["phase"])
 
     def release_first(self):
@@ -943,7 +943,13 @@ class Resources:
         with self.lock:
             return [[round(max(0,h["at"]-since),1),h["millis"]]for r in self.rows.values()
                     if r.get("job_id")==job_id and r.get("phase")==phase
-                    for h in r.get("cpu_history")or[]if h["at"]>=since-1][:32]
+                    for h in r.get("cpu_history")or[]if h["at"]>=since-1][-128:]
+    def cpu_used(self,job_id,phase,since):
+        """Processor seconds this job's step containers started from since on had used at their last reading."""
+        with self.lock:
+            used=sum((r.get("metrics")or{}).get("cpu_usec",0)for r in self.rows.values()
+                     if r.get("job_id")==job_id and r.get("phase")==phase and r.get("started_at",0)>=since-1)
+        return round(used/1000000,1)
     def pressure_log(self,sample,now):
         """Keep memory history in scheduler/pressure.jsonl (this module's own folder): one line per tick while PSI is
         over 1 % or free memory under three times the reserve, otherwise one a minute; rotated at 8 MB to

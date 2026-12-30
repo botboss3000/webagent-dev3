@@ -1265,7 +1265,10 @@ Data for explaining a slow build stays in the job:
 
 - A `phase_timings` entry of a step run on this server has `load` (`start` and `end`: CPU, disk and memory
   pressure, 1 minute load average, free memory, and each running step with its CPU limit in thousandths)
-  and `cpu_limits` ([seconds after the step's start, limit] for each limit it was given).
+  and `cpu_limits` ([seconds after the step's start, limit] for each of the last 128 limits it was given), with
+  `cpu_seconds`, the processor time its containers had used at their last reading.
+- `ui_test_usage` (last 16 UI test runs of a job, check or release): seconds, `cpu_seconds`, how many test files
+  ran at once (`files_at_once`), the processor limits it was given (`cpu_limits`, as for a step), whether it passed, and the server load at its start and end.
 - `cargo_timings.summaries` keeps, per `--timings` report: rebuilt, reused and total units, the CPUs Cargo
   saw, total time and the 20 slowest units. The HTML reports are still pruned with the execution output.
 - A failed sidekick control command names the verb, exit code and the end of its error output (credentials

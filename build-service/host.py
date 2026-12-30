@@ -3561,6 +3561,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         resources.enter(name,job,phase,profile,kind,timeout=timeout)
         deadline=time.monotonic()+timeout
         identity=None;success=False;oom=False
+        # How much processor time a UI test run takes, and what else was running: kept in the job's ui_test_usage.
+        run_started=time.monotonic();run_wall=time.time();load=getattr(resources,"load_snapshot",None);load_start=load()if load else{}
+        limits=getattr(resources,"cpu_limits",None)
         try:
             create=["docker","create","--name",name,"--cgroup-parent","webagent-build-"+CONFIG["instance"]+".slice",
                 "--label","webagent.scheduler.instance="+CONFIG["instance"],"--label","webagent.scheduler.job="+uuid.UUID(job["job_id"]).hex,
@@ -3599,7 +3602,15 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             success=True;return (result,recorded)if traces else result
         finally:
             self.job_context.phase_container=None
-            self.executor.finish_phase(name,identity,success and not oom)
+            try:
+                used=None
+                if identity:
+                    try:used=round(self.resource_request({"operation":"stats","container":name})["cpu_usec"]/1000000,1)
+                    except Exception:pass
+                job["ui_test_usage"]=[*job.get("ui_test_usage",[]),{"seconds":round(time.monotonic()-run_started,1),"cpu_seconds":used,
+                    "files_at_once":int(cpus),"cpu_limits":limits(job.get("job_id"),phase,run_wall)if limits else[],
+                    "passed":success and not oom,"load":{"start":load_start,"end":load()if load else{}}}][-16:]
+            finally:self.executor.finish_phase(name,identity,success and not oom)
 
     def plugin_artifact_verified(self,artifact,entry,key):
         """Reuse a compiler result only when its immutable input key and stored output digest agree."""
@@ -12013,7 +12024,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -12140,7 +12151,7 @@ class Broker:
                    **({"claims": "held"} if closeout.get("claims") == "held" else {}),
                    "stages": [stage_summary(t) for t in job.get("phase_timings") or [] if t.get("seconds") is not None][-12:],
                    **({"failing_tests": view["failing_tests"]} if view.get("failing_tests") else {})}
-        heavy = ("preparation", "plugin_artifacts", "engine_artifacts", "compiler_runtime", "phase_timings")
+        heavy = ("preparation", "plugin_artifacts", "engine_artifacts", "compiler_runtime", "phase_timings", "ui_test_usage")
         view = {"summary": summary, **{k: v for k, v in view.items() if k not in heavy}, **{k: view[k] for k in heavy if k in view}}
         if detail == "record":
             # The full record as JSON text, paged like the log, so no field is out of reach.
@@ -12165,6 +12176,7 @@ class Broker:
             preparation["stale_attempts_total"] = len(stale)
         if preparation:
             view["preparation"] = preparation
+        view.pop("ui_test_usage", None)  # shown by detail full and record
         plugin = view.pop("plugin_artifacts", None) or []
         engine = view.pop("engine_artifacts", None) or []
         phases = view.get("phase_timings") or []

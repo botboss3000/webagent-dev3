@@ -1813,6 +1813,16 @@ class TimingDataTests(unittest.TestCase):
             self.assertEqual(module.timing_summary(path),{"fresh":369,"dirty":44,"total":413,
                 "concurrency":"10 (jobs=10 ncpu=1)","time":"633.6s","slowest":[["b (bin)",9.0],["a",2.0]]})
             self.assertEqual(module.timing_summary(Path(temp)/"missing.html"),{})
+    def test_processor_time_counts_only_this_steps_containers(self):
+        loaded=importlib.util.spec_from_file_location("usage_resources",Path(__file__).parents[1]/"build-service/resources.py")
+        resources=importlib.util.module_from_spec(loaded);loaded.loader.exec_module(resources)
+        with tempfile.TemporaryDirectory()as temp:
+            held=resources.Resources(Path(temp),None,{},sampler=lambda:{})
+            row=lambda job,phase,at,usec:{"job_id":job,"phase":phase,"started_at":at,"metrics":{"cpu_usec":usec}}
+            held.rows={"a":row("j","test",100.0,2500000),"b":row("j","test",101.0,1500000),"old":row("j","test",10.0,9000000),
+                       "other":row("k","test",100.0,9000000),"step":row("j","compile_test",100.0,9000000),
+                       "none":{"job_id":"j","phase":"test","started_at":100.0,"metrics":{}}}
+            self.assertEqual(held.cpu_used("j","test",100.0),4.0)
     def test_load_and_processor_limits_name_only_this_step(self):
         loaded=importlib.util.spec_from_file_location("timing_resources",Path(__file__).parents[1]/"build-service/resources.py")
         resources=importlib.util.module_from_spec(loaded);loaded.loader.exec_module(resources)

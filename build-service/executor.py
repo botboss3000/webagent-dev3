@@ -779,9 +779,10 @@ class Executor:
                 context=getattr(self.runner,"job_context",None)
                 load={}
                 if load_start:
-                    limits=getattr(self.resources,"cpu_limits",None)
+                    limits=getattr(self.resources,"cpu_limits",None);used=getattr(self.resources,"cpu_used",None)
                     load={"load":{"start":load_start,"end":self.load_snapshot()},
-                          **({"cpu_limits":limits(job.get("job_id"),phase,wall)}if limits else{})}
+                          **({"cpu_limits":limits(job.get("job_id"),phase,wall)}if limits else{}),
+                          **({"cpu_seconds":used(job.get("job_id"),phase,wall)}if used else{})}
                 marks=getattr(context,"phase_marks",None)if context is not None and not sidekick else None
                 if context is not None:context.phase_marks=None
                 job.setdefault("phase_timings",[]).append({"phase":phase,"recipe":profile,"seconds":round(time.monotonic()-started,3),"outcome":outcome,**({"marks":marks}if marks else{}),**load,
