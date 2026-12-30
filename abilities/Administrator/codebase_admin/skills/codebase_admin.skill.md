@@ -222,8 +222,9 @@ Batch independent searches and reads in one step.
   There is no `array`; for a list use `object` or describe it in the file's `_instructions`.
 - Group changes into as few releases as the risk allows: each release waits about
   30 minutes and starts an auditor session while the build auditor is on, so
-  split only when combining is truly risky. Hold a small edit for the next build
-  phase instead of releasing it alone. UI and docs changes ship in their own
+  split only when combining is truly risky. For a small edit, recommend to the
+  user that it wait for the next build phase instead of releasing it alone;
+  release it now if they want it now. UI and docs changes ship in their own
   lane; release them apart from back-end work they do not depend on.
 
 ## Specialised guidance
