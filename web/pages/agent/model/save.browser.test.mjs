@@ -123,6 +123,28 @@ try{
   });
   assert.match(await page.locator('#bare .mcs-ceil').textContent(),/^Ceiling [1-9]/,'a fallback ceiling');
   assert.doesNotMatch(await page.locator('#bare').innerText(),/NaN|Infinity/);
+  // A model whose tokens hold few bytes has less room for the fixed context: the card names it, and Resolve lowers the output.
+  const dense=await page.evaluate(async()=>{
+   const {mountCompactionCard}=await import('/web/pages/agent/model/compaction-slider.js');
+   const mount=ratio=>{
+    const host=document.createElement('div');host.id='dense-'+ratio;document.body.append(host);
+    let compaction={output_tokens:30000,trigger_percent:70};
+    return mountCompactionCard(host,{view:()=>({draft:{compaction,roster:{entry_ids:['d1'],compaction:{}}},published:{compaction:{}},fixed_tokens:40000,
+     models:{d1:{name:'Dense model',context_tokens:128000,full_context_tokens:128000,max_output_tokens:64000,bytes_per_token:ratio}},
+     defaults:{trigger_percent:60,ceiling_tokens:128000,output_tokens:30000,tail_percent:15,tail_floor_tokens:8000,summary_tokens:4000,max_summary_tokens:12288,summary_reserve_tokens:12288,merge_percent:15,merge_floor_tokens:8000,min_fold_tokens:1000}}),
+     roster:()=>({entry_ids:['d1']}),save:async next=>{compaction=next.compaction;}},{canManage:true});
+   };
+   window.denseCard=mount(2);
+   return {open:mount(4).problems('d1'),dense:window.denseCard.problems('d1')};
+  });
+  assert.deepEqual(dense.open,[],'4 bytes per token fits');
+  assert.equal(dense.dense.length,1);
+  assert.match(dense.dense[0],/can take 104,576 tokens on this model, and one request holds 98,000/);
+  assert.match(await page.locator('#dense-2').innerText(),/Sets Output to 23k/i,'Resolve offers a lower output reservation');
+  if(process.env.SHOTS)await page.locator('#dense-2').screenshot({path:process.env.SHOTS+'/dense-'+(touch?'phone':'desktop')+'.png'});
+  await page.locator('#dense-2').getByRole('button',{name:'Resolve'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.denseCard.problems('d1')),[],'Resolve makes it fit');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'the warning fits');
   assert.deepEqual(errors,[]);
   await context.close();
  }

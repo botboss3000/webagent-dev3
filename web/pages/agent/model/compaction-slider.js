@@ -135,6 +135,9 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
       input, fold, trigger, triggerShare, ownTrigger: row.trigger_tokens != null, triggerLowered: row.trigger_tokens == null && catalogTrigger == null && triggerShare > fold,
       tailRaw, tail: Math.max(tailRaw, agent('tail_floor_tokens')), mergeRaw, merge: Math.max(mergeRaw, agent('merge_floor_tokens'), 1)};
   }
+  // What the fixed context and the summary reserve take of one request, as a run counts them: they are
+  // kept at 4 bytes per token, and a model whose tokens hold fewer bytes needs more tokens for them.
+  const keptTokens = (id) => Math.ceil((fixed() + reserve()) * 4 / (info(id).bytes_per_token || 2));
   // The publish checks, per model, on the proposed limits.
   function problems(id) {
     if (!models().includes(id)) return [];
@@ -146,6 +149,7 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
     const filled = fixed() + L.merge + L.tail + agent('min_fold_tokens');
     if (L.trigger > floor && L.trigger <= L.fold && filled > L.trigger) out.push(`Instructions, skills and tools (${fmt(fixed())}), the merge threshold (${fmt(L.merge)}), the verbatim tail (${fmt(L.tail)}) and the minimum fold (${fmt(agent('min_fold_tokens'))}) need ${fmt(filled)} tokens, more than its summary trigger of ${fmt(L.trigger)}. Lower the tail or the merge threshold, or raise ${L.ownTrigger ? 'the trigger set in this model’s own row' : 'the trigger'}.`);
     if (needed > L.ceiling) out.push(`Instructions, skills and tools (${fmt(fixed())}) plus the verbatim tail, summary allowance, summary reserve and output reservation need ${fmt(needed)} tokens, more than its ${fmt(L.ceiling)}-token ceiling.`);
+    else if (keptTokens(id) >= L.input) out.push(`Instructions, skills and tools plus the summary reserve can take ${fmt(keptTokens(id))} tokens on this model, and one request holds ${fmt(L.input)}, so a chat could stop with an error. Lower the output reservation, raise the ceiling if it is below the model’s own limit, or turn off abilities the agent does not need.`);
     return out;
   }
   /** By how many tokens the models miss those checks, all together. A trigger past the fold point is not counted:
@@ -156,7 +160,7 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
   function lacks(id) {
     const L = limits(id), floor = L.tail + agent('summary_tokens');
     return {trigger: Math.max(0, floor + 1 - L.trigger, fixed() + L.merge + L.tail + agent('min_fold_tokens') - L.trigger),
-      ceiling: Math.max(0, fixed() + floor + reserve() + L.output - L.ceiling)};
+      ceiling: Math.max(0, fixed() + floor + reserve() + L.output - L.ceiling, keptTokens(id) + 1 - L.input)};
   }
   /** The markers that help when moved, each with the way to move it: -1 left, 1 right. One that can't
    *  (the trigger, on a model with a trigger of its own) is left out. */

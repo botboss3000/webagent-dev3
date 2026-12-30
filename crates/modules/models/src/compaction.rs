@@ -345,6 +345,11 @@ impl ModelWindow {
         }
     }
 
+    /// The bytes per token the publish check counts at: the provider file's, else a cautious one.
+    pub fn assumed_bytes_per_token(&self) -> f64 {
+        self.bytes_per_token.unwrap_or(CAUTIOUS_BYTES_PER_TOKEN)
+    }
+
     /// Apply the Model Catalog's limits for an adopted catalog model (owner decision
     /// 2026-12-12): the catalog's ceiling, held at the model's full limit, becomes the model's
     /// own limit, so an agent row may only lower it, and its other values fill the blanks of the agent's row ([`Self::row`]).
@@ -759,7 +764,7 @@ pub fn publish_problems(
         }
         // A run counts the fixed context and the summary reserve in bytes, at the model's own
         // bytes per token, and ends when they fill the largest request (#713).
-        let ratio = window.bytes_per_token.unwrap_or(CAUTIOUS_BYTES_PER_TOKEN);
+        let ratio = window.assumed_bytes_per_token();
         let at_ratio = |tokens: usize| {
             (tokens.saturating_mul(SETTING_BYTES_PER_TOKEN) as f64 / ratio).ceil() as usize
         };
@@ -771,8 +776,8 @@ pub fn publish_problems(
                 format!(
                     "{name}: instructions, skills and tools plus the summary reserve can take \
                      {kept} tokens on this model, and one request holds {}, so a chat could stop \
-                     with an error. Lower the summary reserve or the output reservation, or \
-                     turn off abilities the agent does not need.",
+                     with an error. Lower the output reservation, raise the ceiling if it is \
+                     below the model's own limit, or turn off abilities the agent does not need.",
                     limits.input_tokens
                 ),
             ));

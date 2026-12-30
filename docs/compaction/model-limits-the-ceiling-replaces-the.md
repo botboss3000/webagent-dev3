@@ -114,7 +114,9 @@ Model page shows them as warnings while drafting:
   per token) grow in tokens when that figure is lower. The check uses the provider file's
   `characters_per_token`, else `CAUTIOUS_BYTES_PER_TOKEN` (2). A run measures its own figure
   after its first call, so one with denser text than that can still end with
-  `summary_reserve_unavailable`. Agents already published are checked at their next publish;
+  `summary_reserve_unavailable`. Agents already published are checked at their next publish.
+  The draft view sends the figure (`bytes_per_token`), so the card repeats the check and Resolve can lower
+  the output reservation for it;
 - per model the draft newly uses (`model_draft::grant_problems`, #435): each model it adds to
   the roster, and each model of a role appointment that differs from the published one (even
   a model already on the roster): the model is in the catalog and granted to the agent, its
