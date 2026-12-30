@@ -212,15 +212,19 @@ Batch independent searches and reads in one step.
   log are not the failure; the build does not deny warnings.
 - Never loosen access (route credential rows, roles) to make a test pass. If
   a test needs a route row, give it the access the plan states.
-- Each new HTTP route needs a row in `ROUTES` in `src/api/credential_routes.rs`.
-  Choose its access from the plan, then add a test that chat-widget and
-  read-only agent-browser credentials are refused.
+- When you add or rename a tool, action, route, setting key or test, find every
+  list, registry and guard test that names the set, update them, and run each
+  list's check. Each new HTTP route needs a row in `ROUTES` in
+  `src/api/credential_routes.rs`. Choose its access from the plan, then add a
+  test that chat-widget and read-only agent-browser credentials are refused.
 - A settings descriptor `type` must be one of: boolean, integer, number, enum,
   string, length, object, agent_id, colour (`crates/modules/configuration/src/catalog.rs`).
   There is no `array`; for a list use `object` or describe it in the file's `_instructions`.
 - Group changes into as few releases as the risk allows: each release waits about
-  30 minutes, so split only when combining is truly risky. UI and docs changes ship
-  in their own lane; release them apart from back-end work they do not depend on.
+  30 minutes and starts an auditor session while the build auditor is on, so
+  split only when combining is truly risky. Hold a small edit for the next build
+  phase instead of releasing it alone. UI and docs changes ship in their own
+  lane; release them apart from back-end work they do not depend on.
 
 ## Specialised guidance
 
