@@ -37,7 +37,7 @@ import {drawScreen} from './designer-screens.js';
 import {createAsk} from './designer-ask.js';
 import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../../shell/api.js';
-import {makeCarousel} from '../../../../components/carousel/carousel.js';
+import {destroyCarousels, makeCarousel} from '../../../../components/carousel/carousel.js';
 import {accepts, dropArrangement, isFixed, levelHas, lookOnly, move, ownArrangement, pickStyle, places, setLevel, step, warehouse, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
 import {levelRefusal} from '../../visitor-level.js';
 import {LAYOUT_SAVED} from '../widget-layout.js';
@@ -1659,8 +1659,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       chips.append(chip);
     }
     if (current === 'custom') chips.append(node('span', 'cd-template cd-template-custom', 'Custom'));
-    makeCarousel(chips);
     strip.append(chips);
+    makeCarousel(chips);
     if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No template changes this part yet; the whole chat’s options still apply.'));
     return strip;
   }
@@ -1730,6 +1730,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         const {part, sub} = api.shown();
         const left = old.querySelector('.cd-template-list')?.scrollLeft || 0;
         const next = templateStrip(part, sub, panel.getAttribute('aria-label') || '');
+        destroyCarousels(old);
         old.replaceWith(next);
         settleStrip(next, left);
       },
@@ -1815,6 +1816,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
           for (const area of [modes, scroll]) if (area) area.inert = resting;
           // The pressed button is drawn anew: the keyboard stays on it.
           const pressed = panel.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : '';
+          destroyCarousels(panel);
           panel.replaceChildren(...[grip, head, modes, scroll].filter(Boolean));
           if (pressed && !fresh) [...panel.querySelectorAll('button[aria-label]')].find(item => item.getAttribute('aria-label') === pressed)?.focus({preventScroll: true});
           if (!fresh) scroll.scrollTop = keep;
@@ -1864,6 +1866,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         // While the Designer works on this part its manual controls rest; Stop frees them at once.
         const locked = ask.locked(part, sub);
         for (const area of [modes, strip, columns, scroll]) if (area) area.inert = locked;
+        destroyCarousels(panel);
         panel.replaceChildren(...[grip, head, modes, whole ? null : strip, columns, scroll].filter(Boolean));
         fit();
         settleStrip(strip, slid);
@@ -2084,7 +2087,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       askBox.setAttribute('aria-label', 'Say what to change: ' + title);
       const typing = ask.composer.focused();
       const chips = ask.panel(part, sub);
-      if (ask.composer.element.parentNode === askBox) { askBox.firstElementChild.replaceWith(chips); } else askBox.replaceChildren(chips, ask.composer.element);
+      if (ask.composer.element.parentNode === askBox) { destroyCarousels(askBox.firstElementChild); askBox.firstElementChild.replaceWith(chips); } else { destroyCarousels(askBox); askBox.replaceChildren(chips, ask.composer.element); }
       ask.showComposer(title);
       if (typing) ask.composer.focus();
     }
@@ -2202,7 +2205,6 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
           : warehouse(all, catalogue, place.group)).filter(id => accepts(place, id));
         if (!free.length) continue;
         const adds = node('div', 'cd-addlist');
-        makeCarousel(adds);
         adds.setAttribute('aria-label', 'Add to ' + place.title.toLowerCase());
         for (const id of free) {
           const chip = button('+ ' + name(place.group, id), () => editControls(state => move(draft, state, at, id, place.group, place.key)), 'cd-template cd-add-control');
@@ -2212,6 +2214,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
           adds.append(chip);
         }
         scroll.append(node('div', 'cd-subhead', 'Add a button'), adds);
+        makeCarousel(adds);
       }
       return scroll;
     }
@@ -2479,7 +2482,6 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       if (!cell.ids.length) placed.append(node('li', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
       box.append(placed);
       const adds = node('div', 'cd-addlist');
-      makeCarousel(adds);
       adds.setAttribute('aria-label', 'Add to ' + name.toLowerCase());
       const at = {view, stage, only: api.layout.only};
       const all = rights ? places(effective, view, stage) : [];
@@ -2499,6 +2501,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         adds.append(chip);
       }
       box.append(node('div', 'cd-subhead', 'Add a control'), adds);
+      makeCarousel(adds);
       if (cell.zone !== 'bar') box.append(zoneSettings(component, stage, tree, cell));
       scroll.append(box);
       return scroll;

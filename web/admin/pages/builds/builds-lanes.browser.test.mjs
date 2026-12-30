@@ -65,6 +65,14 @@ try{
   await until(page,()=>Boolean(document.querySelector('.qchip[data-job="task:lane-task-025"]')),'the newest task chip');
   assert.equal((await chips(page)).length,26,'every open task has a chip');
   assert.equal(await page.evaluate(()=>Boolean(document.querySelector('.bq-coming-note'))),false,'nothing left out');
+  if (mobile) {
+   await until(page,()=>{const strip=document.querySelector('.qstrip[data-lane=idle]');return Boolean(strip?.parentElement?.querySelector('.carousel-chevron-right:not([hidden])'));},'the lane carousel chevron');
+   const lane=await page.evaluate(()=>{const strip=document.querySelector('.qstrip[data-lane=idle]'),host=strip.parentElement;return{carousel:strip.classList.contains('carousel'),host:host.classList.contains('carousel-host'),fadeRight:strip.classList.contains('carousel-fade-right'),qchev:document.querySelectorAll('.qchev').length,buttonsInside:[...host.querySelectorAll('.carousel-chevron')].some(b=>strip.contains(b))};});
+   assert.deepEqual(lane,{carousel:true,host:true,fadeRight:true,qchev:0,buttonsInside:false});
+   await page.evaluate(()=>{const strip=document.querySelector('.qstrip[data-lane=idle]');strip.scrollLeft=0;strip.parentElement.querySelector('.carousel-chevron-right').click();});
+   await until(page,()=>document.querySelector('.qstrip[data-lane=idle]').scrollLeft>0,'the lane chevron scrolls the lane');
+   await page.evaluate(()=>{document.querySelector('.qstrip[data-lane=idle]').scrollLeft=0;});
+  }
   // The newest task's card has its Controls.
   await press(page,'.qchip[data-job="task:lane-task-025"]');
   await until(page,()=>Boolean(document.querySelector('[data-card="task:lane-task-025"] button[data-queue="controls"]')),'its Controls');

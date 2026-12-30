@@ -118,19 +118,31 @@ test('chips scroll sideways on one line on a phone and wrap on a desktop', async
   const runs = [{ id: 'r1', session_id: 's1', status: 'completed', created_at: 5, suggestions }];
   const shape = (page) => page.evaluate(() => {
     const strip = document.querySelector('.composer-suggestions');
+    const host = strip.parentElement;
     const boxes = [...strip.children].map((chip) => chip.getBoundingClientRect());
+    const right = host?.querySelector('.carousel-chevron-right');
     return { lines: new Set(boxes.map((box) => Math.round(box.top))).size, first: Math.round(boxes[0].left), scrolls: strip.scrollWidth > strip.clientWidth,
-      page: document.documentElement.scrollWidth <= innerWidth };
+      page: document.documentElement.scrollWidth <= innerWidth, carousel: strip.classList.contains('carousel'),
+      host: host?.classList.contains('carousel-host'), fadeRight: strip.classList.contains('carousel-fade-right'),
+      fadeLeft: strip.classList.contains('carousel-fade-left'), rightShown: Boolean(right && !right.hidden),
+      buttonsInside: Boolean(host && [...host.querySelectorAll('.carousel-chevron')].some((button) => strip.contains(button))) };
   });
   await withPage(PHONE, async (page) => {
     await openWith(page, { runs });
+    await page.waitForFunction(() => {
+      const strip = document.querySelector('.composer-suggestions');
+      return strip?.classList.contains('carousel') && (strip.scrollWidth <= strip.clientWidth || strip.classList.contains('carousel-fade-right'));
+    });
     const found = await shape(page);
     assert.deepEqual([found.lines, found.scrolls, found.page], [1, true, true], JSON.stringify(found));
     assert.ok(found.first >= 8, 'the first chip lines up with the message box, not the screen edge: ' + found.first);
+    assert.deepEqual([found.carousel, found.host, found.fadeRight, found.fadeLeft, found.rightShown, found.buttonsInside], [true, true, true, false, true, false], JSON.stringify(found));
   });
   await withPage({ width: 720, height: 800 }, async (page) => {
     await openWith(page, { runs });
+    await page.waitForFunction(() => document.querySelector('.composer-suggestions')?.classList.contains('carousel'));
     const found = await shape(page);
     assert.deepEqual([found.lines > 1, found.scrolls, found.page], [true, false, true], JSON.stringify(found));
+    assert.deepEqual([found.carousel, found.host, found.fadeRight, found.fadeLeft, found.rightShown], [true, true, false, false, false], JSON.stringify(found));
   });
 });

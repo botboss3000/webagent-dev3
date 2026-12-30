@@ -34,6 +34,9 @@ const FOOTER = (inset) => ({
   primary: { rows: { 1: { left: [], center: ['input'], right: ['send'] } } },
 });
 const INSETS = { 'fixture-docked': 0, 'fixture-inset': 10 };
+const SCROLL_STAGE = { above: { rows: { 1: { controls: ['attach', 'mode', 'models', 'chat-options', 'mic', 'stop', 'new-session', 'agent-avatar', 'agent-name'], wrap: 'scroll', align: 'start' } } },
+  rows: { 1: { left: [], center: ['input'], right: ['send'] } } };
+const SCROLL_FOOTER = { ...FOOTER(0), idle: SCROLL_STAGE, compact: SCROLL_STAGE, primary: SCROLL_STAGE };
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -41,7 +44,8 @@ const server = createServer(async (request, response) => {
   if (url.pathname === '/config/web/styles.json') { response.writeHead(200, { 'content-type': 'application/json' }); return response.end(JSON.stringify({ styles: { flat: { elevation: 0 } } })); }
   if (url.pathname === '/config/web/chat/chat-footer.json') {
     response.writeHead(200, { 'content-type': 'application/json' });
-    return response.end(JSON.stringify(FOOTER(INSETS[url.searchParams.get('agent')] ?? 0)));
+    const agent = url.searchParams.get('agent');
+    return response.end(JSON.stringify(agent === 'scroll' ? SCROLL_FOOTER : FOOTER(INSETS[agent] ?? 0)));
   }
   try {
     const file = path.resolve(WEB, '.' + url.pathname.replace(/^\/web/, ''));
@@ -93,5 +97,33 @@ test('the divider line sits on the bar top edge at any inset, and the band above
     assert.ok(Math.abs(at.divider.right - (at.composer.right - inset)) <= 1, `${agent}: the line ends ${at.composer.right - at.divider.right}px in, not ${inset}px`);
     assert.ok(Math.abs((at.divider.top - at.above.bottom) - 4) <= 1, `${agent}: the band above sits ${at.divider.top - at.above.bottom}px above the line, not 4px`);
   }
+  await page.close();
+});
+
+test('a scrolling row above the composer bar uses the shared carousel and stays inside the page', async () => {
+  const page = await browser.newPage({ viewport: { width: 360, height: 700 } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(() => window.ready === true);
+  await page.evaluate(async () => {
+    document.querySelector('.chat-surface').style.width = '260px';
+    await window.mountComposer(document.getElementById('composer'), 'desktop', 'scroll');
+  });
+  const row = '.composer-zone-above .composer-zone-row[data-wrap="scroll"]';
+  await page.waitForSelector(row);
+  await page.waitForFunction((row) => {
+    const line = document.querySelector(row);
+    return line && line.parentElement.classList.contains('carousel-host') && line.scrollWidth > line.clientWidth + 1
+      && !line.parentElement.querySelector('.carousel-chevron-right')?.hidden;
+  }, row);
+  const seen = await page.evaluate((row) => {
+    const line = document.querySelector(row), host = line.parentElement;
+    return { carousel: line.classList.contains('carousel'), host: host.classList.contains('carousel-host'),
+      fadeRight: line.classList.contains('carousel-fade-right'), buttons: host.querySelectorAll('.carousel-chevron').length,
+      inside: [...host.querySelectorAll('.carousel-chevron')].some((button) => line.contains(button)),
+      page: document.documentElement.scrollWidth <= innerWidth };
+  }, row);
+  assert.deepEqual(seen, { carousel: true, host: true, fadeRight: true, buttons: 2, inside: false, page: true });
+  await page.evaluate((row) => document.querySelector(row).parentElement.querySelector('.carousel-chevron-right').click(), row);
+  await page.waitForFunction((row) => document.querySelector(row).scrollLeft > 0, row);
   await page.close();
 });

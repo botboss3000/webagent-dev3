@@ -9,6 +9,7 @@ import { applyControlBoxes, boxHeight } from '../../components/control-box/contr
 import { createControl } from '../controls/registry.js';
 import { fontStack } from '../../components/appearance/fonts.js';
 import { mountComposerLists } from './composer-lists.js';
+import { destroyCarousels, makeCarousel } from '../../components/carousel/carousel.js';
 
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
 // the field beside its buttons when idle, the field above them in the primary layout.
@@ -340,6 +341,7 @@ function zoneBoxes(host) {
    start, centre or end. */
 function fillZone(box, name, zone, mounted, profile, used) {
   if (!box) return;
+  destroyCarousels(box);
   box.replaceChildren();
   box.hidden = !zone?.rows?.length;
   if (box.hidden) return;
@@ -365,6 +367,7 @@ function fillZone(box, name, zone, mounted, profile, used) {
     }
     if (line.childElementCount) box.append(line);
     if (!side && row.surface) void paintSurface(line, { style: 'plain', ...row.surface }, profile);
+    if (!side && row.wrap === 'scroll' && line.childElementCount) makeCarousel(line);
   }
   if (zone.surface) void paintSurface(box, { style: 'plain', ...zone.surface }, profile);
   box.hidden = !box.childElementCount;

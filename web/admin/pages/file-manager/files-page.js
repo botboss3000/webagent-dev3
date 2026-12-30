@@ -2068,7 +2068,7 @@ function initTabCarousel() {
     prev.addEventListener('click', () => { bar.scrollBy({ left: -SCROLL_STEP, behavior: 'smooth' }); });
     next.addEventListener('click', () => { bar.scrollBy({ left:  SCROLL_STEP, behavior: 'smooth' }); });
     bar.addEventListener('scroll', updateTabCarousel, { passive: true });
-    makeCarousel(bar, { chevrons: false }); // its own buttons stand beside it
+    makeCarousel(bar, { fade: false, chevrons: false }); // its own buttons stand beside it
 
     // Auto-scroll while dragging a tab past either edge
     [c.prev, c.next].forEach((id) => {

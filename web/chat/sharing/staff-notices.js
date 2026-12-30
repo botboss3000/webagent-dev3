@@ -62,7 +62,8 @@ export function mountStaffNotices({ surface, band, client, people, user, opened 
         const { text, stale } = helpError(error);
         const told = node('p', 'chat-action-message', text);
         told.setAttribute('role', 'alert');
-        at.querySelector('.chat-action-actions').before(told);
+        const actions = at.querySelector('.chat-action-actions');
+        (actions.closest('.carousel-host') || actions).before(told);
         if (stale) await people.refresh().catch(() => {});
       } finally { for (const button of buttons) button.disabled = false; }
     };

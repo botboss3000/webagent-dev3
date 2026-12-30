@@ -313,3 +313,36 @@ test('fenced code blocks keep typed markers and bullet lines as written, and res
     assert.equal(await stored(page), '```code```\n- store', 'a one-line backtick run opens no fence');
   });
 });
+
+test('a narrow toolbar scrolls as a shared carousel and its chevrons keep the caret', async () => {
+  await withPage(async (page) => {
+    await page.evaluate(() => { document.querySelector('#host').style.width = '200px'; });
+    await mount(page, { value: 'x' });
+    await area(page).click();
+    await page.evaluate(() => {
+      window.editor.area.focus();
+      const range = document.createRange();
+      range.selectNodeContents(window.editor.area);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      window.editor.element.setAttribute('data-bar-open', '');
+    });
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('.rte-bar');
+      return bar?.parentElement?.classList.contains('carousel-host') && bar.scrollWidth > bar.clientWidth + 1
+        && !bar.parentElement.querySelector('.carousel-chevron-right')?.hidden;
+    });
+    const seen = await page.evaluate(() => {
+      const bar = document.querySelector('.rte-bar'), host = bar.parentElement;
+      return { carousel: bar.classList.contains('carousel'), host: host.classList.contains('carousel-host'),
+        fadeRight: bar.classList.contains('carousel-fade-right'), buttons: host.querySelectorAll('.carousel-chevron').length,
+        inside: [...host.querySelectorAll('.carousel-chevron')].some((button) => bar.contains(button)) };
+    });
+    assert.deepEqual(seen, { carousel: true, host: true, fadeRight: true, buttons: 2, inside: false });
+    await page.locator('.carousel-chevron-right').click();
+    await page.waitForFunction(() => document.querySelector('.rte-bar').scrollLeft > 0);
+    await page.locator('[data-tool="bold"]').click();
+    assert.equal(await stored(page), '**x**', 'the selection survives the chevron press');
+  });
+});

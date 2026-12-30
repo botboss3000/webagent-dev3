@@ -681,7 +681,7 @@ export function createAsk(host) {
         composer.focus();
       }, 'cd-ask-put-back').title = text;
     }
-    for (const strip of [row, next]) if (strip.childElementCount) { makeCarousel(strip); box.append(strip); }
+    for (const strip of [row, next]) if (strip.childElementCount) { box.append(strip); makeCarousel(strip); }
     return box;
   }
 

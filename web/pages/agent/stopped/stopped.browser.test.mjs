@@ -88,6 +88,13 @@ for (const size of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phon
           await card.getByText('Still stopped: Agent database is missing').waitFor();
           await button.click();
           await page.waitForSelector('.agent-page-tabs', { state: 'attached' });
+          await page.waitForFunction(() => document.querySelector('.agent-page-tabs')?.parentElement?.classList.contains('carousel-host'));
+          const tabs = await page.evaluate(() => {
+            const strip = document.querySelector('.agent-page-tabs'), host = strip.parentElement;
+            return { carousel: strip.classList.contains('carousel'), host: host.classList.contains('carousel-host'),
+              buttons: host.querySelectorAll('.carousel-chevron').length };
+          });
+          assert.deepEqual(tabs, { carousel: true, host: true, buttons: 2 });
           assert.equal(await card.count(), 0);
           assert.equal(checks, 2);
         }

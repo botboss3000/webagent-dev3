@@ -1,4 +1,5 @@
 import { icon } from '../../components/icon/icon.js';
+import { makeCarousel } from '../../components/carousel/carousel.js';
 import { kindOf, PAGE_EVENT } from './row-kinds.js';
 import { fillText } from './text.js';
 import { contextRemedyCard } from './context-remedy.js';
@@ -83,9 +84,10 @@ export function noticeRow(message, how, host = null) {
     // re-runs the run's message on the session's current model and effort (changed while the
     // run was stopped included), without writing a new message and without any resume note
     // entering the model's context.
+    let actions = null;
     if (notice.resumable && surface?.chatClient && message.run_id) {
       const note = (text) => surface.dispatchEvent(new CustomEvent('chat:note', { detail: { message: text } }));
-      const actions = document.createElement('div');
+      actions = document.createElement('div');
       // The same row the decision cards use, so the control lands bottom-right with the
       // shared button styling (panels.css `chat-action-actions`).
       actions.className = 'chat-action-actions';
@@ -129,6 +131,7 @@ export function noticeRow(message, how, host = null) {
       note: (text) => surface.dispatchEvent(new CustomEvent('chat:note', { detail: { message: text } })),
     });
     row.append(remedy || card);
+    if (actions && !remedy) makeCarousel(actions);
     return row;
   }
   // A passed build audit, written for the user; the agent never reads it.

@@ -10,7 +10,7 @@ import { isLive } from '../controls/session-dropdown/row.js';
 import { paintSurface } from '../../components/appearance/appearance.js';
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { fontStack } from '../../components/appearance/fonts.js';
-import { makeCarousel } from '../../components/carousel/carousel.js';
+import { carouselHost, makeCarousel } from '../../components/carousel/carousel.js';
 import { activityState, promptsFor, suggestionChip } from '../controls/run-activity/run-activity.js';
 import { looking } from '../../push/looking.js';
 
@@ -71,6 +71,7 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', 'Suggested next prompts');
   const stopCarousel = makeCarousel(chips);
+  const chipsHost = carouselHost(chips);
   let latest = [], noting = false, shown = '', statusRead = '';
   // Sets the run-activity control's state from the newest run and redraws its suggestions.
   const paintActivity = () => {
@@ -93,8 +94,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     if (!slot) holder.remove();
     else if (holder.parentElement !== slot) slot.append(holder);
     const tray = composer.querySelector('.composer-suggestions-slot');
-    if (!tray) chips.remove();
-    else if (chips.parentElement !== tray) tray.append(chips);
+    if (!tray) chipsHost.remove();
+    else if (chipsHost.parentElement !== tray) tray.append(chipsHost);
     paintActivity();
   };
   const follow = new MutationObserver(place);

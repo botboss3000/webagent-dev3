@@ -11,7 +11,6 @@
              .datatable-lead, .datatable-main, .datatable-end   the cells that stay in place
              .datatable-extra     a cell that a view of the table may leave out
            .datatable-body        what an open row shows, always as wide as the view
-       .datatable-mark            behind the list: the tint of the row under the pointer (fitDataTable adds it)
        .datatable-foot            the footer, outside what scrolls */
 .datatable {
   --dt-row-h: 40px;
@@ -35,8 +34,8 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--dt-least, 0px) var(--dt-pin-right, 0px);
   container: datatable / inline-size;
-  scroll-padding-inline: var(--wa-fade-left-at, 0px) var(--wa-fade-right-at, 0px);   /* what takes the focus is not left under them */
 }
 /* With nothing to scroll to, no room is kept for a bar (the shared scrollbar keeps it with !important). */
 .datatable > .datatable-list.is-fitting { overflow-x: hidden !important; }
@@ -60,15 +59,10 @@
 /* A row's own tint is named, so that the cells that stay in place can wear it over their ground. */
 .datatable .datatable-list.datatable-list .datatable-row { background: var(--dt-tint, transparent); }
 @media (hover: hover) { .datatable .datatable-item:not(.datatable-head) > .datatable-row:hover { --dt-tint: rgba(var(--brand-rgb), 0.04); } }
-/* While the list fades at a side, its rows leave their tint to .datatable-mark, which stands behind the
-   list at the same place: the cells fade and the tint runs on to the edge. */
-.datatable .datatable-list.datatable-list[data-wa-fading-x] .datatable-row { background: none; }
-.datatable-mark { display: none; position: absolute; left: 0; right: 0; pointer-events: none; }
-.datatable-mark:not([hidden]):has(+ .datatable-list[data-wa-fading-x]) { display: block; }
 
 /* The columns that stay in place while the others scroll under them. Their shadows cover the row's
    padding and the gaps beside them, with a few px to spare: at a zoomed page or a fractional screen
-   scale a cell can end a px short of where the fade begins, and what scrolls would show there. */
+   scale a cell can end a px short of where the scroll area begins, and what scrolls would show there. */
 .datatable .datatable-list.datatable-list:not(.is-fitting) .datatable-row { transition: none; }
 .datatable .datatable-list.datatable-list:not(.is-fitting) .datatable-row > :is(.datatable-lead, .datatable-main, .datatable-end) {
   --dt-ground: linear-gradient(var(--dt-tint, transparent), var(--dt-tint, transparent)), var(--dt-surface);
@@ -84,8 +78,6 @@
 .datatable .datatable-list.datatable-list:not(.is-fitting) .datatable-row > .datatable-main { left: var(--dt-text-x); }
 /* In a narrow view it gives way as the others scroll in (--dt-shift follows the scroll), down to --dt-least. */
 .datatable .datatable-list.datatable-list.is-narrow:not(.is-fitting) .datatable-row > .datatable-main { width: max(var(--dt-least, 0px), 100% - var(--dt-shift, 0px)); }
-.datatable .datatable-list.is-giving { --wa-fade-left: 0px; }
-.datatable .datatable-list.is-narrow[data-wa-right] { --wa-fade-right: min(var(--wa-fade-size, 0px), var(--dt-into, 0px)); }
 .datatable .datatable-list.datatable-list:not(.is-fitting) .datatable-row > .datatable-main { box-shadow: calc(-1 * var(--dt-gap)) 0 var(--dt-tint, transparent), var(--dt-gap) 0 var(--dt-tint, transparent), calc(-1 * var(--dt-gap)) 0 var(--dt-surface), var(--dt-gap) 0 var(--dt-surface); }
 .datatable:not(.has-lead) .datatable-list.datatable-list:not(.is-fitting) .datatable-row > .datatable-main { box-shadow: calc(-4px - var(--dt-inset)) 0 var(--dt-tint, transparent), var(--dt-gap) 0 var(--dt-tint, transparent), calc(-4px - var(--dt-inset)) 0 var(--dt-surface), var(--dt-gap) 0 var(--dt-surface); }
 .datatable .datatable-list.datatable-list:not(.is-fitting) .datatable-row > .datatable-lead { left: var(--dt-inset); z-index: 2; box-shadow: calc(-4px - var(--dt-inset)) 0 var(--dt-tint, transparent), var(--dt-gap) 0 var(--dt-tint, transparent), calc(-4px - var(--dt-inset)) 0 var(--dt-surface), var(--dt-gap) 0 var(--dt-surface); }

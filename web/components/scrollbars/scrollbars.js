@@ -13,13 +13,11 @@
      fit carries data-wa-fading, and data-wa-above and data-wa-below while content lies past
      its top or bottom; the styles fade that edge. data-wa-fade="off" on a scroller or anything
      around it turns it off there (a page's meta `scrollFade: false` does that for the page);
-     data-wa-fade="on" asks for it on one scroller. A sideways scroller (.wa-scroll-x) fades only
-     when it asks that way itself, as the data table does: data-wa-fading-x, with data-wa-left and
-     data-wa-right while content lies past its left or right. A bar pinned to an edge (a sticky table
-     head, the save pill) stays whole and the content fades beside it. The fade is a mask over
-     the whole box, so two kinds are left out by themselves: a box that paints its own
-     background, frame or shadow (a menu, a card), and a scroller while a fixed layer inside it
-     is open, which the mask would cut off.
+     data-wa-fade="on" asks for it on one painted vertical scroller. Sideways scrollers keep their
+     own carousel masks instead. A bar pinned to an edge (a sticky table head, the save pill) stays
+     whole and the content fades beside it. The fade is a mask over the whole box, so two kinds
+     are left out by themselves: a box that paints its own background, frame or shadow (a menu, a
+     card), and a scroller while a fixed layer inside it is open, which the mask would cut off.
    - Firefox (fine pointer): Firefox offers only auto/thin widths and its overlay bars fade
      when idle, so each scroller's native bar is hidden and the same persistent thumb is
      drawn as a positioned child, keeping the scroller's own clipping and stacking. */
@@ -139,15 +137,7 @@ function pastEdges(top, view, content) {
     for (const layer of layers) if (cutOff(el, layer)) return true;
     return false;
   }
-  function sideEdges(el) {
-    const view = el.clientWidth, {above: left, below: right} = pastEdges(el.scrollLeft, view, el.scrollWidth);
-    const on = view >= LEAST && (left || right) && !covered(el);
-    el.toggleAttribute('data-wa-fading-x', on);
-    el.toggleAttribute('data-wa-left', on && left);
-    el.toggleAttribute('data-wa-right', on && right);
-  }
   function edges(el) {
-    if (el.classList.contains('wa-scroll-x')) { sideEdges(el); return; }
     const view = el.clientHeight, {above, below} = pastEdges(el.scrollTop, view, el.scrollHeight);
     const on = view >= LEAST && (above || below) && !covered(el);
     const depth = {top: 0, bottom: 0};
@@ -170,14 +160,13 @@ function pastEdges(top, view, content) {
   }
   function fade(el, cs) {
     const choice = el.closest('[data-wa-fade]')?.dataset.waFade;
-    const asked = el.dataset.waFade === 'on', axis = el.classList.contains('wa-scroll-y') ? 'y' : asked && el.classList.contains('wa-scroll-x') ? 'x' : '';
-    const on = el.isConnected && !!axis && choice !== 'off'
+    const asked = el.dataset.waFade === 'on';
+    const on = el.isConnected && el.classList.contains('wa-scroll-y') && choice !== 'off'
       && el !== document.body && el !== document.documentElement && (asked || !paintsBox(cs));
-    const kept = axis === 'x' ? 'data-wa-fading-x' : 'data-wa-fading', turned = faded.has(el) && el.matches('[data-wa-fading], [data-wa-fading-x]') && !el.hasAttribute(kept);
-    if (on === faded.has(el) && !turned) return;
+    if (on === faded.has(el)) return;
     if (faded.has(el)) {
       faded.get(el).disconnect(); faded.delete(el);
-      for (const name of ['data-wa-fading', 'data-wa-above', 'data-wa-below', 'data-wa-fading-x', 'data-wa-left', 'data-wa-right']) el.removeAttribute(name);
+      for (const name of ['data-wa-fading', 'data-wa-above', 'data-wa-below']) el.removeAttribute(name);
       for (const edge of ['top', 'bottom']) setDepth(el, edge, 0);
     }
     if (!on) return;
@@ -215,7 +204,7 @@ function pastEdges(top, view, content) {
     const sticks = cs.position === 'sticky' && {top: cs.top !== 'auto', bottom: cs.bottom !== 'auto'};
     if (sticks && (sticks.top || sticks.bottom)) pins.set(el, sticks); else pins.delete(el);
     if (cs.position === 'fixed') layers.add(el); else layers.delete(el);
-    if (kind === 'wa-scroll-y' || (kind && el.dataset.waFade === 'on') || faded.has(el)) fade(el, cs);
+    if (kind === 'wa-scroll-y' || faded.has(el)) fade(el, cs);
   }
   const pending = new Set();
   let timer = 0;
@@ -250,7 +239,7 @@ function pastEdges(top, view, content) {
         continue;
       }
       const changed = r.type === 'attributes' ? [r.target] : [...r.addedNodes].filter(n => n.nodeType === 1);
-      const masked = changed.length > 0 && faded.size > 0 && r.target.closest?.('[data-wa-fading], [data-wa-fading-x]');
+      const masked = changed.length > 0 && faded.size > 0 && r.target.closest?.('[data-wa-fading]');
       for (const n of changed) {
         queue(n);
         if (masked || layers.has(n)) touched.add(n);

@@ -1,10 +1,34 @@
 /* Horizontal carousel strip (carousel.js): scrolls sideways, no scrollbar, no native bounce. */
 .carousel { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: none; scrollbar-width: none; }
 .carousel::-webkit-scrollbar { display: none; }
-/* A chevron over each edge that hides items; it sticks to the edge and takes no room among them. */
-.carousel.can-scroll-left::before,
-.carousel.can-scroll-right::after { position: sticky; z-index: 2; flex: none; align-self: center; box-sizing: border-box; width: 26px; height: 26px;
-  display: inline-flex; align-items: center; justify-content: center; padding-bottom: 2px; border: var(--border-width) solid var(--border); border-radius: 50%;
-  background: var(--bg-elev); color: var(--fg-2); font-size: 17px; line-height: 1; cursor: pointer; box-shadow: 0 1px 4px color-mix(in srgb, #000 22%, transparent); }
-.carousel.can-scroll-left::before { content: '‹'; content: '‹' / ''; left: 0; margin-right: calc(-26px - var(--carousel-gap, 0px)); }
-.carousel.can-scroll-right::after { content: '›'; content: '›' / ''; right: 0; margin-left: calc(-26px - var(--carousel-gap, 0px)); }
+
+/* The alpha mask fades only a side that hides items; it paints no colour, so any surface works. */
+.carousel.carousel-fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--carousel-fade, 32px));
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--carousel-fade, 32px));
+}
+.carousel.carousel-fade-right {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 var(--carousel-fade, 32px));
+  mask-image: linear-gradient(to left, transparent 0, #000 var(--carousel-fade, 32px));
+}
+.carousel.carousel-fade-left.carousel-fade-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--carousel-fade, 32px), #000 calc(100% - var(--carousel-fade, 32px)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--carousel-fade, 32px), #000 calc(100% - var(--carousel-fade, 32px)), transparent 100%);
+}
+
+/* Holds the strip and its overlay chevrons, which stay outside the strip's fade mask. */
+.carousel-host { position: relative; display: flex; align-items: stretch; min-width: 0; }
+.carousel-host > .carousel { flex: 1 1 auto; min-width: 0; }
+
+/* A transparent chevron over a faded edge, sized to the row and present only while that side scrolls. */
+.carousel-chevron {
+  position: absolute; top: 0; bottom: 0; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box; width: var(--carousel-chevron-box, 32px); padding: 0; border: 0; background: none;
+  color: var(--fg-2); cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
+}
+.carousel-chevron[hidden] { display: none; }
+.carousel-chevron-left { left: 0; }
+.carousel-chevron-right { right: 0; }
+.carousel-chevron:hover { color: var(--fg-1); }
+.carousel-chevron:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-sm, 6px); }
+.carousel-chevron svg { display: block; flex: none; }

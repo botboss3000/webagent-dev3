@@ -95,6 +95,44 @@ try {
     assert.equal('save_example' in await press(page, 'Approve'), false);
     await page.close();
   }
+  // A narrow card with many long choices starts at its end inside the shared carousel and scrolls back.
+  const narrow = await browser.newPage({ viewport: { width: 300, height: 600 } });
+  await narrow.goto('http://127.0.0.1:' + server.address().port + '/');
+  await narrow.evaluate(async () => {
+    const { createChatAction } = await import('/web/chat/core/approval-card.js');
+    document.body.replaceChildren(createChatAction({ title: 'Many choices', actions: [
+      { label: 'Approve this long action', kind: 'approve', run: () => {} },
+      { label: 'Another long choice', kind: 'neutral', run: () => {} },
+      { label: 'Third long choice', kind: 'neutral', run: () => {} },
+      { label: 'Deny this long action', kind: 'deny', run: () => {} },
+    ] }));
+  });
+  await narrow.waitForSelector('.chat-action-actions');
+  await narrow.waitForFunction(() => {
+    const strip = document.querySelector('.chat-action-actions'), host = strip.parentElement;
+    return strip.scrollWidth > strip.clientWidth + 1 && strip.scrollLeft > 0 && host.classList.contains('carousel-host')
+      && strip.classList.contains('carousel-fade-left') && !host.querySelector('.carousel-chevron-left')?.hidden;
+  });
+  const row = await narrow.evaluate(() => {
+    const strip = document.querySelector('.chat-action-actions'), host = strip.parentElement;
+    const left = host.querySelector('.carousel-chevron-left'), right = host.querySelector('.carousel-chevron-right');
+    return { scrollLeft: strip.scrollLeft, max: strip.scrollWidth - strip.clientWidth, fadeLeft: strip.classList.contains('carousel-fade-left'),
+      fadeRight: strip.classList.contains('carousel-fade-right'), leftShown: !left.hidden, rightHidden: right.hidden,
+      buttonsInside: [...host.querySelectorAll('.carousel-chevron')].some((button) => strip.contains(button)) };
+  });
+  assert.ok(row.max > 1, 'the choices overflow the narrow card');
+  assert.ok(Math.abs(row.scrollLeft - row.max) <= 2, 'the row still starts scrolled to its end');
+  assert.equal(row.fadeLeft, true);
+  assert.equal(row.fadeRight, false);
+  assert.equal(row.leftShown, true);
+  assert.equal(row.rightHidden, true);
+  assert.equal(row.buttonsInside, false);
+  await narrow.locator('.carousel-chevron-left').click();
+  await narrow.waitForFunction(() => {
+    const strip = document.querySelector('.chat-action-actions');
+    return strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 10;
+  });
+  await narrow.close();
   console.log('approval card: ok');
 } finally {
   await browser?.close();

@@ -41,7 +41,7 @@ export const components = [
   {
     id: 'carousel',
     title: 'Carousel',
-    summary: 'Sideways-scrolling strip of tabs or chips; chevrons at the edges and the mouse wheel scroll it, pulling past an end rubber-bands within its own edges.',
+    summary: 'Sideways-scrolling strip of tabs or chips; horizontal wheel and trackpad scroll it while vertical gestures scroll the page, pulling past an end rubber-bands within its own edges, and edge fades with transparent row-sized chevrons appear only on sides that still hide items (fade and chevrons can each be turned off).',
     css: 'carousel/carousel.css',
     js: 'carousel/carousel.js',
     group: 'block',
@@ -215,7 +215,7 @@ export const components = [
   {
     id: 'scrollbars',
     title: 'Scrollbars',
-    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar. It also fades at its top or bottom while content lies past that edge, unless data-wa-fade="off" is set on it or around it; a sideways scroller fades at its left or right when it sets data-wa-fade="on".',
+    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar. It also fades a vertical scroller at its top or bottom while content lies past that edge, unless data-wa-fade="off" is set on it or around it; sideways scrollers use the shared carousel\'s edge mask.',
     css: 'scrollbars/scrollbars.css',
     js: 'scrollbars/scrollbars.js',
     group: 'behaviour',

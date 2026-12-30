@@ -37,8 +37,11 @@
 .chat-action-plan li+li{margin-top:2px}
 /* One row of buttons at the card's right edge, each its own width; a row wider than the card scrolls
    sideways (chat-action-panel.js starts it at its end, where the main act is). The first button's
-   auto margin right-aligns the row without hiding what overflows. */
-.chat-action-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-top:12px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:-16px;padding-inline:16px;scroll-padding-inline:16px}
+   auto margin right-aligns the row without hiding what overflows. The carousel wrapper carries the
+   card-edge bleed so the fade mask and overlay chevrons sit at the card's edges. */
+.carousel-host:has(> .chat-action-actions){margin-inline:-16px;margin-top:12px}
+.chat-action-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-top:12px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none;padding-inline:16px;scroll-padding-inline:16px}
+.carousel-host > .chat-action-actions{margin-top:0}
 .chat-action-actions::-webkit-scrollbar{display:none}
 .chat-action-actions>*{flex:none;white-space:nowrap;scroll-snap-align:end}
 .chat-action-actions>:first-child{margin-left:auto}
@@ -196,7 +199,7 @@ body.kb-open:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[typ
 }
 
 /* A card whose decision is being sent. */
-#chat-action-panel .chat-action[aria-busy="true"] .chat-action-actions {
+#chat-action-panel .chat-action[aria-busy="true"] > .carousel-host {
   opacity: 0.6;
 }
 /* Panel surfaces. Every panel in the transcript (to-do, status, choice, form) and every card above
@@ -229,6 +232,7 @@ body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,
 #chat-action-panel .chat-action-report-box p{margin:4px 0}
 #chat-action-panel .chat-action-report-more{margin-top:2px;font-size:.8em;text-align:right;opacity:.8}
 #chat-action-panel .chat-action-report-more[hidden]{display:none}
+#chat-action-panel .chat-action-report-card > .carousel-host{margin-inline:0}
 #chat-action-panel .chat-action-report-card .chat-action-actions{flex-wrap:wrap;justify-content:flex-start;overflow:visible;margin-inline:0;padding-inline:0}
 #chat-action-panel .chat-action-report-card .chat-action-actions>:first-child{margin-left:0}
 /* /login and /signup (core/sign-in-panel.js): the sidebar's form on a card, scrolling inside it where the
@@ -236,4 +240,5 @@ body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,
 #chat-action-panel .chat-action-sign-in{max-height:var(--chat-action-room,70dvh);overflow-y:auto}
 #chat-action-panel .chat-action-sign-in .account-sign-in{margin-top:4px}
 /* Room for the focus ring, which the row's sideways scrolling would cut off. */
-#chat-action-panel .chat-action-sign-in>.chat-action-actions{margin-top:6px;padding-block:6px}
+#chat-action-panel .chat-action-sign-in>.carousel-host{margin-top:6px}
+#chat-action-panel .chat-action-sign-in>.carousel-host>.chat-action-actions{padding-block:6px}

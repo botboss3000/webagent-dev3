@@ -30,7 +30,8 @@ for(const mobile of [false,true])for(const light of [false,true])test(`shared no
  assert.equal(await p.locator('body').innerText().then(x=>x.includes('PRIVATE_ARGUMENT')),false);
  assert.equal(await p.getByRole('button',{name:'Resume run',exact:true}).count(),0);
  const styles=await p.locator('.chat-action:not([hidden])').evaluateAll(nodes=>nodes.map(n=>{const s=getComputedStyle(n);return [s.border,s.borderRadius,s.backgroundColor,s.padding,s.fontSize];}));assert.ok(styles.length>=5);for(const style of styles)assert.deepEqual(style,styles[0]);
- assert.equal(await p.locator('#chat-action-panel button:not(.chat-action-action):not(.chat-action-detail-toggle):not(.chat-action-copy)').count(),0);
+ assert.equal(await p.locator('#chat-action-panel button:not(.chat-action-action):not(.chat-action-detail-toggle):not(.chat-action-copy):not(.carousel-chevron)').count(),0);
+ assert.ok(await p.locator('#chat-action-panel .carousel-host > .carousel-chevron').count()>0,'action rows use the shared carousel');
  // The expanded recovery arguments carry a Copy control pinned inside the top-right of their code block.
  await p.locator('.recovery-call-details > summary').first().click();const code=p.locator('.recovery-details .chat-action-code').first();assert.equal(await code.locator('.chat-action-copy').count(),1);
  const [box,btn]=await Promise.all([code.boundingBox(),code.locator('.chat-action-copy').boundingBox()]);

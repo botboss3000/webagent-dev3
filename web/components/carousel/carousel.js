@@ -1,14 +1,17 @@
-// Horizontal carousel: a strip of tabs or chips that scrolls sideways. A mouse wheel scrolls it
-// sideways too, and pulling past the first or last item stretches it on the shared rubber band
-// (edge profile, config/web/rubber-band.json) and springs it back, clipped to the strip's own edges.
-// While items are hidden past an edge, a chevron stands there and a press on it scrolls that way.
-// The chevrons are drawn by carousel.css (::before and ::after, taking no room), so the strip's
-// children stay the caller's own; `chevrons: false` is for a page with its own scroll buttons.
-// Returns a teardown.
+// Horizontal carousel: a strip of tabs or chips that scrolls sideways. Horizontal wheel and
+// trackpad gestures scroll it sideways and pulling past the first or last item stretches it on the
+// shared rubber band (edge profile, config/web/rubber-band.json) and springs it back, clipped to
+// the strip's own edges. Vertical wheel and trackpad gestures pass through to the page. While
+// items are hidden past an edge, an alpha mask fades that side and a transparent chevron button
+// stands over the faded edge; pressing it scrolls that way. `fade: false` and `chevrons: false`
+// turn either off independently. The buttons live in a wrapper beside the strip, outside the
+// mask, and take no width from the strip. Returns a teardown.
 
 import { overscroll } from '../rubber-band/rubber-band.js';
+import { icon } from '../icon/icon.js';
 
 const STYLE = new URL('./carousel.css', import.meta.url).href;
+const stops = new WeakMap();
 
 function addStyle() {
   if (document.querySelector(`link[href="${STYLE}"]`)) return;
@@ -18,12 +21,22 @@ function addStyle() {
   document.head.append(link);
 }
 
-// How far in from an edge (px) a press on the strip itself counts as its chevron.
-const CHEVRON_PX = 34;
 // A press on a chevron scrolls this share of the strip's width.
 const STEP = 0.75;
 
-export function makeCarousel(strip, { chevrons = true } = {}) {
+/** The element a caller should append when the carousel wrapped its strip for overlay buttons. */
+export function carouselHost(strip) {
+  return strip?.parentElement?.hasAttribute?.('data-carousel-host') ? strip.parentElement : strip;
+}
+
+/** Tears down every carousel inside a subtree (or the element itself) before its DOM is replaced. */
+export function destroyCarousels(root) {
+  if (!root?.querySelectorAll) return;
+  const strips = root.matches?.('[data-carousel]') ? [root, ...root.querySelectorAll('[data-carousel]')] : [...root.querySelectorAll('[data-carousel]')];
+  for (const strip of strips) stops.get(strip)?.();
+}
+
+export function makeCarousel(strip, { fade = true, chevrons = true } = {}) {
   if (!strip || strip.dataset.carousel) return () => {};
   strip.dataset.carousel = '1';
   strip.classList.add('carousel');
@@ -31,60 +44,118 @@ export function makeCarousel(strip, { chevrons = true } = {}) {
   // A tab reorder owns the touch while a tab is being dragged.
   const pull = overscroll(strip, { axis: 'x', confine: true, busy: () => Boolean(strip.querySelector('.dragging')) });
 
-  // Wheel or trackpad: the dominant axis, so a plain mouse wheel scrolls the strip sideways.
+  // Only horizontal-dominant wheel or trackpad gestures belong to the strip. A purely vertical
+  // gesture returns without preventing default; a vertical-dominant diagonal is sent to the nearest
+  // vertical scroller, because the browser would otherwise apply its horizontal component here.
   const onWheel = (event) => {
-    const dx = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (!dx || pull.wheel(dx, event)) return;
-    strip.scrollBy({ left: dx, behavior: 'instant' });
+    const dx = event.deltaX, dy = event.deltaY;
+    if (!dx) return;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      if (pull.wheel(dx, event)) return;
+      strip.scrollBy({ left: dx, behavior: 'instant' });
+      event.preventDefault();
+      return;
+    }
+    if (!dy) return;
     event.preventDefault();
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
+    const by = dy * scale;
+    for (let el = strip.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      const overflow = getComputedStyle(el).overflowY;
+      if (!/(auto|scroll)/.test(overflow) || el.scrollHeight <= el.clientHeight + 1) continue;
+      const next = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, el.scrollTop + by));
+      if (next !== el.scrollTop) { el.scrollTop = next; return; }
+    }
+    window.scrollBy(0, by);
   };
 
   strip.addEventListener('wheel', onWheel, { passive: false });
-  const stopChevrons = chevrons ? addChevrons(strip) : () => {};
-  return () => {
+
+  let host = null;
+  if (chevrons) {
+    host = document.createElement('div');
+    host.className = 'carousel-host';
+    host.dataset.carouselHost = '';
+    const parent = strip.parentNode;
+    if (parent) parent.insertBefore(host, strip);
+    host.append(strip);
+  }
+
+  const stopPaint = fade || chevrons ? addPaint(strip, { host, fade, chevrons }) : () => {};
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
     strip.removeEventListener('wheel', onWheel);
-    stopChevrons();
+    stopPaint();
     pull.destroy();
     delete strip.dataset.carousel;
+    strip.classList.remove('carousel', 'carousel-fade-left', 'carousel-fade-right');
+    if (host) {
+      if (strip.parentNode === host) {
+        if (host.parentNode) host.replaceWith(strip);
+        else host.removeChild(strip);
+      }
+      host.remove();
+    }
+    stops.delete(strip);
   };
+  stops.set(strip, stop);
+  return stop;
 }
 
-function addChevrons(strip) {
+function addPaint(strip, { host, fade, chevrons }) {
+  const buttons = [];
+  let left = null, right = null;
+  if (chevrons) {
+    for (const [side, label] of [['left', 'Scroll left'], ['right', 'Scroll right']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'carousel-chevron carousel-chevron-' + side;
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      button.innerHTML = icon(side === 'left' ? 'chevron-left' : 'chevron', 22);
+      button.hidden = true;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const way = side === 'left' ? -1 : 1;
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        strip.scrollBy({ left: way * strip.clientWidth * STEP, behavior: still ? 'instant' : 'smooth' });
+      });
+      host.append(button);
+      buttons.push(button);
+      if (side === 'left') left = button; else right = button;
+    }
+  }
   let frame = 0;
   const paint = () => {
     frame = 0;
-    const left = strip.scrollLeft > 2;
-    const right = strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 2;
-    // The items' own spacing, which the chevrons take back so that they add no width.
-    if (left || right) strip.style.setProperty('--carousel-gap', getComputedStyle(strip).columnGap.replace('normal', '0px'));
-    strip.classList.toggle('can-scroll-left', left);
-    strip.classList.toggle('can-scroll-right', right);
+    const canLeft = strip.scrollLeft > 2;
+    const canRight = strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 2;
+    if (fade) {
+      strip.classList.toggle('carousel-fade-left', canLeft);
+      strip.classList.toggle('carousel-fade-right', canRight);
+    }
+    if (chevrons) {
+      const height = Math.round(strip.getBoundingClientRect().height);
+      host.style.setProperty('--carousel-chevron-box', Math.max(28, Math.min(44, height || 32)) + 'px');
+      left.hidden = !canLeft;
+      right.hidden = !canRight;
+    }
   };
   const later = () => { frame ||= requestAnimationFrame(paint); };
-  // The chevrons are the strip's own drawing, so a press on one has the strip itself as its target.
-  const onClick = (event) => {
-    if (event.target !== strip) return;
-    const box = strip.getBoundingClientRect();
-    const way = strip.classList.contains('can-scroll-left') && event.clientX < box.left + CHEVRON_PX ? -1
-      : strip.classList.contains('can-scroll-right') && event.clientX > box.right - CHEVRON_PX ? 1 : 0;
-    if (!way) return;
-    event.stopPropagation();
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    strip.scrollBy({ left: way * strip.clientWidth * STEP, behavior: still ? 'instant' : 'smooth' });
-  };
   const size = new ResizeObserver(later);
   size.observe(strip);
   const items = new MutationObserver(later);
   items.observe(strip, { childList: true, subtree: true, characterData: true });
   strip.addEventListener('scroll', later, { passive: true });
-  strip.addEventListener('click', onClick);
   later();
   return () => {
     cancelAnimationFrame(frame);
     size.disconnect();
     items.disconnect();
     strip.removeEventListener('scroll', later);
-    strip.removeEventListener('click', onClick);
-    strip.classList.remove('can-scroll-left', 'can-scroll-right');
+    for (const button of buttons) button.remove();
+    strip.classList.remove('carousel-fade-left', 'carousel-fade-right');
   };
 }

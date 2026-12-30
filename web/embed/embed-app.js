@@ -21,6 +21,7 @@ import { createSuggestionStore } from './triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
 import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
+import { carouselHost, makeCarousel } from '../components/carousel/carousel.js';
 
 installSelectLists();
 installHoverTips();
@@ -326,7 +327,9 @@ strip.className = 'wa-suggestions';
 strip.setAttribute('aria-label', 'Suggestions');
 // First in the composer's footer (a column pinned to the bottom), so the chips sit just above
 // the message box.
-root.querySelector('#composer')?.prepend(strip);
+const composer = root.querySelector('#composer');
+composer?.prepend(strip);
+if (composer) makeCarousel(strip);
 const starters = starterList(descriptor.welcome);
 // Starters show only while the chat is empty, first in the row; page suggestions with the same
 // text are not repeated, and a phone shows at most four chips.
@@ -424,7 +427,7 @@ async function drawForLevel(files) {
   seedChatConfig({ agent: agentId, profile: 'widget', docs: chatFiles(files || descriptor.web_chat) });
   root.dataset.chatMount = '';
   await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
-  root.querySelector('#composer')?.prepend(strip);
+  root.querySelector('#composer')?.prepend(carouselHost(strip));
   if (typed) setDraft(typed);
 }
 

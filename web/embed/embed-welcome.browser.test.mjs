@@ -43,6 +43,13 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
       const page = await browser.newPage({ viewport: { width, height } });
       await page.goto(`${origin}/embed/agent-a?origin=${encodeURIComponent(origin)}`);
       await page.locator('.wa-starter').waitFor({ timeout: 20000 });
+      await page.waitForFunction(() => document.querySelector('.wa-suggestions')?.classList.contains('carousel'));
+      const suggestions = await page.evaluate(() => {
+        const strip = document.querySelector('.wa-suggestions'), host = strip.parentElement;
+        return { host: host.classList.contains('carousel-host'), buttons: host.querySelectorAll('.carousel-chevron').length,
+          inside: [...host.querySelectorAll('.carousel-chevron')].some((button) => strip.contains(button)) };
+      });
+      assert.deepEqual(suggestions, { host: true, buttons: 2, inside: false }, 'widget suggestions use the shared carousel');
       // The website's loader sends this when its visitor opens the widget.
       await page.evaluate(() => { document.getElementById('chat-panel').dataset.embedVisible = 'true'; });
       const card = page.locator('.chat-welcome');
@@ -63,7 +70,8 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
         await sign.waitFor();
         assert.equal(await sign.locator('.chat-action-heading').innerText(), title);
         assert.equal(await sign.locator('input').count(), 0, 'no password is typed on the website');
-        assert.deepEqual(await sign.getByRole('button').allTextContents(), ['Dismiss', 'Continue as guest', button]);
+        assert.equal(await sign.locator('.chat-action-actions').evaluate((row) => row.parentElement.classList.contains('carousel-host')), true, 'the card buttons sit in the shared carousel');
+        assert.deepEqual(await sign.locator('.chat-action-action').allTextContents(), ['Dismiss', 'Continue as guest', button]);
         const at = await sign.boundingBox();
         assert.ok(at.x >= 0 && at.x + at.width <= width && at.y >= 0, `on screen: ${JSON.stringify(at)}`);
         assert.equal(await page.inputValue('.composer-input'), '');

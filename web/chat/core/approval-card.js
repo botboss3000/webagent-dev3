@@ -1,5 +1,7 @@
 // The chat's card primitives and its tool approval card, shared by the app (chat-action-panel.js)
 // and the public landing page (web/landing/guard-cards.js), so both show the same markup and words.
+import { makeCarousel } from '../../components/carousel/carousel.js';
+
 export function createChatActionButton({label,kind='neutral',run,title,disabled=false},{documentObject=globalThis.document,guard=fn=>fn}={}) {
   const button=documentObject.createElement('button');button.type='button';
   button.className='chat-action-action chat-action-'+kind;button.textContent=label;
@@ -49,6 +51,7 @@ export function createChatAction({title,message,details,body,actions=[],keepOrde
   const ordered=lead<0?actions:[...actions.filter((_,index)=>index!==lead),actions[lead]];
   ordered.forEach(item=>buttons.append(createChatActionButton(item,{documentObject,guard})));
   node.append(buttons);
+  if(buttons.childElementCount&&typeof makeCarousel==='function'&&typeof globalThis.matchMedia==='function'&&buttons.ownerDocument===globalThis.document)makeCarousel(buttons);
   if(typeof globalThis.ResizeObserver==='function'){
     let moved=false;buttons.addEventListener?.('pointerdown',()=>{moved=true;},{passive:true});
     new globalThis.ResizeObserver(()=>{if(!moved&&buttons.scrollWidth>buttons.clientWidth)buttons.scrollLeft=buttons.scrollWidth;}).observe(buttons);

@@ -5,15 +5,16 @@
 // no framework or editor library, so any page can mount it.
 
 import { createGrabHandle } from '../grab-handle/grab-handle.js';
+import { makeCarousel } from '../carousel/carousel.js';
 import { BULLET, normalizeTrigger, continueList, removeMarker, typedInsertion, toDisplayBullets, toStorageBullets } from '../../chat/core/composer-lists.js';
 
 const STYLE_ID = 'rte-styles';
 const CSS = `
 .rte{position:relative;display:flex;flex-direction:column;min-width:0;width:100%;border:var(--border-width) solid var(--border);border-radius:10px;background:color-mix(in srgb, var(--fg-1) 3%, transparent);transition:border-color .18s ease}
 .rte:focus-within{border-color:var(--accent)}
-.rte-bar{display:flex;align-items:center;gap:2px;padding:4px;border-bottom:var(--border-width) solid var(--border);overflow-x:auto;scrollbar-width:none}
-.rte-bar::-webkit-scrollbar{display:none}
-.rte:not([data-bar-open]) .rte-bar{display:none}
+.rte-bar{display:flex;align-items:center;gap:2px;padding:4px;border-bottom:var(--border-width) solid var(--border)}
+.rte > .carousel-host{min-width:0}
+.rte:not([data-bar-open]) .rte-bar,.rte:not([data-bar-open]) > .carousel-host{display:none}
 .rte[data-bar-open] .rte-bar{padding-top:8px}
 .rte[data-readonly]>.grab-handle{display:none}
 .rte-btn{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:30px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--fg-3);font:inherit;font-size:13px;font-weight:600;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease,color .15s ease}
@@ -24,10 +25,11 @@ const CSS = `
 .rte-sep{width:1px;height:18px;margin:0 4px;background:var(--border);flex:none}
 .rte-doc{min-height:120px;max-height:340px;overflow-y:auto;padding:10px 12px;border:0;background:transparent;-webkit-text-fill-color:currentColor;color:var(--fg-1);font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;tab-size:2}
 .rte-doc:empty::before{content:attr(data-placeholder);color:var(--fg-3);-webkit-text-fill-color:currentColor;pointer-events:none}
-.rte[data-readonly] .rte-bar{display:none}
+.rte[data-readonly] .rte-bar,.rte[data-readonly] > .carousel-host{display:none}
 .rte[data-readonly] .rte-doc{color:var(--fg-2)}
 .rte[data-disabled]{opacity:.6}
 .rte[data-disabled] .rte-bar{pointer-events:none}
+.rte[data-disabled] > .carousel-host .carousel-chevron{pointer-events:none}
 .rte-count{align-self:flex-end;padding:0 10px 6px;font-size:11px;color:var(--fg-3)}
 `;
 
@@ -392,10 +394,12 @@ export function createRichTextEditor({ value = '', label = 'Editor', placeholder
     if (readOnly) return;
     doc.contentEditable = off ? 'false' : 'true';
     if (off) frame.dataset.disabled = ''; else delete frame.dataset.disabled;
-    for (const button of bar.querySelectorAll('button')) button.disabled = !!off;
+    for (const button of frame.querySelectorAll('.rte-btn, .carousel-chevron')) button.disabled = !!off;
   };
-  setDisabled(disabled);
   frame.append(handle.element, bar, doc, ...(count ? [count] : []));
+  makeCarousel(bar);
+  for (const button of frame.querySelectorAll('.carousel-chevron')) button.addEventListener('mousedown', event => event.preventDefault());
+  setDisabled(disabled);
   paintCount();
   return {
     element: frame,

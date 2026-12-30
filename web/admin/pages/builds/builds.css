@@ -79,15 +79,7 @@ body.light-mode #tab-builds .build-card[data-active="true"]{background:white}
 /* The strip wrapper anchors the overlay chevrons without letting them take width. */
 #tab-builds .qstrip-wrap{position:relative;min-width:0}
 /* The queue strip is one horizontally scrolling row of chips. */
-#tab-builds .qstrip{display:flex;align-items:center;gap:4px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:3px}
-/* Hides the strip's native scrollbar; the chevrons and fades show that more exists. */
-#tab-builds .qstrip::-webkit-scrollbar{display:none}
-/* Fades the left edge only while there is content to the left. */
-#tab-builds .qstrip.fade-left{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 32px);mask-image:linear-gradient(to right,transparent 0,#000 32px)}
-/* Fades the right edge only while there is content to the right. */
-#tab-builds .qstrip.fade-right{-webkit-mask-image:linear-gradient(to left,transparent 0,#000 32px);mask-image:linear-gradient(to left,transparent 0,#000 32px)}
-/* Fades both edges when the strip can scroll either way. */
-#tab-builds .qstrip.fade-left.fade-right{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 32px,#000 calc(100% - 32px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 32px,#000 calc(100% - 32px),transparent 100%)}
+#tab-builds .qstrip{display:flex;align-items:center;gap:4px;padding:3px}
 /* The lanes stack one carousel per row. */
 #tab-builds .qlanes{display:grid;gap:1px;min-width:0;scroll-margin-top:16px}
 /* The first chip names the lane, counts its builds and opens all their cards; one width for all, so the builds line up from lane to lane. */
@@ -140,19 +132,6 @@ body.light-mode #tab-builds :is(.qchip,.bc-strip):not([data-tone=danger],[data-t
 @keyframes bq-flash{50%{opacity:.15}}
 /* Without motion, a ring around the dot says that the job is at work. */
 @media(prefers-reduced-motion:reduce){#tab-builds .qdot:is([data-marker=building],[data-marker=checking]){animation:none;box-shadow:0 0 0 2px var(--bg-elev),0 0 0 3.5px var(--marker)}}
-/* The strip chevrons are transparent chip-height arrows laid over the faded edge. */
-#tab-builds .qchev{position:absolute;top:50%;z-index:1;display:none;align-items:center;justify-content:center;width:26px;height:26px;padding:0;margin-top:-13px;font:inherit;font-size:20px;line-height:1;border:none;background:none;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
-/* A chevron shows only while its side can still scroll. */
-#tab-builds .qchev.visible{display:inline-flex}
-/* Hovering a chevron brightens its glyph. */
-#tab-builds .qchev:hover{color:var(--fg-1)}
-/* Keyboard focus on a chevron keeps a visible accent ring. */
-#tab-builds .qchev:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:var(--r-sm)}
-/* The left chevron sits on the strip's left edge. */
-#tab-builds .qchev-left{left:0}
-/* The right chevron sits on the strip's right edge. */
-#tab-builds .qchev-right{right:0}
-
 /* A task panel is a calm compact card with the task-progress card's small type. */
 #tab-builds .build-card.task-panel{position:relative;display:grid;gap:0;padding:0;font-size:.84rem;border-color:var(--border-soft);overflow:hidden}
 /* Live task panels keep the themed elevated surface in light mode too. */
@@ -200,8 +179,7 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .is-old :is(.bc-strip,.bc-part){opacity:.55}
 /* The stages, or the builds in line, are tabs; the open one is joined to the panel below. */
 #tab-builds .bc-part{display:grid;min-width:0}
-#tab-builds .bc-tabs{display:flex;gap:3px;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
-#tab-builds .bc-tabs::-webkit-scrollbar{display:none}
+#tab-builds .bc-tabs{display:flex;gap:3px;min-width:0}
 #tab-builds .bc-tab{flex:1 0 auto;min-width:44px;min-height:48px;padding:6px 5px 8px;border:none;border-radius:9px 9px 0 0;background:none;font:inherit;font-size:.78rem;line-height:1.25;color:var(--fg-2);text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
 #tab-builds .bc-tab span{display:block;max-width:132px;margin:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tab-builds .bc-bar{display:block;height:14px;margin-bottom:6px;border-radius:4px;background:var(--border);overflow:hidden}
@@ -223,8 +201,8 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bc-inside li{margin:4px 0 0;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .bc-error{color:var(--fg-1)}
 /* The steps inside the stage: one bar in parts, each filling as its step goes; the open one has a ring. */
-#tab-builds .bc-steps{display:flex;gap:4px;margin:8px -5px 0;padding:5px 5px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
-#tab-builds .bc-steps::-webkit-scrollbar{display:none}
+#tab-builds .bc-steps{display:flex;gap:4px;padding:5px 5px 0}
+#tab-builds .bc-leaf > .carousel-host{margin:8px -5px 0}
 #tab-builds .bc-step{flex:1 1 0;min-width:58px;padding:0;border:none;background:none;font:inherit;font-size:.76rem;line-height:1.3;color:var(--fg-2);text-align:start}
 #tab-builds button.bc-step{cursor:pointer;-webkit-tap-highlight-color:transparent}
 #tab-builds .bc-step-bar{display:block;height:26px;border-radius:6px;background:var(--border);overflow:hidden}

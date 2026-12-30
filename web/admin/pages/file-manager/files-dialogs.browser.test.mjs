@@ -42,6 +42,8 @@ try{
   const remove=async()=>{await row.click({button:'right'});await page.getByRole('menuitem',{name:'Delete…'}).click();await dialog.waitFor();};
   await row.waitFor();
   await page.waitForFunction(()=>[...document.styleSheets].some(sheet=>sheet.href?.includes('/files.css')));
+  const tabs=await page.evaluate(()=>{const bar=document.querySelector('.files-tabs');return{carousel:bar?.classList.contains('carousel'),parent:bar?.parentElement?.className,fade:bar?.classList.contains('carousel-fade-left')||bar?.classList.contains('carousel-fade-right'),mask:(bar&&(getComputedStyle(bar).maskImage||getComputedStyle(bar).webkitMaskImage))||'none',host:document.querySelectorAll('.carousel-host').length,buttons:document.querySelectorAll('#files-tabs-prev, #files-tabs-next').length};});
+  assert.deepEqual(tabs,{carousel:true,parent:'files-tabs-wrap',fade:false,mask:'none',host:0,buttons:2},'the tab bar keeps its own buttons and no shared fade');
   // The menu drops its history entry as the question opens; the question stays.
   await remove();await page.waitForTimeout(150);
   assert.equal(await dialog.getAttribute('aria-label'),'Delete the file “notes.txt”?');

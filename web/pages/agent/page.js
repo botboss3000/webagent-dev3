@@ -4,7 +4,7 @@
 // agent's managers, owner pages ("owner": true) to its owner and administrators; the server
 // refuses everyone else as well.
 
-import { makeCarousel } from '../../components/carousel/carousel.js';
+import { destroyCarousels, makeCarousel } from '../../components/carousel/carousel.js';
 import { api } from '../../shell/api.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { loadAgentPages } from './catalog.js';
@@ -128,7 +128,6 @@ async function show(host, ctx) {
 
   const tabs = document.createElement('nav');
   tabs.className = 'agent-page-tabs';
-  makeCarousel(tabs);
   tabs.setAttribute('aria-label', (agent?.name || agentId) + ' pages');
   for (const page of tabbed) {
     const link = document.createElement('a');
@@ -148,12 +147,14 @@ async function show(host, ctx) {
   // (frame already removed) must not leave its tabs there.
   const headSlot = document.getElementById('page-head-slot');
   if (headSlot && frame.isConnected) {
+    destroyCarousels(headSlot);
     headSlot.replaceChildren(tabs);
     document.getElementById('page-title').hidden = true;
     frame.append(detail);
   } else {
     frame.append(tabs, detail);
   }
+  makeCarousel(tabs);
   if (selected === directory) {
     renderAgentDirectory(body, pages,
       (id) => { window.location.hash = `#/agents/${encodeURIComponent(agentId)}/${id}`; },

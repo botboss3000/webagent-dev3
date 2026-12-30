@@ -3,6 +3,7 @@
 // tabs with one large time, the silence ruler, and a waiting build's place in line on a clock. What they say comes from
 // card-stages.js; builds.js puts the card together.
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {carouselHost, makeCarousel} from '../../../components/carousel/carousel.js';
 import {STUCK_SECONDS} from './card-detail.js';
 import {ICONS} from './release-state.js';
 import {short, whole, usual, middle, worrySeconds, RULER_SECONDS} from './card-stages.js';
@@ -101,7 +102,8 @@ function tabs(items, picked, label, onPick) {
   });
   // A long line of builds scrolls: the open tab is the one to see.
   requestAnimationFrame(() => { const open = root.children[picked]; if (open) root.scrollLeft = open.offsetLeft + open.offsetWidth - root.clientWidth + (picked < items.length - 1 ? 40 : 0); });
-  return {root, fill(index, percent) { root.children[index].querySelector('.bc-bar i').style.width = percent + '%'; }};
+  makeCarousel(root);
+  return {root: carouselHost(root), strip: root, fill(index, percent) { root.children[index].querySelector('.bc-bar i').style.width = percent + '%'; }};
 }
 // A tinted box: one large line, a word beside it, and text below.
 export function leaf(big, side) {
@@ -160,7 +162,8 @@ function stepBar({parts, picked, stuck, onPick}) {
     return fill;
   });
   requestAnimationFrame(() => { const open = root.children[picked]; if (open) root.scrollLeft = open.offsetLeft - root.offsetLeft + open.offsetWidth - root.clientWidth + 12; });
-  return {root, draw(now) { fills.forEach((fill, index) => { if (now[index]) fill.style.width = now[index].progress + '%'; }); }};
+  makeCarousel(root);
+  return {root: carouselHost(root), strip: root, draw(now) { fills.forEach((fill, index) => { if (now[index]) fill.style.width = now[index].progress + '%'; }); }};
 }
 
 // The details of one step. `full` is false for a stage's only step, whose times stand above it already.
@@ -229,7 +232,7 @@ export function stagePart({read, model, picked, onPick, pickedStep, onStep, quie
   const bar = stepBar({parts, picked: shown, stuck: model.mode === 'stuck' ? model.step : null, onPick: onStep}), detail = stepDetail(parts.length > 1);
   body.root.append(bar.root, detail.root);
   // The bar's own label is enough unless it is cut short.
-  requestAnimationFrame(() => { const label = bar.root.children[shown]?.lastChild; detail.name.hidden = !label || label.scrollWidth <= label.clientWidth + 1; });
+  requestAnimationFrame(() => { const label = bar.strip.children[shown]?.lastChild; detail.name.hidden = !label || label.scrollWidth <= label.clientWidth + 1; });
   const ruler = here && stage.moving && model.mode !== 'waiting' && quiet() != null ? silence(model.step, quiet) : null;
   if (ruler) body.root.append(ruler.root);
   const draw = () => {

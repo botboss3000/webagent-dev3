@@ -82,7 +82,8 @@ try {
     await interrupted(false);
     assert.equal(await page.locator('#chat-action-panel button').count(), 0);
     await interrupted(true);
-    assert.deepEqual(await page.locator('#chat-action-panel button').allInnerTexts(), ['End run']);
+    assert.deepEqual(await page.locator('#chat-action-panel .chat-action-action').allInnerTexts(), ['End run']);
+    assert.equal(await page.locator('#chat-action-panel .chat-action-actions').evaluate((row) => row.parentElement.classList.contains('carousel-host')), true, 'the action row uses the shared carousel');
     await page.getByRole('button', { name: 'End run', exact: true }).click();
     assert.deepEqual(await page.evaluate(() => window.calls.splice(0).map((call) => call.slice(0, 2))), [['cancel', 'r2']]);
 

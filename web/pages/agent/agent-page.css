@@ -3,9 +3,6 @@
 .agent-page-tabs {
   display: flex;
   gap: var(--space-1, 4px);
-  overflow-x: auto;
-  overscroll-behavior-x: none;
-  scrollbar-width: none;
   margin-bottom: var(--space-3, 12px);
   border-bottom: 1px solid var(--border);
 }
@@ -42,6 +39,7 @@
   margin-bottom: 0;
   border-bottom: none;
 }
+.content-head-slot > .carousel-host { flex: 1 1 auto; min-width: 0; }
 /* An agent stopped by the safety check: the reason and the way back, in place of its pages. */
 .agent-stopped { max-width: 640px; color: var(--fg-2); }
 .agent-stopped h2 { margin: 0 0 8px; font-size: 16px; color: var(--fg-1); }

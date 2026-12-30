@@ -1,5 +1,5 @@
 'use strict';
-import { makeCarousel } from '../../../components/carousel/carousel.js';
+import { destroyCarousels, makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
 import {holdView, settleHold} from './queue-hold.js';
 import {parkedView, extendPark, auditNow} from './parked.js';
@@ -290,8 +290,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   // The step it shows inside that tab, by job; without one it follows the step at work.
   const openSteps = new Map();
   let tickers = [];
-  // One refresh per lane carousel: its chevrons and edge fades (laneCarousel).
-  let stripSyncs = [];
   panel.replaceChildren();
   const status = document.createElement('p');
   status.className = 'build-summary';
@@ -496,16 +494,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     // The broker puts how a job was built before its summary; the lane says that already.
     return words?.replace(/^(Fast release|Shared build|Merged with \d+ others) · /, '') || group.task_id || (isCheck(group.main) ? checkName(group.main) : group.main.job_id.slice(0, 8));
   }
-  // One transparent chevron over a faded queue edge, present only while that side can scroll.
-  function chevronButton(glyph, label, side) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'qchev qchev-' + side;
-    button.textContent = glyph;
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    return button;
-  }
   // One lane's carousel: the lane's name and count first, then a chip per running or waiting job (lanes.js).
   // The Host lane has its shield as `label` and the chips of its own (`chips`).
   function laneCarousel({lane, items, label = null, chips = null}, total, keepScroll) {
@@ -516,7 +504,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     strip.dataset.lane = lane.id;
     strip.setAttribute('role', 'group');
     strip.setAttribute('aria-label', lane.name + ' lane: ' + items.length + (label ? (items.length === 1 ? ' item' : ' items') : lane.unit ? ' ' + lane.unit + (items.length === 1 ? '' : 's') : chips ? (items.length === 1 ? ' task' : ' tasks') : items.length === 1 ? ' build' : ' builds'));
-    makeCarousel(strip, {chevrons: false}); // its own buttons stand beside it
     let name = label?.root;
     if (label) tickers.push(label.draw);
     else {
@@ -533,23 +520,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       name.addEventListener('click', event => { requestTouchVibration(event); show(isOpen ? null : {lane: lane.id, ids: new Set(), closed: new Set()}); });
     }
     strip.append(name, ...(chips || items.map(item => item.row ? idleChip(item.row) : queueChip({...item.group, main: item.job}, item.index, total))));
-    const left = chevronButton('‹', 'Scroll the ' + lane.name + ' lane left', 'left');
-    const right = chevronButton('›', 'Scroll the ' + lane.name + ' lane right', 'right');
-    left.addEventListener('click', () => strip.scrollBy({left: -160, behavior: 'smooth'}));
-    right.addEventListener('click', () => strip.scrollBy({left: 160, behavior: 'smooth'}));
-    wrap.append(left, strip, right);
-    const sync = () => {
-      const max = strip.scrollWidth - strip.clientWidth;
-      const canLeft = strip.scrollLeft > 1;
-      const canRight = max > 1 && strip.scrollLeft < max - 1;
-      left.classList.toggle('visible', canLeft);
-      right.classList.toggle('visible', canRight);
-      strip.classList.toggle('fade-left', canLeft);
-      strip.classList.toggle('fade-right', canRight);
-    };
-    strip.addEventListener('scroll', sync, {passive: true});
-    requestAnimationFrame(() => { strip.scrollLeft = keepScroll; sync(); });
-    stripSyncs.push(sync);
+    wrap.append(strip);
+    makeCarousel(strip);
+    requestAnimationFrame(() => { strip.scrollLeft = keepScroll; });
     return wrap;
   }
   const snapshotOf = job => jobProgress({main: job}, details.get(detailKey(job))).snapshot;
@@ -1683,6 +1656,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       : !heldCard ? '' : held.dataset.tab ? within('.bc-tab[data-tab="' + held.dataset.tab + '"]') : held.dataset.step ? within('.bc-step[data-step="' + held.dataset.step + '"]')
       : held.matches('.tp-advanced>summary') ? within('.tp-advanced>summary') : held.matches('.tp-close') ? within('.tp-close') : held.matches('.task-link') ? within('.task-link[data-task-id="' + CSS.escape(held.dataset.taskId) + '"]') : '';
     const laneScroll = new Map([...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft]));
+    destroyCarousels(list);
     list.replaceChildren();
     tickers = [];
     if (lastResult) {
@@ -1771,7 +1745,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       .filter(item => item && !(all && openCard.closed.has(idOf(item))) && !seen.has(idOf(item)) && seen.add(idOf(item)));
     const stuck = steward.list(), stuckOpen = stuck.filter(view => (all === 'steward' ? !openCard.closed.has(steward.id(view)) : openCard?.jobId === steward.id(view)));
     openIds = new Set([...cards.map(idOf), ...stuckOpen.map(steward.id), openRelease?.id, openRequest?.id].filter(Boolean));
-    stripSyncs = [];
     // One carousel per lane that has a running or waiting job, then what the steward found stuck, the open tasks that are not
     // queued and the finished releases, most recent first. The Host lane always shows: its shield is the lock.
     const lanes = document.createElement('div');
@@ -1956,11 +1929,10 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   };
   document.addEventListener('visibilitychange', wake);
   window.addEventListener('online', wake);
-  const onResize = () => { for (const sync of stripSyncs) sync(); };
-  window.addEventListener('resize', onResize);
   return Object.assign(() => {
     stopped = true;
     reading?.abort();
+    destroyCarousels(list);
     chipMenuEvents.abort();
     links.destroy();
     scheduler.destroy();
@@ -1969,7 +1941,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     lessons.destroy();
     clearInterval(timer);
     clearInterval(ticker);
-    window.removeEventListener('resize', onResize);
     document.removeEventListener('visibilitychange', wake);
     window.removeEventListener('online', wake);
     onStatus(0);
