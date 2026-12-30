@@ -1,7 +1,7 @@
 // Plans: what each plan holds and costs, and the way to change yours. The words, limits and mock parts come
-// from loadPlans() (components/plan-cards/plan-data.js); buying goes through the billing service's one-time
-// link, as in the Plan row of Manage account (components/plan-panel). Pro is mock data and top-ups are not
-// connected yet: their buttons only say that they are not on sale.
+// from loadPlans() (components/plan-cards/plan-data.js); buying a plan or credit goes through the billing
+// service's one-time link, as in the Plan row of Manage account (components/plan-panel). Pro is mock data:
+// its button only says that it is not on sale.
 
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { api } from '../../shell/api.js';
@@ -48,6 +48,14 @@ export async function start(mount) {
     catch (error) { status.textContent = error.data?.message || 'Billing is unavailable right now.'; }
     finally { button.disabled = false; }
   }
+  /** A top-up's button: the billing service sells $20 as `credit_20`, and another amount as `credit_other`. */
+  function topUp(amount) {
+    if (signedOut) return signUp;
+    if (guest) return { label: 'Create an account', href: '#/account' };
+    if (own < 0) return { label: 'Not needed', disabled: true };
+    const offer = offers.find((o) => o.kind === 'credit' && o.code === 'credit_' + amount);
+    return { label: amount === 'other' ? 'Add another amount' : `Add $${amount} credit`, disabled: !offer, onClick: (button) => open({ offer: offer.code }, button, offer) };
+  }
   // Something nobody can buy here yet: its button says so for a moment.
   function notYet(button) {
     const label = button.textContent;
@@ -67,8 +75,7 @@ export async function start(mount) {
     const offer = offers.find((o) => o.kind === plan.id);
     return { label: 'Upgrade to ' + plan.name, kind: at === own + 1 ? 'primary' : '', disabled: !offer, onClick: (button) => open({ offer: offer.code }, button, offer) };
   } });
-  if (credit) mountPlanCredit(element, { content: credit, plans, own: plans[own]?.id, touch, balance: billing?.summary?.credit_cents,
-    action: (amount) => (signedOut ? signUp : guest ? { label: 'Create an account', href: '#/account' } : { label: `Add $${amount} credit`, onClick: notYet }) });
+  if (credit) mountPlanCredit(element, { content: credit, plans, own: plans[own]?.id, touch, balance: billing?.summary?.credit_cents, action: topUp });
   mountPlanLimits(element, plans);
   if (!guest && own >= 0 && !offers.length) status.textContent = paused ? 'Buying is paused for this account. Contact the administrator.' : 'Plans cannot be bought on this server yet.';
 }

@@ -1,5 +1,5 @@
 // The Plans page (web/pages/plans/): the slider and the cards follow each other and nothing moves while they do, the
-// mock Pro and the top-ups never reach the billing service, buying Plus does, and what a guest and an administrator see.
+// mock Pro never reaches the billing service, buying Plus or credit does, and what a guest and an administrator see.
 // The real page with the app's own stylesheets on a phone, a computer and beside the chat; the server is a fake that
 // answers the shipped limits.
 import test from 'node:test';
@@ -34,8 +34,9 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
+const OFFERS = [{ code: 'plus_month', kind: 'plus', label: 'Plus, monthly' }, ...['5', '20', 'other'].map((amount) => ({ code: 'credit_' + amount, kind: 'credit', label: amount }))];
 /** Opens the page for someone on `tier` ('guest' has no plan, 'signed-out' has no account). `asked` lists the requests that change something. */
-async function open({ width = 1280, theme = 'light-mode', tier = 'free', offers = [{ code: 'plus_month', kind: 'plus', label: 'Plus, monthly' }], billing = {} } = {}) {
+async function open({ width = 1280, theme = 'light-mode', tier = 'free', offers = OFFERS, billing = {} } = {}) {
   const touch = width < 500, context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
   const page = await context.newPage(), asked = [], failed = [];
   page.on('pageerror', (error) => failed.push(String(error)));
@@ -87,24 +88,43 @@ for (const [width, theme] of [[1280, 'light-mode'], [620, 'dark-mode'], [390, 'l
     await page.locator('[data-amount="5"]').click();
     assert.equal(await page.locator('.plan-credit-buy').textContent(), 'Add $5 credit');
     assert.deepEqual(await page.locator('.plan-credit dd').allTextContents(), ['None', '$15 a month', '$60 a month']);
+    await page.locator('[data-amount=other]').click();
+    assert.equal(await page.locator('.plan-credit-buy').textContent(), 'Add another amount');
+    assert.equal(await page.locator('.plan-credit-amounts [aria-pressed=true]').textContent(), 'Other');
     assert.deepEqual((await see(page)).cut, []);
     await close();
   });
 }
 
-test('Plus is bought through the billing service; the mock Pro and top-ups never reach it', { timeout: 40000 }, async () => {
-  // Offers with these names must not make a mock button buy something.
-  const { page, asked, close } = await open({ offers: [{ code: 'plus_month', kind: 'plus', label: 'Plus' }, { code: 'pro_month', kind: 'pro', label: 'Pro' }, { code: 'credit_20', kind: 'credit', label: '$20' }] });
+test('Plus is bought through the billing service; the mock Pro never reaches it', { timeout: 40000 }, async () => {
+  // An offer with its name must not make the mock button buy something.
+  const { page, asked, close } = await open({ offers: [...OFFERS, { code: 'pro_month', kind: 'pro', label: 'Pro' }] });
   assert.deepEqual((await see(page)).buttons, ['Your plan', 'Upgrade to Plus', 'Upgrade to Pro']);
-  for (const [button, label] of [['[data-plan=pro] .plan-button', 'Upgrade to Pro'], ['.plan-credit-buy .plan-button', 'Add $20 credit']]) {
-    await page.click(button);
-    assert.equal(await page.locator(button).textContent(), 'Not on sale yet');
-    await page.waitForFunction(([at, text]) => document.querySelector(at).textContent === text && !document.querySelector(at).disabled, [button, label]);
-  }
+  const pro = '[data-plan=pro] .plan-button';
+  await page.click(pro);
+  assert.equal(await page.locator(pro).textContent(), 'Not on sale yet');
+  await page.waitForFunction((at) => document.querySelector(at).textContent === 'Upgrade to Pro' && !document.querySelector(at).disabled, pro);
   assert.deepEqual(asked, []);
   await page.click('[data-plan=plus] .plan-button');
   await page.waitForURL('**/landing.html');
   assert.deepEqual(asked, [['/billing/link', { offer: 'plus_month' }]]);
+  await close();
+});
+
+test('Each amount buys its own top-up, and is off when the billing service does not sell it', { timeout: 60000 }, async () => {
+  const buy = '.plan-credit-buy .plan-button';
+  for (const [tier, width, amount] of [['free', 1280, '20'], ['plus', 390, '5'], ['free', 390, 'other']]) {
+    const { page, asked, close } = await open({ tier, width });
+    await page.click(`[data-amount="${amount}"]`); await page.click(buy);
+    await page.waitForURL('**/landing.html');
+    assert.deepEqual(asked, [['/billing/link', { offer: 'credit_' + amount }]]);
+    await close();
+  }
+  const { page, asked, close } = await open({ offers: OFFERS.filter((offer) => offer.code !== 'credit_5') });
+  assert.equal(await page.locator(buy).isDisabled(), false);
+  await page.click('[data-amount="5"]');
+  assert.equal(await page.locator(buy).isDisabled(), true);
+  assert.deepEqual(asked, []);
   await close();
 });
 
@@ -114,6 +134,7 @@ test('Each person gets the buttons that make sense for them', { timeout: 60000 }
     const { page, close } = await open({ tier });
     assert.deepEqual((await see(page)).buttons, buttons, tier);
     if (tier === 'guest') assert.equal(await page.locator('.plan-credit-buy a').getAttribute('href'), '#/account');
+    if (tier === 'administrator') assert.equal(await page.locator('.plan-credit-buy').textContent(), 'Not needed');
     await close();
   }
   // From the landing page's pricing, before signing in: the buttons open the sign-in form, on a phone in its drawer.
@@ -127,6 +148,7 @@ test('Each person gets the buttons that make sense for them', { timeout: 60000 }
     [{ billing: { summary: { credit_cents: 0, purchases_blocked: true } } }, 'Buying is paused for this account. Contact the administrator.']]) {
     const { page, close } = await open(options);
     assert.equal(await page.locator('[data-plan=plus] .plan-button').isDisabled(), true);
+    assert.equal(await page.locator('.plan-credit-buy .plan-button').isDisabled(), true);
     assert.equal(await page.locator('.plans-status').textContent(), says);
     await close();
   }

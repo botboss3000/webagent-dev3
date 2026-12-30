@@ -567,7 +567,7 @@ const SPECIMENS = {
   'plan-credit': (body) => live(body, '../../../components/plan-credit/plan-credit.js', ({ mountPlanCredit }) => {
     const width = document.createElement('div'); // the plan cards' element, whose width the top-ups follow
     width.className = 'plan-cards'; body.append(width);
-    mountPlanCredit(width, { content: SPECIMEN_CREDIT, plans: SPECIMEN_PLANS.plans, own: 'small', action: (amount) => ({ label: `Add $${amount} credit` }) });
+    mountPlanCredit(width, { content: SPECIMEN_CREDIT, plans: SPECIMEN_PLANS.plans, own: 'small', action: (amount) => ({ label: amount === 'other' ? 'Add another amount' : `Add $${amount} credit` }) });
   }),
   'silk-lines': (body) => live(body, '../../../components/silk-lines/silk-lines.js', ({ mountSilkLines }) => {
     const heading = document.createElement('div'), spot = document.createElement('span');

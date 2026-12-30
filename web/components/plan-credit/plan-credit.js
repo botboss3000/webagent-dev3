@@ -5,7 +5,8 @@
 //
 // `host` is the plan cards' element, whose width it follows. `content` is `credit` and `plans` the plans from
 // loadPlans() (plan-cards/plan-data.js), `own` the id of the person's plan, `balance` their credit in cents
-// (absent: not shown), and `action(amount)` says what the button does: {label, disabled, href, onClick}.
+// (absent: not shown), and `action(amount)` says what the button does: {label, disabled, href, onClick(button)}.
+// `amount` is in dollars, or 'other' for an amount the buyer types on the payment page.
 
 import { icon } from '../icon/icon.js';
 import { node, planButton } from '../plan-cards/plan-cards.js';
@@ -21,8 +22,8 @@ export function mountPlanCredit(host, { content, plans, own, balance, action, to
   const pick = node('div', 'plan-credit-card'), amounts = node('div', 'plan-credit-amounts'), place = node('div', 'plan-credit-buy');
   let amount = content.amounts[content.start];
   amounts.setAttribute('role', 'group'); amounts.setAttribute('aria-label', 'Amount');
-  for (const value of content.amounts) {
-    const b = node('button', '', money(value * 100)); b.type = 'button'; b.dataset.amount = value;
+  for (const value of [...content.amounts, 'other']) {
+    const b = node('button', '', value === 'other' ? 'Other' : money(value * 100)); b.type = 'button'; b.dataset.amount = value;
     b.addEventListener('click', (event) => { touch(event); amount = value; draw(); });
     amounts.append(b);
   }
@@ -38,7 +39,7 @@ export function mountPlanCredit(host, { content, plans, own, balance, action, to
   included.append(name, node('p', '', content.models), list);
 
   function draw() {
-    for (const b of amounts.children) b.setAttribute('aria-pressed', String(Number(b.dataset.amount) === amount));
+    for (const b of amounts.children) b.setAttribute('aria-pressed', String(b.dataset.amount === String(amount)));
     place.replaceChildren(planButton({ kind: 'primary', ...action(amount) }, touch));
   }
   const grid = node('div', 'plan-credit-grid');

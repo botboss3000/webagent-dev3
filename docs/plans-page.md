@@ -1,7 +1,7 @@
 ---
 status: living
-summary: The Plans page and the landing page's pricing - where words, limits and prices come from, what is only mock data (the Pro plan), and what Pro and top-ups need to become real
-covers: web/pages/plans/page.js, web/components/plan-cards/plan-data.js, config/web/plans.json, config/web/plans-mock.json, crates/modules/access/app/src/plans.rs
+summary: The Plans page and the landing page's pricing - where words, limits and prices come from, how Plus and top-ups are bought, what is only mock data (the Pro plan), and what Pro needs to become real
+covers: web/pages/plans/page.js, web/components/plan-cards/plan-data.js, web/components/plan-credit/plan-credit.js, config/web/plans.json, config/web/plans-mock.json, crates/modules/access/app/src/plans.rs
 ---
 
 # Plans page and pricing
@@ -14,7 +14,7 @@ components, words and limits, so they cannot differ.
 | Limits of Free, Plus and any level between them and Administrator | `GET /api/v3/plans` (`crates/modules/access/app/src/plans.rs`), from the live `config/access/policy.json`. Public: the same answer for everyone, nothing about an account. A level is capped by those above it, and people at once by an agent's share of the server's runs |
 | Words, prices, model use included, top-up amounts, the slider's stops | `config/web/plans.json`. A level with no entry there is not shown |
 | **Mock data:** the Pro plan | `config/web/plans-mock.json` |
-| Buying Plus | the billing service's one-time link, as in the Plan row of Manage account |
+| Buying Plus or credit | the billing service's one-time link, as in the Plan row of Manage account |
 
 Code: `web/pages/plans/` (the page), `web/landing/pricing.js` (the landing page), and in `web/components/`:
 `plan-cards` (slider, cards, every limit; `plan-data.js` joins the three sources), `plan-credit` (top-ups),
@@ -35,10 +35,11 @@ from $5 to $500; they pay for model use only and never expire. The billing servi
 its prices, so change `plans.json` whenever its settings change. A plan gets the Monthly and Yearly switch only when
 its price has a `year`.
 
-Nobody can buy a top-up on the page yet: the button says "Not on sale yet". Upgrade to Plus works once the billing
-service offers it: the page buys the offer whose `kind` is `plus` by its `code`, and the payer comes back to the Plan row of Manage
-account ([billing.md](billing.md#what-people-see)). Until then the button is off and the page says
-that plans cannot be bought on this server. The button is also off while buying is paused for the account.
+Upgrade to Plus and the top-ups work once the billing service offers them, and the payer comes back to the Plan row of Manage
+account ([billing.md](billing.md#what-people-see)). The page buys Plus by the offer whose `kind` is `plus`, and an amount by the
+offer whose `code` is `credit_` and the dollars (`credit_20`). **Other** buys `credit_other`: the buyer types the amount on the
+payment page. An amount in `plans.json` without such an offer has a button that stays off. With no offers at all these
+buttons are off and the page says that plans cannot be bought on this server; while buying is paused for the account it says that.
 
 ## What is mock data
 
@@ -61,8 +62,3 @@ button on the Plans page only says "Not on sale yet", whatever the billing servi
    only Plus.
 7. Billing service: offers whose `kind` is `pro`. Monthly and yearly need an offer each, and the page must pass
    the chosen period; today it buys the first offer that matches.
-
-### Selling top-ups on the page
-
-In `web/pages/plans/page.js`, let the credit `action` open the billing service's offer for the picked amount, as the Plan
-row of Manage account does (`web/components/plan-panel/`), and add a button for another amount.
