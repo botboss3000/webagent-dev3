@@ -6,6 +6,7 @@
 // the transcript's newest seq and a durable key, so a repeated press or a retry after a lost
 // answer cannot act twice or on a changed history.
 import { confirmUndo } from '../gutter/confirm-undo.js';
+import { toDisplayBullets } from '../core/composer-lists.js';
 
 export function createHistoryActions({ client, keys, composer, getSession, getLastSeq, reopen, openSession, note, isBusy = () => false }) {
   const pendingByAction = new Map();
@@ -60,7 +61,7 @@ export function createHistoryActions({ client, keys, composer, getSession, getLa
       if (sid !== getSession()) return;
       if (kind === 'undo') {
         if (!pending.applied && choice !== 'keep') {
-          const text = typeof data.text === 'string' ? data.text : '';
+          const text = typeof data.text === 'string' ? toDisplayBullets(data.text) : '';
           const current = input()?.value || '';
           setInput(choice === 'append' || current !== draft ? [current, text].filter(Boolean).join('\n') : text);
         }

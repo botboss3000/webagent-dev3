@@ -3,6 +3,7 @@
 // chat's, and change with them.
 import {mountComposer} from '../../../../chat/composer/composer.js';
 import {loadChatConfig, seedChatConfig} from '../../../../components/chat-config/chat-config.js';
+import {toStorageBullets} from '../../../../chat/core/composer-lists.js';
 
 const AGENT = 'designer-ask'; // the key the narrowed settings are held under; no agent has this id
 const phone = () => window.matchMedia('(max-width: 800px)').matches;
@@ -13,8 +14,8 @@ export function askFooter(footer) {
   const one = {rows: {1: cells(['input'], ['stop', 'send'])}};
   const out = {...footer, idle: one, compact: one, primary: {rows: {1: cells(['input'], []), 2: cells([], ['stop', 'send'])}}, divider: null,
     surface: {...footer.surface, margin_px: 0}}; // it floats alone, so the chat card's inset is left out
-  // Enter sends here at every width, as the Ask box always did.
-  out.controls = {...footer.controls, input: {...footer.controls?.input, enter_behavior: 'send', label: 'What should change?'}};
+  // Enter sends here at every width, as the Ask box always did; Shift+Enter still continues a list.
+  out.controls = {...footer.controls, input: {...footer.controls?.input, enter_behavior: 'send', list_enter: 'send', label: 'What should change?'}};
   return out;
 }
 
@@ -38,7 +39,7 @@ export function createAskComposer({agent = '', onInput, onSend, onStop}) {
     send.disabled = state.blocked;
     if (field.value !== state.text) { field.value = state.text; field.dispatchEvent(new Event('input', {bubbles: true})); }
   }
-  const submit = () => { if (field?.value.trim() && !state.busy && !state.blocked) onSend(field.value); };
+  const submit = () => { if (field?.value.trim() && !state.busy && !state.blocked) onSend(toStorageBullets(field.value)); };
 
   async function mount() {
     const profile = phone() ? 'mobile' : 'desktop';
@@ -50,7 +51,7 @@ export function createAskComposer({agent = '', onInput, onSend, onStop}) {
     field.maxLength = 2000;
     field.addEventListener('input', () => { if (field.value !== state.text) { state.text = field.value; onInput(field.value); } });
     field.addEventListener('keydown', event => {
-      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       submit();
     });

@@ -15,6 +15,8 @@
 // server-rendered, already-escaped article `html` field goes through innerHTML.
 
 import { confirmDialog, promptDialog } from '../../components/confirm-dialog/confirm-dialog.js';
+import { bindListTextarea } from '../../chat/composer/composer-lists.js';
+import { toDisplayBullets, toStorageBullets } from '../../chat/core/composer-lists.js';
 
 const API = '/api/v3/wiki';
 const UNCATEGORIZED = 'General';
@@ -613,7 +615,7 @@ export async function start(mount) {
     form.elements.status.value = article?.status === 'published' ? 'published' : 'draft';
     form.elements.tags.value = (article?.tags || []).join(', ');
     form.elements.keywords.value = (article?.keywords || []).join(', ');
-    form.elements.body.value = article?.body || '';
+    form.elements.body.value = toDisplayBullets(article?.body || '');
     q('.wiki-breadcrumb-cat').hidden = true;
     q('.wiki-breadcrumb-sep').hidden = true;
     q('.wiki-breadcrumb-title').textContent = article ? `Editing: ${article.title}` : 'New article';
@@ -634,7 +636,7 @@ export async function start(mount) {
     const form = q('.wiki-editor');
     const fields = {
       title: form.elements.title.value.trim(),
-      body: form.elements.body.value,
+      body: toStorageBullets(form.elements.body.value),
       tags: splitList(form.elements.tags.value),
       keywords: splitList(form.elements.keywords.value),
       category: form.elements.category.value.trim(),
@@ -750,6 +752,7 @@ export async function start(mount) {
   // ── Initial load ───────────────────────────────────────────────────────────
 
   applyEditVisibility(false);
+  bindListTextarea(q('.wiki-editor-body'), { enterContinues: () => true, shiftContinues: () => false, newlineContinues: () => true });
   setSidebarOpen(false);
   icons();
   await refreshList();

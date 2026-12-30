@@ -20,6 +20,7 @@ import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/
 import { createSuggestionStore } from './triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
+import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
 
 installSelectLists();
 installHoverTips();
@@ -547,7 +548,11 @@ root.addEventListener('click', (event) => {
 }, true);
 root.addEventListener('keydown', (event) => {
   if (root.chatControl || event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-  if (!event.target.closest?.('.composer-input') || window.matchMedia('(pointer: coarse)').matches) return;
+  const field = event.target.closest?.('.composer-input');
+  if (!field || window.matchMedia('(pointer: coarse)').matches) return;
+  // In list mode a list item keeps Enter for the composer's list editing.
+  if (!event.ctrlKey && !event.metaKey && (field.dataset.listEnter || 'list') === 'list'
+    && enterContinuesList(field.value, field.selectionStart, field.selectionEnd)) return;
   event.preventDefault();
   void firstSend();
 }, true);
@@ -684,7 +689,7 @@ function setDraft(text) {
   if (typeof text !== 'string') throw Error('Draft must be text');
   const field = root.querySelector('.composer-input');
   if (!field) return;
-  field.value = text;
+  field.value = toDisplayBullets(text);
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 

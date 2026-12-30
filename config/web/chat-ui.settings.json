@@ -417,6 +417,39 @@
       "bounds": "validator"
     },
     {
+      "id": "web.controls.list_enter",
+      "description": "What Enter does on a Markdown list item in the message field: list continues or exits the list even where Enter sends, send follows enter_behavior (Shift+Enter and other newline keys continue the list).",
+      "type": "enum",
+      "pointer": "/components/controls/{layer}/controls/input/list_enter",
+      "overlay_pointer": "/controls/{layer}/controls/input/list_enter",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "enter should make a new list item",
+        "enter continues the list",
+        "enter should send even in lists"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "enum": [
+        "list",
+        "send"
+      ],
+      "bounds": "validator"
+    },
+    {
       "id": "web.controls.font_size_px",
       "description": "Text size in the message field, in pixels. 0 inherits the page font size.",
       "type": "integer",

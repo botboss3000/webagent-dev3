@@ -27,14 +27,13 @@
 .bubble-user.bubble-tail-bottom::after { clip-path: polygon(0 0, 100% 100%, 0 100%); }
 .bubble-agent.bubble-tail-top::after { clip-path: polygon(0 0, 100% 0, 100% 100%); }
 .bubble-user.bubble-tail-top::after { clip-path: polygon(0 0, 100% 0, 0 100%); }
-/* Agent replies are Markdown: block elements space themselves, so pre-wrap is dropped there.
+/* Bubbles are Markdown: block elements space themselves, so pre-wrap is dropped there.
    min-width 0 lets the bubble shrink to its row, so a long code or maths line scrolls inside its
    block instead of widening the bubble past a phone screen (and hiding the code's Copy button). */
 .bubble.bubble-md { white-space: normal; min-width: 0; }
 .bubble-md > :first-child { margin-top: 0; }
 .bubble-md > :last-child { margin-bottom: 0; }
 .bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote { margin: 0 0 0.6em; }
-.bubble-md ul, .bubble-md ol { padding-inline-start: 1.4em; }
 .bubble-md h1, .bubble-md h2, .bubble-md h3, .bubble-md h4 { margin: 0.8em 0 0.4em; font-size: 1em; font-weight: 650; }
 .bubble-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em;
   background: var(--bg-tint); border-radius: 4px; padding: 0.1em 0.3em; }
@@ -103,6 +102,8 @@
 .bubble-row-withdrawn > .bubble { opacity: .75; }
 /* A long user message folds its text to --user-clamp-lines lines; the toggle sits inside the bubble under it. */
 .bubble-clamp-text:not(.is-expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--user-clamp-lines, 3); overflow: hidden; }
+/* Markdown folds by height: block children break the line-clamp box, so cap the rendered height instead. */
+.bubble-md .bubble-clamp-text:not(.is-expanded) { display: block; -webkit-line-clamp: unset; max-height: calc(var(--user-clamp-lines, 3) * var(--user-clamp-line-height, 1.4em)); }
 .user-clamp-toggle { display: block; margin: 4px 0 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 0.85em; text-align: start; cursor: pointer; }
 .user-clamp-toggle:hover, .user-clamp-toggle:focus-visible { text-decoration: underline; outline: none; }
 /* Room above the first message so it rests at the anchor point under the header (core/transcript-anchor.js). */

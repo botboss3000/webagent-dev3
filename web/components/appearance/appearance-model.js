@@ -76,6 +76,7 @@ export const IMAGE_KEYS = {
 /** Non-surface keys with a known set of words or a colour. */
 const WORD_KEYS = {
   enter_behavior: pick('newline', 'send', 'auto'),
+  list_enter: pick('list', 'send'),
   theme: pick('light', 'dark'),
   mode: pick('button', 'pill'),
   shape: pick('circle', 'rounded-square', 'pill'),

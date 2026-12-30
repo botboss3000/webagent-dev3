@@ -60,8 +60,9 @@ export function parseMarkdown(text) {
   return parser ? parser.parse(String(text)) : window.marked.parse(String(text), options);
 }
 
-/** Adds the rich parts to a bubble just filled with sanitized Markdown. Safe to call again after a refill. */
-export function enrichMarkdown(bubble) {
+/** Adds the rich parts to a bubble just filled with sanitized Markdown. Safe to call again after a refill.
+    Maths typesetting is skipped for user bubbles, which are parsed without the maths extensions. */
+export function enrichMarkdown(bubble, { math = true } = {}) {
   for (const pre of bubble.querySelectorAll('pre')) {
     if (pre.parentElement?.classList.contains('md-code-block')) continue;
     const code = pre.querySelector('code');
@@ -73,6 +74,7 @@ export function enrichMarkdown(bubble) {
     if (language && code) void highlight(bubble, code, language);
   }
   fitTables(bubble);
+  if (!math) return;
   const maths = [...bubble.querySelectorAll('.md-math[data-tex]')];
   if (maths.length) void typeset(bubble, maths);
 }

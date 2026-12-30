@@ -1374,6 +1374,9 @@ fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
         "enter_behavior" if !["newline", "send", "auto"].contains(&text) => Err(Invalid::new(
             format!("{path} must be newline, send or auto"),
         )),
+        "list_enter" if !["list", "send"].contains(&text) => {
+            Err(Invalid::new(format!("{path} must be list or send")))
+        }
         "easing" if !easing_ok(&lower) => Err(Invalid::new(format!(
             "{path} must be a CSS easing keyword or cubic-bezier(numbers)"
         ))),

@@ -5,6 +5,7 @@
 // no framework or editor library, so any page can mount it.
 
 import { createGrabHandle } from '../grab-handle/grab-handle.js';
+import { BULLET, normalizeTrigger, continueList, removeMarker, toDisplayBullets, toStorageBullets } from '../../chat/core/composer-lists.js';
 
 const STYLE_ID = 'rte-styles';
 const CSS = `
@@ -52,6 +53,217 @@ function insert(doc, text) {
   }
 }
 
+/* The editable area's text with a map back to DOM positions: text nodes keep their characters,
+   <br> and block boundaries become "\n", matching how innerText reads the same content. */
+const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'UL', 'OL', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+
+function readDoc(doc) {
+  let text = '';
+  const texts = new Map();
+  const ends = new Map();
+  const starts = new Map();
+  const segments = [];
+  const walk = (parent) => {
+    for (const child of parent.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const start = text.length;
+        text += child.data;
+        texts.set(child, { start, end: text.length });
+        ends.set(child, text.length);
+        if (child.data) segments.push({ start, end: text.length, text: child });
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        if (child.nodeName === 'BR') {
+          const start = text.length;
+          text += '\n';
+          ends.set(child, text.length);
+          segments.push({ start, end: text.length, br: child });
+        } else {
+          if (BLOCK_TAGS.has(child.nodeName) && text && !text.endsWith('\n')) {
+            const start = text.length;
+            text += '\n';
+            segments.push({ start, end: text.length, block: child });
+          }
+          starts.set(child, text.length);
+          walk(child);
+          ends.set(child, text.length);
+        }
+      }
+    }
+  };
+  walk(doc);
+  return { doc, text, texts, ends, starts, segments };
+}
+
+/* The text offset of a DOM point inside the editable area. */
+function offsetAtPoint(model, node, offset) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const seg = model.texts.get(node);
+    if (!seg) return 0;
+    return seg.start + Math.max(0, Math.min(offset, seg.end - seg.start));
+  }
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const prev = offset > 0 ? node.childNodes[offset - 1] : null;
+    const end = prev ? model.ends.get(prev) : null;
+    if (end != null) return end;
+    const start = model.starts.get(node);
+    if (start != null) return start;
+  }
+  return 0;
+}
+
+/* The DOM point for a text offset, or null when the offset has no single point. */
+function domPoint(model, offset) {
+  const at = Math.max(0, Math.min(model.text.length, offset));
+  for (const seg of model.segments) {
+    if (seg.text) {
+      if (at >= seg.start && at <= seg.end) return { node: seg.text, offset: at - seg.start };
+      continue;
+    }
+    if (at < seg.start || at > seg.end) continue;
+    if (seg.br) {
+      const parent = seg.br.parentNode;
+      const index = Array.prototype.indexOf.call(parent.childNodes, seg.br);
+      return { node: parent, offset: index + (at === seg.end ? 1 : 0) };
+    }
+    if (seg.block) {
+      if (at === seg.start) {
+        const parent = seg.block.parentNode;
+        return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, seg.block) };
+      }
+      return { node: seg.block, offset: 0 };
+    }
+  }
+  if (!model.segments.length) return { node: model.doc, offset: 0 };
+  return at === 0 ? { node: model.doc, offset: 0 } : { node: model.doc, offset: model.doc.childNodes.length };
+}
+
+/* The text and caret offset of a collapsed selection inside the editable area. */
+function caretState(doc) {
+  const selection = window.getSelection();
+  if (!selection || !selection.isCollapsed || !selection.anchorNode || !doc.contains(selection.anchorNode)) return null;
+  const model = readDoc(doc);
+  return { model, offset: offsetAtPoint(model, selection.anchorNode, selection.anchorOffset) };
+}
+
+/* Applies one text edit through the browser's own editing commands, so undo keeps working. */
+function applyDocEdit(doc, edit) {
+  const model = readDoc(doc);
+  const from = domPoint(model, edit.from);
+  const to = domPoint(model, edit.to);
+  doc.focus({ preventScroll: true });
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.setStart(from.node, from.offset);
+  range.setEnd(to.node, to.offset);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  let applied = false;
+  try {
+    applied = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete');
+  } catch {
+    applied = false;
+  }
+  if (!applied) {
+    range.deleteContents();
+    if (edit.text) range.insertNode(document.createTextNode(edit.text));
+  }
+  const caret = domPoint(readDoc(doc), edit.caret);
+  const collapsed = document.createRange();
+  collapsed.setStart(caret.node, caret.offset);
+  collapsed.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(collapsed);
+}
+
+/* List editing for the contenteditable: Enter continues or exits an item, Shift+Enter stays a
+   soft line break, Backspace at the content start removes the marker, and a typed trigger becomes
+   the centered-dot bullet or "N. ". Paste and IME composition are never reformatted. */
+function bindListEditing(doc, { maxLength = 0 } = {}) {
+  let lastEnter = null;
+  let composing = false;
+  let busy = false;
+
+  const run = (edit) => {
+    if (!edit || busy) return false;
+    if (maxLength) {
+      const current = doc.innerText.replace(/\n$/, '').length;
+      if (current - (edit.to - edit.from) + edit.text.length > maxLength) return false;
+    }
+    busy = true;
+    try { applyDocEdit(doc, edit); } finally { busy = false; }
+    return true;
+  };
+
+  const normalizeAtCaret = () => {
+    if (composing || busy) return;
+    const state = caretState(doc);
+    if (!state) return;
+    const edit = normalizeTrigger(state.model.text, state.offset);
+    if (edit) run(edit);
+  };
+
+  const onKeyDown = (event) => {
+    if (event.key !== 'Enter' && event.key !== 'Backspace') { lastEnter = null; return; }
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    if (event.key === 'Backspace') {
+      lastEnter = null;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const state = caretState(doc);
+      if (!state) return;
+      const edit = removeMarker(state.model.text, state.offset, state.offset);
+      if (!edit) return;
+      event.preventDefault();
+      run(edit);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) { lastEnter = null; return; }
+    const state = caretState(doc);
+    lastEnter = { shiftKey: event.shiftKey };
+    if (!state || event.shiftKey) return;
+    const edit = continueList(state.model.text, state.offset, state.offset);
+    if (!edit) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    run(edit);
+  };
+
+  const onBeforeInput = (event) => {
+    if (event.isComposing) return;
+    const type = event.inputType || '';
+    if (type !== 'insertLineBreak' && type !== 'insertParagraph') return;
+    const pending = lastEnter;
+    lastEnter = null;
+    if (pending?.shiftKey) return;
+    const state = caretState(doc);
+    if (!state) return;
+    const edit = continueList(state.model.text, state.offset, state.offset);
+    if (!edit) return;
+    event.preventDefault();
+    run(edit);
+  };
+
+  const onInput = (event) => {
+    if (!busy) lastEnter = null;
+    if (busy || composing || !event.isTrusted) return;
+    if (event.inputType !== 'insertText' || !event.data || !event.data.endsWith(' ')) return;
+    normalizeAtCaret();
+  };
+
+  const onCompositionStart = () => { composing = true; };
+  const onCompositionEnd = () => {
+    composing = false;
+    lastEnter = null;
+    queueMicrotask(normalizeAtCaret);
+  };
+
+  doc.addEventListener('keydown', onKeyDown);
+  doc.addEventListener('beforeinput', onBeforeInput);
+  doc.addEventListener('input', onInput);
+  doc.addEventListener('compositionstart', onCompositionStart);
+  doc.addEventListener('compositionend', onCompositionEnd);
+}
+
 /* Wraps the selected text, or inserts an empty pair with the caret held between. */
 function wrap(doc, before, after = before, placeholder = 'text') {
   const picked = window.getSelection()?.toString() || placeholder;
@@ -68,7 +280,7 @@ const TOOLS = [
   { id: 'strike', label: 'Strikethrough', text: 'S', run: doc => wrap(doc, '~~') },
   { id: 'code', label: 'Inline code', text: '<>', run: doc => wrap(doc, '`') },
   { sep: true },
-  { id: 'bullet', label: 'Bulleted list', html: ICONS.bullet, run: doc => insert(doc, '- ') },
+  { id: 'bullet', label: 'Bulleted list', html: ICONS.bullet, run: doc => insert(doc, BULLET + ' ') },
   { id: 'ordered', label: 'Numbered list', html: ICONS.ordered, run: doc => insert(doc, '1. ') },
   { id: 'quote', label: 'Quote', html: ICONS.quote, run: doc => insert(doc, '> ') },
   { sep: true },
@@ -108,7 +320,7 @@ export function createRichTextEditor({ value = '', label = 'Editor', placeholder
   doc.dataset.placeholder = placeholder ?? (defaultText || 'Write something\u2026');
   doc.style.minHeight = minHeight + 'px';
   doc.style.maxHeight = maxHeight + 'px';
-  doc.textContent = value;
+  doc.textContent = toDisplayBullets(value);
   for (const tool of TOOLS) {
     if (tool.sep) {
       const sep = document.createElement('span');
@@ -148,7 +360,8 @@ export function createRichTextEditor({ value = '', label = 'Editor', placeholder
     });
     doc.addEventListener('input', paintCount);
   }
-  if (onChange) doc.addEventListener('input', () => onChange(doc.innerText));
+  bindListEditing(doc, { maxLength });
+  if (onChange) doc.addEventListener('input', () => onChange(toStorageBullets(doc.innerText)));
   const setDisabled = off => {
     if (readOnly) return;
     doc.contentEditable = off ? 'false' : 'true';
@@ -161,8 +374,8 @@ export function createRichTextEditor({ value = '', label = 'Editor', placeholder
   return {
     element: frame,
     area: doc,
-    getValue: () => doc.innerText.replace(/\n$/, ''),
-    setValue: next => { doc.textContent = next; paintCount(); },
+    getValue: () => toStorageBullets(doc.innerText.replace(/\n$/, '')),
+    setValue: next => { doc.textContent = toDisplayBullets(next); paintCount(); },
     setDisabled,
     setDefaultText: text => { doc.dataset.placeholder = text || placeholder || 'Write something\u2026'; },
     focus: () => doc.focus(),

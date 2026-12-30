@@ -249,6 +249,42 @@
     ]
    ]
   },
+  "web.controls.list_enter": {
+   "phrases": [
+    [
+     "new list item",
+     "list"
+    ],
+    [
+     "enter continues",
+     "list"
+    ],
+    [
+     "continue the list",
+     "list"
+    ],
+    [
+     "continue lists",
+     "list"
+    ],
+    [
+     "enter sends in lists",
+     "send"
+    ],
+    [
+     "enter sends on lists",
+     "send"
+    ],
+    [
+     "enter should send",
+     "send"
+    ],
+    [
+     "enter adds a new line",
+     "send"
+    ]
+   ]
+  },
   "web.controls.enter_behavior": {
    "phrases": [
     [

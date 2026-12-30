@@ -444,6 +444,10 @@ fn invalid_overlays_are_refused_with_a_reason() {
             "newline, send or auto",
         ),
         (
+            json!({"controls": {"common": {"controls": {"input": {"list_enter": "tab"}}}}}),
+            "list or send",
+        ),
+        (
             json!({"controls": {"common": {"controls": {"input": {"placeholder": "x{y}"}}}}}),
             "not allowed",
         ),
@@ -805,6 +809,7 @@ fn an_unknown_control_is_dropped_and_reported_once() {
         resolved.document["controls"]["input"]["enter_behavior"],
         "auto"
     );
+    assert_eq!(resolved.document["controls"]["input"]["list_enter"], "list");
 }
 
 #[test]

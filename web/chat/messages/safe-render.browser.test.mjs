@@ -216,16 +216,30 @@ test('assistant Markdown: an attachment content image loads, an /app image does 
   });
 });
 
-test('user messages are text only, with or without the libraries', async () => {
+test('user messages: hostile content is sanitized Markdown with the libraries, plain text without them', async () => {
   await withPage(async (page) => {
-    for (const libs of [true, false]) {
-      for (const text of [SCRIPT, '<img src=x onerror="window.__pwned=1">', '**not bold** [x](javascript:window.__pwned=1)', '<a href="javascript:window.__pwned=1">x</a>']) {
-        const r = await render(page, 'user', text, libs);
-        assert.equal(r.text, text);
-        assert.equal(r.children, 0);
-        clean(r);
-      }
+    for (const text of [SCRIPT, '<img src=x onerror="window.__pwned=1">', '**not bold** [x](javascript:window.__pwned=1)', '<a href="javascript:window.__pwned=1">x</a>']) {
+      const rich = await render(page, 'user', text, true);
+      clean(rich);
+      const plain = await render(page, 'user', text, false);
+      assert.equal(plain.text, text);
+      assert.equal(plain.children, 0);
+      clean(plain);
     }
+  });
+});
+
+test('user Markdown renders formatting and lists, with no maths typesetting', async () => {
+  await withPage(async (page) => {
+    const r = await render(page, 'user', '**bold** and a [site](https://example.test/a)\n\n- one\n- two');
+    clean(r);
+    assert.match(r.html, /<strong>bold<\/strong>/);
+    assert.match(r.html, /<ul>[\s\S]*<li>one<\/li>[\s\S]*<li>two<\/li>/);
+    const link = await page.evaluate(() => { const a = document.querySelector('#host a'); return { href: a.href, target: a.target, rel: a.rel }; });
+    assert.deepEqual(link, { href: 'https://example.test/a', target: '_blank', rel: 'noopener noreferrer' });
+    const maths = await render(page, 'user', 'Area $x^2$ and \\(y\\)');
+    clean(maths);
+    assert.doesNotMatch(maths.html, /md-math|katex/);
   });
 });
 
@@ -245,7 +259,9 @@ test('whole rows built by createBubbleRow: user and assistant bodies are safe', 
       }
       return out;
     }, { SCRIPT });
-    assert.deepEqual(rows.user, { text: SCRIPT, children: 0, scripts: 0, handlers: 0, pwned: 0 });
+    assert.equal(rows.user.scripts, 0);
+    assert.equal(rows.user.handlers, 0);
+    assert.equal(rows.user.pwned, 0);
     assert.equal(rows.assistant.scripts, 0);
     assert.equal(rows.assistant.handlers, 0);
     assert.equal(rows.assistant.pwned, 0);

@@ -44,6 +44,8 @@ function fold({ bubble, config, lines }) {
   const text = document.createElement('div');
   text.className = 'bubble-clamp-text';
   text.style.setProperty('--user-clamp-lines', String(lines));
+  const lineHeight = parseFloat(getComputedStyle(bubble).lineHeight);
+  text.style.setProperty('--user-clamp-line-height', (lineHeight > 0 ? lineHeight : 20) + 'px');
   for (const node of [...bubble.childNodes]) {
     if (node.nodeType === Node.ELEMENT_NODE && node.matches(UNFOLDED)) continue;
     text.append(node);

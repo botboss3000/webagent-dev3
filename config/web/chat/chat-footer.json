@@ -37,6 +37,7 @@
         "rows": 1,
         "placeholder": "Send a message",
         "enter_behavior": "auto",
+        "list_enter": "list",
         "space_px": 0,
         "font_size_px": 0,
         "line_height_px": 0,

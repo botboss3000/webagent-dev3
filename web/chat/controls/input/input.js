@@ -15,6 +15,8 @@ export function create(settings = {}) {
   const enter = ['newline', 'send', 'auto'].includes(settings.enter_behavior) ? settings.enter_behavior : 'newline';
   field.dataset.enter = enter;
   field.setAttribute('enterkeyhint', enter === 'send' ? 'send' : 'enter');
+  // The list Enter policy (list | send): list editing reads it; list is the default.
+  field.dataset.listEnter = ['list', 'send'].includes(settings.list_enter) ? settings.list_enter : 'list';
   field.autocomplete = 'off';
   field.autocapitalize = 'off';
   field.spellcheck = true;

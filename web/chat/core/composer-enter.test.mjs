@@ -42,3 +42,10 @@ test('Shift+Enter and IME composition never submit, and other keys are ignored',
     assert.equal(enterSubmits(press({ key: 'a' }), behavior, false), false);
   }
 });
+
+test('a keydown already handled (a list continuation) never submits', () => {
+  for (const behavior of ENTER_BEHAVIORS) {
+    assert.equal(enterSubmits(press({ defaultPrevented: true }), behavior, false), false);
+    assert.equal(enterSubmits(press({ defaultPrevented: true, ctrlKey: true }), behavior, false), false);
+  }
+});

@@ -14,7 +14,7 @@ export async function start(mount) {
     body: JSON.stringify({ action: 'tree', path: '' }),
   });
   if (!probe.ok) throw Error('the File Manager backend is not ready (' + probe.status + ')');
-  await mountPageAssets(mount, import.meta.url, { html: 'files.html', css: ['files.css'] });
+  await mountPageAssets(mount, import.meta.url, { html: 'files.html', css: ['files.css', '../../../shared-assets/shared/css/markdown.css'] });
   // files-page.js reads these globals for its requests, as it does under the old App page.
   window.__v3FilesCsrf = me.csrf_token;
   window.__v3FilesAdmin = true;

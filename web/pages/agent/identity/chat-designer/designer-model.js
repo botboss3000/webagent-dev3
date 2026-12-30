@@ -127,6 +127,7 @@ export function wordsFor(component, path) {
   if (key === 'wrap') return pick('wrap', 'scroll');
   if (key === 'bar_shape') return pick('pill', 'box', 'docked', 'line');
   if (key === 'field_style') return pick('plain', 'filled', 'underline');
+  if (key === 'list_enter') return pick('list', 'send');
   if (key === 'corners') return pick('circle', 'rounded', 'square');
   if (key === 'content') return pick('text');
   if (key === 'style' && parent === 'buttons') return component === 'header' ? pick('plain', 'chip', 'outline') : pick('plain', 'chip', 'outline', 'solid');

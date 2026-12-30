@@ -14,10 +14,11 @@ export function resolveEnterBehavior(profile) {
 
 /**
  * Reports whether this keydown submits the composer.
- * Shift+Enter always inserts a newline, IME composition never submits, and Ctrl/Cmd+Enter always sends.
+ * Shift+Enter always inserts a newline, IME composition never submits, a keydown the list
+ * editing already handled never submits, and Ctrl/Cmd+Enter always sends.
  */
 export function enterSubmits(event, behavior, touch) {
-  if (!event || event.key !== 'Enter' || event.shiftKey || event.isComposing) return false;
+  if (!event || event.key !== 'Enter' || event.shiftKey || event.isComposing || event.defaultPrevented) return false;
   if (event.ctrlKey || event.metaKey) return true;
   if (behavior === 'send') return true;
   if (behavior === 'auto') return !touch;

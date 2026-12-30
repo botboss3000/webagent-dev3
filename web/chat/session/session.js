@@ -11,6 +11,7 @@ import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
 import { mountAttachments } from './attachments.js';
 import { enterSubmits } from '../core/composer-enter.js';
+import { toStorageBullets } from '../core/composer-lists.js';
 import { readDraft, saveDraft } from '../core/composer-draft.js';
 import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
@@ -418,7 +419,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
     try {
-      const sent = await deliver(typed, ids);
+      const sent = await deliver(toStorageBullets(typed), ids);
       attachments.committed(ids);
       return sent;
     } catch (error) {

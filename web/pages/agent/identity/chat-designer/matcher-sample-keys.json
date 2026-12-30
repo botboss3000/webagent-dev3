@@ -5333,6 +5333,17 @@
      ],
      "noneAllowed": false
     },
+    "o50": {
+     "component": "controls",
+     "path": "controls.input.list_enter",
+     "setting": "controls.<layer>.controls.input.list_enter",
+     "kind": "select",
+     "allowed": [
+      "list",
+      "send"
+     ],
+     "noneAllowed": false
+    },
     "o35": {
      "component": "controls",
      "path": "controls.input.space_px",

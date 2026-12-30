@@ -17,7 +17,7 @@ import { mountZoom } from '../transcript/zoom.js';
 import { loadSessionConfig } from '../session/session-config.js';
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 
-const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href, new URL('../transcript/zoom.css', import.meta.url).href];
+const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../../shared-assets/shared/css/markdown.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href, new URL('../transcript/zoom.css', import.meta.url).href];
 // The rows when chat-messages.json cannot be read, so the transcript never disappears.
 const BUILT_IN = { user: {}, agent: {} };
 

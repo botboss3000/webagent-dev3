@@ -66,6 +66,10 @@ function styles() {
     const link=document.createElement('link');link.id=id;link.rel='stylesheet';
     link.href=new URL('./'+name+'/style.css',import.meta.url).href;document.head.append(link);
   }
+  if(!document.getElementById('markdown-list-style')){
+    const link=document.createElement('link');link.id='markdown-list-style';link.rel='stylesheet';
+    link.href=new URL('../../shared-assets/shared/css/markdown.css',import.meta.url).href;document.head.append(link);
+  }
 }
 const base=id=>'/api/v3/sessions/'+encodeURIComponent(id);
 const get=(url,signal)=>sample()?sampleGet(url):fetch(url,{credentials:'same-origin',cache:'no-store',signal}).then(response=>{

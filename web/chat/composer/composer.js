@@ -8,6 +8,7 @@ import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat
 import { applyControlBoxes, boxHeight } from '../../components/control-box/control-box.js';
 import { createControl } from '../controls/registry.js';
 import { fontStack } from '../../components/appearance/fonts.js';
+import { mountComposerLists } from './composer-lists.js';
 
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
 // the field beside its buttons when idle, the field above them in the primary layout.
@@ -534,6 +535,7 @@ export async function mountComposer(host, profileName = 'desktop', agent = '') {
   host.dataset.composerState = state;
   host.dataset.mounted = 'yes';
   wireComposerState(host);
+  mountComposerLists(host);
   return { ...mounted, profile };
 }
 

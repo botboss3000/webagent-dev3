@@ -7,6 +7,6 @@ import { start as startWiki } from './wiki-page.js';
 export const meta = { title: 'Wiki', wide: true };
 
 export async function start(mount) {
-  await mountPageAssets(mount, import.meta.url, { html: 'wiki.html', css: ['wiki.css'] });
+  await mountPageAssets(mount, import.meta.url, { html: 'wiki.html', css: ['wiki.css', '../../shared-assets/shared/css/markdown.css'] });
   return startWiki(mount);
 }

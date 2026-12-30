@@ -113,14 +113,17 @@ export function fillText(target, text) {
   } else target.textContent = String(text);
 }
 
-/* Agent text is Markdown when the page has marked and DOMPurify (chat/session/session.js loads
-   them); everything else, and Markdown without them, is plain text with its line breaks. */
+/* Every bubble is Markdown when the page has marked and DOMPurify (chat/session/session.js loads
+   them): agent replies with the maths extensions, user messages plain GFM with line breaks and no
+   maths typesetting. Both get code-block Copy buttons and fitted tables; without the libraries the
+   text stays plain with its line breaks. */
 export function fillBubble(bubble, role, text) {
-  if (role === 'agent' && window.marked?.parse && window.DOMPurify?.sanitize) {
+  if (window.marked?.parse && window.DOMPurify?.sanitize) {
+    const agent = role === 'agent';
     bubble.classList.add('bubble-md');
-    bubble.innerHTML = sanitize(parseMarkdown(text));
+    bubble.innerHTML = sanitize(agent ? parseMarkdown(text) : window.marked.parse(String(text), { gfm: true, breaks: true }));
     for (const link of bubble.querySelectorAll('a[href]')) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
-    enrichMarkdown(bubble);
+    enrichMarkdown(bubble, { math: agent });
     return;
   }
   bubble.textContent = String(text);

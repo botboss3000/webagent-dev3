@@ -1,0 +1,11 @@
+/* Markdown lists: every Markdown surface shows a centered-dot bullet and the same hanging indent,
+   with decimal numbers for ordered lists. Shared by chat bubbles, the mini transcript, the admin
+   Markdown preview, wiki articles and the embedded wiki reader. */
+.bubble-md ul, .v2-mini-content ul, .files-markdown-preview ul, .wiki-reader-body ul, .wa-wiki-reader-body ul {
+  list-style: disc;
+  padding-inline-start: 1.4em;
+}
+.bubble-md ol, .v2-mini-content ol, .files-markdown-preview ol, .wiki-reader-body ol, .wa-wiki-reader-body ol {
+  list-style: decimal;
+  padding-inline-start: 1.4em;
+}

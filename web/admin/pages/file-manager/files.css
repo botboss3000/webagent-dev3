@@ -975,7 +975,7 @@ body.light-mode .token.regex, body.light-mode .token.important, body.light-mode 
   padding: 0.2em 1em;
   color: var(--files-text-muted);
 }
-.files-markdown-preview ul, .files-markdown-preview ol { padding-left: 1.6em; margin: 0.5em 0; }
+.files-markdown-preview ul, .files-markdown-preview ol { margin: 0.5em 0; }
 .files-markdown-preview table { border-collapse: collapse; margin: 0.8em 0; }
 .files-markdown-preview th, .files-markdown-preview td {
   border: var(--border-width) solid var(--files-border-strong);
