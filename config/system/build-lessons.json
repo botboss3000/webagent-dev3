@@ -783,6 +783,52 @@
       "approved_by": "Rust build performance optimization",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "site-list-spellings",
+      "hint": "Changing how allowed or blocked sites are matched? Test each spelling on the page, the server and the worker: other letters (xn--), capitals, a dot at the end, wide dots, underscores, subdomains, and a list of over 200 entries.",
+      "paths": [
+        "crates/modules/browser/src/lib.rs",
+        "crates/modules/browser/src/page.rs",
+        "crates/modules/browser/relay/src/sites.rs",
+        "crates/modules/worker/src/browser/rules.rs",
+        "web/pages/agent/browser/sites.js",
+        "web/browser-extension/guard.js"
+      ],
+      "evidence": [
+        "job:c6ad9efd",
+        "job:0a75bdee",
+        "issue:842"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser settings build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "action-panel-node-sandbox",
+      "hint": "Changing chat-action-panel.js? Run node web/chat/core/chat-action-panel.test.cjs: its sandbox has only the browser globals it lists, so a new one such as CustomEvent must be added there. 72 page test files rerun too, so change it once.",
+      "paths": [
+        "web/chat/core/chat-action-panel.js"
+      ],
+      "evidence": [
+        "job:c6a8e918",
+        "job:4ddfa103"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser settings build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
