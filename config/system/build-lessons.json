@@ -502,6 +502,45 @@
       "approved_by": "webagent-server-94",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "shelf-late-page-answer",
+      "hint": "Changing how the chat shelf reads more rows? Test it with a page answer that arrives after the next background read, and with one that fails: 'Loading more' must go away and the next page must still load.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/chat/session/shelf.js",
+        "web/chat/session/shelf-pages.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:20ff9678"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "session-list-args-literals",
+      "hint": "Adding a field to SessionListArgs? The tests lower in sessions.rs build it by hand. Search for 'SessionListArgs {' and add the field to each one before the first check.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/chat/host/api/sessions.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:9297af22"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
