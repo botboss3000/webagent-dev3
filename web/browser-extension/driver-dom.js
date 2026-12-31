@@ -6,7 +6,7 @@ import {dialogAnswer} from './guard.js';
 import {settleLoad} from './settle.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const FILES = ['probe.js', 'describe.js', 'page.js', 'overlay.js'];
+const FILES = ['probe.js', 'describe.js', 'testing.js', 'page.js', 'overlay.js'];
 // Every script runs at once (injectImmediately), also in a page still loading: Firefox otherwise
 // holds it until the document is idle, so a read during loading would not answer at all.
 // dialogs.js goes only where the core allows changing the page's own world (pageWorld: a site
@@ -32,7 +32,7 @@ const LOADING = 'The agent tab is still loading, or its page shows a dialog the 
 const STUCK = 'The agent tab is not answering, probably because the page shows a dialog the extension cannot close in Firefox; ask the person to close it in that tab, then read the page again';
 
 // Methods that change nothing on the page, so a call that failed may simply run again.
-const REPEATABLE = new Set(['readyState', 'loadState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes', 'describe', 'recheck']);
+const REPEATABLE = new Set(['readyState', 'loadState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes', 'describe', 'recheck', 'test']);
 // A page that does not answer in this time is stuck, most likely on a dialog the extension
 // cannot close in Firefox (one shown before dialogs.js ran, or "leave this page?").
 const STUCK_MS = 10000;
@@ -59,7 +59,7 @@ async function inPage(tabId, method, ...args) {
           timer = setTimeout(async () => {
             const tab = await chrome.tabs.get(tabId).catch(() => null);
             reject(new Error(tab?.status === 'complete' ? STUCK : LOADING));
-          }, STUCK_MS);
+          }, STUCK_MS + (method === 'test' && args[0] === 'mutations' ? 10000 : 0));
         }),
       ]).finally(() => clearTimeout(timer));
       const reply = first?.result;
@@ -154,7 +154,7 @@ async function shot(tabId, allowed) {
     if (!url) return {refused: 'the browser did not take the picture within 10 s'};
     wrong = await check();
     if (wrong) return {refused: wrong};
-    return {data: url.slice(url.indexOf(',') + 1), covered: put.boxes};
+    return {data: url.slice(url.indexOf(',') + 1), covered: put.boxes, masks: put.rects || []};
   } finally {
     await cover('unmask').catch(() => {});
   }
@@ -253,6 +253,9 @@ export const driver = {
   insertText: (tabId, text) => inPage(tabId, 'insertText', text, bound.get(tabId) ?? null),
   key: (tabId, name) => inPage(tabId, 'key', name, bound.get(tabId) ?? null),
   scrollY: tabId => inPage(tabId, 'scrollY'),
+  // browser_test's read-only tools (testing.js); the page settings are not available in Firefox.
+  test: (tabId, name, args) => inPage(tabId, 'test', name, args),
+  emulate: null,
   middle: async () => null,
   async scroll(tabId, dy) {
     await inPage(tabId, 'scroll', dy);

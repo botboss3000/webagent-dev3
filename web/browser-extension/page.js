@@ -243,6 +243,12 @@
   const begun = new Map();
   function checkBound(bound, into, submitting = false) {
     if (!bound) return;
+    // Any other error in the check (a page that broke what it reads) is a refusal too, never a pass.
+    try { checkBoundOnce(bound, into, submitting); } catch (error) {
+      throw new Error([NOT_ARMED, CHANGED].includes(error?.message) ? error.message : CHANGED);
+    }
+  }
+  function checkBoundOnce(bound, into, submitting) {
     const el = targetOf(bound.target);
     if (el.cross || el.none) throw new Error(NOT_ARMED);
     const {expect} = bound, D = window.__webagentDescribe;
@@ -449,7 +455,11 @@
           // The same rule as describe (enterSubmit): with the default button, so its formaction counts,
           // and nothing where Chrome's Enter submits nothing.
           const {submits, button} = window.__webagentDescribe.enterSubmit(el);
-          if (submits) el.form.requestSubmit(button && button.form === el.form ? button : undefined);
+          // As Chrome: a click on the default button (its click handlers run, a cancelled click submits
+          // nothing, the form goes out once with it as submitter); without one, the form itself. Called through
+          // the prototypes, as a field named "requestSubmit" or "click" would shadow the methods.
+          if (submits && button) HTMLElement.prototype.click.call(button);
+          else if (submits) HTMLFormElement.prototype.requestSubmit.call(el.form);
         }
         else if (typing) doc.execCommand(el.isContentEditable ? 'insertParagraph' : 'insertText', false, '\n');
         else if (typeof el.click === 'function' && el !== doc.body) el.click();
@@ -531,6 +541,8 @@
     takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },
     takePopups: () => { const taken = popups; popups = 0; return taken; },
     read, point, frameAt, click, touch, hover, wheel, focus, prepareType, insertText, key, scroll, describe,
+    // browser_test's read-only tools (testing.js), beside this script.
+    test: (name, args) => window.__webagentTest[name](...args),
     recheck: bound => { begun.delete(bound.expect.nonce); checkBound(bound); begun.delete(bound.expect.nonce); return true; },
   };
 })();

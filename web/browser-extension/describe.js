@@ -208,7 +208,14 @@
     if (!form) return {submits: false, button: null};
     // The form's controls in page order, read from the page: `elements` leaves image buttons out,
     // and an image button can be the default button. Controls outside the form with form= count too.
-    const elements = [...form.getRootNode().querySelectorAll('button,input')].filter(c => c.form === form);
+    // Read through the field and the prototypes: a form field named getRootNode, or an image named
+    // querySelectorAll on the document, would shadow them.
+    const root = Node.prototype.getRootNode.call(field);
+    // By node type, not instanceof: a same-origin frame's document has its own window's Document (Firefox's
+    // page.js reaches into such frames from the top document).
+    const isDocument = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get.call(root) === 9;
+    const find = (isDocument ? Document.prototype : DocumentFragment.prototype).querySelectorAll;
+    const elements = [...find.call(root, 'button,input')].filter(c => c.form === form);
     const button = elements.find(submitControl) || null;
     if (button) return {submits: ENTER_WITH_BUTTON.has(field.type) && !button.matches(':disabled'), button};
     const blocking = elements.filter(c => c.tagName === 'INPUT' && BLOCKING.has(c.type)).length;

@@ -5,7 +5,9 @@
 // Every action this version knows (0.13.0): anything else is refused before the extension does
 // anything in a tab, so a server that sends a newer action learns that at once.
 export const ACTIONS = new Set(['tabs', 'open', 'navigate', 'close', 'read', 'screenshot', 'click', 'type', 'press',
-  'wait_for', 'hover', 'wheel', 'scroll', 'touch', 'pinch', 'describe']);
+  'wait_for', 'hover', 'wheel', 'scroll', 'touch', 'pinch', 'describe',
+  // browser_test (0.18.0): read-only in both browsers, the page settings in Chrome only.
+  'measure', 'pixels', 'performance', 'mutations', 'animations', 'screen_size', 'keyboard', 'display_preferences', 'preview']);
 
 // The only DevTools Protocol commands the extension sends. Nothing here reads cookies or
 // storage, attaches to other targets, or reaches browser-wide state.
@@ -25,6 +27,12 @@ export const COMMANDS = new Set([
   // Screenshot (0.12.0): the visible part of the agent's own tab only, taken after the overlay
   // covered other sites' frames and secret fields and the cover was confirmed (driver-cdp.js shot).
   'Page.captureScreenshot',
+  // Page settings for browser_test (0.18.0), in the agent's own tab only: a phone, tablet or desktop size
+  // with touch, the on-screen keyboard as a shorter screen, and dark mode or reduced motion. Each is
+  // undone at a take-over, when the tab leaves the site, after 5 idle minutes, when the link goes, and
+  // by Chrome itself when the debugger detaches (core.js undoEmulation).
+  'Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled',
+  'Emulation.setEmulatedMedia',
   // Answers a dialog the page opened (driver-cdp.js does so only in an agent tab, never during
   // a take-over).
   'Page.handleJavaScriptDialog',
@@ -201,7 +209,10 @@ export function inputGuard(ms = 2000, types = ['pointerdown', 'mousedown', 'touc
     const at = Date.now() - (performance.now() - event.timeStamp);
     const input = inputs.find(one => at >= one.from - 5 && at <= one.until + 5);
     if (!input) { const now = current(); end(now, 'person'); if (now) now.until = Math.min(now.until, Date.now()); return; }
-    if (!input.blocked && holds(input, event)) return;
+    // An error while judging (a page that broke what the check reads) refuses the event, never lets it through.
+    let held = false;
+    if (!input.blocked) { try { held = holds(input, event); } catch { held = false; } }
+    if (held) return;
     // Told at once as well: a click that leads to a new page takes this world with it.
     if (!input.blocked) { try { win.__webagentUser?.('guard-changed:' + input.nonce); } catch { /* no signal here */ } }
     input.blocked = true;
@@ -518,3 +529,113 @@ export const NO_EFFECT_COMMANDS = new Set(['Accessibility.enable', 'Accessibilit
   'DOM.resolveNode', 'DOM.scrollIntoViewIfNeeded', 'Page.addScriptToEvaluateOnNewDocument', 'Page.captureScreenshot',
   'Page.createIsolatedWorld', 'Page.enable', 'Page.getFrameTree', 'Runtime.addBinding', 'Runtime.callFunctionOn',
   'Runtime.enable', 'Runtime.evaluate']);
+
+// ---- browser_test in the person's own browser (0.18.0) ----
+export const TEST_READS = new Set(['measure', 'pixels', 'performance', 'mutations', 'animations']);
+export const TEST_SETTINGS = new Set(['screen_size', 'keyboard', 'display_preferences']);
+// The server browser's presets (crates/modules/worker/src/browser/mod.rs VIEWPORTS): width, height,
+// scale, touch. The touch ones also use phone media queries.
+export const SCREEN_PRESETS = {phone: [390, 844, 2, true], phone_small: [360, 640, 2, true], tablet: [768, 1024, 2, true],
+  desktop: [1280, 900, 1, false], desktop_wide: [1440, 900, 1, false]};
+const whole = (value, low, high) => Number.isSafeInteger(value) && value >= low && value <= high;
+// Null when the arguments are fine; otherwise why not, before anything happens in a tab. The limits
+// are the server tool's (browser_test.tool.json).
+export function testRefusal(action, args, browser) {
+  if (action === 'preview') return 'preview is not available in the person\'s own browser; open the page with browser_read instead';
+  if (TEST_SETTINGS.has(action) && browser !== 'Chrome') {
+    return `${browser} gives extensions no way to change the page size, touch or display preferences, so ${action} is not available here; ask the person to resize the window or switch dark mode themselves`;
+  }
+  if (args.selector != null && (typeof args.selector !== 'string' || !args.selector.trim() || args.selector.length > 500)) return 'selector must be a CSS selector of at most 500 characters';
+  const unsafe = args.selector == null ? null : selectorRefusal(args.selector);
+  if (unsafe) return unsafe;
+  if (args.offset != null && !whole(args.offset, 0, 1000000)) return 'offset must be a whole number from 0 to 1000000';
+  if (args.duration_ms != null && !whole(args.duration_ms, 100, 10000)) return 'duration_ms must be 100 to 10000';
+  if (args.styles != null && typeof args.styles !== 'boolean') return 'styles must be true or false';
+  if (action === 'pixels') {
+    const points = args.points;
+    if (points == null && args.selector == null) return 'pixels needs points or a selector';
+    if (points != null && (!Array.isArray(points) || !points.length || points.length > 20
+      || !points.every(p => p && whole(p.x, 0, 1599) && whole(p.y, 0, 1199)))) return 'points: 1 to 20 of {x: 0-1599, y: 0-1199}';
+  }
+  if (action === 'screen_size' && !Object.hasOwn(SCREEN_PRESETS, args.preset)) return `screen_size needs preset: ${Object.keys(SCREEN_PRESETS).join(', ')}`;
+  if (action === 'keyboard' && !whole(args.height, 0, 600)) return 'keyboard needs height 0 to 600 (0 closes it)';
+  if (action === 'display_preferences') {
+    if (args.color_scheme == null && args.reduced_motion == null) return 'display_preferences needs color_scheme or reduced_motion';
+    if (args.color_scheme != null && !['light', 'dark', 'default'].includes(args.color_scheme)) return 'color_scheme must be light, dark or default';
+    if (args.reduced_motion != null && !['reduce', 'default'].includes(args.reduced_motion)) return 'reduced_motion must be reduce or default';
+  }
+  return null;
+}
+// Attributes a selector may compare: the rest may hold what results leave out (a field's value, a
+// meta tag's content, an address), and matches or no matches would give it away letter by letter.
+// Presence alone ([value]) says nothing of the text. Backslashes, comments and a "[" inside an attribute
+// test are refused outright rather than parsed: each can hide a test from the scan below.
+const SAFE_ATTRIBUTES = new Set(['id', 'class', 'name', 'type', 'role', 'data-testid', 'disabled', 'hidden', 'open']);
+const SECRET_ARIA = new Set(['aria-label', 'aria-valuetext', 'aria-description']);
+// States that say something of what a field holds (empty, valid against its pattern, in range, filled in).
+const VALUE_STATES = /:(?:placeholder-shown|valid|invalid|user-valid|user-invalid|in-range|out-of-range|autofill|-webkit-autofill|blank)\b/i;
+export function selectorRefusal(selector) {
+  const text = String(selector);
+  if (text.includes('\\') || text.includes('/*')) return 'the selector has a backslash or a comment, which this tool does not take; write a class that needs an escape as [class~="md:flex"]';
+  if (VALUE_STATES.test(text)) return 'the selector tests what a field holds (:placeholder-shown, :valid and the like); select by tag, id, class or role instead';
+  for (const [, inner] of text.matchAll(/\[([^\]]*)\]?/g)) {
+    if (inner.includes('[')) return 'the selector has a "[" inside an attribute test; select by tag, id, class or role instead';
+    const m = /^\s*(?:[\w*-]*\|)?([^\s~|^$*=\]]+)\s*([~|^$*]?=)?/.exec(inner);
+    if (!m) return 'the selector has an attribute test this tool cannot check; select by tag, id, class or role instead';
+    const name = m[1].toLowerCase();
+    if (!m[2]) continue;
+    if (SAFE_ATTRIBUTES.has(name) || (name.startsWith('aria-') && !SECRET_ARIA.has(name))) continue;
+    return `the selector compares the ${name.slice(0, 40)} attribute, which may hold what results leave out; compare only id, class, name, type, role, data-testid, disabled, hidden, open or aria-* (not aria-label), or test presence only ([${name.slice(0, 40)}])`;
+  }
+  return null;
+}
+// The tab's page settings after one action; null state is the page as it was. Stacked settings share
+// one record, so one undo restores the state before the first; closing the keyboard keeps the size.
+export function nextEmulation(state, action, args) {
+  const now = {size: state?.size ?? null, keyboard: state?.keyboard ?? 0, media: {...(state?.media || {})}};
+  if (action === 'screen_size') { now.size = args.preset; now.keyboard = 0; }
+  if (action === 'keyboard') {
+    if (!now.size || !SCREEN_PRESETS[now.size][3]) return {refused: 'keyboard needs a touch screen: set screen_size phone or tablet first'};
+    now.keyboard = args.height;
+  }
+  if (action === 'display_preferences') {
+    for (const key of ['color_scheme', 'reduced_motion']) {
+      if (args[key] === 'default') delete now.media[key];
+      else if (args[key] != null) now.media[key] = args[key];
+    }
+  }
+  return now.size || Object.keys(now.media).length ? now : null;
+}
+// The DevTools parameters for a state (driver-cdp.js emulate): null parts are cleared.
+export function emulationOf(state) {
+  const preset = state?.size ? SCREEN_PRESETS[state.size] : null;
+  return {
+    metrics: preset ? {width: preset[0], height: Math.max(100, preset[1] - (preset[3] ? state.keyboard : 0)), deviceScaleFactor: preset[2], mobile: preset[3]} : null,
+    touch: !!preset?.[3],
+    media: [{name: 'prefers-color-scheme', value: state?.media?.color_scheme || ''}, {name: 'prefers-reduced-motion', value: state?.media?.reduced_motion || ''}],
+  };
+}
+// What the bar names while a setting is on, "" when none.
+export function emulationLabel(state) {
+  if (!state) return '';
+  const parts = [];
+  if (state.size) {
+    const [w, h, , touch] = SCREEN_PRESETS[state.size];
+    parts.push(`${touch ? (state.size === 'tablet' ? 'Tablet' : 'Phone') : 'Desktop'} size ${w}×${h}`);
+    if (state.keyboard) parts.push('keyboard open');
+  }
+  if (state.media?.color_scheme) parts.push(state.media.color_scheme === 'dark' ? 'Dark mode' : 'Light mode');
+  if (state.media?.reduced_motion) parts.push('Reduced motion');
+  return parts.join(', ');
+}
+// Pixel colours from the masked picture: `rgba` gives [r, g, b] at device pixels; a point inside a
+// mask box (CSS px) is said, never read as the page.
+export function samplePixels(points, scale, masks, rgba, maskedColor, view) {
+  return points.map(({x, y}) => {
+    if (view && (x < 0 || y < 0 || x >= view.width || y >= view.height)) return {x, y, outside: true};
+    if ((masks || []).some(b => x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height)) return {x, y, masked: true, color: maskedColor};
+    const [r, g, b] = rgba(Math.floor(x * scale), Math.floor(y * scale));
+    const hex = v => v.toString(16).padStart(2, '0');
+    return {x, y, color: `#${hex(r)}${hex(g)}${hex(b)}`, rgb: [r, g, b]};
+  });
+}

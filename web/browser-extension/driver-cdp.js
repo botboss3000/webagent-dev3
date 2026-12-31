@@ -25,7 +25,7 @@ const failure = message => new Error(message);
 const attached = new Set();
 // Dialogs answered in each tab since its last action result (A2).
 const dialogs = new Map();
-let overlaySource, probeSource, describeSource;
+let overlaySource, probeSource, describeSource, testingSource;
 // Per tab: the overlay script behind its forbidden-host gate (overlayGate in guard.js).
 const gated = new Map();
 
@@ -74,6 +74,7 @@ async function attach(tabId, blocked = []) {
   overlaySource ??= await (await fetch(chrome.runtime.getURL('overlay.js'))).text();
   probeSource ??= await (await fetch(chrome.runtime.getURL('probe.js'))).text();
   describeSource ??= await (await fetch(chrome.runtime.getURL('describe.js'))).text();
+  testingSource ??= await (await fetch(chrome.runtime.getURL('testing.js'))).text();
   await cdp(tabId, 'Page.enable');
   await cdp(tabId, 'Runtime.enable');
   // Only the overlay's own world sees the take-over signal and the overlay controls, so page
@@ -143,7 +144,7 @@ async function shot(tabId, allowed) {
     const {data} = await limited(cdp(tabId, 'Page.captureScreenshot', {format: 'png'}), SHOT_WAIT_MS, SHOT_SLOW);
     wrong = await check() || await closedRefusal(tabId);
     if (wrong) return {refused: wrong};
-    return {data, covered: put.boxes};
+    return {data, covered: put.boxes, masks: put.rects || []};
   } catch (error) {
     if (error.refusal) return {refused: error.refusal};
     throw error;
@@ -923,6 +924,25 @@ async function closeGuard(bound) {
     expression: `window.__webagentArm?.done(${JSON.stringify(bound.nonce)}) ?? 'not_armed'`}).catch(() => {});
 }
 
+// browser_test's read-only tools (testing.js) in the overlay world of the tab's top document, beside
+// probe.js and describe.js (whose shownText names elements). Arguments go in as JSON.
+async function test(tabId, name, args) {
+  const call = `${probeSource}\n${describeSource}\n${testingSource}\nwindow.__webagentTest.${name}(...${JSON.stringify(args)})`;
+  const {result, exceptionDetails} = await inWorld(tabId, call, true);
+  if (exceptionDetails) throw new Error(`The page did not answer: ${String(exceptionDetails.exception?.description || exceptionDetails.text).slice(0, 200)}`);
+  return result.value;
+}
+
+// browser_test's page settings (0.18.0): a state from guard.js emulationOf, or null to clear them
+// all. Chrome drops them by itself when the debugger detaches.
+async function emulate(tabId, settings) {
+  effect();
+  if (settings?.metrics) await cdp(tabId, 'Emulation.setDeviceMetricsOverride', settings.metrics);
+  else await cdp(tabId, 'Emulation.clearDeviceMetricsOverride');
+  await cdp(tabId, 'Emulation.setTouchEmulationEnabled', {enabled: !!settings?.touch, maxTouchPoints: settings?.touch ? 5 : 1});
+  await cdp(tabId, 'Emulation.setEmulatedMedia', {features: settings?.media || [{name: 'prefers-color-scheme', value: ''}, {name: 'prefers-reduced-motion', value: ''}]});
+}
+
 export const driver = {
   name: 'Chrome',
   init({userSignal, paused, markEffect}) {
@@ -966,5 +986,5 @@ export const driver = {
   attached: tabId => attached.has(tabId),
   describe, bind, unbind,
   attach, detach, overlay, settle, loadError, documentId, watch, changes, navigate, read, point, frameAt, click, hover, wheel, touch, pinch, focus,
-  scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll, shot,
+  scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll, shot, test, emulate,
 };

@@ -9,7 +9,7 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {ACTIONS, ANY_SITE, INPUT_CHANGED, INPUT_PRESSED, describeRefusal, expectRefusal, inputAnswer, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+import {ACTIONS, ANY_SITE, TEST_READS, TEST_SETTINGS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, INPUT_CHANGED, INPUT_PRESSED, describeRefusal, expectRefusal, inputAnswer, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal, blockedSites} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
@@ -18,7 +18,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.17.1';
+const VERSION = '0.18.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -60,6 +60,9 @@ export function start(pageDriver) {
     markEffect: () => effects.mark()});
   chrome.tabs.onCreated.addListener(noteNewTab);
   chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.url && tabRules.has(tabId) && !siteAllowed(change.url, tabRules.get(tabId).sites, tabRules.get(tabId).blocked)) {
+      undoEmulation(tabId, 'the tab left the agent\'s sites').catch(() => {});
+    }
     if (!change.url || !candidates.has(tabId) || candidates.get(tabId).action === acting?.id) return;
     decideNewTab(tabId).then(decided => {
       if (decided?.chat) lateNews = [...lateNews, decided].slice(-5);
@@ -67,13 +70,16 @@ export function start(pageDriver) {
   });
   chrome.tabs.onRemoved.addListener(async tabId => {
     candidates.delete(tabId);
+    // A closed tab's settings are gone with it.
+    await changeRecord(tabId, () => null).catch(() => {});
+    await forgetUndone(tabId).catch(() => {});
     tabRules.delete(tabId);
     const popups = await session.get('popups') || [];
     if (popups.some(p => p.tab === tabId)) await session.set('popups', popups.filter(p => p.tab !== tabId));
   });
   chrome.runtime.onMessage.addListener(onMessage);
   chrome.alarms.create('poll', {periodInMinutes: 0.5});
-  chrome.alarms.onAlarm.addListener(() => poll());
+  chrome.alarms.onAlarm.addListener(() => { if (!running) sweepEmulation().catch(() => {}); poll(); });
   chrome.runtime.onStartup.addListener(() => poll());
   chrome.runtime.onInstalled.addListener(() => poll());
   poll();
@@ -176,6 +182,7 @@ function confirmLink(details) {
 }
 
 async function unlink() {
+  await undoAll('the browser was unlinked');
   const link = await local.get('link');
   if (link) await api(link, '/unlink').catch(() => {});
   await chrome.storage.local.remove('link');
@@ -399,6 +406,7 @@ async function guard(tabId, action, rules) {
   try { tab = await ownTab(tabId); } catch { throw failure('The agent tab was closed'); }
   const refusal = tabRefusal(action, tab, await context(rules));
   if (refusal) {
+    await undoEmulation(tabId, 'the tab left the agent\'s sites');
     if (refusal.includes('never acts there')) await driver.detach(tabId);
     throw failure(refusal);
   }
@@ -558,7 +566,9 @@ async function userSignal(tabId, payload) {
 
 async function setPaused(paused) {
   if (paused) dropCandidates();
+  // Paused first, so no further input goes out; then the page settings are put back.
   await session.set('paused', paused);
+  if (paused) await undoAll('the person took over');
   // All tabs at once: one stuck on a dialog (Firefox) must not hold back the others' marking.
   await Promise.all((await agentTabs()).filter(tab => driver.attached(tab.id))
     .map(tab => driver.overlay(tab.id, 'user', paused).catch(() => {})));
@@ -567,7 +577,83 @@ async function setPaused(paused) {
 // Draws the overlay as the working agent. A new page starts with the plain overlay, so this
 // runs before and after each action, and never on a page the overlay does not belong on.
 async function dress(tabId, look) {
-  if (driver.attached(tabId) && await showsOverlay(tabId)) await driver.overlay(tabId, 'agent', look).catch(() => {});
+  if (!driver.attached(tabId) || !await showsOverlay(tabId)) return;
+  await driver.overlay(tabId, 'agent', look).catch(() => {});
+  const on = (await session.get('emulation') || {})[tabId];
+  await driver.overlay(tabId, 'setting', emulationLabel(on?.state)).catch(() => {});
+}
+
+// ---- browser_test's page settings (0.18.0, Chrome only) ----------------------------------
+// One record per agent tab in session storage: the settings now on and when the agent last used
+// the tab. One undo puts the tab back as it was before the first setting. Undone at a take-over,
+// when the tab leaves the agent's sites or tabs, after EMULATION_IDLE_MS without an action, when
+// the link goes, and by Chrome itself when the debugger detaches. The next result says why.
+const EMULATION_IDLE_MS = 5 * 60 * 1000;
+// A record marked `undo` (with why) stays until the page is put back: a failed undo is tried again at
+// the next sweep and the next action. A tab that is closed or no longer attached counts as put back
+// (Chrome drops the settings at detach). Each step reads the records afresh, so two undos at once, or
+// an undo during a setting, never write over each other.
+const emulationRecords = async () => await session.get('emulation') || {};
+// One change at a time: each read and its write run in turn, so no change writes over another.
+let recordQueue = Promise.resolve();
+function changeRecord(tabId, change) {
+  const turn = recordQueue.then(async () => {
+    const all = await emulationRecords();
+    const next = change(all[tabId] ? {...all[tabId]} : null);
+    if (next) all[tabId] = next; else delete all[tabId];
+    await session.set('emulation', all);
+    return next;
+  });
+  recordQueue = turn.catch(() => {});
+  return turn;
+}
+async function undoEmulation(tabId, why) {
+  const marked = await changeRecord(tabId, rec => rec && {...rec, undo: rec.undo || why});
+  if (!marked) return true;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  let failed = null;
+  if (tab && driver.emulate && driver.attached(tabId)) {
+    await driver.emulate(tabId, null).catch(error => { failed = String(error.message || error).slice(0, 200); });
+  }
+  if (failed) {
+    await changeRecord(tabId, rec => rec && {...rec, failed});
+    return false;
+  }
+  await changeRecord(tabId, () => null);
+  if (tab) {
+    await driver.overlay(tabId, 'setting', '').catch(() => {});
+    await session.set('undone', {...await session.get('undone') || {}, [tabId]: marked.undo});
+  }
+  return true;
+}
+async function undoAll(why) {
+  for (const tabId of Object.keys(await emulationRecords())) await undoEmulation(Number(tabId), why);
+}
+async function sweepEmulation() {
+  const own = (await agentTabs()).map(t => t.id);
+  for (const [id, rec] of Object.entries(await emulationRecords())) {
+    const tabId = Number(id);
+    if (rec.undo) await undoEmulation(tabId, rec.undo);
+    else if (!own.includes(tabId)) await undoEmulation(tabId, 'the tab is no longer the agent\'s');
+    else if (!driver.attached(tabId)) await undoEmulation(tabId, 'the browser let go of the tab');
+    // A setting still marked as being made after a minute was cut off (the background stopped).
+    else if (rec.pending && Date.now() - rec.at > 60000) await undoEmulation(tabId, 'a setting did not finish');
+    else if (!rec.pending && Date.now() - rec.at > EMULATION_IDLE_MS) await undoEmulation(tabId, 'the agent left it unused for 5 minutes');
+  }
+}
+// What the next result of the tab says about its page settings: why they were put back, or that
+// putting them back keeps failing. `forget` drops the reason once a result carrying it went out.
+async function settingsNote(tabId) {
+  const why = (await session.get('undone') || {})[tabId];
+  const rec = (await emulationRecords())[tabId];
+  const note = {};
+  if (why) note.settings_undone = why;
+  if (rec?.undo && rec.failed) note.settings_not_undone = `${rec.undo}, but putting the page back failed (${rec.failed}); it is tried again, or reload or close the tab`;
+  return note;
+}
+async function forgetUndone(tabId) {
+  const undone = await session.get('undone') || {};
+  if (tabId in undone) { delete undone[tabId]; await session.set('undone', undone); }
 }
 
 // Dialogs the extension answered in this tab since the last result, the page's text only from a
@@ -847,15 +933,123 @@ async function waitFor(tab, args, rules, overlay) {
 
 // ---- Actions ----------------------------------------------------------------------------
 
+// browser_test in the person's own browser (0.18.0). Reads answer as the server browser's do
+// (crates/modules/worker/src/browser/scripts.rs); settings change only this agent tab.
+async function testAction(tab, action, args, rules, still, overlay) {
+  const before = await still();
+  const note = result => {
+    if (result?.refused) throw failure(result.refused);
+    return result;
+  };
+  if (action === 'pixels') {
+    await overlay('caption', 'Checking colours on the page');
+    let points = args.points;
+    if (!points) {
+      const at = await driver.test(tab.id, 'center', [args.selector]);
+      if (at.refused) throw failure(at.refused);
+      if (at.missing) throw failure('No rendered element matches the selector');
+      points = [at];
+    }
+    await showTab(tab);
+    const taken = await driver.shot(tab.id, shotRules(rules));
+    if (taken.refused) throw failure(`No colours were read: ${taken.refused}; try again`);
+    const after = await still();
+    if (after.url !== before.url) throw failure('The page changed while the colours were read; try again');
+    const view = await driver.test(tab.id, 'viewport', []);
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(taken.data), c => c.charCodeAt(0))], {type: 'image/png'}));
+    try {
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), paint = canvas.getContext('2d');
+      paint.drawImage(bitmap, 0, 0);
+      const rgba = (x, y) => [...paint.getImageData(Math.min(x, bitmap.width - 1), Math.min(y, bitmap.height - 1), 1, 1).data];
+      return note({pixels: samplePixels(points, view.scale || 1, taken.masks, rgba, '#8a8a8a', view), masked_color: '#8a8a8a'});
+    } finally { bitmap.close(); }
+  }
+  if (TEST_READS.has(action)) {
+    await overlay('caption', {measure: 'Measuring the page', performance: 'Reading load times', mutations: 'Watching the page change', animations: 'Listing animations'}[action]);
+    const call = {measure: [args.selector || 'button,a,input,select,textarea,[role=button]', 20, args.offset || 0, args.styles === true],
+      performance: [], mutations: [args.selector || '', args.duration_ms || 1000, 20], animations: [args.selector || '', 20]}[action];
+    const result = await driver.test(tab.id, action, call);
+    // Nothing of a page that left the site meanwhile is returned.
+    const after = await still();
+    if (after.url !== before.url) throw failure('The page changed meanwhile; try again');
+    return note(result);
+  }
+  // Settings: Chrome only (testRefusal), never while the person has control (refuseIfTaken). The record
+  // is written before the first command, so a take-over or an undo meanwhile always finds it; after
+  // the commands the tab is checked again, and anything amiss puts the page back before answering.
+  const current = (await emulationRecords())[tab.id];
+  if (current?.undo) throw failure(`The page settings of this tab are still being put back (${current.undo}); try again in a moment`);
+  const next = nextEmulation(current?.state, action, args);
+  if (next?.refused) throw failure(next.refused);
+  await overlay('caption', {screen_size: 'Changing the page size', keyboard: args.height ? 'Opening the on-screen keyboard' : 'Closing the on-screen keyboard', display_preferences: 'Changing display preferences'}[action]);
+  await changeRecord(tab.id, () => ({state: next, at: Date.now(), pending: true}));
+  let problem = null;
+  try {
+    await driver.emulate(tab.id, next ? emulationOf(next) : null);
+  } catch (error) {
+    problem = `the setting failed partway (${String(error.message || error).slice(0, 160)})`;
+  }
+  if (!problem && await session.get('paused')) problem = 'the person took over';
+  if (!problem) {
+    const rec = (await emulationRecords())[tab.id];
+    if (!rec || rec.undo) problem = rec?.undo || (await session.get('undone') || {})[tab.id] || 'the page settings were put back meanwhile';
+  }
+  if (!problem) {
+    try { await still(); } catch (error) { problem = String(error.message || error).slice(0, 200); }
+  }
+  // The last write keeps only a record still there and not marked to be undone; otherwise an undo
+  // landed during the checks above, and the setting is not kept either.
+  if (!problem) {
+    let gone = null;
+    const kept = await changeRecord(tab.id, rec => {
+      if (!rec || rec.undo) { gone = rec?.undo || true; return rec; }
+      return next ? {...rec, pending: false, at: Date.now()} : null;
+    });
+    if (gone) problem = gone !== true ? gone : (await session.get('undone') || {})[tab.id] || 'the page settings were put back meanwhile';
+    else if (next && !kept) problem = (await session.get('undone') || {})[tab.id] || 'the page settings were put back meanwhile';
+  }
+  if (problem) {
+    // Written again in case an undo meanwhile already removed it, then undone (the commands may have
+    // landed after that undo).
+    await changeRecord(tab.id, rec => ({...(rec || {state: next, at: Date.now()}), undo: rec?.undo || problem}));
+    const back = await undoEmulation(tab.id, problem);
+    await forgetUndone(tab.id);
+    throw failure(`The setting was not kept: ${problem}; ${back ? 'the page is back as it was' : 'putting the page back failed and is tried again'}`, true);
+  }
+  await driver.overlay(tab.id, 'setting', emulationLabel(next)).catch(() => {});
+  const shown = await driver.test(tab.id, 'viewport', []);
+  const result = {viewport: shown, undo: 'undone when the person takes over, the tab leaves the agent\'s sites, after 5 minutes unused, or when the link goes'};
+  if (action === 'screen_size') Object.assign(result, {screen_size: args.preset, navigate_required: true});
+  if (action === 'keyboard') Object.assign(result, {keyboard_height: next.keyboard});
+  if (action === 'display_preferences') Object.assign(result, {color_scheme: next?.media?.color_scheme || 'default', reduced_motion: next?.media?.reduced_motion || 'default'});
+  return result;
+}
+
 // `acting` is cleared however an action ends, a failed input or refusal included, so no later tab
 // the person opens counts as the agent's.
 async function act(args, rules) {
+  running += 1;
+  noteTab = null;
   try {
-    return await actIn(args, rules);
+    const output = await actIn(args, rules);
+    // Every result of a tab says when its page settings were put back (browser_test), whatever the
+    // action; the reason is forgotten only once a result carrying it goes out.
+    if (noteTab != null && output && typeof output === 'object' && !Array.isArray(output)) {
+      const note = await settingsNote(noteTab);
+      if (Object.keys(note).length) {
+        if (note.settings_undone) await forgetUndone(noteTab);
+        return {...output, ...note};
+      }
+    }
+    return output;
   } finally {
     acting = null;
+    running -= 1;
   }
 }
+// Actions under way: the idle undo waits for them (sweepEmulation). noteTab: the tab the action
+// acted in, for the page-settings note on its result.
+let running = 0, noteTab = null;
 
 // A page that did not load (the browser shows its own error page) is said to be so, not read
 // as the site or reported as still loading. The driver gives the reason. Only for a tab whose
@@ -881,6 +1075,10 @@ async function actIn(args, rules) {
   // Refused before anything happens in a tab: an action this version does not know (a newer
   // server's), and what this browser or these arguments cannot do.
   if (!ACTIONS.has(action)) throw failure(`Unknown action ${action}: this extension (version ${VERSION}) does not know it; it needs updating`);
+  const badTest = TEST_READS.has(action) || TEST_SETTINGS.has(action) || action === 'preview' ? testRefusal(action, args, driver.name) : null;
+  if (badTest) throw failure(badTest);
+  // Settings idle too long are undone before the next action looks at the tab.
+  await sweepEmulation().catch(() => {});
   // describe's target and nonce, and an input's `expect` (B4), before anything happens in a tab.
   const badArgs = action === 'describe' ? describeRefusal(args) : expectRefusal(args.expect, action);
   if (badArgs) throw failure(badArgs);
@@ -928,6 +1126,9 @@ async function actIn(args, rules) {
     return {closed: tab.id};
   }
   rememberRules(tab.id, rules);
+  // Any action keeps the tab's page settings in use (sweepEmulation).
+  await changeRecord(tab.id, rec => rec && {...rec, at: Date.now()});
+  noteTab = tab.id;
   // Before each input: the page may have moved since the check above, and the person may have
   // taken over (during the pointer animation, between typed chunks): nothing more is sent then.
   const still = async () => { await refuseIfTaken(); return guard(tab.id, action, rules); };
@@ -989,6 +1190,7 @@ async function actIn(args, rules) {
     if (after.url !== before.url) throw failure('The page changed while the picture was taken; try again');
     return {...await fitImage(taken.data), covered: taken.covered, url: after.url.slice(0, 2048), title: (after.title || '').slice(0, 300), tab: tab.id};
   }
+  if (TEST_READS.has(action) || TEST_SETTINGS.has(action)) return testAction(tab, action, args, rules, still, overlay);
   // A ref names a control of the agent's latest read of this tab, and nothing else: an older
   // read's ref may name another element now (Chrome reuses node ids across pages).
   const fromRead = ref => {

@@ -661,7 +661,7 @@ await check('Enter on every field type: describe\'s enter_submits is what real C
     if (d.enter_submits && d.submit_name !== 'Pay 500' && /with a button/.test(name)) wrong.push(`${name}: submit_name ${d.submit_name}`);
     if (d.type !== 'checkbox' && d.type !== 'radio' && d.type !== 'range' && /^(text|search|email|tel|url|password|number|date|datetime-local|month|week|time) /.test(name)
       && d.submits !== d.enter_submits) wrong.push(`${name}: submits ${d.submits}`);
-    ENTER_CASES.find(c => c[0] === name)[2] = (await log()).split(' ').filter(e => /^(submit|by):/.test(e) || (/^click:a:/.test(e) && / input /.test(name + ' '))).map(e => e.split(':').slice(0, 2).join(':')).join(' ');
+    ENTER_CASES.find(c => c[0] === name)[2] = (await log()).split(' ').filter(e => /^(submit|by):/.test(e) || (/^click:/.test(e) && (!/^click:a:/.test(e) || / input /.test(name + ' ')))).map(e => e.split(':').slice(0, 2).join(':')).join(' ');
   }
   assert.deepEqual(wrong, []);
   // Firefox's page.js on the same forms.
@@ -671,10 +671,9 @@ await check('Enter on every field type: describe\'s enter_submits is what real C
   const firefox = await ff.evaluate(cases => cases.map(([name, html, chrome]) => {
     document.getElementById('root').innerHTML = html;
     const seen = [];
-    // Compared: what is submitted and by which button, and the click of a button-like input. Chrome's
-    // extra click event on the default button at an Enter, and its click on a colour or file field,
-    // are not made in Firefox (known difference, docs).
-    const note = e => { if (e.type === 'click' && !(e.target.id === 'a' && / input /.test(name + ' '))) return;
+    // Compared: every click (the default button's too, since 0.18.0), what is submitted and by which button.
+    // Chrome's click on a colour or file field itself opens a picker; Firefox does nothing there (docs).
+    const note = e => { if (e.type === 'click' && e.target.id === 'a' && !/ input /.test(name + ' ')) return;
       seen.push(e.type + ':' + (e.target.id || e.target.tagName));
       if (e.type === 'submit') { seen.push('by:' + (e.submitter?.id || e.submitter?.tagName || 'none')); e.preventDefault(); } };
     for (const t of ['click', 'submit']) document.addEventListener(t, note);
@@ -695,6 +694,171 @@ await check('Enter on a checkbox in a form with a Pay button: free to tick, but 
   assert.deepEqual([d.submits, d.enter_submits, d.submit_name, d.form.action_path], [false, true, 'Pay 500', '/pay']);
   assert.equal(await pressB(ref, 'Enter'), 'done');
   assert.equal(await submits(), 1);
+});
+
+// ---- 0.18.0 ----
+const FF = async html => {
+  const ff = await context.newPage();
+  await ff.goto(`http://shop.test:${port}/r`);
+  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  return ff;
+};
+const BUTTON_PAGES = [
+  ['a page that acts only on the button\'s click handler', '<form id=f action=/pay method=post><input id=a aria-label=Name><button id=go type=submit>Pay 500</button></form><script>document.getElementById("go").addEventListener("click", e => { window.log.push("handler:go"); })</script>'],
+  ['a click handler that cancels the click', '<form id=f action=/pay method=post><input id=a aria-label=Name><button id=go>Pay 500</button></form><script>document.getElementById("go").addEventListener("click", e => { window.log.push("handler:go"); e.preventDefault(); })</script>'],
+  ['a normal form', '<form id=f action=/pay method=post><input id=a aria-label=Name><button id=go>Pay 500</button></form>'],
+];
+const runScripts = () => { for (const old of document.querySelectorAll('#root script')) { const n = document.createElement('script'); n.textContent = old.textContent; old.replaceWith(n); } };
+await check('Firefox\'s Enter clicks the default button as Chrome does: its handler runs, a cancelled click submits nothing, once with that submitter', async () => {
+  const chrome = [];
+  for (const [, html] of BUTTON_PAGES) {
+    await set(html);
+    await page.evaluate(runScripts);
+    await page.evaluate(() => document.addEventListener('submit', e => window.log.push('by:' + (e.submitter?.id || 'none'))));
+    const ref = await idRef('#a');
+    await driver.focus(TAB, ref);
+    await driver.key(TAB, 'Enter');
+    await new Promise(done => setTimeout(done, 60));
+    chrome.push((await log()).split(' ').filter(e => /^(click|submit|by|handler):/.test(e)).map(e => e.split(':').slice(0, 2).join(':')).join(' '));
+  }
+  assert.deepEqual(chrome, ['handler:go click:go submit:f by:go', 'handler:go click:go', 'click:go submit:f by:go']);
+  const ff = await FF();
+  const firefox = await ff.evaluate(([pages, run]) => pages.map(([, html]) => {
+    document.getElementById('root').innerHTML = html;
+    window.log = [];
+    new Function(run)();
+    const note = e => { window.log.push(e.type + ':' + (e.target.id || e.target.tagName)); if (e.type === 'submit') { window.log.push('by:' + (e.submitter?.id || 'none')); e.preventDefault(); } };
+    for (const t of ['click', 'submit']) document.addEventListener(t, note);
+    document.getElementById('a').focus();
+    window.__webagentPage.key('Enter', null);
+    for (const t of ['click', 'submit']) document.removeEventListener(t, note);
+    return window.log.join(' ');
+  }), [BUTTON_PAGES, `(${runScripts})()`]);
+  await ff.close();
+  assert.deepEqual(firefox, chrome);
+});
+
+await check('F1: names that shadow built-ins (a form field getRootNode or querySelectorAll, a document image querySelectorAll) leave the description right', async () => {
+  const pages = [
+    '<form id=f action="/pay" method=post><input id=a aria-label=First><input name=getRootNode type=hidden value=x><button id=go>Pay 500</button></form>',
+    '<form id=f action="/pay" method=post><input id=a aria-label=First><input name=querySelectorAll type=hidden value=x><button id=go>Pay 500</button></form>',
+    '<img name=querySelectorAll src=""><img name=getRootNode src=""><form id=f action="/pay" method=post><input id=a aria-label=First><button id=go>Pay 500</button></form>',
+  ];
+  for (const html of pages) {
+    await set(html);
+    const ref = await idRef('#a');
+    const d = (await describe({ref})).description;
+    assert.deepEqual([d.enter_submits, d.submit_name, d.form.action_path, d.form.method], [true, 'Pay 500', '/pay', 'post'], html);
+    assert.equal(await pressB(ref, 'Enter'), 'done', html);
+    assert.equal(await submits(), 1, html);
+  }
+  const ff = await FF();
+  const firefox = await ff.evaluate(list => list.map(html => {
+    document.getElementById('root').innerHTML = html;
+    let sent = '';
+    const note = e => { sent += 'submit by ' + (e.submitter?.id || 'none') + ';'; e.preventDefault(); };
+    document.addEventListener('submit', note);
+    document.getElementById('a').focus();
+    window.__webagentPage.key('Enter', null);
+    document.removeEventListener('submit', note);
+    return sent;
+  }), pages);
+  await ff.close();
+  assert.deepEqual(firefox, ['submit by go;', 'submit by go;', 'submit by go;']);
+});
+
+await check('Firefox: Enter and the Enter rule for a form inside a same-origin frame (audit of 0.18.0)', async () => {
+  const ff = await FF();
+  const out = await ff.evaluate(async () => {
+    document.getElementById('root').innerHTML = '<iframe id=fr srcdoc="<form id=f action=/pay method=post><input id=a aria-label=Name><button id=go>Pay 500</button></form>"></iframe>';
+    const fr = document.getElementById('fr');
+    await new Promise(done => fr.addEventListener('load', done, {once: true}));
+    const doc = fr.contentDocument;
+    const field = doc.getElementById('a');
+    const rule = window.__webagentDescribe.enterSubmit(field);
+    let sent = '';
+    doc.addEventListener('submit', e => { sent += 'submit by ' + (e.submitter?.id || 'none') + ';'; e.preventDefault(); });
+    field.focus();
+    let error = null;
+    try { window.__webagentPage.key('Enter', null); } catch (e) { error = e.message; }
+    return {submits: rule.submits, button: rule.button?.id, sent, error};
+  });
+  await ff.close();
+  assert.deepEqual(out, {submits: true, button: 'go', sent: 'submit by go;', error: null});
+});
+
+await check('Firefox, form in a same-origin frame: Enter with no button, describe, and a bound type with submit (audit of 0.18.0)', async () => {
+  const ff = await FF();
+  const out = await ff.evaluate(async () => {
+    const frame = async html => {
+      document.getElementById('root').innerHTML = `<iframe id=fr srcdoc="${html}"></iframe>`;
+      const fr = document.getElementById('fr');
+      await new Promise(done => fr.addEventListener('load', done, {once: true}));
+      const doc = fr.contentDocument;
+      doc.sent = '';
+      doc.addEventListener('submit', e => { doc.sent += 'submit by ' + (e.submitter?.id || 'none') + ';'; e.preventDefault(); });
+      return doc;
+    };
+    const refOf = name => Number(window.__webagentPage.read().lines.join('\n').match(new RegExp('\\[(\\d+)\\][^\\n]*"' + name + '"'))[1]);
+    const result = {};
+    // One text field and no button: Enter submits once.
+    let doc = await frame('<form id=f action=/s><input id=a aria-label=Search></form>');
+    doc.getElementById('a').focus();
+    try { window.__webagentPage.key('Enter', null); result.nobutton = doc.sent; } catch (e) { result.nobutton = 'ERR ' + e.message; }
+    // describe on the field.
+    doc = await frame('<form id=f action=/pay method=post><input id=a aria-label=Name><button id=go>Pay 500</button></form>');
+    const ref = refOf('Name');
+    const nonce = 'test-nonce-ff-frame';
+    let d;
+    try { d = window.__webagentPage.describe({ref}, nonce, {}); result.describe = [d.description.enter_submits, d.description.submit_name]; }
+    catch (e) { result.describe = 'ERR ' + e.message; }
+    // A bound type with submit, page unchanged.
+    const bound = {target: {ref}, extra: {}, expect: {nonce, digest: d?.digest, with_nearby: false}};
+    try {
+      window.__webagentPage.prepareType(ref, true);
+      window.__webagentPage.insertText('hey', bound);
+      window.__webagentPage.key('Enter', bound);
+      result.bound = [doc.getElementById('a').value, doc.sent];
+    } catch (e) { result.bound = 'ERR ' + e.message; }
+    return result;
+  });
+  await ff.close();
+  assert.deepEqual(out, {nobutton: 'submit by none;', describe: [true, 'Pay 500'], bound: ['hey', 'submit by go;']});
+});
+
+await check('F2: an error inside the guard\'s check refuses the event; the person\'s own click still reaches the page', async () => {
+  await fresh();
+  await reset();
+  const ref = await refOf('Pay now');
+  const d = await describe({ref});
+  const {frameTree} = await session.send('Page.getFrameTree');
+  const {executionContextId} = await session.send('Page.createIsolatedWorld', {frameId: frameTree.frame.id, worldName: 'webagent-overlay'});
+  const broke = await session.send('Runtime.evaluate', {contextId: executionContextId, returnByValue: true,
+    expression: 'window.__webagentDescribe.recheck = () => { throw new Error("broken by the page"); }; typeof window.__webagentArm'});
+  assert.equal(broke.result.value, 'object');
+  assert.notEqual(await boundClick(ref, expectOf(d)), 'done');
+  assert.equal((await state()).paid, 0);
+  // The person's click, outside any armed window, is never judged by the broken check.
+  const box = await page.locator('#link').boundingBox();
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await session.send('Input.dispatchMouseEvent', {type, x: box.x + 5, y: box.y + 5, button: 'left', clickCount: 1});
+  }
+  assert.ok((await state()).seen.includes('click:link'));
+  // Firefox: an error in the check before the events is a refusal (changed), and none is sent.
+  const ff = await FF();
+  const answer = await ff.evaluate(() => {
+    document.getElementById('root').innerHTML = '<button id=b onclick="window.hit=1">Pay</button>';
+    const D = window.__webagentDescribe;
+    const id = 'test-nonce-ff-f2';
+    const read = window.__webagentPage.read().lines.join('\n');
+    const ref = Number(read.match(/\[(\d+)\] button "Pay"/)[1]);
+    const out = window.__webagentPage.describe({ref}, id, {});
+    D.recheck = () => { throw new TypeError('broken by the page'); };
+    try { window.__webagentPage.click(ref, {target: {ref}, extra: {}, expect: {nonce: id, digest: out.digest, with_nearby: false}}); return 'sent'; }
+    catch (e) { return e.message.slice(0, 40) + (window.hit ? ' HIT' : ''); }
+  });
+  await ff.close();
+  assert.match(answer, /^changed: the target/, answer);
 });
 
 await browser.close();

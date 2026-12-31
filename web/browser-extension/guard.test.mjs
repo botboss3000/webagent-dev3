@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {ACTIONS, BLOCKED_MARK, COMMANDS, NO_EFFECT_COMMANDS, effectTracker, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
+import {selectorRefusal, SCREEN_PRESETS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, ACTIONS, BLOCKED_MARK, COMMANDS, NO_EFFECT_COMMANDS, effectTracker, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
   overlayGate, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
@@ -76,7 +76,8 @@ test('only a fixed set of DevTools commands is sent, none reading cookies, stora
     'Network.enable', 'Fetch.enable']) {
     assert.equal(COMMANDS.has(method), false, method);
   }
-  assert.ok([...COMMANDS].every(m => /^(Page|Runtime|Accessibility|DOM|Input)\./.test(m)));
+  assert.ok([...COMMANDS].every(m => /^(Page|Runtime|Accessibility|DOM|Input)\./.test(m)
+    || ['Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmulatedMedia'].includes(m)), [...COMMANDS].join());
   // Every command the Chrome driver sends is on the list (and nothing calls the debugger
   // directly except through cdp()).
   const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
@@ -159,7 +160,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.17.1', browser);
+    assert.equal(manifest.version, '0.18.0', browser);
     // The version the server is told is this code's own, equal to both manifests (0.17.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
@@ -231,8 +232,10 @@ test('only a tab opened from the agent tab during its own action, outside a take
   // adoption checks again, and every action clears `acting` however it ends.
   before(source, 'candidates.set(tab.id', "session.get('paused').then");
   assert.match(source, /if \(paused\) dropCandidates\(\);/);
+  // Paused before the page settings are put back (0.18.0): no input goes out during the undo.
+  assert.match(source, /await session\.set\('paused', paused\);\n  if \(paused\) await undoAll\('the person took over'\);/);
   assert.match(source.slice(source.indexOf('async function decideNewTab')), /if \(await session\.get\('paused'\)\) return null;/);
-  assert.match(source, /try \{\n    return await actIn\(args, rules\);\n  \} finally \{\n    acting = null;/);
+  assert.match(source, /try \{\n    const output = await actIn\(args, rules\);[\s\S]{0,900}?\n  \} finally \{\n    acting = null;/);
   // Only this action's candidates are waited for; late news goes only to the same chat.
   assert.match(source, /c\.action === acting\?\.id/);
   assert.match(source, /rules\.chat \? lateNews\.filter\(n => n\.chat === rules\.chat\)/);
@@ -507,7 +510,8 @@ test('an unknown action, a pinch the browser cannot do and bad touch/pinch argum
 test('touch and pinch (0.13.0): three new commands, each for its stated use', () => {
   for (const method of ['Input.dispatchTouchEvent', 'Input.synthesizePinchGesture', 'DOM.getFrameOwner']) assert.ok(COMMANDS.has(method), method);
   // No touch emulation (it would stay on in the tab): nothing from the Emulation domain.
-  assert.ok([...COMMANDS].every(m => !m.startsWith('Emulation.')));
+  // No Emulation command but browser_test's four page settings (0.18.0).
+  assert.deepEqual([...COMMANDS].filter(m => m.startsWith('Emulation.')).sort(), ['Emulation.clearDeviceMetricsOverride', 'Emulation.setDeviceMetricsOverride', 'Emulation.setEmulatedMedia', 'Emulation.setTouchEmulationEnabled']);
   const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
   // A touch left down by a failed end is cancelled.
   before(source, "type: 'touchEnd'", "type: 'touchCancel'");
@@ -775,7 +779,7 @@ test('every DevTools command the Chrome driver sends is either listed as leaving
   // Whatever names the tab (tabId, source.tabId for the dialog answer), 0.17.0.
   const sent = new Set([...cdp.matchAll(/cdp\([\w.]+, '([A-Za-z.]+)'/g)].map(m => m[1]));
   const effects = [...sent].filter(m => !NO_EFFECT_COMMANDS.has(m)).sort();
-  assert.deepEqual(effects, ['DOM.focus', 'Input.dispatchKeyEvent', 'Input.dispatchMouseEvent', 'Input.dispatchTouchEvent',
+  assert.deepEqual(effects, ['DOM.focus', 'Emulation.clearDeviceMetricsOverride', 'Emulation.setDeviceMetricsOverride', 'Emulation.setEmulatedMedia', 'Emulation.setTouchEmulationEnabled', 'Input.dispatchKeyEvent', 'Input.dispatchMouseEvent', 'Input.dispatchTouchEvent',
     'Input.insertText', 'Input.synthesizePinchGesture', 'Page.handleJavaScriptDialog', 'Page.navigate']);
   // Every command the driver sends is one the scan saw: sendCommand appears only in the helper.
   assert.equal(cdp.match(/chrome\.debugger\.sendCommand/g).length, 1);
@@ -810,4 +814,81 @@ test('a bar with no room or a take-over at the announcement is refused before th
     const input = body.indexOf("'Input.");
     assert.ok(body.indexOf('await barStays(') < input && body.indexOf('await announce(') < input, name);
   }
+});
+
+test('browser_test page settings: four Emulation commands, with their reason, sent only by emulate()', () => {
+  const guard = readFileSync(new URL('./guard.js', import.meta.url), 'utf8');
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  const emulate = cdp.slice(cdp.indexOf('async function emulate'), cdp.indexOf('export const driver'));
+  for (const m of ['Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmulatedMedia']) {
+    assert.ok(COMMANDS.has(m), m);
+    assert.equal(NO_EFFECT_COMMANDS.has(m), false, m + ' counts as an effect');
+    before(guard, 'Page settings for browser_test (0.18.0)', `'${m}'`);
+    assert.equal(cdp.split(`'${m}'`).length - 1, emulate.split(`'${m}'`).length - 1, m + ' only in emulate()');
+  }
+  assert.match(emulate, /effect\(\);/);
+  // Every way a setting ends is wired in core.js.
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  for (const why of ['the person took over', 'the browser was unlinked', "the tab left the agent\\'s sites", 'unused for 5 minutes', "no longer the agent\\'s", 'let go of the tab']) assert.ok(core.includes(why), why);
+});
+
+test('browser_test arguments are refused before anything happens, Firefox refuses the settings', () => {
+  assert.equal(testRefusal('measure', {selector: 'button'}, 'Chrome'), null);
+  assert.match(testRefusal('preview', {}, 'Chrome'), /not available in the person's own browser/);
+  for (const a of ['screen_size', 'keyboard', 'display_preferences']) assert.match(testRefusal(a, {preset: 'phone', height: 1, color_scheme: 'dark'}, 'Firefox'), /Firefox gives extensions no way/);
+  assert.equal(testRefusal('measure', {}, 'Firefox'), null);
+  assert.match(testRefusal('screen_size', {preset: 'watch'}, 'Chrome'), /phone, phone_small, tablet, desktop, desktop_wide/);
+  assert.match(testRefusal('keyboard', {height: 601}, 'Chrome'), /0 to 600/);
+  assert.match(testRefusal('mutations', {duration_ms: 20000}, 'Chrome'), /100 to 10000/);
+  assert.match(testRefusal('pixels', {}, 'Chrome'), /points or a selector/);
+  assert.match(testRefusal('pixels', {points: Array(21).fill({x: 1, y: 1})}, 'Chrome'), /1 to 20/);
+  assert.match(testRefusal('display_preferences', {color_scheme: 'blue'}, 'Chrome'), /light, dark or default/);
+  assert.match(testRefusal('measure', {selector: 'x'.repeat(501)}, 'Chrome'), /500/);
+  assert.deepEqual(SCREEN_PRESETS.phone.slice(0, 2), [390, 844]);
+});
+
+test('browser_test settings stack in one record and one undo restores the first state', () => {
+  let s = nextEmulation(null, 'keyboard', {height: 300});
+  assert.match(s.refused, /touch screen/);
+  s = nextEmulation(null, 'screen_size', {preset: 'phone'});
+  s = nextEmulation(s, 'display_preferences', {color_scheme: 'dark'});
+  s = nextEmulation(s, 'keyboard', {height: 300});
+  assert.deepEqual(emulationOf(s).metrics, {width: 390, height: 544, deviceScaleFactor: 2, mobile: true});
+  assert.equal(emulationLabel(s), 'Phone size 390×844, keyboard open, Dark mode');
+  s = nextEmulation(s, 'keyboard', {height: 0});
+  assert.equal(emulationOf(s).metrics.height, 844);
+  s = nextEmulation(s, 'screen_size', {preset: 'desktop'});
+  assert.equal(emulationOf(s).touch, false);
+  assert.equal(nextEmulation(nextEmulation(null, 'display_preferences', {color_scheme: 'dark'}), 'display_preferences', {color_scheme: 'default'}), null);
+  assert.deepEqual(emulationOf(null), {metrics: null, touch: false, media: [{name: 'prefers-color-scheme', value: ''}, {name: 'prefers-reduced-motion', value: ''}]});
+  assert.equal(emulationLabel(null), '');
+});
+
+test('pixels inside a cover box are said to be covered, never read', () => {
+  const read = [];
+  const out = samplePixels([{x: 5, y: 5}, {x: 50, y: 50}], 2, [{x: 0, y: 0, width: 10, height: 10}], (x, y) => { read.push([x, y]); return [255, 0, 16, 255]; }, '#8a8a8a');
+  assert.deepEqual(out, [{x: 5, y: 5, masked: true, color: '#8a8a8a'}, {x: 50, y: 50, color: '#ff0010', rgb: [255, 0, 16]}]);
+  assert.deepEqual(read, [[100, 100]]);
+});
+
+test('selectors may not compare what results leave out, escaped or not; presence and safe attributes are fine', () => {
+  for (const sel of ['input[value^=SECRET]', '[v\\61lue^=x]', '[v\\61 lue^=x]', '[\\76 alue=x]', 'meta[content^=a]', '[VALUE=x]', ':is([value=a])', 'a:has([value$=z])',
+    '[*|value=a]', 'a[href*=tok]', '[aria-label=x]', '[aria-valuetext=x]', '[aria-description=x]', 'input:placeholder-shown', 'input:invalid', 'input:Valid', ':in-range']) {
+    assert.ok(selectorRefusal(sel), sel);
+    assert.ok(testRefusal('measure', {selector: sel}, 'Chrome'), 'measure ' + sel);
+    for (const a of ['pixels', 'mutations', 'animations']) assert.ok(testRefusal(a, {selector: sel}, 'Firefox'), a + ' ' + sel);
+  }
+  // Round 2: comments, escapes and a "[" inside a test are refused outright (each passed the scan before).
+  for (const sel of ['input[/**/value^=a]', 'input[value/**/^=a]', 'input[/*]*/value^=a]', 'a:has(input[/**/value^=a])',
+    '#\\[id\\=,input[value^=a]', '[data-testid="[x"],input[value^=a]', '#a\\:b']) assert.ok(selectorRefusal(sel), sel);
+  assert.match(selectorRefusal('#a\\:b'), /\[class~="md:flex"\]/);
+  for (const sel of ['[id^=i]', '[class~="md:flex"]']) assert.equal(selectorRefusal(sel), null, sel);
+  for (const sel of ['[value]', 'input[type=text]', '#a.b', '[ data-testid = "x" ]', '[aria-expanded=true]', '[role=button i]', 'button:hover', '[name="q"]', '[disabled]']) assert.equal(selectorRefusal(sel), null, sel);
+});
+
+test('pixels outside the visible page get no colour', () => {
+  const read = [];
+  const out = samplePixels([{x: 1300, y: 5}, {x: 5, y: 720}, {x: 5, y: 5}], 1, [], (x, y) => { read.push([x, y]); return [1, 2, 3]; }, '#8a8a8a', {width: 1280, height: 720});
+  assert.deepEqual(out, [{x: 1300, y: 5, outside: true}, {x: 5, y: 720, outside: true}, {x: 5, y: 5, color: '#010203', rgb: [1, 2, 3]}]);
+  assert.deepEqual(read, [[5, 5]]);
 });

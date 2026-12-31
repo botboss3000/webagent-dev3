@@ -215,7 +215,9 @@ The extension's half of the check before pay, send, delete and account-access in
     field submits its form: with an enabled default button from text-like, date and time fields, checkboxes,
     radios and ranges; without one only from the form's single text-like field, a password counting as one;
     never through a disabled button or fieldset; one rule, describe.js `enterSubmit`, for describe, the guard
-    and Firefox's Enter, checked against Chrome for every field type, image buttons and buttons outside the form with `form=` included), `submit_name` (when `enter_submits`:
+    and Firefox's Enter; checked against real Chrome for every field type, image buttons and buttons outside the
+    form with `form=` included, with Firefox's page.js run inside Chrome; real Firefox ran page.js (not the
+    installed add-on) on ten of these cases on 12-31, with the same events), `submit_name` (when `enter_submits`:
     the label of the form's default button, whose own `formaction` and `formmethod` are then the form's
     address and method, as is `search_field`; "" else),
     `form` (`action_host`, `action_path`, `method`, `field_types`: types and autocomplete values only),
@@ -262,8 +264,14 @@ The extension's half of the check before pay, send, delete and account-access in
   The page's own handlers of those events do run in between, so since 0.17.1 the same element and plain digest
   are checked again right before the activating step: before `click()` in a click or tap, and after a key's
   keydown before its effect. A key whose keydown moved the focus away activates nothing. Enter in a field
-  submits only where `enter_submits` says, with the form's default button (`requestSubmit(button)`, so its
-  `formaction` counts), as Chrome does.
+  submits only where `enter_submits` says. Since 0.18.0 it clicks the form's default button, as Chrome does: the
+  button's click handlers run, a cancelled click submits nothing, and the form goes out once with that button as
+  submitter (its `formaction` counts); a form without one is submitted itself. Enter on a submit, image, reset or
+  button input clicks it. Enter on a colour or file field does nothing (Chrome opens a picker the agent cannot use).
+- Since 0.18.0 the checks read the page through the browser's own methods, so a form field or image whose name
+  shadows one (`getRootNode`, `querySelectorAll`, `requestSubmit`) changes nothing, and an error inside the check
+  refuses the event (Chrome's guard) or the input (`changed`, Firefox), never lets it through; the person's own
+  events are never judged by it.
 - The answer is `answer: "done"` in the result, or an error starting `changed:` or `not_armed:` with
   `answer` set and `started` as for any refusal (true when the press already went). `changed`: describe and
   decide again. `changed` with `pressed: true`: the press reached the control and the page changed

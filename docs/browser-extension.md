@@ -10,7 +10,7 @@ One shared core (`web/browser-extension/core.js`) with a page driver per browser
 (Chrome debugger) and `driver-dom.js` + `page.js` (Firefox scripts). `builds.js` lists each
 download's files; the install page and `build.mjs` pack the same bytes.
 
-Each action's behaviour is in [browser-extension-actions.md](browser-extension-actions.md) (clicks, results, new tabs, dialogs, reads; 0.8.0 to 0.10.0) and [browser-extension-takeover.md](browser-extension-takeover.md) (take-over, failed loads, wait_for, hover, wheel, covers, and whether a refused action started; 0.11.0 and later).
+Each action's behaviour is in [browser-extension-actions.md](browser-extension-actions.md) (clicks, results, new tabs, dialogs, reads; 0.8.0 to 0.10.0) and [browser-extension-takeover.md](browser-extension-takeover.md) (take-over, failed loads, wait_for, hover, wheel, covers, and whether a refused action started; 0.11.0 and later); page testing (`browser_test`, 0.18.0) is in [browser-extension-testing.md](browser-extension-testing.md).
 
 ## App sites
 

@@ -44,8 +44,9 @@ test('the two manifests differ only where the browsers do', () => {
 test('both drivers offer the same operations to the shared core', () => {
   const keys = driver => Object.keys(driver).sort();
   assert.deepEqual(keys(chromeDriver), keys(firefoxDriver));
-  // Pinch only in Chrome: Firefox's driver says it has none, and core.js refuses it there first.
-  const chromeOnly = ['pinch'];
+  // Pinch and the page settings (0.18.0) only in Chrome: Firefox's driver says it has none, and core.js
+  // refuses them there first.
+  const chromeOnly = ['pinch', 'emulate'];
   for (const method of chromeOnly) assert.equal(firefoxDriver[method], null, method);
   for (const method of new Set([...read('core.js').matchAll(/driver\.(\w+)\(/g)].map(m => m[1]))) {
     if (chromeOnly.includes(method)) continue;

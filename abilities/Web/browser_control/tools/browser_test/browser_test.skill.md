@@ -24,6 +24,10 @@ agent until its owner switches it on for a level. Open and read pages with `brow
 
 - Same browser as `browser_read`: sizes and display settings stay for the chat's browser;
   navigate again after changing them.
+- Planned, not offered yet: in the person's own browser, measure, pixels, performance, mutations and
+  animations in Chrome and Firefox; screen_size, keyboard (Android style: a shorter screen) and
+  display_preferences in Chrome only. These are put back when the person takes over, the tab leaves
+  the sites, after 5 idle minutes or at unlink; the next result says so in `settings_undone`.
 - A `script` may mix these actions with `browser_read` steps (navigate, read, wait_for,
   screenshot); read steps run when `browser_read` would run without asking, or when it asks and the person
   approved this script call. Input steps
