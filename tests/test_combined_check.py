@@ -2,6 +2,8 @@
 dependency step once, ONE whole-workspace test build, every test filter run against it, compile:live beside it and
 compile:default from it when the build covers every target, one verdict and certificate per part. Measured case:
 task root-split-p2a, 8 check jobs in 99 minutes, each test check rebuilding the test executables (316-811 s)."""
+import json
+import shlex
 import subprocess, tempfile, time, types, unittest, uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -17,12 +19,19 @@ class NoRoom(TimeoutError):
     """Stands for resources.AdmissionTimeout."""
 
 
+def cargo_of(argv):
+    """The cargo command inside a filtered test run (executor.filtered_run_argv); other commands as they are."""
+    line = argv[2].split("\n")[-1] if argv[:2] == ["sh", "-c"] else ""
+    return shlex.split(line)[1:] if line.startswith("exec cargo") else list(argv)
+
+
 class Phases:
     """Records every phase; fail= {phase name: error} raises for the first matching call."""
     def __init__(self, fail=None):
         self.calls, self.fail = [], dict(fail or {})
 
     def __call__(self, job, phase, kind, source, output, argv, recipe, *args, **kwargs):
+        argv = cargo_of(argv)
         self.calls.append((phase, list(argv), recipe))
         for name, error in list(self.fail.items()):
             if name == phase or (phase == "test" and name.startswith("test:") and name[5:] in argv):
@@ -185,6 +194,66 @@ class CombinedCheckTests(unittest.TestCase):
         self.assertIsInstance(error, NoRoom)
         self.assertEqual(["test|default|storage"], self.recorded)
 
+    def test_a_part_out_of_time_keeps_the_parts_that_passed_and_its_own_finished_tests(self):
+        program = "demo-0123456789abcdef"
+        ended = TimeoutError("fixed build task timeout after 600s")
+        ended.log = "webagent-tests-of %s\ntest tests::one ... ok\ntest tests::slow ... " % program
+        job, _, _, error = self.run_parts(["test:storage", "test:attachment"], Phases({"test:attachment": ended}))
+        self.assertIn("1 tests that passed are kept", str(error))
+        self.assertEqual(["test|default|storage"], self.recorded)
+        self.assertEqual(["test|default|storage"], job["verified_parts"])
+        seen = []
+        def phases(job, phase, kind, source, output, argv, recipe, *args, **kwargs):
+            if phase == "test":
+                seen.append(argv[2])
+                return "webagent-tests-of %s\n" % program  # nothing was left to run
+            return "ok\n"
+        job, _, log, error = self.run_parts(["test:attachment"], phases=phases)
+        self.assertIsNone(error)
+        self.assertEqual("passed", self.rows(job)["test:attachment"]["status"])
+        self.assertIn("1 tests passed in an earlier run", log)
+        self.assertIn("base64 -d", seen[0])
+        self.worker.config["scheduler"] = {"check_reactions": {"reuse_passed": False}}
+        self.run_parts(["test:attachment"], phases=phases)
+        self.assertNotIn("base64 -d", seen[1])
+
+    def test_a_retry_runs_only_the_tests_not_passed_by_exact_name(self):
+        listed = "tests::a tests::a_b tests::c"
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "demo-0123456789abcdef"
+            program.write_text("#!/bin/sh\ncase \"$*\" in *--list*) for t in %s;do echo \"$t: test\";done;; *) echo \"ran $*\";; esac\n" % listed)
+            def ran(kept, *args):
+                script = module.filtered_run_argv(["sh", "-c", "cd / && sh one %s %s" % (program, " ".join(args))], kept)[2]
+                script = script.replace("/tmp/webagent", folder + "/webagent").replace("sh one ", "sh %s/webagent-one-test.sh " % folder)
+                # Started through sh: the broker's test container mounts /tmp noexec.
+                script = script.replace('exec "$f"', 'exec sh "$f"').replace('$("$f"', '$(sh "$f"')
+                return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout.splitlines()[1:]
+            self.assertEqual(["ran tests:: --test-threads=8"], ran({}, "tests::", "--test-threads=8"))
+            self.assertEqual(["ran --exact tests::a_b tests::c --test-threads=8"], ran({program.name: ["tests::a"]}, "tests::", "--test-threads=8"))
+            self.assertEqual([], ran({program.name: listed.split()}, "tests::"))
+            self.assertEqual(["ran tests::"], ran({"other-0123456789abcdef": ["tests::a"]}, "tests::"))
+        # A program with too many names for one command line runs in full, the others keep their names.
+        import hashlib
+        many = {"big-0123456789abcdef": [hashlib.sha256(b"%d" % n).hexdigest() for n in range(4000)], "small-0123456789abcdef": ["tests::a"]}
+        self.assertLess(max(map(len, module.filtered_run_argv(["cargo", "test"], many))), 100000)
+
+    def test_only_passed_tests_after_a_named_program_are_kept(self):
+        log = ("test tests::cut ... ok\nwebagent-tests-of a-0123456789abcdef\ntest tests::one ... ok\ntest tests::two ... FAILED\n"
+               "test tests::three ... ignored\ntest tests::four - should panic ... ok\ntext test tests::five ... ok\nwebagent-tests-of ../x\ntest tests::six ... ok\n")
+        self.assertEqual({"a-0123456789abcdef": ["tests::four", "tests::one"]}, module.finished_tests(log))
+
+    def test_a_passed_part_of_a_failed_check_is_reused_but_not_a_cancelled_or_revoked_one(self):
+        binding = {"task": "test"}
+        job = {"job_id": str(uuid.uuid4())}
+        key, _ = self.worker.cached_check_result(binding)
+        self.worker.record_parts(job, {"test:a": {"status": "passed"}}, {"test:a": (binding, key)}, {"test:a": "log"})
+        receipt = Path(self.temp.name) / (job["job_id"] + ".json")
+        for changes, reused in (({"status": "failed"}, True), ({"status": "completed"}, True), ({"status": "cancelled"}, False),
+                                ({"status": "failed", "revoked": True}, False), ({"status": "failed", "verified_parts": []}, False)):
+            with self.subTest(changes):
+                receipt.write_text(json.dumps({**job, "operation": "check", **changes}))
+                self.assertEqual(reused, self.worker.cached_check_result(binding)[1] is not None)
+
     def test_a_real_failure_beside_a_step_without_a_turn_stays_a_failure(self):
         failing = RuntimeError("test tests::storage_quota ... FAILED")
         failing.failed_tests = ["tests::storage_quota"]
@@ -204,7 +273,7 @@ class CombinedCheckTests(unittest.TestCase):
         no_room = self.no_room()
         class Rerun(Phases):
             def __call__(self, job, phase, kind, source, output, argv, *args, **kwargs):
-                if phase == "test" and "tests::foo" in argv:
+                if phase == "test" and "tests::foo" in cargo_of(argv):
                     raise no_room
                 return super().__call__(job, phase, kind, source, output, argv, *args, **kwargs)
         job, _, _, error = self.run_parts(["test:foo,bar", "test:attachment"], Rerun({"test": failing}))

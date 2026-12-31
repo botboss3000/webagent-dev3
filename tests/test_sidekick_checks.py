@@ -167,7 +167,7 @@ class RunTests(Base):
             return value
         self.worker_.phase=phase;self.worker_.sidekick_settings=lambda:{**SETTINGS,**settings}
         self.job={"job_id":str(uuid.uuid4()),"operation":"check"}
-        return self.worker_.sidekick_filtered(self.job,Path("/a"),Path("/o"),["cargo","test","--no-run"],list(filters),lambda:budget)
+        return self.worker_.sidekick_filtered(self.job,Path("/a"),Path("/o"),["cargo","test","--no-run"],{name:"k"*63+str(n)for n,name in enumerate(filters)},lambda:budget)
     @staticmethod
     def failed(name):
         error=RuntimeError("running 1 test\ntest %s ... FAILED\ntest result: FAILED. 0 passed; 1 failed;\n"%name);error.exit_code=101;error.failed_tests=[name];return error
@@ -175,7 +175,7 @@ class RunTests(Base):
     def test_filtered_tests_run_there_on_the_build_made_there(self):
         found=self.filtered(["built\n","one\n","two\n"],("a","b"))
         self.assertEqual([found["results"][n]["log"]for n in("a","b")],["one\n","two\n"])
-        self.assertEqual(self.argvs[1],executor.test_run_argv("a",8));self.assertEqual(self.result(),"passed")
+        self.assertEqual(self.argvs[1],executor.filtered_run_argv(executor.test_run_argv("a",8),{}));self.assertEqual(self.result(),"passed")
     def test_a_failure_there_counts_only_when_it_also_fails_alone(self):
         row=self.filtered(["b\n",self.failed("t::a"),"alone ok\n"])["results"]["a"]
         self.assertIsNone(row["error"]);self.assertEqual(row["rerun"],["t::a"])
@@ -197,6 +197,13 @@ class RunTests(Base):
         with self.assertRaises(executor.CheckTimeUsed)as raised:self.filtered(["b\n",ended],budget=1)
         self.assertIn("last test reported: t::hangs",str(raised.exception));self.assertEqual(raised.exception.log,ended.log)
         self.worker_.sidekick_outcome.assert_not_called();self.assertEqual(self.result(),"failed")
+    def test_tests_that_passed_there_before_the_time_was_up_are_not_run_again(self):
+        ended=RuntimeError("phase stopped: deadline");ended.exit_code=124;program="unit-"+"a"*16
+        ended.log=executor.TESTS_OF+program+"\nrunning 2 tests\ntest t::one ... ok\ntest t::slow ... "
+        with self.assertRaisesRegex(executor.CheckTimeUsed,"1 tests that passed are kept"):self.filtered(["b\n",ended],budget=1)
+        row=self.filtered(["b\n","rest\n"])["results"]["a"]
+        self.assertEqual(self.argvs[1],executor.filtered_run_argv(executor.test_run_argv("a",8),{program:["t::one"]}))
+        self.assertIn(executor.KEPT_TESTS,row["log"]);self.assertEqual(self.job["kept_tests_used"],1)
     def test_a_compile_check_out_of_its_own_time_is_not_a_sidekick_fault_either(self):
         self.worker_.sidekick_outcome=Mock();run=lambda limit:self.worker_.sidekick_compile_check(
             {"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path("/o"),["cargo","check"],"r",limit)
@@ -214,7 +221,7 @@ class RunTests(Base):
     def test_a_release_taking_the_sidekick_sends_the_filtered_tests_here(self):
         def phase(job,*a,**kw):self.worker_.preempted[job["job_id"]]="r";raise PermissionError("cancelled")
         self.worker_.phase=phase;job={"job_id":str(uuid.uuid4()),"operation":"check"}
-        self.assertIsNone(self.worker_.sidekick_filtered(job,Path("/a"),Path("/o"),["cargo"],["a"],lambda:60))
+        self.assertIsNone(self.worker_.sidekick_filtered(job,Path("/a"),Path("/o"),["cargo"],{"a":None},lambda:60))
         self.assertTrue(job["sidekick"]["preempted"]);self.assertEqual(self.worker_.preempted,{})
     def test_a_combined_check_goes_there_only_while_this_server_is_busy(self):
         job={"job_id":str(uuid.uuid4()),"operation":"check"};busy=[False]

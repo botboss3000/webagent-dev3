@@ -140,8 +140,22 @@
     "reminder_minutes": 5,
     "tries": 3
   },
+  "time_limits": {
+    "page_test_minutes": 30,
+    "page_test_file_seconds": 240,
+    "step_minutes": 60,
+    "quiet_seconds": 180,
+    "more_time_times": 1
+  },
   "build_settings_max": {
     "more_minutes": 30,
+    "check_minutes": 60,
+    "page_test_minutes": 60,
+    "page_test_file_seconds": 600,
+    "step_minutes": 120,
+    "quiet_seconds": 600,
+    "more_time_percent": 100,
+    "more_time_times": 3,
     "extra_tries": 2,
     "early_audit": true,
     "build_alone": true

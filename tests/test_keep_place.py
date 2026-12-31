@@ -215,6 +215,28 @@ class OwnSettingsTests(Base):
             self.broker._execute_check(job, item, tree, self.broker._tree_snapshot(tree), self.digest(item), "check", 600, threading.Event())
         self.assertEqual([(1200, 1320)], seen)
 
+    def test_a_check_and_a_page_test_check_take_the_limits_set_for_the_task(self):
+        seconds = host.Broker._check_seconds
+        chosen = {"check_minutes": 40, "page_test_minutes": 50, "more_minutes": 5}
+        self.assertEqual(45 * 60, seconds({"check_task": "clippy", "check_timeout": 1200, "default_limit": True, "build_settings": chosen}))
+        self.assertEqual(65 * 60 // 5, seconds({"check_task": "clippy", "check_timeout": 480, "build_settings": chosen}))  # asked for 8 minutes
+        self.assertEqual(55 * 60, seconds({"check_task": "ui_test", "check_timeout": 600, "build_settings": chosen}))
+        self.assertEqual(30 * 60, seconds({"check_task": "ui_test", "check_timeout": 600}))
+
+    def test_a_task_may_set_its_own_times_up_to_the_administrators_maximum(self):
+        self.begin("own-times")
+        said = self.set("own-times", page_test_file_seconds=500, more_time_times=2, step_minutes=90)
+        self.assertEqual((500, 2, 90), tuple(said["build_settings"][k] for k in ("page_test_file_seconds", "more_time_times", "step_minutes")))
+        for bad, why in (({"step_minutes": 500}, "limited to 120"), ({"page_test_file_seconds": 5}, "at least 60")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.set("own-times", **bad)
+        job = {"build_settings": said["build_settings"]}
+        self.assertEqual((500, 240, 50), (host.time_limit(job, "page_test_file_seconds"), host.time_limit({}, "page_test_file_seconds"),
+                                          host.time_limit(job, "more_time_percent")))
+        self.assertIn("stopped after 500 s:", host.ui_tracer(job))
+        self.assertIn("}, 500000).unref()", host.ui_tracer(job))
+        self.assertEqual(host.UI_TRACER, host.ui_tracer({}))
+
 
 class PolicyTests(unittest.TestCase):
     def test_both_groups_are_live_and_bounded(self):
@@ -226,7 +248,8 @@ class PolicyTests(unittest.TestCase):
             with patch.object(config.pwd, "getpwnam", side_effect=account):
                 return config.validate(value)["scheduler"][name]
         for name, good, bads in (("failed_release_hold", {"tries": 5}, ({"tries": 21}, {"hold_minutes": True}, {"reminder_minutes": -1}, {"other": 1})),
-                                 ("build_settings_max", {"more_minutes": 60}, ({"more_minutes": 121}, {"build_alone": 1}, {"memory": 1}))):
+                                 ("build_settings_max", {"more_minutes": 60}, ({"more_minutes": 121}, {"build_alone": 1}, {"memory": 1})),
+                                 ("time_limits", {"page_test_minutes": 45}, ({"page_test_minutes": 4}, {"more_time_times": 0}, {"step_minutes": 60.5}, {"x": 1}))):
             self.assertEqual("live", config.how_applied(name))
             self.assertEqual({**config.scheduler_defaults()[name], **good}, validated(name, **good))
             for bad in bads:

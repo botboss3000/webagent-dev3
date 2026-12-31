@@ -36,7 +36,7 @@ class RunnerTests(unittest.TestCase):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True); (self.root / name).write_text(body)
         self.calls = []; self.outcome = None
         self.runner = types.SimpleNamespace(job_context=types.SimpleNamespace(job={"job_id": "j"}),
-                                            ui_test_timeout=lambda tests: 120, index_command=self.index_command)
+                                            ui_test_timeout=lambda tests, job=None: 120, index_command=self.index_command)
         self.config = {**host.CONFIG, "scheduler": {**host.CONFIG.get("scheduler", {}), "ui_test_image": "sha256:" + "1" * 64}}
         state = patch.object(host, "STATE", self.root / "state"); state.start(); self.addCleanup(state.stop)
 

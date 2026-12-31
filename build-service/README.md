@@ -210,7 +210,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
    test started, `still compiling, no test had started` when the compile used up the time).
    Two kinds get longer at the default 600: an unfiltered `check=test`, or one whose filter names nothing but "tests"
-   (`broad_test_filter`), the release suite's 3600, and a
+   (`broad_test_filter`), the release suite's 60 minutes, and a
    check that compiles Rust (`check`, a filtered `test`, `clippy`, `crate`, `combined`) the setting
    `check_compile_minutes` (20; see "Time limits"), because a cold compile alone takes up to about 750 s. A shorter `timeout_seconds` is kept as asked. NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
@@ -218,7 +218,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    caller's check ("Time limit of waiting jobs"), an app session's stays valid
    for as long as the session renews its lease. At start the broker still refuses it when it was
    revoked, its task changed ownership or its draft changed, then narrows the lease to the run
-   window: the check's own time limit ("Time limits") + 120 s (`UI_TEST_SECONDS`, 1800, + 120 s for `ui_test`); a test group keeps the lease that
+   window: the check's own time limit ("Time limits") + 120 s (`page_test_minutes` + 120 s for `ui_test`); a test group keeps the lease that
    covers every repetition. Before 12-20 the run window counted from queueing, so a check that
    waited longer than that behind releases was cancelled unrun with `host job authorization
    expired; no automatic replay` (job 9ac5b654).
@@ -519,7 +519,8 @@ compare stage times. The build-speed keys:
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 | `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
-| `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
+| `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `check_minutes` (60, 0–180), `page_test_minutes` (60, 0–120), `page_test_file_seconds` (600, 0–1800), `step_minutes` (120, 0–240), `quiet_seconds` (600, 0–1800), `more_time_percent` (100, 0–100), `more_time_times` (3, 0–5), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
+| `time_limits` | see right | | How long runs may take, for every build ("Time limits"): `page_test_minutes` (30, 5–120), `page_test_file_seconds` (240, 60–1800), `step_minutes` (60, 10–240), `quiet_seconds` (180, 30–1800), `more_time_times` (1, 1–5). Live. |
 
 How the split works: each running step gets its floor, and the rest of the budget
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
@@ -1909,7 +1910,7 @@ newest 12 such passes of each test (`UI_TRACES_PER_TEST`; 6144 in all, `UI_TRACE
 **Runs of 40 files.** The files to run go to the container in groups of 40 (`UI_TEST_BATCH`), one run after the other, each
 offered to the sidekick first. A finished run's passes are recorded before the next starts, so a time-out loses at most
 the run it stopped, and the next attempt starts from there: the time-out says how many files passed and how many are left. All
-runs together keep the one time limit (`Runner.ui_test_timeout`, at most 30 minutes); waiting for room and a sidekick
+runs together keep the one time limit (`Runner.ui_test_timeout`, at most `time_limits.page_test_minutes`, 30 by default); waiting for room and a sidekick
 attempt that did not count are not taken off it. Between two runs another waiting page test may take the slot. Failing
 tests do not stop the later runs; all of them are named together at the end. When the time runs out after a failure, the
 failure is reported, not the time-out, and the files left run after its rerun.
@@ -3178,10 +3179,15 @@ carries `place_hold` (`until`, `tries_left`, `reminded_at`, `ended`), so a resta
 
 ### Settings for one build
 
-`buildctl build-settings TASK --reason TEXT [--more-minutes N] [--extra-tries N] [--early-audit yes|no]
+`buildctl build-settings TASK --reason TEXT [--more-minutes N] [--check-minutes N] [--extra-tries N] [--early-audit yes|no]
 [--build-alone yes|no]` (`build_work action=build_settings`) lets a session adjust its own task's build only:
 
 - `more_minutes`: added to the time limits of its checks, page tests, broker tests and release steps.
+- `check_minutes`: how long each of its checks may take in all, whatever its kind and number of parts; not for a check whose
+  request asked for a shorter limit, nor for page tests.
+- `page_test_minutes`, `page_test_file_seconds`, `step_minutes`, `quiet_seconds`, `more_time_percent`, `more_time_times`: its own
+  value of the setting of that name ("Time limits"), longer or shorter, with an option of the same name (`--step-minutes N`).
+  `page_test_minutes` is then the limit itself, not only the most a run may get.
 - `extra_tries`: more failures that keep the queue place, also after the tries ran out while the hold lasts.
 - `early_audit`: its audit starts once the code compiled, whatever `audit_timing` would say. A check whose audit cannot
   start yet (no user request stored, or `audit_checks` off) still waits.
@@ -3189,8 +3195,7 @@ carries `place_hold` (`until`, `tries_left`, `reminded_at`, `ended`), so a resta
 
 They hold for the task's queued and next jobs until its release is done, not for a job that already runs; `0` or `no`
 takes one back. None skips a test or an audit, moves the queue, or changes memory or CPU. The most each may be is
-`scheduler.build_settings_max` (live, changed only in the settings: `more_minutes` 30, 0-120; `extra_tries` 2, 0-10;
-`early_audit` true; `build_alone` true); a higher value is refused, and a maximum lowered later cuts the next job's. The
+`scheduler.build_settings_max` (live, changed only in the settings; the values are in the settings table); a higher value is refused, and a maximum lowered later cuts the next job's. The
 job record, the progress view and the Builds dashboard row carry `build_settings` with the reason; the monitor line
 names them. The Builds page does not draw them yet, and in-app agents have no action for them.
 
@@ -3826,8 +3831,23 @@ A check request is answered from what the broker already knows (`scheduler.check
   change touches `split_areas` or more separate module crates, page folders or abilities. The last two are shown once per
   task. A hint never changes, delays or refuses the check. The wording is in `host.py`; the user approves each change to it.
 - **More time** (`more_time_percent`, `Runner.more_time`): a check, or a release's page test run, that reaches its time limit
-  and printed something in the last 180 seconds goes on once for that share of the limit. The job keeps it in `more_time`. A silent
-  run stops at its limit as before. A run on the sidekick keeps the limit it was sent with.
+  and printed something in the last `quiet_seconds` (180) goes on for that share of the limit, at most `more_time_times` (1) times
+  per job ("Time limits"). The job keeps it in `more_time` (`seconds` in all, `times`). A silent run stops at its limit.
+  A run on the sidekick is told the longest it could get, and this server ends it at its real limit by closing the connection,
+  which stops the container there. Page tests that still went on there when their time was up end as out of time: they do not
+  start over on this server and do not pause the sidekick. A silent run there still counts as a fault.
+
+### Tests kept after a time-out
+
+When a filtered test check (`check=test` with a filter, or a `test:` part of a combined check) runs out of time or is cut
+off, the tests that passed are kept (`Executor.keep_tests`, `build-jobs/kept-tests/`, one week; the reason says how many). The next run with the same
+filter on exactly the same inputs, recipe and broker (the key of the check's certificate) runs only the others, by exact name, and
+says so in its log. The test build still runs. Each test program prints its name first (`ONE_TEST_PROGRAM`), so a pass counts only for the program it ran
+in. A failed, ignored or unreadable result is never kept, and any changed file runs everything. After failing tests nothing is
+kept. `check_reactions.reuse_passed` false turns it off. Full suites are not covered: they run every test program again.
+
+A combined check that failed or ran out of time also keeps every part that passed (`verified_parts` in the job): the next check
+of the same inputs reports those as `reused`. A cancelled or revoked check keeps no part.
 
 ### Affected tests
 
@@ -4197,6 +4217,19 @@ with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace 
 revokes only its own `workspace_leases` entry, never the session's build jobs.
 
 ### Time limits
+
+For every build, live: `buildctl settings --set time_limits.KEY=VALUE` (`more_time_percent`: `check_reactions.more_time_percent`).
+For one task: "Settings for one build", up to `build_settings_max`. A run that already started keeps its limit.
+A Rust test run on the sidekick that lasts longer than `stale_lock_seconds` (2 h, the
+sidekick's own setting) can lose its place there to another job ("Broker sidekick").
+
+| `scheduler.time_limits` | Default | What it limits |
+| --- | --- | --- |
+| `page_test_minutes` | 30 | The most one page test run gets; it gets 45 s per file (at least 300 s) plus `page_test_file_seconds` |
+| `page_test_file_seconds` | 240 | One page test file; it is stopped and named, and the other files go on |
+| `step_minutes` | 60 | One step of a release or of a full test check (the compile, the test suite) without a shorter limit of its own |
+| `quiet_seconds` | 180 | How long a run may be silent and still count as working ("More time") |
+| `more_time_times` | 1 | How many times one job may get more time |
 
 `config/system/build-limits.json` in the checkout holds the limits an administrator edits on the Builds page. The
 broker reads it at each use (`build_limit_seconds`), so a change needs no install; a missing file or a value outside

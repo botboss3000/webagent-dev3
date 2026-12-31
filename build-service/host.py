@@ -206,7 +206,6 @@ UI_TEST_EVIDENCE_KEEP = 4096
 UI_TRACES_PER_TEST = 12
 UI_TRACE_KEEP = 6144
 # Page-test files per container run. The passes of a finished run are kept, so a time-out only leaves the rest.
-MORE_TIME_QUIET_SECONDS = 180  # a run silent for longer than this at its time limit is not progressing (Runner.more_time)
 UI_TEST_BATCH = 40
 # Page tests in lanes (scheduler.page_test_lanes): a further group only when each has about this much to do.
 UI_GROUP_SECONDS = 60
@@ -267,6 +266,7 @@ if (process.env.NODE_TEST_CONTEXT && file.startsWith(ROOT)) {
   builtins.syncBuiltinESMExports();
   // A test or an open browser that never ends would otherwise hold the whole run until its shared time limit, naming
   // no file (#598). Stopping this file alone names it, lets the other files finish and allows its usual rerun.
+  // 240 is replaced by scheduler.time_limits.page_test_file_seconds when it is written (ui_tracer).
   setTimeout(() => {
     console.error('Page test file stopped after 240 s: a test or an open browser never ended');
     process.exit(1);
@@ -409,6 +409,14 @@ def policy_group(name):
     """A group of scheduler settings as it is now: the installation's values over the reviewed defaults."""
     policy=CONFIG.get("scheduler",{}).get(name)
     return{**_config_module.scheduler_defaults()[name],**(policy if isinstance(policy,dict)else{})}
+def time_limit(job,name):
+    """One time limit of this job (README "Time limits"): its own build's setting, else everyone's as it is now."""
+    return _config_module.time_limit(CONFIG.get("scheduler"),job,name)
+def ui_tracer(job):
+    """UI_TRACER with this job's limit for one page test file. The reuse key keeps the fixed text: a pass is a pass
+    whatever time the file was allowed."""
+    seconds=str(time_limit(job,"page_test_file_seconds"))
+    return UI_TRACER.replace("stopped after 240 s:","stopped after "+seconds+" s:").replace("}, 240000)","}, "+seconds+"000)")
 def more_seconds(job):
     """Extra time the owner gave this one build (README "Settings for one build")."""
     return 60*int(((job or{}).get("build_settings")or{}).get("more_minutes")or 0)
@@ -896,9 +904,8 @@ REJECTION_KINDS=(
 # the task's last recorded action (a user away for hours still frees the claims for takeover).
 SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
 # How long a check queued by a local caller is valid at first; while it waits the broker renews
-# it (_renew_queued). Its run window (timeout + 120 s; UI_TEST_SECONDS + 120 s for ui_test) starts when it starts.
+# it (_renew_queued). Its run window (timeout + 120 s; page_test_minutes + 120 s for ui_test) starts when it starts.
 QUEUED_CHECK_SECONDS = 4 * 3600
-UI_TEST_SECONDS = 1800  # the longest one page test run may take (Runner.ui_test_timeout)
 # The reason of a release stopped by that limit (Runner.command's time-out text).
 PAGE_TESTS_OUT_OF_TIME = re.compile(r"fixed build task timeout after [0-9.]+s; stage frontend_tests\b")
 # README "Time limit of waiting jobs" (#541): the time a release gets when it is handed in and again when it starts,
@@ -3221,14 +3228,25 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def disk_finish(self,name,measured_bytes=0):
         """Release exact phase demand; output footprints conservatively calibrate the same recipe."""
         if getattr(self,"retention_enabled",False):return self.resource_request({"operation":"disk_finish","container":name,"measured_bytes":measured_bytes})
+    @staticmethod
+    def more_time_step(job,timeout):
+        """(seconds of one extension, how many this job may still get) for a run with this limit (README "More time")."""
+        if not job or job.get("revoked")or not(job.get("operation")=="check"or job.get("phase")=="frontend_tests"):return 0,0
+        percent=time_limit(job,"more_time_percent");used=job.get("more_time")
+        if not percent:return 0,0
+        return max(1,int(timeout*percent/100)),max(0,time_limit(job,"more_time_times")-(used.get("times",1)if used else 0))
+    def longest_time(self,job,timeout):
+        """A run's limit with every extension it may still get: what the sidekick is told, while this server decides."""
+        extra,times=self.more_time_step(job,timeout)
+        return int(timeout)+extra*times
     def more_time(self,job,timeout,last_output):
-        """Extra seconds, once per job, for a check or page test run that reaches its time limit while it still reports
-        progress (scheduler.check_reactions more_time_percent of that limit, 0 = off); else 0. Kept in job["more_time"]."""
-        if not job or job.get("revoked")or job.get("more_time")or not(job.get("operation")=="check"or job.get("phase")=="frontend_tests"):return 0
-        percent=Broker._check_reactions()["more_time_percent"]
-        if not percent or time.monotonic()-last_output>MORE_TIME_QUIET_SECONDS:return 0
-        extra=max(1,int(timeout*percent/100))
-        job["more_time"]={"seconds":extra,"after_seconds":int(timeout),"phase":job.get("phase"),"reason":"still reporting progress at its time limit"}
+        """Extra seconds for a check or page test run that reaches its time limit (timeout, as it began) while it still
+        reports progress: more_time_percent of that limit, at most more_time_times per job; else 0. Kept in job["more_time"]."""
+        extra,times=self.more_time_step(job,timeout)
+        if not times or time.monotonic()-last_output>time_limit(job,"quiet_seconds"):return 0
+        used=job.get("more_time")or{}
+        job["more_time"]={"seconds":used.get("seconds",0)+extra,"times":(used.get("times",1)if used else 0)+1,
+            "after_seconds":used.get("after_seconds",int(timeout)),"phase":job.get("phase"),"reason":"still reporting progress at its time limit"}
         if "lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+extra+120)
         if hasattr(self.job_context,"uncounted"):self.job_context.uncounted+=extra
         getattr(self,"resource_progress",lambda _:None)(job)
@@ -3282,6 +3300,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             writer.start()
             deadline = time.monotonic() + timeout
             last_output = time.monotonic()
+            limit = timeout  # as asked: extra time is a share of this
+            # A run on the sidekick has no observation of its own here, but earns more time like one on this server.
+            may_extend = observer is not None or getattr(self.job_context, "long_run", False)
             import select
             try:
                 while True:
@@ -3296,10 +3317,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         raise error
                     phase=getattr(self.job_context,"phase_container",None)
                     paused=self.resources.elapsed_pause(phase)if phase and hasattr(self,"resources")else 0
-                    if time.monotonic() > deadline+paused and (extra := self.more_time(job, timeout, last_output) if observer is not None else 0):
+                    if time.monotonic() > deadline+paused and (extra := self.more_time(job, limit, last_output) if may_extend else 0):
                         timeout += extra; deadline += extra
                     if time.monotonic() > deadline+paused:
                         error=TimeoutError("fixed build task timeout")
+                        # Only a run that may get more time counts as working: a short command that never answered is a fault.
+                        error.progressing=may_extend and time.monotonic()-last_output<=time_limit(job,"quiet_seconds")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
                         # Name the last test started: Rust `test name ... `, unittest -v `test_x (mod.Class.test_x) ... `
                         # or a gate test's `WATCHDOG-START mod.Class.test_x`.
@@ -3919,11 +3942,14 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         return result
 
     @staticmethod
-    def ui_test_timeout(tests):
-        """Bound the serial aggregate by selected fixture count, retaining every required fixture, plus the 240 s after
-        which one file that never ends stops itself (UI_TRACER), so it is named. From 35 files on the UI_TEST_SECONDS cap leaves less
-        room: a file that starts in the last 240 s and never ends is then not named."""
-        return min(UI_TEST_SECONDS,max(300,45*len(tests))+240)
+    def ui_test_timeout(tests,job=None):
+        """Bound the serial aggregate by selected fixture count, retaining every required fixture, plus the seconds after
+        which one file that never ends stops itself (page_test_file_seconds, ui_tracer), so it is named; at most
+        page_test_minutes. Near that cap (35 files at the defaults) a file that starts late and never ends is not named.
+        A build that set its own page_test_minutes gets exactly that."""
+        most=60*time_limit(job,"page_test_minutes")
+        if((job or{}).get("build_settings")or{}).get("page_test_minutes"):return most
+        return min(most,max(300,45*len(tests))+time_limit(job,"page_test_file_seconds"))
 
     @staticmethod
     def ui_summary_complete(text):
@@ -4195,11 +4221,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             # depend on backend sources, which lets fixtures reuse evidence across
             # backend-only releases.
             # Copy, unstamp and open the UI trees (release.ui_test_mount); a broker install trial runs the same code.
-            mount=release.ui_test_mount(root,STATE/"ui-test-mounts",UI_TRACER)
+            mount=release.ui_test_mount(root,STATE/"ui-test-mounts",ui_tracer(job))
             waived_ids={(w["test"],w["name"])for w in waivers}
             # One time limit for all runs together. It moves later only by what index_command says did not count: a wait
             # for room, or a sidekick attempt without a result. Never by the lease, which the app renews on its own.
-            more=more_seconds(job);limit=self.ui_test_timeout(pending)+more
+            more=more_seconds(job);limit=self.ui_test_timeout(pending,job)+more
             lanes=1 if probe or names else CONFIG.get("scheduler",{}).get("page_test_lanes",1)
             queue=Runner.ui_groups(pending,lanes,Runner.ui_file_seconds(trace_store.with_name("ui-test-seconds"))if lanes>1 else{})
             late=[];fatal=[];finished=0;working=0
@@ -4219,7 +4245,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         def run(files,**where):
                             left=deadline+self.job_context.uncounted-time.monotonic()
                             return self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,files,concurrency),
-                                timeout=self.ui_test_timeout(files)+more if first else min(self.ui_test_timeout(files)+more,max(30,left)),kind="ui_test",traces=True,**where)
+                                timeout=self.ui_test_timeout(files,job)+more if first else min(self.ui_test_timeout(files,job)+more,max(30,left)),kind="ui_test",traces=True,**where)
                         try:
                             try:reply=run(batch)
                             except RuntimeError as error:
@@ -7162,7 +7188,7 @@ class Broker:
     # Actions that change broker state, each allowed only on an open incident of its own rule.
     STEWARD_ACTION_RULES={"resubmit_check":"check_dropped","kick_queue":"queued_idle"}
     # Check job fields a resubmitted check keeps; status, timing, log and results start fresh.
-    RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","check_signature","inputs_sha256",
+    RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","default_limit","check_signature","inputs_sha256",
         "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","fmt_write","changed_paths",
         "ui_test_selection","python_test_selection","check_parts","core_part_required","check_source","ownership_id","test_group","test_repeat",
         "test_run_timeout","audit_request")
@@ -7198,6 +7224,7 @@ class Broker:
                        images={},log="",phase_history=[],resubmitted_from=old["job_id"])
             if job.get("ownership_id"):
                 value=self.scheduler.store.get(key);job.update(ownership_epoch=value["epoch"],source_generation=value["generation"])
+            self._apply_build_settings(item,job)  # the task's own times hold for this copy too
             self.jobs[new]=job;self._save(job)
             item["last_check_job_id"]=new;self._save_work()
             # The normal queue path rebuilds the check from the task draft, as it does for a check queued across a restart.
@@ -9273,7 +9300,7 @@ class Broker:
                     reason = "the check's lease lapsed (its session stopped renewing it)"
                 # A page test check has no time limit of its own: its lease covers its runs, here and on the sidekick.
                 elif (job.get("status") == "running" and job.get("started_at") and job.get("check_task") != "ui_test"
-                      and now > job["started_at"] + job.get("check_timeout", 600) + more_seconds(job)
+                      and now > job["started_at"] + self._check_seconds(job)
                       + (job.get("more_time") or {}).get("seconds", 0)
                       + job.get("admission_wait_seconds", 0) + THEN_RELEASE_GRACE_SECONDS):
                     reason = "the check ran past its own time limit"
@@ -10429,7 +10456,7 @@ class Broker:
             timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
         job["revoked"] = False
         # Keeps the queue lease it was given (QUEUED_CHECK_SECONDS for local callers); the run window starts at start.
-        job["lease_until"] = max(job.get("lease_until", 0), time.time() + (UI_TEST_SECONDS if task == "ui_test" else timeout) + more_seconds(job) + 120)
+        job["lease_until"] = max(job.get("lease_until", 0), time.time() + self._check_seconds(job, timeout) + 120)
         event = self.job_cancellations.setdefault(job["job_id"], threading.Event())
         self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
         self._save(job)
@@ -18509,15 +18536,16 @@ class Broker:
                 ownership_value=self.scheduler.store.get(key)
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
-                "operation":"check","check_task":task,"check_timeout":timeout,"status":"queued","phase":"queued_check","created_at":time.time(),
+                "operation":"check","check_task":task,"check_timeout":timeout,**({"default_limit":True}if args.get("timeout_seconds",600)==600 else{}),"status":"queued","phase":"queued_check","created_at":time.time(),
                 # The local operator may run the locked download step (check=dependencies) itself, so its checks run it
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
                 "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
-                "inputs_sha256":before,"lease_until":time.time()+max((UI_TEST_SECONDS if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
+                "inputs_sha256":before,"lease_until":time.time()+max(timeout+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts,"core_part_required":True}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"fmt_write":True}if fmt_write else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
             self._apply_build_settings(item,job)
+            job["lease_until"]=max(job["lease_until"],time.time()+self._check_seconds(job)+120)
             superseded=self._take_check_place(job)
             if then_release:
                 # The caller as it is now: the broker submits the finish under exactly this identity, and only while the
@@ -18660,18 +18688,25 @@ class Broker:
         return "".join("Ability %s: %s\n"%(row["package"],"reused its verified build (unchanged inputs)"if row.get("reused")
                        else"tests passed and release build compiled")for row in outputs)
 
+    @staticmethod
+    def _check_seconds(job,timeout=None):
+        """How long this check may run (README "Time limits"): the check_minutes its session set, unless its request asked
+        for a shorter limit; else its own limit; a page test check, page_test_minutes. more_minutes comes on top."""
+        own=((job.get("build_settings")or{}).get("check_minutes")or 0)if job.get("default_limit")else 0
+        limit=60*time_limit(job,"page_test_minutes")if job.get("check_task")=="ui_test"else 60*own or timeout or job.get("check_timeout",600)
+        return limit+(more_seconds(job)if job.get("check_task")!="test_group"else 0)
     def _execute_check(self,job,item,root,blob,before,task,timeout,event,together=None):
         """Execute a captured check outside coordination; interrupted jobs require an explicit new request. together: the
         result it got in a run with other checks (_check_group_run); then only the draft and the authority are checked."""
         job_id=job["job_id"];task_id=job["task_id"]
         with self.lock:
             job.update(status="running",phase="checking_source",started_at=time.time());self._save(job)
-        more=more_seconds(job)if task!="test_group"else 0;timeout+=more
+        window=self._check_seconds(job,timeout);timeout=timeout+more_seconds(job)if task=="ui_test"else window
         try:
             self._lease(job)
             # The queue wait had its own lease; the run window starts now. It only narrows the lease, and a
             # test group keeps the one that covers every repetition.
-            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(UI_TEST_SECONDS+more if task=="ui_test"else timeout)+120)
+            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+window+120)
             if event.is_set():raise PermissionError("Check cancelled before execution")
             if root is not None and context_digest(swap_safe_snapshot(root,TASK_CONTEXT))[0]!=before:
                 raise ValueError("Task changed before check execution"+self._changed_since(blob,swap_safe_snapshot(root,TASK_CONTEXT)))
@@ -18680,7 +18715,7 @@ class Broker:
             elif task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
             elif task=="ui_test":
                 # Same fixture run as a release's early UI tests, never followed by publication;
-                # its own fixture timeout (at most UI_TEST_SECONDS) applies, which the lease above covers.
+                # its own fixture timeout (at most page_test_minutes) applies, which the lease above covers.
                 # Inspection snapshots stay out of the fixture copy.
                 candidate=swap_safe_snapshot(root,CONTEXT)
                 if job.get("check_source")=="published":
@@ -18715,7 +18750,7 @@ class Broker:
                     if task=="test":
                         summary=executor_module.test_summary(log);log+=summary
                         # A filter that matched nothing proves nothing: Python tests use check=python_test.
-                        if job.get("test_filter")and summary.startswith("Tests: 0 run"):
+                        if job.get("test_filter")and summary.startswith("Tests: 0 run")and executor_module.KEPT_TESTS not in log:
                             raise ValueError("The test filter matched no Rust test, so nothing was checked. A list whose names all contain :: matches whole test paths exactly (tests::name); use a bare test name or a substring to match part of a path. Broker Python tests use check=python_test")
             else:log=self.runner.cargo_task(root,self.state/"checks"/job_id,task,timeout)
             status="completed"
@@ -19663,7 +19698,8 @@ class Broker:
 
     # What an owner may set for its own build, and nothing else (README "Settings for one build").
     BUILD_VIEW = ("build_settings", "place_hold", "kept_place")  # what a job's reader sees of both
-    BUILD_SETTINGS = ("more_minutes", "extra_tries", "early_audit", "build_alone")
+    BUILD_SETTINGS = ("more_minutes", "extra_tries", "early_audit", "build_alone", "check_minutes", "page_test_minutes",
+                      "page_test_file_seconds", "step_minutes", "quiet_seconds", "more_time_percent", "more_time_times")
 
     def _apply_build_settings(self, item, job):
         """Put the task's own settings on one of its jobs, never above what the installation allows now."""
@@ -19679,7 +19715,7 @@ class Broker:
                 job["build_alone"] = True
 
     def build_settings(self, args, trusted, workspace):
-        """The owner's settings for its own build: more time, another try, an early audit, or building alone, with a
+        """The owner's settings for its own build: its time limits, another try, an early audit, or building alone, with a
         reason. They never skip a test or an audit, move the queue, or give the build more memory or CPU."""
         if set(args) - {"action", "task_id", "reason", "request_id", *self.BUILD_SETTINGS}:
             raise ValueError("build_settings takes task_id, reason and any of " + ", ".join(self.BUILD_SETTINGS))
@@ -19696,6 +19732,8 @@ class Broker:
                 raise ValueError(key + (" must be true or false" if type(most[key]) is bool else " must be a whole number from 0"))
             if value > most[key]:
                 raise ValueError(key + " is limited to " + json.dumps(most[key]) + " here (scheduler.build_settings_max, set by an administrator)")
+            if value and value < _config_module.TIME_LIMITS.get(key, (0,))[0]:
+                raise ValueError(key + " is at least " + str(_config_module.TIME_LIMITS[key][0]) + " (0 takes it back)")
         with self.lock:
             item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
             if not item or not self._owned(item, trusted, workspace):
@@ -19715,10 +19753,10 @@ class Broker:
                     continue
                 failed = job["job_id"] in (item.get("job_id"), (item.get("failed_jobs") or [None])[-1]) and job.get("status") == "failed"
                 if job.get("status") == "queued" or failed:
-                    before = more_seconds(job)
+                    window = self._check_seconds(job)
                     self._apply_build_settings(item, job)
                     if job["status"] == "queued" and job.get("operation") == "check" and job.get("lease_until", 0) > time.time():
-                        job["lease_until"] += max(0, more_seconds(job) - before)
+                        job["lease_until"] += max(0, self._check_seconds(job) - window)
                     if failed and (job.get("place_hold") or {}).get("ended") and isinstance(held_place(job), dict):
                         job["place_hold"] = {**held_place(job), "told_at": time.time()}  # another try gave the place back
                     self._save(job)

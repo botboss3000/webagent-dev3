@@ -3085,6 +3085,8 @@ class FrontendAggregateBudgetTests(unittest.TestCase):
  def test_selected_serial_fixture_budget_is_bounded(self):
   self.assertEqual(fixtures.host.Runner.ui_test_timeout([]),540)
   self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*10),690)
+  self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*256,{"build_settings":{"page_test_minutes":45}}),2700)
+  self.assertEqual(fixtures.host.Runner.ui_test_timeout([],{"build_settings":{"page_test_file_seconds":600}}),900)
   self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*256),1800)  # 108 files took 701 s at four at once
 
 class PublicationWaitUnitTests(unittest.TestCase):
@@ -3778,7 +3780,7 @@ class UIFixtureEvidenceReuseTests(unittest.TestCase):
             target=self.root/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(body)
         self.calls=[];self.job={"job_id":"first"}
         self.runner=types.SimpleNamespace(job_context=types.SimpleNamespace(job=self.job),
-            index_command=lambda argv,**kwargs:self.calls.append(argv),ui_test_timeout=lambda tests:120)
+            index_command=lambda argv,**kwargs:self.calls.append(argv),ui_test_timeout=lambda tests,job=None:120)
         self.config={**fixtures.host.CONFIG,"scheduler":{**fixtures.host.CONFIG.get("scheduler",{}),"ui_test_image":"sha256:"+"1"*64}}
         state=patch.object(fixtures.host,"STATE",self.root/"state");state.start();self.addCleanup(state.stop)
     def run_tests(self,images=None):
@@ -4256,12 +4258,12 @@ class LiveFileRoutingTests(unittest.TestCase):
 
 class MoreTimeTests(unittest.TestCase):
  """A run that still reports progress at its time limit goes on once (scheduler.check_reactions more_time_percent)."""
- def run_command(self,script,percent=50,timeout=2,quiet=1.5,**job):
+ def run_command(self,script,percent=50,timeout=2,quiet=1.5,times=1,observed=True,**job):
   host=fixtures.host;runner=host.Runner.__new__(host.Runner);runner.cancel=fixtures.host.threading.Event();runner.secrets=[];runner.source="/"
   job={"job_id":"1"*8+"-1111-4111-8111-"+"1"*12,"operation":"check","check_task":"test","lease_until":0,**job}
-  runner.job_context=types.SimpleNamespace(job=job,event=None,observation_scope={"phase":"test","recipe":"r","kind":"test","target":"t"})
-  config={**host.CONFIG,"scheduler":{**host.CONFIG.get("scheduler",{}),"check_reactions":{"more_time_percent":percent}}}
-  with patch.object(host,"CONFIG",config),patch.object(host,"MORE_TIME_QUIET_SECONDS",quiet),patch.object(host,"CommandObservation",MagicMock()):
+  runner.job_context=types.SimpleNamespace(job=job,event=None,observation_scope={"phase":"test","recipe":"r","kind":"test","target":"t"}if observed else None,long_run=not observed)
+  config={**host.CONFIG,"scheduler":{**host.CONFIG.get("scheduler",{}),"check_reactions":{"more_time_percent":percent},"time_limits":{"quiet_seconds":quiet,"more_time_times":times}}}
+  with patch.object(host,"CONFIG",config),patch.object(host,"CommandObservation",MagicMock()):
    try:return job,runner.command(["sh","-c",script],timeout=timeout)
    except TimeoutError as error:return job,error
  def test_progress_at_the_limit_earns_one_extension(self):
@@ -4270,6 +4272,27 @@ class MoreTimeTests(unittest.TestCase):
   self.assertGreater(job["lease_until"],0)
   job,result=self.run_command("while :;do echo x;sleep .2;done",timeout=1)  # once only
   self.assertIsInstance(result,TimeoutError);self.assertIn("after 2s",str(result));self.assertEqual(1,job["more_time"]["seconds"])
+ def test_the_number_of_extensions_and_a_builds_own_values_count(self):
+  loop="while :;do echo x;sleep .2;done"
+  job,result=self.run_command(loop,percent=100,timeout=1,times=2)
+  self.assertIn("after 3s",str(result));self.assertEqual((2,2,1),tuple(job["more_time"][k]for k in("seconds","times","after_seconds")))
+  self.assertTrue(result.progressing)
+  job,result=self.run_command(loop,percent=0,timeout=1,build_settings={"more_time_percent":100,"more_time_times":1})
+  self.assertIn("after 2s",str(result))
+  job,result=self.run_command("echo x;exec sleep 9",timeout=1,quiet=.4,build_settings={"quiet_seconds":60})
+  self.assertEqual(1,job["more_time"]["times"])
+ def test_a_run_on_the_sidekick_earns_more_time_too_and_the_sidekick_is_told_the_longest(self):
+  job,result=self.run_command("for i in 1 2 3;do echo $i;sleep .5;done",percent=100,timeout=1,observed=False)
+  self.assertEqual("1\n2\n3\n",result);self.assertEqual(1,job["more_time"]["seconds"])
+  host=fixtures.host;runner=host.Runner.__new__(host.Runner);job={"operation":"check","build_settings":{"more_time_percent":50,"more_time_times":2}}
+  self.assertEqual(1200,runner.longest_time(job,600))
+  job["more_time"]={"seconds":300,"times":1};self.assertEqual(900,runner.longest_time(job,600))
+  self.assertEqual(600,runner.longest_time({"operation":"build_deploy","phase":"testing"},600))
+ def test_a_control_command_that_never_answers_is_not_a_run_still_at_work(self):
+  host=fixtures.host;runner=host.Runner.__new__(host.Runner);runner.cancel=host.threading.Event();runner.secrets=[];runner.source="/"
+  runner.job_context=types.SimpleNamespace(job={"job_id":"1"*36,"operation":"check","check_task":"ui_test"},event=None,observation_scope=None)
+  with self.assertRaises(TimeoutError)as ended:runner.command(["sh","-c","exec sleep 9"],timeout=.5,private_raw=True)
+  self.assertFalse(ended.exception.progressing)
  def test_a_silent_run_a_release_compile_and_the_setting_off_stop_at_the_limit(self):
   for script,percent,extra in(("echo x;exec sleep 9",50,{}),("while :;do echo x;sleep .2;done",0,{}),("while :;do echo x;sleep .2;done",50,{"operation":"build_deploy","phase":"testing"})):
    job,result=self.run_command(script,percent,1,.5,**extra)

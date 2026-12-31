@@ -56,7 +56,9 @@ test keeps its passes on the newest 12 versions of the files it reads, so a draf
 its pass. Failing tests are named together at the end, rerun once, and any files the time limit left run after that.
 On the sidekick (`buildctl sidekick ui-on`) up to `scheduler.sidekick.page_tests_max` runs go side by side; when tests fail
 there, the files that passed count and only the rest run on this server. A check or page test run that still reports progress at its
-time limit goes on once for `scheduler.check_reactions.more_time_percent` of it.
+time limit goes on for `scheduler.check_reactions.more_time_percent` of it, at most `scheduler.time_limits.more_time_times` times, here and on the sidekick.
+A filtered test check that runs out of time keeps the tests that passed; the same check on unchanged code runs only the rest.
+`scheduler.time_limits` (live) holds the time limits for every build, and a task may set its own (`buildctl build-settings`).
 `scheduler.page_test_lanes` (default 1, up to 4, read live) lets one check or release run several groups at once, the slowest first by
 the time each file took before. When another release goes live during a build, the page tests it made stale run again beside
 that build (`scheduler.page_tests_follow_live`, default on), not after it.
@@ -87,7 +89,7 @@ fails that member before the set starts, a pass enters the test-pass ledger, and
 
 A failed release (`scheduler.failed_release_hold`, live): it frees its build slot and keeps its queue place for its fix, 30 minutes
 and 3 failures in a row by default (`Broker._kept_place`). Its owner gets the error, one reminder and word of a lost place as
-waking notes. One build's owner can set more time, another try, an early audit or building alone, with a reason, within
+waking notes. One build's owner can set its time limits, another try, an early audit or building alone, with a reason, within
 `scheduler.build_settings_max` (`Broker.build_settings`). Details: `build-service/README.md` "A failed release keeps its
 place" and "Settings for one build".
 

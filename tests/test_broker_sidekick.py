@@ -453,6 +453,31 @@ class PageTestTests(unittest.TestCase):
             return real(argv,**kw)
         helper.run=slow;reply,usage=self.offer()
         self.assertIsNone(reply);self.assertIn("TimeoutExpired",usage["reason"]);self.assertGreater(self.w.sidekick_state()["ui_paused_until"],time.time())
+    def test_page_tests_still_going_at_their_limit_end_there_but_a_silent_run_starts_over_here(self):
+        real=self.w.runner.command
+        for progressing in(True,False):
+            def command(argv,**kw):
+                if"ui"not in argv:return real(argv,**kw)
+                self.assertEqual((argv[-1],kw["timeout"]),("990",330))  # told the longest; ended by this server
+                error=TimeoutError("fixed build task timeout after 450s");error.progressing=progressing;raise error
+            self.w.runner.command=command;self.w.runner.longest_time=lambda job,timeout:900
+            if progressing:
+                with self.assertRaisesRegex(TimeoutError,"after 450s"):self.offer()
+                self.assertNotIn("ui_paused_until",self.w.sidekick_state())
+            else:
+                self.assertIsNone(self.offer()[0]);self.assertIn("ui_paused_until",self.w.sidekick_state())
+    def test_the_sidekick_is_always_told_more_than_this_servers_own_limit(self):
+        host=load("host");runner=self.w.runner;runner.more_time_step=host.Runner.more_time_step
+        runner.longest_time=lambda job,timeout:host.Runner.longest_time(runner,job,timeout)
+        for percent,times in((0,1),(50,1),(100,3),(100,5)):
+            job={"operation":"check","build_settings":{"more_time_percent":percent,"more_time_times":times}}
+            with self.subTest(percent=percent,times=times):
+                self.assertGreaterEqual(int(self.w.sidekick_seconds(job,300))-runner.longest_time(job,330),60)
+    def test_a_sidekick_that_never_answers_a_control_command_leaves_the_page_tests_to_this_server(self):
+        def silent(settings,record):
+            error=TimeoutError("fixed build task timeout after 30s");error.progressing=False;raise error  # as Runner.command ends it
+        self.w.sidekick_sync=silent
+        self.assertIsNone(self.offer()[0]);self.assertGreater(self.w.sidekick_state()["ui_paused_until"],time.time())
     def test_a_stopped_job_stays_stopped(self):
         def stop(argv,**kw):raise PermissionError("host job stop requested")
         self.w.runner.command=stop

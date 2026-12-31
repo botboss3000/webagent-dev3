@@ -309,7 +309,7 @@ class UIPublication:
             arguments={**evidence,"runtime_images":{},"ui_waivers":self.broker.task_ui_waivers(job)}
             def lease(tests):
                 # The check's lease covers one run; each further run gets its own budget only when it starts.
-                budget=getattr(self.broker.runner,"ui_test_timeout",lambda tests:900)(tests)
+                budget=getattr(self.broker.runner,"ui_test_timeout",lambda tests,job=None:900)(tests,job)
                 job["lease_until"]=max(job.get("lease_until",0),time.time()+budget+120)
             def run(tests):
                 try:return self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":tests})

@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import contextlib,ctypes,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
+import base64,contextlib,ctypes,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 import importlib.util
 # The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
@@ -426,6 +426,50 @@ def test_run_argv(selected,threads=1,names=None):
     exact=["--exact"]if names is not None or all("::"in name and not name.endswith("::")for name in listed)else[]
     return base+["--",*exact,*listed,"--test-threads=%d"%threads,"--nocapture"]
 
+# Tests kept from a run that ended before its result (README "Tests kept after a time-out"). Each test program prints its
+# name first, so every passed test is known with its program; the next run of the same filter on exactly the same inputs
+# asks the program for its list and runs, by exact name, what is not on the kept one.
+TESTS_OF="webagent-tests-of "
+KEPT_TESTS="tests passed in an earlier run on exactly these inputs that ran out of time or was cut off; not run again"
+ONE_TEST_PROGRAM="""f=$1;shift;n=${f##*/}
+case $n in *-????????????????);;*)exec "$f" "$@";;esac
+echo "webagent-tests-of $n"
+p=/tmp/webagent-kept-tests
+if [ -s $p ]&&grep -q "^$n " $p;then
+  sed -n "s/^$n //p" $p >$p.now
+  all=$("$f" "$@" --list 2>/dev/null|sed -n 's/: test$//p')
+  if [ -n "$all" ];then
+    rest=$(printf '%s\n' "$all"|grep -vxF -f $p.now)
+    [ -n "$rest" ]||exit 0
+    options=;for a in "$@";do case $a in --exact);;--*)options="$options $a";;esac;done
+    exec "$f" --exact $rest $options
+  fi
+fi
+exec "$f" "$@"
+"""
+def filtered_run_argv(argv,kept):
+    """A filtered run (test_run_argv, or warm_check_test_argv's script) with ONE_TEST_PROGRAM around every test program.
+    kept is {program: [test names]}; programs that would make the command too long are left out and run in full."""
+    kept=dict(kept)
+    while True:
+        text="".join(program+" "+name+"\n"for program,names in sorted(kept.items())for name in names)
+        packed=base64.b64encode(gzip.compress(text.encode(),mtime=0)).decode()if text else""
+        if len(packed)<=90000:break
+        kept.pop(max(kept,key=lambda program:len(kept[program])))
+    lines=["cat >/tmp/webagent-one-test.sh <<'ONE_TEST_PROGRAM'",*ONE_TEST_PROGRAM.split("\n"),"ONE_TEST_PROGRAM"]
+    if packed:lines.append("echo "+packed+"|base64 -d|gzip -d >/tmp/webagent-kept-tests")
+    if argv[:1]==["cargo"]:lines+=["export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER='sh /tmp/webagent-one-test.sh'","exec "+shlex.join(argv)]
+    else:lines.append(re.sub(r"(?<= && )(?=/output/artifacts/tests/[a-z0-9_]+-[a-f0-9]{16} )","sh /tmp/webagent-one-test.sh ",argv[2]))
+    return ["sh","-c","\n".join(lines)]
+def finished_tests(log):
+    """{program: names} of the tests that passed in a filtered_run_argv log; lines before the first program are left out."""
+    found={};program=None
+    for line in log.splitlines():
+        if line.startswith(TESTS_OF):program=line[len(TESTS_OF):].strip();continue
+        name=re.fullmatch(r"test ([A-Za-z0-9_:]+)(?: - should panic)? \.\.\. ok",line)
+        if name and program and re.fullmatch(r"[a-z0-9_]+-[a-f0-9]{16}",program):found.setdefault(program,set()).add(name[1])
+    return {program:sorted(names)for program,names in found.items()}
+
 # Opt-in test groups: tests too slow or load-sensitive for every release's suite, run on request
 # (buildctl test-group) and nightly (buildctl nightly-tests). Each entry fixes the whole cargo
 # command; a caller only names a group, so task source can never add cargo arguments.
@@ -465,6 +509,8 @@ def failure_log_excerpt(log,limit=8000):
 # Two lanes of one job's page tests end at once: each adds its row to ui_test_usage under this lock.
 UI_USAGE_LOCK=threading.Lock()
 
+# What sending a run to the sidekick and starting its container there may take on top of the run's own limit.
+SIDEKICK_START_SECONDS=30
 class CheckTimeUsed(TimeoutError):
     """A check used up its own time on the sidekick; running it again on this server would only use it twice."""
 def check_time_used(error,began,allowed,compiling):
@@ -472,7 +518,7 @@ def check_time_used(error,began,allowed,compiling):
     keeps the step's log and names the last test that began, as a time-out on this server does."""
     if not Executor.sidekick_infrastructure(error)or time.monotonic()-began<allowed-2:return None
     log=getattr(error,"log",None)or str(error);last=re.findall(r"(?m)^test (\S+) \.\.\. ",log)
-    used=CheckTimeUsed("fixed build task timeout after %ds on the broker sidekick; %s"%(allowed,
+    used=CheckTimeUsed("fixed build task timeout after %ds on the broker sidekick; %s"%(max(allowed,time.monotonic()-began),
         "still compiling, no test had started"if compiling else"last test reported: "+last[-1]if last else"no test reported yet"))
     used.log=log
     return used
@@ -710,6 +756,52 @@ class Executor:
     def tuning(self,key,default):
         """A build tuning value from the scheduler config (scheduler-defaults.json fills unset keys)."""
         return (self.config.get("scheduler")or{}).get(key,default)
+    def sidekick_seconds(self,job,timeout):
+        """What the sidekick is told as a run's limit: the longest this server may let it go on (README "More time"). This
+        server ends the run at its real limit by closing the connection, which stops the container there."""
+        # From the same start as this server's own limit, so extensions, a share of it, never carry this server past it.
+        start=int(timeout)+SIDEKICK_START_SECONDS;longest=getattr(self.runner,"longest_time",None)
+        return str(int(longest(job,start)if longest else start)+90)
+    @contextlib.contextmanager
+    def long_run(self):
+        """A sidekick run may get more time here, although it has no observation of its own (Runner.command)."""
+        context=getattr(self.runner,"job_context",None)
+        if context is None:yield;return
+        context.long_run=True
+        try:yield
+        finally:context.long_run=False
+    def kept_tests_file(self,key):
+        return Path(self.config["state_root"])/"kept-tests"/(key+".json")
+    def run_filtered(self,job,key,argv,run):
+        """run(argv) for one test filter; key is the verification key of its inputs, filter and recipe. Tests that passed in
+        an earlier cut-off run of the same key are not run again, and what passed is kept when this one is cut off too."""
+        kept={}
+        if key and(self.tuning("check_reactions",None)or{}).get("reuse_passed",True):
+            try:kept=json.loads(self.kept_tests_file(key).read_text())["tests"]
+            except (OSError,ValueError,KeyError,TypeError):kept={}
+        count=sum(map(len,kept.values()))
+        try:text=run(filtered_run_argv(argv,kept))
+        except Exception as error:
+            if key and not Executor.suite_test_failure(error):self.keep_tests(job,key,kept,finished_tests(getattr(error,"log",None)or""))
+            if isinstance(error,TimeoutError)and job.get("kept_tests")and error.args:
+                error.args=(str(error.args[0])+"; %d tests that passed are kept: the same check on unchanged code runs only the rest"%job["kept_tests"],*error.args[1:])
+            raise
+        if not count:return text
+        job["kept_tests_used"]=job.get("kept_tests_used",0)+count
+        return text+"\n%d %s.\n"%(count,KEPT_TESTS)
+    def keep_tests(self,job,key,kept,found):
+        """Remember the tests that passed before a filtered run was cut off, for a week; never fails the check."""
+        if not found or job.get("test_rg_missing"):return
+        tests={program:sorted({*kept.get(program,()),*found.get(program,())})for program in{*kept,*found}}
+        path=self.kept_tests_file(key)
+        try:
+            path.parent.mkdir(mode=0o700,exist_ok=True)
+            temporary=path.with_name(".%s.%s.new"%(path.name,uuid.uuid4().hex[:8]))
+            temporary.write_text(json.dumps({"job_id":job["job_id"],"at":time.time(),"tests":tests}));os.replace(temporary,path)
+            for old in path.parent.iterdir():
+                if old.stat().st_mtime<time.time()-7*86400:old.unlink(missing_ok=True)
+        except OSError:return
+        job["kept_tests"]=sum(map(len,tests.values()))
     def pids_limit_args(self):
         """Tasks (threads count) one build phase container may run. The test phase runs 8 tests at once, each opening
         app fixtures whose SQLite connections are one thread each (application pool up to 8, shared pools 4, account
@@ -775,10 +867,11 @@ class Executor:
     def concurrent_phase(self,job,*args,**kwargs):
         """Start one phase on a thread carrying this job's context; join with result()."""
         return self.background(lambda:self.phase(job,*args,**kwargs),"phase-"+args[0])
-    def phase(self,job,phase,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None,sidekick=None):
+    def phase(self,job,phase,kind,source,output,argv,profile,timeout=None,network=False,cargo_home=None,sidekick=None):
         """Expose bounded phase timing and current work without command text or private paths.
 
         sidekick (from sidekick_test_half) runs the container on the broker sidekick instead of here."""
+        if timeout is None:timeout=60*((job.get("build_settings")or{}).get("step_minutes")or(self.tuning("time_limits",None)or{}).get("step_minutes",60))
         # A release's owner may give its own build more time (README "Settings for one build"); a check's limit holds it already.
         if job.get("operation")!="check":timeout+=60*int((job.get("build_settings")or{}).get("more_minutes")or 0)
         started=time.monotonic();wall=time.time();token=uuid.uuid4().hex;outcome="failed";report={}
@@ -1168,7 +1261,9 @@ class Executor:
             give_up=time.monotonic()+settings.get("page_tests_wait_seconds",120)
             try:
                 while True:
-                    try:output=self.runner.command(self.sidekick_argv(settings,"ui",job["job_id"],run,str(int(timeout))),stdin=request.encode()+b"\n"+tree,timeout=int(timeout)+120);break
+                    try:
+                        with self.long_run():output=self.runner.command(self.sidekick_argv(settings,"ui",job["job_id"],run,self.sidekick_seconds(job,timeout)),stdin=request.encode()+b"\n"+tree,timeout=int(timeout)+SIDEKICK_START_SECONDS)
+                        break
                     except RuntimeError as error:
                         if getattr(error,"exit_code",None)!=4 or"slot busy"not in str(error)or time.monotonic()>=give_up or not self.server_busy(job):raise
                         stop=getattr(context,"event",None)or threading.Event()
@@ -1191,6 +1286,9 @@ class Executor:
                 except Exception:error.ui_traces=None
                 return error
             record["reason"]=str(error)[-300:]
+            # Tests that still went on when their time was up would only use it up here once more, and the sidekick is well.
+            # A silent run says nothing about either: it runs here, as before.
+            if isinstance(error,TimeoutError)and getattr(error,"progressing",False):raise
             if self.sidekick_infrastructure(error):
                 until=time.time()+int(settings.get("pause_seconds",1800))
                 try:self.sidekick_update_state(lambda live:live.update(ui_paused_until=until,ui_last_error=str(error)[-300:]))
@@ -1372,7 +1470,7 @@ class Executor:
         request=json.dumps({"argv":argv,"image":remote["image"],"cargo_key":remote["cargo_key"],"incremental":self.incremental(job,profile),
             "output":remote.get("output","compile"),"tools":tools}).encode()
         # Phase output is a log: it keeps the scrubbed, observed path of a local phase.
-        logs=self.runner.command(self.sidekick_argv(remote["settings"],"run",job["job_id"],phase,str(int(timeout))),stdin=request,timeout=int(timeout)+120)
+        with self.long_run():logs=self.runner.command(self.sidekick_argv(remote["settings"],"run",job["job_id"],phase,self.sidekick_seconds(job,timeout)),stdin=request,timeout=int(timeout)+SIDEKICK_START_SECONDS)
         if phase=="test"and not tools:logs=TEST_RG_MISSING+logs
         self.persist_phase_log(job,logs);return logs
     @staticmethod
@@ -2334,7 +2432,10 @@ class Executor:
         if receipt.is_symlink():raise ValueError("Verification job receipt symlink")
         if not receipt.is_file():return key,None
         previous=json.loads(receipt.read_bytes())
-        if previous.get("status")!="completed"or previous.get("operation")!="check"or previous.get("verification_key")!=key or previous.get("revoked"):
+        if previous.get("operation")!="check"or previous.get("revoked"):return key,None
+        # A combined check's parts have their own verdicts: one that passed counts although another failed or ran out of time.
+        if key in(previous.get("verified_parts")or[])and previous.get("status")in("completed","failed"):return key,value
+        if previous.get("status")!="completed"or previous.get("verification_key")!=key:
             return key,None
         return key,value
 
@@ -2538,7 +2639,7 @@ class Executor:
                 value=max(left(),max(1,timeout//2))
                 if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+value+120)
                 return value
-            there=self.sidekick_filtered(job,application,output,argv,[selected],budget)
+            there=self.sidekick_filtered(job,application,output,argv,{selected:key},budget)
         if there is not None and selected in there["results"]:
             result=there["results"][selected]
             if result["error"]is not None:raise result["error"]
@@ -2568,7 +2669,7 @@ class Executor:
             budget=max(left(),max(1,timeout//2))
             if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+budget+120)
             try:
-                log+=self.phase(job,"test","test",application,output,runtime,"engine:rust1.90:test",budget)
+                log+=self.run_filtered(job,key,runtime,lambda argv:self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",budget))
             except RuntimeError as error:
                 failed=[n for n in(getattr(error,"failed_tests",None)or[])if any(name in n for name in listed)]
                 if threads<2 or not rerun_alone_decides(error,failed):raise
@@ -2635,20 +2736,22 @@ class Executor:
         finally:job["artifact_component"]="engine-check"
         if "dependencies"in rows:mark("dependencies","passed",started)
         if there:
-            self.combined_tests_there(job,rows,tests,pending,mark,logs,part_logs,application,output,build_argv,left)
+            self.combined_tests_there(job,rows,tests,pending,mark,logs,part_logs,application,output,build_argv,left,{part[5:]:bindings[part][1]for part in tests})
             tests=[part for part in tests if pending(part)]
         # A kept check folder (scheduler.warm_check_targets) for this check's server compiles; off: none, as before.
         if tests or any(pending(part)for part in COMPILE_PARTS):self.warm_check_take(job,blob,source,output)
         try:return self.combined_compiles_and_tests(job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left)
         except BaseException as error:
+            # Out of time in one part: the parts that passed before keep their results, so the next check runs the rest.
+            if isinstance(error,TimeoutError)and self.runner.execution_source_digest(source)==before:self.record_parts(job,rows,bindings,part_logs)
             # Still held here only on an unexpected end: kept only after a compile error (warm_trusted_failure).
             self.warm_check_return(job,error);raise
         finally:self.warm_check_return(job,None)
-    def combined_tests_there(self,job,rows,tests,pending,mark,logs,part_logs,application,output,build_argv,left):
+    def combined_tests_there(self,job,rows,tests,pending,mark,logs,part_logs,application,output,build_argv,left,filters):
         """A combined check's test build and filters on the sidekick (sidekick_filtered). Parts it decided get their
         verdict here; the others stay pending and run on this server as if it had not been tried."""
         started=time.monotonic();covers=test_build_covers_default(build_argv);error=None
-        try:found=self.sidekick_filtered(job,application,output,build_argv,[part[5:]for part in tests],left)
+        try:found=self.sidekick_filtered(job,application,output,build_argv,filters,left)
         except CheckTimeUsed:raise
         except RuntimeError as failure:
             if not Executor.compiler_failure(failure):raise
@@ -2669,9 +2772,15 @@ class Executor:
                 mark(part,"failed",started,failing_tests=list(getattr(failure,"failed_tests",None)or[])[:20],reason=str(failure)[-300:],where="sidekick");logs.append(str(failure))
             else:
                 summary=test_summary(text);logs.append(text+summary)
-                if summary.startswith("Tests: 0 run"):mark(part,"failed",started,reason="the filter matched no Rust test",where="sidekick")
+                if summary.startswith("Tests: 0 run")and KEPT_TESTS not in text:mark(part,"failed",started,reason="the filter matched no Rust test",where="sidekick")
                 else:mark(part,"passed",started,where="sidekick",**({"rerun_passed_alone":row["rerun"]}if row["rerun"]else{}));part_logs[part]=text+summary
             rows[part]["seconds"]=row["seconds"]
+    def record_parts(self,job,rows,bindings,part_logs):
+        """Keep the result of every part of a combined check that passed, for any later check of the same inputs."""
+        for part,(binding,key)in bindings.items():
+            if rows[part]["status"]=="passed"and key not in job.get("verified_parts",[]):
+                self.record_check_result(job,binding,key,part_logs.get(part,""))
+                job["verified_parts"]=[*job.get("verified_parts",[]),key]
     def no_turn(self,error):
         """Whether a step never started because the build server had no room for it (#567): not a failed step."""
         return isinstance(error,getattr(self.resources,"AdmissionTimeout",()))
@@ -2725,7 +2834,7 @@ class Executor:
                 selected=part[5:];listed=selected.split(",");started=time.monotonic()
                 threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS);argv=test_run_argv(selected,threads)
                 try:
-                    text=self.phase(job,"test","test",application,output,run_argv(argv),"engine:rust1.90:test",left())
+                    text=self.run_filtered(job,bindings[part][1],run_argv(argv),lambda one:self.phase(job,"test","test",application,output,one,"engine:rust1.90:test",left()))
                 except PermissionError:raise
                 except TimeoutError as error:
                     if not self.no_turn(error):raise
@@ -2742,7 +2851,7 @@ class Executor:
                         mark(part,"failed",started,failing_tests=list(getattr(again,"failed_tests",None)or failed)[:20],reason=str(again)[-300:]);logs.append(str(again));continue
                     rows[part]["rerun_passed_alone"]=failed
                 summary=test_summary(text)
-                if summary.startswith("Tests: 0 run"):mark(part,"failed",started,reason="the filter matched no Rust test");logs.append(text+summary);continue
+                if summary.startswith("Tests: 0 run")and KEPT_TESTS not in text:mark(part,"failed",started,reason="the filter matched no Rust test");logs.append(text+summary);continue
                 mark(part,"passed",started);part_logs[part]=text+summary;logs.append(text+summary)
         def run_default():
             if pending("compile:default"):
@@ -2774,8 +2883,7 @@ class Executor:
         else:
             run_tests(lambda argv:argv);run_default();finish_side()
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
-        for part,(binding,key)in bindings.items():
-            if rows[part]["status"]=="passed":self.record_check_result(job,binding,key,part_logs.get(part,""))
+        self.record_parts(job,rows,bindings,part_logs)
         log="\n".join(logs)+"\n"+self.parts_summary(job)
         bad=[row for row in job["check_parts_result"]if row["status"]in("failed","not_run")]
         if unadmitted is not None and not code_failed and all(row["status"]=="not_run"for row in bad):
@@ -2832,7 +2940,7 @@ class Executor:
         return not combined or bool(compiling and compiling())or not self.server_check_slot_free(job)
     def sidekick_filtered(self,job,application,output,build_argv,filters,budget):
         """The test build and then each filter's `cargo test` on the sidekick, on the build it just made, as this server
-        runs them. Returns None when nothing was decided there (run here), else {"build": log, "results": {filter:
+        runs them; filters is {filter: verification key} (run_filtered). Returns None when nothing was decided there (run here), else {"build": log, "results": {filter:
         {"log","error","rerun","seconds"}}}; a filter missing from results was cut off and runs here. A compile error
         raises: the compiler's own verdict. A failed test counts when it also fails alone there (rerun_alone_decides);
         with trust_test_failures off it is left to this server. budget() is the seconds a step may take: using them up
@@ -2854,7 +2962,7 @@ class Executor:
             threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS)
             for selected in filters:
                 began=time.monotonic();failed=None;error=None;text=""
-                try:text=run("test",test_run_argv(selected,threads),"engine:rust1.90:test")
+                try:text=self.run_filtered(job,filters[selected],test_run_argv(selected,threads),lambda argv:run("test",argv,"engine:rust1.90:test"))
                 except RuntimeError as first:
                     if not Executor.suite_test_failure(first):raise
                     names=[n for n in(getattr(first,"failed_tests",None)or[])if any(item in n for item in selected.split(","))]

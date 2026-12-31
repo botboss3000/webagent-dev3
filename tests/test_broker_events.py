@@ -439,8 +439,9 @@ class StewardBrokerTests(unittest.TestCase):
                                             board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
         for name in ("steward_auto","log_event","steward_job","steward_policy","steward_detect","steward_action","steward_dismiss","check_key","steward_dropped",
                      "steward_resubmit_check","steward_kick_queue","steward_fixes","steward_request","_steward_run_chats","_steward_run_chat_add","_task_lookup",
-                     "_report_request"):
+                     "_report_request","_apply_build_settings"):
             setattr(b,name,getattr(host.Broker,name).__get__(b))
+        b.BUILD_SETTINGS=host.Broker.BUILD_SETTINGS
         self.b=b
     def test_detection_opens_an_incident_for_a_job_queued_while_idle_and_closes_it_when_it_ends(self):
         self.b.jobs["j1"]={"job_id":"j1","ownership_id":"k"*64,"status":"queued","phase":"queued","created_at":700.0}
@@ -506,6 +507,14 @@ class StewardBrokerTests(unittest.TestCase):
         self.assertIn("Restart cut it off (job %s, now queued)"%new["job_id"],self.board[0]["text"])
         self.assertEqual(self.b.events.read(kind="steward_action")["events"][0]["detail"]["job"]["resubmitted_from"],"j0")
         with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"resubmit_check","reason":"again"})
+    def test_a_resubmitted_check_keeps_its_tasks_own_times(self):
+        item=self.b.work["k"*64];item["build_settings"]={"check_minutes":40,"reason":"slow tests","at":1.0}
+        old={"job_id":"j0","ownership_id":"k"*64,"task_id":"t1","operation":"check","check_task":"test","check_timeout":600,"default_limit":True,
+             "inputs_sha256":"i"*64,"status":"interrupted","phase":"running_check","created_at":700.0,"finished_at":800.0}
+        self.b._apply_build_settings(item,old);self.b.jobs["j0"]=old;item["last_check_job_id"]="j0"
+        self.b.steward_detect(now=1000.0)
+        new=self.b.jobs[self.b.steward_resubmit_check("j0")["job_id"]]
+        self.assertEqual((host.Broker._check_seconds(old),host.Broker._check_seconds(new)),(2400,2400))
     def test_the_broker_clears_a_dropped_check_and_an_idle_queue_by_itself_once(self):
         self.b.STEWARD_AUTO=host.Broker.STEWARD_AUTO
         dropped=lambda k:{"job_id":k,"ownership_id":"k"*64,"task_id":"t1","operation":"check","check_task":"combined","check_parts":["test:x"],"inputs_sha256":"i"*64,

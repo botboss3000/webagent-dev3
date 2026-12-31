@@ -31,7 +31,7 @@ class TracedFixtureReuseTests(unittest.TestCase):
         (self.root / "v3/ui/data").mkdir()
         self.calls = []
         self.job = {"job_id": "first"}
-        self.runner = types.SimpleNamespace(job_context=types.SimpleNamespace(job=self.job), ui_test_timeout=lambda tests: 120,
+        self.runner = types.SimpleNamespace(job_context=types.SimpleNamespace(job=self.job), ui_test_timeout=lambda tests, job=None: 120,
                                             index_command=self.index_command)
         self.config = {**host.CONFIG, "scheduler": {**host.CONFIG.get("scheduler", {}), "ui_test_image": "sha256:" + "1" * 64}}
         state = patch.object(host, "STATE", self.root / "state")
