@@ -244,6 +244,16 @@ pub(crate) async fn send_message(
 ) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
     send_message_from(app, id, body, None).await
 }
+/// [`send_message`] for a message the app writes itself (an auditor's or Steward's assignment, an
+/// auditor's message to a builder): never a stop command, and the secret guard, which is for what
+/// people and outside agents send, does not check it. No route a client calls may use it.
+pub(crate) async fn send_app_message(
+    app: App,
+    id: String,
+    body: Value,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    admit_message(app, id, body, None, true).await
+}
 /// [`send_message`], or with `outside` the ask of that connection's outside agent: its words are
 /// never a stop command, and where a person's message would wait for its turn or be stored
 /// without a run, nothing is stored (`busy: true`), nor after the person stopped it (`held`).
@@ -253,6 +263,17 @@ pub(super) async fn send_message_from(
     body: Value,
     outside: Option<&Connection>,
 ) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    admit_message(app, id, body, outside, false).await
+}
+
+/// The one admission behind [`send_message_from`] and, with `from_app`, [`send_app_message`].
+async fn admit_message(
+    app: App,
+    id: String,
+    body: Value,
+    outside: Option<&Connection>,
+    from_app: bool,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
     let busy = || Ok((StatusCode::ACCEPTED, Json(outside_port::busy())));
     let text = body["text"]
         .as_str()
@@ -261,8 +282,9 @@ pub(super) async fn send_message_from(
         return Err(bad("text has invalid length"));
     }
     let request_id = required(&body, "client_message_id", 128)?;
-    let generated =
-        outside.is_some() || SERVER_FIELDS.iter().any(|field| body.get(field).is_some());
+    let generated = from_app
+        || outside.is_some()
+        || SERVER_FIELDS.iter().any(|field| body.get(field).is_some());
     if !generated {
         if let Some(stopped) = typed_stop(&app, &id, &body, text, request_id).await? {
             return Ok((StatusCode::ACCEPTED, Json(stopped)));

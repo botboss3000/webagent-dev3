@@ -25,6 +25,9 @@ Every text a person sends an agent through the chat's send path (`send_message_f
   are; `prepare_message` checks them again (`Prepared::texts`).
 
 A text without a match costs no extra lookup. A `/compact` focus is not checked.
+Messages the app writes itself are not checked either: the Build Auditor's and Broker Steward's
+assignments and an auditor's message to a builder go through `send_app_message`, which no client
+route calls. They may quote code that looks like a written-out password.
 
 ## The checks
 

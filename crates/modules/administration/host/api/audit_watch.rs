@@ -413,7 +413,7 @@ async fn send_launch_message(
     text: &str,
 ) -> anyhow::Result<()> {
     let id = launch["id"].as_str().unwrap_or_default();
-    let _ = crate::api::message_admission::send_message(
+    let _ = crate::api::message_admission::send_app_message(
         app.clone(),
         sid.to_owned(),
         json!({"text": text, "client_message_id": format!("{kind}-message-{id}")}),
@@ -552,7 +552,7 @@ async fn send_builder_note(builder: App, note: &Value) -> anyhow::Result<()> {
         note["text"].as_str().unwrap_or_default(),
     )
     .unwrap_or_default();
-    match crate::api::message_admission::send_message(
+    match crate::api::message_admission::send_app_message(
         builder,
         sid,
         json!({"text": text, "client_message_id": format!("audit-note-{id}")}),
@@ -1282,7 +1282,7 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
                 },
             })?;
     }
-    let _ = crate::api::message_admission::send_message(
+    let _ = crate::api::message_admission::send_app_message(
         app.clone(),
         sid.clone(),
         json!({
@@ -2137,6 +2137,34 @@ mod note_tests {
         assert!(messages
             .iter()
             .all(|text| text.starts_with("[From the build auditor, not the user.")));
+    }
+
+    /// Issue 920: text the app writes may quote code that looks like a written-out password. It is
+    /// delivered, while the same text from a person is refused.
+    #[tokio::test]
+    async fn the_secret_guard_leaves_messages_the_app_writes_alone() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let text = format!("Read this line: {}{}", "password: ", "Example12345x");
+        let typed = crate::api::message_admission::send_message(
+            app.clone(),
+            sid.clone(),
+            json!({"text": text, "client_message_id": "typed-1"}),
+        )
+        .await;
+        assert_eq!(
+            typed.err().map(|error| error.0),
+            Some(axum::http::StatusCode::UNPROCESSABLE_ENTITY)
+        );
+        send_builder_note(app.clone(), &note("ver-secret", &sid, &text))
+            .await
+            .unwrap();
+        super::send_launch_message(&app, "steward", &json!({"id": "run-1"}), &sid, &text)
+            .await
+            .unwrap();
+        let messages = user_messages(&app, &sid).await;
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages.iter().all(|message| message.contains(&text)));
     }
 
     #[tokio::test]
