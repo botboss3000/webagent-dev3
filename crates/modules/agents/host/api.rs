@@ -367,7 +367,7 @@ pub(crate) const IDENTITY_SETTINGS: [&str; 7] = [
     "member_access",
     "message_visibility",
 ];
-/// The agent's guest rules for its managers on Members and access (`docs/person-limits.md`, "Guest
+/// The agent's guest rules for its managers on Members & access (`docs/person-limits.md`, "Guest
 /// limits"): new guests per day with the owner's plan ceiling (`plan_limit`, none on an
 /// administrator's agent) and the agent's own number (`own_limit`), how many it admitted in the
 /// last 24 hours (counted from the guest creation log; counts only, no visitor detail) and the

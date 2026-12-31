@@ -1,9 +1,9 @@
 // Why the Visitor level of an agent cannot be set up while visitors are not let in, for the level
-// pickers of the agent's pages (Models, Abilities, the Chat designer) and Members and access.
+// pickers of the agent's pages (Models, Abilities, the Chat designer) and Members & access.
 import { loadAgentPages } from './catalog.js';
 
 // The people page's own title, so the link says what the page is called.
-let title = 'Members and access';
+let title = 'Members & access';
 let titleRead = null;
 
 /** What the level picker says instead of switching to level `id`, or null when it may be edited.

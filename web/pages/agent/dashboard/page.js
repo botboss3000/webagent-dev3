@@ -101,7 +101,7 @@ function drawPeople(stack, data, agentId) {
       level.weekly_turns != null && level.weekly_turns + ' in 7 days', level.monthly_turns != null && level.monthly_turns + ' in 30 days'].filter(Boolean);
     figureRow(list, level.name, limits.length ? limits.join(' · ') : 'No message limits.', count(level.users, 'person', 'people'));
   }
-  note(card, 'Levels and their limits are edited on', 'Members and access', '#/agents/' + encodeURIComponent(agentId) + '/members');
+  note(card, 'Levels and their limits are edited on', 'Members & access', '#/agents/' + encodeURIComponent(agentId) + '/members');
 }
 
 function drawPlan(stack, data, billing) {

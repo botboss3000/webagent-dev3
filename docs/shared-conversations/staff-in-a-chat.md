@@ -16,14 +16,14 @@ team behind" the agent.
 ## Joining
 
 **Nobody from staff reads a chat without joining it.** Until then the chat, its stream, files, runs and People messages answer "not
-found" to them. Which chats they may join depends on the conversation privacy the chat was made with (agent, Members and access):
+found" to them. Which chats they may join depends on the conversation privacy the chat was made with (agent, Members & access):
 
 - **Operator-reviewable:** at any time, also when nobody asked for help and while the agent does not allow sharing chats.
 - **Private:** only while a request for help its owner opened the chat for is open.
 - **After its owner sent staff away:** not at all, until help is asked for again.
 
 A chat opened from a notification, the Notifications page or an address asks first: "Join (name)'s chat with (agent)? Everyone in the chat
-will see that you joined." "Not now" changes nothing. In the list on Members and access, **Join chat** joins at once: the sentence above the
+will see that you joined." "Not now" changes nothing. In the list on Members & access, **Join chat** joins at once: the sentence above the
 list says that everyone sees it. A link from the Share panel also lets staff in as staff where they may join, and keeps its place for
 somebody else; where they may not, it lets them in like anybody else.
 
@@ -48,7 +48,7 @@ request, the second somebody else who is or was in the chat, or a People message
 ## Asking for help
 
 The header's **Request help** button opens a panel that asks a person from the team to join. The button is there while "Enable
-Request help" (agent, Connections and sharing, Shared conversations; off by default) is on and somebody can be alerted, and as long as a request is open; it reads
+Request help" (agent, Connections & sharing, Shared conversations; off by default) is on and somebody can be alerted, and as long as a request is open; it reads
 "Help asked" while staff are awaited and "Staff joined" once one came in. Staff themselves cannot ask.
 
 | Who asks | Operator-reviewable chat | Private chat, or one closed to staff |
@@ -108,7 +108,7 @@ call: an automation staff make there is not approved to use critical tools later
 
 ## Where staff find the chats
 
-Members and access of the agent has the card **Help and chats** (under its Conversation privacy row): first the people waiting, then the
+Members & access of the agent has the card **Help & chats** (under its Conversation privacy row): first the people waiting, then the
 chats staff may join, 25 at a time, both newest first. It shows the person's name, the times and the agent's reason, never a title. Left out are private chats without an open request, chats closed to
 staff, empty, archived and hidden ones, the reader's own, and test accounts' chats for ordinary accounts and the other way round. The page reads the list again every minute.
 

@@ -1,4 +1,4 @@
-// The Members and access page: Access, People, Levels and limits, Help and chats and, for the owner,
+// The Members & access page: Access & Limits, Help & chats, People and, for the owner,
 // the Guest archive, as cards. Setting edits wait for the save pill and go out as one save per kind,
 // also when the agent changed in another tab; the Visitor level is refused under Registered; people,
 // help requests and archived chats; the built-in private agent. Phone and desktop, dark and light.
@@ -75,22 +75,22 @@ try{
   const save=async()=>{await page.locator('.save-pill-save').click();};
 
   // The cards, in order, under the page title.
-  assert.equal(await page.locator('.look-title').textContent(),'Members and access');
-  assert.deepEqual(await page.locator('section.card > .card-title').allTextContents(),['Access','People','Levels and limits','Help and chats','Guest archive']);
+  assert.equal(await page.locator('.look-title').textContent(),'Members & access');
+  assert.deepEqual(await page.locator('section.card > .card-title').allTextContents(),['Access & Limits','Help & chats','People','Guest archive']);
   await card('People').getByText('2 people. Everyone else with an account is a Member.').waitFor();
-  await card('Help and chats').getByText('1 person is waiting for help. Everyone in a chat sees when you join.').waitFor();
+  await card('Help & chats').getByText('1 person is waiting for help. Everyone in a chat sees when you join.').waitFor();
   await fits();
 
   // Registered: no link row, and the Visitor level says why it can't be set up.
-  assert.equal(await card('Access').getByText('Share a',{exact:false}).isVisible(),false);
-  await card('Levels and limits').getByText('Visitors can’t use this agent. To set up the Visitor level, change who can use this agent to Visitors.').waitFor();
-  assert.equal(await card('Levels and limits').getByText('20 messages a day').count(),1,'a level row shows its limits');
+  assert.equal(await card('Access & Limits').getByText('Share a',{exact:false}).isVisible(),false);
+  await card('Access & Limits').getByText('Visitors can’t use this agent. To set up the Visitor level, change who can use this agent to Visitors.').waitFor();
+  assert.equal(await card('Access & Limits').getByText('20 messages a day').count(),1,'a level row shows its limits');
 
   // Visitors: the edit waits, the link and the Visitor level appear, Save sends it once even after another tab saved.
-  await card('Access').getByLabel('Who can use this agent').selectOption('visitors');
+  await card('Access & Limits').getByLabel('Who can use this agent').selectOption('visitors');
   assert.deepEqual(await sent(),[],'nothing is sent before Save');
-  await card('Access').getByText('Share a',{exact:false}).first().waitFor();
-  await card('Levels and limits').getByText('New guests per day').waitFor();
+  await card('Access & Limits').getByText('Share a',{exact:false}).first().waitFor();
+  await card('Access & Limits').getByText('New guests per day').waitFor();
   await page.locator('.save-pill.has-changes').waitFor();
   await page.evaluate(()=>{fixture.elsewhere=true;});
   await save();
@@ -98,26 +98,26 @@ try{
   await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
   const puts=(await sent()).filter(one=>one.url==='/models/agents/one/identity');
   assert.equal(puts.at(-1).body.member_access.visitor_access,true);
-  await card('Levels and limits').getByText('4 in the last 24 hours, up to 10 a day, the plan’s limit.').waitFor();
+  await card('Access & Limits').getByText('4 in the last 24 hours, up to 10 a day, the plan’s limit.').waitFor();
 
   // A level's limit: opened, edited, saved into the ladder.
-  await card('Levels and limits').getByRole('button',{name:/^Member/}).click();
+  await card('Access & Limits').getByRole('button',{name:/^Member/}).click();
   const daily=page.getByLabel('Member messages per 24 hours',{exact:true});
   await daily.fill('12');await daily.press('Enter');
   await page.locator('.save-pill.has-changes').waitFor();
   await save();
   await page.waitForFunction(()=>fixture.agent.capability_levels.levels.member.daily_turns===12);
-  await card('Levels and limits').getByText('12 messages a day').waitFor();
+  await card('Access & Limits').getByText('12 messages a day').waitFor();
 
   // Conversation privacy is a draft edit too.
-  await card('Help and chats').getByLabel('Conversation privacy').selectOption('private');
-  await card('Help and chats').getByText('Operators can open a new chat only when its owner asks for help.').waitFor();
+  await card('Help & chats').getByLabel('Conversation privacy').selectOption('private');
+  await card('Help & chats').getByText('Operators can open a new chat only when its owner asks for help.').waitFor();
   await save();
   await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');
 
   // A help request: joined, then opened; the reason is plain text.
-  const join=card('Help and chats').getByRole('button',{name:'Join chat with Maria Holm'});
-  assert.match(await card('Help and chats').innerText(),/<b>Refund<\/b>/);
+  const join=card('Help & chats').getByRole('button',{name:'Join chat with Maria Holm'});
+  assert.match(await card('Help & chats').innerText(),/<b>Refund<\/b>/);
   await join.click();
   await page.waitForFunction(()=>fixture.joins.length===1);
 
@@ -141,12 +141,12 @@ try{
   // Someone else's agent: no archive. The built-in private agent: no choice, no link.
   await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});
   await page.evaluate(mount,{isPrivate:true});
-  await card('Access').getByText('This agent is private: only people added below can use it.').waitFor();
+  await card('Access & Limits').getByText('This agent is private: only people added below can use it.').waitFor();
   assert.equal(await card('Guest archive').count(),0);
   assert.equal(await page.getByLabel('Who can use this agent').count(),0);
   await fits();
   assert.deepEqual(errors,[],where);
   await context.close();
  }
- console.log('Members and access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, the tables of people and of archived chats, private agent, phone and desktop.');
+ console.log('Members & access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, the tables of people and of archived chats, private agent, phone and desktop.');
 }finally{await browser?.close();server.close();}

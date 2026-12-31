@@ -23,7 +23,7 @@
     {
       "id": "agent-models",
       "operator": true,
-      "title": "Modes and Models",
+      "title": "Modes & Models",
       "description": "Choose this agent's models, manage their provider connections and edit its chat modes.",
       "order": 10,
       "panelId": "agent-models-page",
@@ -43,7 +43,7 @@
     {
       "id": "connections",
       "operator": true,
-      "title": "Connections and sharing",
+      "title": "Connections & sharing",
       "description": "Shared conversations, and the assistants that may use this agent.",
       "order": 22,
       "panelId": "connections-page",
@@ -63,7 +63,7 @@
     {
       "id": "members",
       "operator": true,
-      "title": "Members and access",
+      "title": "Members & access",
       "description": "Who can use this agent, its people, levels and limits, help requests and the guest archive.",
       "order": 25,
       "panelId": "members-page",

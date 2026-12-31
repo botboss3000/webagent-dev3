@@ -584,7 +584,7 @@ body.light-mode .ac-state-flag[data-tone="request"] {
 .popover-text.v3-role-note {
   color: var(--fg-3);
 }
-/* Tool settings and runtime card (runtime.js): shared config rows edge to edge in the card, the save button and its notice in a foot. */
+/* Tool settings & runtime card (runtime.js): shared config rows edge to edge in the card, the save button and its notice in a foot. */
 .card.v3-runtime-card {
   padding: 0;
   overflow: clip;
@@ -739,7 +739,7 @@ body.light-mode .ac-state-flag[data-tone="request"] {
 .context-chart .ac-model-analytics-chart[hidden] {
   display: none;
 }
-/* The page's cards (web/components/card), as on Modes and Models: what is in one starts 16px from
+/* The page's cards (web/components/card), as on Modes & Models: what is in one starts 16px from
    its edges. The rows' own inset sits outside that line, so their highlight reaches past the text. */
 /* The search stands on the page, and what it finds is a card of its own. */
 .v3-abilities-page > .grid-one > :is(.page-search, .page-search-results) {

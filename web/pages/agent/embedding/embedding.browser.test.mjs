@@ -51,14 +51,14 @@ try{
   },{widget:WIDGET,light:touch});
   const card=title=>page.locator('section.card').filter({has:page.locator(`.card-title:text-is("${title}")`)});
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,where+': no sideways scroll');
-  const layout=card('Layout and size');
+  const layout=card('Layout & size');
   const field=name=>layout.getByRole('spinbutton',{name,exact:true});
   const save=()=>page.locator('.save-pill-save').click();
   await layout.getByText('Floating window',{exact:true}).waitFor({state:'attached'});
   assert.equal(await page.locator('.look-title').textContent(),'Embedding Options');
   await card('Your website').getByText('Trial: 14 days for all of the owner’s agents, starting when this is first turned on.').waitFor();
   // Off: only the switch shows.
-  for(const title of ['Code for your website','Layout and size','Page triggers'])assert.equal(await card(title).isVisible(),false,title+' hidden while off');
+  for(const title of ['Code for your website','Layout & size','Page triggers'])assert.equal(await card(title).isVisible(),false,title+' hidden while off');
   await card('Your website').getByRole('switch',{name:'Show the chat on websites'}).or(card('Your website').getByRole('checkbox',{name:'Show the chat on websites'})).first().press('Space');
   await card('Code for your website').waitFor();
   assert.match(await card('Code for your website').locator('.embed-tag').textContent(),/data-agent="one"/);

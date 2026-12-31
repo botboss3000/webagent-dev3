@@ -1,5 +1,5 @@
 'use strict';
-// The Final response card on Modes and Models (moved from Identity): whether every message becomes a
+// The Final response card on Modes & Models (moved from Identity): whether every message becomes a
 // chat bubble (`message_visibility`), the run status model, and the run completion flag and statement
 // a finished run leaves (`closing_message`). Edits wait in the page's save pill; the model is part
 // of the shared model draft (`roster.roles.run_status`).

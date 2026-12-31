@@ -1,4 +1,4 @@
-// The Connections card on Connections and sharing (docs/outside-agents/access.md, 8.2): the switches
+// The Connections card on Connections & sharing (docs/outside-agents/access.md, 8.2): the switches
 // that let assistants such as Claude use this agent for the people of one capability level, the links
 // (the same at every level) and who is connected now. The switches join the page's draft; the server
 // sends the addresses.
@@ -92,7 +92,7 @@ export function buildOutsideAccess({data, levelId, scope, request, connected}) {
   if (levelId === 'visitor') {
     const note = node('p', 'oa-note', facts.visitors ? 'Works without an account.' : 'Visitors can’t connect yet. Let them in under ');
     if (!facts.visitors) {
-      const link = node('a', '', 'Members and access');
+      const link = node('a', '', 'Members & access');
       link.href = '#/agents/' + encodeURIComponent(data.agent_id) + '/members';
       note.append(link, '.');
     }

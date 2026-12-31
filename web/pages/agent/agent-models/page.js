@@ -19,7 +19,7 @@ import { createReview } from './review.js';
 import { levelRefusal } from '../visitor-level.js';
 import { lookHero } from '../../shared/settings-look/settings-look.js';
 
-// Modes and Models, in the settings look: the page title, the usage graph, the Models list (one marked
+// Modes & Models, in the settings look: the page title, the usage graph, the Models list (one marked
 // Modes and System defaults), Compaction, then the chat modes, the final response, voice, message
 // review (these four moved here from Identity) and the app jobs, and the save pill, through the agent
 // catalog adapter. Model edits save to the shared model draft; Save publishes it with the rest.
@@ -55,7 +55,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
     host.append(css,pendingCss,modelCss,shelfCss,group);
-  const hero=lookHero(group,'Modes and Models');
+  const hero=lookHero(group,'Modes & Models');
   group.append(hero);
   // One column spaces the page: the chart straight on the background, then a shared card for each part.
   const stack=document.createElement('div');stack.className='grid grid-one';group.append(stack);

@@ -1,5 +1,5 @@
 // Embedding Options: the agent's chat on websites. "Your website" turns it on and lists the allowed
-// websites (who may use it, and new guests a day, are on Members and access); the code to add, the
+// websites (who may use it, and new guests a day, are on Members & access); the code to add, the
 // layout and size (widget-layout.js) and the page triggers (docs/widget-triggers.md) show while it is
 // on. Every card's edits wait for the page's save pill, which saves them all.
 import {createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
@@ -76,7 +76,7 @@ export async function renderEmbedding(host, request, {agentId}) {
   });
   // These show only while the chat is on for websites.
   const only = [origins.row, pages.row, snippetCard(stack, agentId)];
-  const layout = settingCard(stack, 'Layout and size', 'A website can choose its own in the tag.');
+  const layout = settingCard(stack, 'Layout & size', 'A website can choose its own in the tag.');
   const events = settingCard(stack, 'Page triggers', 'Website events that become suggestions next to the chat.');
   only.push(layout.card, events.card);
   const pill = mountSavePill(host, {

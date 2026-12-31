@@ -1,4 +1,4 @@
-// The Connections card on the real Connections and sharing page: the switches join the page's draft,
+// The Connections card on the real Connections & sharing page: the switches join the page's draft,
 // a Tool guard that is off is named, and the links and the search switch follow. Also this agent's
 // addresses on a person's own Permissions & Actions page. Only the server's answers are fixtures.
 import test from 'node:test';
@@ -176,7 +176,7 @@ test('while the app-wide switch is off the card says who can change it and opens
 test('the Visitor level says whether strangers come in, and Operator names administrator tools', async () => {
   await withPage({}, 'level=visitor', async page => {
     await card(page).getByText('Visitors can’t connect yet.').waitFor();
-    assert.match(await card(page).getByRole('link', { name: 'Members and access' }).getAttribute('href'), /#\/agents\/a\/members$/);
+    assert.match(await card(page).getByRole('link', { name: 'Members & access' }).getAttribute('href'), /#\/agents\/a\/members$/);
   });
   await withPage({}, 'level=visitor&visitors', page => card(page).getByText('Works without an account.').waitFor());
   await withPage({}, 'level=operator&admin', page => card(page).getByText('Includes administrator tools.').waitFor());

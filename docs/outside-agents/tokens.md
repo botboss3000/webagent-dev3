@@ -44,7 +44,7 @@ One component, `web/components/connected-agents/`, on three pages:
 | Page | Shows |
 | --- | --- |
 | Manage account, Connected agents (list "Account connections") | the person's own, with every agent |
-| The agent's Connections and sharing page, card Connections, **Connected now, all levels** (list "Agent connections") | everybody's with this agent, for a person who manages it. The same at every level |
+| The agent's Connections & sharing page, card Connections, **Connected now, all levels** (list "Agent connections") | everybody's with this agent, for a person who manages it. The same at every level |
 | The person's Permissions & Actions page for the agent | their own with this agent. Nothing is shown while there is none and no way in is open |
 
 Each entry says the app, how it proved itself ("By token", or its host with "(not checked)"), what it does, when it was last used, when it ends and when it would cancel itself. A person who manages the agent also sees whose it is: the username, "a visitor" or "you". They can cancel any connection with the agent (reason `manager`), but not replace, read or continue somebody else's.

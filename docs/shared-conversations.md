@@ -82,7 +82,7 @@ address of the older kind, `/app?chat_invite=…`, opens the same page. `POST /c
 agent's name and picture, whether the whole chat is shown and whether a guest may join; never the chat's title, its id or who is in it.
 Then the person joins (`POST /chat-invitations/redeem`), signs in first, or continues as a guest with a name
 ([guest-accounts.md](guest-accounts.md), "Guests from a chat link"). Guests may join only while the agent takes visitors
-(Visitors chosen under Members and access) and its owner's plan includes public visitors, because the join page is in the app. Otherwise the page offers signing in only.
+(Visitors chosen under Members & access) and its owner's plan includes public visitors, because the join page is in the app. Otherwise the page offers signing in only.
 "Guests" below says what happens to a guest who already joined.
 
 - Every link that does not work (unknown, turned off, expired, used up, its maker gone or no longer allowed, sharing off, the chat full or gone)
@@ -268,7 +268,7 @@ people, without a line.
 People leave from the People panel, the chat's menu or All sessions, where the chats a person joined stand among
 their own. Staff who left a reviewable chat can join it again.
 
-"Allow sharing chats" (agent, Connections and sharing, Shared conversations; saved with the page's save pill) is checked at every access: while it is off, people
+"Allow sharing chats" (agent, Connections & sharing, Shared conversations; saved with the page's save pill) is checked at every access: while it is off, people
 who joined cannot open the chat or go on working in it, and they can again when it is on. Before it goes off, the
 page says how many people in how many chats lose access (`GET /agents/{id}/shared-people`, counts
 only, staff only).

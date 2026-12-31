@@ -1,4 +1,4 @@
-// Connections and sharing: Shared conversations (shared-chat.js, the same on every level), then, for
+// Connections & sharing: Shared conversations (shared-chat.js, the same on every level), then, for
 // the agent's managers, the Connections card for one capability level: the ways assistants such as
 // Claude connect (outside-access.js), the links and who is connected now. All edits wait
 // for the page's one save pill; its level picker switches the level the Connections card shows.
@@ -18,7 +18,7 @@ export async function renderConnections(host, send, {agentId, levelId = 'operato
   const path = '/models' + scope + '/identity';
   const page = node('div', 'connections-page');
   const stack = node('div', 'grid grid-one');
-  page.append(lookHero(page, 'Connections and sharing'), stack);
+  page.append(lookHero(page, 'Connections & sharing'), stack);
   const draft = createAbilityDraft(send);
   const failed = [];
   const read = (what, promise) => promise.catch(error => { failed.push(what + ' could not be loaded: ' + error.message); return null; });

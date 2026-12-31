@@ -142,7 +142,7 @@ try{
     }else{await press(picker);await list.waitFor();await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);}
     await page.waitForFunction(()=>location.hash==='#/agents/one/members');await closed();
     if(kind==='Chat designer'){
-     // The setting can change meanwhile (Members and access); the picker asks again when it is used.
+     // The setting can change meanwhile (Members & access); the picker asks again when it is used.
      await page.evaluate(()=>{document.activeElement.blur();setVisitors(true);});
      await press(picker);assert.equal(await visitor.getAttribute('aria-disabled'),null);await press(visitor);
      await isAt('visitor');

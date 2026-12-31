@@ -248,7 +248,7 @@ recorded as `FailoverEvent`s.
 Policy: `config/chat/model-backup.json`, with an optional per-agent sparse overlay
 (`model_backup`, merged by `backup_policy::effective`; an overlay that no longer validates
 is ignored), then the caller's capability level `runtime.model_backup` (agent abilities page
-→ Tool settings and runtime; `runtime::backup_policy_for`). Each retry delay is at most 120 s. Defaults: 2 retries, delays 2 s and 8 s, 25% jitter, Retry-After capped at
+→ Tool settings & runtime; `runtime::backup_policy_for`). Each retry delay is at most 120 s. Defaults: 2 retries, delays 2 s and 8 s, 25% jitter, Retry-After capped at
 60 s, 60 s to response start, all `switch_on` flags on, automatic resume after 180 s once.
 
 A bridge model whose client is offline has its own resume schedule, because nothing was sent and a

@@ -131,7 +131,7 @@ async fn schema_body(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE INDEX IF NOT EXISTS usage_turns_finished ON usage_turns(finished_at)")
         .execute(pool)
         .await?;
-    // One agent's people (Members and access).
+    // One agent's people (Members & access).
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS usage_turns_agent ON usage_turns(agent_id,finished_at)",
     )

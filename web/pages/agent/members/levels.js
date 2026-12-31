@@ -1,13 +1,13 @@
-// The Levels and limits card: how many people this agent serves (within the owner's plan), new guests
-// a day while visitors may use it, and one row per capability level that opens to its message limits.
-// Limit and name edits go into the page's draft; adding, moving and deleting a level save at once
+// The second part of the Access & Limits card: how many people this agent serves (within the owner's plan),
+// new guests a day while visitors may use it, and one row per capability level that opens to its message
+// limits. Limit and name edits go into the page's draft; adding, moving and deleting a level save at once
 // (they change the ladder's shape). The returned function redraws on a changed shape, then shows the draft.
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSelect} from '../../../components/config-controls/config-controls.js';
 import {createConfigList, createTextRow} from '../../../components/config-rows/config-rows.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {besideOpenRows, createOpenRow} from '../../shared/settings-look/open-rows.js';
-import {buttons, meta, recordCard, textRow} from '../../shared/settings-look/records.js';
+import {buttons, meta, textRow} from '../../shared/settings-look/records.js';
 import {levelRefusal} from '../visitor-level.js';
 import {createLimitRow, mark, node} from './parts.js';
 
@@ -23,10 +23,8 @@ const PEOPLE = [
 ];
 const order = levels => levels.order.map(id => levels.levels[id].name).join(', ');
 
-export function createLevelsCard(stack, {agentId, agent, embed, draft, owned, saveLevels}) {
-  const {card, say} = recordCard(stack, 'Levels and limits');
-  const list = createConfigList(card, {label: 'Levels and limits'});
-  list.classList.add('mode-list');
+export function createLevelRows(list, {agentId, agent, embed, draft, owned, saveLevels}, say) {
+  const above = new Set(list.children); // the access rows, which stay as they are
   const opened = new Set(); // levels left open, kept open across redraws
   let shape = '';
   let marks = []; // each shows the draft on one drawn row
@@ -47,7 +45,7 @@ export function createLevelsCard(stack, {agentId, agent, embed, draft, owned, sa
     const plan = owner_limits || {};
     const visitors = !agent().private && draft.value('access/visitor_access', access.visitor_access === true);
     marks = [];
-    list.replaceChildren();
+    for (const row of [...list.children]) if (!above.has(row)) row.remove();
     for (const [key, planKey, title, hint] of PEOPLE) {
       besideOpenRows(limit(list, 'access/' + key, {title, hint, saved: access[key] ?? undefined, about: {part: 'access', field: key},
         placeholder: plan[planKey] != null ? 'Plan: ' + plan[planKey] : 'No limit', empty: 'the plan’s limit'}));
@@ -120,7 +118,7 @@ export function createLevelsCard(stack, {agentId, agent, embed, draft, owned, sa
     if (opened.has(id)) row.open();
   }
 
-  // Changes of the ladder's shape save at once, then the card is drawn again.
+  // Changes of the ladder's shape save at once, then these rows are drawn again.
   const structural = async (change, extra) => { await saveLevels(change, extra); shape = ''; refresh(); };
   const button = (label, tone, run) => {
     const made = node('button', 'btn btn-sm ' + tone, label);

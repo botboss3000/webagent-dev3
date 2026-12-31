@@ -1,4 +1,4 @@
-// Shared conversations on Connections and sharing: whether people may invite others to their chats,
+// Shared conversations on Connections & sharing: whether people may invite others to their chats,
 // and the Request help button. The two switches edit a draft that waits for the page's save pill and
 // are saved with the identity's revision-fenced PUT, sending only these fields.
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';

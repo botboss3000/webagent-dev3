@@ -1,5 +1,5 @@
-// The Members and access page: Access, People, Levels and limits, Help and chats, and for the owner the
-// Guest archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
+// The Members & access page: Access & Limits, Help & chats, People, and for the owner the Guest
+// archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
 // pill, which sends each kind in turn on the newest revision; people, levels' shape and archived chats
 // change at once. A change made meanwhile in another tab is read again and kept.
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
@@ -7,7 +7,6 @@ import {recordsPage} from '../../shared/settings-look/records.js';
 import {createAccessCard} from './access.js';
 import {createArchiveCard} from './archive.js';
 import {createChatsCard} from './chats.js';
-import {createLevelsCard} from './levels.js';
 import {createDraft, node} from './parts.js';
 import {createPeopleCard} from './people.js';
 
@@ -21,14 +20,14 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
   const id = encodeURIComponent(agentId);
   const identity = '/models/agents/' + id + '/identity';
   const widget = '/agents/' + id + '/embed';
-  const stack = recordsPage(host, 'Members and access');
+  const stack = recordsPage(host, 'Members & access');
   const status = node('p', 'card-note', 'Loading…');
   status.setAttribute('role', 'status');
   stack.append(status);
   let agent;
   let embed;
   try { [agent, embed] = await Promise.all([request(identity), request(widget).catch(() => null)]); }
-  catch (error) { status.textContent = 'Members and access could not be loaded: ' + error.message; return; }
+  catch (error) { status.textContent = 'Members & access could not be loaded: ' + error.message; return; }
   if (!current()) return;
   status.textContent = '';
 
@@ -68,9 +67,8 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
   });
   const draft = createDraft(() => refresh());
   const context = {agentId, owned, request, current, draft, agent: () => agent, embed: () => embed, saveLevels, visible: () => host.offsetParent !== null};
-  const access = createAccessCard(stack, context);
+  const cards = [createAccessCard(stack, context), createChatsCard(stack, context)];
   const people = createPeopleCard(stack, context);
-  const cards = [access, createLevelsCard(stack, context), createChatsCard(stack, context)];
   if (owned) createArchiveCard(stack, context);
   stack.append(status);
   const pill = mountSavePill(host, {

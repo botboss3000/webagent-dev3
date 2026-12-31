@@ -1,5 +1,5 @@
 // The agent's tool result settings, formerly Identity → Duplicate tool results and Lifetime/budget retention,
-// now rows of the Abilities page's "Tool settings and runtime" card. Duplicate tool results is one identity
+// now rows of the Abilities page's "Tool settings & runtime" card. Duplicate tool results is one identity
 // switch that waits in the page's draft; lifetime/budget retention is still being built, so its saved values
 // only show, read-only.
 import { createConfigList, createNumberRow, createSelectRow, createToggleRow } from '../../../components/config-rows/config-rows.js';

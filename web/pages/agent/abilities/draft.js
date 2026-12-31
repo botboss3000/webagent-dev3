@@ -255,7 +255,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   // The settings of an ability that differ from what the page showed first; each is a change of its own.
   const ownKeys = (path, {body}) => Object.keys(body.settings).filter(key => !same(body.settings[key], origins.get(path)?.[key]));
 
-  // The chat modes' texts, edited on the Prompts page; their names, models and the start mode stay on Modes and Models.
+  // The chat modes' texts, edited on the Prompts page; their names, models and the start mode stay on Modes & Models.
   const modeSaved = (id, key) => modes?.list.find(mode => mode.id === id)?.[key];
   /** Takes over a fresh read of the identity: an edit someone else's save matches is done, one they changed is held. */
   function takeModes(path, identity) {

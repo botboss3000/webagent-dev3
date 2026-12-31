@@ -1,5 +1,5 @@
 'use strict';
-// The Review incoming messages card on Modes and Models (moved from Identity): models check a
+// The Review incoming messages card on Modes & Models (moved from Identity): models check a
 // visitor's message before the agent gets it (`manager_incoming_message`, docs/message-review.md).
 // The switch, prompt, options and limits wait in the page's save pill; the two review models are
 // part of the shared model draft (`roster.roles.review_decision` and `roster.roles.manager`).

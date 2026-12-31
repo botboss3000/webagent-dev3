@@ -1,6 +1,6 @@
 'use strict';
 // A chat mode's editable fields (agent identity `execution_modes`) and the words for them, shared by
-// the chat modes on Modes and Models and the instructions on Abilities. No imports, so node tests
+// the chat modes on Modes & Models and the instructions on Abilities. No imports, so node tests
 // can load it. Limits match crates/modules/agents/src/modes.rs.
 
 // `told`: the field is text the agent is told, so Abilities lists it with the instructions.

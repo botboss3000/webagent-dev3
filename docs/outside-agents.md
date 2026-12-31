@@ -32,7 +32,7 @@ Where they differ, this overview wins over the other pages. Folders: `ENG` = `cr
 **First, a fix for the app itself.** Today, after you save a credential, the card says "Tell the agent to continue" and nothing happens until you write. After the first release, saving or refusing a credential, Git access, website access, a form or a
 help request finishes the waiting action like a background task: the agent is told the outcome and carries on by itself, in every chat.
 
-**Then, three ways for an outside agent** (Claude, ChatGPT, a client's own agent) to use one of your agents. Each is a switch per capability level on the agent's Connections and sharing page, all off at first:
+**Then, three ways for an outside agent** (Claude, ChatGPT, a client's own agent) to use one of your agents. Each is a switch per capability level on the agent's Connections & sharing page, all off at first:
 
 1. **Ask this agent (MCP)**: it sends messages, your agent does the thinking and answers.
 2. **Ask this agent (A2A)**: the same, for software that speaks A2A, with call-backs.
@@ -44,7 +44,7 @@ calls from, and the same browser gets the same guest back after a reconnect.
 **When a person is needed**, the outside agent gets a link to hand over. It opens a small page with the approval, credential or form ready, and from there the whole chat. A form or choice is shown inside the outside agent itself where it can do that. The person can read, answer, type and stop; Stop ends this outside agent's open work for that person with this agent, in all its chats, and refuses new work from it until the person lets it continue. The link works once, for an hour. A member's or operator's link asks for their own
 sign-in; a visitor's link is enough by itself. The outside agent can never approve through its connection, and never sees a credential.
 
-**What asks you first** is the app's one existing rule: the execution mode, plus tools marked `critical` in their `tool.json` while the Tool guard (Abilities page, Tool settings and runtime card) is on for the level.
+**What asks you first** is the app's one existing rule: the execution mode, plus tools marked `critical` in their `tool.json` while the Tool guard (Abilities page, Tool settings & runtime card) is on for the level.
 **Stated plainly: the Tool guard is off today for the Operator level of the default agent. Your own outside agent in Auto mode would be asked nothing, not even for a source publish** (question 1).
 
 Chats of outside agents are in your normal chat list with the agent's name on them. Use counts against the same allowance as the person's own chats, with a speed cap on top.
@@ -71,7 +71,7 @@ Chats of outside agents are in your normal chat list with the agent's name on th
 
 Corrections by the user (they win over everything else):
 
-- **C1. Critical tools** are the ones marked `critical` in their `tool.json`, governed by the Tool guard switch (Abilities page, Tool settings and runtime card) of the caller's level. Guard on: a critical call from outside always waits for the person. Guard off: it follows the mode like any other tool. No second list for outside agents.
+- **C1. Critical tools** are the ones marked `critical` in their `tool.json`, governed by the Tool guard switch (Abilities page, Tool settings & runtime card) of the caller's level. Guard on: a critical call from outside always waits for the person. Guard off: it follows the mode like any other tool. No second list for outside agents.
 - **C2. A credential or other request to the person finishes like a background task**: saving or refusing it completes the waiting action and the agent carries on by itself, in the app's own chats too.
 - **C3. Tools and their guidance are open** to whoever the level allows. A tool is left out only when it cannot work outside the app. The agent's own instructions are not sent unasked.
 - **C4. One anonymous user per outside-agent connection**, whatever addresses it calls from. Never one for everybody who uses the same product.
@@ -112,11 +112,11 @@ Corrections by the user (they win over everything else):
 
 - Every plan may use the feature. A lower level may have a way that a higher one lacks. App-specific return addresses (`something://`) are refused in the first version.
 - **A2A is served in version 1.0 only, and the app gives out no client ID and secret.** A fixed token is not a client ID and secret. Gemini Enterprise speaks 0.3 and asks for a client ID and secret; Copilot Studio asks for both and documents the 0.3 method name. Neither can connect (question 9).
-- **Visitors can connect only to an agent that its shared app link opens to them** (Members and access: Visitors chosen and Share a WebAgent link on; the app's own agent needs no link). An agent that takes visitors only through its website widget does not qualify. The Connections card on Connections and sharing names the setting.
+- **Visitors can connect only to an agent that its shared app link opens to them** (Members & access: Visitors chosen and Share a WebAgent link on; the app's own agent needs no link). An agent that takes visitors only through its website widget does not qualify. The Connections card on Connections & sharing names the setting.
 - **Short names (user, 2026-12-26).** Every agent has a unique short name in its links, made from its name when it is created and changeable on the Dashboard's profile card. The addresses with the agent's id and the separate address for tools are gone. After a change the links with the old name lead nowhere at once and their connections end; a name an agent once had is never given to another agent.
-- **One common address (user, 2026-12-26).** `/mcp` names no agent: the person looks for it on the connect page. An agent is found there by strangers only when its owner switched on **Can be found by name** (Connections and sharing page, off at first), and by people who are not signed in only while it also takes visitors. Whoever already belongs to an agent finds it after signing in.
+- **One common address (user, 2026-12-26).** `/mcp` names no agent: the person looks for it on the connect page. An agent is found there by strangers only when its owner switched on **Can be found by name** (Connections & sharing page, off at first), and by people who are not signed in only while it also takes visitors. Whoever already belongs to an agent finds it after signing in.
 - **Ask or tools is chosen on the page (user, 2026-12-26)**, not by the address, and only when both MCP ways are open to that person; **Ask this agent** is preselected. The choice is part of the connection. A2A has its own address and no common one.
-- **Who sees connections (user, 2026-12-28).** The person sees and cancels their own. Whoever manages an agent sees everybody's connections with that agent on its Connections and sharing page and can cancel each ([tokens.md](outside-agents/tokens.md), section 4). There is no list of the whole app.
+- **Who sees connections (user, 2026-12-28).** The person sees and cancels their own. Whoever manages an agent sees everybody's connections with that agent on its Connections & sharing page and can cancel each ([tokens.md](outside-agents/tokens.md), section 4). There is no list of the whole app.
 
 ## 4. The parts
 
@@ -167,7 +167,7 @@ Each is a test in the build unless stated. Full lists: `access-data.md` 12.1, `d
 ## 8. Switching everything off
 
 - **App-wide:** `outside_agents.enabled` = false (All Settings). New requests are refused, streams close within 3 seconds, runs stop at their next step, automations it made start nothing, links and handover pages stop, call-backs wait. No release or restart. Switching on again resumes; nobody reconnects.
-- **One level:** its switch on the Connections and sharing page. **One connection:** Cancel in the list, for good; the automations it made are paused with that reason. **For now:** Stop in one of its chats, until "Let NAME continue"; automations it made earlier go on, they end with Cancel.
+- **One level:** its switch on the Connections & sharing page. **One connection:** Cancel in the list, for good; the automations it made are paused with that reason. **For now:** Stop in one of its chats, until "Let NAME continue"; automations it made earlier go on, they end with Cancel.
 - A tool already running at that moment finishes, as with every access change today. Chats stay, and their owner can read them.
 - F1 is a fix of the app and stays on.
 - **Before going back to a release older than A1:** switch every way off on every agent first.

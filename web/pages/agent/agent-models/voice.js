@@ -1,5 +1,5 @@
 'use strict';
-// The Voice card on Modes and Models (moved from Identity → Voice output): the model or the app's local
+// The Voice card on Modes & Models (moved from Identity → Voice output): the model or the app's local
 // voice that speaks replies (`voice_output.enabled` for the local one), its voice with a sample to
 // hear in the list, the dictation model and whether dictations are cleaned up. The settings wait in
 // the page's save pill; the models are part of the shared model draft (`roster.roles.voice`,

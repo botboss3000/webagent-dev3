@@ -30,12 +30,12 @@ gets no message.
 - No tool may be left on "ask first": outside the built-in Auto mode such a call waits for a person, and nobody is there.
 - No writing tools, and `set_execution_mode` is off.
 - Each mode's first text is in `crates/modules/agents/src/build_auditor_setup.md`. The app writes it once, when it makes the agent, and a
-  live text keeps no history. When a live text changes (the agent's Abilities → Prompts or its Modes and Models page), change that file in
+  live text keeps no history. When a live text changes (the agent's Abilities → Prompts or its Modes & Models page), change that file in
   the same piece of work.
 
 ## Its own model for one mode
 
-No code is needed. On the agent's Modes and Models page add the model to its list, choose it for the mode in the Chat modes card, and
+No code is needed. On the agent's Modes & Models page add the model to its list, choose it for the mode in the Chat modes card, and
 save. A blank choice follows the default. The effort belongs to the model's entry in that list, not to the mode. The broker
 records the model of the mode the chat really ran in. First candidate: `dispute`.
 

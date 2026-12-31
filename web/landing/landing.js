@@ -431,7 +431,7 @@ const off=(k,msg)=>[T(k,'no',`Off for ${RN[role()].toLowerCase()}s`),msg];
 let nbStock=12;
 const perm=(id,k,args,done,no,offMsg,o={})=>{const m=$(id).value;if(m==='off')return[T(k,'no','Off for this agent'),offMsg];if(m==='allow')return done;useAdd(k,1);
   return["This one is set to Require approval, so it waits for your yes:",{card:{id:'adm-'+k,name:k,arguments:args},when:o.when,settled:o.settled,then:d=>d==='deny'?[T(k,'no','Denied'),no]:(o.ok?.(),done)}]};
-/* Modes and Models: a small copy of the app's page. swift-3 answers first; when its connection breaks, the chat
+/* Modes & Models: a small copy of the app's page. swift-3 answers first; when its connection breaks, the chat
    moves down the backups in order, and with none it stops until one is added */
 const MODELS=[['harbor-large','Cloud'],['fern-mini','Cloud'],['oak-local','Your computer']];
 let mpBk=[],mpDown=false,mpUse='swift-3',mpPend=null,mpWait=0;

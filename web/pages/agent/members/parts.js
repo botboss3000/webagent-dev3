@@ -1,4 +1,4 @@
-// Shared pieces of the Members and access page: its one draft and the limit row.
+// Shared pieces of the Members & access page: its one draft and the limit row.
 import {createTextRow} from '../../../components/config-rows/config-rows.js';
 import {_markDrafted} from '../../../components/models/dom-utils.js';
 

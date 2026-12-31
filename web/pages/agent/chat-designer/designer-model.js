@@ -219,12 +219,12 @@ export const PARTS = {
   window: {title: 'Widget window', take: [['widget.window', []]]},
   launcher: {title: 'Widget launcher', take: [
     ['widget.launcher', ['launcher'], 'Button', ['mode', 'shape', 'position', 'icon', 'art', 'image', 'size_px', 'icon_size_px', 'label', 'hover', 'entrance']],
-    ['widget.launcher', ['launcher'], 'Colours and border', ['surface', 'accent', 'glow']],
+    ['widget.launcher', ['launcher'], 'Colours & border', ['surface', 'accent', 'glow']],
     ['widget.launcher', ['launcher'], 'Label text', ['font', 'label_size_px', 'label_weight', 'label_gap_px']],
     ['widget.launcher', ['launcher'], 'Messages by the button', ['bubble']],
     ['widget.launcher', ['launcher'], 'Count of new messages', ['badge']],
     ['widget.launcher', ['launcher'], 'Corner buttons', ['corners', 'corner_buttons']],
-    ['widget.launcher', [], 'Place and wording']]},
+    ['widget.launcher', [], 'Place & wording']]},
   header: {title: 'Header',
     take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows']],
       ['header', ['rows_may_drop']]]},
@@ -240,12 +240,12 @@ export const PARTS = {
   field: {title: 'Message field', take: [['controls', ['controls', 'input']]]},
   'composer-control': {title: 'Message box button',
     take: [['controls', ['controls', '{id}']], ['composer', ['buttons']], ['appearance', ['appearance', 'composer_controls']]]},
-  chips: {title: 'Chips and progress', take: [['chips', []]]},
-  panels: {title: 'Panels and pop-ups',
+  chips: {title: 'Chips & progress', take: [['chips', []]]},
+  panels: {title: 'Panels & pop-ups',
     take: [['appearance', ['appearance', 'misc']]]},
   // The panel the Chat options button opens: its button, how it opens, and the look every panel has.
   options: {title: 'Chat options',
-    take: [...['icon', 'context_ring', 'phone_surface'].map(key => ['controls', ['controls', 'chat-options', key], 'Button and panel']),
+    take: [...['icon', 'context_ring', 'phone_surface'].map(key => ['controls', ['controls', 'chat-options', key], 'Button & panel']),
       ['appearance', ['appearance', 'misc']]]},
   // With no look of its own: only which actions a session's row offers.
   sessions: {title: 'Session list', take: []},
@@ -376,7 +376,7 @@ function groupTitle(component, prefix, sub) {
   if (component === 'appearance') return 'Appearance: ' + titleOf(prefix.slice(1).join(' ') || 'all');
   if (prefix[0] === 'controls' && prefix[1]) return titleOf(prefix[1]) + ' button';
   if (prefix.length) return titleOf(prefix.at(-1));
-  return {frame: 'Card and surround', 'widget.window': 'Window', 'widget.launcher': 'Launcher', 'bubble.agent': 'Bubble',
+  return {frame: 'Card & surround', 'widget.window': 'Window', 'widget.launcher': 'Launcher', 'bubble.agent': 'Bubble',
     'bubble.user': 'Bubble', chips: 'Chips'}[component] || titleOf(component);
 }
 
