@@ -8,7 +8,7 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 // The Live preview lane: chips for the state, a clash and each task shown; the panel is hidden until its name or a chip is
 // pressed; the switch, a task's check and a group's pick each send one change with the CSRF header; the panel then shows
 // the answer. At phone and desktop width, with nothing wider than the page and no control covered.
-let on,out,picked,posts,down=false;
+let on,out,picked,posts,down=false,missed=0,own=false;
 const task=(key,task_id,more={})=>({key,task_id,state:'editing',summary:'Edits '+task_id,session:'Chat '+task_id,session_link:'https://example.test/'+key,
  files:['web/a.js','web/b.js'],shown:on&&!out.has(key),left_out:out.has(key)?'left_out':null,misfits:[],...more});
 const view=()=>{
@@ -24,13 +24,15 @@ const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
+ if(url.pathname==='/api/v3/admin/live-preview/bar'){reply({on,own});return;}
  if(url.pathname==='/api/v3/admin/live-preview'){
-  if(req.method==='GET'&&down){res.statusCode=503;reply({error:'The build broker does not answer; try again in a moment'});return;}
+  if(req.method==='GET'&&(down||missed-->0)){res.statusCode=503;reply({error:'The build broker does not answer; try again in a moment'});return;}
   if(req.method==='GET'){reply(view());return;}
   const body=await new Promise(resolve=>{let raw='';req.on('data',c=>raw+=c);req.on('end',()=>resolve(JSON.parse(raw)));});
   posts.push({...body,csrf:req.headers['x-csrf-token']});
   if(body.action==='switch')on=body.on;
   if(body.action==='leave_out')body.out?out.add(body.task):out.delete(body.task);
+  if(body.action==='leave_out'&&!body.out)missed=1; // the first read after it fails
   if(body.action==='pick')picked[body.group]=body.task;
   reply({});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[],resources:{},leftovers:[],board:{notes:[]},synchronization:null,scheduler:{tasks:[{label:'embedded-chat-2',session:'Chat embedded-chat-2',state:'owned',summary:'Edits'}],total:1,offset:0,next_offset:null}});return;}
@@ -96,6 +98,7 @@ try{
   await until(()=>page.evaluate(()=>document.querySelector('[data-choice="lp-ck4"]').checked&&!document.querySelector('[data-choice="lp-ck4"]').disabled),'the picked task');
   await press(page,'[data-choice="lp-taskk5"]');
   await until(()=>page.evaluate(()=>document.querySelector('[data-choice="lp-taskk5"]').checked&&!document.querySelector('[data-choice="lp-taskk5"]').disabled),'the included task');
+  assert.equal(await page.locator('.lp-panel [role=alert]').count(),0,'a read that failed after the change left no message');
   await press(page,'[data-choice="lp-taskk2"]');
   await until(()=>page.evaluate(()=>document.querySelector('[data-choice="lp-vk2"]').checked&&!document.querySelector('[data-choice="lp-vk2"]').disabled),'the other version');
   assert.deepEqual(posts.slice(1).map(({csrf,...body})=>body),[{action:'pick',group:'c',task:'k4'},{action:'leave_out',task:'k5',out:false},{action:'pick',group:'v',task:'k2'}]);
@@ -104,11 +107,15 @@ try{
   await page.keyboard.press('Space');
   const kept=()=>page.evaluate(()=>{const e=document.activeElement;return e?.dataset.choice==='lp-taskk3'&&!e.disabled&&!e.checked;});
   await until(kept,'the focus back on the unchecked task');
-  // A failed read says so, and the next good one takes it back.
-  const said=()=>page.locator('.lp-panel [role=alert]').count();
-  down=true;await until(async()=>await said()===1,'the failed read',15000);
-  down=false;await until(async()=>await said()===0,'the message gone',15000);
-  assert.equal(await kept(),true,'the reads leave the focus alone');
+  // A failed read says so, and the next good one takes it back. The reads are 10 s apart: one width shows it.
+  if(!mobile){
+   down=true;await until(async()=>await page.locator('.lp-panel [role=alert]').count()===1,'the failed read',15000);
+   down=false;own=true;
+   await until(()=>page.getByText('shows one task on its own').isVisible(),'the task view named',15000);
+   assert.equal(await page.locator('.lp-panel [role=alert]').count(),0,'the message is gone');
+   assert.equal(await kept(),true,'the reads leave the focus alone');
+   own=false;
+  }
   await Promise.all([page.waitForEvent('load'),press(page,'.lp-off')]);
   assert.equal(on,false);
   await until(async()=>(await chips(page)).join()==='Off','off again');

@@ -170,9 +170,9 @@ function install() {
   // A broken edit may leave the lane but no panel behind it, or a switch that does nothing.
   document.addEventListener('click', (event) => {
     const target = event.target.closest ? event.target : null;
+    clearTimeout(pressed); // whatever was pressed next may have closed the panel again
     if (!target) return;
     if (target.closest(CONTROLS + ' button')) {
-      clearTimeout(pressed);
       if (document.querySelector(PANEL)) return;
       pressed = setTimeout(() => { if (!document.querySelector(PANEL)) stuck = 'panel'; }, PRESS_MS);
     } else if (target.closest('.lp-panel .lp-switch, .lp-panel .lp-off')) {

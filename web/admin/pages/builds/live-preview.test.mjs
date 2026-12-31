@@ -9,7 +9,9 @@ test('the panel says how old the copy is, and why it is behind', () => {
   assert.equal(copyLine(view()).text, 'Updated 4 s ago · No open task changes pages');
   assert.equal(copyLine(view({tasks: [{shown: true}, {shown: false}]})).text, 'Updated 4 s ago · 1 of 2 tasks included');
   assert.match(copyLine(view({behind_since: 104 - 240})).text, /^Behind since 4 min ago/);
-  assert.match(copyLine(view({error: 'No room.'})).text, /No room\. You see the last good copy\.$/);
+  assert.match(copyLine(view({error: 'No room.'})).text, /could not be made again: No room\. You see the last good copy\. Updated 4 s ago · /);
+  assert.match(copyLine(view({error: 'No room.', built_at: null})).text, /could not be made: No room\. You see the release\. No open/);
+  assert.match(copyLine(view({behind_since: 1})).text, /Updated 4 s ago/);
   assert.match(copyLine(view({on: false})).text, /^Off\./);
 });
 

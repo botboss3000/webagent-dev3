@@ -1803,7 +1803,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     list.append(lanes);
     if (all === PREVIEW && preview.ready()) {
       list.append(preview.panel());
-      preview.refocus();
+      preview.refocus(held);
     }
     for (const item of cards) list.append(taskPanel(item.group, openKeys, linkedId));
     if (openRelease) list.append(productionCard(openRelease, openKeys));

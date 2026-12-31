@@ -53,6 +53,11 @@ try{
  assert.equal(await offered(page,3000),true,'a press that opens no panel');
  await page.close();
 
+ page=await open(LANE+'<button id="other">Other</button>');
+ await page.click('#chip');await page.click('#other');
+ assert.equal(await offered(page,3000),false,'another press came after it');
+ await page.close();
+
  page=await open(LANE);
  await page.evaluate(panel=>{window.works=panel;},PANEL);
  await page.click('#chip');

@@ -30,9 +30,10 @@ export function copyLine(view) {
   const shown = view.tasks.filter(task => task.shown).length, all = view.tasks.length;
   const included = all ? shown + ' of ' + plural(all, 'task') + ' included' : 'No open task changes pages';
   if (!view.on) return {text: 'Off. You see the release, as everyone else does.', tone: ''};
-  if (view.error) return {text: 'The preview could not be made again: ' + view.error + ' You see the last good copy.', tone: 'danger'};
-  if (view.behind_since) return {text: 'Behind since ' + ago(view.now - view.behind_since) + ': the newest edits are not in it yet. ' + included, tone: 'warning'};
-  return {text: (view.built_at ? 'Updated ' + ago(view.now - view.built_at) + ' · ' : 'Being made… ') + included, tone: ''};
+  const made = view.built_at ? 'Updated ' + ago(view.now - view.built_at) + ' · ' : '';
+  if (view.error) return {text: 'The preview could not be made' + (made ? ' again' : '') + ': ' + view.error + (made ? ' You see the last good copy. ' : ' You see the release. ') + made + included, tone: 'danger'};
+  if (view.behind_since) return {text: 'Behind since ' + ago(view.now - view.behind_since) + ': the newest edits are not in it yet. ' + made + included, tone: 'warning'};
+  return {text: (made || 'Being made… ') + included, tone: ''};
 }
 
 /** The changes that show a task: one left out, by hand or for its back end, is let in first; then its group picks it. */
@@ -61,15 +62,15 @@ const node = (tag, className, text) => Object.assign(document.createElement(tag)
 export function livePreview({redraw, open, named = () => false}) {
   const root = node('section', 'lp-panel');
   root.setAttribute('aria-label', 'Live preview');
-  let view = null, failed = '', unread = '', held = null, busy = false, drawn = '', stopped = false, read = 0;
+  let view = null, failed = '', unread = '', held = null, own = false, busy = false, drawn = '', stopped = false, read = 0;
 
-  async function send(body) {
+  async function send(body, path = URL_PATH) {
     const headers = {};
     if (body) {
       const me = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'}).then(answer => answer.json());
       Object.assign(headers, {'content-type': 'application/json', 'x-csrf-token': me.csrf_token || ''});
     }
-    const answer = await fetch(URL_PATH, {method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers, body: body && JSON.stringify(body)});
+    const answer = await fetch(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers, body: body && JSON.stringify(body)});
     const data = await answer.json().catch(() => ({}));
     if (!answer.ok) throw Error(data.error || 'The live preview did not answer (' + answer.status + ').');
     return data;
@@ -77,9 +78,10 @@ export function livePreview({redraw, open, named = () => false}) {
   async function load() {
     const turn = ++read;
     try {
-      const next = await send();
+      const [next, bar] = await Promise.all([send(), send(null, URL_PATH + '/bar').catch(() => null)]);
       if (stopped || busy || turn !== read) return;
       view = Array.isArray(next.tasks) && Array.isArray(next.groups) ? next : null;
+      if (bar) own = Boolean(bar.own);
       unread = '';
     } catch (error) {
       if (stopped || busy || turn !== read) return;
@@ -98,9 +100,12 @@ export function livePreview({redraw, open, named = () => false}) {
       const before = view?.built_at;
       for (const body of bodies) await send(body);
       for (let turn = 0; turn < FOLLOW_TIMES && !stopped; turn++) {
-        view = await send();
-        unread = '';
-        if (!view.on || view.error || view.built_at && view.built_at !== before && !view.behind_since) break;
+        // The change is made; a read that fails now is only a read, and the next one tells.
+        try {
+          view = await send();
+          unread = '';
+          if (!view.on || view.error || view.built_at && view.built_at !== before && !view.behind_since) break;
+        } catch (error) { unread = error.message; }
         await new Promise(resolve => setTimeout(resolve, FOLLOW_MS));
       }
       if (bodies[0].action === 'switch' && !stopped) { location.reload(); return; }
@@ -153,7 +158,7 @@ export function livePreview({redraw, open, named = () => false}) {
     return row;
   }
   function draw() {
-    const line = copyLine(view), key = JSON.stringify([view.on, view.tasks, view.groups, view.error, busy, failed, unread, view.tasks.map(task => named(task.task_id))]);
+    const line = copyLine(view), key = JSON.stringify([view.on, view.tasks, view.groups, view.error, busy, failed, unread, own, view.tasks.map(task => named(task.task_id))]);
     // Only the time moves between most reads: the controls stay, with the keyboard's place.
     if (key === drawn) { const at = root.querySelector('.lp-line'); at.textContent = line.text; at.dataset.tone = line.tone; return; }
     drawn = key;
@@ -175,6 +180,7 @@ export function livePreview({redraw, open, named = () => false}) {
     state.dataset.tone = line.tone;
     state.setAttribute('role', 'status');
     root.replaceChildren(head, state);
+    if (own) root.append(node('p', 'lp-line', 'This browser shows one task on its own, whatever is chosen here, until that view is closed or ends.'));
     if (view.on) {
       const off = node('button', 'lp-off', 'Turn preview off');
       off.type = 'button';
@@ -224,7 +230,9 @@ export function livePreview({redraw, open, named = () => false}) {
     chips: at => laneChips(view).map(item => chip(item, at)),
     panel: () => { draw(); return root; },
     /** Gives the keyboard back its place, once the panel is on the page. */
-    refocus: () => {
+    refocus: before => {
+      // A link has no name of its own; it is still there when only the time moved.
+      if (!held && before && root.contains(before)) { before.focus({preventScroll: true}); return; }
       if (!held || document.activeElement !== document.body) return;
       const at = root.querySelector('[data-choice="' + CSS.escape(held) + '"]');
       if (at && !at.disabled) at.focus({preventScroll: true});
