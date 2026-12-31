@@ -61,6 +61,24 @@ async fn read(
         .unwrap_or(0);
     let members = store.agent_memberships(&id).await?;
     let total = members.len();
+    // Each person's use of this agent over the last 30 days. What it cost is for the agent's owner
+    // and administrators, as on the Dashboard.
+    let owner_id = store
+        .agent_authority(identity["_user_id"].as_str().unwrap(), &id)
+        .await?["owner_id"]
+        .clone();
+    let administrator = crate::phase3_api::administrator(&app, &identity)
+        .await
+        .is_ok();
+    let costs = administrator || owner_id == identity["_user_id"];
+    let now = unix_now();
+    let used = webagent_engine::usage_ledger::people_usage(
+        &app.store.app_pool,
+        &id,
+        now - 30 * 86_400,
+        administrator,
+    )
+    .await?;
     let mut page = Vec::new();
     for mut member in members.into_iter().skip(offset).take(100) {
         let user = member["user_id"].as_str().unwrap_or("");
@@ -84,8 +102,19 @@ async fn read(
                 member["session_count"] = json!(sessions);
                 member["message_count"] = json!(messages);
                 // The member's activity with this agent only, never their sign-ins elsewhere.
-                member["last_message_at"] =
-                    json!(last_message_at(&app.store.for_user(&user).await?, &id).await?);
+                let view = app.store.for_user(&user).await?;
+                member["last_message_at"] = json!(last_message_at(&view, &id).await?);
+                let mut usage = serde_json::to_value(used.get(&user).cloned().unwrap_or_default())
+                    .map_err(anyhow::Error::from)?;
+                if !costs {
+                    usage["cost_micros"] = Value::Null;
+                }
+                // Messages sent in the windows that the level's limits count.
+                for (key, days) in [("day", 1), ("week", 7), ("month", 30)] {
+                    usage["messages"][key] =
+                        json!(turns_since(&view, &id, now - days * 86_400).await?);
+                }
+                member["usage"] = usage;
                 for key in ["display_name", "source_channel"] {
                     member[key] = profile[key].clone();
                 }
@@ -95,7 +124,7 @@ async fn read(
     }
     Ok(Json(
         json!({"members":page,"next_offset":if offset+100<total {Some(offset+100)}else{None},
-        "capability_levels":store.capability_levels(&id).await?,"owner_id":store.agent_authority(identity["_user_id"].as_str().unwrap(),&id).await?["owner_id"]}),
+        "capability_levels":store.capability_levels(&id).await?,"owner_id":owner_id,"costs":costs}),
     ))
 }
 #[derive(Deserialize)]

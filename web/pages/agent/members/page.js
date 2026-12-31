@@ -56,12 +56,10 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
       change(ladder);
       return request('/agents/' + id + '/capability-ladder', 'PUT', {expected_revision: agent.capability_levels.revision, ladder, reassignments, confirm_expansion});
     };
-    const names = () => JSON.stringify(agent.capability_levels.order.map(level => agent.capability_levels.levels[level].name));
-    const before = names();
     await again(send, {revision: () => agent.capability_levels.revision, read: readAgent});
     await readAgent();
-    // People's badges show level names.
-    if (before !== names()) people.load();
+    // The people table shows each level's name and limits.
+    people.load();
   });
   const saveGuests = value => serial(async () => {
     embed = await again(() => request(widget, 'PUT', {expected_revision: embed.revision, config: {...embed.config, new_guests_per_day: value}}),

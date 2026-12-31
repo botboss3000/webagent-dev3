@@ -51,6 +51,11 @@ this agent (`crates/modules/access/src/capabilities.rs`; the windows are `run_li
 `crates/modules/chat/host/api/message_admission.rs`); a refusal raises one owner alert a day.
 Operators are never limited. `GET /agents/{id}/allowance` shows the caller what is left.
 
+**The People table** on the same page shows each person beside the limits of their level: messages in the last
+30 days, the limit they are closest to ("30 of 400 in 7 days", red once reached), runs at once, chats, last
+message, and tokens for the last 30 days. `GET /agents/{id}/members` adds these as `usage` to each member it
+lists; what the models cost (`cost_micros`, `costs: true`) is only for the owner and administrators.
+
 ## Ceilings from the owner's plan (2026-12-11)
 
 The agent owner's tier may cap what any level allows in 24 hours

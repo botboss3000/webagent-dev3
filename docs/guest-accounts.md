@@ -315,8 +315,8 @@ agent's owner (`archive_chat` in `crates/modules/access/app/src/guest_archive.rs
   `nosniff`) and `POST /guest-archives/delete` (`ids`) read the caller's own store only, so another
   account, an Operator or an administrator finds nothing (404); guests and restricted credentials
   are refused. The owner sees them in the Guest archive card on Members and access
-  (`#/agents/<id>/members`, owner only; `web/pages/agent/members/archive.js`): one row per chat,
-  opening to its messages as plain text (guest text is untrusted, never rendered as HTML),
+  (`#/agents/<id>/members`, owner only; `web/pages/agent/members/archive.js`): a table with one row per chat (its guest, messages, size, and when it
+  was archived and will be deleted), opening to its messages as plain text (guest text is untrusted, never rendered as HTML),
   Download, Delete and, for a guest with several chats, Delete all of that guest, each asking once more. Audit: `guest_archive_deleted`.
 - **Clean-up.** Each owner with archives has one `account_due` row of kind `guest_archive_expiry` at
   its earliest delete-after. After each (not dry-run) guest pass, `clean_up` visits at most 25 due

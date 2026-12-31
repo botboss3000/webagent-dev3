@@ -10,7 +10,7 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','shared-assets/shell/app.css','components/card/card.css','components/grid/grid.css','components/list/list.css',
  'components/button/button.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css','components/models/save-indicator.css','components/save-pill/save-pill.css',
- 'components/confirm-dialog/confirm-dialog.css','components/popover/popover.css','pages/shared/agents.css','pages/shared/settings-look/settings-look.css','pages/shared/settings-look/records.css'];
+ 'components/confirm-dialog/confirm-dialog.css','components/data-table/data-table.css','components/popover/popover.css','pages/shared/agents.css','pages/shared/settings-look/settings-look.css','pages/shared/settings-look/records.css'];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
@@ -46,8 +46,9 @@ async function mount({owned=false,isPrivate=false}={}){
   }
   if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==embed.revision)refuse();embed.config=structuredClone(body.config);embed.revision++;}return structuredClone(embed);}
   if(url==='/agents/one/capability-ladder'){if(body.expected_revision!==agent.capability_levels.revision)refuse();agent.capability_levels={...structuredClone(body.ladder),revision:body.expected_revision+1};return {capability_levels:agent.capability_levels};}
-  if(url==='/agents/one/members')return {capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[
-   {user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'assigned',revision:4},
+  if(url==='/agents/one/members')return {costs:true,capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[
+   {user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'explicit',revision:4,session_count:2,
+    usage:{input_tokens:12000,output_tokens:500,compute_ms:900,cost_micros:2500000,messages:{day:12,week:30,month:41}}},
    {user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'}]};
   if(url==='/agents/one/shared-sessions')return structuredClone(fixture.list);
   if(url.endsWith('/join')&&method==='POST'){fixture.joins.push(url);return {joined:true};}
@@ -123,11 +124,15 @@ try{
   // People: inactive people show on request; a person opens to their level.
   await card('People').getByRole('button',{name:'Show inactive (1)'}).click();
   await card('People').getByText('gone',{exact:true}).waitFor();
-  await card('People').getByRole('button',{name:/^ann/}).click();
+  const ann=card('People').locator('.datatable-row').filter({hasText:'ann'});
+  assert.deepEqual((await ann.locator('.datatable-cell').allTextContents()).slice(0,7),['ann','Member','41','12 of 12 a day','13K','$2.50','2'],'what a person used, and the limit they reached');
+  assert.equal(await ann.locator('.member-alert').count(),1);
+  await card('People').getByRole('button',{name:'ann',exact:true}).click();
   await card('People').getByRole('button',{name:'Block'}).waitFor();
 
   // The Guest archive: guest text is never HTML.
-  await card('Guest archive').getByRole('button',{name:/^Opening hours/}).click();
+  assert.deepEqual((await card('Guest archive').locator('.datatable-row').nth(1).locator('.datatable-cell').allTextContents()).slice(0,3),['Opening hours','Guest 7','2']);
+  await card('Guest archive').getByRole('button',{name:'Opening hours',exact:true}).click();
   await card('Guest archive').getByText('Yes, until six.').waitFor();
   assert.equal(await page.locator('.archive-text img').count(),0);
   await fits();
@@ -143,5 +148,5 @@ try{
   assert.deepEqual(errors,[],where);
   await context.close();
  }
- console.log('Members and access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, people, Guest archive, private agent, phone and desktop.');
+ console.log('Members and access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, the tables of people and of archived chats, private agent, phone and desktop.');
 }finally{await browser?.close();server.close();}

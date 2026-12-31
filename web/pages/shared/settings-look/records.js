@@ -3,6 +3,7 @@
 // actions, notes, members, guests, connections …). A record list's rows open in place (open rows);
 // its card says when it is loading, empty or failed. Styles: records.css.
 import { createConfigList } from '../../../components/config-rows/config-rows.js';
+import { createDataTable } from '../../../components/data-table/data-table.js';
 import { createExpandList } from '../../../components/expand-list/expand-list.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { createOpenRow } from './open-rows.js';
@@ -68,6 +69,50 @@ export function recordFoot(card) {
   };
 }
 
+// A card's made.button(label, tone, run): a button that reloads the card once `run` resolves to anything but null.
+const reloads = (made) => (label, tone, run) => {
+  const button = node('button', tone === null ? 'actions-btn' : 'btn btn-sm ' + tone, label);
+  button.type = 'button';
+  button.addEventListener('click', async (event) => {
+    requestTouchVibration(event);
+    button.disabled = true;
+    try {
+      if ((await run()) !== null) { await made.load(); return; }
+    } catch (error) {
+      made.say(error.message, true);
+    }
+    button.disabled = false;
+  });
+  return button;
+};
+
+/**
+ * A card with a data table (components/data-table) of records: `read(made)` returns its rows, and
+ * `table` holds createDataTable's options, or makes them once the first rows are read. A row that was open stays
+ * open over a reload. made.button and made.load are those of recordList.
+ */
+export function recordTable(stack, title, { current, read, table: options }) {
+  const made = recordCard(stack, title);
+  let table = null;
+  made.button = reloads(made);
+  made.load = async () => {
+    let rows;
+    try {
+      rows = await read(made);
+    } catch (error) {
+      if (current()) made.say('Could not be loaded: ' + error.message, true);
+      return;
+    }
+    if (!current()) return;
+    if (table) { table.setRows(rows); return; }
+    table = createDataTable({ label: title, rows, ...(typeof options === 'function' ? options() : options) });
+    made.card.append(table.element);
+  };
+  made.say('Loading…');
+  made.load();
+  return made;
+}
+
 /**
  * A card listing records: `draw(made)` adds them with made.open({id, title, hint, badge, tone,
  * build}) (rows that open in place; with `expand`, it returns the tasks for an expand list instead)
@@ -91,21 +136,7 @@ export function recordList(stack, title, { current, draw, expand = false }) {
     }
     return row;
   };
-  made.button = (label, tone, run) => {
-    const button = node('button', tone === null ? 'actions-btn' : 'btn btn-sm ' + tone, label);
-    button.type = 'button';
-    button.addEventListener('click', async (event) => {
-      requestTouchVibration(event);
-      button.disabled = true;
-      try {
-        if ((await run()) !== null) { await made.load(); return; }
-      } catch (error) {
-        made.say(error.message, true);
-      }
-      button.disabled = false;
-    });
-    return button;
-  };
+  made.button = reloads(made);
   made.load = async () => {
     made.drawn = document.createDocumentFragment();
     made.rows = new Map();

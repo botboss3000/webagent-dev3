@@ -131,6 +131,12 @@ async fn schema_body(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE INDEX IF NOT EXISTS usage_turns_finished ON usage_turns(finished_at)")
         .execute(pool)
         .await?;
+    // One agent's people (Members and access).
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS usage_turns_agent ON usage_turns(agent_id,finished_at)",
+    )
+    .execute(pool)
+    .await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS usage_owner(owner_id TEXT NOT NULL,period TEXT NOT NULL,number INTEGER NOT NULL,input_tokens INTEGER NOT NULL DEFAULT 0,cached_input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,compute_ms INTEGER NOT NULL DEFAULT 0,cost_micros INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner_id,period,number)) WITHOUT ROWID")
         .execute(pool)
         .await?;
@@ -1344,6 +1350,50 @@ pub async fn agent_usage(
     ))
 }
 
+/// What one requester used on an agent.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct PersonUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub compute_ms: i64,
+    /// Provider-reported cost in millionths of a US dollar; `None` when none was reported.
+    pub cost_micros: Option<i64>,
+}
+
+/// Each requester's usage on `agent` since `since` (Unix seconds), from the feed, which keeps
+/// 35 days. Only an administrator is shown what catalog models cost (`all_costs`).
+pub async fn people_usage(
+    pool: &SqlitePool,
+    agent: &str,
+    since: i64,
+    all_costs: bool,
+) -> Result<std::collections::HashMap<String, PersonUsage>> {
+    let rows: Vec<(String, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT requester_id,SUM(input_tokens),SUM(output_tokens),SUM(compute_ms),SUM(CASE WHEN ? OR catalog=0 THEN cost_micros END) FROM usage_turns WHERE agent_id=? AND finished_at>=? GROUP BY requester_id",
+    )
+    .bind(all_costs)
+    .bind(agent)
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(user, input_tokens, output_tokens, compute_ms, cost_micros)| {
+                (
+                    user,
+                    PersonUsage {
+                        input_tokens,
+                        output_tokens,
+                        compute_ms,
+                        cost_micros,
+                    },
+                )
+            },
+        )
+        .collect())
+}
+
 /// The UTC month number (year × 12 + month − 1) of a UTC day number.
 #[must_use]
 pub fn month_of_day(day: i64) -> i64 {
@@ -1486,7 +1536,7 @@ pub(crate) async fn flush_in(
     Ok(wrote)
 }
 
-/// Retention (spec 8.6): a feed row goes after 35 days (only the dashboards read it); owner totals
+/// Retention (spec 8.6): a feed row goes after 35 days (only the dashboards and an agent's people list read it); owner totals
 /// and agents' month totals after 400 days, agents' day totals after 35 days; a run's flush
 /// mark 35 days after its last flush.
 async fn prune_feed(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<()> {
@@ -2095,6 +2145,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, vec![2, 3, 4]);
+        // One agent's people over 30 days: a catalog model's cost is for administrators only.
+        let who = party("m", true);
+        for (all_costs, cost) in [(true, Some(2)), (false, None)] {
+            let people = people_usage(&pool, &who.agent, now - 30 * day, all_costs)
+                .await
+                .unwrap();
+            assert_eq!(people.len(), 1);
+            assert_eq!(people[&who.requester].input_tokens, 2);
+            assert_eq!(people[&who.requester].cost_micros, cost);
+        }
+        assert!(people_usage(&pool, "another", 0, true)
+            .await
+            .unwrap()
+            .is_empty());
         let days: Vec<i64> =
             sqlx::query_scalar("SELECT number FROM usage_owner WHERE period='day' ORDER BY number")
                 .fetch_all(&pool)
