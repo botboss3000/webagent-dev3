@@ -34,6 +34,21 @@ impl std::fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
+/// Makes the Build Auditor and the Broker Steward at start when absent, each only in an app that ships its
+/// ability. A failure is logged and leaves that agent unavailable, never stops the start.
+pub(crate) async fn start_build_agents(store: &crate::store::Store) {
+    use crate::agent_storage::AgentStorageStoreExt;
+    let abilities = webagent_configuration::paths::app().join("abilities/Administrator");
+    for agent in &webagent_agents::build_agents::ALL {
+        if !abilities.join(agent.ability).is_dir() {
+            continue;
+        }
+        if let Err(error) = store.ensure_build_agent(agent).await {
+            tracing::error!(%error, agent = agent.id, "built-in build agent not created");
+        }
+    }
+}
+
 /// Polls the broker for pending auditor launches every 5 seconds until the app stops.
 pub(crate) async fn watch(app: App) {
     let mut unavailable = 0_u32;
@@ -1881,6 +1896,67 @@ mod mode_tests {
         assert!(!refusal_due(since, since));
         assert!(!refusal_due(since, since + Duration::from_secs(59)));
         assert!(refusal_due(since, since + REFUSED_FOR));
+    }
+
+    /// What each build agent can use as the app makes it, read from the real abilities: the Steward nothing beyond an
+    /// unattended run, or no run would start; the auditor its reading tools, none of which asks first. A test has no
+    /// plug-ins, so the auditor's own tools are not listed here (`build_agents` tests its settings).
+    #[tokio::test]
+    async fn the_build_agents_start_with_only_the_tools_their_runs_may_have() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        for agent in &webagent_agents::build_agents::ALL {
+            app.store.ensure_build_agent(agent).await.unwrap();
+        }
+        let listing = |agent: &'static str| {
+            crate::api::ability_admin::read(
+                crate::State(app.clone()),
+                axum::Extension(json!({"_user_id": "admin"})),
+                axum::extract::Path(agent.to_owned()),
+            )
+        };
+        let steward = listing("broker_steward").await.unwrap();
+        // Test builds alone have this tool.
+        let fixture = "test_owner_purchase";
+        let mut beyond =
+            webagent_administration::steward::tools_beyond_a_run(&steward.0["abilities"]);
+        beyond.retain(|name| name != fixture);
+        assert!(beyond.is_empty(), "{beyond:?}");
+        let auditor = listing("build_auditor").await.unwrap();
+        let mut usable: Vec<(&str, &str)> = auditor.0["abilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|ability| ability["tools"].as_array())
+            .flatten()
+            .filter(|tool| {
+                tool["name"] != fixture
+                    && tool["runtime_control"] != true
+                    && tool["effective"]["permission"] != "off"
+            })
+            .map(|tool| {
+                let permission = tool["effective"]["permission"].as_str().unwrap_or("none");
+                (tool["name"].as_str().unwrap(), permission)
+            })
+            .collect();
+        usable.sort_unstable();
+        let reading = [
+            "background_calls_cancel",
+            "background_calls_read",
+            "file_list",
+            "file_read",
+            "file_search",
+            "issue_read",
+            "list_skills",
+            "load_skill",
+            "read_attachment",
+            "recall_compacted",
+            "search_this_session",
+            "state_inspect",
+            "task_list_read",
+            "task_list_write",
+        ];
+        assert_eq!(usable, reading.map(|name| (name, "allow")));
     }
 
     #[tokio::test]

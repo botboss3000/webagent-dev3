@@ -37,7 +37,7 @@ Agents → Members and access → Who can use this agent has two choices, stored
   and turning the link on is refused (409).
 - **The widget has no switch of its own.** It takes visitors when the agent does
   (`docs/chat-widget.md`).
-- **The built-in Designer is private by its id** (`membership::private`), whatever is stored: only
+- **The built-in Designer, Build Auditor and Broker Steward are private by their ids** (`membership::private`; [the two build agents](build-audit-modes.md#a-built-in-agent)), whatever is stored: only
   people added to it get in (`docs/designer-agent.md`).
 - **Older records.** `app_login_members` in a stored record is ignored when read and dropped at the
   next save. There are no requests for access any more.

@@ -10,9 +10,9 @@ use std::{future::Future, time::Duration};
 use webagent_access::{Principal, Relationship, Role};
 
 /// Account reload, authorization and membership remain Access-owned operations.
-/// The agents the app makes itself (the default agent and the Designer): they stay.
+/// The agents the app makes itself: they stay.
 fn built_in(agent: &str) -> bool {
-    matches!(agent, "shared_default" | "shared_designer")
+    crate::built_in::is(agent)
 }
 
 pub trait Access: Sync {
@@ -363,9 +363,11 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
 mod built_in_tests {
     /// Remove, archive and delete refuse the app's own agents before any read or write.
     #[test]
-    fn the_default_agent_and_the_designer_are_built_in() {
+    fn the_apps_own_agents_are_built_in() {
         assert!(super::built_in("shared_default"));
         assert!(super::built_in(crate::designer::AGENT));
+        assert!(super::built_in("build_auditor"));
+        assert!(super::built_in("broker_steward"));
         assert!(!super::built_in("agent-0123456789abcdef0123456789abcdef"));
     }
 }

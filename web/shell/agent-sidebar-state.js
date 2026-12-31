@@ -1,3 +1,5 @@
+import { isBuiltIn } from './built-in-agents.js';
+
 // Sidebar agent order and stars: pure rules shared by the shell and its tests.
 // Saved per user at /api/v3/user/agent-sidebar as {order, starred, hide_unstarred}.
 
@@ -42,9 +44,9 @@ export function moveTo(order, id, target, after) {
 }
 
 // The right-click / long-press menu entries for one agent: owners manage it, others leave it,
-// archived agents come back, and the default agent can only be opened.
+// archived agents come back, and the app's own agents can only be opened.
 export function menuItems({ id, owned, archived, personal }) {
-  if (id === 'shared_default') return [{ action: 'open', label: 'Open in chat panel' }];
+  if (isBuiltIn(id)) return [{ action: 'open', label: 'Open in chat panel' }];
   if (archived) {
     return owned
       ? [{ action: 'unarchive', label: 'Unarchive' }, { action: 'delete', label: 'Permanent delete' }]

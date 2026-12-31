@@ -13,8 +13,10 @@ test('owner of an archived agent can unarchive or delete; others get nothing', (
   assert.deepEqual(lifecycleActions('a1', {status: 'archived', is_owner: false}).actions, []);
 });
 
-test('the default agent and an unknown agent offer no actions', () => {
-  assert.deepEqual(lifecycleActions('shared_default', {status: 'active', is_owner: true}).actions, []);
+test('built-in agents and an unknown agent offer no actions', () => {
+  for (const id of ['shared_default', 'shared_designer', 'build_auditor', 'broker_steward']) {
+    assert.deepEqual(lifecycleActions(id, {status: 'active', is_owner: true}).actions, [], id);
+  }
   assert.deepEqual(lifecycleActions('a1', null).actions, []);
 });
 

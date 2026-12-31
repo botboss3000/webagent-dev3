@@ -3,6 +3,7 @@
 // page's save pill and go in one identity save (the short name in its own, after a confirm). Others
 // read them. The lifecycle buttons (archive, leave, delete) sit at the card's end (lifecycle.js).
 import {agentAvatarElement, agentBackground, agentColor, agentLetter} from '../../../components/agent-avatar/agent-avatar.js';
+import {keepsName} from '../../../shell/built-in-agents.js';
 import {openColourPicker} from '../../../components/colour-picker/colour-picker.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {icon} from '../../../components/icon/icon.js';
@@ -129,7 +130,9 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
 
   const about = document.createElement('textarea');
   Object.assign(about, {rows: 2, maxLength: 2000, placeholder: 'What this agent is for'});
-  const name = field('name', line({maxLength: 200, placeholder: 'Name'}), {label: 'Name', shown: false});
+  const fixedName = keepsName(agentId);
+  const name = field('name', line({maxLength: 200, placeholder: 'Name', disabled: fixedName}), {label: 'Name', shown: false,
+    hint: fixedName ? 'This agent keeps its name: builds refer to it.' : ''});
   const description = field('description', about, {label: 'Description', shown: false, clean: value => value.trimEnd()});
   // Without field-sizing the description grows to its text here.
   if (!globalThis.CSS?.supports?.('field-sizing', 'content')) {

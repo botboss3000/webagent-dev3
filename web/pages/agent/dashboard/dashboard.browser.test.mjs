@@ -23,7 +23,7 @@ const server=http.createServer(async(req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 
-async function mount({manage,archived=false}){
+async function mount({manage,archived=false,id='a1'}){
  const {renderDashboard}=await import('/web/pages/agent/dashboard/page.js');
  const NOW=Math.floor(Date.now()/1000),DAY=86400;
  const identity={revision:4,can_manage:manage,name:'Basil',description:'Helps with orders.',short_name:'basil',admin_contact_email:'',avatar_color:'#3B82F6',avatar_image:''};
@@ -35,10 +35,10 @@ async function mount({manage,archived=false}){
  // As the server answers a member: 403 on the managers' identity route and on the figures.
  const refused=()=>Object.assign(Error('Forbidden'),{status:403});
  const request=async(url,method='GET',body)=>{
-  if(url==='/models/agents/a1/identity'){if(!manage)throw refused();if(method==='PUT'){fixture.puts.push(structuredClone(body));Object.assign(identity,body,{revision:identity.revision+1});}return structuredClone(identity);}
-  if(url==='/agents/a1/dashboard'){if(!manage)throw refused();return structuredClone(owner);}
+  if(url==='/models/agents/'+id+'/identity'){if(!manage)throw refused();if(method==='PUT'){fixture.puts.push(structuredClone(body));Object.assign(identity,body,{revision:identity.revision+1});}return structuredClone(identity);}
+  if(url==='/agents/'+id+'/dashboard'){if(!manage)throw refused();return structuredClone(owner);}
   if(url==='/billing')return {configured:false};
-  const entry={id:'a1',name:'Basil',description:'Helps with orders.',avatar_color:'#3B82F6',avatar_image:'',is_owner:manage,can_manage:manage,status:archived?'archived':'active',revision:2};
+  const entry={id,name:'Basil',description:'Helps with orders.',avatar_color:'#3B82F6',avatar_image:'',is_owner:manage,can_manage:manage,status:archived?'archived':'active',revision:2};
   // An archived agent is only in the archived list.
   if(url==='/models/agents')return {agents:archived?[]:[entry]};
   if(url==='/models/agents?archived=true')return {agents:archived?[entry]:[]};
@@ -46,7 +46,7 @@ async function mount({manage,archived=false}){
   if(url.includes('/images'))return {images:[]};
   throw Error('Unscoped route '+method+' '+url);
  };
- await renderDashboard(document.querySelector('#host'),request,{agentId:'a1'});
+ await renderDashboard(document.querySelector('#host'),request,{agentId:id});
 }
 
 try{
@@ -100,6 +100,17 @@ try{
   await page.locator('.dash-status').getByText(/^Updated /).waitFor();
   assert.equal(await page.locator('.profile-card [data-field="name"]').inputValue(),'Basil');
   assert.equal(await page.getByText(/unavailable/).count(),0,'no error for an archived agent');
+
+  // A build agent keeps its name and cannot be archived or deleted; the rest of its profile is still edited.
+  await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});
+  await page.evaluate(mount,{manage:true,id:'build_auditor'});
+  await page.locator('.dash-status').getByText(/^Updated /).waitFor();
+  await page.locator('.profile-card').getByText('This agent keeps its name: builds refer to it.').waitFor();
+  assert.equal(await page.locator('.profile-card [data-field="name"]').isDisabled(),true,'its name is locked');
+  assert.equal(await page.locator('.profile-card [data-field="description"]').isDisabled(),false);
+  assert.equal(await page.locator('.profile-card [data-lifecycle]').count(),0,'no archive or delete');
+  await fits();
+  if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'dashboard-build-agent-'+where+'.png')});
 
   // A member.
   await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});

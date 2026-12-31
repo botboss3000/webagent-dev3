@@ -198,7 +198,7 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
   `audit_question` and `late_audit_fault` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.
-- **Agent.** The `steward` role in the live setting `config/system/build-audit.json`. The Builds page no longer offers a choice: its Auditors row
+- **Agent.** The app makes the built-in agent `broker_steward` for this ([build-audit-modes.md](build-audit-modes.md#a-built-in-agent)). The `steward` role in the live setting `config/system/build-audit.json`. The Builds page no longer offers a choice: its Auditors row
   writes the saved id back unchanged, and the settings assistant does not offer it. The entry is missing until an agent is assigned.
   With no agent assigned no run is queued. Tools that reach another chat (starting, messaging or managing sessions, sub agents,
   delegation), `shell` and `host_admin` stay off for that agent: the limits below belong to the run's own chat only. Before each

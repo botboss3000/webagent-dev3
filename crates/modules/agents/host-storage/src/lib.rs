@@ -371,11 +371,8 @@ mod notes_key_tests {
 }
 
 /// The agents the app makes itself: never registered, removed or deleted through the agent routes.
-// "shared_designer" is `webagent_configuration::designer::AGENT`, checked in that crate's host tests.
-const BUILT_IN: &[&str] = &["shared_default", "shared_designer"];
-
 fn built_in(id: &str) -> bool {
-    BUILT_IN.contains(&id)
+    webagent_agents::built_in::is(id)
 }
 
 /// File in an agent's folder that says its deletion has begun.
@@ -494,6 +491,11 @@ pub trait AgentStorageStoreExt {
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()>;
     /// Create the built-in Designer agent when it is absent; never changes one that exists.
     async fn ensure_designer_agent(&self) -> Result<()>;
+    /// Make a build agent (`webagent_agents::build_agents`) when it is absent; one that is there stays as it is.
+    async fn ensure_build_agent(
+        &self,
+        agent: &webagent_agents::build_agents::BuildAgent,
+    ) -> Result<()>;
     async fn unregister_agent(&self, id: &str) -> Result<()>;
     /// Remove the files of an agent [`Self::unregister_agent`] took out of the directory.
     async fn remove_agent_files(&self, id: &str) -> Result<()>;
@@ -670,38 +672,17 @@ impl AgentStorageStoreExt for Store {
 
     async fn ensure_designer_agent(&self) -> Result<()> {
         use webagent_agents::designer::{setup, AGENT, NAME};
-        let present: Option<String> =
-            sqlx::query_scalar("SELECT id FROM agent_directory WHERE id=?")
-                .bind(AGENT)
-                .fetch_optional(&self.app_pool)
-                .await?;
-        // The platform owner: whoever owns the default agent.
-        let owner: String =
-            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id='shared_default'")
-                .fetch_one(&self.app_pool)
-                .await?;
-        if present.is_some() {
-            return designer_owner_membership(self, &owner).await;
-        }
-        // The row and its whole setup are one insert; one that is there already (an earlier start
-        // stopped before registering it, or another process won) is kept as it is.
-        let pool = open_agent_pool(&self.root, AGENT).await?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs() as i64;
-        let inserted = sqlx::query("INSERT OR IGNORE INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at,avatar_color) VALUES(?,?,'The Chat designer''s helper: proposes look changes only.','openai_subscription','','active',?,1,?,?,?)")
-            .bind(AGENT)
-            .bind(NAME)
-            .bind(self.seal(&setup(&owner))?)
-            .bind(now)
-            .bind(now)
-            .bind(webagent_agents::avatar::color_for(AGENT))
-            .execute(&pool)
-            .await;
-        pool.close().await;
-        inserted?;
-        register_checked_impl(self, AGENT, &owner).await?;
-        designer_owner_membership(self, &owner).await
+        let about = "The Chat designer's helper: proposes look changes only.";
+        ensure_built_in(self, AGENT, NAME, about, setup).await
+    }
+
+    async fn ensure_build_agent(
+        &self,
+        agent: &webagent_agents::build_agents::BuildAgent,
+    ) -> Result<()> {
+        let name = webagent_agents::built_in::fixed_name(agent.id)
+            .ok_or_else(|| anyhow!("Not a build agent"))?;
+        ensure_built_in(self, agent.id, name, agent.description, agent.setup).await
     }
 
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()> {
@@ -760,20 +741,61 @@ impl AgentStorageStoreExt for Store {
     }
 }
 
-/// The built-in Designer's owner membership, made when missing (an earlier start may have stopped
+/// Make the built-in agent `id` with `setup` when it is absent, owned by the platform owner (whoever
+/// owns the default agent). One that is there keeps everything it has.
+async fn ensure_built_in(
+    store: &Store,
+    id: &str,
+    name: &str,
+    description: &str,
+    setup: fn(&str) -> Value,
+) -> Result<()> {
+    let present: Option<String> = sqlx::query_scalar("SELECT id FROM agent_directory WHERE id=?")
+        .bind(id)
+        .fetch_optional(&store.app_pool)
+        .await?;
+    let owner: String =
+        sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id='shared_default'")
+            .fetch_one(&store.app_pool)
+            .await?;
+    if present.is_some() {
+        return owner_membership(store, id, &owner).await;
+    }
+    // The row and its whole setup are one insert; one that is there already (an earlier start
+    // stopped before registering it, or another process won) is kept as it is.
+    let pool = open_agent_pool(&store.root, id).await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let inserted = sqlx::query("INSERT OR IGNORE INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at,avatar_color) VALUES(?,?,?,'openai_subscription','','active',?,1,?,?,?)")
+        .bind(id)
+        .bind(name)
+        .bind(description)
+        .bind(store.seal(&setup(&owner))?)
+        .bind(now)
+        .bind(now)
+        .bind(webagent_agents::avatar::color_for(id))
+        .execute(&pool)
+        .await;
+    pool.close().await;
+    inserted?;
+    register_checked_impl(store, id, &owner).await?;
+    owner_membership(store, id, &owner).await
+}
+
+/// A built-in agent's owner membership, made when missing (an earlier start may have stopped
 /// before it). Another process that made it first is success, not a failure.
-async fn designer_owner_membership(store: &Store, owner: &str) -> Result<()> {
+async fn owner_membership(store: &Store, agent: &str, owner: &str) -> Result<()> {
     use webagent_access_host_storage::AccessRepositoryStore as _;
-    use webagent_agents::designer::AGENT;
-    if store.agent_membership(owner, AGENT).await?.is_some() {
+    if store.agent_membership(owner, agent).await?.is_some() {
         return Ok(());
     }
     match store
-        .set_agent_membership(owner, AGENT, access::Relationship::Owner, 0)
+        .set_agent_membership(owner, agent, access::Relationship::Owner, 0)
         .await
     {
         Ok(_) => Ok(()),
-        Err(_) if store.agent_membership(owner, AGENT).await?.is_some() => Ok(()),
+        Err(_) if store.agent_membership(owner, agent).await?.is_some() => Ok(()),
         Err(error) => Err(error),
     }
 }

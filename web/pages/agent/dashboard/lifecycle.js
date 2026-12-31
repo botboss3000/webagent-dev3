@@ -1,12 +1,13 @@
 // The agent's lifecycle on its Dashboard profile card: archive or leave it, unarchive an archived
 // one, and delete it for good (an active agent is archived first). Archive and Leave need a second
 // press within three seconds; Delete asks for the agent's name.
+import {isBuiltIn} from '../../../shell/built-in-agents.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 
 // Which actions the profile card offers for one agent. `summary` is the agent's row from
 // /models/agents (active) or ?archived=true (archived), or null.
 export function lifecycleActions(agentId, summary) {
-  if (agentId === 'shared_default' || !summary) return {archived: false, actions: []};
+  if (isBuiltIn(agentId) || !summary) return {archived: false, actions: []};
   const archived = String(summary.status || '').startsWith('archived');
   if (archived) return {archived, actions: summary.is_owner ? ['unarchive', 'delete'] : []};
   return {archived, actions: summary.is_owner ? ['archive', 'delete'] : ['leave']};

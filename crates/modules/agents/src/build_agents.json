@@ -1,0 +1,49 @@
+{
+  "build_auditor": {
+    "abilities_off": [
+      "agent_management", "amazon", "app_control", "automation", "bank_accounts", "bigcommerce", "boot_orphan_resume",
+      "broker_steward", "browser_control", "btcpay", "cloudflare", "config_controller", "context_control", "credentials",
+      "decision", "designer", "device_worker", "diagnostics", "diagnostics_recorder", "discord", "document_libraries",
+      "dropbox", "ebay", "email", "etsy", "event_runtime", "git_control", "github", "gitlab", "google", "host_admin",
+      "hubspot", "human_escalation", "hybrid_sync", "image_generation", "jira_linear", "linkedin", "mailchimp", "main_notes",
+      "managed_knowledge_files", "mcp", "memory", "message_length_cap", "meta", "microsoft", "optimization", "p2p", "paypal",
+      "pinterest", "reddit", "remote_tunnel", "reply_buttons", "run_manager", "run_on_device", "salesforce", "sandbox",
+      "scheduler", "scripts", "self_editing", "shop", "slack", "snapchat", "sql_databases", "square", "ssh_control",
+      "stripe", "task_progress", "telegram", "terminal_control", "tiktok", "twilio", "twitch", "twitter", "user_files",
+      "utilities", "watchdog", "web_access", "web_scraper", "web_search", "webhooks", "whatsapp", "wiki_context",
+      "workspaces_wikis", "yahoo"
+    ],
+    "tools_off": [
+      "action_ledger_read", "ask_user_form", "check_credential", "checkout_edit", "context_assets", "create_agent",
+      "delete_webhook", "edit_agent_prompt", "edit_own_prompt", "file_edit", "file_write", "get_agent", "get_date",
+      "get_webhook_log", "issue_manage", "issue_write", "list_agent_templates", "list_agent_tools", "list_my_agents",
+      "list_vault_keys", "list_webhooks", "manage_agent_chat_config", "manage_agent_profiles", "manage_agent_skills",
+      "promote_spawn", "prompt_slot_read", "prompt_slot_write", "python", "rate_skill", "read_own_prompt", "register_user",
+      "register_webhook", "remove_own_skill", "request_agent_login", "request_credential", "run_optimizer", "save_own_skill",
+      "script_list", "script_run", "script_save", "set_agent_ability", "set_agent_tool", "set_execution_mode", "shell",
+      "update_agent", "watch_sessions"
+    ]
+  },
+  "broker_steward": {
+    "abilities_off": [
+      "amazon", "app_control", "automation", "bank_accounts", "bigcommerce", "boot_orphan_resume", "browser_control",
+      "btcpay", "cloudflare", "config_controller", "context_control", "credentials", "decision", "designer", "device_worker",
+      "diagnostics", "diagnostics_recorder", "discord", "document_libraries", "dropbox", "ebay", "email", "etsy",
+      "event_runtime", "git_control", "github", "gitlab", "google", "hubspot", "human_escalation", "hybrid_sync",
+      "image_generation", "issue_reporting", "jira_linear", "linkedin", "mailchimp", "main_notes", "managed_knowledge_files",
+      "mcp", "memory", "message_length_cap", "meta", "microsoft", "optimization", "p2p", "paypal", "pinterest",
+      "prebuild_audit", "reddit", "remote_tunnel", "reply_buttons", "run_manager", "run_on_device", "salesforce", "sandbox",
+      "scheduler", "scripts", "self_editing", "shop", "slack", "snapchat", "sql_databases", "square", "ssh_control",
+      "stripe", "task_progress", "telegram", "terminal_control", "tiktok", "twilio", "twitch", "twitter", "user_files",
+      "utilities", "watchdog", "web_access", "web_scraper", "web_search", "webhooks", "whatsapp", "wiki_context",
+      "workspaces_wikis", "yahoo"
+    ],
+    "tools_off": [
+      "checkout_edit", "create_agent", "delegate_to_agent", "edit_agent_prompt", "get_agent", "host_admin",
+      "list_agent_templates", "list_agent_tools", "list_my_agents", "manage_agent_chat_config", "manage_agent_skills",
+      "manage_session", "manage_widget_triggers", "message_session", "promote_spawn", "prompt_slot_read",
+      "prompt_slot_write", "python", "register_user", "run_optimizer", "set_agent_ability", "set_agent_tool", "shell",
+      "start_session", "start_spawn", "state_inspect", "stop_session", "update_agent", "watch_sessions"
+    ]
+  }
+}

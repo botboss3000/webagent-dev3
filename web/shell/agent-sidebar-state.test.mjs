@@ -45,3 +45,9 @@ test('starring toggles and keeps sidebar order', () => {
   assert.deepEqual(toggleStar({ order: ['a', 'b', 'c'], starred: ['c'] }, 'a'), ['a', 'c']);
   assert.deepEqual(toggleStar({ order: ['a', 'b'], starred: ['a', 'b'] }, 'a'), ['b']);
 });
+
+test('the build agents can only be opened: no rename, archive or delete', () => {
+  for (const id of ['build_auditor', 'broker_steward']) {
+    assert.deepEqual(menuItems({ id, owned: true }).map((item) => item.action), ['open'], id);
+  }
+});

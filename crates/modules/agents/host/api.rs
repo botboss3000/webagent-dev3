@@ -696,7 +696,7 @@ async fn identity_put(
             && (settings.visitor_access || settings.share_link)
         {
             return Err(crate::bad(
-                "The Designer stays private: visitors and the share link cannot be turned on",
+                "This agent stays private: visitors and the share link cannot be turned on",
             ));
         }
         // A plan with widgets only may still choose Visitors: it lacks only the open app link.
@@ -720,6 +720,11 @@ async fn identity_put(
                     fields.remove("admin_contact_email");
                 }
             }
+        }
+    }
+    if let (Some(name), Some(fixed)) = (&body.name, webagent_agents::built_in::fixed_name(&id)) {
+        if name.trim() != fixed {
+            return Err(crate::bad("This agent keeps its name: builds refer to it"));
         }
     }
     let own_update = webagent_agents::IdentityUpdate {
@@ -1594,6 +1599,71 @@ mod tests {
             .await
             .unwrap();
         assert!(app.store.live_access(&person, id).await.unwrap().admitted());
+    }
+    /// The Build Auditor and the Broker Steward: made once, private, and kept with their names.
+    #[tokio::test]
+    async fn the_build_agents_stay_with_their_names_and_keep_their_own_changes() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        let (_root, app) = fixture().await;
+        let admin = json!({"_user_id":"admin"});
+        for agent in &webagent_agents::build_agents::ALL {
+            app.store.ensure_build_agent(agent).await.unwrap();
+            let read = || {
+                identity_get(
+                    State(app.clone()),
+                    Extension(admin.clone()),
+                    Path(agent.id.into()),
+                )
+            };
+            let Json(before) = read().await.unwrap();
+            assert_eq!(before["private"], true);
+            let save = |change: Value| {
+                identity_put(
+                    State(app.clone()),
+                    Extension(admin.clone()),
+                    Path(agent.id.into()),
+                    Json(serde_json::from_value(change).unwrap()),
+                )
+            };
+            let refused = save(json!({"revision":before["revision"],"name":"Other"}))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+            let _ = save(
+                json!({"revision":before["revision"],"name":before["name"],"description":"Mine"}),
+            )
+            .await
+            .unwrap();
+            // The next start writes over nothing.
+            app.store.ensure_build_agent(agent).await.unwrap();
+            let Json(after) = read().await.unwrap();
+            assert_eq!(after["description"], "Mine");
+            assert_eq!(after["name"], before["name"]);
+            let body = || {
+                Json(ArchiveChange {
+                    expected_revision: after["revision"].as_u64().unwrap(),
+                })
+            };
+            let archived = remove_agent(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path(agent.id.into()),
+                body(),
+            )
+            .await;
+            assert_eq!(archived.unwrap_err().0, StatusCode::BAD_REQUEST);
+            let deleted = delete_agent(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path(agent.id.into()),
+                body(),
+            )
+            .await;
+            assert_eq!(deleted.unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+        // The next start's directory pass takes them like any other agent.
+        let root = app.store.root.clone();
+        app.store.migrate_agent_storage(&root).await.unwrap();
     }
     #[tokio::test]
     async fn the_built_in_designer_cannot_be_archived_restored_or_deleted() {

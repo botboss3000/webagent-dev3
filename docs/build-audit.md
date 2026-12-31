@@ -73,7 +73,7 @@ Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
 - **Builder**: the user's session agent. It snapshots the raw request and task list. After a pre-build revise its failed release names the
   auditor's findings and required changes; otherwise it sees the outcome, the amended
   intent record and the criteria being held.
-- **Build Auditor**: one separate agent with the `prebuild_audit` ability on a frontier
+- **Build Auditor**: the built-in agent `build_auditor` ([build-audit-modes.md](build-audit-modes.md)) with the `prebuild_audit` ability on a frontier
   model, in the mode each launch names: `prebuild` validates the frozen intent and the change
   against the user's raw request (the raw request wins), `dispute` checks contested findings,
   `postbuild` runs the late audit.

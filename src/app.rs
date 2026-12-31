@@ -713,6 +713,8 @@ pub(crate) async fn run_process() -> Result<()> {
     store.migrate_agent_storage(&root).await?;
     // The built-in Designer agent; a failure leaves the Designer unavailable, never stops the start.
     crate::api::designer::start_designer_agent(&store).await;
+    #[cfg(all(unix, feature = "administrator"))]
+    crate::api::audit_watch::start_build_agents(&store).await;
     let (runtime, runtime_path) = loop_runtime::Config::live()?;
     // The API routes wake hints over the configured loops until readiness reads the live ones.
     if member.is_none() {

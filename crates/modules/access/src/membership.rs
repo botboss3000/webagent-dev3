@@ -123,9 +123,11 @@ pub fn invitation_admits(raw: Option<&Value>) -> bool {
 }
 
 /// Whether `agent` is one the app keeps private: the built-in Designer answers only its owner,
-/// the people given a level on it and each person's own hidden chats (docs/designer-agent.md).
+/// the people given a level on it and each person's own hidden chats (docs/designer-agent.md); the
+/// Build Auditor and the Broker Steward only their owner and the people given a level on them.
 pub fn private(agent: &str) -> bool {
     agent == webagent_configuration::designer::AGENT
+        || webagent_configuration::built_in::fixed_name(agent).is_some()
 }
 
 /// Whether the stored membership `raw` was written by a decision about this person, an operator's
