@@ -480,6 +480,28 @@
       "approved_by": "Build auditors setup verification",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "browser-page-kept-state",
+      "hint": "Changing what the Browser page keeps or opens? Test: second window, leave and come back, then reload, leave mid-load, failed start then Try again or Clear, and Clear while starting.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/view.js",
+        "web/pages/agent/browser/page.js",
+        "web/pages/agent/browser/page-link.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:64debff9",
+        "job:59a0e399"
+      ],
+      "state": "active",
+      "approved_by": "webagent-server-94",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
