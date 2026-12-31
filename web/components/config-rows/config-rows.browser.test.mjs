@@ -40,6 +40,12 @@ try{
    return {rows:list.children.length};
   });
   assert.equal(saved.rows,7);
+  assert.deepEqual(await page.evaluate(()=>{
+   const host=document.createElement('div');document.body.append(host);
+   const {row,slot}=rowsModule.createControlRow(rowsModule.createConfigList(host),{title:'Own control',hint:'Drawn by the caller'});
+   slot.append(document.createElement('button'));
+   const found=[row.textContent.includes('Own control'),row.textContent.includes('Drawn by the caller'),row.contains(slot)&&host.contains(row)];host.remove();return found;
+  }),[true,true,true],'a row can hold a control its caller makes');
   await page.locator('.conn-toggle-wrap').first().click();await wait(500);
   assert.deepEqual(await page.evaluate(()=>saves.at(-1)),['enabled',true]);
   await page.evaluate(()=>{window.failNext=true;});

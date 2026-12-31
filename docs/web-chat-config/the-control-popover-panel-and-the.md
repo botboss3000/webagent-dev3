@@ -3,7 +3,7 @@ title: "The control popover panel and the Chat designer"
 status: living (surface layer released)
 summary: "The control popover panel, the Chat designer page and the Chat designer row in Chat options, a part of Web chat appearance and configuration"
 index: false
-covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-ui.settings.json, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/chat-designer/designer-model.js, web/pages/agent/chat-designer/page.js, web/chat/preview/preview.js, web/chat/controls/chat-configurator/chat-configurator.js, web/components/save-pill/save-pill.js
+covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-ui.settings.json, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/chat-designer/designer-model.js, web/pages/agent/chat-designer/setting-input.js, web/pages/agent/chat-designer/page.js, web/chat/preview/preview.js, web/chat/controls/chat-configurator/chat-configurator.js, web/components/save-pill/save-pill.js
 ---
 
 # The control popover panel and the Chat designer
@@ -106,7 +106,9 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   chips above the box, panels, the session list and Chat options. Each part lists every key its components hold in any layer,
   every `surface` expanded to the full surface schema and every `appearance` block to the
   validator's schema. Every key any template or look sets is an option too, so a part can be
-  built from nothing to the level of any template. Every bubble, chip, header band and divider,
+  built from nothing to the level of any template. The input for one option (slider, dropdown,
+  colour and so on) is `settingInput` in `setting-input.js`; the Components page (`docs/ui-components.md`) draws
+  the same lists with it, over sample parts and without saving. Every bubble, chip, header band and divider,
   and every message-box and header control, takes a surface even where the app sets none.
   Surface padding takes one number or two (top and bottom, sides); margin one or four. The first
   press anywhere in the message box or the header, a control in it included, picks it whole

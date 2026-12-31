@@ -3,6 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { brand } from '../../../shared-assets/brand/brand.js';
 import { components, chatComponents } from '../../../components/components.js';
 import { STYLES_DOC, openCategory, openComponentsPage, startServer } from './__fixtures__/page-fixture.mjs';
@@ -11,6 +12,10 @@ import { STYLES_DOC, openCategory, openComponentsPage, startServer } from './__f
 // draws the surface styles card on top of it.
 const CARDS = [...components, ...chatComponents].map(({ id }) => id).concat('surface-styles').sort();
 const STYLES = Object.keys(STYLES_DOC.styles);
+// The buttons and fields a chat can hold, by the names its settings use. `session-shelf` is an old name of
+// `session-button`, kept for saved settings.
+const REGISTRY = await readFile(new URL('../../../chat/controls/registry.js', import.meta.url), 'utf8');
+const CONTROLS = [...REGISTRY.matchAll(/^ {2}'?([a-z-]+)'?: \(\) => import\(/gm)].map(([, id]) => id).filter((id) => id !== 'session-shelf');
 
 test('the Components page opens each category as its own subpage', async () => {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -61,6 +66,7 @@ test('the Components page opens each category as its own subpage', async () => {
       };
       const back = async () => {
         await fits(await page.$eval('.spl-detail-body .gallery-grid', (grid) => grid.parentElement.className));
+        await broken('the open category');
         await page.click('.spl-back');
         await page.waitForFunction(() => document.querySelector('.spl-detail')?.hidden === true);
       };
@@ -68,9 +74,17 @@ test('the Components page opens each category as its own subpage', async () => {
       // Every category's specimens are mounted before the list is drawn.
       const mounted = () => page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.map((node) => node.dataset.component).sort());
       assert.deepEqual(await mounted(), CARDS, 'every component and chat part has its card');
-      const missing = await page.$$eval('.gallery-body', (nodes) => nodes.filter((node) => /No specimen yet/.test(node.textContent)).length);
-      // A missing specimen is a gap on the page, not a broken app: report it, don't fail.
-      if (missing) console.warn(`Components page: ${missing} component(s) show no specimen yet at ${width}px`);
+      const gaps = await page.evaluate(async ({ cards, controls }) => {
+        const { hasSample } = await import('/web/admin/pages/components/samples.js');
+        const { alsoCovers } = await import('/web/admin/pages/components/chat-parts.js');
+        const shown = new Set(cards.flatMap((id) => [id, ...alsoCovers(id)]));
+        return { sample: cards.filter((id) => !hasSample(id)), card: controls.filter((id) => !shown.has(id)) };
+      }, { cards: [...components, ...chatComponents].map(({ id }) => id), controls: CONTROLS });
+      assert.ok(CONTROLS.length > 30, `the chat's controls are read from its registry (${CONTROLS.length})`);
+      assert.deepEqual(gaps.sample, [], 'every card has a sample: add it to samples.js or chat-parts.js');
+      assert.deepEqual(gaps.card, [], 'every chat control has a card: add it to chatComponents in components.js, with its sample in chat-parts.js');
+      // A sample that breaks while drawing marks its card, in whichever category is open.
+      const broken = async (where) => assert.deepEqual(await page.$$eval('[data-sample-failed]', (nodes) => nodes.map((node) => `${node.closest('[data-component]')?.dataset.component}: ${node.dataset.sampleFailed}`)), [], `every sample of ${where} draws at ${width}px`);
 
       // The page's own field sits above the list; the page-search specimen card draws another one.
       assert.equal(await page.$$eval('.gallery-page > .page-search', (nodes) => nodes.length), 1, 'the page has one search field above the list');
@@ -166,6 +180,13 @@ test('the Components page opens each category as its own subpage', async () => {
       await configCard.locator('.g-config-option[data-option="hover"]').click();
       assert.equal(await configCard.locator('.g-config-demo .cfr-no-hover').count(), 2, 'both demo rows turn row hover off');
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/blocks-${width}-${light ? 'light' : 'dark'}.png` });
+      // The choices over a sample redraw it.
+      const picture = block('agent-avatar').locator('.g-stage .agent-placeholder-avatar').first();
+      const small = (await picture.boundingBox()).width;
+      await block('agent-avatar').locator('[data-option="size"] select').selectOption({ index: 2 });
+      await page.waitForFunction(([card, was]) => card.querySelector('.g-stage .agent-placeholder-avatar')?.getBoundingClientRect().width > was, [await block('agent-avatar').elementHandle(), small]);
+      await back();
+      await open('features', '.gallery-card[data-component="models"]');
       await back();
       await open('behaviours', '.gallery-card[data-component="press"]');
       await back();
@@ -185,6 +206,27 @@ test('the Components page opens each category as its own subpage', async () => {
         text: node.textContent,
       })));
       assert.deepEqual(chatSamples.filter((sample) => /needs the running chat/.test(sample.text)).map((sample) => sample.id), [], `every chat sample draws at ${width}px`);
+
+      // A chat part offers the Chat designer's settings for it: one changes the sample, Reset undoes it.
+      await page.waitForFunction(() => [...document.querySelectorAll('.spl-detail-body .gallery-card .g-part-settings')].length >= 20);
+      const bubbleCard = page.locator('.spl-detail-body .gallery-card[data-component="bubble-user"]');
+      const bubbleLook = () => bubbleCard.locator('.g-stage .bubble-user').first().evaluate((node) => getComputedStyle(node).backgroundColor);
+      const before = await bubbleLook();
+      await bubbleCard.locator('.g-part-options > summary').click();
+      await bubbleCard.locator('.g-part-surface > summary').click();
+      const fill = bubbleCard.locator('[data-setting$="surface.fill"] select');
+      await fill.selectOption(await fill.inputValue() === 'accent' ? 'none' : 'accent');
+      await page.waitForFunction(([card, was]) => {
+        const bubble = card.querySelector('.g-stage .bubble-user');
+        return bubble && getComputedStyle(bubble).backgroundColor !== was;
+      }, [await bubbleCard.elementHandle(), before]);
+      await fits('an open settings list');
+      await bubbleCard.getByRole('button', { name: 'Reset options' }).click();
+      await page.waitForFunction(([card, was]) => {
+        const bubble = card.querySelector('.g-stage .bubble-user');
+        return bubble && getComputedStyle(bubble).backgroundColor === was;
+      }, [await bubbleCard.elementHandle(), before]);
+      await bubbleCard.locator('.g-part-options > summary').click();
 
       // The Context summary card draws the ring, the Context row and the view it opens.
       const contextCard = page.locator('.spl-detail-body .gallery-card[data-component="context-summary"]');
@@ -293,10 +335,12 @@ test('the Components page opens each category as its own subpage', async () => {
       })));
       assert.deepEqual(panels.map((panel) => panel.id), [
         'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site',
-        'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
+        'tool-approval', 'tool-approval-remember', 'tool-approval-repeat', 'tool-approval-locked', 'tool-approval-remote',
+        'automation-approval', 'messaging-approval', 'plan-approval', 'auto-mode-approval', 'auto-mode-confirm', 'issue-report',
+        'run-waiting', 'run-recovery', 'send-error',
         'review-checking', 'review-refused', 'review-refused-own', 'review-failed',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
-        'activity', 'run-activity', 'activity-group', 'activity-group-open', 'mini-transcript',
+        'activity', 'help-ask', 'outside-held', 'context-remedy', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is in the panels subpage at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
       const refused = await page.$eval('.gallery-panel[data-panel="review-refused-own"] .message-admission-status', (node) => ({ text: node.textContent, border: getComputedStyle(node).borderTopWidth }));

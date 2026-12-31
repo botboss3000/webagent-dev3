@@ -345,3 +345,38 @@
 .g-look { flex: 1 1 260px; min-width: 0; }
 .g-look-name { margin: 0 0 8px; font-size: 12px; color: var(--fg-3); }
 .g-look-stage { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+
+/* The choices over a sample, and the stage they redraw: the new drawing is made unseen, then swapped in. */
+.g-choices { margin: 0 0 12px; gap: 8px 16px; }
+.g-choice { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); white-space: nowrap; }
+.g-stage-box { position: relative; min-width: 0; }
+.g-stage { min-width: 0; }
+.g-stage.is-drawing { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
+
+/* A made-up chat around one chat part. */
+.g-chat { position: relative; min-width: 0; font-size: var(--chat-font-size, 14px); }
+.g-chat .chat-panel-head { position: static; pointer-events: auto; }
+.g-chat .chat-surface { position: relative; }
+/* A sharing panel opens inside the chat's card, so the card grows for it. */
+.g-chat:has(.chat-shelf) .chat-surface { height: 440px; overflow: hidden; }
+.g-chat-messages { position: static; height: auto; overflow: visible; }
+.g-chat-said:empty { display: none; }
+/* The launcher is fixed to the window's corner in the app; here it stands in its card. */
+.g-launcher { display: flex; justify-content: flex-end; align-items: flex-end; min-height: 170px; }
+.g-launcher .wa-chat-launcher { position: relative; inset: auto; z-index: 0; }
+
+/* A part's settings under its sample, which stays in sight while they are changed. */
+.gallery-body:has(.g-part-options[open]) { overflow: visible; }
+.gallery-body:has(.g-part-options[open]) > .g-stage-box { position: sticky; top: 0; z-index: 2; padding: 8px 0; background: var(--bg-0); }
+.g-part-settings { margin-top: 14px; border-top: var(--border-width) solid var(--border-soft); }
+.g-part-options > summary, .g-part-surface > summary { padding: 10px 0; font-size: 13px; font-weight: 600; color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.g-part-surface > summary { font-weight: 400; }
+.g-part-options-body { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; }
+.g-part-options-title { margin: 6px 0; font-size: 12px; font-weight: 600; color: var(--fg-2); }
+.g-part-options .cd-control { justify-content: flex-end; }
+.g-model-part { margin-bottom: 18px; }
+
+@media (max-width: 700px) {
+  .g-part-options .cfr-row { flex-wrap: wrap; }
+  .g-part-options .cd-control { flex: 1 1 100%; justify-content: flex-start; }
+}
