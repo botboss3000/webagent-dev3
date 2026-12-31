@@ -18,7 +18,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.18.0';
+const VERSION = '0.18.1';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -70,7 +70,8 @@ export function start(pageDriver) {
   });
   chrome.tabs.onRemoved.addListener(async tabId => {
     candidates.delete(tabId);
-    // A closed tab's settings are gone with it.
+    // A closed tab's settings are gone with it, and so is its quick retry.
+    dropRetry(tabId);
     await changeRecord(tabId, () => null).catch(() => {});
     await forgetUndone(tabId).catch(() => {});
     tabRules.delete(tabId);
@@ -247,6 +248,8 @@ function onMessage(message, sender, respond) {
 // One polling loop at a time (exclusive), and none while this start reloads the extension.
 const poll = exclusive(async () => {
   if (await updating) return;
+  // Settings an earlier background left are put back first (waited for at most 5 s).
+  await afterRestart();
   // An idle background is stopped after 30 s; an extension call every 20 s keeps it running
   // while it waits on the server, and the alarm restarts it if it was stopped anyway.
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
@@ -568,11 +571,17 @@ async function setPaused(paused) {
   if (paused) dropCandidates();
   // Paused first, so no further input goes out; then the page settings are put back.
   await session.set('paused', paused);
-  if (paused) await undoAll('the person took over');
-  // All tabs at once: one stuck on a dialog (Firefox) must not hold back the others' marking.
-  await Promise.all((await agentTabs()).filter(tab => driver.attached(tab.id))
-    .map(tab => driver.overlay(tab.id, 'user', paused).catch(() => {})));
+  // Marked before anything waits, so an action finishing meanwhile cannot keep its setting.
+  if (paused) await markAll('the person took over');
+  // The page settings are put back at once, each tab on its own and never waited for here, so neither
+  // a command nor a page too busy to answer holds up the take-over or the other tabs (0.18.1).
+  if (paused) undoAll('the person took over').catch(() => {});
+  // All tabs at once: one stuck on a dialog (Firefox) or a long script must not hold back the others,
+  // and the person's answer waits at most REPAINT_WAIT_MS for the bars.
+  await Promise.race([sleep(REPAINT_WAIT_MS), Promise.all((await agentTabs()).filter(tab => driver.attached(tab.id))
+    .map(tab => driver.overlay(tab.id, 'user', paused).catch(() => {})))]);
 }
+
 
 // Draws the overlay as the working agent. A new page starts with the plain overlay, so this
 // runs before and after each action, and never on a page the overlay does not belong on.
@@ -580,7 +589,7 @@ async function dress(tabId, look) {
   if (!driver.attached(tabId) || !await showsOverlay(tabId)) return;
   await driver.overlay(tabId, 'agent', look).catch(() => {});
   const on = (await session.get('emulation') || {})[tabId];
-  await driver.overlay(tabId, 'setting', emulationLabel(on?.state)).catch(() => {});
+  settingLabel(tabId, emulationLabel(on?.state));
 }
 
 // ---- browser_test's page settings (0.18.0, Chrome only) ----------------------------------
@@ -589,6 +598,18 @@ async function dress(tabId, look) {
 // when the tab leaves the agent's sites or tabs, after EMULATION_IDLE_MS without an action, when
 // the link goes, and by Chrome itself when the debugger detaches. The next result says why.
 const EMULATION_IDLE_MS = 5 * 60 * 1000;
+const REPAINT_WAIT_MS = 1000;
+
+// The bar's setting label, never waited for by an undo or a setting (0.18.1): calls queue per tab, so a
+// late "Putting the page back" cannot land after the empty label; each waits at most REPAINT_WAIT_MS
+// before the next is sent (the page runs them in the order sent, also when busy).
+const barLabels = new Map();
+function settingLabel(tabId, text) {
+  const next = (barLabels.get(tabId) || Promise.resolve())
+    .then(() => Promise.race([driver.overlay(tabId, 'setting', text).catch(() => {}), sleep(REPAINT_WAIT_MS)]));
+  barLabels.set(tabId, next);
+  next.then(() => { if (barLabels.get(tabId) === next) barLabels.delete(tabId); });
+}
 // A record marked `undo` (with why) stays until the page is put back: a failed undo is tried again at
 // the next sweep and the next action. A tab that is closed or no longer attached counts as put back
 // (Chrome drops the settings at detach). Each step reads the records afresh, so two undos at once, or
@@ -607,29 +628,82 @@ function changeRecord(tabId, change) {
   recordQueue = turn.catch(() => {});
   return turn;
 }
-async function undoEmulation(tabId, why) {
-  const marked = await changeRecord(tabId, rec => rec && {...rec, undo: rec.undo || why});
+// One clear per tab at a time: a second undo meanwhile joins the one under way (0.18.1).
+const clearing = new Map();
+// At most one quick retry per tab, dropped once the record is put back or the tab closes.
+const retryTimers = new Map();
+function dropRetry(tabId) {
+  clearTimeout(retryTimers.get(tabId));
+  retryTimers.delete(tabId);
+}
+function undoEmulation(tabId, why, retry = false) {
+  if (clearing.has(tabId)) return clearing.get(tabId);
+  const run = undoOnce(tabId, why, retry).finally(() => clearing.delete(tabId));
+  clearing.set(tabId, run);
+  return run;
+}
+async function undoOnce(tabId, why, retry) {
+  // The quick retry acts only on a record still marked for undo, never on a newer setting.
+  const marked = await changeRecord(tabId, rec => rec && (retry && !rec.undo ? rec : {...rec, undo: rec.undo || why}));
   if (!marked) return true;
+  if (retry && !marked.undo) return true;
+  // Until the page is back the bar says so, never that it is back.
+  settingLabel(tabId, 'Putting the page back');
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   let failed = null;
-  if (tab && driver.emulate && driver.attached(tabId)) {
-    await driver.emulate(tabId, null).catch(error => { failed = String(error.message || error).slice(0, 200); });
+  // Not asked whether the tab is attached: after a restart the extension's list is empty while Chrome
+  // may still hold the debugger and the settings. Only Chrome's own "not attached" counts as put back.
+  if (tab && driver.emulate) {
+    await driver.emulate(tabId, null).catch(error => {
+      if (error?.detached) return;
+      failed = String(error.message || error).slice(0, 200);
+      // A page too busy to take the clear (a long script) usually frees up soon: one retry after the
+      // limit, before the 30 s sweep; the sweep and the next action keep retrying after that. A retry
+      // never starts another timer.
+      if (error?.timedOut && !retry && !retryTimers.has(tabId)) {
+        retryTimers.set(tabId, setTimeout(() => {
+          retryTimers.delete(tabId);
+          undoEmulation(tabId, why, true).catch(() => {});
+        }, RETRY_AFTER_MS));
+      }
+    });
   }
   if (failed) {
     await changeRecord(tabId, rec => rec && {...rec, failed});
     return false;
   }
   await changeRecord(tabId, () => null);
+  dropRetry(tabId);
   if (tab) {
-    await driver.overlay(tabId, 'setting', '').catch(() => {});
+    settingLabel(tabId, '');
     await session.set('undone', {...await session.get('undone') || {}, [tabId]: marked.undo});
   }
   return true;
 }
-async function undoAll(why) {
-  for (const tabId of Object.keys(await emulationRecords())) await undoEmulation(Number(tabId), why);
+async function markAll(why) {
+  for (const tabId of Object.keys(await emulationRecords())) await changeRecord(Number(tabId), rec => rec && {...rec, undo: rec.undo || why});
 }
+// Every tab at once: one whose commands do not answer does not hold up the others.
+async function undoAll(why) {
+  await Promise.all(Object.keys(await emulationRecords()).map(tabId => undoEmulation(Number(tabId), why)));
+}
+// Once per new background (0.18.1), before its first action: settings left by an earlier background
+// are put back, in the agent's tabs and any other (there only our own settings are cleared).
+let restarted = null;
+function sweepAfterRestart() {
+  restarted ??= (async () => {
+    const left = Object.keys(await emulationRecords());
+    await Promise.all(left.map(tabId => undoEmulation(Number(tabId), 'the extension restarted')));
+  })().catch(() => {});
+  return restarted;
+}
+const RESTART_WAIT_MS = 5000;
+const SWEEP_WAIT_MS = 5000;
+const RETRY_AFTER_MS = 5000;
+const afterRestart = () => Promise.race([sweepAfterRestart(), sleep(RESTART_WAIT_MS)]);
 async function sweepEmulation() {
+  // The restart sweep goes first, so what an earlier background left is undone under its own reason.
+  await sweepAfterRestart();
   const own = (await agentTabs()).map(t => t.id);
   for (const [id, rec] of Object.entries(await emulationRecords())) {
     const tabId = Number(id);
@@ -987,7 +1061,7 @@ async function testAction(tab, action, args, rules, still, overlay) {
   try {
     await driver.emulate(tab.id, next ? emulationOf(next) : null);
   } catch (error) {
-    problem = `the setting failed partway (${String(error.message || error).slice(0, 160)})`;
+    problem = error?.timedOut ? 'a page setting command did not answer in 5 s' : `the setting failed partway (${String(error.message || error).slice(0, 160)})`;
   }
   if (!problem && await session.get('paused')) problem = 'the person took over';
   if (!problem) {
@@ -1075,10 +1149,12 @@ async function actIn(args, rules) {
   // Refused before anything happens in a tab: an action this version does not know (a newer
   // server's), and what this browser or these arguments cannot do.
   if (!ACTIONS.has(action)) throw failure(`Unknown action ${action}: this extension (version ${VERSION}) does not know it; it needs updating`);
+  await afterRestart();
   const badTest = TEST_READS.has(action) || TEST_SETTINGS.has(action) || action === 'preview' ? testRefusal(action, args, driver.name) : null;
   if (badTest) throw failure(badTest);
   // Settings idle too long are undone before the next action looks at the tab.
-  await sweepEmulation().catch(() => {});
+  // Bounded: an undo stuck in another tab ends within the commands' 5 s limits anyway.
+  await Promise.race([sweepEmulation().catch(() => {}), sleep(SWEEP_WAIT_MS)]);
   // describe's target and nonce, and an input's `expect` (B4), before anything happens in a tab.
   const badArgs = action === 'describe' ? describeRefusal(args) : expectRefusal(args.expect, action);
   if (badArgs) throw failure(badArgs);

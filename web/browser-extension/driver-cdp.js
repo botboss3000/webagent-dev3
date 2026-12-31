@@ -63,12 +63,21 @@ async function detach(tabId) {
   await chrome.debugger.detach({tabId}).catch(() => {});
 }
 
+// After the background restarts (0.18.1), Chrome may still hold this extension's earlier debugger
+// link to the tab and refuses a new attach as "another debugger". Chrome takes a command only from
+// the extension holding the link, so a harmless allowed command that succeeds shows the link is our
+// own; when it fails, the tab belongs to someone else (DevTools, another extension) and stays refused.
+async function ownEarlierLink(tabId, error) {
+  if (!/^Another debugger is already attached/.test(String(error?.message))) return false;
+  return cdp(tabId, 'Page.enable').then(() => true, () => false);
+}
+
 async function attach(tabId, blocked = []) {
   if (attached.has(tabId)) return;
   try {
     await chrome.debugger.attach({tabId}, '1.3');
   } catch (error) {
-    if (!String(error.message).includes('Already attached')) throw error;
+    if (!String(error.message).includes('Already attached') && !await ownEarlierLink(tabId, error)) throw error;
   }
   attached.add(tabId);
   overlaySource ??= await (await fetch(chrome.runtime.getURL('overlay.js'))).text();
@@ -934,13 +943,25 @@ async function test(tabId, name, args) {
 }
 
 // browser_test's page settings (0.18.0): a state from guard.js emulationOf, or null to clear them
-// all. Chrome drops them by itself when the debugger detaches.
+// all. Chrome drops them by itself when the debugger detaches. Each command has EMULATE_MS (0.18.1): a
+// take-over or an undo never hangs on one that does not answer. Chrome's own answer that the debugger
+// is not attached is marked `detached` (the settings went with it); any other error stays an error.
+const EMULATE_MS = 5000;
+const EMULATE_SLOW = 'a page setting command did not answer in 5 s';
 async function emulate(tabId, settings) {
   effect();
-  if (settings?.metrics) await cdp(tabId, 'Emulation.setDeviceMetricsOverride', settings.metrics);
-  else await cdp(tabId, 'Emulation.clearDeviceMetricsOverride');
-  await cdp(tabId, 'Emulation.setTouchEmulationEnabled', {enabled: !!settings?.touch, maxTouchPoints: settings?.touch ? 5 : 1});
-  await cdp(tabId, 'Emulation.setEmulatedMedia', {features: settings?.media || [{name: 'prefers-color-scheme', value: ''}, {name: 'prefers-reduced-motion', value: ''}]});
+  const send = async command => {
+    try {
+      await limited(command, EMULATE_MS, EMULATE_SLOW);
+    } catch (error) {
+      if (/^Debugger is not attached to the tab with id: \d+\.?$/.test(String(error?.message))) throw Object.assign(new Error('not attached'), {detached: true});
+      throw Object.assign(new Error(String(error?.message || error)), {timedOut: error?.refusal === EMULATE_SLOW});
+    }
+  };
+  if (settings?.metrics) await send(cdp(tabId, 'Emulation.setDeviceMetricsOverride', settings.metrics));
+  else await send(cdp(tabId, 'Emulation.clearDeviceMetricsOverride'));
+  await send(cdp(tabId, 'Emulation.setTouchEmulationEnabled', {enabled: !!settings?.touch, maxTouchPoints: settings?.touch ? 5 : 1}));
+  await send(cdp(tabId, 'Emulation.setEmulatedMedia', {features: settings?.media || [{name: 'prefers-color-scheme', value: ''}, {name: 'prefers-reduced-motion', value: ''}]}));
 }
 
 export const driver = {

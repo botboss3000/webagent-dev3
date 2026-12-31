@@ -1,15 +1,16 @@
 ---
 status: spec
-summary: Browser Extension 0.18.0, browser_test in the person's own browser - read-only page measures in Chrome and Firefox, page size, keyboard and display settings in Chrome with their undo
+summary: Browser Extension 0.18.1, browser_test in the person's own browser - read-only page measures in Chrome and Firefox, page size, keyboard and display settings in Chrome with their undo
 covers: web/browser-extension/testing.js, web/browser-extension/guard.js, web/browser-extension/core.js, web/browser-extension/driver-cdp.js, web/browser-extension/driver-dom.js, web/browser-extension/page.js, web/browser-extension/overlay.js
 ---
 
-# Browser Extension: page testing (0.18.0)
+# Browser Extension: page testing (0.18.1)
 
 `browser_test` (a development tool, off unless the agent's owner switches it on) also works in the
-person's own browser from extension 0.18.0. **Planned:** the server still refuses every `browser_test`
-call to the person's browser until Browser Control's own release lifts that per action and gates it on
-0.18.0 (`own.rs`, roadmap `browser-control-merge.md`). The extension side below is released and tested.
+person's own browser from extension 0.18.1 (0.18.0 had the actions without the time limits and the restart
+sweep below). **Planned:** the server still refuses every `browser_test` call to the person's browser until
+Browser Control's own release lifts that per action and gates it on 0.18.1 (`own.rs`, roadmap
+`browser-control-merge.md`). The extension side below is released and tested.
 Overview: [browser-extension.md](browser-extension.md); other actions:
 [browser-extension-actions.md](browser-extension-actions.md).
 
@@ -29,8 +30,9 @@ written `[class~="md:flex"]`. Otherwise a match count could spell out a hidden f
 
 `testing.js` runs beside `probe.js` and `describe.js` in the extension's own script world (Chrome: the
 overlay world; Firefox: the content-script world), so page scripts cannot change its answers. Result shapes
-match the server browser's (`crates/modules/worker/src/browser/scripts.rs`). What it never returns: field
-values, typed text, attribute values, addresses other than the page's own path, and the extension's bar.
+match the server browser's (`crates/modules/worker/src/browser/scripts.rs`). It never returns field
+values, typed text, addresses other than the page's own path, or the extension's bar. The only attribute
+values it returns are an element's `id`, up to two classes, `aria-label` and `title`.
 
 | action | returns |
 | --- | --- |
@@ -59,12 +61,28 @@ this, so it refuses them with the reason (the person can resize the window or sw
   as it was before the first. The record is written before the first command. Afterwards the tab is checked
   again: the person took over, the record was undone meanwhile, the tab left the site, or a command failed.
   If any of these happened, the page is put back and the action answers that the setting was not kept.
-- An undo marks the record and keeps it until the page is back. A failed undo is tried again at the next
-  sweep (every 30 s) and the next action; until then results carry `settings_not_undone`, and no new
-  setting is made in that tab. A closed or detached tab counts as put back. Two undos at once are harmless:
+- Each of the four commands has 5 s to answer. A setting whose command runs out of time is not kept and
+  goes the undo way; since Chrome may still carry the late command out, the tab takes no new setting until
+  a clear sent after it has succeeded.
+- An undo marks the record and keeps it until the page is back, and the bar says "Putting the page back"
+  meanwhile. A failed or timed-out undo is tried again at the next sweep (every 30 s) and the next action;
+  until then results carry `settings_not_undone`, and no new setting is made in that tab. The undo does
+  not ask whether the extension thinks the tab is attached: a closed tab, or Chrome's own answer that the
+  debugger is not attached, counts as put back; any other error is a failed undo. Two undos at once are harmless:
   changes to the records run one at a time. A setting whose record was undone during the
   final checks is not kept either.
-- Undone when the person takes over (after the pause is set, so no input goes out meanwhile), when the tab
+- When the person takes over, the pause is set first (no input goes out), then every record is marked and the
+  undo started, each tab on its own and not waited for; then the bars are repainted and the person is
+  answered within 1 s, so a tab that does not answer holds up neither the take-over nor the other tabs.
+  The bar's setting label is never waited for either: label calls go out in order per tab, each given at
+  most 1 s. One clear per tab runs at a time; another undo meanwhile joins it. A page too busy to take the clear (a long
+  script) gets one retry 5 s later, only while that record is still marked for undo, then the sweep's.
+- A new background (Chrome stops an idle one; the alarm starts the next) first puts back whatever the
+  previous one left, with the reason "the extension restarted", before its first action; the first poll
+  waits for it at most 5 s. In a tab no longer the agent's it only clears the extension's own settings.
+  Chrome keeps the old background's debugger link to the tab, and the new one goes on using it: an attach
+  refused as "another debugger" is taken as the extension's own only when a harmless command is accepted.
+- Also undone when the tab
   leaves the agent's sites or tabs, after 5 minutes without an action in that tab (the check waits for a
   running action), and when the browser is unlinked. Chrome drops the settings itself when the debugger
   detaches (measured: size, touch and dark mode all back at once). The next result of any action in that tab
@@ -75,17 +93,27 @@ this, so it refuses them with the reason (the person can resize the window or sw
 
 ## Tests
 
-- `guard.test.mjs`: arguments and limits, escaped and unescaped attribute selectors, points outside the page, Firefox's refusals, stacking and the one undo, the keyboard's
-  height, pixels under the cover, the four commands and the reason before each, and every undo path wired.
-- End to end in a Chrome I started with its own profile: the real 0.18.0 build loaded with Load unpacked
-  and pointed at a stand-in server, every action, every undo path checked by `innerWidth`, `innerHeight`,
-  `devicePixelRatio`, touch, colour scheme and reduced motion, plus click, tap, scroll, screenshot and
-  pixels at phone size, scale 2 (three passing runs on 12-31; the harness needs a desktop session, so it is not in the build checks).
-- With a stub driver whose `emulate` runs the commands one by one: a take-over during each command, each
-  command failing, the tab leaving the site, a failed undo then a successful retry, and three undos at once.
-  In real Chrome (the end-to-end run, with a test-only hook before each command): a take-over during each
-  command and each command failing put the page back (checked by `innerWidth`). A failed undo was retried at
-  the next read, and that read's result carried the reason.
-- `describe.browser.test.mjs` passed with the extension's own phone setting on (scale 2, touch).
-- Real Firefox 161 ran `testing.js` in a page: same result shapes, nothing private. The Firefox add-on
-  itself was not run on these actions.
+- `guard.test.mjs`: arguments and limits, escaped and unescaped attribute selectors, points outside the
+  page, Firefox's refusals, stacking and the one undo, the keyboard's height, pixels under the cover, the
+  four commands and the reason before each, the take-over order, and every undo path wired.
+- Stub-driver race checks (run by hand, not in the build checks): a take-over during each command, each
+  command failing, the tab leaving the site, three undos at once, a setting command that does not answer, a
+  late clear landing after a retry, a take-over with two tabs where one hangs (the other is back at once),
+  "not attached" against other errors, and the restart sweep running once.
+- End to end in a separately started headless Chrome with its own profile and the real build, pointed at
+  a stand-in server and fitted with a test-only hook after each command (run by hand): every action and
+  undo path checked by `innerWidth`, `innerHeight`, `devicePixelRatio`, touch, colour scheme and reduced
+  motion; a take-over and a failure at each command; a failed undo retried at the next read; a command
+  that answers only after 7 s; and a stopped background whose successor put the page back and said so.
+- `describe.browser.test.mjs` passes with the extension's own phone setting on (scale 2, touch).
+- Firefox ran `testing.js` in a page with the same result shapes; the Firefox add-on itself has not run
+  these actions.
+
+## Where the code is
+
+- `web/browser-extension/testing.js`: the read-only measures in the page.
+- `web/browser-extension/guard.js`: argument and selector checks, presets, settings state, pixel sampling.
+- `web/browser-extension/core.js`: the actions, the undo records, the sweeps and the take-over.
+- `web/browser-extension/driver-cdp.js`: the Chrome commands with their time limit, and the attach.
+- `web/browser-extension/driver-dom.js` and `page.js`: the Firefox side.
+- `web/browser-extension/overlay.js`: the bar's setting label.

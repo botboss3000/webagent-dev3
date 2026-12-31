@@ -160,7 +160,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.18.0', browser);
+    assert.equal(manifest.version, '0.18.1', browser);
     // The version the server is told is this code's own, equal to both manifests (0.17.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
@@ -233,7 +233,9 @@ test('only a tab opened from the agent tab during its own action, outside a take
   before(source, 'candidates.set(tab.id', "session.get('paused').then");
   assert.match(source, /if \(paused\) dropCandidates\(\);/);
   // Paused before the page settings are put back (0.18.0): no input goes out during the undo.
-  assert.match(source, /await session\.set\('paused', paused\);\n  if \(paused\) await undoAll\('the person took over'\);/);
+  assert.match(source, /await session\.set\('paused', paused\);\n[^\n]*\n  if \(paused\) await markAll\('the person took over'\);/);
+  // The undo runs behind the answer to the person, never awaited (0.18.1).
+  assert.match(source, /markAll\('the person took over'\);\n(?:[^\n]*\n){2}  if \(paused\) undoAll\('the person took over'\)\.catch\(\(\) => \{\}\);\n(?:[^\n]*\n){2}  await Promise\.race\(\[sleep\(REPAINT_WAIT_MS\)/);
   assert.match(source.slice(source.indexOf('async function decideNewTab')), /if \(await session\.get\('paused'\)\) return null;/);
   assert.match(source, /try \{\n    const output = await actIn\(args, rules\);[\s\S]{0,900}?\n  \} finally \{\n    acting = null;/);
   // Only this action's candidates are waited for; late news goes only to the same chat.
