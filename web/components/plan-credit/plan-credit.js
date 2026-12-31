@@ -1,18 +1,18 @@
 // Top-ups: prepaid credit for model use past what a plan includes. The buyer picks an amount; beside it
 // stands the model use each plan includes.
 //
-//   mountPlanCredit(host, { content, plans, own, balance, action, touch })
+//   mountPlanCredit(host, { content, plans, own, balance, owed, action, touch })
 //
 // `host` is the plan cards' element, whose width it follows. `content` is `credit` and `plans` the plans from
 // loadPlans() (plan-cards/plan-data.js), `own` the id of the person's plan, `balance` their credit in cents
-// (absent: not shown), and `action(amount)` says what the button does: {label, disabled, href, onClick(button)}.
+// (absent: not shown), `owed` what they owe in cents (shown above 0), and `action(amount)` says what the button does: {label, disabled, href, onClick(button)}.
 // `amount` is in dollars, or 'other' for an amount the buyer types on the payment page.
 
 import { icon } from '../icon/icon.js';
 import { node, planButton } from '../plan-cards/plan-cards.js';
 import { money } from '../plan-cards/plan-words.js';
 
-export function mountPlanCredit(host, { content, plans, own, balance, action, touch = () => {} }) {
+export function mountPlanCredit(host, { content, plans, own, balance, owed, action, touch = () => {} }) {
   const root = node('section', 'plan-credit'), head = node('div', 'plan-credit-head'), title = node('h2', 'plan-credit-title', content.title);
   title.id = 'plan-credit-title'; root.setAttribute('aria-labelledby', title.id);
   head.append(title);
@@ -44,6 +44,8 @@ export function mountPlanCredit(host, { content, plans, own, balance, action, to
   }
   const grid = node('div', 'plan-credit-grid');
   grid.append(pick, included);
-  root.append(head, node('p', 'plan-credit-lead', content.lead), grid);
+  root.append(head, node('p', 'plan-credit-lead', content.lead));
+  if (owed > 0) root.append(node('p', 'plan-credit-owed', `You owe ${money(owed)}. Your next purchase pays this first.`));
+  root.append(grid);
   draw(); host.append(root);
 }

@@ -282,9 +282,12 @@ impl Retries {
     }
 
     /// Looks at a `row` of [`Self::closed_rows`] again in a later pass, because its run could not
-    /// be read.
-    pub fn closed_later(&mut self, row: Row) {
-        self.closed.push_back(row);
+    /// be read at `now`; not once its wait is over.
+    pub fn closed_later(&mut self, row: Row, now: u64) {
+        let since = u64::try_from(row.since).unwrap_or(0);
+        if now.saturating_sub(since) < EXPIRY {
+            self.closed.push_back(row);
+        }
     }
 }
 

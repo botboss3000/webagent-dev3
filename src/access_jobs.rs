@@ -185,7 +185,7 @@ pub(crate) async fn resume_waiting_runs(
             let checked = webagent_boundary::future(stop_if_closed(app, &row, now)).await;
             if let Err(error) = checked {
                 tracing::warn!(run = %row.run_id, %error, "Models of a waiting run not checked");
-                retries.closed_later(row);
+                retries.closed_later(row, now);
             }
         }
     }
@@ -209,15 +209,29 @@ async fn waiting_run(app: &App, row: &Row, now: u64) -> anyhow::Result<Result<(A
 }
 
 /// Stops the waiting run of `row` when all its models are for administrators only now and its
-/// payer is none, and removes the row.
+/// payer is none, and removes the row. The row of someone who may no longer use the agent goes too.
 async fn stop_if_closed(app: &App, row: &Row, now: u64) -> anyhow::Result<()> {
-    match waiting_run(app, row, now).await? {
-        Ok((scoped, run)) => {
-            stop_closed(&scoped, row, run).await?;
-            Ok(())
-        }
-        Err(_) => Ok(()),
+    let Ok((scoped, run)) = waiting_run(app, row, now).await? else {
+        return Ok(());
+    };
+    if may_continue(&scoped, row, &run).await? {
+        stop_closed(&scoped, row, run).await?;
+    } else {
+        balance_wait::remove(&app.store.app_pool, row).await?;
     }
+    Ok(())
+}
+
+/// Whether the person the waiting `run` of `row` is for may still use its agent and its chat.
+async fn may_continue(app: &App, row: &Row, run: &Value) -> anyhow::Result<bool> {
+    let requester = run["requester_user_id"].as_str().unwrap_or(&row.account);
+    let sid = run["session_id"].as_str().unwrap_or_default();
+    let access = crate::shared_chat::live_access(&app.store, requester, sid, &row.agent_id).await?;
+    let lost = matches!(
+        access.refusal,
+        Some(Refusal::AccessLost | Refusal::AgentGone)
+    );
+    Ok(!lost && app.store.run_chat_exists(run).await?)
 }
 
 /// [`stop_if_closed`] for a `run` already read; whether it stopped.
@@ -244,15 +258,7 @@ async fn resume_waiting_run(app: &App, row: &Row, now: u64) -> anyhow::Result<St
         Ok(waiting) => waiting,
         Err(step) => return Ok(step),
     };
-    let requester = run["requester_user_id"].as_str().unwrap_or(&row.account);
-    let sid = run["session_id"].as_str().unwrap_or_default();
-    let access =
-        crate::shared_chat::live_access(&scoped.store, requester, sid, &row.agent_id).await?;
-    let lost = matches!(
-        access.refusal,
-        Some(Refusal::AccessLost | Refusal::AgentGone)
-    );
-    if lost || !scoped.store.run_chat_exists(&run).await? {
+    if !may_continue(&scoped, row, &run).await? {
         return Ok(Step::Remove);
     }
     let request = balance_wait::request_id(u64::try_from(row.wait)?);

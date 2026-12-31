@@ -36,14 +36,14 @@ test.after(async () => { await browser.close(); await new Promise((resolve) => s
 
 const OFFERS = [{ code: 'plus_month', kind: 'plus', label: 'Plus, monthly' }, ...['5', '20', 'other'].map((amount) => ({ code: 'credit_' + amount, kind: 'credit', label: amount }))];
 /** Opens the page for someone on `tier` ('guest' has no plan, 'signed-out' has no account). `asked` lists the requests that change something. */
-async function open({ width = 1280, theme = 'light-mode', tier = 'free', offers = OFFERS, billing = {} } = {}) {
+async function open({ width = 1280, theme = 'light-mode', tier = 'free', offers = OFFERS, billing = {}, refuse = null } = {}) {
   const touch = width < 500, context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
   const page = await context.newPage(), asked = [], failed = [];
   page.on('pageerror', (error) => failed.push(String(error)));
   await page.route('**/api/v3/**', (route) => {
     const request = route.request(), at = new URL(request.url()).pathname.replace('/api/v3', '');
     const send = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    if (request.method() !== 'GET') { asked.push([at, request.postDataJSON()]); return send({ url: origin + '/web/landing/landing.html' }); }
+    if (request.method() !== 'GET') { asked.push([at, request.postDataJSON()]); if (refuse) return send({ message: refuse }, 409); return send({ url: origin + '/web/landing/landing.html' }); }
     if (at === '/plans') return send({ plans: PLANS });
     if (at === '/auth/me' && tier !== 'signed-out') return send({ user_id: 'u', role: tier === 'guest' ? 'guest' : 'member', csrf_token: 'token' });
     if (tier === 'guest' || tier === 'signed-out') { failed.push('a guest asked for ' + at); return send({ error: 'Not for guests' }, 403); }
@@ -126,6 +126,30 @@ test('Each amount buys its own top-up, and is off when the billing service does 
   assert.equal(await page.locator(buy).isDisabled(), true);
   assert.deepEqual(asked, []);
   await close();
+});
+
+test('What is owed, test mode and a refused purchase are where the buyer looks', { timeout: 60000 }, async () => {
+  const buy = '.plan-credit-buy .plan-button', refuse = 'Billing is not available for this account yet.';
+  for (const width of [1280, 390]) {
+    const { page, asked, close } = await open({ width, refuse, billing: { test_mode: true, summary: { credit_cents: 0, owed_cents: 700, purchases_blocked: false } } });
+    assert.equal(await page.locator('.plan-credit-owed').textContent(), 'You owe $7. Your next purchase pays this first.');
+    assert.equal(await page.locator('.plans-test').isVisible(), true);
+    assert.deepEqual([(await see(page)).wide, (await see(page)).cut], [0, []]);
+    await page.click(buy);
+    await page.waitForFunction((text) => document.querySelector('.plans-status').textContent === text, refuse);
+    const line = await page.locator('.plans-status').evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+    assert.equal(line, true, 'the reason is in view');
+    assert.equal(await page.locator(buy).isDisabled(), false);
+    assert.equal(asked.length, 1);
+    await close();
+  }
+  // Nothing owed, real money, or nothing for sale: neither line.
+  for (const options of [{}, { offers: [], billing: { test_mode: true } }]) {
+    const { page, close } = await open(options);
+    assert.equal(await page.locator('.plan-credit-owed').count(), 0);
+    assert.equal(await page.locator('.plans-test').isVisible(), false);
+    await close();
+  }
 });
 
 test('Each person gets the buttons that make sense for them', { timeout: 60000 }, async () => {

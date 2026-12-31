@@ -86,7 +86,7 @@ run again (`crates/modules/engine/src/balance_wait.rs`):
   That id is refused unless the run still waits under this number, so a run continues once, also after
   a crash between the Resume and the removal of its row.
 - **As whom:** the person the run is for, a guest or someone in a shared chat too. Whoever may no
-  longer use the agent or the chat is not continued.
+  longer use the agent or the chat is not continued: the row is removed and the run stays paused.
 - **24 hours.** After that the row is removed and only a person continues the run, with Resume.
 - **It does not wait** when no balance helps (`AdminsOnly`: only models closed to the payer are left; on
   the Designer also a model its owner connected while catalog models are allowed), while a tool's effect is uncertain, or as one tool call of an

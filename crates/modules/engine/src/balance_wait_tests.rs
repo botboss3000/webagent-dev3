@@ -174,10 +174,12 @@ async fn closed_models_are_looked_for_once_for_each_change() {
     let mut rows = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
     let row = rows.pop().unwrap();
     let run = row.run_id.clone();
-    retries.closed_later(row);
-    let again = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
+    retries.closed_later(row, 1_000 + EXPIRY - 1);
+    let mut again = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].run_id, run);
+    // Its wait is over: it does not come back.
+    retries.closed_later(again.remove(0), 1_000 + EXPIRY);
     let none = retries.closed_rows(&pool, &owner, (4, true)).await.unwrap();
     assert!(none.is_empty());
 }

@@ -40,6 +40,8 @@ account ([billing.md](billing.md#what-people-see)). The page buys Plus by the of
 offer whose `code` is `credit_` and the dollars (`credit_20`). **Other** buys `credit_other`: the buyer types the amount on the
 payment page. An amount in `plans.json` without such an offer has a button that stays off. With no offers at all these
 buttons are off and the page says that plans cannot be bought on this server; while buying is paused for the account it says that.
+What the person owes stands above the top-ups, with the words that the next purchase pays it first. While billing is in test
+mode and something is for sale, the page says so above the cards. The reason of a refused purchase is scrolled into view.
 
 ## What is mock data
 

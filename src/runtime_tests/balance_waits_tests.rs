@@ -602,6 +602,29 @@ async fn a_failed_read_keeps_the_row() {
     w.server.abort();
 }
 
+/// While the payer is still refused, the look for closed models drops the row of someone who may
+/// no longer use the agent, instead of failing on it in every pass.
+#[tokio::test]
+async fn a_person_without_access_is_not_looked_at_again() {
+    let w = waiting().await;
+    let (theirs, user, _, run) = w.members_wait("waits-left").await;
+    let mut retries = Retries::default();
+    let mut pass = async || {
+        crate::access_jobs::resume_waiting_runs(&w.app, &mut retries, crate::now())
+            .await
+            .unwrap()
+    };
+    assert_eq!(pass().await, 0);
+    assert_eq!(w.listed().await, [1]);
+    // Left for good; access that may come back keeps its row until the wait is over.
+    w.app.store.leave_agent(&user, &w.agent).await.unwrap();
+    close_the_model(&w.app).await;
+    assert_eq!(pass().await, 0);
+    assert!(w.listed().await.is_empty());
+    assert_eq!(status_of(&theirs, &run).await, "paused");
+    w.server.abort();
+}
+
 /// Stopping a chat also ends the waiting run of a helper chat it started.
 #[tokio::test]
 async fn stop_ends_the_waiting_run_of_a_helper_chat() {

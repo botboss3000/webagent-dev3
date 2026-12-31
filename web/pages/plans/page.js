@@ -40,12 +40,14 @@ export async function start(mount) {
   // Nothing is for sale without a working billing connection, or while buying is paused for this account.
   const connected = Boolean(billing?.configured && billing.connected), paused = Boolean(connected && billing.summary?.purchases_blocked);
   const offers = connected && !paused ? billing.offers || [] : [];
+  $('test').hidden = !(billing?.test_mode && offers.length);
   const own = plans.findIndex((plan) => plan.id === mine?.tier);
 
   async function open(body, button, offer = null) {
     button.disabled = true; status.textContent = 'Opening…';
     try { const { url } = await api('/billing/link', 'POST', body); status.textContent = ''; rememberPayment(me.user_id, offer, { plan: mine, billing }); location.assign(url); }
-    catch (error) { status.textContent = error.data?.message || 'Billing is unavailable right now.'; }
+    // The line stands below the table of every limit, out of sight of the button.
+    catch (error) { status.textContent = error.data?.message || 'Billing is unavailable right now.'; status.scrollIntoView({ block: 'center' }); }
     finally { button.disabled = false; }
   }
   /** A top-up's button: the billing service sells $20 as `credit_20`, and another amount as `credit_other`. */
@@ -75,7 +77,7 @@ export async function start(mount) {
     const offer = offers.find((o) => o.kind === plan.id);
     return { label: 'Upgrade to ' + plan.name, kind: at === own + 1 ? 'primary' : '', disabled: !offer, onClick: (button) => open({ offer: offer.code }, button, offer) };
   } });
-  if (credit) mountPlanCredit(element, { content: credit, plans, own: plans[own]?.id, touch, balance: billing?.summary?.credit_cents, action: topUp });
+  if (credit) mountPlanCredit(element, { content: credit, plans, own: plans[own]?.id, touch, balance: billing?.summary?.credit_cents, owed: billing?.summary?.owed_cents, action: topUp });
   mountPlanLimits(element, plans);
   if (!guest && own >= 0 && !offers.length) status.textContent = paused ? 'Buying is paused for this account. Contact the administrator.' : 'Plans cannot be bought on this server yet.';
 }

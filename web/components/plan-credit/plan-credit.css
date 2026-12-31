@@ -4,6 +4,7 @@
 .plan-credit-title { margin: 0; font: 400 30px/1.1 var(--plan-serif, 'Instrument Serif', Georgia, serif); }
 .plan-credit-balance { margin-left: auto; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .plan-credit-lead { max-width: 68ch; margin: 6px 0 14px; font-size: 14px; line-height: 1.5; color: var(--fg-2); text-wrap: pretty; }
+.plan-credit-owed { margin: 0 0 14px; font-size: 14px; font-weight: 600; color: var(--danger); }
 .plan-credit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .plan-credit-card { display: flex; flex-direction: column; min-width: 0; padding: 20px 22px 22px; border-radius: calc(22px * var(--radius-scale)); background: var(--bg-elev); box-shadow: 0 0 0 var(--border-width) color-mix(in oklab, var(--border) 60%, transparent); }
 .plan-credit-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 650; line-height: 1.3; }
