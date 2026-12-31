@@ -121,6 +121,13 @@ try{
   // A number is typed in its cell.
   await cell('own','limit').getByRole('button').click();await cell('own','limit').locator('input').fill('180k');await page.keyboard.press('Enter');
   await page.waitForFunction(()=>window.calls.limit===180000);
+  // A press outside an open field only ends the editing; the next one opens the other field.
+  await cell('own','limit').getByRole('button').click();await cell('own','limit').locator('input').waitFor();
+  await cell('shared','limit').getByRole('button').click();
+  assert.equal(await page.locator('.mt-cell-field').count(),0,where+': only ended');
+  await cell('shared','limit').getByRole('button').click();
+  assert.equal(await cell('shared','limit').locator('input').count(),1,where+': the next press opens');
+  await page.keyboard.press('Escape');
   // Delete asks first and is offered for the caller's own model only.
   const ask=page.getByRole('dialog',{name:'Delete “Fixture own” from My Models?'});
   await cell('own','delete').getByRole('button').click();

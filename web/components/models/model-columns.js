@@ -26,6 +26,33 @@ export function typedNumber(text) {
   return match ? Math.round(Number(match[1]) * ({ k: 1e3, m: 1e6 }[match[2].toLowerCase()] || 1)) : NaN;
 }
 
+/** While `input` is open, a press outside it only ends the editing (`end()`): it opens, presses or drags
+ * nothing under it, as with an open popover. A finger ends it with a tap, so a swipe still scrolls.
+ * Returns the function that stops watching. */
+function endOnPressOutside(input, end) {
+  const press = event => {
+    if (event.target === input || event.button > 0) return;
+    const touch = event.pointerType === 'touch';
+    const swallow = click => { stop(); click.preventDefault(); click.stopPropagation(); if (touch) end(); };
+    const stop = () => {
+      document.removeEventListener('click', swallow, true);
+      document.removeEventListener('pointerup', lapse, true);
+      document.removeEventListener('pointercancel', stop, true);
+      document.removeEventListener('pointerdown', stop, true);
+    };
+    const lapse = () => setTimeout(stop, 400);   // a press that ends in no click
+    event.preventDefault();
+    event.stopPropagation();
+    document.addEventListener('click', swallow, true);
+    document.addEventListener('pointerup', lapse, true);
+    document.addEventListener('pointercancel', stop, true);
+    document.addEventListener('pointerdown', stop, true);
+    if (!touch) end();
+  };
+  document.addEventListener('pointerdown', press, true);
+  return () => document.removeEventListener('pointerdown', press, true);
+}
+
 export function createModelCells(api) {
   const editable = api.editable;
 
@@ -72,7 +99,8 @@ export function createModelCells(api) {
     }
   }
 
-  /** Swaps `shown` for a field in `host`: Enter or leaving it commits, Escape puts `shown` back. */
+  /** Swaps `shown` for a field in `host`: Enter or leaving it commits, Escape puts `shown` back. A press
+   * outside only leaves it; the next one does what it says. */
   function field(host, shown, { value, placeholder = '', name, numeric = false, commit }) {
     const input = node('input', 'ac-input mt-cell-field' + (numeric ? ' is-number' : ''));
     Object.assign(input, { type: 'text', autocomplete: 'off', placeholder, value, maxLength: 120 });
@@ -86,6 +114,7 @@ export function createModelCells(api) {
     const finish = keep => {
       if (done) return;       // Escape, then the blur that follows it
       done = true;
+      unwatch();
       const text = input.value.trim();
       input.replaceWith(shown);
       host.classList.remove('is-editing');
@@ -97,6 +126,7 @@ export function createModelCells(api) {
       else if (event.key === 'Escape') { event.preventDefault(); finish(false); shown.focus?.(); }
     });
     input.addEventListener('blur', () => finish(true));
+    const unwatch = endOnPressOutside(input, () => finish(true));
     for (const type of ['click', 'pointerdown']) input.addEventListener(type, event => event.stopPropagation());
   }
 
