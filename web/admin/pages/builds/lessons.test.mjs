@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyText, normalizeView, slugId, candidateDraft, appendLesson, replaceLesson, retireLesson, validLesson,
+  applyText, normalizeView, slugId, candidateDraft, appendLesson, replaceLesson, retireLesson, bringBackLesson, validLesson,
 } from './lessons.js';
 
 const lesson = {
@@ -12,7 +12,8 @@ const lesson = {
 
 test('a view keeps its lists and defaults', () => {
   const view = normalizeView(null);
-  assert.deepEqual(view, {enabled: false, active: [], retired: [], broken: [], file_error: null, flagged: [], suggested: [], candidate_tasks: 3});
+  assert.deepEqual(view, {enabled: false, active: [], retired: [], broken: [], file_error: null, flagged: [], suggested: [],
+    missing: [], unanswered: [], candidate_tasks: 3});
   const filled = normalizeView({enabled: true, active: [lesson, null], suggested: [{key: 'test:x'}], broken: [{error: 'bad'}], file_error: 'broken file'});
   assert.equal(filled.active.length, 1);
   assert.equal(filled.suggested.length, 1);
@@ -23,7 +24,7 @@ test('a view keeps its lists and defaults', () => {
 
 test('when it applies names the moments and the matching fields', () => {
   const text = applyText(lesson);
-  assert.match(text, /when a task begins or first edits files/);
+  assert.match(text, /when a task begins or edits files/);
   assert.match(text, /when a check or release fails/);
   assert.match(text, /Files: web\/chat\/core\/reply-panel\*/);
   assert.match(text, /Tests: reply panel mobile dark/);
@@ -65,6 +66,14 @@ test('lessons are appended, replaced and retired without mutating the input', ()
   assert.equal(retired.lessons[1].retired_reason, 'The check names the fix now.');
   assert.throws(() => retireLesson(replaced, 'route-row', '   '), /Say why/);
   assert.throws(() => replaceLesson(replaced, 'missing', {hint: 'x'}), /no longer in the file/);
+});
+
+test('a lesson brought back is active again without its retired reason', () => {
+  const config = {lessons: [{...lesson, state: 'retired', retired_reason: 'Automatic: its files are gone.'}]};
+  const [back] = bringBackLesson(config, lesson.id).lessons;
+  assert.equal(back.state, 'active');
+  assert.equal('retired_reason' in back, false);
+  assert.equal(config.lessons[0].state, 'retired');
 });
 
 test('lesson validation needs a hint, a match field and no skip-check wording', () => {

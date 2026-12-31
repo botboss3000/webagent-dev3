@@ -52,6 +52,7 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
             "prepare_dependency_cache",
             "production_request",
             "lesson_flag",
+            "lesson_answer",
             "stack_alone",
             "withdraw",
         ],

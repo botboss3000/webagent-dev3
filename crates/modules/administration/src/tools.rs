@@ -107,6 +107,7 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     ("stack_alone", &[]),
     ("withdraw", &[]),
     ("lesson_flag", &["lesson_id", "reason", "proof"]),
+    ("lesson_answer", &["answers", "missing"]),
     ("review", &[]),
     ("reservations", &[]),
     ("reserve", &["paths", "expected_revision", "expected_epoch"]),

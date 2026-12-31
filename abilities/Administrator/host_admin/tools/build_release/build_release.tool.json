@@ -16,7 +16,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["check", "check_release_cancel", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "dispute", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request", "lesson_flag", "stack_alone", "withdraw"]
+        "enum": ["check", "check_release_cancel", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "dispute", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request", "lesson_flag", "lesson_answer", "stack_alone", "withdraw"]
       },
       "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
       "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
@@ -58,6 +58,8 @@
       "notes": {"type": "string", "maxLength": 4000},
       "summary": {"type": "string", "maxLength": 200},
       "lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80},
+      "answers": {"type": "array", "minItems": 1, "maxItems": 60, "items": {"type": "object", "properties": {"lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80}, "answer": {"type": "string", "enum": ["helped", "not_needed", "wrong"]}, "reason": {"type": "string", "maxLength": 500}}, "required": ["lesson_id", "answer"], "additionalProperties": false}},
+      "missing": {"type": "string", "maxLength": 500},
       "proof": {"type": "string", "minLength": 4, "maxLength": 500}
     },
     "required": ["action"],
@@ -73,7 +75,8 @@
       "wait": "wait takes job_id, or none to follow your task's queued claim request. When nothing else is left, end your turn: a notice resumes you.",
       "withdraw": "withdraw takes broker_id of a task whose release still waits in the queue: the release leaves the queue and the task opens for edits. Finished again within 4 hours it takes its old queue place; other builds go ahead meanwhile. A release that already runs is refused.",
       "stack_alone": "stack_alone takes broker_id of your stacked task: release its waiting release alone, without the work of the task it is stacked on. Send it only when the user answered yes to the board's \"Release alone?\" question.",
-      "lesson_flag": "lesson_flag takes task_id, lesson_id, reason (10 to 500 characters) and proof (job:<id> of the task, file:<path>:<line>, or error:<text>): report a hint the task was shown as wrong or misleading."
+      "lesson_flag": "lesson_flag takes task_id, lesson_id, reason (10 to 500 characters) and proof (job:<id> of the task, file:<path>:<line>, or error:<text>): report a hint the task was shown as wrong or misleading.",
+      "lesson_answer": "lesson_answer takes task_id with answers (objects of lesson_id, answer and reason) and optional missing. answer is helped, not_needed (it did not apply) or wrong, which needs a reason of at least 10 characters. missing names a lesson you added or what a hint should have said; leave it out when nothing was missing. Answer once your release is live; without answers it lists the hints still open."
     }
   }
 }

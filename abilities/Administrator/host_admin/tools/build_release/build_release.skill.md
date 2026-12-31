@@ -20,6 +20,7 @@ ignored with a one-line `warning` instead of refused.
 | `prepare_dependency_cache`, `retry_verified_failed_release`, `retry_packaging_release` | for "Verified runtime dependency bases unavailable": cache refresh, then retry with `job_id`, `expected_revision`, `expected_epoch` |
 | `production_request` | optional `bump`, `notes`; an administrator approves it on the Builds page |
 | `lesson_flag` | `task_id`, `lesson_id`, `reason` (10 to 500 characters), `proof` (`job:<id>`, `file:<path>:<line>` or `error:<text>`): report a hint that was wrong or misleading |
+| `lesson_answer` | `task_id`, `answers` (`lesson_id`, `answer`: `helped`, `not_needed` or `wrong` with a `reason`), optional `missing`: which shown hints helped |
 
 ## Build lessons
 
@@ -27,6 +28,9 @@ A broker reply can carry `lessons`: short hints from earlier mistakes, with `les
 Read a fitting hint and follow it. If it is wrong or misleading, flag it once with
 `action=lesson_flag` (the task must have been shown that lesson; use a job of the task as proof
 when you can). Other sessions see the hint marked flagged; your words stay private.
+
+Once your release is live, its result names the hints you have not answered (`lessons_to_answer`). Answer them all in one
+`action=lesson_answer`: hints that never help are retired by these answers. Nothing waits for them.
 
 ## Checks, in order
 

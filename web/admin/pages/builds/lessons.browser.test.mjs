@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(new URL('../../../..', import.meta.url).pathname);
 
-// The Builds page Lessons row in the shared card of expandable rows: three lists inside, every button, plain text
+// The Builds page Lessons row in the shared card of expandable rows: its lists, every button, plain text
 // safety, phone and desktop. The fixture serves the real module, styles and a stateful mock of the four administrator routes.
 
 const lessonA = {
@@ -27,6 +27,12 @@ const lessonD = {
   id: 'gallery-manifest', hint: 'Added a component folder? Add its manifest entry.',
   moments: ['failure'], paths: [], tests: ['the gallery lists exactly the component folders on disk'],
   errors: [], evidence: ['job:job4444dddd'], state: 'active', approved_by: 'admin', approved_at: '2026-12-29', review_after: '2027-02-16',
+};
+
+const lessonE = {
+  id: 'old-files', hint: 'Changing the old panel? Run its test.',
+  moments: ['edit'], paths: ['web/old/*'], tests: [], errors: [], evidence: ['job:job5555eeee'], state: 'retired',
+  retired_reason: 'Automatic: none of its files exist any more.', approved_by: 'admin', approved_at: '2026-12-29', review_after: '2027-02-16',
 };
 
 function initialState() {
@@ -59,17 +65,19 @@ function initialState() {
       {key: 'test:checkout_catalog_loads_with_unique_valid_settings', source: 'failure', example: 'job:job8888bbbb',
         examples: ['job:job8888bbbb', 'audit:aud-42'], task_count: 5, first_at: 1798402000, last_at: 1798502000, state: 'new', note: ''},
     ],
-    failList: false, fileError: null, broken: [],
+    failList: false, fileError: null, broken: [], missing: [], unanswered: [],
     puts: [], decisions: [], candidatePosts: [],
   };
 }
 
 function viewOf(state) {
-  const withStats = lesson => ({...lesson, ...(state.stats[lesson.id] || {shown: 0, helped: 0, flags: 0}), outdated: []});
+  const withStats = lesson => ({...lesson, outdated: [], ...(state.stats[lesson.id] || {shown: 0, helped: 0, flags: 0})});
   return {
     enabled: state.config.enabled,
     active: state.config.lessons.filter(lesson => lesson.state === 'active').map(withStats),
-    retired: state.config.lessons.filter(lesson => lesson.state !== 'active'),
+    retired: state.config.lessons.filter(lesson => lesson.state !== 'active')
+      .map(lesson => ['old-files', 'by-hand'].includes(lesson.id) ? {...lesson, auto_retired: {kind: 'files', at: 1798500000}} : lesson),
+    missing: state.missing, unanswered: state.unanswered,
     broken: state.broken || [], file_error: state.fileError || null,
     flagged: state.flags, suggested: state.candidates.filter(item => item.state === 'new' && item.task_count >= 3),
     candidate_tasks: 3,
@@ -348,6 +356,36 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('.build-lessons > summary .build-retained-count').textContent), '3',
       'active count after adding a lesson on ' + label);
     await fits(page, 'final ' + label);
+
+    // Answers: counts and the outdated mark on an active lesson, what sessions missed, unanswered releases, and Bring back.
+    const answered = initialState();
+    answered.config.lessons = [lessonA, lessonE, {...lessonE, id: 'by-hand', retired_reason: 'Retired by a person.'}];
+    answered.flags = [];
+    answered.candidates = [];
+    answered.stats = {'reply-panel-layout': {shown: 12, helped: 4, not_needed: 6, wrong: 1, flags: 0, outdated: ['old_rule_name']}};
+    answered.missing = [{task_id: 'task-1', note: '<b>Say that the lock file needs an update.</b>', session: 'Chat E', at: 1798500000}];
+    answered.unanswered = [{task_id: 'task-2', session: 'Chat F', lessons: ['reply-panel-layout'], released_at: 1798500000}];
+    server.state = answered;
+    await page.goto(origin + '/fixture');
+    await page.waitForFunction(() => window.loaded);
+    await press(page, '.build-lessons > summary');
+    await until(page, () => document.querySelector('.build-lessons').open, 'answers row open');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.build-lessons-group:not([hidden])')].map(group => group.dataset.list)),
+      ['missing', 'active', 'retired', 'unanswered'], 'answer lists on ' + label);
+    const listText = name => page.evaluate(name => document.querySelector(`[data-list="${name}"]`).innerText, name);
+    assert.match(await listText('active'), /Shown 12 · Helped 4 · Didn't apply 6 · Wrong 1/);
+    assert.match(await listText('active'), /May be outdated, gone from the code: old_rule_name/);
+    assert.match(await listText('missing'), /<b>Say that the lock file/);
+    assert.match(await listText('retired'), /none of its files exist any more/);
+    assert.doesNotMatch(await listText('retired'), /Retired by a person/);
+    assert.match(await listText('unanswered'), /Chat F[\s\S]*Not answered: reply-panel-layout/);
+    await fits(page, 'answers ' + label);
+    await press(page, '[data-list="retired"] button[data-queue="restore"]');
+    await until(page, () => document.querySelector('[data-list="retired"]').hidden, 'brought back');
+    const back = answered.config.lessons.find(item => item.id === 'old-files');
+    assert.equal(back.state, 'active');
+    assert.equal('retired_reason' in back, false);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.build-lesson-active').length), 2);
 
     // A broken lesson file with no active lessons also flags the collapsed row.
     const broken = initialState();

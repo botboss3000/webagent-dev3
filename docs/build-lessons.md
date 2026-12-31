@@ -89,9 +89,8 @@ or what a hint should have said. Nothing waits for the answers.
 - **How:** `build_work action=lesson_answer` with `task_id`, `answers` (`lesson_id`, `answer`, `reason`) and `missing`, or
   `buildctl lessons --task TASK --answer ID=helped --answer ID=wrong:WHY --missing TEXT`. The reply's `to_answer` lists what
   is still open; without answers it only lists. Only the task's owner may answer, and only about lessons the task was shown.
-- **Who is asked:** an in-app agent reads `lessons_to_answer` in the status of its completed release until it has answered.
+- **Who is asked:** an in-app agent reads `lessons_to_answer` in the notice and status of its completed release until it has answered.
   Operators ask with `buildctl lessons --task TASK` after closing.
-- **From when:** in-app agents get the action with the release of task `hint-answers-app`; until then only `buildctl` can answer.
 - **What counts:** an answer belongs to the lesson as it was then. Changing its hint, files, tests, errors or moments starts
   the count again. Answers are kept a year.
 
@@ -135,7 +134,7 @@ Deciding a flag never edits the lesson file itself; the file keeps its digest fe
 The Builds page reads `build_work action=lesson_admin` (`op: list`, `flag_decide`,
 `candidate_state`, `collect`) and shows a collapsed **Lessons** row in the shared card of expandable
 rows below the build lanes, on phone and desktop. Its count is the number of active lessons, or
-**Error** when the read fails or the lesson file has a fault; inside are three administrator lists,
+**Error** when the read fails or the lesson file has a fault; inside are administrator lists,
 hiding empty ones:
 
 - **Reported as wrong** (open flags, with a count): hint, reason, proof, proof-job links, any
@@ -143,13 +142,14 @@ hiding empty ones:
 - **Suggested** (candidates with at least `candidate_tasks`, default 3 from
   `scheduler-defaults.json`, different tasks): key, count, examples, and Write a lesson, Fixed
   another way and Ignore buttons.
-- **Active**: hint, when it applies, `shown` (hints given), `helped` (answers saying so), `flags` (open) and review date,
-  with Change and Retire buttons. Retired lessons stay in the file with their
-  reason and are not listed on the page.
+- **Missing, say sessions**: what answers named as missing in the last 30 days.
+- **Active**: hint, when it applies, a "may be outdated" line with the names that are gone, `shown` (hints given), the
+  answers (`helped`, `not_needed` as "Didn't apply", `wrong`), `flags` (open) and review date, with Change and Retire buttons.
+- **Retired automatically**: lessons the broker retired, with the reason and a Bring back button. Lessons retired by a
+  person or a session stay in the file with their reason and are not listed.
+- **Released without answers**: tasks released in the last 14 days that left hints unanswered.
 
-The same reply also holds `not_needed` and `wrong` per lesson, `auto_retired` on lessons the broker retired, `unanswered`
-(tasks released in the last 14 days without all answers), `missing` (30 days) and `pruning` (the settings); the page does not
-show these yet. Shown lessons are kept 90 days in `shown`; flags stay while their lesson exists and for 90
+Shown lessons are kept 90 days in `shown`; flags stay while their lesson exists and for 90
 days after it is removed; candidates and their task rows are kept 180 days. A daily background
 scan (`lessons_tick`) reads top-level failed job receipts since its last run and revise findings
 from `coordination/audit.sqlite`; an operator can run it on request with `buildctl lessons

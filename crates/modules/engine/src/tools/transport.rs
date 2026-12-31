@@ -1013,10 +1013,12 @@ mod ack_tests {
             "build_work",
             &json!({"action":"lessons"})
         ));
-        assert!(!crate::tools::transport::broker_read(
-            "build_work",
-            &json!({"action":"lesson_flag"})
-        ));
+        for action in ["lesson_flag", "lesson_answer"] {
+            assert!(!crate::tools::transport::broker_read(
+                "build_work",
+                &json!({"action":action})
+            ));
+        }
     }
 
     /// #360: a broker read whose reply a restart cut off is asked once more; a change never.

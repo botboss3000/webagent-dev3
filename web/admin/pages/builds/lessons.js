@@ -1,12 +1,13 @@
 'use strict';
 // The Lessons row on the Builds page: hints the broker shows to builders when they are about to repeat a known
-// mistake. A collapsed row in the shared card of expandable rows, with three administrator lists inside, empty ones
-// hidden: reported as wrong (open flags), suggested candidates, and active lessons. Every saved change edits
+// mistake. A collapsed row in the shared card of expandable rows, with administrator lists inside, empty ones hidden:
+// reported as wrong (open flags), suggested candidates, what sessions missed, active lessons, lessons the broker
+// retired by itself, and released tasks that left hints unanswered. Every saved change edits
 // config/system/build-lessons.json through the administrator route; the broker re-reads the file without a build.
 // All build text is shown as plain text, never as HTML.
 import {cardButton} from './queue-order.js';
 
-export const MOMENT_TEXT = {edit: 'when a task begins or first edits files', failure: 'when a check or release fails'};
+export const MOMENT_TEXT = {edit: 'when a task begins or edits files', failure: 'when a check or release fails'};
 const SKIP_PHRASES = ['skip the check', 'skip a check', 'skip the tests', 'skip tests', 'ignore the check',
   'skip the audit', 'skip audit', 'bypass the audit', 'bypass approval', 'disable the audit', 'disable audit',
   'skip approval', 'do not run tests', "don't run tests"];
@@ -44,6 +45,8 @@ export function normalizeView(raw) {
     file_error: typeof source.file_error === 'string' && source.file_error ? source.file_error : null,
     flagged: list(source.flagged),
     suggested: list(source.suggested),
+    missing: list(source.missing),
+    unanswered: list(source.unanswered),
     candidate_tasks: Number.isFinite(source.candidate_tasks) ? source.candidate_tasks : 3,
   };
 }
@@ -102,6 +105,12 @@ export function retireLesson(config, id, reason) {
   return replaceLesson(config, id, {state: 'retired', retired_reason: clean});
 }
 
+export function bringBackLesson(config, id) {
+  const next = replaceLesson(config, id, {state: 'active'});
+  delete next.lessons.find(lesson => lesson.id === id).retired_reason;
+  return next;
+}
+
 export function validLesson(lesson) {
   const hint = String(lesson.hint || '').trim();
   if (!hint) throw Error('Write the hint.');
@@ -138,9 +147,12 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
   const lists = el('div', 'build-lessons-lists');
   const flaggedBox = listBox('flagged', 'Reported as wrong');
   const suggestedBox = listBox('suggested', 'Suggested');
+  const missingBox = listBox('missing', 'Missing, say sessions');
   const activeBox = listBox('active', 'Active');
+  const retiredBox = listBox('retired', 'Retired automatically');
+  const unansweredBox = listBox('unanswered', 'Released without answers');
   const errorsBox = listBox('errors', 'File errors');
-  lists.append(flaggedBox.box, suggestedBox.box, activeBox.box, errorsBox.box);
+  lists.append(flaggedBox.box, suggestedBox.box, missingBox.box, activeBox.box, retiredBox.box, unansweredBox.box, errorsBox.box);
   body.append(summary, status, editor, lists);
   root.append(bar, body);
 
@@ -255,9 +267,12 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
   function draw() {
     drawFlagged();
     drawSuggested();
+    drawMissing();
     drawActive();
+    drawRetired();
+    drawUnanswered();
     drawErrors();
-    const any = view.flagged.length || view.suggested.length || view.active.length || view.broken.length || view.file_error;
+    const any = [...lists.children].some(box => !box.hidden);
     root.hidden = !any && !editing;
     total.textContent = view.file_error || view.broken.length ? 'Error' : String(view.active.length);
     summary.textContent = [
@@ -429,6 +444,44 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
     }
   }
 
+  // Fills one list with plain text cards; `buttons` is optional.
+  function drawCards(box, rows, build) {
+    box.rows.replaceChildren();
+    box.box.hidden = !rows.length;
+    box.count.textContent = String(rows.length);
+    for (const row of rows) {
+      const {hint, line, meta, buttons = [], id = ''} = build(row);
+      const card = el('article', 'card build-lesson-card');
+      if (id) card.dataset.lesson = id;
+      card.append(el('p', 'build-lesson-hint', hint));
+      if (line) card.append(el('p', 'build-lesson-line', line));
+      if (meta) card.append(el('p', 'build-lesson-meta', meta));
+      if (buttons.length) card.append(actionButtons(buttons));
+      box.rows.append(card);
+    }
+  }
+
+  function drawMissing() {
+    drawCards(missingBox, view.missing, row => ({hint: row.note, meta: [row.session, timeText(row.at)].filter(Boolean).join(' · ')}));
+  }
+
+  // The broker starts each of its reasons with "Automatic:"; one a person retired after a Bring back is not listed.
+  function drawRetired() {
+    drawCards(retiredBox, view.retired.filter(lesson => lesson.auto_retired && String(lesson.retired_reason).startsWith('Automatic:')), lesson => {
+      const back = button('Bring back', 'restore', () => run(back, async () => {
+        await saveConfig(bringBackLesson(config || {}, lesson.id));
+        await refresh({quiet: true});
+        setStatus('Lesson is active again.');
+      }));
+      return {id: lesson.id, hint: lesson.hint, line: lesson.retired_reason, meta: timeText(lesson.auto_retired.at), buttons: [back]};
+    });
+  }
+
+  function drawUnanswered() {
+    drawCards(unansweredBox, view.unanswered, row => ({hint: row.session || row.task_id,
+      line: 'Not answered: ' + lines(row.lessons).join(', '), meta: 'Released ' + timeText(row.released_at)}));
+  }
+
   function drawActive() {
     const box = activeBox;
     box.rows.replaceChildren();
@@ -439,9 +492,14 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
       card.dataset.lesson = lesson.id;
       card.append(el('p', 'build-lesson-hint', lesson.hint));
       card.append(el('p', 'build-lesson-line', applyText(lesson)));
+      if (lines(lesson.outdated).length) {
+        card.append(el('p', 'build-lesson-warning', 'May be outdated, gone from the code: ' + lines(lesson.outdated).join(', ') + '.'));
+      }
       card.append(el('p', 'build-lesson-meta', [
         'Shown ' + Number(lesson.shown || 0),
         'Helped ' + Number(lesson.helped || 0),
+        "Didn't apply " + Number(lesson.not_needed || 0),
+        'Wrong ' + Number(lesson.wrong || 0),
         'Flags ' + Number(lesson.flags || 0),
         lesson.review_after ? 'Review by ' + lesson.review_after : '',
       ].filter(Boolean).join(' · ')));
