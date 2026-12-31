@@ -1094,6 +1094,25 @@
       "approved_by": "Widget plan R1 ladder+credentials+guard",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "ext-core-module-names",
+      "hint": "core.js is a module with many top-level names (labels, session, sleep…). Check a new top-level name with grep first, and check the file as a module (copy to .mjs, node --check): plain node --check misses a repeated const.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/core.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:039ffe88"
+      ],
+      "state": "active",
+      "approved_by": "Browser merge A - extension",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
