@@ -163,7 +163,9 @@ function jobProgress(group, detail) {
   const job = (detail?.task?.jobs || []).find(item => item.job_id === main.job_id);
   const live = isActive(main) && !asideOf(main);
   const age = live && job?.snapshot_at ? liveSeconds(0, job.snapshot_at, offset) : 0;
-  return {job, snapshot: job?.snapshot || {}, live, age, offset, snapshotAt: job?.snapshot_at};
+  // A kind of build with no earlier run to compare with has no usual time: the broker then sends {} instead of a range.
+  const known = job?.snapshot || {}, snapshot = {...known, job_normal: Array.isArray(known.job_normal) ? known.job_normal : null};
+  return {job, snapshot, live, age, offset, snapshotAt: job?.snapshot_at};
 }
 
 // How long one job of the task took, or a dash when it never started.
