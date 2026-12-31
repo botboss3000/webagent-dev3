@@ -147,6 +147,23 @@ try {
     assert.equal((await page.evaluate(() => window.sent)).text, 'Is this in stock?');
     assert.deepEqual([await button.getAttribute('aria-pressed'), await page.locator('.agent-browser-comment, .agent-browser-pointing').count(), await outline.isVisible(), await page.evaluate(() => window.gone)], ['false', 0, false, 2]);
     assert.equal(await page.getByRole('button', { name: 'See the chat' }).isVisible(), true);
+    // With the browser inside the chat it goes to, nothing leads there.
+    await page.evaluate(() => { document.body.dataset.session = 'c1'; window.state('https://site.example/', 'c1'); });
+    await button.click();
+    await press(60, 70);
+    await box.waitFor();
+    // That chat hears nothing of what happens in the box: a file attached here is not attached there too.
+    assert.deepEqual(await box.evaluate((host) => {
+      const heard = { box: [], chat: [] };
+      const names = ['chat:attach-files', 'chat:note', 'chat:new-session', 'chat:session-shelf', 'paste', 'dragover', 'dragleave', 'drop'];
+      for (const name of names) { host.addEventListener(name, () => heard.box.push(name)); document.body.addEventListener(name, () => heard.chat.push(name)); }
+      for (const name of names) host.querySelector('textarea').dispatchEvent(new CustomEvent(name, { bubbles: true }));
+      return [heard.box.length, heard.chat];
+    }), [8, []]);
+    await box.getByRole('button', { name: 'Send' }).click();
+    await page.getByRole('status').filter({ hasText: 'The answer comes in the chat.' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'See the chat' }).isVisible(), false);
+    await page.evaluate(() => { delete document.body.dataset.session; });
 
     // The agent's tab: its own chat, with the number. The person's other open chat is not used.
     await page.evaluate(() => { window.setChat('one', 'c9'); window.state('https://site.example/', 'c1'); });

@@ -58,9 +58,11 @@ attachment limits) are on Modes and Models (Chat modes card) and Abilities (Tool
 `web/pages/agent/agent-models/chat-settings.js`.
 
 The Chat options row **Browser** (`web/chat/controls/browser/`, listed in `chat-footer.json`'s
-`controls.chat-options.items`) shows only when the agent's Browser Control setting is Both: the chat's browser,
-who chose it and the agent's reason, and the person's choice (server, own, or let the agent choose), sent to
-`PUT /api/v3/sessions/{id}/browser` (docs/roadmap/browser-control-merge.md).
+`controls.chat-options.items`) shows when the chat has tabs in the Browser page's browser or the agent's Browser Control
+setting is Both. Its view starts with a picture of each of those tabs; a press opens the tab in the chat
+([browser-page.md](../browser-page.md), "In the chat"). With Both, below them: the chat's browser, who chose it and the agent's
+reason, and the person's choice (server, own, or let the agent choose), sent to `PUT /api/v3/sessions/{id}/browser`
+(docs/roadmap/browser-control-merge.md).
 
 The Chat options row **Chat designer** (`web/chat/controls/chat-configurator/`, which keeps the
 control id `chat-configurator`, listed in `chat-footer.json`'s `controls.chat-options.items`) opens

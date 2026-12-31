@@ -1,6 +1,6 @@
-/* The Browser page (page.js): the browser fills the content area, above it its bar and tabs, below
+/* The browser on its page (page.js) and in a chat (web/chat/browser/stage.js). On the page it fills the content area, above it its bar and tabs, below
    it files and messages. */
-.content-body:has(.agent-browser),
+.content-body:has(.agent-page-body .agent-browser),
 #tab-agents.agent-page:has(.agent-browser),
 #agents-detail-panel:has(.agent-browser),
 .agent-page-body:has(.agent-browser) {
@@ -8,7 +8,7 @@
   flex-direction: column;
   min-height: 0;
 }
-.content-body:has(.agent-browser) { overflow: hidden; }
+.content-body:has(.agent-page-body .agent-browser) { overflow: hidden; }
 #tab-agents.agent-page:has(.agent-browser) { display: flex !important; } /* over page-compat.css */
 #tab-agents.agent-page:has(.agent-browser),
 #agents-detail-panel:has(.agent-browser),
@@ -78,7 +78,7 @@ button.agent-browser-place > svg { flex: none; }
 .agent-browser:has(.agent-browser-typing:focus-visible) .agent-browser-stage { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* On a phone the website reaches both edges; what is around it keeps a little room. */
 @media (max-width: 700px) {
-  .content-body:has(.agent-browser) { --page-pad-bottom: 0px; padding: 0; }
+  .content-body:has(.agent-page-body .agent-browser) { --page-pad-bottom: 0px; padding: 0; }
   .agent-browser { gap: 4px; }
   .agent-browser-bar, .agent-browser-tabs, .agent-browser-files { padding-inline: 8px; }
   .agent-browser-foot { padding: 0 8px max(4px, env(safe-area-inset-bottom)) 16px; }

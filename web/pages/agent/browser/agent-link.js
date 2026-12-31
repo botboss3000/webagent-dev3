@@ -2,6 +2,7 @@
 // (docs/browser-page.md, "The agent in this browser"). The app keeps one of these for all agents.
 // It asks the server for work only while a chat with the agent has a run going or the agent's
 // Browser page is shown, and not again until then once the agent uses another browser.
+import { liveRun } from '../../../chat/browser/place.js';
 import { isLiveRunStatus } from '../../../chat/core/run-status.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { csrf } from '../../../shell/api.js';
@@ -17,6 +18,8 @@ const TURN_MS = 30_000;
 const NOT_AGREED = 'The person did not allow this, so it was not done. Do not ask again for the same thing.';
 const BUSY = 'The person was still answering another question, so this was not done. Try it once more.';
 const PAGE = crypto.randomUUID();
+/** What the agent does in the browser for a chat, said to its card (web/chat/browser/card.js); '' when a call ended. */
+const tellChat = (agentId, chat, text) => document.dispatchEvent(new CustomEvent('agent-browser:doing', { detail: { agentId, chat, text } }));
 const later = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
 async function send(agentId, path, body) {
@@ -79,6 +82,7 @@ async function answer(agentId, userId, call, late) {
   let result;
   try { result = late ? { error: BUSY, started: false } : await perform(agentId, userId, call); }
   catch (error) { result = { error: error?.message || String(error), started: error?.started === true }; }
+  tellChat(agentId, call.session, '');
   if (!result) return;
   const { status } = await send(agentId, '/result', { id: call.id, ...result });
   if (status === 413) await send(agentId, '/result', { id: call.id, error: 'The page has too much to send at once.', started: true });
@@ -117,7 +121,7 @@ function followLinks(userId) {
 
 /** Starts it for the signed-in person; `agents()` lists their agents as the shell knows them. */
 export function linkAgentBrowser({ userId, agents }) {
-  /** The chats on this page: surface → { agentId, id, live }. */
+  /** The chats on this page: surface → { agentId, id, live, runs }. */
   const chats = new Map();
   let shown = null;
   /** Agents asked for now, and those that use another browser. */
@@ -137,6 +141,24 @@ export function linkAgentBrowser({ userId, agents }) {
     visible: !document.hidden,
   });
 
+  /** The run a call belongs to: a chat has one at work at a time. */
+  const runOf = (id) => liveRun([...chats.values()].find((chat) => chat.id === id && chat.live)?.runs ?? []);
+
+  /** The card of the browser in each chat on this page (web/chat/browser/card.js). */
+  const cards = new Map();
+  async function showCard(surface, agentId, id) {
+    cards.get(surface)?.destroy();
+    cards.delete(surface);
+    if (!id || !has(agentId) || surface.closest('[data-chat-preview]')) return;
+    const { mountChatBrowser } = await import('../../../chat/browser/card.js');
+    const chat = chats.get(surface);
+    if (!surface.isConnected || cards.has(surface) || chat?.id !== id) return;
+    const toPage = () => { window.location.hash = `#/agents/${encodeURIComponent(agentId)}/browser`; };
+    const card = mountChatBrowser({ surface, agentId, userId, chat: id, toPage });
+    cards.set(surface, card);
+    card.runs(chat.runs);
+  }
+
   async function follow(agentId) {
     if (!agentId || asking.has(agentId) || off.has(agentId) || !has(agentId)) return;
     asking.add(agentId);
@@ -146,13 +168,13 @@ export function linkAgentBrowser({ userId, agents }) {
         try { got = await send(agentId, '', here(agentId)); } catch { got = { status: 0 }; }
         if (got.status === 401 || got.status === 403 || got.body?.off) { off.add(agentId); break; }
         if (got.status !== 200) { await later(RETRY_MS); continue; }
-        if (got.body.call) await work(agentId, userId, got.body.call).catch((error) => console.warn('browser:', error?.message));
+        if (got.body.call) await work(agentId, userId, { ...got.body.call, run: runOf(got.body.call.session) }).catch((error) => console.warn('browser:', error?.message));
       }
     } finally { asking.delete(agentId); }
   }
 
   function update(surface, change) {
-    const chat = { agentId: '', id: '', live: false, ...chats.get(surface) };
+    const chat = { agentId: '', id: '', live: false, runs: [], ...chats.get(surface) };
     const next = { ...chat, ...change };
     chats.set(surface, next);
     // A new run may find another setting than the last one did.
@@ -165,11 +187,16 @@ export function linkAgentBrowser({ userId, agents }) {
     const agentId = String(detail.session?.agent_id || '');
     const chat = String(detail.session?.id || '');
     update(target, { agentId, id: chat });
+    void showCard(target, agentId, chat).catch((error) => console.warn('browser:', error?.message));
     if (!agentId || chatOf(agentId) === chat) return;
     setChat(agentId, chat);
     if (has(agentId)) void import('./page.js').then((page) => page.chatChanged(agentId, userId)).catch(() => {});
   });
-  document.addEventListener('chat:runs', ({ target, detail }) => update(target, { live: (detail.runs || []).some((run) => isLiveRunStatus(run.status)) }));
+  document.addEventListener('chat:runs', ({ target, detail }) => {
+    const runs = detail.runs || [];
+    update(target, { runs, live: runs.some((run) => isLiveRunStatus(run.status)) });
+    cards.get(target)?.runs(runs);
+  });
   document.addEventListener('agent-browser:shown', ({ detail }) => {
     shown = detail;
     off.delete(detail.agentId);

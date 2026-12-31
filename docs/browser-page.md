@@ -1,7 +1,7 @@
 ---
 status: living
-summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, what the server passes on, its limits, what is kept on the device, and how to update the engine
-covers: web/pages/agent/browser/*, web/chat/core/pointed.js, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
+summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, how a chat shows it, what the server passes on, its limits, what is kept on the device, and how to update the engine
+covers: web/pages/agent/browser/*, web/chat/browser/*, web/chat/controls/browser/*, web/chat/core/pointed.js, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
 ---
 
 # The Browser page of an agent
@@ -26,6 +26,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
 | Where the person may go, and the address bar of an agent kept to its sites | `sites.js` |
 | Which tab a link means, which one closes to make room, what is kept of them | `tabs.js` in the worker |
+| The browser inside a chat: its card, the pictures of its tabs, the browser over the conversation | `web/chat/browser/`: `card.js`, `pictures.js`, `stage.js`; `picture.js` makes the pictures in the worker |
 | Asking a website for its files | The server: a web page may not read other websites, so each request goes through `crates/modules/browser/relay` |
 
 The relay passes answers on unread and as the website packed them. It keeps nothing and does not log addresses.
@@ -93,6 +94,24 @@ window or on another device, which has a browser of its own, it opens the addres
   the browser, or when a page had not finished loading, the person opens it with Reload. A page that then fails or is stopped keeps its address, so Reload tries it again. Back and Forward start afresh.
 - The calls of one chat run one after another; other chats go on while one waits for the person's answer. Questions show one at a time and name the
   chat when it is another one. A call that waited 30 seconds behind another of its chat is not done, and the agent is told so.
+
+### In the chat
+
+A chat shows the browser of its agent itself, on every screen size, for an agent with Browser Control.
+
+- **The card**: one in each chat, in the transcript. It comes with the first browser call of a run, stays at the end while that run goes on and then keeps its
+  place there; a later run that uses the browser takes it along. It shows a small picture, the website and what the agent does. Which run: each tab
+  remembers the run that used it last (`run` in `tabs.js`), and the card shows the chat's tab with the newest one (`place.js`).
+- **Opened**: a press puts the browser over the conversation, with the message box free below it. Close, a phone's back press or another chat ends that; the browser runs on.
+  On a phone the message box of **Point** takes the place of the chat's own while it is open. What is attached or pasted in that box stays in it. The other button leads to the Browser page. There is one browser and one view of it, which moves: an open Browser page says that the chat
+  has it and offers **Show it here**, and gets it back when the chat closes it.
+- **Chat options → Browser** shows this chat's tabs as pictures, also when there is only one (the kept ones at once, newer ones when they are ready); a press opens that tab in the chat. With the Browser setting on
+  Both the same row also holds the choice of browser. Without tabs, and with another setting, there is no row.
+- **Pictures** are 320 pixels wide, at most one a second for each tab. None is made, and the last one is dropped, while a password, one-time code or card field
+  on the page has something in it, or when the page cannot be asked. A field is known by its type, names and label. A field inside a frame of another website is not recognised.
+- After a reload the card and the pictures come from what the device keeps; the browser starts only when it is needed.
+- In a window or on a device without the chat's tabs the card says so and opens the address there. It knows of them only from a link to the page
+  in the agent's reply, so without a link there is no card.
 
 ### Websites
 
@@ -174,7 +193,7 @@ A website that blocks the worker for 20 seconds is ended and the browser starts 
 
 Cookies and website data are kept only on the device, encrypted, separately for each person and agent (`store.js`,
 IndexedDB `agent-browser`). The key is one the browser does not let scripts read out. They stay after signing out, and
-only the same person sees them again. The addresses and titles of the open tabs are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
+only the same person sees them again. The addresses, titles and small pictures of the open tabs are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
 nothing. Downloaded files wait in the worker, at most 20 and 100 MB, until the person saves them or the browser ends.
 
 ## Page policy
@@ -198,6 +217,6 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
+`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

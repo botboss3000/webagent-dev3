@@ -1,9 +1,18 @@
 // The tabs of the Browser page (tabs.js): links, making room, and what is kept.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+import { handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
 
 const made = (id, chat, url, more = {}) => ({ id, chat, mine: false, used: id, seen: [url], kept: null, loaded: url, navigating: 0, tab: { url: () => url, title: () => 'T' + id, isDisposed: () => false }, ...more });
+
+test('when the tab of the newest run closes, the chat’s next tab stands for that run', () => {
+  const tabs = [made(1, 'c', 'https://a.example/', { run: { id: 'r1', at: 1 } }), made(2, 'c', 'https://b.example/', { run: { id: 'r2', at: 2 } }), made(3, 'd', 'https://c.example/')];
+  handDown(tabs, tabs[1]);
+  assert.equal(tabs[0].run.id, 'r2');
+  handDown(tabs, tabs[2]);
+  assert.equal(toKeep(tabs, tabs[0])[0].run.id, 'r2', 'and it is kept');
+  assert.equal(tabs[2].run, undefined);
+});
 
 test('a link shows its own tab, also after the tab went on, and never a stranger with the same number', () => {
   const tabs = [made(1, '', 'https://a.example/'), made(2, 'c', 'https://a.example/next', { seen: ['https://a.example/'] }), made(3, 'd', 'https://b.example/')];

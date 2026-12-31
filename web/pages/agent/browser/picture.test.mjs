@@ -1,0 +1,30 @@
+// No small picture is made of a page with a secret typed in (picture.js).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { holdsSecret } from './picture.js';
+
+const input = (type, value, more = {}) => ({ type, value, name: '', id: '', placeholder: '', getAttribute: (name) => more[name] ?? null, ...more });
+/** A tab whose page has these fields, run as the engine would run the page's script. */
+const tab = (fields, frames = [], shadow = null, words = {}) => {
+  const page = (inputs, iframes, all = []) => ({ querySelectorAll: (what) => ({ input: inputs, iframe: iframes, '*': all })[what], getElementById: (id) => (words[id] ? { textContent: words[id] } : null) });
+  const document = page(fields, frames.map((inside) => ({ get contentDocument() { if (!inside) throw Error('another website'); return page(inside, []); } })), shadow ? [{ shadowRoot: null }, { shadowRoot: page(shadow, []) }] : []);
+  return { evaluate: (code) => new Function('document', `return ${code}`)(document) };
+};
+
+test('a filled password, code or card field is a secret, an empty one is not', () => {
+  assert.equal(holdsSecret(tab([input('password', 'x')])), true);
+  assert.equal(holdsSecret(tab([input('password', ''), input('text', 'Paris')])), false);
+  assert.equal(holdsSecret(tab([input('text', 'x', { autocomplete: 'current-password' })])), true, 'a password shown in plain text');
+  assert.equal(holdsSecret(tab([input('text', '4111', { name: 'card-number' })])), true);
+  assert.equal(holdsSecret(tab([input('hidden', 'x', { name: 'otp' })])), false);
+  assert.equal(holdsSecret(tab([], [null, [input('password', 'x')]])), true, 'in a frame');
+  assert.equal(holdsSecret(tab([], [], [input('password', 'x')])), true, 'in a shadow root');
+  assert.equal(holdsSecret(tab([input('text', '4111', { name: 'f1', labels: [{ textContent: 'Card number' }] })])), true, 'named by its label only');
+  assert.equal(holdsSecret(tab([input('text', '123', { 'aria-labelledby': 'a b' })], [], null, { b: 'CVC' })), true);
+  assert.equal(holdsSecret(tab([input('text', 'Paris', { labels: [{ textContent: 'City' }] })])), false);
+});
+
+test('a page that cannot be asked counts as one with a secret', () => {
+  assert.equal(holdsSecret({ evaluate: () => { throw Error('busy'); } }), true);
+  assert.equal(holdsSecret({ evaluate: () => 5 }), true);
+});

@@ -4,6 +4,7 @@ import { forget, forgetAll, keep, readKept } from './store.js';
 const HANG_MS = 20_000;
 const CHECK_MS = 2000;
 const KEEP_MS = 5000;
+const PICTURES_MS = 10_000;
 /** How long the tabs of an app window that never came back are kept. */
 const WINDOW_MS = 30 * 24 * 3600_000;
 
@@ -27,9 +28,18 @@ const thisWindow = () => (known ??= (async () => {
   return { id, from };
 })());
 
+const tabsId = (id, ...of) => JSON.stringify([...JSON.parse(id), 'open page', ...of]);
+/** The tabs this window has kept of the browser `id`, also when it does not run. */
+export async function readTabs(id) {
+  const { id: here, from } = await thisWindow();
+  await forgetAll(tabsId(id).slice(0, -1) + ',', Date.now() - WINDOW_MS);
+  const tabs = await readKept(tabsId(id, here)) ?? (from ? await readKept(tabsId(id, from)) : undefined) ?? await readKept(tabsId(id));
+  return Array.isArray(tabs) ? tabs : [];
+}
+
 /**
  * One running browser. `id` names the person and the agent, `agent` the agent, `view()` gives the
- * size of the picture and `rules()` reads where the person may go (sites.js), before anything opens. The open tabs are kept too, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `file`, `dialog`,
+ * size of the picture and `rules()` reads where the person may go (sites.js), before anything opens. The open tabs are kept too, with a small picture of each, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `tabs`, `file`, `dialog`,
  * `refused`, `stopped`, `outdated` and `log` from the worker; `crashed` when a website blocked it and it starts again.
  */
 export class BrowserClient extends EventTarget {
@@ -41,13 +51,16 @@ export class BrowserClient extends EventTarget {
   #keeping = 0;
   #saved;
   #tabs;
+  /** Tab → its small picture. */
+  #pictures = new Map();
+  #picturing = 0;
   #writing = Promise.resolve();
   #ready = false;
 
   constructor(options) {
     super();
     this.#options = options;
-    this.onHide = () => { if (document.hidden) void this.save(); };
+    this.onHide = () => { if (document.hidden) { void this.save(); this.#keepPictures(); } };
     document.addEventListener('visibilitychange', this.onHide);
   }
 
@@ -66,15 +79,17 @@ export class BrowserClient extends EventTarget {
       return;
     }
     this.#saved ??= await readKept(this.#options.id);
-    const tabs = this.#tabs ?? await this.#readTabs();
+    const tabs = this.#tabs ?? await readTabs(this.#options.id);
     if (worker !== this.#worker) return;
-    this.#tabs = Array.isArray(tabs) ? tabs : [];
+    if (!this.#tabs) for (const { id, picture } of tabs) if (picture) this.#pictures.set(id, picture);
+    this.#tabs = tabs.map(({ picture, ...tab }) => tab);
     worker.onmessage = ({ data }) => {
       if (worker !== this.#worker) return;
       if (data.type === 'done') return this.#answered(data);
       if (data.type === 'ready') { this.#ready = true; this.#guard(); }
       if (data.type === 'state' && !data.state.loading) this.#keepSoon();
-      if (data.type === 'tabs') { this.#tabs = data.tabs; this.#keepTabs(); return; }
+      if (data.type === 'tabs') { this.#tabs = data.tabs; void this.#keepTabs(); this.#say('tabs'); return; }
+      if (data.type === 'picture') { this.#pictured(data); return; }
       if (data.type === 'broken') return this.#crashed();
       if (data.type === 'failed') this.#end('failed');
       this.#say(data.type, data);
@@ -119,17 +134,30 @@ export class BrowserClient extends EventTarget {
 
   // Each app window has its own tabs. The ones kept without a window are those of the window that
   // changed last: a new window starts with them.
-  #tabsId(...of) { return JSON.stringify([...JSON.parse(this.#options.id), 'open page', ...of]); }
-  async #readTabs() {
-    const { id, from } = await thisWindow();
-    await forgetAll(this.#tabsId().slice(0, -1) + ',', Date.now() - WINDOW_MS);
-    return await readKept(this.#tabsId(id)) ?? (from ? await readKept(this.#tabsId(from)) : undefined) ?? readKept(this.#tabsId());
+  #tabsId(...of) { return tabsId(this.#options.id, ...of); }
+  /** The open tabs as they are kept, each with its `picture` when there is one. */
+  tabs() { return this.#tabs && this.#tabs.map((tab) => ({ ...tab, picture: this.#pictures.get(tab.id) || '' })); }
+  #pictured({ tab, picture }) {
+    if (this.#pictures.get(tab) === picture) return;
+    this.#pictures.set(tab, picture);
+    this.#say('tabs');
+    this.#picturing ||= setTimeout(() => this.#keepPictures(), PICTURES_MS);
+  }
+  // Only this window's: a page that moves by itself does not make it the window that changed last.
+  #keepPictures() {
+    if (!this.#picturing) return;
+    clearTimeout(this.#picturing);
+    this.#picturing = 0;
+    this.#writing = this.#writing.then(async () => keep(this.#tabsId((await thisWindow()).id), this.tabs()));
   }
   #keepTabs() {
     this.#writing = this.#writing.then(async () => {
       const { id } = await thisWindow();
-      await keep(this.#tabsId(id), this.#tabs); // also none: this window has closed them
-      await (this.#tabs.length ? keep(this.#tabsId(), this.#tabs) : forget(this.#tabsId()));
+      const open = new Set(this.#tabs.map((tab) => tab.id));
+      for (const tab of this.#pictures.keys()) if (!open.has(tab)) this.#pictures.delete(tab);
+      const tabs = this.tabs();
+      await keep(this.#tabsId(id), tabs); // also none: this window has closed them
+      await (tabs.length ? keep(this.#tabsId(), tabs) : forget(this.#tabsId()));
     });
     return this.#writing;
   }
@@ -141,6 +169,8 @@ export class BrowserClient extends EventTarget {
     this.#end('cleared');
     this.#saved = {};
     this.#tabs = [];
+    this.#pictures.clear();
+    this.#say('tabs');
     await this.#writing;
     await forgetAll(this.#tabsId().slice(0, -1));
     await this.#keepTabs();
@@ -189,6 +219,8 @@ export class BrowserClient extends EventTarget {
     document.removeEventListener('visibilitychange', this.onHide);
     // A blocked worker does not answer; what was kept last stays.
     await Promise.race([this.save(), new Promise((done) => { setTimeout(done, 1500); })]);
+    this.#keepPictures();
+    await this.#writing;
     this.#end('closed');
   }
 }

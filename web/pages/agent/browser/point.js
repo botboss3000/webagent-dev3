@@ -40,8 +40,9 @@ async function mountBox(agent, id, onSent, say) {
   const host = node('agent-browser-comment');
   host.inert = true; // the chat takes the keyboard when it opens; not while nobody sees it
   host.dataset.chatSecondary = host.dataset.chatLockAgent = 'true';
-  // The chat itself is the one that is open; this box is no second one for the agent's calls (agent-link.js).
-  for (const name of ['chat:session', 'chat:runs']) host.addEventListener(name, (event) => event.stopPropagation());
+  // The chat itself is the one that is open; this box is no second one for the agent's calls (agent-link.js). It may stand
+  // inside that chat, which would take what is meant for this box as well: a file attached here, a new chat.
+  for (const name of ['chat:session', 'chat:runs', 'chat:attach-files', 'chat:note', 'chat:new-session', 'chat:session-shelf', 'paste', 'dragover', 'dragleave', 'drop']) host.addEventListener(name, (event) => event.stopPropagation());
   host.addEventListener('chat:sent', ({ detail }) => onSent(detail.sessionId));
   /** The chat writes why it did not open among its messages, and its box then sends nothing. */
   function opened() {
@@ -248,7 +249,8 @@ export function createPoint({ agent, element, stage, client, say }) {
     setTimeout(() => {
       off();
       const panel = document.getElementById('chat-panel');
-      if (panel?.offsetWidth && panel.dataset.session === chat) { say('Sent. The answer comes in the chat.'); return; }
+      // The browser may stand in that chat itself (chat/browser/stage.js).
+      if (element.closest('[data-session]')?.dataset.session === chat || (panel?.offsetWidth && panel.dataset.session === chat)) { say('Sent. The answer comes in the chat.'); return; }
       say('Sent. The answer comes in its chat.');
       open.hidden = false;
       open.onclick = () => {

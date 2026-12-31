@@ -430,6 +430,7 @@ export function createAgent(host) {
     entry.driver = 'agent';
     entry.mine = false;
     entry.used = Date.now();
+    entry.run = { id: call.run || '', at: Date.now() }; // '' when the page does not know the run yet
     entry.left = '';
     current.set(call.session, entry);
     if (performance.now() - host.personAt() > PERSON_MS) host.show(entry);

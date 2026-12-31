@@ -56,7 +56,8 @@ const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (byte
 const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
 
 /**
- * A browser with everything around it: { element, agent(call, answer), arrive(link), inChat(id), readAgain(), close() }. `element` may
+ * A browser with everything around it: { element, agent(call, answer), arrive(link), showTab(id),
+ * inChat(id), tabs(chat), readAgain(), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
  * (agent.js `run`) once the browser is ready. `chat` is the one the person has open, '' for none.
  */
@@ -250,6 +251,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
   client.addEventListener('crashed', () => { restarted = true; say('Starting the browser again…'); });
+  client.addEventListener('tabs', () => document.dispatchEvent(new CustomEvent('agent-browser:tabs', { detail: { agentId: agent } })));
   client.addEventListener('stopped', ({ detail }) => say(problemText(detail.problem), true));
   client.addEventListener('outdated', readAgain);
   client.addEventListener('refused', () => say(PROBLEMS.refused, true));
@@ -280,7 +282,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (!due || !element.dataset.ready) return;
     const what = due;
     due = null;
-    void go('visit', what).then((opened) => opened && what.element && point.again(what.element));
+    void go(what.show ? 'tab' : 'visit', what.show ? { id: what.show } : what).then((opened) => opened && what.element && point.again(what.element));
   }
   /** The person comes to the page, with the link that led here or null. */
   function arrive(link) {
@@ -288,6 +290,12 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (!link?.url) return;
     due = link;
     if (!again.hidden) start(); // it failed before; the link is another try
+    showDue();
+  }
+  /** The person chose the tab `id` in the chat. */
+  function pickTab(tab) {
+    due = { show: tab };
+    if (!again.hidden) start();
     showDue();
   }
   /** The person has the chat `id` open: its tabs come forward. */
@@ -443,13 +451,19 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   });
   let working = 0;
   async function agentCall(call, { yes, agreed }) {
+    const tell = (text) => document.dispatchEvent(new CustomEvent('agent-browser:doing', { detail: { agentId: agent, chat: call.session, text } }));
+    if (!element.dataset.ready) tell('The browser starts…');
     await ready();
     working++;
     element.dataset.agent = 'working';
-    say(`The agent ${DOING[call.args.action] || 'is working'}…`);
+    const doing = `The agent ${DOING[call.args.action] || 'is working'}…`;
+    say(doing);
+    tell(doing);
     try {
       const got = await client.call('agent', { call, yes, agreed });
-      say(got.ask ? 'The agent asks you something.' : '');
+      const asks = got.ask ? 'The agent asks you something.' : '';
+      say(asks);
+      if (asks) tell(asks);
       return got;
     } catch {
       // The worker ended under it, so nobody knows how far the website got.
@@ -465,7 +479,13 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     element,
     agent: agentCall,
     arrive,
+    showTab: pickTab,
     inChat,
+    /** The kept tabs, those of `chat` with a new picture when the browser can make one soon; undefined before they are read. */
+    async tabs(chat) {
+      if (chat && element.dataset.ready) await Promise.race([client.call('pictures', { chat }).catch(() => {}), new Promise((done) => { setTimeout(done, 1500); })]);
+      return client.tabs();
+    },
     readAgain,
     async close() {
       document.removeEventListener('visibilitychange', onReturn);

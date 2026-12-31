@@ -4,8 +4,9 @@
 import { createTinyBrowser, instantiate } from '../../../vendor/tinybrowser/engine.js';
 import { createRelay, hostOf } from './relay.js';
 import { createAgent, sameNode } from './agent.js';
+import { addressOf, blank, handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+import { holdsSecret, shrink } from './picture.js';
 import { createPointing } from './pointing.js';
-import { addressOf, blank, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
 import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
 
@@ -111,8 +112,8 @@ const ASLEEP = {
 function addTab(tab = ASLEEP, show = true) {
   // `driver` is who acts in the tab, `chat` the chat whose agent opened it (agent.js).
   // `mine`: the person opened it or acted in it last. `kept`: { url, title, ok } while it sleeps.
-  // `seen`: the addresses links were given for.
-  const entry = { id: nextTab++, navigating: 0, driver: 'person', chat: '', mine: false, kept: null, seen: [], used: Date.now(), nextRef: 1, dialogs: [], files: [], left: '' };
+  // `seen`: the addresses links were given for. `run`: { id, at }, the agent's run that used it last.
+  const entry = { id: nextTab++, navigating: 0, driver: 'person', chat: '', mine: false, run: null, kept: null, seen: [], used: Date.now(), nextRef: 1, dialogs: [], files: [], left: '' };
   attach(entry, tab);
   tabs.push(entry);
   if (show) active = entry;
@@ -155,9 +156,9 @@ function sleepUntil(most) {
 
 /** The tabs of the last time, not opened yet. After a website broke the browser (`reopen` false) none opens by itself. */
 function restore(kept, reopen) {
-  for (const { id, chat, mine, used, seen, url, title, ok, active: shown, inChat } of kept.slice(0, MAX_TABS)) {
+  for (const { id, chat, mine, used, run, seen, url, title, ok, active: shown, inChat } of kept.slice(0, MAX_TABS)) {
     const entry = addTab(ASLEEP, false);
-    Object.assign(entry, { id, chat, mine, used, seen, kept: { url, title, ok: ok && reopen } });
+    Object.assign(entry, { id, chat, mine, used, run, seen, kept: { url, title, ok: ok && reopen } });
     if (shown || !active) active = entry;
     if (shown) chatNow = inChat || '';
   }
@@ -212,6 +213,7 @@ function fit(tab) {
 }
 
 function closeTab(entry) {
+  handDown(tabs, entry);
   tabs = tabs.filter((item) => item !== entry);
   if (!entry.tab.isDisposed()) entry.tab.dispose();
   if (active === entry) active = lastUsed(tabs, entry.chat) || lastUsed(tabs) || addTab(context.createTab());
@@ -292,21 +294,54 @@ async function loop() {
     const now = performance.now();
     const rest = Math.max(40, paintCost * 2);
     const recent = now - changedAt < 700;
-    if ((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) await paint();
+    const late = active?.unpictured && now - active.picturedAt > PICTURE_MS; // the last change came too soon after a picture
+    if (((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) || late) await paint();
     if (recent) wait = Math.min(wait, rest);
     tell();
     await sleep(wait);
   }
 }
 
+/** The engine paints one picture at a time. */
+let painting = Promise.resolve();
+function render(entry) {
+  const turn = painting.then(() => entry.tab.render(view.width, view.height));
+  painting = turn.catch(() => {});
+  return turn.then(({ width, height, rgba }) => new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height));
+}
+
+// ── Small pictures of the tabs (picture.js), for the chat; client.js keeps them. ──
+const PICTURE_MS = 1000;
+/** Sends the picture of `entry`, just painted on `source`; at most one a second unless `now`. */
+function picture(entry, source, now = false) {
+  if (blank(addressOf(entry))) return undefined;
+  entry.unpictured = !now && performance.now() - (entry.picturedAt ??= -Infinity) < PICTURE_MS;
+  if (entry.unpictured) return undefined;
+  entry.picturedAt = performance.now();
+  if (holdsSecret(entry.tab)) { post('picture', { tab: entry.id, picture: '' }); return undefined; }
+  return shrink(source).then((made) => post('picture', { tab: entry.id, picture: made }));
+}
+/** The same for a tab that does not show, or shows but was not painted since. */
+async function pictureOf(entry) {
+  if (entry.asleep || entry.tab.isDisposed()) return;
+  try {
+    const image = await render(entry);
+    const whole = new OffscreenCanvas(image.width, image.height);
+    whole.getContext('2d').putImageData(image, 0, 0);
+    await picture(entry, whole, true);
+  } catch (error) { log('picture: ' + error.message); }
+}
+
 async function paint() {
   if (!active || active.tab.isDisposed()) return;
+  const entry = active;
   const began = performance.now();
   if (active.asleep) { paper.fillStyle = '#fff'; paper.fillRect(0, 0, canvas.width, canvas.height); paintedAt = began; return; }
   try {
-    const { width, height, rgba } = await active.tab.render(view.width, view.height);
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-    paper.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height), 0, 0);
+    const image = await render(entry);
+    if (canvas.width !== image.width || canvas.height !== image.height) Object.assign(canvas, { width: image.width, height: image.height });
+    paper.putImageData(image, 0, 0);
+    picture(entry, canvas)?.catch((error) => log('picture: ' + error.message));
   } catch (error) { log('paint: ' + error.message); }
   paintedAt = performance.now();
   paintCost = paintCost * 0.6 + (paintedAt - began) * 0.4;
@@ -508,7 +543,14 @@ const emptyTab = () => {
 };
 
 const commands = {
-  agent: agent.run,
+  agent: async (args) => {
+    const got = await agent.run(args);
+    const its = lastUsed(tabs, args.call.session);
+    if (its && its !== active) void pictureOf(its);
+    return got;
+  },
+  /** New pictures of the tabs of one chat; the sleeping ones keep theirs. */
+  pictures: async ({ chat }) => { for (const entry of tabs.filter((item) => item.chat === chat)) await pictureOf(entry); },
   point: pointing.point,
   pick: pointing.pick,
   picked: pointing.picked,

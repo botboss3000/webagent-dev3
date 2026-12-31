@@ -3,6 +3,7 @@
 // time; opening another agent's stops it, with its cookies kept for next time.
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { chatOf, takeWanted } from './page-link.js';
+import { readTabs } from './client.js';
 import { createBrowserView } from './view.js';
 
 let running = null;
@@ -39,8 +40,49 @@ export async function browserForAgent(agentId, userId) {
   return browserOf(agentId, userId);
 }
 
+// The browser is one element: it stands on its page or in a chat. Who loses it to the other is told.
+let place = null; // { host, lost }
+function put(view, host, agentId, lost) {
+  const before = place;
+  place = { host, lost };
+  if (before && before.host !== host) before.lost();
+  host.append(view.element);
+  view.readAgain(); // where the person may go can have changed meanwhile
+  document.dispatchEvent(new CustomEvent('agent-browser:shown', { detail: { agentId, element: view.element } }));
+}
+
+/** The Browser page that waits for its browser while a chat has it: { host, show, agentId }. */
+let waiting = null;
+const waits = () => Boolean(waiting?.host.isConnected);
+
+/** The tabs of this person's browser with the agent, as client.js keeps them, without starting it;
+ *  with `chat` the pictures of that chat's are new ones where they can be. */
+export async function tabsOf(agentId, userId, chat) {
+  const id = JSON.stringify([userId, agentId]);
+  return (running?.id === id && await running.view?.tabs(chat)) || readTabs(id);
+}
+
+/** Shows the browser in `host`, a place in a chat, at the tab or link asked for; false when it cannot.
+ *  `lost` is called when it goes elsewhere. */
+export async function showInChat(host, { agentId, userId, tab, link, lost }) {
+  await mountPageAssets(host, import.meta.url, { css: ['browser.css'] });
+  const view = await browserOf(agentId, userId);
+  if (!view || !host.isConnected) return false;
+  put(view, host, agentId, lost);
+  if (link) view.arrive(link); else if (tab) view.showTab(tab);
+  return true;
+}
+
+/** The chat closes it: it goes back to the Browser page when that is open, and runs on. */
+export function leaveChat(host) {
+  if (place?.host !== host) return;
+  place = null;
+  if (waits()) waiting.show(); else running?.view?.element.remove();
+}
+
 /** A link was pressed while the page it leads to is shown already. */
 export async function arriveAt(agentId, userId) {
+  if (waits() && waiting.agentId === agentId) { waiting.show(); return; }
   const view = await browserOf(agentId, userId);
   view?.arrive(takeWanted(agentId));
 }
@@ -50,8 +92,15 @@ export async function renderBrowser(host, { agentId, userId }) {
   await mountPageAssets(host, import.meta.url, { css: ['browser.css'] });
   const view = await browserOf(agentId, userId);
   if (!view || !host.isConnected) return;
-  host.append(view.element);
-  view.readAgain();
-  document.dispatchEvent(new CustomEvent('agent-browser:shown', { detail: { agentId, element: view.element } }));
+  waiting = null;
+  put(view, host, agentId, () => {
+    if (!host.isConnected) return;
+    const note = Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The browser is open in the chat.' });
+    const back = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm', textContent: 'Show it here' });
+    const show = () => { note.remove(); back.remove(); void renderBrowser(host, { agentId, userId }); };
+    back.addEventListener('click', show);
+    host.append(note, back);
+    waiting = { host, show, agentId };
+  });
   view.arrive(takeWanted(agentId));
 }

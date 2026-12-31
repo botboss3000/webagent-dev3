@@ -1,0 +1,84 @@
+/* The browser of a chat inside the chat: its card in the transcript (card.js), the pictures of its tabs in
+   Chat options (pictures.js) and the browser opened over the conversation (stage.js). */
+.chat-browser-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100% - 16px, 380px);
+  margin: 4px 8px;
+  padding: 8px;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.chat-browser-picture {
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg-tint);
+  color: var(--fg-3);
+}
+.chat-browser-picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.chat-browser-card .chat-browser-picture { width: 112px; height: 72px; }
+.chat-browser-words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.chat-browser-title { overflow: hidden; color: var(--fg-1); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chat-browser-hint { display: -webkit-box; overflow: hidden; color: var(--fg-3); font-size: 12px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.chat-browser-open { color: var(--fg-2); font-size: 12px; font-weight: 500; }
+.chat-browser-card[data-busy] .chat-browser-picture { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.chat-browser-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: min(360px, 50vh);
+  padding: 8px 4px;
+  overflow-y: auto;
+}
+.chat-browser-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-browser-tab .chat-browser-picture { width: 100%; aspect-ratio: 16 / 10; margin-bottom: 4px; box-shadow: 0 0 0 1px var(--border); }
+.chat-browser-tab .chat-browser-title { font-size: 13px; }
+.chat-browser-tab .chat-browser-hint { -webkit-line-clamp: 1; }
+@media (hover: hover) { .chat-browser-tab:hover { background: var(--bg-tint); } }
+.chat-browser-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Over the conversation and the chat's header, under its drawers; stage.js keeps it above the message box. */
+.chat-browser-stage {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-chat-head) + 1);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  color: var(--fg-1);
+}
+/* The message box is see-through at its edges. */
+.chat-surface:has(> .chat-browser-stage) > .chat-messages { visibility: hidden; }
+/* On a phone the message box of Point (web/pages/agent/browser/point.js) takes the place of the chat's own: never two at once. */
+@media (max-width: 800px) {
+  .chat-browser-stage:has(.agent-browser-comment.is-shown) { bottom: 0 !important; }
+  .chat-surface:has(> .chat-browser-stage .agent-browser-comment.is-shown) > #composer { visibility: hidden; }
+}
+.chat-browser-head { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 8px 0 16px; }
+.chat-browser-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.chat-browser-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.chat-browser-body > .card-note { padding: 16px; }
+/* A chat is narrow on a wide screen too: the website reaches both edges, as on a phone. */
+.chat-browser-body .agent-browser { gap: 4px; }
+.chat-browser-body :is(.agent-browser-bar, .agent-browser-tabs, .agent-browser-files) { padding-inline: 8px; }
+.chat-browser-body .agent-browser-bar { gap: 0; }
+.chat-browser-body .agent-browser-foot { padding: 0 8px 4px 16px; }
+.chat-browser-body .agent-browser-stage { border-inline: 0; border-radius: 0; }

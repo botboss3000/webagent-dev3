@@ -1,6 +1,6 @@
 // Which tab is which in the worker (docs/browser-page.md, "Tabs"): the one a link means, the one that
 // closes to make room, and what the device keeps of them. A tab here has { id, tab, chat, mine, used,
-// seen, kept, asleep, loaded, opening, navigating }; worker.js `addTab` says what they mean.
+// run, seen, kept, asleep, loaded, opening, navigating }; worker.js `addTab` says what they mean.
 
 export const blank = (url) => !url || /^about:/.test(url);
 export const addressOf = (entry) => entry.kept?.url ?? entry.tab.url();
@@ -39,11 +39,17 @@ export async function visiting(entry, visit) {
   }
 }
 
+/** `gone` closes: what the chat's card shows (web/chat/browser/place.js) goes on with its chat's tab used last. */
+export function handDown(tabs, gone) {
+  const heir = gone.chat && lastUsed(tabs.filter((entry) => entry !== gone), gone.chat);
+  if (heir && (gone.run?.at ?? 0) > (heir.run?.at ?? 0)) heir.run = gone.run;
+}
+
 /** What the device keeps (client.js). `ok` only once a page has loaded: one that ends the whole app
  *  tab is not opened by itself again. */
 export const toKeep = (tabs, active, inChat = '') => tabs.filter((entry) => !entry.tab.isDisposed()).map((entry) => {
   const at = addressOf(entry);
   const url = blank(at) ? entry.opening || '' : at;
-  const { id, chat, mine, used, seen, kept } = entry;
-  return { id, chat, mine, used, seen, url, title: (kept?.title || entry.tab.title()).slice(0, 300), ok: kept ? kept.ok : entry.loaded === url, ...(entry === active ? { active: true, inChat } : {}) };
+  const { id, chat, mine, used, run, seen, kept } = entry;
+  return { id, chat, mine, used, run, seen, url, title: (kept?.title || entry.tab.title()).slice(0, 300), ok: kept ? kept.ok : entry.loaded === url, ...(entry === active ? { active: true, inChat } : {}) };
 }).filter(({ url }) => url);
