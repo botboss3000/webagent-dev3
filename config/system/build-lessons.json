@@ -848,6 +848,46 @@
       "approved_by": "Widget plan R1 ladder+credentials+guard",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "press-after-slide",
+      "hint": "A shelf or popover test that presses by coordinates must wait until the control stands still and is reachable; a press during the slide lands beside it. Popovers get is-open one frame late. See press() in shelf-groups.browser.test.mjs.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/chat/session/*.browser.test.mjs",
+        "web/components/popover/*.browser.test.mjs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:112c2246-76e2-493e-bf75-c1454d187f0f"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "messages-are-focusable",
+      "hint": "Changing how presses or highlights work across the page? Chat messages carry tabindex, so a [tabindex] match also catches their text. Test a drag and a click over an element with tabindex, the drawn scrollbar, and Ctrl+click.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/components/highlight-release/**",
+        "web/components/press/**"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:d706d2c7-925b-4f00-bd18-99f3e2df4f34"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
