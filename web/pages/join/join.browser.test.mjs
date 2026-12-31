@@ -17,12 +17,15 @@ const LINK = { inviter_name: 'Ann <b>Lee</b>', agent_name: 'Shop helper', agent_
 let server;
 let browser;
 let world;
+let visits = 0;
 const reset = (over = {}) => { world = { user: '', link: LINK, dead: false, fail: {}, calls: [], addresses: [], ...over }; };
 reset();
 
 test.before(async () => {
   server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
+    // A request the page of an earlier test sent as it closed belongs to no world any more.
+    if (request.headers['x-visit'] !== world.visit) { response.writeHead(410); return response.end('{}'); }
     world.addresses.push(request.url + ' ' + (request.headers.referer || ''));
     const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
     if (url.pathname.startsWith('/api/')) {
@@ -64,7 +67,9 @@ for (const phone of [false, true]) {
   /** Opens the link and runs `run`; the token may be in no address, request line or history entry. */
   async function visit(run, { address = '/app#/join/' + WORD, light = false } = {}) {
     const context = await browser.newContext(phone ? { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true } : { viewport: { width: 1200, height: 800 } });
+    world.visit = String(++visits);
     try {
+      await context.setExtraHTTPHeaders({ 'x-visit': world.visit });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       const errors = [];
