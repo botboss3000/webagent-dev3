@@ -1482,11 +1482,13 @@ def proposal_patch(before_blob,after_blob,validate):
 # --validate-assets still finds them): owner_tier and role_access values, repeat_guard on read tools,
 # and the other rules of ToolDefinition::validate.
 TOOL_KEYS = ("name", "description", "strict", "parameters", "effect", "default_policy", "owner_tier",
-             "role_access", "core", "repeat_guard", "usage_hint", "hints", "match", "retention",
+             "role_access", "agent_access", "core", "repeat_guard", "usage_hint", "hints", "match", "retention",
              "duplicate_protection", "critical", "record", "task", "guard")
 # During the move from "critical" to the "record" ladder (broker task widget-r1) both are allowed, so
 # preflight is never stricter than the app on either side of that release. Remove "critical" after it.
-TOOL_KEYS_MOVING = ("critical", "record")
+# "agent_access" (which agents may have a tool) is allowed before the app reads it (broker task
+# account-ability). Take it out of this list after that release.
+TOOL_KEYS_MOVING = ("critical", "record", "agent_access")
 TOOL_HINT_KEYS = ("arguments", "actions")
 TOOL_EFFECTS = ("read", "write")  # tool_definitions.rs Effect
 TOOL_ROLES = ("operator", "member", "visitor")  # tool_definitions.rs ROLES
