@@ -2497,6 +2497,38 @@ class OperatorAuditTests(HostAuditRequestTests):
         self.assertEqual(started, ["prebuild"] * audit.AUDIT_RERUNS)
         self.assertEqual(len(self.store.cards(self.aid, "open")), 1)  # still the user's to answer
 
+    def failed_run(self, started):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=30)
+        if started:
+            self.store.acknowledge_launch(launch["id"], "chat-" + launch["id"], "model")
+        self.store.fail_launch(launch["id"], "sending the message kept failing")
+
+    def test_an_auditor_that_never_started_uses_up_no_repeat_but_ends_the_brokers_own(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        for _ in range(audit.AUDIT_RERUNS + 3):
+            self.failed_run(started=False)
+            self.assertEqual(self.store.reopen_unanswered(self.aid), "prebuild")
+        self.failed_run(started=False)
+        self.assertEqual(self.store.unanswered_audits(), [])
+        self.assertEqual(self.store.unanswered_audits(20), [self.aid])
+
+    def test_a_started_auditor_uses_up_the_live_number_of_repeats(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid, "user_id": "t480", "status": "open"}
+        self.broker._audit_enqueue_launch = lambda aid, role: None
+        rerun = {"action": "operator_rerun", "task_id": "task-1"}
+        with mock.patch.dict(host.CONFIG["scheduler"], {"audit_timing": {"auditor_restarts": 1}}):
+            self.failed_run(started=True)
+            self.call(rerun, self.LOCAL)
+            self.failed_run(started=True)
+            with self.assertRaisesRegex(ValueError, "no verdict more than 1 times"):
+                self.call(rerun, self.LOCAL)
+        self.call(rerun, self.LOCAL)  # the setting is read at each repeat: back to 2
+
     def test_a_long_failure_reason_still_asks_the_user_and_can_be_repeated(self):
         self.store.start_build(self.aid)
         with self.store.db:

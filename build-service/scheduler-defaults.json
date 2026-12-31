@@ -176,6 +176,7 @@
     "busy_waiting_jobs": 3,
     "busy_wait_minutes": 15,
     "calm_minutes": 10,
+    "auditor_restarts": 2,
     "audit_checks": true,
     "stop_on_send_back": true
   },

@@ -22003,6 +22003,7 @@ class Broker:
         """Run a task's auditor again after it gave no verdict (too slow, crashed); a verdict is never asked for again."""
         if not item.get("audit_id"):
             raise ValueError("this task has no audit")
+        limit = policy_group("audit_timing")["auditor_restarts"]
         snap = self.audit.snapshot(item["audit_id"])
         stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
         if stage and not audit_on(self, item):  # only pre-build (and its disputes) run again
@@ -22012,10 +22013,10 @@ class Broker:
                 raise ValueError("this task's release has ended, so there is nothing to audit now: reopen the task and finish "
                                  "again, and its auditor starts by itself")
             # Its open question closes; the auditor starts with the next finish, also of the same change.
-            self.audit.reopen_unanswered(snap["id"])
+            self.audit.reopen_unanswered(snap["id"], limit)
             self.audit.end_prebuild(snap["id"])
             return
-        self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
+        self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"], limit))
 
     def _late_audit_handout(self, launches):
         """Keep at most one due late audit in the list, with the current pre-build auditor, and only while its draft
@@ -22076,7 +22077,8 @@ class Broker:
         if not self.__dict__.get("_audit_answered"):
             return
         try:
-            item = next((i for audit_id in self.audit.unanswered_audits() for i in list(self.work.values())
+            limit = policy_group("audit_timing")["auditor_restarts"]
+            item = next((i for audit_id in self.audit.unanswered_audits(limit) for i in list(self.work.values())
                          if i.get("audit_id") == audit_id and i.get("status") != "abandoned"
                          and (i.get("audit_for") not in ("release", "check") or self._audit_live_job(audit_id))), None)
             if item is None:

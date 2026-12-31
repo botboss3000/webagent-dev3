@@ -83,7 +83,7 @@ HELD_GRACE_SECONDS = 120
 NOT_STARTED_REASON = "the auditor could not be started"
 # The mode the app switches an auditor's chat to. A role without one keeps the chat's mode.
 LAUNCH_MODES = {"prebuild": "prebuild", "dispute": "dispute", "postbuild": "postbuild"}
-AUDIT_RERUNS = 2  # a stage may run again while its auditor gave no verdict at most this often
+AUDIT_RERUNS = 2  # default of scheduler.audit_timing.auditor_restarts: how often a stage may run again without a verdict
 LATE_TRY_SECONDS = 3600        # before the first try of a late audit and between two tries
 LATE_AUDIT_SECONDS = 24 * 3600  # this long after the release a late audit is given up
 LATE_BRIEF_PENDING = "(the late audit's brief is being written)"
@@ -2366,13 +2366,14 @@ class AuditStore:
         if row["role"] == "dispute":
             self.settle_dispute(launch_id, "failed", "the dispute check could not run (" + _clip(reason, 300) + ")")
             return self.launch_view(launch_id)
-        self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=_clip(reason, 300))
+        self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=_clip(reason, 300),
+                            unstarted=launch_id if row["status"] == "pending" else None)
         return self.launch_view(launch_id)
 
-    def reopen_unanswered(self, audit_id):
+    def reopen_unanswered(self, audit_id, limit=AUDIT_RERUNS):
         """Take an audit back from the question opened because its auditor gave no verdict, so the stage can run
         again. Returns the role to launch. A question an auditor asked itself stays the user's to answer."""
-        refusal = self._rerun_refusal(audit_id)
+        refusal = self._rerun_refusal(audit_id, limit)
         if refusal is not None:
             raise AuditError(refusal)
         last = self.verdicts(audit_id)[-1]
@@ -2388,8 +2389,9 @@ class AuditStore:
                             "('failed','timed_out')", (audit_id, role))
         return role
 
-    def _rerun_refusal(self, audit_id):
-        """Why this audit cannot run again after its auditor gave no verdict, or None when it can."""
+    def _rerun_refusal(self, audit_id, limit, automatic=False):
+        """Why this audit cannot run again after its auditor gave no verdict, or None when it can. An auditor that never
+        started uses up no repeat somebody asks for; the broker's own repeats count it, so they end while the fault lasts."""
         row = self._audit(audit_id)
         last = (self.verdicts(audit_id) or [None])[-1]
         cards = self.cards(audit_id, "open")
@@ -2397,15 +2399,18 @@ class AuditStore:
                 card["batch"] != "stage" or not card["question"].startswith(NO_VERDICT_QUESTIONS) for card in cards):
             return ("only an audit whose auditor failed or was too slow can run again; this one is in state "
                     + row["state"] + (" with a question for the user" if cards else ""))
-        if sum(v["stage"] == last["stage"] and bool(v["timed_out"]) for v in self.verdicts(audit_id)) > AUDIT_RERUNS:
-            return ("this stage's auditor gave no verdict more than " + str(AUDIT_RERUNS) + " times, so it cannot "
+        count = ("SELECT COUNT(*) FROM verdicts v WHERE v.audit_id=? AND v.stage=? AND v.timed_out=1" + (
+            "" if automatic else " AND NOT EXISTS (SELECT 1 FROM auditor_launches l WHERE l.id=v.launch_id AND "
+                                 "l.acknowledged_at IS NULL)"))
+        if self.db.execute(count, (audit_id, last["stage"])).fetchone()[0] > limit:
+            return ("this stage's auditor gave no verdict more than " + str(limit) + " times, so it cannot "
                     "run again; its open question is the user's to answer")
         return None
 
-    def unanswered_audits(self):
+    def unanswered_audits(self, limit=AUDIT_RERUNS):
         """High-tier audits that wait for the user only because their auditor gave no verdict and may run again."""
         rows = self.db.execute("SELECT id FROM audits WHERE state='awaiting_user' AND tier='high' ORDER BY updated_at,id")
-        return [row["id"] for row in rows.fetchall() if self._rerun_refusal(row["id"]) is None]
+        return [row["id"] for row in rows.fetchall() if self._rerun_refusal(row["id"], limit, automatic=True) is None]
 
     def operator_notice_posted(self, key):
         """Whether this board notice was already posted."""
@@ -2566,11 +2571,12 @@ class AuditStore:
                     # Every place was taken at each poll until its deadline: the limit kept it back, which never
                     # counts for the pause.
                     result = self.record_timeout(row["audit_id"], row["stage"], NO_FREE_AUDITOR,
-                                                 reason="no auditor was free in time")
+                                                 reason="no auditor was free in time", unstarted=row["id"])
                 elif row["status"] == "pending" and crashed is None:
                     # Handed out and never acknowledged, or never handed out while places were free or the app did not
                     # poll: an ordinary no-verdict of its agent, which counts for the pause.
-                    result = self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=NOT_STARTED_REASON)
+                    result = self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=NOT_STARTED_REASON,
+                                                 unstarted=row["id"])
                 else:
                     result = self.record_timeout(row["audit_id"], row["stage"], row["agent_id"])
             except AuditError as error:
@@ -2806,10 +2812,11 @@ class AuditStore:
                                 "status='open'", (_automatic(TEXT_OFF), now, audit_id))
         return self.snapshot(audit_id)
 
-    def record_timeout(self, audit_id, stage, auditor, reason=""):
+    def record_timeout(self, audit_id, stage, auditor, reason="", unstarted=None):
         """Apply the auditor timeout policy: the release goes on marked not audited; the high tier (access, payment,
         deletion, tool permission, broker authority) holds for the user.
         reason says why an auditor whose run failed gives no verdict; empty means it was only too slow.
+        unstarted is the launch of an auditor that never started, which uses up no repeat (_rerun_refusal).
         A send-back stands when a second look at the same draft crashes or is too slow: nothing is recorded."""
         row = self._audit(audit_id)
         if stage == "pre" and row["state"] == "revising" and self.sent_back(audit_id):
@@ -2824,7 +2831,7 @@ class AuditStore:
             "required_change": "", "user_input_needed": high,
         }]
         result = self.record_verdict(
-            audit_id, stage, auditor, "ask" if high else "pass", findings, timed_out=True
+            audit_id, stage, auditor, "ask" if high else "pass", findings, timed_out=True, launch_id=unstarted
         )
         if high:
             # Held for the user: give them a card to answer.

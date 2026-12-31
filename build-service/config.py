@@ -141,7 +141,7 @@ STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400)
 # When a build audit starts (README "When the audit runs"); an installation may override single keys. Config:
 # build-service/scheduler-defaults.json -> audit_timing.
 AUDIT_TIMING_MODES=("auto","early","late")
-AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"calm_minutes":(0,1440)}
+AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"calm_minutes":(0,1440),"auditor_restarts":(0,20)}
 AUDIT_TIMING_SWITCHES=frozenset({"audit_checks","stop_on_send_back"})
 # The queue place a failed release keeps for its fix (README "A failed release keeps its place") and the most one build's
 # owner may set for it (README "Settings for one build"). Config: build-service/scheduler-defaults.json.
