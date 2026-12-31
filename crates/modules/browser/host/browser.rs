@@ -2423,6 +2423,14 @@ async fn page_action(
     if matches!(doc["state"].as_str(), Some("pending" | "offered")) {
         result["no_effect"] = json!(true);
     }
+    // Made here, not on the page: a window opened before the last release would not know it.
+    if result["status"] == "success" {
+        let action = args["action"].as_str().unwrap_or("");
+        let origin = doc["origin"]
+            .as_str()
+            .map_or_else(webagent_webapp::pages::public_origin, str::to_owned);
+        rules::page::add_link(&mut result["output"], action, &origin, &agent, call.sid);
+    }
     Ok(result)
 }
 
@@ -3104,6 +3112,8 @@ mod tests {
                 .header("x-csrf-token", "c")
                 .header("x-browser-agent", "shared_default")
                 .header("content-type", "application/json")
+                .header("host", "127.0.0.1:4567")
+                .header("origin", "http://127.0.0.1:4567")
                 .body(Body::from(body.to_string()))
                 .unwrap();
             let app = app.clone();
@@ -3117,7 +3127,7 @@ mod tests {
                 (status, value)
             }
         };
-        let page = json!({"page":"page-1"});
+        let page = json!({"page":"page-1","chats":[sid],"visible":true});
         // The agent works in another browser: the page need not wait.
         assert_eq!(ask("", page.clone()).await.1, json!({"off":true}));
         let store = app.store.for_agent("shared_default").await.unwrap();
@@ -3168,7 +3178,7 @@ mod tests {
                 "still asked"
             );
             assert_eq!(ask("/result", other).await.0, StatusCode::CONFLICT);
-            let done = json!({"page":"page-1","id":call["id"],"output":{"tab":1}});
+            let done = json!({"page":"page-1","id":call["id"],"output":{"tab":1,"url":"https://shop.example/"}});
             assert_eq!(ask("/result", done).await.0, StatusCode::OK);
             assert_eq!(
                 ask("/ack", mine).await.0,
@@ -3177,13 +3187,17 @@ mod tests {
             );
         };
         let (result, ()) = tokio::join!(act("p1", open.clone()), person);
-        assert_eq!(
-            (result["status"].as_str(), &result["output"]),
-            (Some("success"), &json!({"tab":1}))
+        assert_eq!(result["status"], "success");
+        assert_eq!(result["output"]["tab"], 1);
+        let link = result["output"]["page_link"].as_str().unwrap();
+        let tab = format!("agent=shared_default&agentView=browser&pageChat={sid}&pageTab=1&page=https%3A%2F%2Fshop.example%2F");
+        assert!(
+            link.starts_with("http://127.0.0.1:4567/app?") && link.ends_with(&tab),
+            "{link}"
         );
         assert_eq!(result["source_kind"], "untrusted_browser_observation");
         // The same call again, after a restart of the loop, finds what was done.
-        assert_eq!(act("p1", open).await["output"], json!({"tab":1}));
+        assert_eq!(act("p1", open).await["output"], result["output"]);
 
         // A page that failed after touching the website leaves the outcome open.
         let person = async {

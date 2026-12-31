@@ -3,20 +3,25 @@
 //! which of the person's open app pages takes it. Nothing falls back to the server browser.
 
 use crate::{own, own_sites, site_allowed, OwnSites, OFFLINE_SECS};
-use serde_json::Value;
+use serde_json::{json, Value};
 
-/// How often a waiting page looks for a call, and how long a call waits for the page that
-/// worked last before any other page of the person's may take it.
+/// How often a waiting page looks for a call.
 pub const LOOK_MS: u64 = 500;
+/// How long a call waits for the best page of the person's before a second best one may take it,
+/// and before any other may.
+pub const NEXT_SECS: u64 = 2;
 pub const PREFERRED_SECS: u64 = 5;
+/// How long the page that last worked for a chat, which has its tabs, goes first for that chat.
+pub const WORKED_SECS: u64 = 120;
 
 /// Where the calls for the page browser of `user` with `agent` are kept, followed by the call's id.
 pub fn calls(user: &str, agent: &str) -> String {
     format!("browser_page_call:{user}:{agent}:")
 }
 
-/// Where the app's pages that `user` has open with `agent` are noted: `{seen, page}`, when one
-/// last asked for work and which one last took a call.
+/// Where the app's pages that `user` has open with `agent` are noted: `{seen, page, chats}`, when
+/// one last asked for work, which one last took a call, and for each chat of late which one
+/// worked for it and when ([`took`]).
 pub fn seen(user: &str, agent: &str) -> String {
     format!("browser_page_seen:{user}:{agent}")
 }
@@ -28,11 +33,92 @@ pub fn is_open(seen: &Value, at: u64) -> bool {
         .is_some_and(|seen| at <= seen + OFFLINE_SECS)
 }
 
-/// Whether the call `call` nobody has taken may go to `page` at `at`: at once to the page that
-/// worked last, which has the agent's tabs, and to every other one a little later.
-pub fn offered_to(call: &Value, page: &str, last: Option<&str>, at: u64) -> bool {
-    last.is_none_or(|last| last == page)
-        || at >= call["created"].as_u64().unwrap_or(0) + PREFERRED_SECS
+/// Notes in `seen` that `page` took a call of `session` at `at`.
+pub fn took(seen: &mut Value, page: &str, session: &str, at: u64) {
+    if !seen.is_object() {
+        *seen = json!({});
+    }
+    seen["seen"] = json!(at);
+    seen["page"] = json!(page);
+    if !seen["chats"].is_object() {
+        seen["chats"] = json!({});
+    }
+    if let Some(chats) = seen["chats"].as_object_mut() {
+        chats.retain(|_, worked| lately(worked, at));
+        chats.insert(session.to_owned(), json!({"page":page,"at":at}));
+    }
+}
+
+fn lately(worked: &Value, at: u64) -> bool {
+    worked["at"]
+        .as_u64()
+        .is_some_and(|since| at <= since + WORKED_SECS)
+}
+
+/// Whether the call `call` nobody has taken may go at `at` to the page that asks with `asks`:
+/// `{page, chats, visible}`, itself, the chats open in it and whether it is on screen. The page
+/// that just worked for the chat goes first, since it has the tabs; then the one where the person
+/// has the chat in front of them; every other one a little later. `seen` is what [`took`] noted.
+pub fn offered_to(call: &Value, asks: &Value, seen: &Value, at: u64) -> bool {
+    let waited = at.saturating_sub(call["created"].as_u64().unwrap_or(0));
+    let session = call["session"].as_str().unwrap_or("");
+    let worked = &seen["chats"][session];
+    let after = if lately(worked, at) {
+        if worked["page"] == asks["page"] {
+            0
+        } else {
+            PREFERRED_SECS
+        }
+    } else if asks["chats"]
+        .as_array()
+        .is_some_and(|chats| chats.iter().any(|chat| chat == session))
+    {
+        if asks["visible"] == true {
+            0
+        } else {
+            NEXT_SECS
+        }
+    } else if seen["page"] == asks["page"] {
+        NEXT_SECS
+    } else {
+        PREFERRED_SECS
+    };
+    waited >= after
+}
+
+/// Adds to the `output` of `action` the link that shows the person its page: the agent's Browser
+/// page of this app at `origin`, with the tab of the chat `session` (web/pages/agent/browser/page-link.js
+/// reads it). Reading, scrolling and closing follow another call, which gave the link already.
+pub fn add_link(output: &mut Value, action: &str, origin: &str, agent: &str, session: &str) {
+    if matches!(action, "read" | "scroll" | "close") || !output.is_object() {
+        return;
+    }
+    let Ok(mut link) = url::Url::parse(origin).and_then(|origin| origin.join("/app")) else {
+        return;
+    };
+    let web = output["url"]
+        .as_str()
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .map(str::to_owned);
+    {
+        let mut query = link.query_pairs_mut();
+        query
+            .append_pair("tab", "agents")
+            .append_pair("agent", agent)
+            .append_pair("agentView", "browser");
+        if let Some(url) = &web {
+            if let Some(tab) = output["tab"].as_u64() {
+                query
+                    .append_pair("pageChat", session)
+                    .append_pair("pageTab", &tab.to_string());
+            }
+            query.append_pair("page", url);
+        }
+    }
+    output["page_link"] = json!(link.as_str());
+    if web.is_some() {
+        output["page_link_note"] = json!("The page is open in the app on the person's device now. After opening a page for them, or when they ask to see it, give them the newest page_link, unchanged, as a Markdown link; the page's own address opens outside the app.");
+    }
 }
 
 /// The action a call of the shared tool `tool` becomes, or why it cannot run there: the same
@@ -142,12 +228,72 @@ mod tests {
     }
 
     #[test]
-    fn the_page_that_worked_last_goes_first() {
-        let call = json!({"created":100});
-        assert!(offered_to(&call, "a", None, 100));
-        assert!(offered_to(&call, "a", Some("a"), 100));
-        assert!(!offered_to(&call, "b", Some("a"), 104));
-        assert!(offered_to(&call, "b", Some("a"), 105));
+    fn the_page_with_the_chat_goes_first() {
+        let call = json!({"created":100,"session":"s"});
+        let asks = |page: &str, chats: &[&str], visible: bool| json!({"page":page,"chats":chats,"visible":visible});
+        let first = |asks: &Value, seen: &Value| {
+            (100..110)
+                .find(|at| offered_to(&call, asks, seen, *at))
+                .map(|at| at - 100)
+        };
+        let old = json!({"seen":99,"page":"a"});
+        for (asks, seen, after) in [
+            (asks("b", &["s"], true), &old, 0),
+            (asks("b", &["s"], false), &old, 2),
+            (asks("a", &["other"], true), &old, 2),
+            (asks("b", &["other"], true), &old, 5),
+            // A page of an earlier version says nothing about its chats.
+            (json!({"page":"b"}), &old, 5),
+            (json!({"page":"b"}), &Value::Null, 5),
+        ] {
+            assert_eq!(first(&asks, seen), Some(after), "{asks} {seen}");
+        }
+        let mut seen = old;
+        took(&mut seen, "a", "s", 99);
+        assert_eq!(
+            first(&asks("a", &[], false), &seen),
+            Some(0),
+            "has the tabs"
+        );
+        assert_eq!(first(&asks("b", &["s"], true), &seen), Some(5));
+        took(&mut seen, "b", "t", 99 + WORKED_SECS + 1);
+        assert_eq!(seen["chats"].as_object().unwrap().len(), 1, "old ones go");
+        assert_eq!(seen["page"], "b");
+    }
+
+    #[test]
+    fn a_result_links_to_its_tab_in_the_app() {
+        let link = |mut output: Value, action: &str| {
+            add_link(&mut output, action, "https://app.example", "one", "c-1");
+            output
+        };
+        let opened = link(
+            json!({"tab":3,"url":"https://a.example/x?b=1&c=(2)"}),
+            "open",
+        );
+        assert_eq!(opened["page_link"], "https://app.example/app?tab=agents&agent=one&agentView=browser&pageChat=c-1&pageTab=3&page=https%3A%2F%2Fa.example%2Fx%3Fb%3D1%26c%3D%282%29");
+        assert!(opened["page_link_note"].is_string());
+        for output in [
+            json!({"tabs":[]}),
+            json!({"tab":3,"url":"about:blank"}),
+            json!({"tab":3,"url":"javascript:alert(1)"}),
+        ] {
+            let got = link(output, "tabs");
+            assert_eq!(
+                got["page_link"],
+                "https://app.example/app?tab=agents&agent=one&agentView=browser"
+            );
+            assert!(got["page_link_note"].is_null());
+        }
+        let read = json!({"tab":3,"url":"https://a.example/"});
+        for action in ["read", "scroll", "close"] {
+            assert_eq!(link(read.clone(), action), read);
+        }
+        assert_eq!(link(json!("text"), "open"), "text");
+    }
+
+    #[test]
+    fn a_page_is_there_while_it_asks() {
         assert!(is_open(&json!({"seen":100}), 130) && !is_open(&json!({"seen":100}), 131));
         assert!(!is_open(&Value::Null, 0));
     }

@@ -63,3 +63,9 @@ test('a tab that was not open yet keeps its address when its page fails or is st
   await visiting(fresh, async () => ({ ok: false }));
   assert.equal(fresh.kept, null, 'a new tab has no address to go back to');
 });
+
+test('an empty tab that slept is empty again, not waiting to be opened', async () => {
+  const entry = made(1, '', 'about:blank', { kept: { url: 'about:blank', title: '', ok: true } });
+  await visiting(entry, async () => ({ ok: true }));
+  assert.equal(entry.kept, null);
+});

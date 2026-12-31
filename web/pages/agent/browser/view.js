@@ -153,6 +153,7 @@ export function createBrowserView({ id, agent }) {
 
   let drawn = '';
   let shownTab = 0;
+  const showTab = () => strip.querySelector('[aria-pressed="true"]')?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   function drawTabs(all) {
     const text = JSON.stringify(all);
     if (text === drawn) return; // an open menu stays open
@@ -175,7 +176,7 @@ export function createBrowserView({ id, agent }) {
     const at = tabs.findIndex((tab) => tab.active);
     if (at < 0 || tabs[at].id === shownTab) return; // the person may have scrolled the row
     shownTab = tabs[at].id;
-    strip.children[at].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    showTab();
   }
 
   // ── What the browser reports ──
@@ -241,6 +242,7 @@ export function createBrowserView({ id, agent }) {
   }
   /** The person comes to the page, with the link that led here or null. */
   function arrive(link) {
+    showTab(); // the row may have been drawn while the page was closed
     if (!link?.url) return;
     due = link;
     if (!again.hidden) start(); // it failed before; the link is another try

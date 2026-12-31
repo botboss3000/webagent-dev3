@@ -1,18 +1,7 @@
-// Links that open an agent's Browser page (docs/browser-page.md, "A link to it"). The agent gives one
-// to the person; in this window it shows the tab it was given for, elsewhere it opens the address.
+// Links that open an agent's Browser page (docs/browser-page.md, "A link to it"). The server makes them and the
+// agent gives one to the person; in this window it shows the tab it was given for, elsewhere it opens the address.
 
 const isWeb = (url) => /^https?:\/\//i.test(url);
-
-/** The link to the Browser page of `agentId`, showing `url` when there is one, in `tab` of `chat` where it is open. */
-export function linkTo(agentId, url = '', { chat = '', tab = 0 } = {}, origin = window.location.origin) {
-  const link = new URL('/app', origin);
-  for (const [name, value] of [['tab', 'agents'], ['agent', agentId], ['agentView', 'browser']]) link.searchParams.set(name, value);
-  if (isWeb(url)) {
-    if (chat && tab) { link.searchParams.set('pageChat', chat); link.searchParams.set('pageTab', tab); }
-    link.searchParams.set('page', url);
-  }
-  return link.href;
-}
 
 /** { agentId, url, chat, tab } for such a link of this app, otherwise null; only a web address counts as `url`. */
 export function readLink(href, origin = window.location.origin) {

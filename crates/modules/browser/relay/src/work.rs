@@ -4,7 +4,7 @@
 //! a page that is signed in as that person, with that agent, sees it.
 use crate::{admitted, agent_of, Caller};
 use axum::extract::Extension;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -41,25 +41,25 @@ async fn in_use(app: &App, agent: &str) -> anyhow::Result<bool> {
     Ok(effective(&store.agent_abilities_for(agent).await?) == Browser::Page)
 }
 
-/// Gives `page` the next call, if there is one. It is only offered: the page takes it with
-/// [`ack`] before it does anything.
-async fn next(app: &App, user: &str, agent: &str, page: &str) -> anyhow::Result<Option<Value>> {
+/// Gives the page that asks with `asks` the next call, if there is one for it ([`rules::offered_to`]).
+/// It is only offered: the page takes it with [`ack`] before it does anything.
+async fn next(app: &App, user: &str, agent: &str, asks: &Value) -> anyhow::Result<Option<Value>> {
     let prefix = rules::calls(user, agent);
     if app.store.list(&prefix).await?.is_empty() {
         return Ok(None);
     }
     let _guard = app.gate.lock().await;
-    let last = app.store.get(&rules::seen(user, agent)).await?;
-    let last = last.as_ref().and_then(|seen| seen["page"].as_str());
+    let seen = app.store.get(&rules::seen(user, agent)).await?;
+    let seen = seen.unwrap_or(Value::Null);
     let at = now();
     for mut call in app.store.list(&prefix).await? {
         let key = format!("{prefix}{}", call["id"].as_str().unwrap_or(""));
         if stale(&call, at) {
             app.store.delete(&key).await?;
-        } else if open(&call, at) && rules::offered_to(&call, page, last, at) {
+        } else if open(&call, at) && rules::offered_to(&call, asks, &seen, at) {
             call["state"] = json!("offered");
             call["offered"] = json!(at);
-            call["page"] = json!(page);
+            call["page"] = asks["page"].clone();
             app.store.put(&key, &call).await?;
             return Ok(Some(
                 json!({"id":call["id"],"session":call["session"],"args":call["args"],
@@ -79,7 +79,7 @@ pub(crate) async fn wait(
 ) -> Result<Json<Value>, ApiError> {
     let user = admitted(&app, &headers).await?;
     let agent = agent_of(&headers)?;
-    let page = text(&input, "page", 64)?;
+    text(&input, "page", 64)?;
     if !in_use(&app, agent).await? {
         return Ok(Json(json!({"off":true})));
     }
@@ -92,7 +92,7 @@ pub(crate) async fn wait(
     }
     let until = Instant::now() + Duration::from_secs(POLL_SECS);
     loop {
-        if let Some(call) = next(&app, &user, agent, page).await? {
+        if let Some(call) = next(&app, &user, agent, &input).await? {
             return Ok(Json(json!({"call":call})));
         }
         if Instant::now() >= until {
@@ -135,10 +135,21 @@ pub(crate) async fn ack(
     call["state"] = json!("claimed");
     call["claimed"] = json!(at);
     app.store.put(&key, &call).await?;
-    app.store
-        .put(&rules::seen(&user, agent), &json!({"seen":at,"page":page}))
-        .await?;
+    let key = rules::seen(&user, agent);
+    let mut seen = app.store.get(&key).await?.unwrap_or(Value::Null);
+    rules::took(&mut seen, page, call["session"].as_str().unwrap_or(""), at);
+    app.store.put(&key, &seen).await?;
     Ok(Json(json!({"taken":true})))
+}
+
+/// The app's address as this page has it open, which a browser names on every `POST`; `None` when
+/// it is not the address the request came to. The installed app and an address move have another
+/// one than the server's setting says.
+fn opened_at(headers: &HeaderMap, secure: bool) -> Option<&str> {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    text(header::ORIGIN).filter(|origin| {
+        webagent_accounts::valid_origin(Some(origin), text(header::HOST).unwrap_or(""), secure)
+    })
 }
 
 /// The outcome of a call this page took: `output`, or `error` with `started` when the website may
@@ -172,7 +183,31 @@ pub(crate) async fn result(
     } else {
         call["state"] = json!("replied");
         call["output"] = input["output"].clone();
+        call["origin"] = json!(opened_at(&headers, app.secure));
     }
     app.store.put(&key, &call).await?;
     Ok(Json(json!({"accepted":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_link_uses_the_address_the_page_has_open() {
+        let headers = |origin: &str, host: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ORIGIN, origin.parse().unwrap());
+            headers.insert(header::HOST, host.parse().unwrap());
+            headers
+        };
+        let installed = headers("http://127.0.0.1:4567", "127.0.0.1:4567");
+        assert_eq!(opened_at(&installed, false), Some("http://127.0.0.1:4567"));
+        let hosted = headers("https://app.example", "app.example");
+        assert_eq!(opened_at(&hosted, true), Some("https://app.example"));
+        let foreign = headers("https://other.example", "app.example");
+        assert_eq!(opened_at(&foreign, true), None);
+        assert_eq!(opened_at(&HeaderMap::new(), false), None);
+    }
 }

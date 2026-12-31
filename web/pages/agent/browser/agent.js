@@ -350,6 +350,8 @@ export function createAgent(host) {
     if (got.status === 429) tired.set(site, performance.now() + WAIT_429);
     if (got.problem) throw refuse(`${site} could not be opened (${got.problem}).`);
     if (!got.ok && got.reason === 'navigation-failed' && !mine.left) throw refuse(`${site} could not be opened.`);
+    // The tab went back to the address it had; a download leaves it empty on purpose.
+    if (!got.ok && mine.kept && !mine.files.length && !mine.left) throw refuse(`${site} could not be opened.`);
     return { output: report(mine, { ...(got.status ? { status: got.status } : {}), ...(got.reason === 'timeout' ? { still_loading: 'The page was still loading; read it again in a moment.' } : {}) }) };
   }
 

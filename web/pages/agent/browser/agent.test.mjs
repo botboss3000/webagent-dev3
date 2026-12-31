@@ -128,3 +128,12 @@ test('a tab whose page cannot be opened again gives an error, not an empty page'
   assert.equal(started, false);
   assert.match((await act({ action: 'read', tab: 7 })).error, /closed to make room, or this call reached another window/);
 });
+
+test('a visit that was stopped before anything came does not pass for the page the tab had', async () => {
+  const kept = { url: 'https://shop.example/old', title: 'Old', ok: false };
+  const { act, entry } = made([{ role: 'button', name: 'Next' }], { open: async () => ({ ok: false, reason: 'aborted', problem: '' }) });
+  entry.kept = kept;
+  assert.match((await act({ action: 'navigate', url: 'https://shop.example/new' })).error, /could not be opened/);
+  entry.files = [{ name: 'a.pdf', size: 2 }];
+  assert.equal((await act({ action: 'navigate', url: 'https://shop.example/a.pdf' })).output.files.length, 1, 'a download');
+});

@@ -58,7 +58,8 @@ checked like a `hop`:
 | `work/result` | The output (at most 200 KB), or an error with `started` when the website may already have been touched. |
 
 - The app asks for work only while a chat on the page has a live run with that agent, or its Browser page is shown. The browser then starts
-  by itself, also with the Browser page closed. With several app windows open, the one that worked last goes first.
+  by itself, also with the Browser page closed. With several app windows open, the one that worked
+  for the chat in the last 2 minutes goes first, since it has its tabs; then the one with the chat on screen; the others after 2 to 5 seconds (`offered_to`).
 - Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
   never used instead. A taken call without a result after two minutes is reported as uncertain.
 - For whom: a signed-in person in their own chat. Automations, webhooks, messages between agents, outside agents and visitors never use it.
@@ -69,9 +70,9 @@ checked like a `hop`:
 
 ### A link to it
 
-Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (`page-link.js`):
-`/app?tab=agents&agent=<id>&agentView=browser&pageChat=<chat>&pageTab=<tab>&page=<address>`. The agent puts it in
-its reply. Pressed in the app, it shows that tab in the same window, also when the tab has gone on to another page. When the tab is closed, in a new
+Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (the server makes it, `add_link` in `crates/modules/browser/src/page.rs`; `page-link.js` reads it):
+`/app?tab=agents&agent=<id>&agentView=browser&pageChat=<chat>&pageTab=<tab>&page=<address>`. It starts with the
+address the page that did the call has the app open at, or the server's public one when that is not known. The agent puts it in its reply. Pressed in the app, it shows that tab in the same window, also when the tab has gone on to another page. When the tab is closed, in a new
 window or on another device, which has a browser of its own, it opens the address, without the first one's sign-ins. Only `http` and `https` addresses are opened.
 
 ### Tabs

@@ -6,7 +6,7 @@ import { isLiveRunStatus } from '../../../chat/core/run-status.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { csrf } from '../../../shell/api.js';
 import { chatNames } from './chat-names.js';
-import { chatOf, linkTo, readLink, setChat, want } from './page-link.js';
+import { chatOf, readLink, setChat, want } from './page-link.js';
 import { keep, readKept } from './store.js';
 
 /** How long a question to the person stays; the server waits two minutes for a result. */
@@ -80,11 +80,6 @@ async function answer(agentId, userId, call, late) {
   try { result = late ? { error: BUSY, started: false } : await perform(agentId, userId, call); }
   catch (error) { result = { error: error?.message || String(error), started: error?.started === true }; }
   if (!result) return;
-  // Reading and scrolling follow another call, which gave the link already.
-  if (result.output && !['read', 'scroll', 'close'].includes(call.args.action)) {
-    result.output.page_link = linkTo(agentId, result.output.url, { chat: call.session, tab: result.output.tab });
-    if (/^https?:/.test(result.output.url)) result.output.page_link_note = 'The page is open in the app on the person\'s device now. After opening a page for them, or when they ask to see it, give them the newest page_link, unchanged, as a Markdown link.';
-  }
   const { status } = await send(agentId, '/result', { id: call.id, ...result });
   if (status === 413) await send(agentId, '/result', { id: call.id, error: 'The page has too much to send at once.', started: true });
 }

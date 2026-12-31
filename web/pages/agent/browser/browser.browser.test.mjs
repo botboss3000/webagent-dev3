@@ -41,6 +41,10 @@ self.onmessage = ({ data }) => {
     post('state', { state });
   }
   const { call, yes, agreed } = args || {};
+  if (call?.args.url?.endsWith('/many')) {
+    state = { ...state, tabs: [{ id: 1, chat: '', title: 'Mine', active: false }, ...Array.from({ length: 12 }, (_, n) => ({ id: n + 2, chat: 's', title: 'Page ' + n, active: n === 11 }))] };
+    post('state', { state });
+  }
   if (name === 'agent') return post('done', { id, value: call.ask_sites && !agreed.length ? { ask: { site: 'site.example', title: 'Let the agent use site.example?', text: '', yes: 'Allow', no: 'No' } }
     : call.args.ref === 1 && yes !== 'mark' ? { ask: { mark: 'mark', title: 'Press “Pay”?', text: 'On site.example.', yes: 'Allow once', no: 'No' } } : { output: { did: call.args.action, ...(call.args.url ? { url: call.args.url, tab: 2 } : {}) } } });
   const value = { open: { ok: !args?.url?.includes('blocked'), reason: 'navigation-failed', problem: 'blocked' }, back: { ok: true }, save: { storage: { cookies: [] }, asChrome: [] }, file: { name: 'a.pdf', bytes: new Uint8Array([1, 2]) }, selection: 'marked text' }[name] ?? true;
@@ -239,8 +243,8 @@ try {
     assert.deepEqual([work.here.chats, work.here.visible], [['s'], true], 'says which chat is open here');
     // An opened page comes with a link; pressed here it leads to the page in this window.
     call({ action: 'open', url: 'https://site.example/news' });
-    const { page_link: link } = (await result()).output;
-    assert.equal(link, base + '/app?tab=agents&agent=one&agentView=browser&pageChat=s&pageTab=2&page=https%3A%2F%2Fsite.example%2Fnews');
+    assert.equal((await result()).output.page_link, undefined, 'the server adds it');
+    const link = base + '/app?tab=agents&agent=one&agentView=browser&pageChat=s&pageTab=2&page=https%3A%2F%2Fsite.example%2Fnews';
     await page.evaluate((href) => {
       const a = Object.assign(document.createElement('a'), { href, target: '_blank', textContent: 'See it', id: 'see' });
       a.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
@@ -400,6 +404,21 @@ try {
     await whose.selectOption('c2', { force: true });
     await page.waitForFunction(() => document.querySelector('.agent-browser-tab')?.textContent === 'Other');
     await page.evaluate(() => window.chat('one', ''));
+    // Many tabs drawn while the page was closed: the one that is active is in sight when it opens.
+    await page.evaluate(() => window.leave());
+    await page.evaluate(() => window.run('one', 'running'));
+    call({ action: 'open', url: 'https://site.example/many' });
+    await result();
+    await page.evaluate(() => { window.run('one', 'completed'); return window.go('one'); });
+    await page.waitForFunction(() => document.querySelectorAll('.agent-browser-tab').length === 12);
+    await page.waitForTimeout(300);
+    const row = await page.evaluate(() => {
+      const box = (at) => document.querySelector(at).getBoundingClientRect();
+      const [strip, tab, chat] = ['.agent-browser-strip', '.agent-browser-tab:has([aria-pressed="true"])', '.agent-browser-groups'].map(box);
+      return { left: tab.left - strip.left, right: strip.right - tab.right, beside: strip.left - chat.right };
+    });
+    assert.ok(row.left > -1 && row.right > -1 && row.beside >= 0, JSON.stringify(row));
+    await shot('many-tabs');
 
     // Two chats at once: the question of one does not hold up the other, and a second question waits its turn.
     await page.evaluate(() => { window.leave(); window.run('one', 'running'); });

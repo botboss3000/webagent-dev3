@@ -34,7 +34,7 @@ export async function visiting(entry, visit) {
   try { return await visit(); } finally {
     if (!entry.navigating) { // otherwise another visit has taken over, and does this
       entry.before = null;
-      if (was && !entry.tab.isDisposed() && blank(entry.tab.url())) entry.kept = { ...was, ok: false };
+      if (was && !blank(was.url) && !entry.tab.isDisposed() && blank(entry.tab.url())) entry.kept = { ...was, ok: false };
     }
   }
 }
