@@ -20,7 +20,9 @@ const MAX_BYTES: u64 = 16 * 1024;
 /// above its alert value (`config/system/capacity.json`).
 /// `broker_queue_held` comes from the build queue watch (administration module): a release that
 /// ended uncertain has held every later release past the alert wait.
-pub const KINDS: [&str; 10] = [
+/// The `audit_copy_*` kinds come from the same module's watch of the host's protected copy of
+/// account events: a run with a problem, and no good run for an hour.
+pub const KINDS: [&str; 12] = [
     "login_failed",
     "login_blocked",
     "rate_limited",
@@ -31,6 +33,8 @@ pub const KINDS: [&str; 10] = [
     "opt_in_tests_failed",
     "memory_high",
     "broker_queue_held",
+    "audit_copy_failed",
+    "audit_copy_stale",
 ];
 /// Delivery channels; only `in_app` is implemented.
 pub const CHANNELS: [&str; 4] = ["in_app", "ntfy", "email", "twilio"];
@@ -285,6 +289,14 @@ impl Raised {
             ),
             "broker_queue_held" => format!(
                 "An uncertain release holds the build queue{}; see the Builds page",
+                self.detail()
+            ),
+            "audit_copy_failed" => format!(
+                "The protected copy of account events has a problem{}; events may be missing from it",
+                self.detail()
+            ),
+            "audit_copy_stale" => format!(
+                "The protected copy of account events is not being kept up to date{}",
                 self.detail()
             ),
             other => format!("{} {other} events within {minutes} min", self.count),

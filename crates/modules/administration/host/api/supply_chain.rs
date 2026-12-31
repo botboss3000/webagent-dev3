@@ -11,6 +11,9 @@
 //! other report-only host check the Dashboard shows and alerts on. The watch also reads the
 //! build queue hold from the dashboard feed (`webagent_administration::queue_hold`) and raises
 //! `broker_queue_held` once per uncertain release that holds the queue.
+//!
+//! The same watch reads the status of the host's protected copy of account events
+//! (`webagent_administration::audit_copy`) from the runtime folder, without the broker.
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
@@ -126,12 +129,22 @@ pub(crate) async fn watch(app: App) {
     let mut wait = std::time::Duration::from_secs(60);
     let mut scan_due = tokio::time::Instant::now();
     let mut failures_due = tokio::time::Instant::now();
+    let mut audit_copy_due = tokio::time::Instant::now();
     loop {
         tokio::select! {
             () = app.stop.cancelled() => break,
             () = tokio::time::sleep(wait) => {}
         }
         wait = std::time::Duration::from_secs(QUEUE_HOLD_SECONDS);
+        if tokio::time::Instant::now() >= audit_copy_due {
+            audit_copy_due =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(AUDIT_COPY_SECONDS);
+            let status = webagent_configuration::paths::runtime()
+                .join(webagent_administration::audit_copy::STATUS);
+            if let Err(error) = check_audit_copy(&app.store.app_pool, &status, crate::now()).await {
+                tracing::warn!("The check of the protected copy of account events failed: {error}");
+            }
+        }
         if webagent_administration::broker_sleep::asleep(&app.build_socket) {
             continue; // these reads would wake it; each stays due until it is awake
         }
@@ -214,6 +227,52 @@ async fn check_broker_failures(app: &App) -> anyhow::Result<()> {
     if next != memory {
         let stamp = i64::try_from(crate::now()).unwrap_or(i64::MAX);
         alerts::remember(pool, MEMORY_KEY, &next.to_value(), stamp).await?;
+    }
+    Ok(())
+}
+
+/// Seconds between reads of the audit copy's status (one small file and one memory row).
+#[cfg(all(feature = "administrator", unix))]
+const AUDIT_COPY_SECONDS: u64 = 300;
+
+/// One pass over the status of the host's protected copy of account events: it alerts and files
+/// an issue when a run had a problem or good runs are missing.
+#[cfg(all(feature = "administrator", unix))]
+async fn check_audit_copy(
+    pool: &sqlx::SqlitePool,
+    path: &std::path::Path,
+    now: u64,
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncReadExt;
+    use webagent_administration::audit_copy::{self, Found, Memory, MAX_BYTES, MEMORY_KEY};
+    use webagent_notifications::alerts;
+    let read = async {
+        let file = tokio::fs::File::open(path).await?;
+        let mut text = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut text).await?;
+        std::io::Result::Ok(text)
+    };
+    let found = match read.await {
+        Ok(text) if text.len() as u64 <= MAX_BYTES => {
+            audit_copy::parse(&text, now).map_or(Found::Unreadable, Found::Status)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Found::Missing,
+        _ => Found::Unreadable,
+    };
+    let memory = Memory::from_value(alerts::memory(pool, MEMORY_KEY).await?.as_ref());
+    let decision = audit_copy::decide(&found, &memory, now);
+    let stamp = i64::try_from(now).unwrap_or(i64::MAX);
+    for (kind, detail) in decision.alerts {
+        // Filed whatever the alert settings say (docs/issue-reporting.md, "System failures").
+        webagent_issue_reporting::system::report_host("protected copy of account events", &detail);
+        if let Some(mut alert) = alerts::single(&alerts::Config::live(), kind) {
+            alert.detail = Some(detail);
+            alerts::deliver(pool, &alert, stamp).await?;
+        }
+    }
+    // Remember only after the alerts are recorded: a failed write retries on the next pass.
+    if decision.memory != memory {
+        alerts::remember(pool, MEMORY_KEY, &decision.memory.to_value(), stamp).await?;
     }
     Ok(())
 }
@@ -380,6 +439,49 @@ mod tests {
     use tower::ServiceExt;
     use webagent_access_host_storage::AccessRepositoryStore;
     use webagent_accounts_host::AccountsStore;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_audit_copys_status_becomes_administrator_alerts() {
+        use webagent_notifications::alerts;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        alerts::schema(&pool).await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("audit-copy.json");
+        let now = 1_800_000_000;
+        let kinds = || async {
+            sqlx::query_scalar::<_, String>("SELECT kind FROM admin_alerts ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        // No program on this host: nothing.
+        super::check_audit_copy(&pool, &path, now).await.unwrap();
+        assert!(kinds().await.is_empty());
+        let status = json!({"version":1,"ran_at":now,"last_good":now,
+            "last_problem":{"at":now - 900,"problems":["older_database"]}});
+        std::fs::write(&path, status.to_string()).unwrap();
+        for _ in 0..2 {
+            super::check_audit_copy(&pool, &path, now).await.unwrap();
+        }
+        assert_eq!(kinds().await, ["audit_copy_failed"]);
+        // A status that is too large, and one that is gone.
+        std::fs::write(&path, " ".repeat(5000) + &status.to_string()).unwrap();
+        super::check_audit_copy(&pool, &path, now).await.unwrap();
+        std::fs::remove_file(&path).unwrap();
+        super::check_audit_copy(&pool, &path, now + 600)
+            .await
+            .unwrap();
+        assert_eq!(kinds().await, ["audit_copy_failed"]);
+        super::check_audit_copy(&pool, &path, now + 1200)
+            .await
+            .unwrap();
+        assert_eq!(kinds().await, ["audit_copy_failed", "audit_copy_stale"]);
+    }
 
     #[tokio::test]
     async fn route_is_hidden_from_everyone_but_administrators() {

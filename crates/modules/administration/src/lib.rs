@@ -8,6 +8,7 @@
 //! or a Docker command; the host attaches those.
 pub mod app_defaults;
 pub mod arguments;
+pub mod audit_copy;
 pub mod board;
 pub mod broker_failures;
 pub mod broker_sleep;

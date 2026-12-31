@@ -115,6 +115,7 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   member-level control as archive in `website_action`, so a visitor can undo an archive from the shelf's
   Archived section. The session `settled` mark uses the existing `Action::Dismiss` control, and a
   settled-only PATCH reaches an owned archived chat through `scope_request`'s lifecycle path.
+  The user confirmed on 2026-12-30 that website visitors may bring back their own archived chats.
 
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

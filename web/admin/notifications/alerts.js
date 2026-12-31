@@ -14,6 +14,8 @@ const LABELS = {
   opt_in_tests_failed: 'Nightly opt-in tests failed',
   memory_high: 'Container memory near its limit',
   broker_queue_held: 'Build queue held by an uncertain release',
+  audit_copy_failed: 'Protected copy of account events: problem',
+  audit_copy_stale: 'Protected copy of account events: not up to date',
   billing_unreachable: 'Billing: no response',
   billing_protocol: 'Billing: other version',
   billing_accounts: 'Billing: accounts unreadable',
