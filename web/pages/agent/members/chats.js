@@ -1,4 +1,4 @@
-// The Help & chats card: the privacy of new conversations (a draft edit), the people waiting for
+// The Help & Chats card: the privacy of new conversations (a draft edit), the people waiting for
 // help, and the chats an operator can join. Read every minute while the page is in view; joining is
 // announced in the chat. The returned function shows the draft on the privacy row.
 import {createActionRow, createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
@@ -15,8 +15,8 @@ const PRIVACY = [
 ];
 
 export function createChatsCard(stack, {agentId, agent, draft, request, visible}) {
-  const {card, say} = recordCard(stack, 'Help & chats');
-  const list = createConfigList(card, {label: 'Help & chats'});
+  const {card, say} = recordCard(stack, 'Help & Chats');
+  const list = createConfigList(card, {label: 'Help & Chats'});
   const foot = recordFoot(card);
   const saved = () => agent().member_access.conversation_privacy;
   const privacy = createSelectRow(list, {title: 'Conversation privacy', hint: ' ', options: PRIVACY, disabled: !agent().can_manage, draft: true,

@@ -33,7 +33,7 @@ const ROWS = {
       return data.email || { text: 'No email yet', warn: true };
     },
     mount: (host, page) => import('./profile.js').then((m) => m.mountProfile(host, page)) },
-  zone: { icon: 'clock', title: 'Time zone', watch: /^\/auth\/time-zone/,
+  zone: { icon: 'clock', title: 'Time Zone', watch: /^\/auth\/time-zone/,
     state: async (read, me) => {
       const zone = me.role === 'guest' ? HERE : me.time_zone;
       if (!zone) return { text: 'Not set', warn: true };
@@ -61,7 +61,7 @@ const ROWS = {
       return factors.totp ? 'Authenticator on' : passkeys.length ? count(passkeys.length, 'passkey') : 'Authenticator off';
     },
     mount: (host, page) => import('./security.js').then((m) => m.mountSecurity(host, page)) },
-  browsers: { icon: 'monitor', title: 'Signed-in browsers', watch: /^\/auth\/(sessions|session-policy|totp|recovery-codes|passkeys)/,
+  browsers: { icon: 'monitor', title: 'Signed-in Browsers', watch: /^\/auth\/(sessions|session-policy|totp|recovery-codes|passkeys)/,
     state: async (read) => count((await read('/auth/sessions')).sessions.length, 'browser'),
     mount: (host, page) => import('./sign-ins.js').then((m) => m.mountSignIns(host, page)) },
   push: { icon: 'bell', title: 'Notifications', watch: /^\/push/,
@@ -73,7 +73,7 @@ const ROWS = {
       return (here && data.devices.some((d) => d.id === here && d.on) ? 'On here' : 'Off here') + (others ? `, on for ${others} other${others === 1 ? '' : 's'}` : '');
     },
     mount: (host, page) => import('./push-devices.js').then((m) => m.mountPushDevices(host, page.request, page.me())) },
-  linked: { icon: 'puzzle', title: 'Linked browsers', watch: /^\/browser/,
+  linked: { icon: 'puzzle', title: 'Linked Browsers', watch: /^\/browser/,
     state: async (read) => {
       const [{ devices = [] }, { consents = [] }] = await Promise.all([read('/browser/devices'), read('/browser/consents')]);
       const asked = consents.filter((c) => c.state === 'asked').length;
@@ -82,7 +82,7 @@ const ROWS = {
       return devices.length ? count(devices.length, 'browser') : 'None';
     },
     mount: (host, page) => import('./linked-browsers.js').then((m) => m.mountLinkedBrowsers(host, page.request)) },
-  connected: { icon: 'plug', title: 'Connected agents', watch: /^\/outside-/,
+  connected: { icon: 'plug', title: 'Connected Agents', watch: /^\/outside-/,
     state: async (read) => {
       const { available, more, connections } = await read('/outside-connections');
       // Nothing to say while nobody can connect one and none is left from before.
@@ -92,7 +92,7 @@ const ROWS = {
       return connections.length ? connections.length + (more ? '+' : '') + (connections.length === 1 ? ' connection' : ' connections') : 'None';
     },
     mount: (host, page) => import('../../components/connected-agents/connected-agents.js').then((m) => m.mountConnectedAgents(host, page.request)) },
-  own: { icon: 'server', title: 'My models', watch: /^\/models\/(me|bridge)/,
+  own: { icon: 'server', title: 'My Models', watch: /^\/models\/(me|bridge)/,
     state: async (read) => { const n = Object.keys((await read('/models/me/models')).entries).length; return n ? count(n, 'model') : 'None'; },
     mount: (host, page) => import('./my-models.js').then((m) => m.mountMyModels(host, page.request)) },
 };

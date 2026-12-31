@@ -50,11 +50,11 @@ export function addressList(items) {
 /** This agent's own addresses, from the server's {mcp, a2a}. */
 export const ownAddresses = ({ mcp, a2a } = {}) => addressList([{ use: MCP, address: mcp }, { use: A2A, address: a2a }]);
 
-/** The person's own card: "Connect your assistant" with this agent's addresses, or "Connected assistants" (a
+/** The person's own card: "Connect your assistant" with this agent's addresses, or "Connected Assistants" (a
  *  heading only, for the caller to fill) while no address is open to them. */
 export function buildConnectCard(addresses) {
   const card = node('section', 'card record-card' + (addresses ? ' oa-connect' : ''));
-  card.append(node('h2', 'card-title', addresses ? 'Connect your assistant' : 'Connected assistants'));
+  card.append(node('h2', 'card-title', addresses ? 'Connect Your Assistant' : 'Connected Assistants'));
   if (addresses) card.append(node('p', 'card-hint', 'Add the address there as a custom connector, then sign in here and press Allow.'), ownAddresses(addresses));
   return card;
 }

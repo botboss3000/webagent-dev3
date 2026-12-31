@@ -171,7 +171,7 @@ try{
    assert.equal(await page.locator('#tab-builds .bq-steward').count(),0);
    assert.equal(await page.locator('#tab-builds .bq-steward-all').count(),0);
    // The closed ones and the repeats fold at the bottom.
-   const past=page.locator('#tab-builds .build-retained',{hasText:'Steward, last 24 hours'});
+   const past=page.locator('#tab-builds .build-retained',{hasText:'Steward, Last 24 Hours'});
    await past.locator('summary').click();
    assert.match(await past.innerText(),/stale claim[\s\S]*abcdef01[\s\S]*Queued but idle ×3/);
    await past.locator('summary').click();
@@ -195,7 +195,7 @@ try{
    await page.keyboard.press('Escape');
    await page.waitForFunction(()=>!document.querySelector('.popover'));
    // Time limits stand in the lower list beside the auditors, and one save changes both.
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.bq-more>details')].slice(-2).map(d=>d.querySelector('h3').textContent)),['Auditors','Time limits']);
+   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.bq-more>details')].slice(-2).map(d=>d.querySelector('h3').textContent)),['Auditors','Time Limits']);
    const limitsRow=page.locator('#tab-builds .build-limits');
    await limitsRow.locator('summary').click();
    assert.equal(await page.evaluate(()=>document.querySelectorAll('#tab-builds .build-limits .cfr-row').length),2);

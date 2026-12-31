@@ -1,6 +1,6 @@
 'use strict';
 
-// What the chat opens over itself, drawn open in the Chat designer's sample: the session list (one
+// What the chat opens over itself, drawn open in the Chat Designer's sample: the session list (one
 // row held, with its menu, and one swiped aside, with its buttons) and the Chat options panel. The
 // rows are made from the chat's own parts and styles with sample content, and nothing in them acts:
 // the designer reads which one was pressed from data-screen-item ("menu.pin", "options.attach").

@@ -90,7 +90,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.waitForFunction(() => location.hash.startsWith('#/agents/alpha/'));
 
     // New agent swaps in its form; choosing an agent again swaps it out.
-    await open('New agent');
+    await open('New Agent');
     await page.waitForFunction(() => location.hash === '#/agents/new');
     if (viewport.touch) await page.waitForFunction(() => !document.body.classList.contains('menu-open'));
     await open('Beta');

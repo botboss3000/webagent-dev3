@@ -33,7 +33,7 @@ in its greeting ([protocols.md](outside-agents/protocols.md), sections 4 and 5).
   instructions (the slot `identity`, created on the first save) and the other slots. Each prompt
   opens to an editable field with **History** under it (compare, bring a version back into the
   field, Delete old versions); a locked slot is read-only. Edits, new prompts and the chat modes'
-  instructions and per-turn guidance (under "Modes & per turn guidance") wait in the page's
+  instructions and per-turn guidance (under "Modes & Per Turn Guidance") wait in the page's
   draft until Save.
 - **New agent**: an optional "What should this agent do?" field is saved as `identity` right
   after the agent is created.

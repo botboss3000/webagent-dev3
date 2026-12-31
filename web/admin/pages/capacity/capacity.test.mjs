@@ -48,7 +48,7 @@ test('the server verdict and its reasons lead; a stale answer turns Watch', () =
   const watch=capacityModel(view({verdict:{state:'watch',reasons:['run places 8 of 10','x']}}),{nowMs:0});
   assert.equal(watch.verdict.state,'watch');
   assert.equal(watch.verdict.text,'Watch — run places 8 of 10 (+1 more)');
-  assert.equal(watch.sections[0].title,'Needs attention (2)');
+  assert.equal(watch.sections[0].title,'Needs Attention (2)');
   const stale=capacityModel(view(),{nowMs:20000,fetchedAtMs:0});
   assert.equal(stale.verdict.state,'watch');
   assert.match(stale.verdict.text,/numbers are 20 s old/);

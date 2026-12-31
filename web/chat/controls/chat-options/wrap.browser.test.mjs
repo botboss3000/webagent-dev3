@@ -37,7 +37,7 @@ const ROWS = [
   { label: 'Main Notes', value: '17' },
   { label: 'Context', value: '70,755/256,000', chevron: true },
   { label: 'A long chat option label', value: 'a-very-long-unbroken-value-without-any-spaces-1234567890', chevron: true },
-  { label: 'Chat designer', chevron: true },
+  { label: 'Chat Designer', chevron: true },
 ];
 
 async function open(page, mobile) {

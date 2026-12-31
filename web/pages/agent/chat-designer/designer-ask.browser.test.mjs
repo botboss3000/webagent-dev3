@@ -1,4 +1,4 @@
-// Browser fixture: the Chat designer's message box by the click against stubbed answers in the shapes the server returns
+// Browser fixture: the Chat Designer's message box by the click against stubbed answers in the shapes the server returns
 // (POST /designer/sessions, POST /sessions/{id}/messages, GET /sessions/{id}?tail=1 with designer_proposal,
 // POST /runs/{id}/cancel). At phone and desktop width: clicking makes no session, the first Send makes one,
 // the element locks while the Designer works, the result line names the changed parts, Undo takes back exactly
@@ -150,10 +150,10 @@ try{
 
   await page.waitForSelector('.cd-host .bubble-user',{timeout:15000});
   // Clicking around makes no session.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await field().waitFor();
-  await openPart('Message box');
-  await openPart('Your messages');
+  await openPart('Message Box');
+  await openPart('Your Messages');
   assert.equal(await calls('^/designer/sessions$'),0,'opening parts makes no session');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
 
@@ -247,7 +247,7 @@ try{
   await resetAll();
   await until(()=>shelf.isHidden(),'Reset while locked');
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:12}}}},frame:{common:{surface:{radius_px:12}}}},'Matched the corners.'),rid);
-  if(!await parts.inputValue())await openPart('Your messages');
+  if(!await parts.inputValue())await openPart('Your Messages');
   await ask.locator('.cd-ask-ready').waitFor();
   assert.equal(await shelf.isHidden(),true,'the locked request did not overwrite the Reset');
   await ask.getByRole('button',{name:'Apply',exact:true}).click();
@@ -265,7 +265,7 @@ try{
   await resetAll();
   await until(()=>shelf.isHidden(),'Reset empties the draft');
   // Reset redraws the page; the element's Ask state is kept, so opening it again shows the same request.
-  if(!await parts.inputValue())await openPart('Your messages');
+  if(!await parts.inputValue())await openPart('Your Messages');
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:40}}}}},'Rounded it.'),rid);
   await ask.locator('.cd-ask-ready').waitFor();
   assert.equal(await shelf.isHidden(),true,'nothing was overwritten');
@@ -274,7 +274,7 @@ try{
   await until(()=>shelf.isVisible(),'Apply puts it in the draft');
 
   // A removed button is named in plain words.
-  await openPart('Message box');
+  await openPart('Message Box');
   await sendText('Remove the options button');
   await until(()=>calls('^/designer/sessions$').then(n=>n===2),'another element gets its own session');
   rid=await lastRun();
@@ -294,8 +294,8 @@ try{
 
   // What the message carries (decision 13), within its size.
   const sentText=await page.evaluate(()=>stub.calls.filter(c=>/\/messages$/.test(c.url)).at(-1).body.text);
-  for(const part of ['Remove the options button again','Element: Message box [composer]','Options (id, allowed, current draft value):',
-   'composer:surface.style','"now":','Other elements: ','Your messages'])assert.ok(sentText.includes(part),'the message carries '+part+': '+sentText.slice(0,400));
+  for(const part of ['Remove the options button again','Element: Message Box [composer]','Options (id, allowed, current draft value):',
+   'composer:surface.style','"now":','Other elements: ','Your Messages'])assert.ok(sentText.includes(part),'the message carries '+part+': '+sentText.slice(0,400));
   assert.ok(sentText.length<=8000,'the message stays within 8000 characters: '+sentText.length);
   const firstText=await page.evaluate(()=>stub.calls.find(c=>c.url==='/sessions/d2/messages').body.text);
   assert.ok(firstText.includes('Recent changes on this page: '),'a new element\'s first message carries the last changes');
@@ -310,11 +310,11 @@ try{
   await until(()=>shelf.isHidden(),'saved');
   await page.evaluate(r=>propose(r,{composer:{common:{surface:{style:'glass'}}}},'Made the bar glassy.'),rid);
   await until(()=>shelf.isVisible(),'the late result is a new unsaved change');
-  await openPart('Message box');
+  await openPart('Message Box');
   await ask.locator('.cd-ask-undo').waitFor();
 
   // The timed unlock (1 s in this fixture), then a result with nothing conflicting edited applies by itself.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await sendText('Softer colour');
   rid=await lastRun();
   await unfold();
@@ -327,19 +327,19 @@ try{
   // Clicking another element while waiting: the result still goes to the element it was asked for.
   await sendText('Thinner border');
   rid=await lastRun();
-  await openPart('Message box');
+  await openPart('Message Box');
   assert.equal(await ask.locator('.composer-btn-send').isDisabled(),true,'one request at a time');
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{border:'thin'}}}}},'Thinned the border.'),rid);
   await free();
   assert.equal(await ask.locator('.cd-ask-summary').textContent(),'Made the bar glassy.','the message box keeps its own result');
-  await openPart('Your messages');
+  await openPart('Your Messages');
   assert.equal(await ask.locator('.cd-ask-summary').textContent(),'Thinned the border.');
 
   // Two different buttons, one after the other: each its own session, each named in its message.
   // A single button is picked in the footer's Content grid, as a person does.
   for(const id of ['attach','send']){
    const made=await calls('^/designer/sessions$');
-   await openPart('Message box');
+   await openPart('Message Box');
    await unfold();await pop.locator('.cd-mode[data-mode="content"]').click();
    const chip=page.locator(`.cd-board .cd-chip[data-control="${id}"]`).first();
    await chip.scrollIntoViewIfNeeded();
@@ -525,7 +525,7 @@ try{
   await field().fill('');
 
   // Decision 9: back on an element after another was clicked, a new session starts and hears the recent changes.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   let made=await calls("^/designer/sessions$");
   await sendText('Lighter');
   await until(()=>calls('^/designer/sessions$').then(n=>n===made+1),'a new session on returning');
@@ -580,7 +580,7 @@ try{
 
   // Save refuses the combination (the Designer checked it against the saved look, not this draft): the draft stays
   // and the person reads which setting is at fault.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await sendText('Dark text');
   rid=await lastRun();
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{text:{colour:{dark:'#111111'}}}}}},'Dark text.'),rid);
@@ -597,7 +597,7 @@ try{
   await until(()=>shelf.isHidden(),'saved once the refusal is gone');
 
   // A dead session (erased by the server): the page forgets it and sends once more in a new one.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await sendText('Warmer');
   rid=await lastRun();
   await page.evaluate(r=>propose(r,{},'Nothing.'),rid);
@@ -620,7 +620,7 @@ try{
   // The footer's Content grid does not move a button while the Designer works on it: the button is picked on the
   // grid, asked about, and a press on the grid's chips no longer reaches them.
   await page.evaluate(()=>{stub.designer.unlock_seconds=30;});
-  await openPart('Message box');
+  await openPart('Message Box');
   await unfold();await pop.locator('.cd-mode[data-mode="content"]').click();
   await page.locator('.cd-board .cd-chip[data-control="send"]').first().click();
   await until(()=>pop.getAttribute('data-part').then(p=>p==='composer-control'),'send is picked');
@@ -636,7 +636,7 @@ try{
 
   // A follow-up while the last run still finishes waits for it: it never joins that run. A run that never ends
   // gives up after four unlock times with the text kept; a cancel during the wait sends nothing.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await sendText('Calmer');
   rid=await lastRun();
   await page.evaluate(r=>{stub.hold=true;propose(r,{},'Nothing.');},rid);
@@ -713,7 +713,7 @@ try{
   // plain line, keeps the text, unlocks, and the next request is sent without waiting.
   await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
   await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
-  await openPart('Your messages');
+  await openPart('Your Messages');
   const joinedBefore=await page.evaluate(()=>stub.joined);
   for(const status of ['failed','paused']){
    await sendText('Make everything perfect');
@@ -791,9 +791,9 @@ try{
   assert.equal(await putBack.textContent(),'Put back “Much squarer”');
   // Another part ends it too.
   if(touch){await page.keyboard.press('Escape');await shut();}
-  await openPart('Message box');
+  await openPart('Message Box');
   if(touch){await page.keyboard.press('Escape');await shut();}
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await field().waitFor();
   assert.equal(await putBack.count(),0,'another part ends the chip');
   assert.equal(await field().inputValue(),'Or a pill','the typed text is still there');
@@ -803,7 +803,7 @@ try{
   // Leaving while a queued request waits for its run: that run is stopped once it starts.
   await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
   await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
-  await openPart('Your messages');
+  await openPart('Your Messages');
   const cancelsBefore=await calls('/cancel$'),messagesBefore=await calls('/messages$');
   await page.evaluate(()=>{stub.queueNext=true;});
   await sendText('Softer',{started:false});
@@ -815,7 +815,7 @@ try{
   // the server refuses (an erased session) — each would otherwise post the message afterwards.
   await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
   await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
-  await openPart('Your messages');
+  await openPart('Your Messages');
   let leftBefore=await calls('/messages$');
   await page.evaluate(()=>{stub.leaveOn={url:'^/designer/sessions$',method:'POST'};});
   await sendText('Rounder',{started:false});
@@ -823,7 +823,7 @@ try{
   assert.equal(await calls('/messages$'),leftBefore,'leaving while the session is made posts no message');
   await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
   await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await sendText('Rounder');
   await page.evaluate(r=>propose(r,{},'Nothing.'),await lastRun());
   await free();
@@ -837,7 +837,7 @@ try{
   // No Designer chosen (GET /designer answers unavailable, or fails): the options alone, with no message box.
   await page.evaluate(()=>renderAgain(Promise.resolve({available:false})));
   await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
-  const value=await page.locator('#again .cd-part-select option',{hasText:'Your messages'}).first().getAttribute('value');
+  const value=await page.locator('#again .cd-part-select option',{hasText:'Your Messages'}).first().getAttribute('value');
   await page.locator('#again .cd-part-select').selectOption(value);
   await page.locator('.cd-pop:not([hidden])').last().waitFor();
   await wait(300);
@@ -848,7 +848,7 @@ try{
   await page.evaluate(()=>{leavePage();for(const id of matcherElements)matcher.MATCHER_ELEMENTS.add(id);
    renderAgain(Promise.resolve({available:false,matcher:true,unlock_seconds:1}));});
   await page.locator('#again .cd-host .bubble-user').last().waitFor({timeout:15000});
-  await openPart('Your messages');await field().waitFor();
+  await openPart('Your Messages');await field().waitFor();
   const sent={sessions:await calls('^/designer/sessions$'),messages:await calls('/messages$')};
   const bubbleRadius=()=>page.evaluate(()=>[...document.querySelectorAll('#again .cd-host .bubble-user')].map(n=>getComputedStyle(n).borderTopLeftRadius).join());
   const radiusBefore=await bubbleRadius();
@@ -905,21 +905,21 @@ try{
   // another part. That hand-over waits, and the second part keeps its text.
   await page.evaluate(()=>{leavePage();renderAgain(Promise.resolve({...stub.designer,unlock_seconds:30}));});
   await page.locator('#again .cd-host .bubble-user').last().waitFor({timeout:15000});
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await field().fill('bubble corner radius 4px');await ask.locator('.composer-btn-send').click();
   await ask.locator('.cd-ask-not-meant').waitFor();
-  await openPart('Message box');
+  await openPart('Message Box');
   await sendText('make the message box feel cozy');
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await ask.locator('.cd-ask-not-meant').click();
   await ask.getByText('The Designer is still working on another request. Wait for it, or cancel it.').waitFor();
   assert.equal(await field().inputValue(),'bubble corner radius 4px','"Not what I meant" keeps the text while another request works');
   // Newer text typed on the working part, then "Cancel it" from another part: both texts are there on return.
-  await openPart('Message box');
+  await openPart('Message Box');
   await field().fill('make it airy');
-  await openPart('Your messages');
+  await openPart('Your Messages');
   await ask.locator('.cd-ask-cancel').click();
-  await openPart('Message box');
+  await openPart('Message Box');
   await ask.locator('.cd-ask-put-back').getByText('Put back “make the message box feel co…”').waitFor();
   assert.equal(await field().inputValue(),'make it airy','the newer text stays on its part');
   await page.evaluate(()=>leavePage());

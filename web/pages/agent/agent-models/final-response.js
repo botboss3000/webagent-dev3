@@ -28,7 +28,7 @@ export function createFinalResponse(host, {request, agentId, identity, draft, ca
   let now = {...saved};
   const model = (roster = draft.roster()) => roster?.roles?.[ROLE]?.entry_id || '';
   const publishedModel = () => { const view = draft.view(); return view ? model(view.published?.roster) : model(); };
-  const list = createConfigList(host, {label: 'Final response'});
+  const list = createConfigList(host, {label: 'Final Response'});
   list.classList.add('mode-list');
   const rows = {};
   const toggle = (key, title, hint) => {

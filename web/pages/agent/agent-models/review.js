@@ -68,11 +68,11 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
   const edit = (change) => { Object.assign(now, change); refresh(); changed(); };
   // Text fields report every edit at once; the save pill keeps them until Save.
   const live = (key) => ({register() {}, set: (_, next, first) => { if (!first) { now[key] = next; paint(); changed(); } }});
-  const list = createConfigList(host, {label: 'Review incoming messages'});
+  const list = createConfigList(host, {label: 'Review Incoming Messages'});
   list.classList.add('mode-list');
   const beside = (make, options) => besideOpenRows(make(list, {draft: true, disabled, ...options}));
   const rows = {};
-  rows.enabled = beside(createToggleRow, {title: 'Review incoming messages', hint: 'Models check a visitor’s message before the agent gets it.',
+  rows.enabled = beside(createToggleRow, {title: 'Review Incoming Messages', hint: 'Models check a visitor’s message before the agent gets it.',
     onSave: async (on) => {
       edit({enabled: on});
       // Review needs a prompt: open it to be written.

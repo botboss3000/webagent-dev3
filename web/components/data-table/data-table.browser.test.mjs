@@ -25,7 +25,7 @@ const table = createDataTable({
     { key: 'name', label: 'Task', main: true },
     { key: 'runs', label: 'Runs', width: 64, align: 'right', keep: true },
     { key: 'repeats', label: 'Repeats', width: 90 },
-    { key: 'last', label: 'Last run', width: 90 },
+    { key: 'last', label: 'Last Run', width: 90 },
     { key: 'took', label: 'Took', width: 70, align: 'right' },
     { key: 'cost', label: 'Cost', width: 70, align: 'right', end: true },
   ],
@@ -125,5 +125,35 @@ test('narrow data tables still give the main column way while scrolling', async 
     assert.ok(parseFloat(before.least) > 0);
     assert.notEqual(after.shift, before.shift);
     assert.ok(after.width < before.width, 'the main column narrows as the extra columns scroll in');
+  });
+});
+
+test('a column is dragged by its header, the order stays, and the reset button puts the usual one back', async () => {
+  await withPage(async (page) => {
+    const heads = () => page.evaluate(() => [...document.querySelectorAll('.datatable-head [data-move]')].map((cell) => cell.textContent));
+    const reset = page.locator('.datatable-reset'), usual = await heads();
+    assert.equal(await reset.isDisabled(), true, 'nothing to put back yet');
+    await page.setViewportSize({ width: 1200, height: 600 });
+    await page.evaluate(() => { document.querySelector('#host').style.width = '900px'; });
+    const cell = (text) => page.locator('.datatable-head [data-move]', { hasText: text });
+    const from = await cell('Took').boundingBox(), to = await cell('Repeats').boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 10, from.y + from.height / 2, { steps: 4 });
+    await page.locator('.datatable-ghost').getByText('Took').waitFor();
+    await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
+    const moved = await heads();
+    assert.ok(moved.indexOf('Took') < moved.indexOf('Repeats'), moved.join());
+    assert.equal(await page.locator('.datatable-ghost, .datatable-drop').count(), 0);
+    const row = await page.evaluate(() => [...document.querySelectorAll('.datatable-row:not(.datatable-head)')].at(0).textContent);
+    assert.ok(row.indexOf('2 min') < row.indexOf('Daily'), 'the rows follow: ' + row);
+    await page.reload(); await page.waitForFunction(() => window.ready === true);
+    assert.deepEqual(await heads(), moved, 'kept in this browser');
+    await cell('Took').focus(); await page.keyboard.press('Shift+ArrowRight');
+    assert.ok((await heads()).indexOf('Took') > moved.indexOf('Took'), 'and with the keyboard');
+    await reset.click();
+    assert.deepEqual(await heads(), usual);
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('webagent.data-table')).length), 0);
   });
 });

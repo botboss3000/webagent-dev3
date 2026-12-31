@@ -108,6 +108,21 @@ are one piece), the file editor and its panels, the sign-in screen, first setup 
 A box to search or filter with is `createSearchField` (`web/components/search-field/search-field.js`): its
 magnifier, clear button and Escape are always the same. `page-search` is that field plus finding settings.
 
+## Tables of data
+
+`createDataTable` (`web/components/data-table/data-table.js`) draws every table of data; give it an `id`, so
+that it keeps its columns. The main column and the last one stay in place while the rest scrolls between
+them. A person moves any other column by dragging its header (on a touch screen after holding it; with the
+keyboard, Shift and an arrow key). The order is kept in that browser under the table's `id`, and the button at
+the far right of the header puts the usual one back. A table that draws its own rows, as the models table does,
+uses `column-order.js` for the same. Tests: `web/components/data-table/data-table.browser.test.mjs` and
+`column-order.test.mjs`.
+
+## Headings
+
+Page names, card titles, column headers and other headings start every word with a capital letter, with "&" on the agent pages
+for "and": "Members & Access". The title of a single setting inside a card stays a plain sentence.
+
 ## Popover and menus
 
 `openPopover` (`web/components/popover/popover.js`) opens every floating panel: it keeps it on the screen and

@@ -1,4 +1,4 @@
-// Connections & sharing: Shared conversations (shared-chat.js, the same on every level), then, for
+// Connections & Sharing: Shared Conversations (shared-chat.js, the same on every level), then, for
 // the agent's managers, the Connections card for one capability level: the ways assistants such as
 // Claude connect (outside-access.js), the links and who is connected now. All edits wait
 // for the page's one save pill; its level picker switches the level the Connections card shows.
@@ -18,11 +18,11 @@ export async function renderConnections(host, send, {agentId, levelId = 'operato
   const path = '/models' + scope + '/identity';
   const page = node('div', 'connections-page');
   const stack = node('div', 'grid grid-one');
-  page.append(lookHero(page, 'Connections & sharing'), stack);
+  page.append(lookHero(page, 'Connections & Sharing'), stack);
   const draft = createAbilityDraft(send);
   const failed = [];
   const read = (what, promise) => promise.catch(error => { failed.push(what + ' could not be loaded: ' + error.message); return null; });
-  const [identity, first] = await Promise.all([read('Shared conversations', send(path)), read('Connections', draft.request(scope + '/abilities'))]);
+  const [identity, first] = await Promise.all([read('Shared Conversations', send(path)), read('Connections', draft.request(scope + '/abilities'))]);
   if (!host.isConnected) return;
   let data = first;
   host.replaceChildren(page);
@@ -33,7 +33,7 @@ export async function renderConnections(host, send, {agentId, levelId = 'operato
   }
   const sharingCard = node('section', 'card');
   const draw = () => { drawConnections(); showChanges(); };
-  sharingCard.append(node('h2', 'card-title', 'Shared conversations'),
+  sharingCard.append(node('h2', 'card-title', 'Shared Conversations'),
     node('p', 'card-hint', 'The same on every level. Whether the team can read a chat depends on the privacy mode it was started with.'));
   const sharing = createSharedChat(sharingCard, {request: send, agentId, path, identity, changed: () => showChanges()});
   if (sharing) stack.append(sharingCard);

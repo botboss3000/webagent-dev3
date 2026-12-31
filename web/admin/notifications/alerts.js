@@ -55,7 +55,7 @@ export function renderAlerts(page, {el, header, list}) {
     : el('p', 'alerts-empty', 'No alerts in the last ' + page.config.retention_days + ' days.'));
 
   const rules = el('section');
-  rules.append(el('h2', '', 'What raises an alert'),
+  rules.append(el('h2', '', 'What Raises An Alert'),
     el('p', 'alerts-help', 'Set in config/notifications/admin-alerts.json (or ask the configuration assistant). Alerts are kept ' + page.config.retention_days + ' days.'));
   const ruleRows = el('div', 'alerts-rows');
   for (const [kind, rule] of Object.entries(page.config.events)) {

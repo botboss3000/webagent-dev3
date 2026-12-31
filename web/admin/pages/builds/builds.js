@@ -191,7 +191,7 @@ function beforeRelease(jobs, detail) {
   const box = document.createElement('div');
   box.className = 'tp-steps';
   const title = document.createElement('h4');
-  title.textContent = 'Before release';
+  title.textContent = 'Before Release';
   box.append(title);
   for (const {job, name} of preReleaseSteps(jobs, detail)) {
     const tone = job ? stateFor(job).tone : 'idle';
@@ -310,7 +310,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   const leftoverSummary = document.createElement('summary');
   leftoverSummary.className = 'build-retained-summary';
   const leftoverTitle = document.createElement('h3');
-  leftoverTitle.textContent = 'Retained tasks needing investigation';
+  leftoverTitle.textContent = 'Retained Tasks Needing Investigation';
   const leftoverCount = document.createElement('span');
   leftoverCount.className = 'build-retained-count';
   const leftoverChevron = document.createElement('span');
@@ -329,7 +329,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   const boardSummary = document.createElement('summary');
   boardSummary.className = 'build-retained-summary';
   const boardTitle = document.createElement('h3');
-  boardTitle.textContent = 'Board notes';
+  boardTitle.textContent = 'Board Notes';
   const boardCount = document.createElement('span');
   boardCount.className = 'build-retained-count';
   const boardChevron = leftoverChevron.cloneNode(true);
@@ -602,7 +602,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     section.className = 'tp-preflight';
     section.setAttribute('aria-label', 'Queue compatibility');
     const title = document.createElement('h4');
-    title.textContent = 'Queue compatibility · ' + phaseLabel(report.status);
+    title.textContent = 'Queue Compatibility · ' + phaseLabel(report.status);
     const note = document.createElement('p');
     note.textContent = 'Checked before compilation. Shared builds are rechecked at admission, with up to eight tasks per build.';
     section.append(title, note);
@@ -660,7 +660,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const box = document.createElement('div');
     box.className = 'tp-jobs';
     const title = document.createElement('h4');
-    title.textContent = 'Other jobs of this task';
+    title.textContent = 'Other Jobs Of This Task';
     box.append(title);
     for (const job of group.others) {
       const row = document.createElement('div');
@@ -723,11 +723,11 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     }
     if (main.queue_preflight) advanced.append(preflightSection(main.queue_preflight));
     const phaseTitle = document.createElement('h4');
-    phaseTitle.textContent = 'Build phases';
+    phaseTitle.textContent = 'Build Phases';
     advanced.append(phaseTitle, phaseList(main));
     if (main.log) {
       const logTitle = document.createElement('h4');
-      logTitle.textContent = 'Sanitized build log excerpt';
+      logTitle.textContent = 'Sanitized Build Log Excerpt';
       const log = document.createElement('pre');
       log.className = 'tp-log';
       log.textContent = main.log;

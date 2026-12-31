@@ -65,7 +65,7 @@ test('the former Identity sections and moved pages open the pages that hold them
   assert.equal(at(agent + 'identity&identitySection=shared-conversations').hash, '#/agents/shared_default/connections');
   assert.equal(at(agent + 'identity&identitySection=website-chat-widget').hash, '#/agents/shared_default/embedding');
   assert.equal(at(agent + 'identity&identitySection=instructions').hash, '#/agents/shared_default/abilities');
-  // An unknown section, or none: Identity's main part, the Chat designer.
+  // An unknown section, or none: Identity's main part, the Chat Designer.
   assert.equal(at(agent + 'identity&identitySection=nope').hash, '#/agents/shared_default/chat-designer');
   assert.equal(at(agent + 'identity').hash, '#/agents/shared_default/chat-designer');
   assert.equal(at(agent + 'guest-archive').hash, '#/agents/shared_default/members');

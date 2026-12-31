@@ -68,7 +68,7 @@ export function createMessages({ list, talk }) {
 
   function openForm() {
     shown = {};
-    talk.replaceChildren(back(), el('h2', '', 'Contact us'), messageForm({
+    talk.replaceChildren(back(), el('h2', '', 'Contact Us'), messageForm({
       subject: true, start: start || {},
       send: async (message) => {
         const { conversation } = await api('/team-messages', 'POST', message);

@@ -28,7 +28,7 @@ summary: Per-user storage limit - what is counted, levels and notices, the stora
 - the owner's guest archive files, the sum of the `guest_archives` rows' `bytes`
   (`docs/guest-accounts.md`, "Guest archive"; capped separately at
   `request_limits.guest_archive_percent` of the limit). The storage panel's "What uses your
-  storage" shows them as their own part, Guest archive, deleted in the Guest archive card on each agent's Members & access page.
+  storage" shows them as their own part, Guest archive, deleted in the Guest archive card on each agent's Members & Access page.
 
 Not counted: the rest of `/workspaces` (administrator app development only), per-account
 compression dictionaries, own skills (per-agent records in the agent's database), and

@@ -1,4 +1,4 @@
-// The Ability configuration page's editors: administrators edit the app's own ability source
+// The Ability Configuration page's editors: administrators edit the app's own ability source
 // files (groups, manifests, skills and tool definitions) as drafts, then Save them as one release.
 // The server owns the checks, drafts and the broker task; this page only shows and edits.
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
@@ -107,7 +107,7 @@ export function buildAppDefaultsPill(app, page, { onStatus, names }) {
   const release = node('div', 'adf-release');
   head.append(others, release);
   const pill = mountSavePill(page, {
-    leavePrompt: 'Ability configuration has unsaved edits. They stay as drafts. Leave the page?',
+    leavePrompt: 'Ability Configuration has unsaved edits. They stay as drafts. Leave the page?',
     onSave: async () => {
       await app.state.pending;
       try {
@@ -253,10 +253,10 @@ async function diagnoseFailedSave(app, job, onStatus) {
     budget -= text.length;
     return '### ' + path + '\n```\n' + text + (text.length < (draft.content || '').length ? '\n… (truncated)' : '') + '\n```';
   });
-  const message = ['An Ability configuration Save failed and I need it diagnosed, fixed and released.',
+  const message = ['An Ability Configuration Save failed and I need it diagnosed, fixed and released.',
     'Broker task: ' + job.task_id + (job.job_id ? ', job ' + job.job_id : '') + '.',
     'Reason: ' + (job.reason || 'not recorded; read the job with build_work status') + '.',
-    'The failed task belongs to the Ability configuration Save, not to this chat, so take it over first: open your own task',
+    'The failed task belongs to the Ability Configuration Save, not to this chat, so take it over first: open your own task',
     '(build_work begin, broker_id new), call build_work takeover_preview with task_id ' + job.task_id + ', and if its',
     'jobs show no live or effect-started release, call takeover with task_key (the preview\'s task.id), its',
     'expected_revision and expected_epoch, target_task_id (your task) and a reason. Its reservations then move to',

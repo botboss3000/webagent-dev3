@@ -1,12 +1,12 @@
-// Chat designer row in Chat options (the control keeps its id, chat-configurator). The look itself is
-// edited on the agent's own Chat designer page (Agents → the agent → Chat designer); in a real chat the
+// Chat Designer row in Chat options (the control keeps its id, chat-configurator). The look itself is
+// edited on the agent's own Chat Designer page (Agents → the agent → Chat Designer); in a real chat the
 // row opens it. Shown only to someone who can manage the chat's agent.
 
 import { icon } from '../../../components/icon/icon.js';
 import { api } from '../../../shell/api.js';
 import { optionRow } from '../chat-options/panel.js';
 
-/** The Chat designer page's address inside the app for one agent. */
+/** The Chat Designer page's address inside the app for one agent. */
 export function designerUrl(agentId) {
   const url = new URL(location.href);
   url.searchParams.delete('main');
@@ -21,11 +21,11 @@ function go(href) {
   window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
 }
 
-/** The Chat designer row of a real chat; `open` opens the Chat designer page. */
+/** The Chat Designer row of a real chat; `open` opens the Chat Designer page. */
 export function configuratorRow(open) {
   return optionRow({
     glyph: icon('layers', 18),
-    label: 'Chat designer',
+    label: 'Chat Designer',
     chevron: true,
     onClick: open,
   });

@@ -1,5 +1,5 @@
 'use strict';
-// The agent's welcome on the Chat designer page: the text and up to four starter questions an empty
+// The agent's welcome on the Chat Designer page: the text and up to four starter questions an empty
 // chat with this agent shows, on every level and on websites (agent chat-config document `welcome`;
 // docs/web-chat-config.md). Plain text only; never part of the conversation. Its edits wait for the
 // designer's save pill: changes() lists them, save() sends them in one PATCH.

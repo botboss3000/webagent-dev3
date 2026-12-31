@@ -186,7 +186,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'no sign-in screen');
     assert.notEqual(new URL(page.url()).hash, '#/chat', 'the visitor starts on the member start page');
-    assert.equal(await page.locator('#sidebar-nav').getByText('All sessions').count(), 1, 'All sessions shows with no sessions');
+    assert.equal(await page.locator('#sidebar-nav').getByText('All Sessions').count(), 1, 'All sessions shows with no sessions');
     assert.equal(await page.locator('#sidebar-nav').getByText('Administrator', { exact: true }).count(), 0, 'no Administrator row for visitors');
     assert.equal(await page.locator('#account-panel').isVisible(), true, 'the account section starts open');
     // At phone width the sidebar is a drawer, which starts open so the sign-in form is in view.

@@ -27,7 +27,7 @@ export function mountPlanCredit(host, { content, plans, own, balance, owed, acti
     b.addEventListener('click', (event) => { touch(event); amount = value; draw(); });
     amounts.append(b);
   }
-  pick.append(node('h3', '', 'Add credit'), amounts, place);
+  pick.append(node('h3', '', 'Add Credit'), amounts, place);
 
   /* What each plan includes before any credit is used. */
   const included = node('div', 'plan-credit-card'), name = node('h3'), list = node('dl');

@@ -108,6 +108,19 @@
   padding: 2px var(--dt-end) 2px var(--dt-text-x);
 }
 
+/* ── Columns that change places (column-order.js) ── */
+.datatable .datatable-head > [data-move] { cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.datatable .datatable-head > [data-move]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.datatable .datatable-head > .is-moving { opacity: 0.35; }
+.datatable-moving, .datatable-moving .datatable-head > [data-move] { cursor: grabbing; }
+.datatable-ghost { position: fixed; top: 0; left: 0; z-index: 10070; padding: 6px 12px; border-radius: 10px; background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 0 0 1px var(--border), 0 12px 24px -12px color-mix(in oklab, #000 45%, transparent); font-size: 14px; font-weight: 600; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.datatable-drop { position: fixed; z-index: 10065; width: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.datatable .datatable-head > .has-reset { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-inline: 0; overflow: visible; }
+.datatable-reset { appearance: none; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.datatable-reset:disabled { color: var(--fg-3); opacity: 0.4; cursor: default; }
+.datatable-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) { .datatable-reset:not(:disabled):hover { background: var(--bg-tint); color: var(--fg-1); } }
+
 /* ── Cells, as createDataTable draws them ── */
 .datatable-cell { min-width: 0; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 .datatable-cell[data-align="right"] { text-align: right; }

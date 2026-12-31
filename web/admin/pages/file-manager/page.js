@@ -1,10 +1,10 @@
-// File manager, moved from legacy main-panel/Administrator/app/pages/file-manager/ (its old
+// File Manager, moved from legacy main-panel/Administrator/app/pages/file-manager/ (its old
 // page.js is now files-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { startView, resetExplorerForRemount } from './files-page.js';
 
-export const meta = { title: 'File manager', legacyIds: ['tab-app', 'app-files-page'], fullBleed: true };
+export const meta = { title: 'File Manager', legacyIds: ['tab-app', 'app-files-page'], fullBleed: true };
 
 export async function start(mount) {
   const me = await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());

@@ -130,7 +130,7 @@ export function createCatalogBilling(host, {request, nameOf}) {
   function held() {
     const {held_payments: payments = [], held_payments_total: total = 0} = overview.service || {};
     if (!total) return;
-    card.append(el('h4', 'card-title catalog-billing-held', 'Payments that wait for a decision'));
+    card.append(el('h4', 'card-title catalog-billing-held', 'Payments That Wait For A Decision'));
     if (total > payments.length) card.append(el('p', 'card-hint', 'The newest ' + payments.length + ' of ' + total + '.'));
     const list = createConfigList(card, {label: 'Payments that wait for a decision'});
     for (const payment of payments) list.append(heldItem(payment));

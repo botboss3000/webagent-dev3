@@ -2,7 +2,7 @@
 // shell header shows the agent's name and the selected page fills the content area. An address
 // with no page, or one this viewer may not open, goes to the agent's landing page (its Dashboard).
 // Operator pages ("operator": true) show only to the agent's managers; the server refuses everyone
-// else as well. Pages that moved (the former Identity page's sections, the Guest archive) redirect
+// else as well. Pages that moved (the former Identity page's sections, the Guest Archive) redirect
 // to the page that holds them now (shell/legacy-url.js).
 
 import { api } from '../../shell/api.js';

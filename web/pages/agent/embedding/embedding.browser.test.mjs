@@ -51,17 +51,17 @@ try{
   },{widget:WIDGET,light:touch});
   const card=title=>page.locator('section.card').filter({has:page.locator(`.card-title:text-is("${title}")`)});
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,where+': no sideways scroll');
-  const layout=card('Layout & size');
+  const layout=card('Layout & Size');
   const field=name=>layout.getByRole('spinbutton',{name,exact:true});
   const save=()=>page.locator('.save-pill-save').click();
   await layout.getByText('Floating window',{exact:true}).waitFor({state:'attached'});
   assert.equal(await page.locator('.look-title').textContent(),'Embedding Options');
-  await card('Your website').getByText('Trial: 14 days for all of the owner’s agents, starting when this is first turned on.').waitFor();
+  await card('Your Website').getByText('Trial: 14 days for all of the owner’s agents, starting when this is first turned on.').waitFor();
   // Off: only the switch shows.
-  for(const title of ['Code for your website','Layout & size','Page triggers'])assert.equal(await card(title).isVisible(),false,title+' hidden while off');
-  await card('Your website').getByRole('switch',{name:'Show the chat on websites'}).or(card('Your website').getByRole('checkbox',{name:'Show the chat on websites'})).first().press('Space');
-  await card('Code for your website').waitFor();
-  assert.match(await card('Code for your website').locator('.embed-tag').textContent(),/data-agent="one"/);
+  for(const title of ['Code For Your Website','Layout & Size','Page Triggers'])assert.equal(await card(title).isVisible(),false,title+' hidden while off');
+  await card('Your Website').getByRole('switch',{name:'Show the chat on websites'}).or(card('Your Website').getByRole('checkbox',{name:'Show the chat on websites'})).first().press('Space');
+  await card('Code For Your Website').waitFor();
+  assert.match(await card('Code For Your Website').locator('.embed-tag').textContent(),/data-agent="one"/);
   assert.equal(await page.evaluate(()=>stub.puts.length),0,'nothing sent before Save');
   // Layout values as the look has them; a unit choice starts from a sensible share.
   assert.deepEqual([await field('Panel width').inputValue(),await field('Window width').inputValue(),await field('Window height').inputValue()],['400','440','620']);
@@ -74,7 +74,7 @@ try{
   assert.equal(await page.evaluate(()=>stub.patches.length+stub.puts.length),0,'an impossible size is not sent');
   await field('Panel width').fill('35');await field('Panel width').blur();
   await field('Window height').fill('700');await field('Window height').blur();
-  await card('Page triggers').getByRole('textbox',{name:'Rules'}).fill('[{"event":"cart"}]');
+  await card('Page Triggers').getByRole('textbox',{name:'Rules'}).fill('[{"event":"cart"}]');
   await fits();
   if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'embedding-'+where+'.png'),fullPage:true});
   // Another part of the look was saved meanwhile: the layout still saves, on the latest revision.
@@ -89,8 +89,8 @@ try{
   await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
   // A guest limit saved on Members meanwhile: the conflict, then a second Save keeps it beside the edited websites.
   await page.evaluate(()=>{stub.embed={...stub.embed,revision:stub.embed.revision+1,config:{...stub.embed.config,new_guests_per_day:5}};});
-  await card('Your website').getByRole('textbox',{name:'Allowed websites'}).fill('https://example.com\nhttps://shop.example');
-  const pages=card('Your website').getByRole('textbox',{name:'Return pages'});
+  await card('Your Website').getByRole('textbox',{name:'Allowed websites'}).fill('https://example.com\nhttps://shop.example');
+  const pages=card('Your Website').getByRole('textbox',{name:'Return pages'});
   for(const [text,why] of [['https://shop.example.evil.test/','The return page https://shop.example.evil.test/ is not on an allowed website.'],['https://shop.example/#a','The return page https://shop.example/#a can’t contain #.'],['https://shop.example/a\nhttps://shop.example/b','https://shop.example has more than one return page.']]){
    await pages.fill(text);await page.getByText(why).first().waitFor();
   }

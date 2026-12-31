@@ -10,7 +10,7 @@ Who may use one agent, how many messages they may send it, and who pays for a vi
 
 ## Who can use an agent
 
-Agents → Members & access → Who can use this agent has two choices, stored as
+Agents → Members & Access → Who can use this agent has two choices, stored as
 `member_access.visitor_access` (`crates/modules/access/src/membership.rs`). A new agent is Registered.
 
 | | People with an account | People without an account |
@@ -44,7 +44,7 @@ Agents → Members & access → Who can use this agent has two choices, stored a
 
 ## Levels (set by the agent's operator)
 
-Each capability level (Visitor, Member, custom levels; Agents → Members & access → Access & Limits, one row per level) may set
+Each capability level (Visitor, Member, custom levels; Agents → Members & Access → Access & Limits, one row per level) may set
 `daily_turns` (rolling 24 hours), `weekly_turns` (rolling 7 days) and `monthly_turns` (rolling 30 days) with
 this agent (`crates/modules/access/src/capabilities.rs`; the windows are `run_limits::turn_windows`). They are checked when a message is admitted
 (`crates/modules/access/app/src/message_counts.rs` `enforce_turn_limits`, called from
@@ -89,7 +89,7 @@ billing charges nobody (it is not set up, or connected but not charging yet) cou
 ## People at once: a queue, not a refusal (2026-12-14)
 
 An agent's **people at once** is the lower of its owner's tier `owner_limits.agent_users_at_once`
-and the agent's own `member_access.max_users_at_once` (Agents → Members & access → Access & Limits;
+and the agent's own `member_access.max_users_at_once` (Agents → Members & Access → Access & Limits;
 `AgentLimits::users_at_once` in `crates/modules/access/src/authority.rs`). People are counted by
 their held run slots on the agent (`requester_run_slots` in `app.db`: runs queued, running or
 waiting for a tool or approval), leaving out the owner and administrators. A run of an outside
@@ -123,7 +123,7 @@ administrators are never limited.
   start runs (`people_ahead`), so the two never disagree. It is a count of the caller's own place only:
   never who else waits, never shown to anyone else, and capped at 21 so it cannot measure the owner's
   traffic precisely. Someone being served, the owner and administrators see no place.
-- **What the owner sees.** Members & access → Access & Limits says under People at once that at the
+- **What the owner sees.** Members & Access → Access & Limits says under People at once that at the
   limit replies wait in line. The Dashboard's People at
   once counts people with a run going or waiting. The owner alert at 80 % and 100 % stays (once a
   day per level): at 100 % it says that anyone else now waits in line.
@@ -157,13 +157,13 @@ level has none):
 | `auto_plus` (true/false) | unset | unset | Whether the owner's agents may move chats up to Auto-plus (`docs/auto-plus.md`). Read since Auto-plus Release A; no shipped plan sets it yet, so only administrators' agents count (an administrator needs no key). `false` on a tier excludes the tiers below; `true` grants only its own tier. Planned: `true` on Plus with Auto-plus B2. |
 
 An agent's daily cap is the lower of its owner's `new_guests_per_agent_per_day` and the agent's own
-**New guests per day** (Agents → Members & access → Access & Limits, stored with the widget settings as `config.new_guests_per_day`,
+**New guests per day** (Agents → Members & Access → Access & Limits, stored with the widget settings as `config.new_guests_per_day`,
 1–100,000), which counts its app visitors as well as its widget guests. On an administrator's agent
 (`shared_default` included) there is no tier ceiling and the agent's own setting decides, even above
 the default. With neither, `request_limits.default_guests_per_agent_per_day` (500, not in the
 shipped policy file) applies. At the cap visitors see "This agent is busy, try later". Its
 managers (only they get `new_guests` in `GET /models/agents/{id}/identity`; it holds counts and
-limits, never addresses or browser ids) see under Agents → Members & access → Access & Limits, while visitors can use the agent
+limits, never addresses or browser ids) see under Agents → Members & Access → Access & Limits, while visitors can use the agent
 and the website settings can be read: in the New guests per day row, the guests it admitted in the
 last 24 hours (`last_24_hours`, from the guest creation log, so restarts and deploys keep it) and
 the day's cap, marked when it is the plan's limit (`plan_limit`, the tier ceiling, null on an

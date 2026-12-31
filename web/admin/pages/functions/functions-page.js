@@ -11,7 +11,7 @@ export function mountFunctions(host) {
  host.innerHTML='<h2>Functions</h2><details class="app-runtime"><summary><span>Concurrency limit</span><strong data-limit>Loading…</strong></summary><form></form></details><p role="status">Loading configuration…</p>';
  const form=host.querySelector('form'),status=host.querySelector('[role=status]');
  for(const [key,label,min,max] of fields){
- if(key==='max_unresolved_runs'){const h=document.createElement('h3');h.textContent='More configuration';form.append(h);}
+ if(key==='max_unresolved_runs'){const h=document.createElement('h3');h.textContent='More Configuration';form.append(h);}
  const lab=document.createElement('label');lab.textContent=label;
  const input=document.createElement('input');input.className='ac-input';input.name=key;input.type='number';input.min=min;input.max=max;input.step='1';input.required=key!=='max_active_runs';lab.append(input);form.append(lab);
  const help=runtimeHelp['scheduler.'+key]||runtimeHelp['tools.'+key];

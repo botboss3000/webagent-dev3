@@ -1,4 +1,4 @@
-// Embedding Options, "Layout & size": whether a website shows the chat as a floating window or as a
+// Embedding Options, "Layout & Size": whether a website shows the chat as a floating window or as a
 // side panel, and how big each is. The values are part of the agent's `web` look overlay
 // (chat-widget.json's widget.layout and widget.window, widget layer), so saving them does not sign
 // widget visitors out. The rows edit a draft that waits for the page's save pill.

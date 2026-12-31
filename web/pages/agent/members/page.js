@@ -1,4 +1,4 @@
-// The Members & access page: Access & Limits, Help & chats, People, and for the owner the Guest
+// The Members & Access page: Access & Limits, Help & Chats, People, and for the owner the Guest
 // archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
 // pill, which sends each kind in turn on the newest revision; people, levels' shape and archived chats
 // change at once. A change made meanwhile in another tab is read again and kept.
@@ -20,14 +20,14 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
   const id = encodeURIComponent(agentId);
   const identity = '/models/agents/' + id + '/identity';
   const widget = '/agents/' + id + '/embed';
-  const stack = recordsPage(host, 'Members & access');
+  const stack = recordsPage(host, 'Members & Access');
   const status = node('p', 'card-note', 'Loading…');
   status.setAttribute('role', 'status');
   stack.append(status);
   let agent;
   let embed;
   try { [agent, embed] = await Promise.all([request(identity), request(widget).catch(() => null)]); }
-  catch (error) { status.textContent = 'Members & access could not be loaded: ' + error.message; return; }
+  catch (error) { status.textContent = 'Members & Access could not be loaded: ' + error.message; return; }
   if (!current()) return;
   status.textContent = '';
 

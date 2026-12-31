@@ -69,7 +69,7 @@ export function buildPromptsList({ slots, failed = false, figureFor, agentId, fo
   };
   for (const slot of [...profile, ...own])
     add(slot.slot_name, slotRow(slot, { figureFor, agentId, path, request, write, others: own.filter(other => other !== slot) }));
-  if (modes.length) list.append(node('h3', 'ab-prompts-title', 'Modes & per turn guidance'), modesNote(agentId));
+  if (modes.length) list.append(node('h3', 'ab-prompts-title', 'Modes & Per Turn Guidance'), modesNote(agentId));
   for (const mode of modes) add('mode/' + mode.id, modeRow(mode, { edit: editModes, savedMode, writeMode }));
   return list;
 }

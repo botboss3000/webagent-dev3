@@ -1,5 +1,5 @@
 // Starts a chat with an agent and sends its first message, for pages that hand a job to an
-// agent (Ability configuration's failed-Save diagnosis, the chat configurator's Save to JSON).
+// agent (Ability Configuration's failed-Save diagnosis, the chat configurator's Save to JSON).
 // `request(path, method, body)` is the page's /api/v3 helper. Resolves to the new session id
 // and its address; the caller decides whether to open it.
 

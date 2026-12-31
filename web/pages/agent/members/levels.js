@@ -15,7 +15,7 @@ const LIMITS = [
   ['daily_turns', 'Messages per 24 hours', ' messages a day'],
   ['weekly_turns', 'Messages per 7 days', ' in 7 days'],
   ['monthly_turns', 'Messages per 30 days', ' in 30 days'],
-  ['runs_at_once', 'Runs at once', ' at once'],
+  ['runs_at_once', 'Runs At Once', ' at once'],
 ];
 const PEOPLE = [
   ['max_users', 'agent_users', 'People in the last 30 days', 'At this limit new people are refused.'],
@@ -100,7 +100,7 @@ export function createLevelRows(list, {agentId, agent, embed, draft, owned, save
       const guests = agent().new_guests;
       if (id === 'visitor' && guests) {
         body.append(meta('Guest chats are kept ' + guests.retention_days + ' days after their last use, then '
-          + (guests.archive_days > 0 ? guests.archive_days + ' more days ' + (owned ? 'in the Guest archive.' : 'for the owner.') : 'deleted.')));
+          + (guests.archive_days > 0 ? guests.archive_days + ' more days ' + (owned ? 'in the Guest Archive.' : 'for the owner.') : 'deleted.')));
       }
       if (custom && agent().can_manage) body.append(levelButtons(body, id, index, levels));
       for (const paint of marks) paint();

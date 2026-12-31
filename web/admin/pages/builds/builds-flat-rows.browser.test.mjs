@@ -90,7 +90,7 @@ try{
    await new Promise(resolve=>setTimeout(resolve,300));
    const shown=await boxes(page);
    const titles=Object.keys(shown);
-   for(const need of ['Unfinished source tasks','Board notes','Retained tasks needing investigation','Archived tasks','Steward, last 24 hours','Auditors','Time limits'])
+   for(const need of ['Unfinished Source Tasks','Board Notes','Retained Tasks Needing Investigation','Archived Tasks','Steward, Last 24 Hours','Auditors','Time Limits'])
     assert.ok(titles.includes(need),'the row '+need+' is on the page: '+titles);
    for(const [title,found] of Object.entries(shown))assert.deepEqual(found,[],'no box inside the open row '+title);
    const lines=await separators(page);

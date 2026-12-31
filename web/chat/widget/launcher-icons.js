@@ -1,6 +1,6 @@
 // The icons the widget button may show besides its own robot (window.js) and none: Lucide drawings, 24 by 24,
 // stroked in the button's text colour. Loaded only when an agent picks one. The names are listed again in
-// web/chat/widget/launcher-look.js BUTTON_ICONS, which the Chat designer offers.
+// web/chat/widget/launcher-look.js BUTTON_ICONS, which the Chat Designer offers.
 export const ICONS = {
   "message-square": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   "messages-square": '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',

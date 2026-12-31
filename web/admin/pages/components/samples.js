@@ -416,7 +416,7 @@ const SPECIMENS = {
         label: 'Tasks', rows, footer: [add],
         columns: [
           { key: 'name', label: 'Task', main: true }, { key: 'runs', label: 'Runs', width: 64, align: 'right', keep: true },
-          { key: 'repeats', label: 'Repeats', width: 90 }, { key: 'last', label: 'Last run', width: 90 },
+          { key: 'repeats', label: 'Repeats', width: 90 }, { key: 'last', label: 'Last Run', width: 90 },
           { key: 'took', label: 'Took', width: 70, align: 'right' }, { key: 'cost', label: 'Cost', width: 70, align: 'right', end: true }],
         detail: (row) => document.createTextNode(`${row.name} has run ${row.runs} times.`),
       });
@@ -688,7 +688,7 @@ async function contextSummarySpecimen(body) {
   }
 }
 
-/* The Chat designer row a manager sees in Chat options. Pressing it here goes nowhere. */
+/* The Chat Designer row a manager sees in Chat options. Pressing it here goes nowhere. */
 async function chatConfiguratorSpecimen(body) {
   const { configuratorRow } = await import(stampedModule(new URL('controls/chat-configurator/chat-configurator.js', CHAT_BASE).href));
   const rows = document.createElement('div');

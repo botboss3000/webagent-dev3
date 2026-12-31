@@ -1,4 +1,4 @@
-/* The Chat designer page: the clickable sample chat, its options panel and composer. */
+/* The Chat Designer page: the clickable sample chat, its options panel and composer. */
 .cd-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-top: 8px; }
 /* The options column: its panel follows the page, the list scrolling inside. */
 .cd-options-column { flex: 0 1 clamp(320px, 36%, 440px); min-width: 0; max-width: 100%; align-self: stretch; }

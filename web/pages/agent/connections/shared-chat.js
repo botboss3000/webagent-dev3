@@ -1,4 +1,4 @@
-// Shared conversations on Connections & sharing: whether people may invite others to their chats,
+// Shared Conversations on Connections & Sharing: whether people may invite others to their chats,
 // and the Request help button. The two switches edit a draft that waits for the page's save pill and
 // are saved with the identity's revision-fenced PUT, sending only these fields.
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
@@ -19,7 +19,7 @@ export function createSharedChat(host, {request, agentId, path, identity, change
   const read = value => Object.fromEntries(FIELDS.map(([key]) => [key, value?.[key] === true]));
   let saved = read(identity.shared_chat);
   let now = {...saved};
-  const list = createConfigList(host, {label: 'Shared conversations'});
+  const list = createConfigList(host, {label: 'Shared Conversations'});
   const rows = {};
   for (const [key, title, hint] of FIELDS) {
     rows[key] = createToggleRow(list, {title, hint, value: now[key], disabled: identity.can_manage !== true, draft: true,

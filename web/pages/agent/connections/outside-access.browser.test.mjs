@@ -1,4 +1,4 @@
-// The Connections card on the real Connections & sharing page: the switches join the page's draft,
+// The Connections card on the real Connections & Sharing page: the switches join the page's draft,
 // a Tool guard that is off is named, and the links and the search switch follow. Also this agent's
 // addresses on a person's own Permissions & Actions page. Only the server's answers are fixtures.
 import test from 'node:test';
@@ -166,7 +166,7 @@ test('while the app-wide switch is off the card says who can change it and opens
     await card(page).getByText('Switched off for the whole app. Ask an administrator.').waitFor();
     assert.equal(await card(page).getByRole('link').count(), 0);
     assert.equal(await toggle(page, 'Ask this agent (MCP)').isDisabled(), true);
-    assert.equal(await card(page).getByText('Links, all levels').count(), 0);
+    assert.equal(await card(page).getByText('Links, All Levels').count(), 0);
   });
   await withPage({}, 'app_off&admin', async page => {
     assert.match(await card(page).getByRole('link', { name: 'All Settings' }).getAttribute('href'), /appView=all-settings/);
@@ -176,7 +176,7 @@ test('while the app-wide switch is off the card says who can change it and opens
 test('the Visitor level says whether strangers come in, and Operator names administrator tools', async () => {
   await withPage({}, 'level=visitor', async page => {
     await card(page).getByText('Visitors can’t connect yet.').waitFor();
-    assert.match(await card(page).getByRole('link', { name: 'Members & access' }).getAttribute('href'), /#\/agents\/a\/members$/);
+    assert.match(await card(page).getByRole('link', { name: 'Members & Access' }).getAttribute('href'), /#\/agents\/a\/members$/);
   });
   await withPage({}, 'level=visitor&visitors', page => card(page).getByText('Works without an account.').waitFor());
   await withPage({}, 'level=operator&admin', page => card(page).getByText('Includes administrator tools.').waitFor());
@@ -184,7 +184,7 @@ test('the Visitor level says whether strangers come in, and Operator names admin
 });
 
 test('the Designer agent has no card', () => withPage({}, 'designer', async page => {
-  await page.getByRole('heading', { name: 'Shared conversations' }).waitFor();
+  await page.getByRole('heading', { name: 'Shared Conversations' }).waitFor();
   assert.equal(await card(page).count(), 0);
 }));
 

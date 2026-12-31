@@ -17,7 +17,7 @@ export function renderStopped(host, request, row, reload) {
   const card = document.createElement('section');
   card.className = 'agent-stopped';
   const title = document.createElement('h2');
-  title.textContent = 'Stopped by the safety check';
+  title.textContent = 'Stopped By The Safety Check';
   const text = (value) => {
     const line = document.createElement('p');
     line.textContent = value;

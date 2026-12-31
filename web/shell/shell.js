@@ -349,7 +349,7 @@ function drawApp(host) {
   // The first group has no heading. All sessions always shows, for everyone, even with no sessions yet.
   host.append(navGroup('', [
     ...(state.me?.is_admin ? [{ node: nav.adminRow(), href: '' }] : []),
-    { iconName: 'message', label: 'All sessions', href: '#/sessions' },
+    { iconName: 'message', label: 'All Sessions', href: '#/sessions' },
     ...(state.automations ? [{ iconName: 'zap', label: 'Automations', href: '#/automations' }] : []),
   ]));
 
@@ -364,7 +364,7 @@ function drawApp(host) {
   const agentItems = rows.active.map(asItem);
   if (!rows.active.length) agentItems.push({ node: agentsNote(), href: '' });
   agentItems.push(...rows.stopped.map(asItem));
-  agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
+  agentItems.push({ iconName: 'plus', label: 'New Agent', href: '#/agents/new' });
   host.append(navGroup('Agent Management', agentItems, { action: filterButton() }));
   if (rows.archived.length) {
     host.append(navGroup(`Archived (${rows.archived.length})`, rows.archived.map(asItem), { open: false, key: 'Archived agents' }));

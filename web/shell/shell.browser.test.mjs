@@ -264,11 +264,11 @@ for (const viewport of VIEWPORTS) {
         const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
         assert.deepEqual(groups, ['Agent Management']);
         const rows = (where) => page.$$eval(`${where} .nav-item .nav-label`, (nodes) => nodes.map((node) => node.textContent));
-        assert.deepEqual((await rows('#sidebar-nav')).slice(0, 2), ['Administrator', 'All sessions']);
+        assert.deepEqual((await rows('#sidebar-nav')).slice(0, 2), ['Administrator', 'All Sessions']);
         assert.deepEqual(await rows('#sidebar-pins'), ['Wiki', 'Plans', 'Notifications']);
         const agentLabels = await page.$$eval('.nav-item .nav-label', (nodes) => nodes.map((node) => node.textContent));
         assert.ok(agentLabels.includes('Fixture Agent'), 'agent from /api/v3/models/agents is listed');
-        assert.ok(agentLabels.includes('New agent'), 'New agent entry is listed');
+        assert.ok(agentLabels.includes('New Agent'), 'New agent entry is listed');
         // The sidebar's agent mark is the letter on the colour stored with that agent.
         const fixtureNav = page.locator('.nav-item').filter({ hasText: 'Fixture Agent' });
         assert.equal(await fixtureNav.locator('.nav-avatar').innerText(), 'F');
@@ -279,7 +279,7 @@ for (const viewport of VIEWPORTS) {
         assert.equal(await page.locator('.main-foot').count(), 0, 'no main footer');
         assert.equal(await page.locator('.content-head').isVisible(), true, 'header is visible');
         assert.equal(await page.locator('.main-foot').count(), 0, 'the shell has no footer strip');
-        assert.equal(await page.locator('#page-title').textContent(), 'All sessions', 'header names the route');
+        assert.equal(await page.locator('#page-title').textContent(), 'All Sessions', 'header names the route');
         assert.equal(await page.locator('.main-foot').count(), 0, 'no footer strip on the content region');
         assert.equal(await page.locator('.content-head-left .sidebar-button').count(), 1, 'the content header carries the sidebar button');
         assert.equal(await page.locator('.content-head-right .content-head-btn').count(), 1, 'the content header carries the chat button');
@@ -815,8 +815,8 @@ for (const viewport of VIEWPORTS) {
           await page.click('#sidebar-nav [data-href="#/sessions"]');
           await page.waitForFunction(() => window.location.hash === '#/sessions');
           // The route renders asynchronously, so wait for the header to catch up.
-          await page.waitForFunction(() => document.getElementById('page-title').textContent === 'All sessions');
-          assert.equal(await page.locator('#page-title').textContent(), 'All sessions', 'and back to the panel');
+          await page.waitForFunction(() => document.getElementById('page-title').textContent === 'All Sessions');
+          assert.equal(await page.locator('#page-title').textContent(), 'All Sessions', 'and back to the panel');
           assert.equal(await page.locator('#chat-button').getAttribute('aria-pressed'), 'false');
           await page.waitForFunction(() => document.getElementById('sidebar').parentElement?.classList.contains('app') && !document.getElementById('sidebar').classList.contains('shelf') && !document.getElementById('sidebar').classList.contains('is-contained'));
         }
@@ -1105,10 +1105,10 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
     await page.evaluate(() => history.back());
     await page.waitForFunction(() => window.location.hash === '#/sessions');
     // The route renders asynchronously, so wait for the header to catch up.
-    await page.waitForFunction(() => document.getElementById('page-title').textContent === 'All sessions');
+    await page.waitForFunction(() => document.getElementById('page-title').textContent === 'All Sessions');
     assert.equal(
       await page.locator('#page-title').textContent(),
-      'All sessions',
+      'All Sessions',
       'back on the chat page opens the panel',
     );
 

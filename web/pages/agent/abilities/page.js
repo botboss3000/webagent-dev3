@@ -147,7 +147,7 @@ export async function renderAbilities(host, send, options) {
   if (canManage) stack.append(chart.element);
   else stack.append(node('p', 'card-note ab-read-only', 'Read-only: what your membership of this agent lets you use.'));
   stack.append(lists);
-  // The outside agents card moved to the Connections & sharing page.
+  // The outside agents card moved to the Connections & Sharing page.
   if (canManage && data.capability_levels?.levels?.[levelId])
     lists.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true, chat: draft.chat(), results: draft.results() }));
   // The composition carries one entry per ability and every figure reads it, so a

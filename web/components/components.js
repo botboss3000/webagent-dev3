@@ -285,7 +285,7 @@ export const components = [
   {
     id: 'data-table',
     title: 'Data table',
-    summary: 'A header, rows and footer at one height. Its columns stand side by side where there is room; where there isn\'t, they scroll between the main column and the last one, which stay in place, with a fade at each side that has more. It draws no box: put it in a card, or straight on the page. The models table is built on it.',
+    summary: 'A header, rows and footer at one height. Its columns stand side by side where there is room; where there isn\'t, they scroll between the main column and the last one, which stay in place, with a fade at each side that has more. A column is moved by dragging its header (or with Shift and an arrow key); the order is kept in this browser, and the button at the far right of the header puts the usual one back. It draws no box: put it in a card, or straight on the page. The models table is built on it.',
     css: 'data-table/data-table.css',
     js: 'data-table/data-table.js',
     group: 'block',
@@ -476,7 +476,7 @@ export const chatComponents = [
   { id: 'input', title: 'Message input', summary: 'The composer\'s text field; behaviour comes from config.', js: 'controls/input/input.js', css: 'controls/input/input.css' },
   { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
   { id: 'context-summary', title: 'Context summary', summary: 'The ring that fills with the share of the model\'s context this session has used; pressing it opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
-  { id: 'chat-configurator', title: 'Chat designer', summary: 'The Chat options row that opens the agent’s Chat designer page.', js: 'controls/chat-configurator/chat-configurator.js' },
+  { id: 'chat-configurator', title: 'Chat Designer', summary: 'The Chat options row that opens the agent’s Chat Designer page.', js: 'controls/chat-configurator/chat-configurator.js' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
   { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },

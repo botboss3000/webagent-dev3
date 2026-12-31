@@ -112,13 +112,12 @@ for (const width of [390, 1280]) {
     await p.done();
   });
 
-  test(`the owner's final price in a model's details, at ${width}px`, { timeout: 60000 }, async () => {
+  test(`the owner's final price in the models table, at ${width}px`, { timeout: 60000 }, async () => {
     const p = await open(width, { roster: ['platform:cloud', 'm1'], usable: true, billing: true });
     assert.equal(await p.page.locator('.ac-model-locked').count(), 0);
-    await p.row('platform:cloud').locator('.ac-saved-name-click').click();
-    const line = p.row('platform:cloud').locator('.ac-model-meta-priceline'); await line.waitFor();
-    const text = await line.innerText();
-    for (const part of ['$3.75 in · $18.75 out per 1M tokens', 'cached input $0.375', 'requests above 200,000 input tokens: $7.5 in · $28.125 out per 1M tokens']) assert.ok(text.includes(part), text);
+    const cell = p.row('platform:cloud').locator('[data-col="price"]'); await cell.getByText('$3.75 in · $18.75 out').waitFor();
+    const text = await cell.evaluate((node) => [node, ...node.querySelectorAll('*')].map((one) => one.title || one.dataset.tooltip || '').join(' ') + ' ' + node.textContent);
+    for (const part of ['cached input $0.375', 'requests above 200,000 input tokens: $7.5 in · $28.125 out per 1M tokens']) assert.ok(text.includes(part), text);
     assert.ok(!text.includes('cache write'), 'a price that does not exist is not named');
     assert.doesNotMatch(await p.row('platform:cloud').innerText(), /\$0(?![.\d])/);
     await p.look('models-price');
@@ -158,7 +157,6 @@ test('without billing a catalog model has no price, and one the plan leaves out 
   const p = await open(1280, { roster: ['platform:cloud'], label: 'Not in your plan' }), row = p.row('platform:cloud');
   assert.equal(await row.locator('.ac-model-locked').textContent(), 'Not in your plan');
   assert.equal(await row.getByRole('link').count(), 0);
-  await row.locator('.ac-saved-name-click').click(); await row.locator('.ac-model-meta-list').waitFor();
-  assert.equal(await row.locator('.ac-model-meta-priceline').count(), 0);
+  assert.equal(await row.locator('[data-col="price"]').innerText(), '—');
   await p.done();
 });

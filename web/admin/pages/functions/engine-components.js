@@ -10,7 +10,7 @@ export function mountEngineComponents(host) {
  .app-engine-components .app-engine-button:focus-visible { outline:2px solid var(--fg-1,#eee);outline-offset:2px; }
  .app-engine-components .app-engine-button:disabled { opacity:.55;cursor:default; }
  `;section.append(styles);
- const heading=document.createElement('h3');heading.textContent='Engine components';section.append(heading);
+ const heading=document.createElement('h3');heading.textContent='Engine Components';section.append(heading);
  const note=document.createElement('p');note.textContent='Disable a required component to pause affected work. Restoring it resumes only work paused for that component. Install, replace, or remove packages through the build broker.';section.append(note);
  const list=document.createElement('div'),status=document.createElement('p');status.setAttribute('role','status');section.append(list,status);
  const refresh=document.createElement('button');refresh.type='button';refresh.className='app-engine-button';refresh.textContent='Refresh components';refresh.style.webkitTapHighlightColor='transparent';section.append(refresh);host.append(section);

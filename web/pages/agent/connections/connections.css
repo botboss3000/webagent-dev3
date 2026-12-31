@@ -1,4 +1,4 @@
-/* Connections & sharing (page.js): cards whose lists run edge to edge, the outside-assistant
+/* Connections & Sharing (page.js): cards whose lists run edge to edge, the outside-assistant
    notes, and each connection address with its Copy button (stacked on a phone). */
 .connections-page .card {
   overflow: clip;

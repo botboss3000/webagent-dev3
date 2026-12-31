@@ -94,7 +94,7 @@ Hidden chats (`designer_hidden`, `module_silent`) stay out of every session tool
 
 ## 7. Visitors
 
-**Allowed when** registration is open **and** the Visitor level has this way on **and** the agent takes app visitors: Visitors chosen under Members & access, and the shared link on with an owner's plan that allows
+**Allowed when** registration is open **and** the Visitor level has this way on **and** the agent takes app visitors: Visitors chosen under Members & Access, and the shared link on with an owner's plan that allows
 public visitors, or the app's own agent. The last three are exactly `guest_target(app, agent, true)` (`crates/modules/access/app/src/guest_rules.rs`; the consent page asks `guest_target_of`, the same rule on the store alone). A suspended owner and the Designer agent take none. Because it is the same rule,
 `membership_from` (`crates/modules/access/src/membership.rs`) already gives such a guest the Visitor level: **no membership is written**, and turning visitors off
 pauses these connections at the next call. An agent that takes visitors only through its website widget does not take outside-agent visitors; the Connections card says which setting to change (8.2).
@@ -135,14 +135,14 @@ pub struct OutsideAccess { pub a2a: bool, pub mcp_agent: bool, pub mcp_tools: bo
 - New custom levels copy another level at `web/pages/agent/members/levels.js`; the server forces the field off for a level id that did not exist, so the rule does not depend on the page.
 - An administrator is not a level of its own. On each agent an administrator has the level that agent gives them (Operator on agents they own). Administrator tools need that level's `mcp_tools` switch.
 
-### 8.2 Card on the Connections & sharing page
-The **Connections** card (`web/pages/agent/connections/outside-access.js`), after Shared conversations on the agent's Connections & sharing page (`#/agents/<id>/connections`), for people who manage the agent, for the level chosen in the page's save pill.
+### 8.2 Card on the Connections & Sharing page
+The **Connections** card (`web/pages/agent/connections/outside-access.js`), after Shared conversations on the agent's Connections & Sharing page (`#/agents/<id>/connections`), for people who manage the agent, for the level chosen in the page's save pill.
 A switch is drafted until Save like the rest (`draft.js` names each change and sends the field only once a way is on). There is no card for the Designer agent.
 
 - **Switches** (Ways to connect), all off at first: **Ask this agent (MCP)**, **Ask this agent (A2A)**, **Use its tools (MCP)**. The last one carries a warning: the assistant picks and runs the tools itself, also to
   change or send things; only for people you trust. For Operator, when the owner and the reader are administrators, it adds that administrators' tools are included.
 - **Tool guard warning**, shown only while the guard is off for the level: "Critical tools run without asking" at this level, on this agent (its Task Progress setting) or "(set on <level above>)", with a **Change** link to the Abilities page. The card never changes that setting. A guard counts as `RuntimeLimits::meet` counts it.
-- **Visitor level**: "Works without an account.", or, while visitors are not let in, "Visitors can't connect yet. Let them in under Members & access." with a link to that page.
+- **Visitor level**: "Works without an account.", or, while visitors are not let in, "Visitors can't connect yet. Let them in under Members & Access." with a link to that page.
   While the agent takes no visitors, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
 - **App-wide switch off**: the card stays and says "Switched off for the whole app.", with a link to All Settings for an administrator and "Ask an administrator." for anyone else. Meanwhile a way can be switched off but not on, and no address is shown.
 - **Links, all levels**: *This agent (MCP)* (`/a/{short name}/mcp`), *This agent (A2A)* while that way is on, and *Any agent in this app (MCP)* (`/mcp`), with the switch **Can be found by name**, off at first and drafted until Save like the others. The short name is changed on the Dashboard's profile card. When no way is on for the level, the block says "Turn on a connection above first.". Each address has a Copy button, under the address at phone width.

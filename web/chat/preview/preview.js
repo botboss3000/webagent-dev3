@@ -1,4 +1,4 @@
-// The sample chat the Chat designer page shows: the real chat mounted on the fixed sample
+// The sample chat the Chat Designer page shows: the real chat mounted on the fixed sample
 // conversation (sample.js) with the designer's draft look. A fake transport answers every request
 // from the sample, so nothing reaches a session and every button works with nothing behind it.
 

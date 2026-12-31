@@ -1,4 +1,4 @@
-// The owner's Guest archive card (docs/guest-accounts.md, "Guest archive"): a table of this agent's expired
+// The owner's Guest Archive card (docs/guest-accounts.md, "Guest Archive"): a table of this agent's expired
 // guest chats, each to open, download or delete. Guest text is untrusted, so every message is shown with
 // textContent, never as HTML or rendered Markdown. The server reads only the caller's own archives.
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
@@ -15,7 +15,7 @@ export function createArchiveCard(stack, {agentId, request, current}) {
   const lost = node('p', 'record-warning');
   lost.hidden = true;
   let archives = [];
-  const card = recordTable(stack, 'Guest archive', {current, read: async made => {
+  const card = recordTable(stack, 'Guest Archive', {current, read: async made => {
     const data = await request('/guest-archives?agent_id=' + encodeURIComponent(agentId));
     archives = data.archives;
     const used = size(data.used_bytes) + (data.space_bytes != null ? ' of ' + size(data.space_bytes) : '') + ' used.';
@@ -30,10 +30,10 @@ export function createArchiveCard(stack, {agentId, request, current}) {
       {key: 'title', label: 'Chat', main: true, value: item => item.title || 'Untitled chat'},
       {key: 'guest', label: 'Guest', width: 104, keep: true},
       {key: 'messages', label: 'Messages', width: 84, align: 'right', value: item => item.messages.toLocaleString()},
-      {key: 'last', label: 'Last message', width: 112, value: item => (item.last_at ? day(item.last_at) : null)},
+      {key: 'last', label: 'Last Message', width: 112, value: item => (item.last_at ? day(item.last_at) : null)},
       {key: 'size', label: 'Size', width: 72, align: 'right', value: item => size(item.bytes)},
       {key: 'archived', label: 'Archived', width: 112, value: item => (item.archived_at ? day(item.archived_at) : null)},
-      {key: 'until', label: 'Deleted on', title: 'When it is deleted for good', width: 112, value: item => day(item.delete_after)},
+      {key: 'until', label: 'Deleted On', title: 'When it is deleted for good', width: 112, value: item => day(item.delete_after)},
     ]}});
   card.card.querySelector('.card-hint').after(lost);
 

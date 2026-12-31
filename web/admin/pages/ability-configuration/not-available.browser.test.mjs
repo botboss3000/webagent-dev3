@@ -1,4 +1,4 @@
-// Browser fixture for the administrator Ability configuration page: a connected service with no
+// Browser fixture for the administrator Ability Configuration page: a connected service with no
 // working code reads "Not available yet" in its group's list, while a working entry, and a System
 // entry the engine runs itself, keep their plain description. Only the API answers are fixtures.
 
@@ -12,7 +12,7 @@ import path from 'node:path';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(HERE, '../../..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
-const FIXTURE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Ability configuration fixture</title>
+const FIXTURE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Ability Configuration fixture</title>
 <link rel="stylesheet" href="/web/shell/tokens.css"></head><body><div id="mount"></div></body></html>`;
 
 const ABILITIES = {
@@ -53,7 +53,7 @@ function startServer() {
   });
 }
 
-test('a connected service with no working code reads Not available yet on the Ability configuration page', async () => {
+test('a connected service with no working code reads Not available yet on the Ability Configuration page', async () => {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
   const { server, origin } = await startServer();
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });

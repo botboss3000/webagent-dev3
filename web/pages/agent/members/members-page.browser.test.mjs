@@ -1,5 +1,5 @@
-// The Members & access page: Access & Limits, Help & chats, People and, for the owner,
-// the Guest archive, as cards. Setting edits wait for the save pill and go out as one save per kind,
+// The Members & Access page: Access & Limits, Help & Chats, People and, for the owner,
+// the Guest Archive, as cards. Setting edits wait for the save pill and go out as one save per kind,
 // also when the agent changed in another tab; the Visitor level is refused under Registered; people,
 // help requests and archived chats; the built-in private agent. Phone and desktop, dark and light.
 import http from 'node:http';
@@ -75,10 +75,10 @@ try{
   const save=async()=>{await page.locator('.save-pill-save').click();};
 
   // The cards, in order, under the page title.
-  assert.equal(await page.locator('.look-title').textContent(),'Members & access');
-  assert.deepEqual(await page.locator('section.card > .card-title').allTextContents(),['Access & Limits','Help & chats','People','Guest archive']);
+  assert.equal(await page.locator('.look-title').textContent(),'Members & Access');
+  assert.deepEqual(await page.locator('section.card > .card-title').allTextContents(),['Access & Limits','Help & Chats','People','Guest Archive']);
   await card('People').getByText('2 people. Everyone else with an account is a Member.').waitFor();
-  await card('Help & chats').getByText('1 person is waiting for help. Everyone in a chat sees when you join.').waitFor();
+  await card('Help & Chats').getByText('1 person is waiting for help. Everyone in a chat sees when you join.').waitFor();
   await fits();
 
   // Registered: no link row, and the Visitor level says why it can't be set up.
@@ -110,14 +110,14 @@ try{
   await card('Access & Limits').getByText('12 messages a day').waitFor();
 
   // Conversation privacy is a draft edit too.
-  await card('Help & chats').getByLabel('Conversation privacy').selectOption('private');
-  await card('Help & chats').getByText('Operators can open a new chat only when its owner asks for help.').waitFor();
+  await card('Help & Chats').getByLabel('Conversation privacy').selectOption('private');
+  await card('Help & Chats').getByText('Operators can open a new chat only when its owner asks for help.').waitFor();
   await save();
   await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');
 
   // A help request: joined, then opened; the reason is plain text.
-  const join=card('Help & chats').getByRole('button',{name:'Join chat with Maria Holm'});
-  assert.match(await card('Help & chats').innerText(),/<b>Refund<\/b>/);
+  const join=card('Help & Chats').getByRole('button',{name:'Join chat with Maria Holm'});
+  assert.match(await card('Help & Chats').innerText(),/<b>Refund<\/b>/);
   await join.click();
   await page.waitForFunction(()=>fixture.joins.length===1);
 
@@ -130,10 +130,10 @@ try{
   await card('People').getByRole('button',{name:'ann',exact:true}).click();
   await card('People').getByRole('button',{name:'Block'}).waitFor();
 
-  // The Guest archive: guest text is never HTML.
-  assert.deepEqual((await card('Guest archive').locator('.datatable-row').nth(1).locator('.datatable-cell').allTextContents()).slice(0,3),['Opening hours','Guest 7','2']);
-  await card('Guest archive').getByRole('button',{name:'Opening hours',exact:true}).click();
-  await card('Guest archive').getByText('Yes, until six.').waitFor();
+  // The Guest Archive: guest text is never HTML.
+  assert.deepEqual((await card('Guest Archive').locator('.datatable-row').nth(1).locator('.datatable-cell').allTextContents()).slice(0,3),['Opening hours','Guest 7','2']);
+  await card('Guest Archive').getByRole('button',{name:'Opening hours',exact:true}).click();
+  await card('Guest Archive').getByText('Yes, until six.').waitFor();
   assert.equal(await page.locator('.archive-text img').count(),0);
   await fits();
   if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'members-'+where+'.png'),fullPage:true});
@@ -142,11 +142,11 @@ try{
   await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});
   await page.evaluate(mount,{isPrivate:true});
   await card('Access & Limits').getByText('This agent is private: only people added below can use it.').waitFor();
-  assert.equal(await card('Guest archive').count(),0);
+  assert.equal(await card('Guest Archive').count(),0);
   assert.equal(await page.getByLabel('Who can use this agent').count(),0);
   await fits();
   assert.deepEqual(errors,[],where);
   await context.close();
  }
- console.log('Members & access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, the tables of people and of archived chats, private agent, phone and desktop.');
+ console.log('Members & Access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, the tables of people and of archived chats, private agent, phone and desktop.');
 }finally{await browser?.close();server.close();}

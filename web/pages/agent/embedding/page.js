@@ -1,5 +1,5 @@
-// Embedding Options: the agent's chat on websites. "Your website" turns it on and lists the allowed
-// websites (who may use it, and new guests a day, are on Members & access); the code to add, the
+// Embedding Options: the agent's chat on websites. "Your Website" turns it on and lists the allowed
+// websites (who may use it, and new guests a day, are on Members & Access); the code to add, the
 // layout and size (widget-layout.js) and the page triggers (docs/widget-triggers.md) show while it is
 // on. Every card's edits wait for the page's save pill, which saves them all.
 import {createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
@@ -45,7 +45,7 @@ export async function renderEmbedding(host, request, {agentId}) {
   linkPill();
   const scope = '/agents/' + encodeURIComponent(agentId) + '/embed';
   const stack = recordsPage(host, 'Embedding Options');
-  const website = settingCard(stack, 'Your website');
+  const website = settingCard(stack, 'Your Website');
   let embed;
   let triggers = null;
   website.say('Loading…');
@@ -76,8 +76,8 @@ export async function renderEmbedding(host, request, {agentId}) {
   });
   // These show only while the chat is on for websites.
   const only = [origins.row, pages.row, snippetCard(stack, agentId)];
-  const layout = settingCard(stack, 'Layout & size', 'A website can choose its own in the tag.');
-  const events = settingCard(stack, 'Page triggers', 'Website events that become suggestions next to the chat.');
+  const layout = settingCard(stack, 'Layout & Size', 'A website can choose its own in the tag.');
+  const events = settingCard(stack, 'Page Triggers', 'Website events that become suggestions next to the chat.');
   only.push(layout.card, events.card);
   const pill = mountSavePill(host, {
     leavePrompt: 'The embedding options have unsaved changes. Leave them?',
@@ -137,7 +137,7 @@ export async function renderEmbedding(host, request, {agentId}) {
 
 /** The tag to add to a website, with Copy code and the tag's options. */
 function snippetCard(stack, agentId) {
-  const {card, say} = recordCard(stack, 'Code for your website');
+  const {card, say} = recordCard(stack, 'Code For Your Website');
   const tag = '<script src="' + location.origin + '/web/embed/loader.js" data-agent="' + agentId + '" async></script>';
   const code = node('pre', 'record-json embed-tag', tag);
   say('Add this tag to every page that shows the chat.');
