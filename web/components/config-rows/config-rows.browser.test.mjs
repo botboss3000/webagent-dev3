@@ -40,6 +40,13 @@ try{
    return {rows:list.children.length};
   });
   assert.equal(saved.rows,7);
+  // The rows' fields: a filled box, no line around it, small corners; a dropdown's words, and its open list's, end at the right.
+  const drawn=await page.evaluate(()=>['Mode','Name','Limit'].map(name=>{const s=getComputedStyle(document.querySelector('[aria-label="'+name+'"]'));return [s.borderTopColor,s.borderTopLeftRadius,s.backgroundColor!=='rgba(0, 0, 0, 0)'];}));
+  assert.deepEqual(drawn,Array(3).fill(['rgba(0, 0, 0, 0)','6px',true]));
+  const mode=page.locator('select[aria-label="Mode"]');
+  assert.equal(await mode.evaluate(field=>getComputedStyle(field).textAlign),'right');
+  await mode.click();assert.equal(await page.locator('.ctl-select-option').first().evaluate(row=>getComputedStyle(row).textAlign),'right');
+  await page.keyboard.press('Escape');
   await page.locator('.conn-toggle-wrap').first().click();await wait(500);
   assert.deepEqual(await page.evaluate(()=>saves.at(-1)),['enabled',true]);
   await page.evaluate(()=>{window.failNext=true;});

@@ -97,9 +97,11 @@ what its rows hold; it does not redraw the frame, lines or text. Test: `web/comp
 
 Every box to type or choose in is `ac-input` (`web/components/config-controls/config-controls.css`), on an
 `input`, a `textarea` or a `select`; `ac-input-sm` is for dense rows and `ac-input-lg` for a form that stands
-alone, where its larger text keeps a phone from zooming in. A surface with its own look sets `--field-bg`,
+alone, where its larger text keeps a phone from zooming in. A text to copy, such as an address, is a `code` with
+`ac-input ac-input-text`: the box of a setting row's field around words that can't be typed over. A surface with its own look sets `--field-bg`,
 `--field-border`, `--field-radius` and `--field-area-h` on itself; the chat's panels do. A page only places its
-fields. In a setting row a dropdown or text field is 260px wide and a number or short text (`createTextRow`
+fields. In a setting row fields have no border, a `--bg-tint` fill and 6px corners, and a dropdown's words, with the list it opens,
+end at the right. There a dropdown or text field is 260px wide and a number or short text (`createTextRow`
 `short`) 120px; in a list narrower than 500px the field drops under its title. A switch is grey when off,
 green when on and flat grey when it cannot be changed; a button with `role="switch"` and `aria-checked`
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list

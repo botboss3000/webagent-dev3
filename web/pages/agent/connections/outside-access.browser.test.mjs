@@ -128,7 +128,7 @@ test('a way switched on and off again leaves nothing to save', () => withPage({}
 
 for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
   test('Links: this agent’s and the common link, with the search switch: ' + label, () => withPage(options, '', async page => {
-    const shown = () => card(page).locator('.oa-address-text').allInnerTexts();
+    const shown = () => card(page).locator('.oa-address code').allInnerTexts();
     assert.deepEqual(await shown(), ['https://dev.webagent.example/a/basil-ember/mcp', 'https://dev.webagent.example/mcp']);
     await toggle(page, 'Ask this agent (A2A)').press('Space');
     assert.equal((await shown())[1], 'https://dev.webagent.example/a/basil-ember/a2a');

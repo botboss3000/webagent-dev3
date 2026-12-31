@@ -27,7 +27,7 @@ export function addressList(items) {
   const list = node('ul', 'oa-addresses');
   for (const { use, address: value } of items.filter(one => one.address)) {
     const item = node('li', 'oa-address');
-    const address = node('code', 'oa-address-text', value);
+    const address = node('code', 'ac-input ac-input-text', value);
     const copy = node('button', 'btn', 'Copy');
     copy.type = 'button';
     copy.setAttribute('aria-label', 'Copy the address: ' + use);

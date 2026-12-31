@@ -27,6 +27,12 @@ button, input, select, textarea, label, summary, a, [role="button"], [role="tab"
 body.light-mode .ac-input { background: var(--field-bg, var(--bg-1)); border-color: var(--field-border, var(--border-strong)); }
 body.light-mode .ac-input:focus { border-color: var(--brand); }
 
+/* A text to copy, such as an address: the same box around words that can't be typed over; it wraps. */
+.ac-input-text { display: block; min-width: 0; height: auto; min-height: var(--ctl-field-h); margin-block: 0; padding-block: calc((var(--ctl-field-h) - 18px) / 2); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; user-select: all; }
+/* The fields of a setting row and a text to copy have one look: a filled box with small corners and no line around
+   it (a field in use still gets its line). In a chat's panel they take that panel's fill. */
+.ac-input-text, div:is(.cfr-row, .ac-config-row) { --field-bg: var(--panel-well, var(--bg-tint)); --field-border: transparent; --field-radius: 6px; }
+
 /* The list a dropdown opens is web/components/select-list. */
 .ctl-select { cursor: pointer; }
 

@@ -101,7 +101,7 @@ export async function mountConnectedAgents(host, request, { agent = '', quiet = 
   function handOver(made) {
     if (disposed) return;
     const field = (label, value) => {
-      const text = node('code', value, 'connected-agents-value'), said = status();
+      const text = node('code', value, 'ac-input ac-input-text'), said = status();
       const copy = button('Copy', '', async () => {
         try { await copyText(value); say(said, 'Copied.'); } catch {
           window.getSelection()?.selectAllChildren(text);

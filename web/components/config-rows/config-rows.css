@@ -5,7 +5,10 @@
 /* A plain stage holds rows directly on the caller's surface, with no list frame or dividers. */
 .cfr-stage { display: flex; flex-direction: column; gap: 0; }
 /* The setting row: its title with the hint under it on the left, the control on the right. */
-div.cfr-row { align-items: center; gap: 0 16px; padding: 11px 16px; --field-radius: 12px; }
+div.cfr-row { align-items: center; gap: 0 16px; padding: 11px 16px; }
+/* A dropdown's words end at the right, beside its arrow, as does the list it opens. How the fields are drawn is
+   in web/components/config-controls/config-controls.css. */
+div:is(.cfr-row, .ac-config-row) select { text-align: right; text-align-last: right; }
 :where(.cfr-stage) > div.cfr-row { padding-inline: 0; }
 .list .cfr-row.list-row.cfr-row::before { display: none; }
 .cfr-row > .list-text { display: grid; flex: 1 1 8em; gap: 2px; min-width: min(8em, 100%); }
@@ -66,5 +69,5 @@ body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
 .stp-change { font-variant-numeric: tabular-nums; }
 .stp-area { margin: 16px 0 6px; }
 /* Colour rows: a tone (or "none") dropdown and, for a custom colour, the light and dark pair. */
-.cfr-colour-input { width: 44px; height: 30px; padding: 2px; border-radius: 8px; cursor: pointer; }
+.cfr-colour-input { width: 44px; height: 30px; padding: 2px; border-radius: var(--field-radius, 6px); cursor: pointer; }
 .cfr-colour-input:disabled { cursor: default; opacity: .6; }

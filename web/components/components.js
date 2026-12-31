@@ -305,7 +305,7 @@ export const components = [
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
     group: 'block',
-    options: 'Fields: small, normal or large (for a form that stands alone); a surface sets --field-bg, --field-border, --field-radius and --field-area-h',
+    options: 'Fields: small, normal or large (for a form that stands alone), or a text to copy (ac-input-text); a surface sets --field-bg, --field-border, --field-radius and --field-area-h',
     classes: ['ac-input'],
   },
   {

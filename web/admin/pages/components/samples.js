@@ -453,7 +453,7 @@ const SPECIMENS = {
     );
     body.append(row, createChoiceCards({ label: 'Choice', options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element);
     const more = document.createElement('div');
-    more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone">';
+    more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone"><code class="ac-input ac-input-text">https://example.com/a-text-to-copy</code>';
     body.append(more);
   }),
   'expand-list': (body) => live(body, '../../../components/expand-list/expand-list.js', ({ createExpandList }) => {
