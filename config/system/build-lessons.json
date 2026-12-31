@@ -427,7 +427,7 @@
     },
     {
       "id": "default-change-search-tests",
-      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Before any check, search tests and the build agents' setup for what they assume is on or off: tool lists and counted model steps break.",
+      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Agents that already exist pick it up where a level has no saved choice, the Steward and Build Auditor too. Search tests, tool lists and counted model steps for the old default.",
       "moments": [
         "edit",
         "failure"
@@ -444,7 +444,8 @@
       "errors": [],
       "evidence": [
         "job:fa55ace7",
-        "job:6c1338ff"
+        "job:6c1338ff",
+        "job:db30fb1c"
       ],
       "state": "active",
       "approved_by": "user",
@@ -987,6 +988,26 @@
       ],
       "state": "active",
       "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-text-masked",
+      "hint": "New way for the agent's own text to reach the chat (a tool argument, live or published message)? It must pass output.rs mask_secrets first. List every writer of assistant rows in chat (publication.rs, repository.rs) and check each.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/engine/src/output.rs",
+        "crates/modules/storage/host/src/publication.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:452d444f"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
     }
