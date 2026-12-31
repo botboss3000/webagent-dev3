@@ -38,10 +38,10 @@ fn https_origin(text: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-/// The address a notification opens: the app, or one chat in it, marked `from=push`. The only
+/// The address a notification opens: the app, or one chat or page in it, marked `from=push`. The only
 /// place that builds it, so accounts whose app lives at another page change only this.
 #[must_use]
-pub fn app_address(origin: &str, chat: Option<&str>) -> String {
+pub fn app_address(origin: &str, chat: Option<&str>, page: Option<&str>) -> String {
     let Ok(mut url) = reqwest::Url::parse(origin).and_then(|origin| origin.join("/app")) else {
         return format!("{origin}/app?from=push");
     };
@@ -52,6 +52,7 @@ pub fn app_address(origin: &str, chat: Option<&str>) -> String {
         }
         query.append_pair("from", "push");
     }
+    url.set_fragment(page);
     url.into()
 }
 
@@ -81,18 +82,22 @@ mod tests {
     }
 
     #[test]
-    fn notifications_open_the_app_or_one_chat() {
+    fn notifications_open_the_app_one_chat_or_one_page() {
         assert_eq!(
-            app_address("https://app.example", None),
+            app_address("https://app.example", None, None),
             "https://app.example/app?from=push"
         );
         assert_eq!(
-            app_address("https://app.example", Some("2f0c-11")),
+            app_address("https://app.example", Some("2f0c-11"), None),
             "https://app.example/app?session_id=2f0c-11&from=push"
         );
         assert_eq!(
-            app_address("https://app.example", Some("a&b=c")),
+            app_address("https://app.example", Some("a&b=c"), None),
             "https://app.example/app?session_id=a%26b%3Dc&from=push"
+        );
+        assert_eq!(
+            app_address("https://app.example", None, Some("/notifications/c1")),
+            "https://app.example/app?from=push#/notifications/c1"
         );
     }
 }

@@ -9,7 +9,7 @@
 //   permission from a site whose push shows nothing. A repeat of the event already shown under
 //   the same tag comes without sound; the places named in `closed` are closed first. Only the
 //   title and text come from the message, cut to the server's own limits; icons are fixed.
-// notificationclick: remember the chat for the page (Cache Storage, read by device.js when the
+// notificationclick: remember the chat, or the page, for the app (Cache Storage, read by device.js when the
 //   app becomes visible), bring the newest app window forward and tell it which chat to open
 //   without waiting for an answer (a tab in the background is often frozen); only when there is
 //   no window, or it refuses focus, open a new one at that chat.
@@ -22,6 +22,8 @@ const FALLBACK = 'A chat has news for you';
 const OPENED_CACHE = 'webagent-push';
 const OPENED_KEY = '/web/push/opened';
 const CHAT_ID = /^[A-Za-z0-9-]{1,64}$/;
+// The pages a notification may open instead of a chat (one conversation with the team).
+const PAGE = /^\/(notifications|admin\/messages)\/[A-Za-z0-9-]{1,64}$/;
 // The server's limits (docs/push-notifications.md): a title of 80 characters, a text of 160.
 const TITLE_MAX = 80;
 const BODY_MAX = 160;
@@ -56,6 +58,7 @@ async function show(data) {
   const tag = text(note.tag) || 'webagent';
   const event = text(message && message.event);
   const chat = text(message && message.chat);
+  const page = text(message && message.page);
   if (message) await closePlaces(message.closed).catch(() => {});
   // A message with a higher `v` is still shown from its title and text.
   let repeat = false;
@@ -70,14 +73,14 @@ async function show(data) {
     silent: Boolean(note.silent) || repeat,
     icon: ICON,
     badge: BADGE,
-    data: { event, chat: CHAT_ID.test(chat) ? chat : '' },
+    data: { event, chat: CHAT_ID.test(chat) ? chat : '', page: PAGE.test(page) ? page : '' },
   });
 }
 
-/** Leave the chat a tap asked for where the page finds it, even if no message reaches it. */
-async function remember(chat) {
+/** Leave the chat or page a tap asked for where the app finds it, even if no message reaches it. */
+async function remember(chat, page) {
   const cache = await caches.open(OPENED_CACHE);
-  await cache.put(OPENED_KEY, new Response(JSON.stringify({ chat, at: Date.now() }), {
+  await cache.put(OPENED_KEY, new Response(JSON.stringify({ chat, page, at: Date.now() }), {
     headers: { 'content-type': 'application/json' },
   }));
 }
@@ -95,21 +98,22 @@ function isApp(client) {
 
 async function open(data) {
   const chat = data && CHAT_ID.test(text(data.chat)) ? data.chat : '';
-  if (chat) await remember(chat).catch(() => {});
+  const page = data && PAGE.test(text(data.page)) ? data.page : '';
+  if (chat || page) await remember(chat, page).catch(() => {});
   // Most recently focused first.
   const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(isApp);
   if (windows.length) {
     try {
       const focused = (await windows[0].focus()) || windows[0];
       // Not awaited: a frozen tab answers late or never; device.js also reads the cache.
-      focused.postMessage({ namespace: 'webagent.push', chat });
+      focused.postMessage({ namespace: 'webagent.push', chat, page });
       return;
     } catch {
       // Focus was refused: open a window instead.
     }
   }
   const query = chat ? '?session_id=' + encodeURIComponent(chat) + '&from=push' : '?from=push';
-  await self.clients.openWindow('/app' + query);
+  await self.clients.openWindow('/app' + query + (page ? '#' + page : ''));
 }
 
 self.addEventListener('install', () => self.skipWaiting());

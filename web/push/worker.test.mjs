@@ -76,7 +76,7 @@ test('a push shows its title, text, tag, icons and the chat to open', async () =
   assert.equal(shown.icon, '/web/shared-assets/brand/icon-192.png');
   assert.equal(shown.badge, '/web/push/badge-96.png');
   assert.equal(shown.silent, false);
-  assert.deepEqual({ ...shown.data }, { event: 'e1', chat: 'abc-123' });
+  assert.deepEqual({ ...shown.data }, { event: 'e1', chat: 'abc-123', page: '' });
 });
 
 test('a push that cannot be read still shows something', async () => {
@@ -135,7 +135,7 @@ test('a tap brings the newest app window forward and tells it the chat', async (
   await w.tap({ event: 'e1', chat: 'abc-123' });
   assert.equal(app.focused, 1);
   // A copy: objects made in the sandbox have its own prototypes.
-  assert.deepEqual(app.posted.map((message) => ({ ...message })), [{ namespace: 'webagent.push', chat: 'abc-123' }]);
+  assert.deepEqual(app.posted.map((message) => ({ ...message })), [{ namespace: 'webagent.push', chat: 'abc-123', page: '' }]);
   for (const other of [embedded, elsewhere, nested]) assert.equal(other.focused + other.posted.length, 0);
   assert.equal(w.opened.length, 0);
   assert.equal(w.cache.get('/web/push/opened').chat, 'abc-123', 'the page also finds the chat in the cache');
@@ -152,4 +152,20 @@ test('a tap opens a new window at the chat when there is none, or focus is refus
   await plain.tap({ event: 'e1', chat: '../admin' });
   assert.deepEqual(plain.opened, ['/app?from=push'], 'a bad chat id opens the app, not the id');
   assert.equal(plain.cache.size, 0);
+});
+
+test('a message about a conversation opens its page, and no other page', async () => {
+  const w = worker();
+  await w.push({ notification: { title: 'News' }, event: 'e1', page: '/admin/messages/c-1' });
+  assert.equal(w.shown[0].data.page, '/admin/messages/c-1');
+  await w.tap({ event: 'e1', chat: '', page: '/notifications/c-1' });
+  assert.deepEqual(w.opened, ['/app?from=push#/notifications/c-1']);
+  assert.equal(w.cache.get('/web/push/opened').page, '/notifications/c-1');
+  for (const page of ['/admin/users', '/notifications/../x', '//elsewhere.example', '/notifications/', 7]) {
+    const other = worker();
+    await other.push({ notification: { title: 'News' }, event: 'e1', page });
+    assert.equal(other.shown[0].data.page, '', String(page));
+    await other.tap({ event: 'e1', page });
+    assert.deepEqual(other.opened, ['/app?from=push']);
+  }
 });

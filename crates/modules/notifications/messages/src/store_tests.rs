@@ -361,3 +361,91 @@ async fn subjects_and_texts_are_stored_sealed() {
         assert!(!String::from_utf8_lossy(&bytes).contains("Private"));
     }
 }
+
+/// A device of `person` that is on.
+async fn device(f: &Fixture, id: &str, person: &str) {
+    sqlx::query(
+        "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,status,\
+         generation,auth_key,auth_expires,created_at,opened_at) \
+         VALUES(?,?,'google',?,x'00','k','p','on','g','auth',1,1,1)",
+    )
+    .bind(id)
+    .bind(person)
+    .bind(id)
+    .execute(&f.store.app_pool)
+    .await
+    .unwrap();
+}
+
+/// The devices with a waiting notification about message `number`.
+async fn told(f: &Fixture, number: i64) -> Vec<String> {
+    sqlx::query_scalar("SELECT device_id FROM push_job WHERE event_id=? ORDER BY device_id")
+        .bind(push::message::event_id(number))
+        .fetch_all(&f.store.app_pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_message_notifies_the_other_side_until_it_is_read() {
+    let f = fixture().await;
+    f.store.accounts_repository().initialize().await.unwrap();
+    let ann = "ann";
+    for (user, tier) in [("admin", "administrator"), (ann, "free"), ("bob", "free")] {
+        let account = json!({"user_id":user,"username":user,"status":"active","tier_id":tier,
+            "access_revision":1,"generation":"g"});
+        sqlx::query(
+            "INSERT INTO user_accounts(user_id,username,value,is_test_account) VALUES(?,?,?,0)",
+        )
+        .bind(user)
+        .bind(user)
+        .bind(f.store.seal(&account).unwrap())
+        .execute(&f.store.accounts_pool)
+        .await
+        .unwrap();
+    }
+    for (id, person) in [("d-admin", "admin"), ("d-ann", ann), ("d-bob", "bob")] {
+        device(&f, id, person).await;
+    }
+    let asked = f
+        .open(
+            &about(ann, "contact", "Help"),
+            &from_user(ann, "Hi", "r1"),
+            AT,
+        )
+        .await
+        .unwrap();
+    let id = asked.conversation.as_str();
+    assert_eq!(told(&f, asked.number).await, ["d-admin"]);
+    let news = unread_message(&f.store, id, asked.number)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(news.to_team && news.subject == "Help" && news.user == ann);
+
+    let answer = from_team("Which one?", true, "r2");
+    let answered = f.post(id, &answer, AT).await.unwrap();
+    assert_eq!(told(&f, answered.number).await, ["d-ann"]);
+    // The same message again tells nobody again.
+    f.post(id, &answer, AT).await.unwrap();
+    assert_eq!(told(&f, answered.number).await.len(), 1);
+    let still = |number| unread_message(&f.store, id, number);
+    assert!(still(answered.number).await.unwrap().unwrap().answer_needed);
+    // A newer message of the same side takes over; reading it ends that one too.
+    let more = f
+        .post(id, &from_team("Hello?", true, "r3"), AT)
+        .await
+        .unwrap();
+    assert!(still(answered.number).await.unwrap().is_none());
+    assert!(still(more.number).await.unwrap().is_some());
+    mark_read(&f.store.app_pool, id, Some(ann), more.number)
+        .await
+        .unwrap();
+    assert!(still(more.number).await.unwrap().is_none());
+    // Answered or closed: nobody has to look at the user's message any more.
+    assert!(still(asked.number).await.unwrap().is_none());
+    let last = f.post(id, &from_user(ann, "Yes", "r4"), AT).await.unwrap();
+    assert!(still(last.number).await.unwrap().is_some());
+    close(&f.store.app_pool, id, true, AT).await.unwrap();
+    assert!(still(last.number).await.unwrap().is_none());
+}

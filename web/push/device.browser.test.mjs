@@ -74,7 +74,9 @@ async function inPage(name){
    await settle();
    opened.push([who,window.__webagentOpenSession||null]);
   }
-  return {...result(),opened};
+  const heardPage=async page=>{heard({origin:location.origin,source:{scriptURL:ours},data:{namespace:'webagent.push',page}});await settle();return location.hash;};
+  const pages=[await heardPage('/admin/users'),await heardPage('/notifications/c-1')];
+  return {...result(),opened,pages};
  }
  throw Error('no scenario '+name);
 }
@@ -177,6 +179,8 @@ try{
  // A tap's message opens its chat only from this site's own notification worker, with a chat id.
  r=await run('tap-message');
  assert.deepEqual(r.opened,[['another worker',null],['another site',null],['no worker',null],['a bad chat id',null],['ours','abc-123']]);
+ // Or one conversation with the team, and no other page.
+ assert.equal(r.pages[1],'#/notifications/c-1');assert.notEqual(r.pages[0],'#/admin/users');
 
  // Turning off: the device is removed, then the subscription; the browser forgets the device.
  r=await run('turn-off');

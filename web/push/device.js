@@ -24,6 +24,7 @@ const OPENED_CACHE = 'webagent-push';
 const OPENED_KEY = '/web/push/opened';
 const REMEMBERED = 'webagent.push.';
 const CHAT_ID = /^[A-Za-z0-9-]{1,64}$/;
+const PAGE = /^\/(notifications|admin\/messages)\/[A-Za-z0-9-]{1,64}$/;
 // Seconds before each new try of a failed opening.
 const RETRIES = [5, 30, 120];
 // Seconds between openings counted when the page becomes visible.
@@ -32,7 +33,7 @@ const VISIBLE_EVERY = 30;
 const ACTIVATE_WAIT = 10;
 // Seconds before an open permission question counts as unanswered.
 const ASK_WAIT = 5;
-// Seconds a tapped chat waits for the app.
+// Seconds a tapped chat or page waits for the app.
 const TAPPED_FOR = 10 * 60;
 // Seconds Sign Out may spend here before the page reloads.
 const SIGN_OUT_WAIT = 2;
@@ -229,7 +230,7 @@ function opening(attempt = 0) {
 }
 
 /** A message from this site's notification worker (worker.js): no other worker, and no page,
- *  can ask the app to open a chat. */
+ *  can ask the app to open a chat or a page. */
 function fromWorker(event) {
   try {
     const script = new URL(event.source?.scriptURL);
@@ -240,19 +241,27 @@ function fromWorker(event) {
   }
 }
 
-/** Open the chat a notification tap asked for: from the worker's message, or left in the cache. */
-async function openTapped(chat = '') {
-  let wanted = CHAT_ID.test(chat) ? chat : '';
+/** Open the chat or page a notification tap asked for: from the worker's message, or left in the cache. */
+async function openTapped(tapped = {}) {
+  let wanted = CHAT_ID.test(tapped.chat || '') ? tapped.chat : '';
+  let page = PAGE.test(tapped.page || '') ? tapped.page : '';
   try {
     // has() first: open() would make an empty cache for everyone.
     const stored = (await caches.has(OPENED_CACHE)) ? await (await caches.open(OPENED_CACHE)).match(OPENED_KEY) : null;
     if (stored) {
       const entry = await stored.json().catch(() => null);
       await (await caches.open(OPENED_CACHE)).delete(OPENED_KEY);
-      if (!wanted && entry && Date.now() - entry.at < TAPPED_FOR * 1000 && CHAT_ID.test(entry.chat)) wanted = entry.chat;
+      if (!wanted && !page && entry && Date.now() - entry.at < TAPPED_FOR * 1000) {
+        if (CHAT_ID.test(entry.chat || '')) wanted = entry.chat;
+        else if (PAGE.test(entry.page || '')) page = entry.page;
+      }
     }
   } catch {
     // No Cache Storage here: only the worker's message counts.
+  }
+  if (page) {
+    window.location.hash = '#' + page;
+    return;
   }
   // Already open, also when the tap opened a new window at this chat.
   if (!wanted || new URL(window.location.href).searchParams.get('session_id') === wanted) return;
@@ -276,7 +285,9 @@ export function start(me) {
       void opening();
     });
     navigator.serviceWorker.addEventListener('message', (event) => {
-      if (fromWorker(event) && event.data?.namespace === 'webagent.push') void openTapped(String(event.data.chat || ''));
+      if (fromWorker(event) && event.data?.namespace === 'webagent.push') {
+        void openTapped({ chat: String(event.data.chat || ''), page: String(event.data.page || '') });
+      }
     });
     navigator.serviceWorker.startMessages?.();
   }

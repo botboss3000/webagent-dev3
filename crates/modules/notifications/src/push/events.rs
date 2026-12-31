@@ -25,10 +25,12 @@ pub enum Kind {
     Help,
     /// A model is not working (one outage notice; recovery never sends one).
     ModelProblem,
+    /// A message between a user and the administrators.
+    Message,
 }
 
 /// Every kind, in the order of [`Kind::as_str`].
-pub const KINDS: [Kind; 8] = [
+pub const KINDS: [Kind; 9] = [
     Kind::Approval,
     Kind::Decision,
     Kind::Stopped,
@@ -37,6 +39,7 @@ pub const KINDS: [Kind; 8] = [
     Kind::Completed,
     Kind::Help,
     Kind::ModelProblem,
+    Kind::Message,
 ];
 
 impl Kind {
@@ -52,6 +55,7 @@ impl Kind {
             Self::Completed => "push.completed",
             Self::Help => "push.help",
             Self::ModelProblem => "push.model",
+            Self::Message => "push.message",
         }
     }
 
@@ -67,13 +71,13 @@ impl Kind {
         matches!(self, Self::Approval | Self::Decision | Self::Help)
     }
 
-    /// Seconds a job of this kind may wait for its device: Needs you a day, continued half an
+    /// Seconds a job of this kind may wait for its device: Needs you and messages a day, continued half an
     /// hour, a request for staff as long as it is open (at most the 28 days push services keep a
     /// message), everything else four hours.
     #[must_use]
     pub fn lifetime(self) -> i64 {
         match self {
-            Self::Approval | Self::Decision => 24 * 3600,
+            Self::Approval | Self::Decision | Self::Message => 24 * 3600,
             Self::Resumed => 30 * 60,
             Self::Help => 28 * 86_400,
             Self::Stopped | Self::Limited | Self::Completed | Self::ModelProblem => 4 * 3600,

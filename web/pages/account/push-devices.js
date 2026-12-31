@@ -3,7 +3,7 @@
 // turn notifications on or off for this browser, send it a test, and remove the person's other
 // devices. Hidden while the setting leaves this person out (GET /push: `available: false`); a
 // guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,
-// subscription, what this browser remembers) is web/push/device.js. The six switches belong to
+// subscription, what this browser remembers) is web/push/device.js. The seven switches belong to
 // the device: what it is told about. Someone who gets only the help requests of the agents they
 // work for (GET /push: `staff_only: true`) has no switches.
 import { brand } from '../../shared-assets/brand/brand.js';
@@ -12,7 +12,7 @@ import * as push from '../../push/device.js';
 import { newestEntry, noteCaused } from '../../push/caused.js';
 import { actions, button as plainButton, heading, help, item, node, rows, status as statusLine } from '../shared/account-parts.js';
 
-const INTRO = 'Get a notification when a chat needs you or a long run ends. It shows the chat title and the first line, '
+const INTRO = 'Get a notification when a chat needs you, a long run ends or the team writes to you. It shows the title and the first line, '
   + 'also on a locked screen, so turn it on only on a device of your own.';
 const STAFF_ONLY = 'You get a notification when someone in one of your agents\u2019 chats asks for a person.';
 const KEEPS = `It keeps working after your sign-in runs out, until someone opens ${brand.name} here without signing in as you.`;
@@ -54,6 +54,7 @@ const SWITCHES = [
   ['finished', (server) => finishedTitle(server.finished_after_seconds)],
   ['scheduled', () => 'Reminders and scheduled tasks'],
   ['model_problem', () => 'Model problem'],
+  ['messages', (server, me) => (me.is_admin ? 'Messages from users and the team' : 'Messages from the team')],
 ];
 
 const date = (seconds) => new Date(seconds * 1000).toLocaleDateString([], { day: 'numeric', month: 'long' });
@@ -134,7 +135,7 @@ export function mountPushDevices(host, request, me) {
     return [actions(button('Turn on for this device', true, () => turnOn(server)))];
   }
 
-  /** The six switches of this device; each change saves all six. */
+  /** The seven switches of this device; each change saves all of them. */
   function switchList(server, here, path) {
     const box = node('div');
     const list = createConfigList(box, { label: 'What this device is told about', plain: true });
@@ -142,7 +143,7 @@ export function mountPushDevices(host, request, me) {
     for (const [key] of SWITCHES) current[key] = here.switches?.[key] !== false;
     for (const [key, title] of SWITCHES) {
       createToggleRow(list, {
-        title: title(server), value: current[key], hover: false,
+        title: title(server, me), value: current[key], hover: false,
         onSave: async (value) => {
           const next = { ...current, [key]: value };
           await request(path, 'PATCH', { switches: next });

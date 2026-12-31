@@ -9,7 +9,10 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use webagent_access::Principal;
+use webagent_accounts_host::AccountsStore;
 use webagent_host_core::StoreCore;
+use webagent_notifications::push;
 
 /// Longest text and subject, in characters.
 pub(crate) const MAX_TEXT: usize = 4_000;
@@ -126,6 +129,17 @@ pub struct Newest {
     pub subject: String,
 }
 
+/// An unread message a notification is about, see [`unread_message`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadMessage {
+    /// The user the conversation is with.
+    pub user: String,
+    /// The user wrote it, so it is for the administrators.
+    pub to_team: bool,
+    pub subject: String,
+    pub answer_needed: bool,
+}
+
 type Written<T> = Result<std::result::Result<T, Refusal>>;
 
 fn seconds(at: u64) -> i64 {
@@ -158,6 +172,7 @@ pub async fn open(
         Ok(body) => body,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let team = listening_team(store, first).await?;
     let mut tx = store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
     if let Some((posted, stored)) = by_reference(store, &mut tx, first.reference).await? {
         let same = stored == body
@@ -210,7 +225,11 @@ pub async fn open(
     .execute(&mut *tx)
     .await?;
     let number = insert(store, &mut tx, &id, first, &body, now).await?;
+    let queued = notify(&mut tx, first, opening.user, &team, (&id, number), now).await?;
     tx.commit().await?;
+    if queued {
+        push::jobs::wake();
+    }
     Ok(Ok(Posted {
         conversation: id,
         number,
@@ -232,6 +251,7 @@ pub async fn post(
         Ok(body) => body,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let team = listening_team(store, message).await?;
     let mut tx = store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
     let by_user = message.side == Side::User;
     let found: Option<(String, bool)> =
@@ -268,12 +288,58 @@ pub async fn post(
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    let queued = notify(&mut tx, message, &user, &team, (id, number), now).await?;
     tx.commit().await?;
+    if queued {
+        push::jobs::wake();
+    }
     Ok(Ok(Posted {
         conversation: id.into(),
         number,
         new: true,
     }))
+}
+
+/// The administrators whose devices take message notifications, for a message a user writes. Read
+/// before the write begins, from the few people with such a device.
+async fn listening_team(store: &StoreCore, message: &Post<'_>) -> Result<Vec<String>> {
+    let mut team = Vec::new();
+    if message.side != Side::User {
+        return Ok(team);
+    }
+    for person in push::message::listeners(&store.app_pool).await? {
+        let administrator = store
+            .account_by_id(&person)
+            .await?
+            .and_then(|account| Principal::from_account(&account).ok())
+            .is_some_and(|principal| principal.active() && principal.administrator());
+        if administrator && message.author != Some(person.as_str()) {
+            team.push(person);
+        }
+    }
+    Ok(team)
+}
+
+/// Queues the notifications about a new message with it: for the user, or for `team`. Whether any
+/// was queued.
+async fn notify(
+    tx: &mut Transaction<'_, Sqlite>,
+    message: &Post<'_>,
+    user: &str,
+    team: &[String],
+    (conversation, number): (&str, i64),
+    now: u64,
+) -> Result<bool> {
+    let mut queued = 0;
+    if message.side == Side::User {
+        for person in team {
+            queued +=
+                push::message::enqueue(tx, person, conversation, number, seconds(now)).await?;
+        }
+    } else if message.author != Some(user) {
+        queued = push::message::enqueue(tx, user, conversation, number, seconds(now)).await?;
+    }
+    Ok(queued > 0)
 }
 
 /// Whose turn it is once `message` is there.
@@ -590,6 +656,40 @@ pub async fn waiting(store: &StoreCore) -> Result<(i64, Option<Newest>)> {
     .fetch_optional(&store.app_pool)
     .await?;
     Ok((count, newest(store, row)?))
+}
+
+/// Message `number` of `conversation` as long as its reader has not opened it: `None` once they
+/// have, once the team answered or closed the conversation, or when the same side wrote again (the
+/// newer message has its own notification).
+pub async fn unread_message(
+    store: &StoreCore,
+    conversation: &str,
+    number: i64,
+) -> Result<Option<UnreadMessage>> {
+    let row = sqlx::query(
+        "SELECT c.user_id,c.subject,m.side='user' AS to_team,m.body FROM app_message m
+        JOIN app_conversation c ON c.id=m.conversation_id
+        WHERE c.id=? AND m.number=? AND CASE m.side
+            WHEN 'user' THEN c.state='waiting_for_us' AND m.number>c.team_read
+            ELSE c.state<>'closed' AND m.number>c.user_read END
+        AND NOT EXISTS(SELECT 1 FROM app_message n WHERE n.conversation_id=c.id
+            AND n.number>m.number AND (n.side='user')=(m.side='user'))",
+    )
+    .bind(conversation)
+    .bind(number)
+    .fetch_optional(&store.app_pool)
+    .await?;
+    row.map(|row| {
+        let subject = store.unseal(row.get("subject"))?;
+        let body = store.unseal(row.get("body"))?;
+        Ok(UnreadMessage {
+            user: row.get("user_id"),
+            to_team: row.get("to_team"),
+            subject: subject["subject"].as_str().unwrap_or_default().into(),
+            answer_needed: body["answer_needed"] == true,
+        })
+    })
+    .transpose()
 }
 
 fn newest(store: &StoreCore, row: Option<SqliteRow>) -> Result<Option<Newest>> {

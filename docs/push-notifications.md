@@ -1,6 +1,6 @@
 ---
 status: current
-summary: Browser notifications on a person's own devices (Web Push) - run events, requests for staff, model problems, the queue, devices, settings, server key, encryption, address rules, opening the right chat, backup restore; releases 1 to 3 of 4 (the installed app planned)
+summary: Browser notifications on a person's own devices (Web Push) - run events, requests for staff, model problems, messages from the team, the queue, devices, settings, server key, encryption, address rules, opening the right chat, backup restore; releases 1 to 3 of 4 (the installed app planned)
 covers: crates/modules/notifications/src/push/*, crates/modules/notifications/push/src/*, crates/modules/notifications/src/outbox.rs, crates/modules/chat/host-storage/src/help_alerts.rs, crates/modules/accounts/src/push_device_mail.rs, web/push/*.js, web/pages/account/push-devices.js, web/pages/notifications/notifications-page.js, web/shell/open-chat.js, config/notifications/push.json, config/notifications/push.settings.json
 ---
 
@@ -9,9 +9,9 @@ covers: crates/modules/notifications/src/push/*, crates/modules/notifications/pu
 A person can turn on notifications from their chats on their own phones and computers: the
 browser's own push (Web Push), switched on per device, with no outside notification company.
 A notification shows the chat title, the event and the first line of the reply or question.
-Six switches per device: needs your approval or an answer; failed or stopped; continued by
+Seven switches per device: needs your approval or an answer; failed or stopped; continued by
 itself after a limit or missing credit; finished, for runs over a set length; reminders and
-scheduled tasks; model not working.
+scheduled tasks; model not working; messages.
 
 Built in four releases. Release 1 is the server part: device records, settings, the server
 key, encryption, address rules, the seven routes and the first and test notifications. Release 2
@@ -73,7 +73,7 @@ initializes (beside the mail outbox), so it exists wherever sign-ins are ended.
 | `proof` | Digest of the random value handed to the browser when it turned notifications on (or when it proved itself by holding the device's current push address after its storage was cleared). Moving the device to a new push address needs that value |
 | `status`, `end_reason`, `ended_at` | `on` or `ended`; why: `signed_out`, `left`, `revoked`, `account_changed`, `other_person`, `gone`, `unused`, `removed` |
 | `generation`, `auth_epoch`, `auth_key`, `auth_expires` | The sign-in it was last turned on or opened under |
-| `needs_you`, `stopped`, `resumed`, `finished`, `scheduled`, `model_problem` | The six switches (default on; `scheduled` and `model_problem` are added to older tables with default on) |
+| `needs_you`, `stopped`, `resumed`, `finished`, `scheduled`, `model_problem`, `messages` | The seven switches (default on; the last three are added to older tables with default on) |
 | `created_at`, `opened_at`, `sent_at`, `last_result` | Times, and the last failure as one fixed word (`gone`, `failed`, `refused`, `unreachable`) |
 
 At most 10 devices per person are on. Ended rows are kept 30 days, so a device can come back
@@ -192,6 +192,27 @@ clears its alerts and tells the agent that asked; alerts whose request was taken
 are removed, also those that came after their chat was deleted; a request still waiting after
 `help_reminder_hours` is reminded of once. A chat that cannot be read is left for the next pass.
 
+## When a message arrives
+
+A message between a user and the administrators ([app-messages.md](app-messages.md)) queues one
+`push.message` job, in the message's own transaction, for each device with the **Messages** switch
+on: of the user when the team wrote, of every active administrator when a user wrote, never of
+whoever wrote it. The event id is `message:<number>`, the place `message:<conversation>`, so a
+newer message replaces the one on the screen; jobs last a day.
+
+**Not while it is being read.** A job is due 75 seconds after its message
+(`push::message::WAIT`). An open conversation is read again within a minute, which marks the
+message read, and then nothing is sent.
+
+**Sending.** [Checks 1 to 5 and 13](push-notifications-implementation.md#the-sender) hold. Instead
+of the chat checks the sender asks `webagent_app_messages::unread_message`: the message is unread,
+the conversation still waits (for the team) or is not closed (for the user), and the same side wrote
+nothing newer; else the job ends as `handled`. The person must still be the conversation's user or
+an administrator (`no_access`). The title is the app's name and the text "New message from the team:
+<subject>", "The team needs your answer: <subject>" or "Message for the team: <subject>", never the
+message itself. A tap opens the conversation: `/app?from=push#/notifications/<id>` or
+`#/admin/messages/<id>`; the worker and the page open no other address from a message.
+
 ## Rules for push addresses and requests
 
 - Allowed hosts, fixed in code: exactly `fcm.googleapis.com`, `jmt17.google.com`,
@@ -212,7 +233,7 @@ are removed, also those that came after their chat was deleted; a request still 
 - Message encryption: RFC 8291 with `aes128gcm` (RFC 8188), a fresh P-256 key and salt per
   message, one record of 4096 bytes, at most 3993 bytes of text.
 - The text is WebKit's declarative format: `{"web_push": 8030, "notification": {"title",
-  "body", "navigate", "tag", "silent"}, "v": 1, "event", "chat", "closed"}`, title at most 80
+  "body", "navigate", "tag", "silent"}, "v": 1, "event", "chat" or "page", "closed"}`, title at most 80
   characters, text at most 160.
 - Headers: `Content-Encoding: aes128gcm`, a fixed length, `TTL`, `Urgency`, `Topic` (the first
   32 characters of the base64url SHA-256 of the device id and the place) and

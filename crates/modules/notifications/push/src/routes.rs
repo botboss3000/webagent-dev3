@@ -280,6 +280,7 @@ fn device_message<'a>(
         place: "device",
         event,
         chat: None,
+        page: None,
         silent: false,
         urgent,
         ttl: DEVICE_TTL,
@@ -369,6 +370,7 @@ fn view(core: &StoreCore, device: &Device) -> Value {
             "finished": device.switches.finished,
             "scheduled": device.switches.scheduled,
             "model_problem": device.switches.model_problem,
+            "messages": device.switches.messages,
         },
     })
 }
@@ -472,7 +474,7 @@ async fn turn_on_in<S: Sender>(
     if others >= store::MAX_DEVICES as usize {
         return Err(refused(StatusCode::CONFLICT, TOO_MANY));
     }
-    let navigate = crate::app_address(&origin, None);
+    let navigate = crate::app_address(&origin, None, None);
     let event = format!("device:{id}:on:{at}");
     let title = webagent_configuration::brand::name();
     let message = device_message(
@@ -679,13 +681,14 @@ fn switches(value: &Value) -> Option<Switches> {
         stopped: value["stopped"].as_bool()?,
         resumed: value["resumed"].as_bool()?,
         finished: value["finished"].as_bool()?,
-        // The fifth and sixth switches came later: a browser that does not send them keeps them on.
+        // The last three switches came later: a browser that does not send them keeps them on.
         scheduled: value["scheduled"].as_bool().unwrap_or(true),
         model_problem: value["model_problem"].as_bool().unwrap_or(true),
+        messages: value["messages"].as_bool().unwrap_or(true),
     })
 }
 
-/// `PATCH /push/devices/{id}`: `{"switches": {…all six…}}` changes the device's switches;
+/// `PATCH /push/devices/{id}`: `{"switches": {…all seven…}}` changes the device's switches;
 /// `{"test": true}` sends it a test notification.
 async fn change(
     Extension(app): Extension<App>,
@@ -750,7 +753,7 @@ async fn change_in<S: Sender>(
     }
     let to = Subscription::from_sealed(&core.unseal(&device.sealed)?)
         .map_err(|_| refused(StatusCode::CONFLICT, SUBSCRIPTION_GONE))?;
-    let navigate = crate::app_address(&origin, None);
+    let navigate = crate::app_address(&origin, None, None);
     let event = format!("device:{id}:test:{at}");
     let title = webagent_configuration::brand::name();
     let message = device_message(

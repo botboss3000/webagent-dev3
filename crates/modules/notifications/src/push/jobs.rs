@@ -99,6 +99,7 @@ pub fn place(kind: Kind, chat: &str, event_id: &str) -> String {
         Kind::Limited | Kind::Resumed => limit_group(event_id).to_owned(),
         Kind::Stopped | Kind::Completed => format!("chat:{chat}"),
         Kind::ModelProblem => "model".to_owned(),
+        Kind::Message => "message".to_owned(),
     }
 }
 
@@ -113,6 +114,7 @@ fn switch(kind: Kind) -> &'static str {
         Kind::Resumed => "resumed=1",
         Kind::Completed => "(needs_you=1 OR stopped=1 OR finished=1 OR scheduled=1)",
         Kind::ModelProblem => "model_problem=1",
+        Kind::Message => "messages=1",
     }
 }
 
@@ -187,6 +189,44 @@ pub async fn enqueue_model_problem(
     Ok(inserted)
 }
 
+/// The people with a device that is on and has the Messages switch on.
+pub async fn message_listeners(pool: &SqlitePool) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM push_device WHERE status='on' AND messages=1",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Queue one message job for each on device of `person` with the Messages switch on, due after
+/// [`super::message::WAIT`]. Returns how many jobs were queued.
+pub async fn enqueue_message(
+    conn: &mut SqliteConnection,
+    person: &str,
+    conversation: &str,
+    number: i64,
+    at: i64,
+) -> Result<u64> {
+    Ok(sqlx::query(
+        "INSERT OR IGNORE INTO push_job(device_id,service,event_id,kind,urgent,place,person,\
+         target,event_at,expires_at,due_at) \
+         SELECT id,service,?,?,0,?,?,?,?,?,? FROM push_device \
+         WHERE user_id=? AND status='on' AND messages=1",
+    )
+    .bind(super::message::event_id(number))
+    .bind(Kind::Message.as_str())
+    .bind(super::message::place(conversation))
+    .bind(person)
+    .bind(conversation)
+    .bind(at)
+    .bind(at.saturating_add(Kind::Message.lifetime()))
+    .bind(at.saturating_add(super::message::WAIT))
+    .bind(person)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
 /// Drop the waiting notifications about help request `request` of a chat of `owner`: a staff
 /// member joined, or the request ended.
 pub async fn drop_help(
@@ -226,7 +266,7 @@ pub struct Job {
     pub owner_user: Option<String>,
     pub session_id: Option<String>,
     pub run_id: Option<String>,
-    /// The model health target of a model problem job.
+    /// The model health target of a model problem job, or the conversation of a message.
     pub target: Option<String>,
     /// The outage time of a model problem job.
     pub outage: Option<i64>,

@@ -453,3 +453,32 @@ async fn model_problem_jobs_go_to_on_devices_with_the_sixth_switch_once_per_outa
         1
     );
 }
+
+#[tokio::test]
+async fn message_jobs_wait_a_little_and_follow_the_seventh_switch() {
+    use crate::push::message;
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    device(&db, "d2", "p", "mozilla", &["messages"]).await;
+    device(&db, "d3", "quiet", "apple", &["messages"]).await;
+    assert_eq!(message::listeners(&db.pool).await.unwrap(), ["p"]);
+    let mut conn = db.pool.acquire().await.unwrap();
+    for queued in [1, 0] {
+        assert_eq!(
+            message::enqueue(&mut conn, "p", "c1", 7, 1_000)
+                .await
+                .unwrap(),
+            queued
+        );
+    }
+    drop(conn);
+    // Whoever has the conversation open reads it meanwhile.
+    let due = 1_000 + message::WAIT;
+    assert!(take(&db.pool, "google", due - 1).await.unwrap().is_none());
+    let job = take(&db.pool, "google", due).await.unwrap().unwrap();
+    assert_eq!(job.event_kind(), Some(Kind::Message));
+    assert_eq!(job.target.as_deref(), Some("c1"));
+    assert_eq!(job.place, "message:c1");
+    assert_eq!(message::number_of(&job.event_id), Some(7));
+    assert_eq!(job.expires_at, 1_000 + 24 * 3600);
+}

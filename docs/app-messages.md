@@ -1,6 +1,6 @@
 ---
 status: current
-summary: Messages between app users and the administrators - conversations, whose turn it is, limits, the two pages, the unread number and the pop-up, clean-up, and the contract for other parts of the app
+summary: Messages between app users and the administrators - conversations, whose turn it is, limits, the two pages, the unread number, the pop-up and phone notifications, clean-up, and the contract for other parts of the app
 covers: crates/modules/notifications/messages/src/*.rs, crates/modules/notifications/messages/host/src/*.rs, crates/modules/notifications/src/app_messages.rs, config/notifications/app-messages*.json, web/pages/notifications/messages.js, web/pages/notifications/conversation.js, web/admin/pages/messages/*.js, web/shell/message-popup.js
 ---
 
@@ -65,8 +65,9 @@ conversations with something new for the user and, for an administrator, those w
 team. A new message also shows a short pop-up in the open app
 (`web/shell/message-popup.js`): once per message and browser, for 8 seconds, not while that
 conversation is on screen. Both come from `GET /notifications/counts`, read each minute
-([push-notifications-implementation.md](push-notifications-implementation.md)). Messages send no
-notification to a phone or computer whose app is closed, and no email.
+([push-notifications-implementation.md](push-notifications-implementation.md)). A device with
+notifications on also gets one, unless the message is read within 75 seconds
+([push-notifications.md](push-notifications.md), "When a message arrives"). No email is sent.
 
 ## Routes
 

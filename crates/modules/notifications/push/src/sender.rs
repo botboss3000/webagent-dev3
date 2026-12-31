@@ -32,6 +32,7 @@ use webagent_notifications::push::decide::{self, Completed, Outcome, Started, Sw
 use webagent_notifications::push::events::{limit_group, run_event, Kind};
 use webagent_notifications::push::help;
 use webagent_notifications::push::jobs::{self, Job};
+use webagent_notifications::push::message;
 use webagent_notifications::push::store::{self, Device};
 use webagent_notifications::push::{presence, Audience, End, Settings};
 use webagent_notifications_host_storage::UserNotices;
@@ -209,6 +210,8 @@ struct Outgoing {
     title: String,
     body: String,
     chat: Option<String>,
+    /// The app page a tap opens when it is about no chat.
+    page: Option<String>,
     place: String,
     silent: bool,
     group: Vec<Job>,
@@ -330,6 +333,13 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     if kind == Kind::ModelProblem {
         return model_step(app, storage, job, &device, now).await;
     }
+    if kind == Kind::Message {
+        let administrator = account
+            .as_ref()
+            .and_then(|account| Principal::from_account(account).ok())
+            .is_some_and(|principal| principal.administrator());
+        return message_step(storage, job, &device, administrator, now).await;
+    }
     let (Some(chat), Some(owner)) = (job.session_id.clone(), job.owner_user.clone()) else {
         return Ok(Step::Drop("handled"));
     };
@@ -399,6 +409,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             Kind::Resumed => Switch::Resumed,
             Kind::Completed => Switch::Finished,
             Kind::ModelProblem => Switch::ModelProblem,
+            Kind::Message => Switch::Messages,
         },
         Outcome::switch,
     );
@@ -410,6 +421,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         Switch::Finished => switches.finished,
         Switch::Scheduled => switches.scheduled,
         Switch::ModelProblem => switches.model_problem,
+        Switch::Messages => switches.messages,
     };
     if !on {
         return Ok(Step::Drop("off"));
@@ -565,6 +577,61 @@ async fn model_step(
         title: webagent_configuration::brand::name(),
         body: decide::body(Text::ModelProblem { name: &name }),
         chat: None,
+        page: None,
+        place: job.place.clone(),
+        silent: false,
+        group: Vec::new(),
+    }))
+}
+
+/// The checks and the words of a notification about a message (docs/app-messages.md), after checks
+/// 1 to 5: it is still unread, still the newest one of its side, and the person is still the one
+/// it is for; then the Messages switch and the ordinary hourly limit.
+async fn message_step(
+    storage: &StorageStore,
+    job: &Job,
+    device: &Device,
+    administrator: bool,
+    now: i64,
+) -> Result<Step> {
+    let (Some(conversation), Some(number)) =
+        (job.target.as_deref(), message::number_of(&job.event_id))
+    else {
+        return Ok(Step::Drop("handled"));
+    };
+    let Some(news) = webagent_app_messages::unread_message(storage, conversation, number).await?
+    else {
+        return Ok(Step::Drop("handled"));
+    };
+    let reaches = if news.to_team {
+        administrator
+    } else {
+        news.user == job.person
+    };
+    if !reaches {
+        return Ok(Step::Drop("no_access"));
+    }
+    if !device.switches.messages {
+        return Ok(Step::Drop("off"));
+    }
+    let (every, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
+    if every - needs >= PER_HOUR {
+        return Ok(Step::Drop("limit"));
+    }
+    let page = if news.to_team {
+        "/admin/messages/"
+    } else {
+        "/notifications/"
+    };
+    Ok(Step::Send(Outgoing {
+        title: webagent_configuration::brand::name(),
+        body: decide::body(Text::Message {
+            subject: &news.subject,
+            to_team: news.to_team,
+            answer_needed: news.answer_needed,
+        }),
+        chat: None,
+        page: Some(format!("{page}{conversation}")),
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
@@ -628,6 +695,7 @@ async fn help_step(
             reminder: help::is_reminder(owner, &job.event_id),
         }),
         chat: job.session_id.clone(),
+        page: None,
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
@@ -670,6 +738,7 @@ fn device_step(job: &Job, device: &Device, now: i64) -> Step {
         title: webagent_configuration::brand::name(),
         body: body.to_owned(),
         chat: None,
+        page: None,
         place: job.place.clone(),
         silent: true,
         group: Vec::new(),
@@ -912,6 +981,7 @@ fn single(
         title: facts.title.clone(),
         body,
         chat: job.session_id.clone(),
+        page: None,
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
@@ -1038,6 +1108,7 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
         title: webagent_configuration::brand::name(),
         body,
         chat: None,
+        page: None,
         place: job.place.clone(),
         silent: true,
         group: members,
@@ -1191,7 +1262,7 @@ async fn post(app: &App, job: &mut Job, outgoing: Outgoing, health: &Mutex<Healt
         .into_iter()
         .filter(|place| *place != outgoing.place)
         .collect();
-    let navigate = crate::app_address(&origin, outgoing.chat.as_deref());
+    let navigate = crate::app_address(&origin, outgoing.chat.as_deref(), outgoing.page.as_deref());
     let urgent = job.urgent || job.kind == Kind::Stopped.as_str();
     let ttl = u64::try_from((job.expires_at - now).max(60)).unwrap_or(60);
     // Claimed just before posting: only one sender posts it.
@@ -1205,6 +1276,7 @@ async fn post(app: &App, job: &mut Job, outgoing: Outgoing, health: &Mutex<Healt
         place: &outgoing.place,
         event: &job.event_id,
         chat: outgoing.chat.as_deref(),
+        page: outgoing.page.as_deref(),
         silent: outgoing.silent,
         urgent,
         ttl,

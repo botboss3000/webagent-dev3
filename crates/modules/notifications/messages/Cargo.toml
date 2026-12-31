@@ -18,6 +18,7 @@ webagent-accounts = { path = "../../accounts", optional = true }
 webagent-accounts-host = { path = "../../accounts/host" }
 webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-notifications = { path = "../" }
 
 [features]
 # Accounts for the tests of the crates that use this one.

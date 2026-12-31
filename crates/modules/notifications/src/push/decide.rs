@@ -135,6 +135,7 @@ pub enum Switch {
     Finished,
     Scheduled,
     ModelProblem,
+    Messages,
 }
 
 impl Outcome {
@@ -365,6 +366,13 @@ pub enum Text<'a> {
     ModelProblem {
         name: &'a str,
     },
+    /// A message, by its conversation's subject; never its text.
+    Message {
+        subject: &'a str,
+        /// For an administrator: a user wrote.
+        to_team: bool,
+        answer_needed: bool,
+    },
 }
 
 /// The text of a notification (the title is the chat title, or the agent's name when somebody asks
@@ -429,6 +437,18 @@ pub fn body(text: Text<'_>) -> String {
             "Someone in a chat is still waiting for a person.".to_owned()
         }
         Text::ModelProblem { name } => format!("Model problem: {name} is not working."),
+        Text::Message {
+            subject,
+            to_team,
+            answer_needed,
+        } => {
+            let head = match (to_team, answer_needed) {
+                (true, _) => "Message for the team:",
+                (false, true) => "The team needs your answer:",
+                (false, false) => "New message from the team:",
+            };
+            joined(head, &first_line(subject))
+        }
         Text::Waiting { titles, sentence } => {
             let sentence = sentence.unwrap_or("Open them to see why.");
             match titles {

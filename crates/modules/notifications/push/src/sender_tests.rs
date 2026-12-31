@@ -150,6 +150,7 @@ fn a_device(on: bool) -> Device {
             finished: true,
             scheduled: true,
             model_problem: true,
+            messages: true,
         },
         created_at: 0,
         opened_at: 0,
@@ -213,6 +214,7 @@ fn test_device() -> Device {
             finished: true,
             scheduled: true,
             model_problem: true,
+            messages: true,
         },
         created_at: 0,
         opened_at: 0,
@@ -551,4 +553,80 @@ async fn a_shown_request_for_staff_closes_when_it_no_longer_waits() {
     team.help("h1", "taken", asked).await;
     let (open, closed) = handled_places(&team.store, "d-olga", now).await.unwrap();
     assert_eq!((open, closed), (Vec::new(), place));
+}
+
+/// A message goes only to whom it is for, names the subject and never the text, and opens its
+/// conversation.
+#[tokio::test]
+async fn a_message_notification_names_the_subject_and_opens_the_conversation() {
+    use webagent_app_messages::{close, open, post, Opening, Post, Settings as Limits, Side};
+    let team = crate::staff_requests::tests::fixture::team().await;
+    let store = &team.store;
+    let (at, limits) = (webagent_host_core::now(), Limits::live());
+    let now = i64::try_from(at).unwrap();
+    let opening = Opening {
+        user: "vera",
+        source_type: "contact",
+        source_id: "",
+        subject: "Invoice",
+    };
+    let asked = Post {
+        side: Side::User,
+        author: Some("vera"),
+        text: "Secret",
+        answer_needed: false,
+        reference: "r1",
+    };
+    let first = open(store, &opening, &asked, &limits, at)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = first.conversation.as_str();
+    let said = |number: i64, person: &'static str, administrator: bool, on: bool| async move {
+        let mut device = a_device(true);
+        device.switches.messages = on;
+        let job = Job {
+            person: person.into(),
+            target: Some(id.into()),
+            event_id: message::event_id(number),
+            ..job("push.message")
+        };
+        match message_step(store, &job, &device, administrator, now)
+            .await
+            .unwrap()
+        {
+            Step::Send(outgoing) => format!("{} {}", outgoing.body, outgoing.page.unwrap()),
+            Step::Drop(word) => word.into(),
+            Step::Later(_) => "later".into(),
+        }
+    };
+    let asks = first.number;
+    assert_eq!(
+        said(asks, "admin", true, true).await,
+        format!("Message for the team: Invoice /admin/messages/{id}")
+    );
+    assert_eq!(said(asks, "admin", true, false).await, "off");
+    // No administrator any more.
+    assert_eq!(said(asks, "olga", false, true).await, "no_access");
+
+    let answer = Post {
+        side: Side::Administrators,
+        author: Some("admin"),
+        answer_needed: true,
+        reference: "r2",
+        ..asked
+    };
+    let answered = post(store, id, &answer, &limits, at)
+        .await
+        .unwrap()
+        .unwrap()
+        .number;
+    assert_eq!(said(asks, "admin", true, true).await, "handled");
+    assert_eq!(
+        said(answered, "vera", false, true).await,
+        format!("The team needs your answer: Invoice /notifications/{id}")
+    );
+    assert_eq!(said(answered, "ana", false, true).await, "no_access");
+    close(&store.app_pool, id, true, at).await.unwrap();
+    assert_eq!(said(answered, "vera", false, true).await, "handled");
 }

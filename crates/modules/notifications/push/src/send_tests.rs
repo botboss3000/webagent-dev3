@@ -13,6 +13,7 @@ fn message<'a>(title: &'a str, body: &'a str) -> Message<'a> {
         place: "needs:s1",
         event: "run:r1:push:approval:a1",
         chat: Some("s1"),
+        page: None,
         silent: false,
         urgent: true,
         ttl: 600,

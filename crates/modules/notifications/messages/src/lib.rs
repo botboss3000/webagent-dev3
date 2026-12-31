@@ -13,6 +13,7 @@ pub mod store;
 
 pub use settings::Settings;
 pub use store::{
-    close, forget_person, open, post, read, unread, user_messages_after, waiting, Conversation,
-    Message, Newest, Opening, Post, Posted, Refusal, Side, UserMessage,
+    close, forget_person, open, post, read, unread, unread_message, user_messages_after, waiting,
+    Conversation, Message, Newest, Opening, Post, Posted, Refusal, Side, UnreadMessage,
+    UserMessage,
 };

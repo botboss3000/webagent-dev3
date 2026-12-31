@@ -32,7 +32,8 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
             resumed INTEGER NOT NULL DEFAULT 1,finished INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,opened_at INTEGER NOT NULL,
             sent_at INTEGER,last_result TEXT,scheduled INTEGER NOT NULL DEFAULT 1,
-            model_problem INTEGER NOT NULL DEFAULT 1);
+            model_problem INTEGER NOT NULL DEFAULT 1,
+            messages INTEGER NOT NULL DEFAULT 1);
         CREATE INDEX IF NOT EXISTS push_device_user ON push_device(user_id,status);
         CREATE INDEX IF NOT EXISTS push_device_auth ON push_device(auth_key);",
     )
@@ -60,6 +61,12 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     // The sixth switch (model problems) came after the table; existing devices keep it on.
     if !has("push_device", "model_problem") {
         sqlx::query("ALTER TABLE push_device ADD COLUMN model_problem INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await?;
+    }
+    // The seventh switch (messages) likewise.
+    if !has("push_device", "messages") {
+        sqlx::query("ALTER TABLE push_device ADD COLUMN messages INTEGER NOT NULL DEFAULT 1")
             .execute(pool)
             .await?;
     }
@@ -114,7 +121,7 @@ impl End {
     }
 }
 
-/// The person's six switches on one device.
+/// The person's seven switches on one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switches {
     /// Needs your approval or an answer.
@@ -129,6 +136,8 @@ pub struct Switches {
     pub scheduled: bool,
     /// A model is not working.
     pub model_problem: bool,
+    /// Messages between a user and the administrators.
+    pub messages: bool,
 }
 
 /// The sign-in a device is turned on or opened under: its record key, the account generation
@@ -204,6 +213,7 @@ impl Device {
                 finished: flag("finished"),
                 scheduled: flag("scheduled"),
                 model_problem: flag("model_problem"),
+                messages: flag("messages"),
             },
             created_at: row.get("created_at"),
             opened_at: row.get("opened_at"),
@@ -635,7 +645,8 @@ pub async fn set_switches(
     switches: Switches,
 ) -> Result<bool> {
     Ok(sqlx::query(
-        "UPDATE push_device SET needs_you=?,stopped=?,resumed=?,finished=?,scheduled=?,model_problem=? \
+        "UPDATE push_device SET needs_you=?,stopped=?,resumed=?,finished=?,scheduled=?,model_problem=?,\
+         messages=? \
          WHERE id=? AND user_id=?",
     )
     .bind(switches.needs_you)
@@ -644,6 +655,7 @@ pub async fn set_switches(
     .bind(switches.finished)
     .bind(switches.scheduled)
     .bind(switches.model_problem)
+    .bind(switches.messages)
     .bind(id)
     .bind(user_id)
     .execute(pool)

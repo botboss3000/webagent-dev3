@@ -296,7 +296,7 @@ async fn turned_on(
 
 fn switches_off() -> Value {
     json!({"switches": {"needs_you": false, "stopped": false, "resumed": false, "finished": false,
-        "scheduled": false, "model_problem": false}})
+        "scheduled": false, "model_problem": false, "messages": false}})
 }
 
 #[tokio::test]
@@ -793,7 +793,7 @@ async fn another_persons_device_cannot_be_changed_tested_removed_or_ended_by_id(
     let change = change_in(&push, Some(&alice), &id, &switches_off()).await;
     assert_eq!(answer(change), Ok(json!({"changed": true})));
     let changed = w.device(&id).await.unwrap();
-    assert!(!changed.switches.needs_you && !changed.switches.model_problem);
+    assert!(!changed.switches.needs_you && !changed.switches.messages);
 }
 
 #[tokio::test]

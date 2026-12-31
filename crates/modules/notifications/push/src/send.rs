@@ -29,6 +29,8 @@ pub struct Message<'a> {
     pub event: &'a str,
     /// The chat it is about.
     pub chat: Option<&'a str>,
+    /// The app page it is about, as the part of the address after `#`.
+    pub page: Option<&'a str>,
     /// Shown without sound.
     pub silent: bool,
     /// Sent with `Urgency: high`.
@@ -81,6 +83,9 @@ pub fn payload(message: &Message<'_>) -> Value {
     });
     if let Some(chat) = message.chat {
         payload["chat"] = json!(chat);
+    }
+    if let Some(page) = message.page {
+        payload["page"] = json!(page);
     }
     payload
 }

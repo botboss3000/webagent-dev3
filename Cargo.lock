@@ -2916,6 +2916,7 @@ dependencies = [
  "webagent-accounts-host",
  "webagent-configuration",
  "webagent-host-core",
+ "webagent-notifications",
 ]
 
 [[package]]
