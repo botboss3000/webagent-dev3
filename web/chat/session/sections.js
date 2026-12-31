@@ -192,34 +192,50 @@ export function markButtonsHTML(item) {
 }
 
 /**
- * Sets the sticky top/bottom offsets on the visible section headers: Needs input and every open
- * section stack at the top (below `topOffset` px, such as a table's header row), closed sections
- * stack at the bottom. `headers` are `{ el, key, expanded }` in display order.
+ * Sets the sticky offsets that keep every visible section header on screen: a header rests at the
+ * top under the ones before it (below `topOffset` px, such as a table's header row) once its place
+ * is scrolled past, and at the bottom above the ones after it until its place is reached.
+ * `headers` are the header elements in display order. Returns one header's height.
  */
 export function layoutStickySections(headers, { topOffset = 0 } = {}) {
   if (!headers.length) return 0;
-  const height = Math.round(headers[0].el.getBoundingClientRect().height) || 32;
-  for (const { el } of headers) {
-    el.classList.remove('is-top-stick', 'is-bottom-stick');
-    el.style.removeProperty('--sec-top');
-    el.style.removeProperty('--sec-bottom');
-  }
-  let top = topOffset;
-  for (const { el, key, expanded } of headers) {
-    if (key === 'needs_input' || expanded) {
-      el.classList.add('is-top-stick');
-      el.style.setProperty('--sec-top', top + 'px');
-      top += height;
-    } else {
-      el.classList.add('is-bottom-stick');
-    }
-  }
-  let bottom = 0;
-  for (let index = headers.length - 1; index >= 0; index -= 1) {
-    const { el } = headers[index];
-    if (!el.classList.contains('is-bottom-stick')) continue;
-    el.style.setProperty('--sec-bottom', bottom + 'px');
-    bottom += height;
-  }
+  const height = Math.round(headers[0].getBoundingClientRect().height) || 32;
+  headers.forEach((el, index) => {
+    el.style.setProperty('--sec-top', topOffset + index * height + 'px');
+    el.style.setProperty('--sec-bottom', (headers.length - 1 - index) * height + 'px');
+  });
   return height;
+}
+
+/**
+ * How far a header's own place lies below where it rests in the top stack: negative once it was
+ * scrolled past. `flow` is a box that marks that place (default: the header itself, unstuck).
+ */
+function belowStack(scroller, el, flow) {
+  const position = el.style.position;
+  if (!flow) el.style.position = 'static';
+  const place = (flow || el).getBoundingClientRect().top;
+  el.style.position = position;
+  return place - scroller.getBoundingClientRect().top - (parseFloat(el.style.getPropertyValue('--sec-top')) || 0);
+}
+
+/**
+ * For a press on an open section's header while it rests at the bottom, its rows out of sight
+ * below: scrolls to them and returns true. Otherwise false, and the press closes the section.
+ */
+export function goToSection(scroller, el, { flow = null } = {}) {
+  const off = belowStack(scroller, el, flow);
+  const shown = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (parseFloat(el.style.getPropertyValue('--sec-top')) || 0);
+  if (off <= shown + 1) return false;
+  scroller.scrollTop += off;
+  return true;
+}
+
+/**
+ * After a section was opened or closed: scrolls so its rows show right below its header, or, once
+ * closed, back to its place when that is now above the view.
+ */
+export function keepHeaderInView(scroller, el, { expanded, flow = null } = {}) {
+  const off = belowStack(scroller, el, flow);
+  if (expanded || off < 0) scroller.scrollTop += off;
 }

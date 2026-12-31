@@ -21,7 +21,6 @@
                 "refresh",
                 "flag",
                 "archive",
-                "copy_agent_id",
                 "copy_session_id"
               ]
             }
@@ -493,16 +492,8 @@
           "simple": "operator"
         }
       },
-      "copy_agent_id": {
-        "title": "Copy agent ID",
-        "who": {
-          "full": "member",
-          "standard": "operator",
-          "simple": "operator"
-        }
-      },
       "copy_session_id": {
-        "title": "Copy session ID",
+        "title": "Session id",
         "who": {
           "full": "member",
           "standard": "operator",

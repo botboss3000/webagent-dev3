@@ -410,6 +410,10 @@ pub async fn save<C: RecordCodec>(
         return Err(SaveError::Conflict);
     }
     let mut overlay = current["overlay"].as_object().cloned().unwrap_or_default();
+    // Only what was saved before: a change that names an unknown control is still refused.
+    if document == crate::controls::DOCUMENT {
+        crate::controls::drop_retired(base, &mut overlay);
+    }
     match change {
         Change::Reset => overlay.clear(),
         Change::Patch(patch) => merge_patch(

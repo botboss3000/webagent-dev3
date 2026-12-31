@@ -78,6 +78,11 @@ pub(crate) struct SessionListArgs {
     pub agent: Option<String>,
     /// The layout drawing the list: adds each listed agent's session menu and swipe buttons.
     pub profile: Option<String>,
+    /// The session shelf's reading: the groups (`webagent_chat::session::GROUPS`, comma-separated)
+    /// to give rows for, `limit` (1-500) from `offset` each. Every group's count always comes.
+    pub groups: Option<String>,
+    /// With `groups`: agents whose sessions are left out, comma-separated.
+    pub without: Option<String>,
 }
 /// The session menu and swipe buttons of every agent in `list`, as `actor`'s level there has
 /// them: `{agent: {menu: [...], swipe: [...]}}`. Someone in a shared chat who is not a member of
@@ -108,9 +113,111 @@ pub(crate) async fn row_controls(
     }
     Ok(Value::Object(found))
 }
+fn agent_of(row: &Value) -> &str {
+    row["agent_id"].as_str().unwrap_or("shared_default")
+}
+/// The caller's own chats for a list, and those of agents they may no longer use, which only the
+/// shared-chat directory can still open for them.
+#[derive(Default)]
+struct OwnRows {
+    rows: Vec<Value>,
+    refused: Vec<String>,
+}
+/// The caller's own list rows with one status, in list order: chats of agents they may use, for
+/// `agent` alone when given. Sub-agent sessions are left out: their parent chat's Sub-agents row
+/// opens them.
+async fn own_rows(
+    app: &App,
+    archived: bool,
+    agent: Option<&str>,
+    without: &[&str],
+) -> std::result::Result<OwnRows, ApiError> {
+    let actor = crate::shared_chat::actor(app);
+    // Access is decided once per agent: a list holds many sessions of a few agents.
+    let mut admitted = std::collections::HashMap::new();
+    let mut allowed = Vec::new();
+    let mut refused = Vec::new();
+    for row in app.store.ordered_visible_sessions_status(archived).await? {
+        let of = agent_of(&row);
+        if !row["parent_session_id"].as_str().is_none_or(str::is_empty)
+            || agent.is_some_and(|agent| of != agent)
+            || without.contains(&of)
+        {
+            continue;
+        }
+        let allowed_agent = match admitted.get(of) {
+            Some(allowed) => *allowed,
+            None => {
+                let allowed = app
+                    .store
+                    .live_access(actor, of)
+                    .await
+                    .is_ok_and(|a| a.admitted());
+                admitted.insert(of.to_owned(), allowed);
+                allowed
+            }
+        };
+        if allowed_agent {
+            allowed.push(row);
+        } else if let Some(id) = row["id"].as_str() {
+            refused.push(id.to_owned());
+        }
+    }
+    mark_shared_with(app, &mut allowed).await?;
+    Ok(OwnRows {
+        rows: allowed,
+        refused,
+    })
+}
+/// The list rows of other people's chats the caller may see, with one status or (`None`) both.
+/// The directory also names the caller's own chats; [`own_rows`] already decided those from the
+/// caller's own records, so only the ones it `refused` are opened here.
+async fn others_rows(
+    app: &App,
+    refused: &[String],
+    archived: Option<bool>,
+    agent: Option<&str>,
+) -> std::result::Result<Vec<Value>, ApiError> {
+    let actor = crate::shared_chat::actor(app);
+    let mut entries = app.store.shared_sessions_for(actor).await?;
+    if actor == app.store.current_user_id() {
+        entries.retain(|entry| {
+            entry["owner_id"] != actor || refused.iter().any(|id| entry["session_id"] == *id)
+        });
+    }
+    Ok(directory_rows(app, &entries, archived, agent).await?)
+}
+/// Main Chat, pins, then the most recently active.
+fn list_order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    (b["main_chat"] == true)
+        .cmp(&(a["main_chat"] == true))
+        .then_with(|| b["pinned"].as_bool().cmp(&a["pinned"].as_bool()))
+        .then_with(|| recent_order(a, b))
+}
+/// The most recently active first.
+fn recent_order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    b["last_active_at"]
+        .as_i64()
+        .cmp(&a["last_active_at"].as_i64())
+        .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+}
+/// `at` + `limit` rows of `list`, and where the next page starts.
+fn page_of(list: Vec<Value>, offset: usize, limit: Option<usize>) -> (Vec<Value>, Option<usize>) {
+    let end = limit.map_or(list.len(), |limit| {
+        offset.saturating_add(limit).min(list.len())
+    });
+    let next = (end < list.len()).then_some(end);
+    (list.into_iter().take(end).skip(offset).collect(), next)
+}
 /// The session list (the chat's session shelf, the widget): Main Chat, pins, then the most
 /// recently active, whole or one page at a time, optionally for one agent.
 pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionListArgs>) -> Api {
+    if args.groups.is_some() {
+        return session_groups(app, args).await;
+    }
+    if args.without.is_some() {
+        return Err(bad("without needs groups"));
+    }
     let archived = match args.status.as_deref().unwrap_or("active") {
         "active" => false,
         "archived" => true,
@@ -119,93 +226,13 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
     if args.limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
         return Err(bad("Invalid session list limit"));
     }
-    let agent_of = |row: &Value| {
-        row["agent_id"]
-            .as_str()
-            .unwrap_or("shared_default")
-            .to_owned()
-    };
-    // Sub-agent sessions are left out: their parent chat's Sub-agents row opens them.
-    let wanted = |row: &Value| {
-        row["parent_session_id"].as_str().is_none_or(str::is_empty)
-            && args
-                .agent
-                .as_deref()
-                .is_none_or(|agent| agent_of(row) == agent)
-    };
-    let list = app.store.ordered_visible_sessions_status(archived).await?;
     let actor = crate::shared_chat::actor(&app);
-    // Access is decided once per agent: a list holds many sessions of a few agents.
-    let mut admitted = std::collections::HashMap::new();
-    let mut allowed = Vec::new();
-    for row in list.into_iter().filter(|row| wanted(row)) {
-        let agent = agent_of(&row);
-        let allowed_agent = match admitted.get(&agent) {
-            Some(allowed) => *allowed,
-            None => {
-                let allowed = app
-                    .store
-                    .live_access(actor, &agent)
-                    .await
-                    .is_ok_and(|a| a.admitted());
-                admitted.insert(agent, allowed);
-                allowed
-            }
-        };
-        if allowed_agent {
-            allowed.push(row);
-        }
-    }
-    let mut list = allowed;
-    // The directory also names every session the caller owns. Those live in the caller's own
-    // records, so the plain session facts show which can still be listed; the rest (archived,
-    // deleted, silent, or gone) are skipped without opening each one. Rows other owners shared
-    // are checked in full.
-    let wanted_status = if archived { "archived" } else { "active" };
-    let own_listable: Option<std::collections::HashMap<String, bool>> =
-        app.store.session_facts().await.map(|facts| {
-            facts
-                .into_iter()
-                .map(|s| {
-                    let listable = s.status.as_deref() == Some(wanted_status)
-                        && !s.has(webagent_storage::revisions::UNLISTED);
-                    (s.id, listable)
-                })
-                .collect()
-        });
-    let listed: std::collections::HashSet<String> = list
-        .iter()
-        .filter_map(|row| row["id"].as_str().map(str::to_owned))
-        .collect();
-    let mut entries = app.store.shared_sessions_for(actor).await?;
-    entries.retain(|entry| {
-        entry["session_id"].as_str().is_some_and(|sid| {
-            !listed.contains(sid)
-                && !(entry["owner_id"] == actor
-                    && own_listable
-                        .as_ref()
-                        .is_some_and(|own| !own.get(sid).copied().unwrap_or(false)))
-        })
-    });
-    mark_shared_with(&app, &mut list).await?;
-    list.extend(directory_rows(&app, &entries, archived, args.agent.as_deref()).await?);
-    list.sort_by(|a, b| {
-        (b["main_chat"] == true)
-            .cmp(&(a["main_chat"] == true))
-            .then_with(|| b["pinned"].as_bool().cmp(&a["pinned"].as_bool()))
-            .then_with(|| {
-                b["last_active_at"]
-                    .as_i64()
-                    .cmp(&a["last_active_at"].as_i64())
-            })
-            .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
-    });
-    let offset = args.offset.unwrap_or(0);
-    let end = args.limit.map_or(list.len(), |limit| {
-        offset.saturating_add(limit).min(list.len())
-    });
-    let next_offset = (end < list.len()).then_some(end);
-    let mut list: Vec<Value> = list.into_iter().take(end).skip(offset).collect();
+    let agent = args.agent.as_deref();
+    let own = own_rows(&app, archived, agent, &[]).await?;
+    let mut list = own.rows;
+    list.extend(others_rows(&app, &own.refused, Some(archived), agent).await?);
+    list.sort_by(list_order);
+    let (mut list, next_offset) = page_of(list, args.offset.unwrap_or(0), args.limit);
     add_live_runs(&app, &mut list).await?;
     let mut page = json!({"next_offset":next_offset,"flags":flag_catalog(),"server_time":now()});
     if let Some(profile) = args.profile.as_deref() {
@@ -213,6 +240,136 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
     }
     page["sessions"] = json!(list);
     Ok(Json(page))
+}
+/// The shelf's reading of the session list: how many sessions each group holds, and one page of
+/// rows for the groups it draws open, so the shelf loads only what it shows.
+async fn session_groups(app: App, args: SessionListArgs) -> Api {
+    use webagent_chat::session::{row_group, GROUPS};
+    let named = |list: &Option<String>| -> Vec<String> {
+        list.iter()
+            .flat_map(|list| list.split(','))
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let wanted = named(&args.groups);
+    if wanted.iter().any(|group| !GROUPS.contains(&group.as_str())) {
+        return Err(bad("Unknown session group"));
+    }
+    if args.status.is_some() {
+        return Err(bad("groups and status cannot be combined"));
+    }
+    let limit = args.limit.unwrap_or(30);
+    if !(1..=500).contains(&limit) {
+        return Err(bad("Invalid session list limit"));
+    }
+    let without = named(&args.without);
+    let without: Vec<&str> = without.iter().map(String::as_str).collect();
+    let agent = args.agent.as_deref();
+    let mut own = own_rows(&app, false, agent, &without).await?;
+    let archived = own_rows(&app, true, agent, &without).await?;
+    own.refused.extend(archived.refused);
+    let mut rows = own.rows;
+    rows.extend(archived.rows);
+    rows.extend(
+        others_rows(&app, &own.refused, None, agent)
+            .await?
+            .into_iter()
+            .filter(|row| !without.contains(&agent_of(row))),
+    );
+    rows.sort_by(list_order);
+    let mut found: std::collections::BTreeMap<&str, Vec<Value>> =
+        GROUPS.iter().map(|group| (*group, Vec::new())).collect();
+    let mut keep = |group: &'static str, row: Value| {
+        found.entry(group).or_default().push(row);
+    };
+    for row in rows {
+        let group = row_group(&row);
+        if !matches!(group, "settled" | "archived") {
+            keep("list", row.clone());
+        }
+        keep(group, row);
+    }
+    let actor = crate::shared_chat::actor(&app);
+    let mut controls = serde_json::Map::new();
+    let mut groups = serde_json::Map::new();
+    for (group, mut rows) in found {
+        let mut entry = json!({"count": rows.len()});
+        if wanted.iter().any(|name| name == group) {
+            // Pins lead the working sections; Main Chats and archived rows go by time alone.
+            if matches!(group, "main" | "archived") {
+                rows.sort_by(recent_order);
+            }
+            let (mut rows, next) = page_of(rows, args.offset.unwrap_or(0), Some(limit));
+            add_live_runs(&app, &mut rows).await?;
+            if let Some(profile) = args.profile.as_deref() {
+                if let Value::Object(more) = row_controls(&app, actor, &rows, profile).await? {
+                    controls.extend(more);
+                }
+            }
+            entry["next_offset"] = json!(next);
+            entry["sessions"] = json!(rows);
+        }
+        groups.insert(group.to_owned(), entry);
+    }
+    let mut page = json!({"groups":groups,"flags":flag_catalog(),"server_time":now()});
+    if args.profile.is_some() {
+        page["row_controls"] = Value::Object(controls);
+    }
+    Ok(Json(page))
+}
+/// What a section heading's menu does to every session of its group.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GroupAction {
+    Settle,
+    Unsettle,
+    Archive,
+    Unarchive,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GroupChange {
+    pub action: GroupAction,
+    pub group: String,
+    /// The same filters the list was read with.
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub without: Vec<String>,
+    /// Sessions an earlier call of the same change could not do.
+    #[serde(default)]
+    pub skip: Vec<String>,
+}
+/// The caller's own sessions `change` still has to reach, with their revisions. Main Chats and
+/// other people's chats are never among them.
+pub(crate) async fn group_targets(
+    app: &App,
+    change: &GroupChange,
+) -> std::result::Result<Vec<(String, u64)>, ApiError> {
+    use webagent_chat::session::{row_group, GROUPS};
+    if !GROUPS.contains(&change.group.as_str()) || matches!(change.group.as_str(), "main" | "list")
+    {
+        return Err(bad("Unknown session group"));
+    }
+    let without: Vec<&str> = change.without.iter().map(String::as_str).collect();
+    let archived = change.group == "archived";
+    let own = own_rows(app, archived, change.agent.as_deref(), &without).await?;
+    Ok(own
+        .rows
+        .iter()
+        .filter(|row| row_group(row) == change.group && row["main_chat"] != true)
+        .filter(|row| match change.action {
+            GroupAction::Settle => row["settled"] != true,
+            GroupAction::Unsettle => row["settled"] == true,
+            GroupAction::Archive => !archived && row["can_delete"] != false,
+            GroupAction::Unarchive => archived,
+        })
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let revision = row["metadata_revision"].as_u64()?;
+            (!change.skip.iter().any(|skip| skip == id)).then(|| (id.to_owned(), revision))
+        })
+        .collect())
 }
 /// Marks the caller's own chats in `rows` that somebody else has joined: `shared_with`.
 pub(crate) async fn mark_shared_with(app: &App, rows: &mut [Value]) -> anyhow::Result<()> {
@@ -228,12 +385,12 @@ pub(crate) async fn mark_shared_with(app: &App, rows: &mut [Value]) -> anyhow::R
     Ok(())
 }
 /// The list rows of the chats `entries` of the shared-chat directory names, as the caller sees
-/// them: chats they may open, with content, that are not sub-agent chats, optionally of one
-/// agent. Somebody else's chat names its owner and cannot be deleted.
+/// them: chats they may open, with content, that are not sub-agent chats, active or archived ones
+/// or (`None`) both, optionally of one agent. Somebody else's chat names its owner and cannot be deleted.
 pub(crate) async fn directory_rows(
     app: &App,
     entries: &[Value],
-    archived: bool,
+    archived: Option<bool>,
     agent: Option<&str>,
 ) -> anyhow::Result<Vec<Value>> {
     let actor = crate::shared_chat::actor(app);
@@ -254,7 +411,7 @@ pub(crate) async fn directory_rows(
             continue;
         }
         let mut row = crate::shared_chat::session_row(&scoped, sid).await?;
-        if (row["status"] == "archived") != archived
+        if archived.is_some_and(|archived| (row["status"] == "archived") != archived)
             || row["parent_session_id"]
                 .as_str()
                 .is_some_and(|parent| !parent.is_empty())
@@ -1883,6 +2040,98 @@ mod session_list_page_tests {
         let kept = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
         assert_eq!(kept["status"], "archived");
     }
+    // The shelf's reading: every group's count, rows only for the groups asked for, page by page,
+    // and the change of a whole group from its heading's menu.
+    #[tokio::test]
+    async fn session_groups_count_all_and_list_only_what_is_asked() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let mut ids = Vec::new();
+        for (settled, status) in [
+            (false, "active"),
+            (false, "active"),
+            (true, "active"),
+            (false, "archived"),
+        ] {
+            let sid = crate::runtime_tests::conversation(&app).await;
+            crate::runtime_tests::queued(&app, &sid).await;
+            sqlx::query("DELETE FROM run_index WHERE session_id=?")
+                .bind(&sid)
+                .execute(&app.store.pool)
+                .await
+                .unwrap();
+            let mut doc = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
+            doc["settled"] = json!(settled);
+            doc["status"] = json!(status);
+            app.store.put(&key("session", &sid), &doc).await.unwrap();
+            ids.push(sid);
+        }
+        let read = |groups: &str, offset, without: Option<&str>| {
+            sessions(
+                State(app.clone()),
+                Query(SessionListArgs {
+                    groups: Some(groups.into()),
+                    limit: Some(1),
+                    offset,
+                    without: without.map(str::to_owned),
+                    ..Default::default()
+                }),
+            )
+        };
+        let first = read("open", None, None).await.unwrap().0;
+        let count = |page: &Value, group: &str| page["groups"][group]["count"].as_u64().unwrap();
+        assert_eq!(count(&first, "open"), 2);
+        assert_eq!(count(&first, "settled"), 1);
+        assert_eq!(count(&first, "archived"), 1);
+        assert_eq!(count(&first, "list"), 2 + count(&first, "main"));
+        assert_eq!(first["groups"]["open"]["next_offset"], 1);
+        assert!(first["groups"]["settled"]["sessions"].is_null());
+        let second = read("open,settled", Some(1), None).await.unwrap().0;
+        assert!(second["groups"]["open"]["next_offset"].is_null());
+        let shown = |page: &Value| page["groups"]["open"]["sessions"][0]["id"].clone();
+        assert_ne!(shown(&first), shown(&second));
+        // A change of one record shows at once, though the others' rows were kept.
+        let mut doc = app
+            .store
+            .get(&key("session", &ids[0]))
+            .await
+            .unwrap()
+            .unwrap();
+        doc["settled"] = json!(true);
+        app.store.put(&key("session", &ids[0]), &doc).await.unwrap();
+        let after = read("open", None, None).await.unwrap().0;
+        assert_eq!((count(&after, "open"), count(&after, "settled")), (1, 2));
+        assert_eq!(shown(&after), json!(ids[1]));
+        let none = read("open", None, Some("shared_default")).await.unwrap().0;
+        assert_eq!((count(&none, "open"), count(&none, "archived")), (0, 0));
+        assert_eq!(
+            read("nonsense", None, None).await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        let change = |action, group: &str, skip: Vec<String>| GroupChange {
+            action,
+            group: group.into(),
+            agent: None,
+            without: Vec::new(),
+            skip,
+        };
+        let targets = group_targets(&app, &change(GroupAction::Archive, "settled", vec![]))
+            .await
+            .unwrap();
+        assert_eq!(targets.len(), 2);
+        let left = group_targets(
+            &app,
+            &change(GroupAction::Archive, "settled", vec![ids[0].clone()]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0, ids[2]);
+        assert!(
+            group_targets(&app, &change(GroupAction::Settle, "main", vec![]))
+                .await
+                .is_err()
+        );
+    }
     // Pages follow Main Chat, then pins, then the newest activity; the agent filter and run
     // status come from the batched reads.
     #[tokio::test]
@@ -1908,6 +2157,7 @@ mod session_list_page_tests {
                     offset,
                     agent: agent.map(str::to_owned),
                     profile: None,
+                    ..Default::default()
                 }),
             )
         };
@@ -2041,6 +2291,8 @@ mod outside_agent_label_tests {
             offset: None,
             agent: None,
             profile: None,
+            groups: None,
+            without: None,
         };
         let list = sessions(State(app.clone()), Query(args)).await.unwrap().0;
         let rows = list["sessions"].as_array().unwrap();

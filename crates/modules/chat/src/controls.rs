@@ -274,6 +274,17 @@ pub fn validate(base: &Value, overlay: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Leaves out saved levels of controls the catalogue no longer has, so that a control the app gave
+/// up does not keep an agent's other levels from being saved.
+pub fn drop_retired(base: &Value, overlay: &mut Map<String, Value>) {
+    if let Some(who) = overlay.get_mut("who").and_then(Value::as_object_mut) {
+        who.retain(|key, _| {
+            key.split_once('.')
+                .is_some_and(|(group, id)| base["controls"][group][id].is_object())
+        });
+    }
+}
+
 /// Something a person does, or a kind of data they read, that only a held control allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -1055,5 +1066,18 @@ mod tests {
         ] {
             assert!(validate(&base, &bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_control_the_app_gave_up_leaves_the_saved_levels() {
+        let base = live_value().unwrap();
+        let mut saved = json!({"setup": "simple", "who": {"menu.copy_agent_id": "member", "menu.pin": "member"}});
+        assert!(validate(&base, &saved).is_err());
+        drop_retired(&base, saved.as_object_mut().unwrap());
+        assert_eq!(
+            saved,
+            json!({"setup": "simple", "who": {"menu.pin": "member"}})
+        );
+        validate(&base, &saved).unwrap();
     }
 }

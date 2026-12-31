@@ -410,6 +410,7 @@ POST /api/v3/provider/logout
 POST /api/v3/push/devices
 POST /api/v3/runs/{id}/{action}
 POST /api/v3/sessions
+POST /api/v3/sessions/group
 POST /api/v3/sessions/{id}/archive
 POST /api/v3/sessions/{id}/attachments
 POST /api/v3/sessions/{id}/attachments/{aid}/describe

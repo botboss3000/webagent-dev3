@@ -44,6 +44,13 @@ pub trait RecordCodec: Sync {
             raw.map(|raw| self.unseal(&raw)).transpose()
         }
     }
+    /// The list row of session `sid` kept at its record's write counter `counter`; none by
+    /// default, so every record is decrypted.
+    fn kept_session_row(&self, _sid: &str, _counter: i64) -> Option<std::sync::Arc<Value>> {
+        None
+    }
+    /// Keep the list row made from the record a committed read saw at `counter`.
+    fn keep_session_row(&self, _sid: &str, _counter: i64, _row: &Value) {}
 }
 
 #[cfg(test)]

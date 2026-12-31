@@ -1,14 +1,13 @@
 ---
 status: current
-summary: Session list section mode — six fixed status sections, Settled and Archived marks, the shelf and Sessions page layout, and the server settled field
-covers: web/chat/session/sections.js, web/chat/session/shelf.js, web/chat/session/shelf.css, web/chat/session/shelf-pages.js, web/chat/controls/session-title/session-title.js, web/chat/controls/session-title/session-title.css, web/chat/controls/session-dropdown/row.js, web/chat/controls/session-dropdown/session-list.css, web/chat/chat.js, web/components/session-menu/session-menu.js, web/pages/sessions/js/sessions-page.js, web/pages/sessions/js/column-config.js, web/pages/sessions/sessions.css, web/pages/sessions/sessions.html, crates/modules/chat/src/session.rs, crates/store-host/src/session.rs, crates/modules/engine/src/repository.rs, src/api/user.rs, src/api/embed.rs, src/api/chat.rs
+summary: Session list section mode — six fixed status sections, Settled and Archived marks, the shelf (starred agents, group reads, instant changes) and Sessions page layout, and the server settled field
+covers: web/chat/session/sections.js, web/chat/session/shelf.js, web/chat/session/shelf.css, web/chat/session/shelf-pages.js, web/chat/session/shelf-agents.js, web/chat/session/row-motion.js, web/chat/session/section-changes.js, web/chat/controls/session-title/session-title.js, web/chat/controls/session-title/session-title.css, web/chat/controls/session-dropdown/row.js, web/chat/controls/session-dropdown/session-list.css, web/chat/chat.js, web/components/session-menu/session-menu.js, web/pages/sessions/js/sessions-page.js, web/pages/sessions/js/column-config.js, web/pages/sessions/sessions.css, web/pages/sessions/sessions.html, crates/modules/chat/src/session.rs, crates/store-host/src/session.rs, crates/modules/engine/src/repository.rs, crates/modules/chat/host/api/sessions.rs, src/api/user.rs, src/api/embed.rs, src/api/chat.rs
 ---
 
 # Session list sections
 
 The session shelf (desktop sidebar, phone sheet, website widget) and the Sessions page
-(`#/sessions`) can group sessions into six fixed status sections. List mode keeps its
-previous behavior. `web/chat/session/sections.js` holds the keys, labels, order and
+(`#/sessions`) can group sessions into six fixed status sections, or list them. `web/chat/session/sections.js` holds the keys, labels, order and
 classification so both lists agree.
 
 ## Mode and open sections
@@ -21,7 +20,54 @@ classification so both lists agree.
   `v3:sessions-open-sections` (a JSON array of section keys), defaulting to Needs input
   and Open. The state is per browser, shared by every account and both lists.
 - Both lists show a toggle button with the current mode's icon (`sections` or `list`):
-  `.chat-shelf-mode` in the shelf header and `#sessions-mode-toggle` on the Sessions page.
+  `.chat-shelf-mode` in the shelf header and `#sessions-mode-toggle` on the Sessions page. The
+  other view is drawn at once from the rows already read, from the top of the list.
+- The shelf's list view adds a closed **Settled** group at the bottom once a session is settled;
+  the list above leaves those out. The Sessions page's list view has no such group.
+
+## Whose sessions the shelf shows
+
+The shelf lists the sessions of the agents starred in the sidebar; an unstarred agent's are left
+out, also when they need input. Its heading, **Starred agents**, opens the list of agents
+(`shelf-agents.js`): the starred ones in sidebar order, the others under **Show more**, each with a
+drag handle and a star. Stars and order are the sidebar's own (`agentSidebar`,
+`changeAgentSidebar` and the `v3:agent-sidebar-changed` event in `web/shell/agent-sidebar.js`), so
+a change in either place shows in both. A name shows that agent alone until Starred agents is
+chosen or the shelf closes. The + button lists the same agents to start a session. With one usable
+agent there is no list and + starts a session at once. When no agent is starred the shelf says so.
+A website's shelf lists its own agent's sessions and has none of this.
+
+## What the shelf reads
+
+`GET /sessions?groups=main,open&limit=30&offset=0` (`session_groups` in
+`crates/modules/chat/host/api/sessions.rs`) answers `groups`: the count of every group (Main Chats,
+the six sections, and `list`, every active session that isn't settled) and one page of rows for the
+named ones, with `next_offset`. `agent` narrows it to one agent, `without` leaves agents out. The
+server's rule for a row's group is `row_group` in `crates/modules/chat/src/session.rs`; it and
+`sessionSection` are tested against one list, `session-groups.cases.json`. A session's list row is
+kept in memory at its record's revision, so an unchanged record is not decrypted again.
+
+The shelf first reads what it draws, then the other groups' first 30 rows, so a section or the other
+view opens without waiting; more rows load as the list is scrolled to them. The last answer per
+agent choice is kept for the page load and drawn at once on the next open (`shelf-pages.js`).
+While a release replaces the app its address answers 502 for some seconds; the app's own page repeats a
+read each second for up to 20 seconds instead of showing that error, and never a write (`web/shell/api.js`).
+
+## Changes show at once
+
+Settle, archive, pin and rename change the shelf before the server answers: the row glides to its
+new place, or into the heading of a closed section (`row-motion.js`; nothing moves with reduced
+motion). A refusal takes it back and shows why.
+
+A long press or right-click on a section's heading offers **Settle all** and **Archive all**, on
+Settled **Un-settle all** and Archive all, on Archived **Un-archive all**, on Working only Archive
+all; each asks for a second press (`section-changes.js`). It covers every session of the section
+that the list's agents have, read or not. `POST /sessions/group` takes `action`, `group` and `agent`
+or `without`, works for up to 10 seconds per call and answers `changed`, `failed` and `more`; the
+page repeats it, naming the failed ones in `skip`, until nothing is left. The app's corner chat has the
+menu too, for its own agent's sessions. The Sessions page offers
+the same, except while a search or the flag filter hides part of the section. Websites have neither
+the menu nor the route.
 
 ## The six sections
 
@@ -51,9 +97,8 @@ They are not collapsible or sticky and never appear in a section count.
 
 `canMark(row)` is false for Main Chats and rows where `shared === true`. Other rows are
 markable: the Sessions page always draws both squares (green check `settle` and archive
-`archive`), while the shelf's hover squares, section-mode swipe buttons and the header
-squares follow the agent's row controls for this person (`menu`/`swipe` from
-`row_controls`), leaving out Settle without `flag` and Archive/Un-archive without
+`archive`), while the shelf's hover squares and section-mode swipe buttons follow the
+agent's row controls for this person (`menu`/`swipe` from `row_controls`), leaving out Settle without `flag` and Archive/Un-archive without
 `archive`. The active state draws a red diagonal slash over the icon. Settle and un-settle
 act on one press. Archive asks twice: the first press arms the button for 3 seconds (title
 and label "Archive?", `.is-armed`), the second archives; un-archive acts on one press.
@@ -69,18 +114,20 @@ is still marked.
   stay open with their buttons so several rows can be swiped and acted on in turn; open
   rows stay open across a redraw (for example after archiving a neighbour) until tapped
   closed, and a tap on a closed row while any row is open puts them all away. List-mode
-  swipe and the session menu keep their existing entries; section mode hides the
-  Dismiss flag row in the menu and adds Settle/Un-settle for markable rows. Section-mode
+  swipe keeps Pin, Rename and Archive. The session menu has Settle/Un-settle for markable rows
+  in both views; section mode hides its Dismiss flag row. Its **Session id** button copies
+  `agent id, session: session id` without showing either. Section-mode
   buttons, hover squares and the Settle menu item follow the agent's row controls for the
   person (`menu`/`swipe` from `row_controls`): Archive, Rename and Settle are left out
   when the matching control is absent. Archived shelf rows do not open until un-archived;
   tapping one shows the note "Un-archive this session to open it".
-- **Header title:** in section mode the chat header shows the marks the session menu
-  order allows beside the session title when the open session can be marked
-  (`session-title.js`): settle without `flag` and archive without `archive` are left out.
-  The chat passes its request helper and menu order, so a widget visitor's marks use the
-  bearer transport, and a failed press shows as the chat's note. Hidden marks clear their
-  remembered state so they return when a markable session opens again.
+- **Header title:** the chat header's session bar carries no squares; a press anywhere on it
+  opens the shelf. Its session menu (right-click, or a long press on touch) has the open
+  session's actions: Settle/Un-settle, Archive and, once archived, Unarchive,
+  as far as the session menu order allows (`chat.js`). They go through the chat's request
+  helper, so a widget visitor's use the bearer transport, and a failure shows as the chat's
+  note. The bar's button is itself the header control: the header paints it and places the
+  touch target on it (`control-box.css`), so a wrapper around it would take its taps.
 - **Sessions page:** a narrow leftmost `marks` column (`column-config.js`, 34 px, before
   the selection checkbox) holds the two buttons for every session row; Main Chat rows
   stay blank. Both modes show the column. The Active/Archived/All selector and the
@@ -114,13 +161,15 @@ without clearing the settled mark.
 
 ## Layout and sorting
 
-- **Shelf** (`shelf.js`): one scroll flow inside `.chat-shelf-sections`. Expanded Needs
-  input and Open headers stick to the top; collapsed section headers stack at the bottom
-  (`layoutStickySections`, `--sec-top`/`--sec-bottom`). When content fits, the bottom
-  group sits at the bottom with the empty space above it; opening a lower section adds its
-  rows to the flow and pins its header under the one above. Section mode loads every
-  active and archived row for the agent (`sectionPages` in `shelf-pages.js`) instead of
-  list mode's 40-row pages.
+- **Both lists:** every section header stays on screen (`layoutStickySections`,
+  `--sec-top`/`--sec-bottom`): once scrolled past it rests at the top under the ones before
+  it, and until its place is reached it rests at the bottom above the ones after it. A press
+  on a closed header opens it and brings it to the top stack with its rows right below
+  (`keepHeaderInView`). A press on an open header resting at the bottom goes to its rows
+  (`goToSection`); any other press on an open header closes it. The shared edge fade
+  (`scrollbars.js`) leaves the whole stack solid.
+- **Shelf** (`shelf.js`): one scroll flow inside `.chat-shelf-sections`. When content fits,
+  the sections from Working on sit at the bottom with the empty space above them.
 - **Sessions page** (`sessions-page.js`): section mode renders `tr.sess-section-row`
   header rows (`th.sess-section-cell` with `colspan` equal to every column and a
   `button[aria-expanded]`) among the virtual rows; `_drawWindow` always draws all visible

@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/') {
       res.setHeader('content-type', 'text/html');
-      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><button id="trigger" type="button">Sessions</button>');
+      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><link rel="stylesheet" href="/web/components/scrollbars/scrollbars.css"><script src="/web/components/scrollbars/scrollbars.js"></script><button id="trigger" type="button">Sessions</button>');
       return;
     }
     const file = path.resolve(root, '.' + url.pathname);
@@ -34,6 +34,7 @@ try {
   for (const [touch, light] of [[false, false], [true, true]]) {
     const context = await browser.newContext({ hasTouch: touch, isMobile: touch, viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     const page = await context.newPage();
+    await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.pointer = matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine'; }));
     page.setDefaultTimeout(6000);
     const errors = [];
     page.on('pageerror', (error) => { errors.push(error.message); console.error('pageerror: ' + error.message); });
@@ -43,6 +44,7 @@ try {
       localStorage.removeItem('v3:sessions-mode');
       localStorage.removeItem('v3:sessions-open-sections');
       const { openShelf } = await import('/web/chat/session/shelf.js');
+      const { answerGroups } = await import('/web/chat/session/shelf-listing.fixture.js');
       window.calls = [];
       window.rows = [
         { id: 'main1', title: 'Main Chat', main_chat: true, agent_id: 'shared_default', status: 'active', last_active_at: 50, metadata_revision: 1 },
@@ -58,16 +60,7 @@ try {
       window.request = async (url, method = 'GET', body) => {
         calls.push({ url, method, body });
         if (url.startsWith('/sessions?')) {
-          const query = new URLSearchParams(url.split('?')[1]);
-          const status = query.get('status');
-          const agent = query.get('agent');
-          let rows = window.rows.filter((item) => (!status || item.status === status) && (!agent || item.agent_id === agent));
-          if (query.get('limit')) {
-            const offset = Number(query.get('offset') || 0);
-            const end = Math.min(rows.length, offset + Number(query.get('limit')));
-            return { sessions: rows.slice(offset, end), next_offset: end < rows.length ? end : null, flags: [] };
-          }
-          return { sessions: rows, next_offset: null, flags: [] };
+          return answerGroups(window.rows, url);
         }
         if (url === '/sessions') return { id: 'new', agent_id: body.agent_id, title: 'New chat' };
         const match = url.match(/^\/sessions\/([^/]+)(?:\/(archive|unarchive))?$/);
@@ -112,12 +105,13 @@ try {
     const frame = (id) => page.locator(`.chat-shelf-swipe[data-id="${id}"]`);
     const row = (id) => page.locator(`.chat-shelf-row[data-id="${id}"]`);
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-section-head').length === 6);
-    // Section mode is the default and loads every active and archived row for the agent.
-    const sectionRequests = await page.evaluate(() => window.calls.filter((call) => call.url.startsWith('/sessions?')).map((call) => {
+    // Section mode is the default. It first reads what it draws, then the closed groups' first rows.
+    const reads = () => page.evaluate(() => window.calls.filter((call) => call.url.startsWith('/sessions?')).map((call) => {
       const query = new URLSearchParams(call.url.split('?')[1]);
-      return { status: query.get('status'), limit: query.get('limit') };
+      return query.get('groups') + ' ' + query.get('limit');
     }));
-    assert.deepEqual(sectionRequests, [{ status: 'active', limit: null }, { status: 'archived', limit: null }]);
+    await page.waitForFunction(() => window.calls.filter((call) => call.url.startsWith('/sessions?')).length === 2);
+    assert.deepEqual(await reads(), ['main,needs_input,open 30', 'working,waiting,settled,archived,list 30']);
     assert.deepEqual(await headKeys(), ['needs_input', 'open', 'working', 'waiting', 'settled', 'archived']);
     const counts = await page.locator('.chat-shelf-section-count').evaluateAll((counts) => counts.map((count) => count.textContent));
     assert.deepEqual(counts, ['1', '2', '1', '1', '1', '1']);
@@ -135,22 +129,20 @@ try {
     assert.equal(await head('open').getAttribute('aria-expanded'), 'true');
     for (const key of ['working', 'waiting', 'settled', 'archived']) assert.equal(await head(key).getAttribute('aria-expanded'), 'false', key);
     assert.equal(await page.locator('.chat-shelf-swipe[data-id="work"]').count(), 0, 'a closed section hides its rows');
-    // Headers stay on screen: open sections stick at the top, closed ones stack at the bottom.
+    // Every header stays on screen; the closed sections rest at the bottom.
     const stick = await page.evaluate(() => {
       const info = (key) => {
         const el = document.querySelector(`.chat-shelf-section-head[data-section="${key}"]`);
-        return { top: el.classList.contains('is-top-stick'), bottom: el.classList.contains('is-bottom-stick'), first: el.classList.contains('is-bottom-first'), position: getComputedStyle(el).position };
+        return { first: el.classList.contains('is-bottom-first'), position: getComputedStyle(el).position };
       };
       const list = document.querySelector('.chat-shelf-list').getBoundingClientRect();
       const archived = document.querySelector('.chat-shelf-section-head[data-section="archived"]').getBoundingClientRect();
       const openRows = document.querySelector('.chat-shelf-section-rows[data-section="open"]').getBoundingClientRect();
       return { needs: info('needs_input'), open: info('open'), working: info('working'), archived: info('archived'), listBottom: list.bottom, archivedBottom: archived.bottom, archivedTop: archived.top, openRowsBottom: openRows.bottom };
     });
-    assert.deepEqual([stick.needs.top, stick.needs.bottom, stick.needs.position], [true, false, 'sticky']);
-    assert.deepEqual([stick.open.top, stick.open.bottom], [true, false]);
-    assert.deepEqual([stick.working.bottom, stick.working.first, stick.working.position], [true, true, 'sticky']);
-    assert.deepEqual([stick.archived.bottom, stick.archived.first], [true, false]);
-    assert.ok(stick.archivedBottom <= stick.listBottom + 1 && stick.archivedBottom >= stick.listBottom - 16, 'the closed sections hug the bottom ' + JSON.stringify(stick));
+    for (const key of ['needs', 'open', 'working', 'archived']) assert.equal(stick[key].position, 'sticky', key);
+    assert.deepEqual([stick.working.first, stick.archived.first], [true, false]);
+    assert.ok(Math.abs(stick.archivedBottom - stick.listBottom) <= 1, 'the closed sections hug the bottom ' + JSON.stringify(stick));
     assert.ok(stick.archivedTop > stick.openRowsBottom, 'the bottom group sits below the open rows');
     // The mode button carries the section icon and switches to list mode.
     const modeButton = page.locator('.chat-shelf-mode');
@@ -337,47 +329,99 @@ try {
     assert.equal(await head('needs_input').getAttribute('aria-expanded'), 'false', 'a closed section stays closed after reopening');
     assert.equal(await head('open').getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('.chat-shelf-swipe[data-id="err"]').count(), 0);
-    // Switching to list mode saves the preference and reloads only the first active page.
+    // Switching to list mode saves the preference and draws the rows already read, without a request.
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-section-count') && window.calls.length);
+    await page.waitForTimeout(100);
     await page.evaluate(() => { window.calls = []; });
     await modeButton.click();
-    await page.waitForFunction(() => !document.querySelector('.chat-shelf-section-head') && document.querySelectorAll('.chat-shelf-row').length > 0);
+    // Its only heading is Settled, closed, below the active sessions.
+    assert.deepEqual(await headKeys(), ['settled']);
+    assert.equal(await head('settled').getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('.chat-shelf-row[data-id="set"]').count(), 0);
+    assert.ok(await page.locator('.chat-shelf-row').count() > 0);
+    await head('settled').click();
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-section-rows .chat-shelf-row[data-id="set"]'));
+    await head('settled').click();
     assert.equal(await page.evaluate(() => localStorage.getItem('v3:sessions-mode')), 'list');
     assert.equal(await modeButton.getAttribute('aria-pressed'), 'false');
     assert.equal(await modeButton.getAttribute('title'), 'List view — switch to section view');
     assert.equal(await page.locator(`.chat-shelf-row[data-id="${touch ? 'open' : 'arch'}"]`).count(), 0, 'list mode lists active sessions only');
-    const listRequest = await page.evaluate(() => window.calls.find((call) => call.url.startsWith('/sessions?')).url);
-    assert.match(listRequest, /status=active/);
-    assert.match(listRequest, /limit=40/);
+    assert.deepEqual(await reads(), [], 'the other view needs no request');
     // Switching back restores section mode.
     await modeButton.click();
     await page.waitForFunction((count) => document.querySelectorAll('.chat-shelf-section-head').length === count, expectedHeads);
     assert.equal(await page.evaluate(() => localStorage.getItem('v3:sessions-mode')), 'section');
     // The agent filter narrows before sectioning; no rows for an agent shows the empty state.
     await page.locator('.chat-shelf-filter').click();
-    await page.waitForSelector('.chat-shelf-filter-option');
-    await page.locator('.chat-shelf-filter-option', { hasText: 'Beta' }).click();
+    await page.waitForSelector('.chat-shelf-agents .chat-shelf-agent');
+    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'Beta' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent === 'No sessions for this agent yet.');
     assert.equal(await page.locator('.chat-shelf-section-head').count(), 0, 'empty sections are hidden and the empty state shows');
     // An agent with one open session shows only its non-empty section and that row.
     await page.evaluate(() => { window.rows.push({ id: 'beta', title: 'Beta chat', agent_id: 'agent-b', status: 'active', last_active_at: 70, metadata_revision: 1 }); });
     await page.locator('.chat-shelf-filter').click();
-    await page.waitForSelector('.chat-shelf-filter-option');
-    await page.locator('.chat-shelf-filter-option', { hasText: 'All agents' }).click();
+    await page.waitForSelector('.chat-shelf-agents .chat-shelf-agent');
+    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'Starred agents' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction((count) => document.querySelectorAll('.chat-shelf-section-head').length === count, expectedHeads);
     await page.locator('.chat-shelf-filter').click();
-    await page.waitForSelector('.chat-shelf-filter-option');
-    await page.locator('.chat-shelf-filter-option', { hasText: 'Beta' }).click();
+    await page.waitForSelector('.chat-shelf-agents .chat-shelf-agent');
+    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'Beta' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-section-head').length === 1);
     assert.deepEqual(await headKeys(), ['open']);
     assert.equal(await head('open').locator('.chat-shelf-section-count').innerText(), '1');
     assert.deepEqual(await page.locator('.chat-shelf-row').evaluateAll((rows) => rows.map((r) => r.dataset.id)), ['beta']);
+    // Long sections: every header stays on screen, nothing shows between or under the stacked ones,
+    // and the edge fade leaves the whole stack solid.
+    await page.evaluate(() => {
+      document.querySelector('.chat-shelf-backdrop').click();
+      const row = (id, extra) => ({ id, title: id, agent_id: 'shared_default', status: 'active', last_active_at: 20, metadata_revision: 1, ...extra });
+      for (let n = 0; n < 60; n += 1) window.rows.push(row('needs' + n, { flag: 'needs_input', flag_set_at: 900 }), row('more' + n), row('old' + n, { status: 'archived' }), row('later' + n, { flag: 'waiting', flag_set_at: 900 }));
+      localStorage.setItem('v3:sessions-open-sections', '["needs_input","open"]');
+    });
+    await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+    await page.evaluate(() => window.openIt());
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length >= 60);
+    const stacks = () => page.evaluate(() => {
+      const list = document.querySelector('.chat-shelf-list'), box = list.getBoundingClientRect(), style = getComputedStyle(list);
+      const heads = [...list.querySelectorAll('.chat-shelf-section-head')].map((el) => ({ key: el.dataset.section, el, ...el.getBoundingClientRect().toJSON() }));
+      const atTop = heads.filter((h, i) => Math.abs(h.top - box.top - i * h.height) <= 1), atBottom = heads.filter((h, i) => Math.abs(box.bottom - h.bottom - (heads.length - 1 - i) * h.height) <= 1);
+      const covers = (stack) => stack.every((h) => [h.top + 1, h.bottom - 1].every((y) => document.elementFromPoint(h.left + h.width / 2, y)?.closest('.chat-shelf-section-head') === h.el));
+      return { keys: heads.map((h) => h.key), onScreen: heads.every((h) => h.top >= box.top - 1 && h.bottom <= box.bottom + 1), top: atTop.map((h) => h.key), bottom: atBottom.map((h) => h.key), covers: covers(atTop) && covers(atBottom),
+        solid: [parseFloat(style.getPropertyValue('--wa-fade-top-at')) || 0, parseFloat(style.getPropertyValue('--wa-fade-bottom-at')) || 0], height: heads[0].height };
+    });
+    const press = async (key) => { const box = await head(key).boundingBox(); const at = [box.x + 90, box.y + box.height / 2]; if (touch) await page.touchscreen.tap(...at); else await page.mouse.click(...at); await page.waitForTimeout(400); };
+    const check = async (state) => {
+      await page.waitForTimeout(250);
+      const seen = await stacks();
+      assert.ok(seen.onScreen && seen.covers, state + ' ' + JSON.stringify(seen));
+      assert.deepEqual(seen.solid, [seen.top.length * seen.height, seen.bottom.length * seen.height], state + ': the fade spares the stack ' + JSON.stringify(seen));
+      return seen;
+    };
+    let seen = await check('at the start');
+    assert.ok(seen.bottom.includes('open'), 'Open waits at the bottom while its rows are far below');
+    // Its first press goes to its rows; the next one closes it.
+    await press('open');
+    assert.equal(await head('open').getAttribute('aria-expanded'), 'true');
+    seen = await check('at Open');
+    assert.deepEqual(seen.top, ['needs_input', 'open']);
+    await press('open');
+    assert.equal(await head('open').getAttribute('aria-expanded'), 'false');
+    await check('Open closed');
+    // A section opened from the bottom comes up with its rows below it, and closes in view.
+    await press('waiting');
+    assert.equal(await head('waiting').getAttribute('aria-expanded'), 'true');
+    seen = await check('Waiting opened');
+    assert.ok(seen.top.includes('waiting'), 'Waiting rests under the headers before it ' + JSON.stringify(seen));
+    assert.ok(await page.evaluate(() => { const h = document.querySelector('.chat-shelf-section-head[data-section="waiting"]').getBoundingClientRect(); return !!document.elementFromPoint(h.left + 100, h.bottom + 20)?.closest('.chat-shelf-section-rows[data-section="waiting"]'); }), 'its rows show right below');
+    await press('waiting');
+    await check('Waiting closed');
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf sections: six fixed sections, Main Chats above, default open sections, sticky headers, hover marks, settle/archive/un-archive, remembered sections, mode switch and agent filter');
+  console.log('PASS session shelf sections: six fixed sections, Main Chats above, default open sections, sticky headers, hover marks, settle/archive/un-archive, remembered sections, mode switch, agent filter and long sections with every header in view');
 } finally {
   await browser?.close();
   server.close();

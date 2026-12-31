@@ -563,6 +563,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{id}/abilities/{ability_id}"),
     // The person's browser choice for the chat (Browser Control's `both`); signed-in people only.
     none("/api/v3/sessions/{id}/browser"),
+    none("/api/v3/sessions/group"),
     read("/api/v3/sessions/{id}/abilities"),
     read("/api/v3/sessions/{id}/activity"),
     none("/api/v3/sessions/{id}/callback"),

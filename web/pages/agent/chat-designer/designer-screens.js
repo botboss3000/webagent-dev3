@@ -20,7 +20,7 @@ const node = (tag, className = '', text = '') => {
   return element;
 };
 
-const MENU_ICONS = {pin: 'pin', rename: 'pencil', widget: 'messages-square', refresh: 'refresh-cw', flag: 'bell-off', archive: 'archive', copy_agent_id: 'copy', copy_session_id: 'copy'};
+const MENU_ICONS = {pin: 'pin', rename: 'pencil', widget: 'messages-square', refresh: 'refresh-cw', flag: 'bell-off', archive: 'archive', copy_session_id: 'copy'};
 const SWIPE_ICONS = {pin: 'pin', rename: 'pencil', archive: 'archive'};
 const SWIPE_SLOT = 72; // one swipe button's width, as in chat/session/shelf.js
 const OPTION_ICONS = {attach: 'plus', mode: 'shield', browser: 'monitor', models: 'cpu', 'context-summary': 'gauge', 'chat-configurator': 'layers',

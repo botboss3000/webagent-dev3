@@ -1,22 +1,28 @@
 // Session shelf: slides in from the right when the header's session title is pressed and lists
 // the sessions with the same two-line rows as the old session dropdown
-// (web/chat/controls/session-dropdown/row.js). The heading is a filter: it starts at All agent
-// sessions, and its popover offers All agents and this account's agents (the same `agents`
-// loader the sidebar uses) to narrow the list. Choosing a row, or New session, hands the session
-// to `select` and closes the shelf. New session first lists the agents this account can start a
-// session with; the chosen agent starts the session through `startAgent`.
+// (web/chat/controls/session-dropdown/row.js). It shows the sessions of the sidebar's starred
+// agents; its heading lists those agents to show one alone, star or reorder them (shelf-agents.js).
+// Choosing a row, or New session, hands the session to `select` and closes the shelf. New session
+// first lists the agents this account can start a session with; the chosen agent starts the
+// session through `startAgent`. With one usable agent there is no heading list and New session
+// starts at once.
 // The heading's mode button switches between section mode (session/sections.js: Main Chats above
 // six status sections, every section header kept on screen, settle/archive marks on hover and in
-// the swipe strip with an overswipe that acts on the first button) and list mode (the first 40
-// active sessions, the next 40 loaded as it scrolls; session/shelf-pages.js). Both share the
-// saved mode and open sections.
+// the swipe strip with an overswipe that acts on the first button) and list mode (every active
+// session, with a closed Settled group at the bottom once one is settled). Only the groups' counts
+// and their first rows are read (shelf-pages.js); more rows load as the list is scrolled to them.
+// A change shows at once: the row glides to its new place (row-motion.js) while the server saves
+// it, and goes back if the save is refused. A long press or right-click on a section's heading
+// offers Settle all and Archive all.
 // On a touch screen a row swiped left slides aside to show the buttons its agent's design names
 // (Pin, Rename and Archive unless changed; at most three fit), which follow the finger in from
 // the right edge. Rename opens an expanding composer over the row with the session's name;
 // Archive asks for a second tap, as the right-click menu does.
 
 import { api } from '../../shell/api.js';
-import { cachedFirstPage, refreshFirstPage, sectionPages, sessionPage } from './shelf-pages.js';
+import { ALL_GROUPS, MOST_ROWS, PAGE_SIZE, keepGroups, keptGroups, readGroups } from './shelf-pages.js';
+import { filterRows, hiddenAgents, newSessionRows, sortAgents } from './shelf-agents.js';
+import { watchPlaces } from './row-motion.js';
 import { createButton } from '../../components/button/button.js';
 import { createExpandingComposer } from '../../components/expanding-composer/expanding-composer.js';
 import { openPopover } from '../../components/popover/popover.js';
@@ -27,7 +33,8 @@ import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { leaveChat } from '../sharing/leave-chat.js';
 import { createBlock, fillBlock, isLive, liveRingHTML, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
-import { SECTION_KEYS, SECTION_LABELS, canMark, groupSessions, isArchived, isMainChat, layoutStickySections, markButton, readMode, readOpenSections, toggleOpenSection, writeMode } from './sections.js';
+import { changeSection, sectionActions, sectionChange } from './section-changes.js';
+import { SECTION_KEYS, SECTION_LABELS, canMark, goToSection, isArchived, isMainChat, keepHeaderInView, layoutStickySections, markButton, readMode, readOpenSections, sessionSection, toggleOpenSection, writeMode } from './sections.js';
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
 const STYLES = ['row.css', 'session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
@@ -39,12 +46,35 @@ const ACTION_W = 72;
 const SWIPE_LOCK_PX = 10;
 // How far past fully open a section-mode swipe arms its first button, in CSS px.
 const OVER_W = 24;
+// How long the shelf waits after a page of rows could not be read before it asks again.
+const READ_AGAIN_MS = 3000;
 
 let open = null;
 // Each swipe frame's Archive button disarm, so closing the row also cancels an armed Archive.
 const disarmers = new WeakMap();
 // The agent roster the shelf last loaded, so rows drawn from a kept page get their avatars at once.
 let lastRoster = null;
+// The app's sidebar state (web/shell/agent-sidebar.js): the order and stars the shelf follows.
+// Only loaded where the account's agents are listed, never in a website's chat.
+let sidebar = null;
+let sidebarLoad = null;
+const loadSidebar = () => (sidebarLoad ||= import('../../shell/agent-sidebar.js').then((module) => { sidebar = module; }).catch(() => { sidebarLoad = null; }));
+const savedAgents = () => sidebar?.agentSidebar() || null;
+const agentList = (body) => (Array.isArray(body) ? body : body.agents || [])
+  .filter((agent) => agent && typeof agent.id === 'string');
+/** The groups drawn first in one view. */
+const drawnGroups = (mode) => (mode === 'section' ? ['main', ...readOpenSections()] : ['list']);
+
+/** Fetches ahead what the shelf opens on: its styles, the agents and the first rows. */
+export async function prefetchShelf({ agentId, request = api, agents = null }) {
+  addShelfStyles();
+  if (agents) {
+    await loadSidebar();
+    if (!lastRoster) lastRoster = agentList(await agents());
+  }
+  const scope = agents ? { without: hiddenAgents(savedAgents()) } : { agent: agentId };
+  if (!keptGroups(request, scope)) keepGroups(request, scope, await readGroups(request, scope, drawnGroups(readMode())));
+}
 
 /** Adds the session list stylesheets the shelf's rows use, once per page. */
 export function addShelfStyles() {
@@ -106,24 +136,22 @@ export function closeShelf() {
 /**
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
  * row; `trigger` is the header control, which gets focus back on close. With `agents`, the shelf
- * starts on All agent sessions, its heading filters by agent, and New session lists the account's
- * agents; `startAgent(agentId, item)` opens the chosen one's session on that agent's surface.
- * Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts for
- * that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
+ * lists the starred agents' sessions, its heading narrows them to one agent, and New session lists
+ * the account's agents; `startAgent(agentId, item)` opens the chosen one's session on that agent's
+ * surface. Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts
+ * for that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
  * window instead of over the whole page.
  */
 export function openShelf({ agentId, current, select, trigger, request = api, agents = null, startAgent = null, agentMeta = null, container = null }) {
   if (open) return;
   addShelfStyles();
   const supportsFilter = typeof agents === 'function';
-  // null lists every agent's sessions; an agent id narrows the list. A single-agent host has no
-  // filter and keeps showing only its own sessions.
+  // null lists the starred agents' sessions; an agent id shows that agent alone. A single-agent
+  // host keeps showing only its own sessions.
   let agentFilter = supportsFilter ? null : agentId;
   let agentChoices = null;
   let choicesPromise = null;
   let choicesVersion = 0;
-  const agentList = (body) => (Array.isArray(body) ? body : body.agents || [])
-    .filter((agent) => agent && typeof agent.id === 'string');
   // The roster supplies every row's stored colour, so it is loaded once for the shelf rather
   // than only when the picker or filter opens.
   function loadChoices() {
@@ -143,31 +171,38 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     }
     return choicesPromise;
   }
-  if (supportsFilter) void loadChoices().catch(() => {});
+  // The agents as the sidebar sorts them, from the roster read last until this one's arrives.
+  const sorted = () => sortAgents(agentChoices || lastRoster || [], savedAgents());
+  const severalAgents = () => supportsFilter && sorted().usable.length > 1;
+  // Whose sessions are read: one agent's, or everybody's but the unstarred agents'.
+  const scopeNow = () => (agentFilter === null ? { without: hiddenAgents(savedAgents()) } : { agent: agentFilter });
   const backdrop = document.createElement('div');
   backdrop.className = 'chat-shelf-backdrop';
   const shelf = document.createElement('aside');
   shelf.className = 'chat-shelf';
   shelf.setAttribute('role', 'dialog');
-  shelf.setAttribute('aria-label', supportsFilter ? 'All agent sessions' : 'Sessions');
+  shelf.setAttribute('aria-label', 'Sessions');
 
   const head = document.createElement('div');
   head.className = 'chat-shelf-head';
   const title = document.createElement('h2');
   title.className = 'chat-shelf-title';
-  let filterButton = null;
-  if (supportsFilter) {
-    filterButton = document.createElement('button');
-    filterButton.type = 'button';
-    filterButton.className = 'chat-shelf-filter';
-    filterButton.title = 'Filter sessions by agent';
-    filterButton.setAttribute('aria-haspopup', 'menu');
-    filterButton.setAttribute('aria-expanded', 'false');
-    filterButton.innerHTML = '<span class="chat-shelf-filter-label">All agent sessions</span><span class="chat-shelf-filter-icon">' + icon('filter', 16) + '</span>';
-    filterButton.addEventListener('click', () => { void openFilter(); });
-    title.append(filterButton);
-  } else {
-    title.textContent = 'Sessions';
+  const filterButton = document.createElement('button');
+  filterButton.type = 'button';
+  filterButton.className = 'chat-shelf-filter';
+  filterButton.title = 'Choose whose sessions show';
+  filterButton.setAttribute('aria-haspopup', 'dialog');
+  filterButton.setAttribute('aria-expanded', 'false');
+  filterButton.innerHTML = '<span class="chat-shelf-filter-label"></span><span class="chat-shelf-filter-icon">' + icon('filter', 16) + '</span>';
+  filterButton.addEventListener('click', () => { void openFilter(); });
+  /** Names whose sessions show; one usable agent leaves nothing to choose, so the name is plain text. */
+  function syncHead() {
+    const several = severalAgents();
+    filterButton.querySelector('.chat-shelf-filter-label').textContent = agentFilter === null ? 'Starred agents'
+      : sorted().usable.find((agent) => agent.id === agentFilter)?.name || agentFilter;
+    filterButton.classList.toggle('is-filtered', agentFilter !== null);
+    if (several && !filterButton.isConnected) title.replaceChildren(filterButton);
+    else if (!several) title.textContent = 'Sessions';
   }
   // Section mode by default; the button shows the current mode's icon and switches to the other.
   let mode = readMode();
@@ -182,6 +217,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     modeButton.setAttribute('aria-pressed', String(section));
   }
   syncModeButton();
+  syncHead();
   const fresh = document.createElement('button');
   fresh.type = 'button';
   fresh.className = 'chat-shelf-btn';
@@ -221,6 +257,9 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   let agentMenuBox = null;
   let filterMenu = null;
   let filterMenuBox = null;
+  // Whether Show more is open in either list, kept while the shelf is open.
+  const pickerState = { more: false };
+  const filterState = { more: false };
   // Listens for a changed agent roster while the shelf is open; ended by done().
   const rosterEvents = new AbortController();
   // The phone's back press closes the shelf before it leaves the chat.
@@ -261,7 +300,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   let swipeEndedAt = 0;
   const widthOf = (wrap) => wrap.querySelectorAll('.chat-shelf-swipe-btn').length * ACTION_W;
   const setSwipeX = (wrap, x) => wrap.style.setProperty('--swipe-x', x + 'px');
-  const itemOf = (wrap) => sessions.find((entry) => entry.id === wrap.dataset.id);
+  const itemOf = (wrap) => findItem(wrap.dataset.id);
   const openRow = (wrap) => {
     setSwipeX(wrap, -widthOf(wrap));
     wrap.dataset.swipeRow = 'open';
@@ -320,6 +359,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       overlay.remove();
       wrap.classList.remove('is-renaming');
       if (name && name !== item.title) void mutate(item, 'patch', { title: name }).catch(showError);
+      drawPending();
     };
     const composer = createExpandingComposer({
       iconHtml: icon('pencil', 18),
@@ -358,12 +398,8 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const item = itemOf(wrap);
     if (!item) return;
     openSwipeIds.delete(item.id);
-    wrap.classList.add('is-archiving');
-    void mutate(item, action).catch((error) => {
-      wrap.classList.remove('is-archiving');
-      closeSwipe(wrap);
-      showError(error);
-    });
+    closeSwipe(wrap);
+    void mutate(item, action).catch(showError);
   }
   // The hover stack's mark button: settle, archive (second press confirms) or un-archive.
   function pressMark(item, kind, active) {
@@ -432,6 +468,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     // Settles the way the finger was last moving; holding still keeps the nearer end.
     const opening = dir ? dir < 0 : x < -widthOf(wrap) / 2;
     if (opening) openSwipe(wrap); else closeSwipe(wrap);
+    drawPending();
   };
   list.addEventListener('pointerup', endSwipe, { passive: true });
   list.addEventListener('pointercancel', endSwipe, { passive: true });
@@ -448,7 +485,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     // only puts them away.
     if (wrap && openWraps.has(wrap)) { closeSwipe(wrap); return; }
     if (openWraps.size) { closeAllSwipes(); return; }
-    const item = row && sessions.find((entry) => entry.id === row.dataset.id);
+    const item = row && findItem(row.dataset.id);
     if (!item) return;
     if (isArchived(item)) {
       status.textContent = 'Un-archive this session to open it';
@@ -473,146 +510,97 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       list.prepend(status);
     }
   };
-  // New session lists the agents this account can start a session with.
-  const agentRow = (agent) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'chat-shelf-agent';
-    row.setAttribute('role', 'menuitem');
-    row.dataset.agent = agent.id;
-    if (agent.id === agentId) row.setAttribute('aria-current', 'true');
-    const glyph = document.createElement('span');
-    glyph.className = 'chat-shelf-agent-icon';
-    glyph.setAttribute('aria-hidden', 'true');
-    glyph.append(agentAvatarElement(agent, 16));
-    const text = document.createElement('span');
-    text.className = 'chat-shelf-agent-text';
-    const name = document.createElement('span');
-    name.className = 'chat-shelf-agent-name';
-    name.textContent = agent.name || agent.id;
-    text.append(name);
-    if (agent.description) {
-      const hint = document.createElement('span');
-      hint.className = 'chat-shelf-agent-hint';
-      hint.textContent = agent.description;
-      text.append(hint);
-    }
-    row.append(glyph, text);
-    row.addEventListener('click', () => { agentMenu?.close(); void create(agent.id); });
-    return row;
-  };
   const agentNote = (text) => Object.assign(document.createElement('p'), {
     className: 'chat-shelf-agents-note', textContent: text,
   });
-  // Draws the picker's rows from the latest roster; a refresh for an open picker keeps its place.
-  async function fillAgents(menu, popover, version, focus) {
-    let choices;
-    try {
-      choices = await loadChoices();
-    } catch (error) {
-      if (agentMenu === popover && version === choicesVersion) menu.replaceChildren(agentNote('Agents unavailable: ' + error.message));
-      return;
+  // Redraws a list in place; the focused control keeps its focus.
+  function fill(menu, rows) {
+    const focused = menu.contains(document.activeElement) ? document.activeElement : null;
+    const line = focused?.closest('[data-agent-row]')?.dataset.agentRow;
+    const part = ['is-handle', 'is-star', 'chat-shelf-agent'].find((name) => focused?.classList.contains(name));
+    const more = focused?.classList.contains('chat-shelf-agents-more');
+    menu.replaceChildren(...rows);
+    if (!focused) return;
+    const same = more ? menu.querySelector('.chat-shelf-agents-more')
+      : line && menu.querySelector(`[data-agent-row="${CSS.escape(line)}"] .${part}`);
+    (same || menu.querySelector('button'))?.focus({ preventScroll: true });
+  }
+  const drawPicker = () => {
+    if (!agentMenuBox) return;
+    const agents = sorted();
+    if (!agents.starred.length) pickerState.more = true;
+    fill(agentMenuBox, agents.usable.length ? newSessionRows(agents, {
+      current: agentId, state: pickerState, redraw: drawPicker,
+      onPick: (id) => { agentMenu?.close(); void create(id); },
+    }) : [agentNote('No agents are available to this account.')]);
+    agentMenu?.place();
+  };
+  const drawFilter = () => {
+    if (!filterMenuBox) return;
+    fill(filterMenuBox, filterRows(sorted(), {
+      chosen: agentFilter, saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
+      onChange: (change) => sidebar?.changeAgentSidebar(change),
+      onPick: (id) => {
+        filterMenu?.close();
+        if (agentFilter === id) return;
+        agentFilter = id;
+        syncHead();
+        void load();
+      },
+    }));
+    filterMenu?.place();
+  };
+  /** Opens an agent list under `anchor` once the agents are known; resolves to the popover. */
+  async function openList(anchor, options, mount, draw) {
+    const menu = document.createElement('div');
+    menu.className = 'chat-shelf-agents';
+    menu.append(agentNote('Loading agents…'));
+    mount(menu, openPopover({ anchor, content: menu, placement: 'below', width: 280, ...options, onClose: () => mount(null, null) }));
+    if (!agentChoices && !lastRoster) {
+      try { await loadChoices(); } catch (error) {
+        menu.replaceChildren(agentNote('Agents unavailable: ' + error.message));
+        return;
+      }
     }
-    if (agentMenu !== popover || version !== choicesVersion) return;
-    if (!choices.length) {
-      menu.replaceChildren(agentNote('No agents are available to this account.'));
-      return;
-    }
-    const hadFocus = menu.contains(document.activeElement);
-    menu.replaceChildren(...choices.map(agentRow));
-    if (focus || hadFocus) menu.querySelector('button')?.focus({ preventScroll: true });
+    draw();
+    menu.querySelector('[aria-current="true"], button')?.focus({ preventScroll: true });
   }
   async function openAgents() {
     // A second click on + while the agent picker is open selects the current
     // (pre-highlighted) agent and starts a new session, so two quick taps on +
     // open a session with the same agent.
-    if (agentMenu) { agentMenu.close(); agentMenu = null; agentMenuBox = null; void create(agentId); return; }
-    const menu = document.createElement('div');
-    menu.className = 'chat-shelf-agents';
-    menu.append(agentNote('Loading agents…'));
-    const popover = openPopover({ anchor: fresh, content: menu, label: 'Agents', role: 'menu', placement: 'below', align: 'end', width: 280, onClose: () => { if (agentMenu === popover) { agentMenu = null; agentMenuBox = null; } } });
-    agentMenu = popover;
-    agentMenuBox = menu;
-    await fillAgents(menu, popover, choicesVersion, true);
+    if (agentMenu) { agentMenu.close(); void create(agentId); return; }
+    if (!agentChoices && !lastRoster) await loadChoices().catch(() => {});
+    if (open !== done) return;
+    const { usable } = sorted();
+    if (usable.length === 1) { void create(usable[0].id); return; }
+    await openList(fresh, { label: 'Agents', role: 'menu', align: 'end' }, (box, popover) => { agentMenuBox = box; agentMenu = popover; }, drawPicker);
   }
   fresh.addEventListener('click', () => { void (agents ? openAgents() : create()); });
-  if (agents) fresh.setAttribute('aria-haspopup', 'menu');
-  modeButton.addEventListener('click', () => {
-    writeMode(mode === 'section' ? 'list' : 'section');
-    mode = readMode();
+  modeButton.addEventListener('click', () => writeMode(mode === 'section' ? 'list' : 'section'));
+  // The other view is drawn at once from the rows already read, from its top.
+  window.addEventListener('v3:sessions-mode-changed', (event) => {
+    if (event.detail?.mode === mode) return;
+    mode = event.detail?.mode === 'list' ? 'list' : 'section';
     syncModeButton();
     closeAllSwipes();
-    list.scrollTop = 0;
-    void load({ kept: false });
-  });
+    draw({ top: true });
+    if (shownKeys().some((key) => !groups[key]?.rows)) void load();
+  }, { signal: rosterEvents.signal });
 
-  // The heading's agent filter: one row for All agents, then each agent this account can use.
-  function filterRow(id, label, agent = null) {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'chat-shelf-agent chat-shelf-filter-option';
-    row.setAttribute('role', 'menuitemradio');
-    row.setAttribute('aria-checked', String(agentFilter === id));
-    if (id !== null) row.dataset.agent = id;
-    const glyphEl = document.createElement('span');
-    glyphEl.className = 'chat-shelf-agent-icon';
-    glyphEl.setAttribute('aria-hidden', 'true');
-    if (agent) glyphEl.append(agentAvatarElement(agent, 16));
-    else glyphEl.innerHTML = icon('users', 16);
-    const text = document.createElement('span');
-    text.className = 'chat-shelf-agent-text';
-    const name = document.createElement('span');
-    name.className = 'chat-shelf-agent-name';
-    name.textContent = label;
-    text.append(name);
-    const check = document.createElement('span');
-    check.className = 'chat-shelf-filter-check';
-    check.setAttribute('aria-hidden', 'true');
-    check.innerHTML = icon('check', 16);
-    row.append(glyphEl, text, check);
-    row.addEventListener('click', () => {
-      agentFilter = id;
-      filterMenu?.close();
-      syncFilter();
-      void load();
-    });
-    return row;
-  }
-  /** Marks the heading when a filter is applied, so the narrowed list is never unexplained. */
-  function syncFilter() {
-    if (!filterButton) return;
-    filterButton.classList.toggle('is-filtered', agentFilter !== null);
-    const name = agentChoices?.find((agent) => agent.id === agentFilter)?.name;
-    filterButton.title = agentFilter === null ? 'Filter sessions by agent' : 'Filter sessions: ' + (name || agentFilter);
-  }
-  async function fillFilter(menu, popover, version, focus) {
-    let choices = agentChoices;
-    if (!choices) {
-      try {
-        choices = await loadChoices();
-        agentChoices = choices;
-      } catch (error) {
-        if (filterMenu === popover && version === choicesVersion) menu.replaceChildren(agentNote('Agents unavailable: ' + error.message));
-        return;
-      }
-    }
-    if (filterMenu !== popover || version !== choicesVersion) return;
-    const hadFocus = menu.contains(document.activeElement);
-    menu.replaceChildren(filterRow(null, 'All agents'),
-      ...choices.map((agent) => filterRow(agent.id, agent.name || agent.id, agent)));
-    syncFilter();
-    if (focus || hadFocus) menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
-  }
   async function openFilter() {
     if (filterMenu) { filterMenu.close(); return; }
-    const menu = document.createElement('div');
-    menu.className = 'chat-shelf-agents';
-    menu.append(agentNote('Loading agents…'));
-    const popover = openPopover({ anchor: filterButton, content: menu, label: 'Filter sessions by agent', role: 'menu', placement: 'below', align: 'start', width: 280, onClose: () => { if (filterMenu === popover) { filterMenu = null; filterMenuBox = null; } } });
-    filterMenu = popover;
-    filterMenuBox = menu;
-    await fillFilter(menu, popover, choicesVersion, true);
+    await openList(filterButton, { label: 'Agents', align: 'start' }, (box, popover) => { filterMenuBox = box; filterMenu = popover; }, drawFilter);
   }
+  // A star or a new order, made here or in the sidebar, shows in both.
+  let hidden = '';
+  window.addEventListener('v3:agent-sidebar-changed', () => {
+    if (!supportsFilter) return;
+    syncHead();
+    drawFilter();
+    drawPicker();
+    if (agentFilter === null && hidden !== JSON.stringify(scopeNow())) void load();
+  }, { signal: rosterEvents.signal });
 
   // A new or changed agent joins an open shelf's filter and New session picker at once,
   // without a full app reload.
@@ -624,31 +612,118 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     choicesPromise = null;
     void loadChoices().then(() => {
       if (version !== choicesVersion) return;
-      syncFilter();
-      if (agentMenu && agentMenuBox) void fillAgents(agentMenuBox, agentMenu, version);
-      if (filterMenu && filterMenuBox) void fillFilter(filterMenuBox, filterMenu, version);
+      syncHead();
+      drawPicker();
+      drawFilter();
     }).catch((error) => {
       if (version !== choicesVersion) return;
-      if (agentMenu && agentMenuBox) agentMenuBox.replaceChildren(agentNote('Agents unavailable: ' + error.message));
-      if (filterMenu && filterMenuBox) filterMenuBox.replaceChildren(agentNote('Agents unavailable: ' + error.message));
+      for (const box of [agentMenuBox, filterMenuBox]) box?.replaceChildren(agentNote('Agents unavailable: ' + error.message));
     });
   }, { signal: rosterEvents.signal });
 
-  let sessions = [];
+  // What the server said of each group: { count, rows (null until read), next (where more start) }.
+  let groups = {};
   // Each listed agent's session menu and swipe buttons: a row follows its own agent.
   let controls = {};
-  // Right-click or long-press on a row: the session options, in a popover.
+  // In list mode the Settled group starts closed each time the shelf opens.
+  let settledOpen = false;
+  const isOpen = (key) => (mode === 'section' ? readOpenSections().includes(key) : settledOpen);
+  const leadKey = () => (mode === 'section' ? 'main' : 'list');
+  const sectionKeys = () => (mode === 'section' ? SECTION_KEYS : ['settled']);
+  const shownKeys = () => [leadKey(), ...sectionKeys().filter(isOpen)];
+  function findItem(id) {
+    for (const key of ALL_GROUPS) {
+      const found = groups[key]?.rows?.find((entry) => entry.id === id);
+      if (found) return found;
+    }
+    return null;
+  }
+  // The groups a row counts in: Main Chats or its section, and the list while active and not settled.
+  function groupsOf(item) {
+    const key = isMainChat(item) && !isArchived(item) ? 'main' : sessionSection(item);
+    return key === 'settled' || key === 'archived' ? [key] : [key, 'list'];
+  }
+  const newer = (a, b) => (b.last_active_at || 0) - (a.last_active_at || 0) || String(a.id).localeCompare(String(b.id));
+  const listed = (a, b) => (b.main_chat === true) - (a.main_chat === true) || (b.pinned === true) - (a.pinned === true) || newer(a, b);
+  /** Applies `change` to a session and puts its row in the place that gives it. */
+  function applyChange(item, change) {
+    const from = groupsOf(item);
+    const next = { ...item, ...change };
+    const to = groupsOf(next);
+    for (const key of from) {
+      const group = groups[key];
+      if (!group) continue;
+      group.count = Math.max(0, group.count - 1);
+      if (group.rows) group.rows = group.rows.filter((entry) => entry.id !== item.id);
+    }
+    for (const key of to) {
+      const group = (groups[key] ||= { count: 0, rows: [], next: null });
+      group.count += 1;
+      if (!group.rows) continue;
+      const rows = group.rows.concat(next).sort(key === 'main' || key === 'archived' ? newer : listed);
+      // Past the last row read, it waits for the page it belongs to.
+      if (group.next === null || rows.at(-1) !== next) group.rows = rows;
+    }
+    return next;
+  }
+  // Right-click or long-press on a row: the session options, in a popover. The change shows at once
+  // and is taken back when the server refuses it.
+  const saving = new Map();
+  let unsaved = 0;
   const mutate = async (item, action, fields = {}) => {
-    await mutateSession(request, item, action, fields);
-    await reloadShown();
+    const change = action === 'archive' ? { status: 'archived' } : action === 'unarchive' ? { status: 'active' } : fields;
+    const back = Object.fromEntries(Object.keys(change).map((key) => [key, item[key]]));
+    moveRows(() => applyChange(item, change), { over: item.id });
+    generation += 1;
+    unsaved += 1;
+    const before = saving.get(item.id) || Promise.resolve();
+    const run = before.catch(() => {}).then(() => mutateSession(request, findItem(item.id) || item, action, fields)).then((saved) => {
+      const revision = (saved?.session || saved)?.metadata_revision;
+      if (Number.isInteger(revision)) for (const key of ALL_GROUPS) for (const entry of groups[key]?.rows || []) if (entry.id === item.id) entry.metadata_revision = revision;
+    });
+    saving.set(item.id, run);
+    try { await run; } catch (error) {
+      moveRows(() => applyChange(findItem(item.id) || { ...item, ...change }, back), { over: item.id });
+      throw error;
+    } finally {
+      unsaved -= 1;
+      if (saving.get(item.id) === run) saving.delete(item.id);
+      if (!unsaved && open === done) void load();
+    }
   };
+  // A section heading's Settle all, Archive all and their opposites, shown before the server is done.
+  async function changeGroup(key, action) {
+    const change = sectionChange(action);
+    const scope = scopeNow();
+    moveRows(() => {
+      const group = groups[key];
+      if (!group) return;
+      const unread = group.count - (group.rows?.length || 0);
+      const target = action === 'settle' ? 'settled' : action === 'archive' ? 'archived' : null;
+      for (const item of [...(group.rows || [])]) if (canMark(item)) applyChange(item, change);
+      group.next = null;
+      if (!target || unread <= 0) return;
+      group.count -= unread;
+      groups[target].count += unread;
+      // The rows not read yet join it on the next answer.
+      groups[target].next ??= groups[target].rows?.length ?? 0;
+      if (key !== 'settled') groups.list.count -= unread;
+    });
+    generation += 1;
+    unsaved += 1;
+    try { await changeSection(request, action, key, scope); } finally {
+      unsaved -= 1;
+      if (!unsaved && open === done) await load();
+    }
+  }
+  const headingActions = ({ dataset: { section: key } }) => sectionActions(key, groups[key]?.count || 0, (action) => changeGroup(key, action));
   const rename = (item, row) => {
     const label = row.querySelector('.session-row-title-label');
-    if (label) renameInline(label, item, (title) => void mutate(item, 'patch', { title }).catch((error) => { status.textContent = error.message; list.prepend(status); }));
+    if (label) renameInline(label, item, (name) => void mutate(item, 'patch', { title: name }).catch(showError));
   };
   bindSessionMenu(list, {
     rowSelector: '.chat-shelf-row',
-    itemFor: (row) => sessions.find((entry) => entry.id === row.dataset.id),
+    itemFor: (row) => findItem(row.dataset.id),
     orderFor: (item) => controls[item.agent_id]?.menu || null,
     actionsFor: (item, row) => ({
       pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
@@ -661,12 +736,15 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       // The website chat has no All sessions page to go to.
       ...(request === api ? { leave: async () => { if (await leaveChat(item.id, row)) done(); } } : {}),
     }),
-    onError: (error) => { status.textContent = error.message; list.prepend(status); },
+    onError: showError,
   });
-  // Paging: `nextOffset` is where the next page starts (null: every session is shown); `generation`
-  // moves with each reload, so a page that arrives for an older list is dropped.
-  let nextOffset = null;
-  let loadingMore = false;
+  // The app's own chats, the corner chat too; a website's visitors have no whole-section changes.
+  if (request === api || supportsFilter) {
+    bindSessionMenu(list, {
+      rowSelector: '.chat-shelf-section-head', itemFor: () => ({}), actionsFor: () => ({}), leadFor: headingActions, onError: showError,
+    });
+  }
+  // Moves with each reading and each change, so an answer that began before them is dropped.
   let generation = 0;
   // The agents by id, for each row's avatar.
   let roster = new Map();
@@ -674,20 +752,24 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   const agentFor = (item) => roster.get(item.agent_id)
     || (item.agent_id === agentId ? agentMeta : null)
     || { name: item.agent_name || item.agent_id || agentId };
-  const more = document.createElement('p');
-  more.className = 'chat-shelf-status chat-shelf-more';
-  more.textContent = 'Loading more…';
-  const moreObserver = new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-  }, { root: list, rootMargin: '0px 0px 300px 0px' });
-  // Observing again reports the marker's current position, so a page too short to scroll still
-  // loads the next one.
-  const watchMore = () => {
+  // A line at the end of a group with more rows; scrolled near, it reads the next page.
+  const reading = new Set();
+  let moreObserver = new IntersectionObserver(() => {});
+  function markerFor(key) {
+    const line = document.createElement('p');
+    line.className = 'chat-shelf-status chat-shelf-more';
+    line.dataset.group = key;
+    line.textContent = 'Loading more…';
+    return line;
+  }
+  /** Watches the lines; what the headings stacked at the top cover does not count as in view. */
+  function watchMore(covered) {
     moreObserver.disconnect();
-    if (nextOffset === null) { more.remove(); return; }
-    list.append(more);
-    moreObserver.observe(more);
-  };
+    moreObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) if (entry.isIntersecting) void loadMore(entry.target.dataset.group);
+    }, { root: list, rootMargin: `-${covered}px 0px 300px 0px` });
+    for (const line of list.querySelectorAll('.chat-shelf-more')) moreObserver.observe(line);
+  }
   const frameFor = (item) => applyOpenSwipe(swipeFrameFor(item, rowFor(item, current, agentFor(item)),
     controls[item.agent_id]?.swipe || DEFAULT_SWIPE,
     { pin: pinSwipe, rename: startRename, archive: archiveSwipe }));
@@ -742,141 +824,195 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     }
     return applyOpenSwipe(wrap);
   }
-  /** Keeps the section headers on screen: open ones stack at the top, closed ones at the bottom. */
+  /** Keeps every section header on screen, stacked at the top or the bottom. */
   function layoutSectionStick() {
     const heads = [...list.querySelectorAll('.chat-shelf-section-head')];
-    layoutStickySections(heads.map((el) => ({ el, key: el.dataset.section, expanded: el.getAttribute('aria-expanded') === 'true' })));
+    watchMore(layoutStickySections(heads) * heads.length);
   }
-  /** Draws the Main Chats block and the six sections from `sessions`, hiding empty ones. */
-  function renderSections() {
-    const open = new Set(readOpenSections());
-    const { mainChats, sections } = groupSessions(sessions);
+  const frame = (item) => {
+    const wrap = mode === 'section' ? sectionFrameFor(item) : frameFor(item);
+    wrap.dataset.place = item.id;
+    return wrap;
+  };
+  /** A group's rows, with the line that reads more of them. */
+  function rowsOf(key) {
+    const group = groups[key];
+    const rows = (group?.rows || []).map(frame);
+    if (group && (group.rows === null || group.next !== null)) rows.push(markerFor(key));
+    return rows;
+  }
+  function headFor(key) {
+    const { count } = groups[key];
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'chat-shelf-section-head';
+    head.dataset.section = key;
+    head.dataset.place = 'section:' + key;
+    head.setAttribute('aria-expanded', String(isOpen(key)));
+    head.setAttribute('aria-label', SECTION_LABELS[key] + ', ' + count + ' session' + (count === 1 ? '' : 's'));
+    head.innerHTML = '<span class="chat-shelf-section-name">' + SECTION_LABELS[key] + '</span><span class="chat-shelf-section-count">' + count + '</span>';
+    head.addEventListener('click', () => toggleSection(key, head));
+    return head;
+  }
+  function toggleSection(key, head) {
+    if (isOpen(key) && goToSection(list, head)) return;
+    const hadFocus = document.activeElement === head;
+    moveRows(() => { if (mode === 'section') toggleOpenSection(key); else settledOpen = !settledOpen; }, { settle: () => {
+      const now = list.querySelector('.chat-shelf-section-head[data-section="' + key + '"]');
+      if (!now) return;
+      keepHeaderInView(list, now, { expanded: isOpen(key) });
+      if (hadFocus) now.focus({ preventScroll: true });
+    } });
+    if (isOpen(key) && !groups[key]?.rows) void loadMore(key);
+  }
+  /** Changes the rows, redraws, and lets every row glide from its old place to the new one. */
+  function moveRows(change, { settle = () => {}, over = null } = {}) {
+    const play = watchPlaces(list, shelf);
+    change();
+    draw();
+    settle();
+    play({
+      over,
+      into: (place) => {
+        const item = findItem(place);
+        const key = item && groupsOf(item).find((group) => sectionKeys().includes(group));
+        return key ? 'section:' + key : null;
+      },
+    });
+  }
+  let drawn = '';
+  let waiting = false;
+  // Not under a finger swiping a row, nor while a name is being typed.
+  const busy = () => swipe !== null || !!list.querySelector('.is-renaming, .session-row-title-input');
+  function drawPending() { if (waiting && !busy()) { waiting = false; draw(); } }
+  const lookOf = () => JSON.stringify([mode, shownKeys(), sectionKeys().map((key) => groups[key]?.count), shownKeys().map((key) => [groups[key]?.rows, groups[key]?.next]), controls]);
+  /** Draws Main Chats or the list, then each section with a session, from what was read. */
+  function draw({ top = false } = {}) {
+    drawn = lookOf();
+    const total = [leadKey(), ...sectionKeys()].reduce((sum, key) => sum + (groups[key]?.count || 0), 0);
+    if (!total) {
+      moreObserver.disconnect();
+      list.replaceChildren(status);
+      syncOpenWraps();
+      status.textContent = !Object.keys(groups).length ? 'Loading sessions…'
+        : agentFilter !== null ? 'No sessions for this agent yet.'
+          : severalAgents() && !sorted().starred.length ? 'No agent is starred. Open the list above and choose Show more to star one.'
+            : 'No sessions yet.';
+      return;
+    }
     const content = document.createElement('div');
     content.className = 'chat-shelf-sections';
-    for (const item of mainChats) content.append(sectionFrameFor(item));
+    content.append(...rowsOf(leadKey()));
     let bottomStarted = false;
-    for (const key of SECTION_KEYS) {
-      const rows = sections[key] || [];
-      if (!rows.length) continue;
-      const expanded = open.has(key);
-      const head = document.createElement('button');
-      head.type = 'button';
-      head.className = 'chat-shelf-section-head' + (!bottomStarted && !['needs_input', 'open'].includes(key) ? ' is-bottom-first' : '');
-      if (!['needs_input', 'open'].includes(key)) bottomStarted = true;
-      head.dataset.section = key;
-      head.setAttribute('aria-expanded', String(expanded));
-      head.setAttribute('aria-label', SECTION_LABELS[key] + ', ' + rows.length + ' session' + (rows.length === 1 ? '' : 's'));
-      head.innerHTML = '<span class="chat-shelf-section-name">' + SECTION_LABELS[key] + '</span><span class="chat-shelf-section-count">' + rows.length + '</span>';
-      head.addEventListener('click', () => {
-        const hadFocus = document.activeElement === head;
-        toggleOpenSection(key);
-        const top = list.scrollTop;
-        renderSections();
-        list.scrollTop = top;
-        if (hadFocus) list.querySelector('.chat-shelf-section-head[data-section="' + key + '"]')?.focus({ preventScroll: true });
-      });
+    for (const key of sectionKeys()) {
+      if (!groups[key]?.count) continue;
+      const head = headFor(key);
+      if (!bottomStarted && !['needs_input', 'open'].includes(key)) {
+        head.classList.add('is-bottom-first');
+        bottomStarted = true;
+      }
       content.append(head);
-      if (!expanded) continue;
+      if (!isOpen(key)) continue;
       const block = document.createElement('div');
       block.className = 'chat-shelf-section-rows';
       block.dataset.section = key;
-      for (const item of rows) block.append(sectionFrameFor(item));
+      block.append(...rowsOf(key));
       content.append(block);
     }
-    const scrolled = list.scrollTop;
+    const scrolled = top ? 0 : list.scrollTop;
     list.replaceChildren(content);
     list.scrollTop = scrolled;
     syncOpenWraps();
     layoutSectionStick();
   }
-  /** Replaces the list with `page`, the first page of the current filter (list mode). */
-  function showFirstPage(page) {
+  /** Takes over an answer: a group only counted keeps rows read before while its count still fits. */
+  function adopt(page) {
     setFlagCatalog(page.flags);
-    sessions = page.sessions;
-    controls = page.controls || {};
-    nextOffset = page.next;
-    if (!sessions.length) {
-      moreObserver.disconnect();
-      list.replaceChildren(status);
-      syncOpenWraps();
-      status.textContent = agentFilter === null ? 'No sessions yet.' : 'No sessions for this agent yet.';
-      return;
+    controls = { ...controls, ...page.controls };
+    for (const [key, group] of Object.entries(page.groups)) {
+      const old = groups[key];
+      // An unchanged count keeps the same object, so a page of it on its way still fits.
+      if (group.rows || old?.count !== group.count) groups[key] = group;
     }
-    const scrolled = list.scrollTop > 0;
-    list.replaceChildren(...sessions.map(frameFor));
-    syncOpenWraps();
-    watchMore();
-    if (!scrolled) list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
-  /** Replaces the list with every active and archived session for section mode. */
-  function showSectionPage(page) {
-    setFlagCatalog(page.flags);
-    sessions = page.sessions;
-    controls = page.controls || {};
-    nextOffset = null;
-    moreObserver.disconnect();
-    more.remove();
-    if (!sessions.length) {
-      list.replaceChildren(status);
-      syncOpenWraps();
-      status.textContent = agentFilter === null ? 'No sessions yet.' : 'No sessions for this agent yet.';
-      return;
-    }
-    renderSections();
-  }
-  /** Shows the current filter's rows: the kept first page at once in list mode, then a fresh page. */
-  function load({ kept = true } = {}) {
+  /**
+   * Reads the current choice's sessions: the rows kept from last time show at once, then what is
+   * drawn is read, then the other groups' first rows, so opening one or changing the view is instant.
+   */
+  async function load() {
     const run = ++generation;
-    const filter = agentFilter;
-    const section = mode === 'section';
-    const cached = !section && kept ? cachedFirstPage(request, filter) : null;
-    if (cached) {
+    if (supportsFilter && !sidebar) await loadSidebar();
+    if (run !== generation) return;
+    const scope = scopeNow();
+    const changed = hidden !== JSON.stringify(scope);
+    hidden = JSON.stringify(scope);
+    if (changed) {
+      const kept = keptGroups(request, scope);
+      groups = kept ? { ...kept.groups } : {};
+      controls = kept ? kept.controls : {};
+      if (kept) setFlagCatalog(kept.flags);
       setRoster(agentChoices || lastRoster || []);
-      showFirstPage(cached);
+      status.textContent = 'Loading sessions…';
+      draw({ top: true });
     }
-    const choices = supportsFilter ? loadChoices().catch(() => []) : Promise.resolve([]);
-    const page = section ? sectionPages(request, filter) : refreshFirstPage(request, filter);
-    return Promise.all([page, choices]).then(([page, choices]) => {
-      if (run !== generation) return;
-      setRoster(choices);
-      if (section) showSectionPage(page); else showFirstPage(page);
-    }).catch((error) => {
-      if (run !== generation) return;
-      if (cached) showError(error);
+    const read = async (keys) => {
+      const most = Math.max(PAGE_SIZE, ...keys.map((key) => groups[key]?.rows?.length || 0));
+      const page = await readGroups(request, scope, keys, { limit: Math.min(MOST_ROWS, most) });
+      if (run !== generation) return false;
+      const play = watchPlaces(list, shelf);
+      adopt(page);
+      keepGroups(request, scope, { groups, flags: page.flags, controls });
+      if (lookOf() === drawn && list.querySelector('.chat-shelf-row')) return true;
+      if (busy()) waiting = true;
       else {
-        status.textContent = 'Sessions unavailable: ' + error.message;
-        if (section) list.replaceChildren(status);
+        const empty = !list.querySelector('.chat-shelf-row');
+        draw();
+        if (!empty) play();
       }
-    });
-  }
-  /** Appends the next page when the list is scrolled near its end (list mode only). */
-  function loadMore() {
-    if (mode !== 'list' || nextOffset === null || loadingMore) return Promise.resolve();
-    loadingMore = true;
-    const run = generation;
-    return sessionPage(request, agentFilter, nextOffset).then((page) => {
+      return true;
+    };
+    try {
+      const first = shownKeys();
+      if (await read(first)) await read(ALL_GROUPS.filter((key) => !first.includes(key)));
+    } catch (error) {
       if (run !== generation) return;
-      const shown = new Set(sessions.map((item) => item.id));
-      const added = page.sessions.filter((item) => !shown.has(item.id));
-      sessions = sessions.concat(added);
-      controls = { ...page.controls, ...controls };
-      nextOffset = page.next;
-      more.before(...added.map(frameFor));
-      watchMore();
-    }).catch((error) => { if (run === generation) showError(error); })
-      .finally(() => { loadingMore = false; });
-  }
-  /** After a change, fetches fresh rows: every section in section mode, as many as were shown in list mode. */
-  async function reloadShown() {
-    if (mode === 'section') { await load({ kept: false }); return; }
-    const shown = sessions.length;
-    await load({ kept: false });
-    while (nextOffset !== null && sessions.length < shown) {
-      const before = sessions.length;
-      await loadMore();
-      if (sessions.length === before) break;
+      if (list.querySelector('.chat-shelf-row')) showError(error);
+      else status.textContent = 'Sessions unavailable: ' + error.message;
     }
   }
-  window.addEventListener('resize', () => { if (mode === 'section') layoutSectionStick(); }, { signal: rosterEvents.signal });
+  /** Reads a group's next page (its first, when only its count is known) and adds the rows. */
+  async function loadMore(key) {
+    const group = groups[key];
+    if (!group || reading.has(key) || (group.rows && group.next === null)) return;
+    reading.add(key);
+    const run = generation;
+    let wait = 0;
+    try {
+      const page = await readGroups(request, scopeNow(), [key], { offset: group.rows ? group.next : 0 });
+      const answer = page.groups[key];
+      // Dropped when the shelf was read again meanwhile; the line, watched again below, asks anew.
+      if (run === generation && groups[key] === group) {
+        if (!answer?.rows) throw Error('The sessions could not be read.');
+        const known = new Set((group.rows || []).map((item) => item.id));
+        const added = answer.rows.filter((item) => !known.has(item.id));
+        status.remove();
+        Object.assign(group, { count: answer.count, rows: (group.rows || []).concat(added), next: answer.next });
+        controls = { ...page.controls, ...controls };
+        const line = list.querySelector(`.chat-shelf-more[data-group="${key}"]`);
+        line?.before(...added.map(frame));
+        if (answer.next === null) line?.remove();
+        if (line) drawn = lookOf();
+      }
+    } catch (error) {
+      if (run === generation) showError(error);
+      wait = READ_AGAIN_MS;
+    } finally { reading.delete(key); }
+    // Watching again reports a line still in view, so a page too short to scroll reads on.
+    setTimeout(() => { if (open === done) layoutSectionStick(); }, wait);
+  }
+  window.addEventListener('resize', () => layoutSectionStick(), { signal: rosterEvents.signal });
+  if (supportsFilter) {
+    void loadChoices().then((choices) => { setRoster(choices); syncHead(); if (!busy() && list.querySelector('.chat-shelf-row')) draw(); }).catch(() => {});
+  }
   void load();
 }

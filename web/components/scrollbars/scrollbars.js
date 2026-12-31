@@ -58,12 +58,14 @@ function paintsBox(cs) {
 
 /** How much of one edge of `box` its pinned parts take: 0 for none, their depth in px when together
     they are a bar across it (a table head's cells count as one), -1 when they cover only a part.
-    `parts` are the rects of what can stick to that edge; one counts within `reach` px of it. */
+    `parts` are the rects of what can stick to that edge; one counts within `reach` px of it, and
+    behind it each next one that touches the bar so far, so stacked headings stay whole together. */
 function pinnedDepth(box, parts, edge, reach) {
   let depth = 0, left = Infinity, right = -Infinity;
-  for (const r of parts) {
+  const near = r => edge === 'top' ? r.top - box.top : box.bottom - r.bottom;
+  for (const r of [...parts].sort((a, b) => near(a) - near(b))) {
     if (r.bottom <= r.top || r.bottom <= box.top || r.top >= box.bottom) continue;
-    if (edge === 'top' ? r.top >= box.top + reach : r.bottom <= box.bottom - reach) continue;
+    if (near(r) >= reach && near(r) > depth + 1) break;
     depth = Math.max(depth, edge === 'top' ? r.bottom - box.top : box.bottom - r.top);
     left = Math.min(left, r.left); right = Math.max(right, r.right);
   }

@@ -13,6 +13,11 @@ export function createSidebarButton({ label = 'Menu', iconName = 'sidebar', size
   button.setAttribute('aria-controls', 'sidebar');
   button.setAttribute('aria-expanded', 'false');
   button.innerHTML = icon(iconName, size);
+  // Shown while something unread waits (shell.css, notification-count.js).
+  const dot = document.createElement('span');
+  dot.className = 'sidebar-button-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  button.append(dot);
 
   button.addEventListener('click', () => {
     document.dispatchEvent(new CustomEvent('shell:sidebar', { bubbles: true }));

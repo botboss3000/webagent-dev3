@@ -65,6 +65,11 @@ try {
           const status = parsed.searchParams.get('status');
           return { sessions: window.rows.filter((r) => r.status === status).map((r) => ({ ...r })), next_offset: null, flags: [{ key: 'error', label: 'Error', tone: 'danger' }, { key: 'waiting', label: 'Waiting', tone: 'neutral' }] };
         }
+        if (url === '/sessions/group') {
+          window.writes.push({ method, path: url, body });
+          for (const row of window.rows) if (row.flag === 'waiting' && row.status === 'active') row.settled = true;
+          return { changed: 1, failed: [], more: false };
+        }
         if (url.startsWith('/sessions/search')) return { results: [], continuation: null };
         const match = parsed.pathname.match(/^\/sessions\/([^/]+)(?:\/(archive|unarchive))?$/);
         if (match && method !== 'GET') {
@@ -159,18 +164,15 @@ try {
   assert.equal(sticky.checkLeft, '34px');
   assert.equal(sticky.marksPos, 'sticky');
   assert.ok(sticky.marksZ >= 3, 'the header cell stacks above the body marks ' + sticky.marksZ);
-  // Section headers stick: open sections at the top, closed sections at the bottom.
+  // Every section header sticks, at the top once scrolled past and at the bottom until reached.
   const stick = await page.evaluate(() => {
     const info = (key) => {
       const th = document.querySelector(`#sessions-table-body tr[data-section="${key}"] th`);
-      return { top: th.classList.contains('is-top-stick'), bottom: th.classList.contains('is-bottom-stick'), position: getComputedStyle(th).position };
+      return { top: th.style.getPropertyValue('--sec-top') !== '', bottom: th.style.getPropertyValue('--sec-bottom') !== '', position: getComputedStyle(th).position };
     };
     return { needs: info('needs_input'), open: info('open'), working: info('working'), archived: info('archived') };
   });
-  assert.deepEqual([stick.needs.top, stick.needs.bottom, stick.needs.position], [true, false, 'sticky']);
-  assert.deepEqual([stick.open.top, stick.open.bottom], [true, false]);
-  assert.deepEqual([stick.working.bottom, stick.working.top], [true, false]);
-  assert.deepEqual([stick.archived.bottom, stick.archived.top], [true, false]);
+  for (const key of ['needs', 'open', 'working', 'archived']) assert.deepEqual(stick[key], { top: true, bottom: true, position: 'sticky' }, key);
   // Children stay hidden under a collapsed parent, and expanded ones nest under it.
   assert.equal(await page.locator('tr[data-session-id="child"]').count(), 0);
   // Settling moves the row into Settled; the settle mark on a settled row is active.
@@ -337,6 +339,35 @@ try {
   assert.equal(finalHeads.find((h) => h.key === 'archived').count, '1');
   assert.equal(finalHeads.find((h) => h.key === 'settled').count, '2');
   assert.equal(await page.locator('tr[data-session-id="arch"] td.col-marks [data-mark="settle"]').evaluate((m) => m.classList.contains('is-active')), true);
+  await page.evaluate(() => window.fixture.controller.destroy());
+  // The other view shows at once, before anything is read, and from its top.
+  await page.evaluate(() => {
+    localStorage.clear();
+    for (let n = 0; n < 60; n += 1) window.rows.push({ id: 'many' + n, title: 'Many ' + n, agent_id: 'one', status: 'active', last_active_at: 4, metadata_revision: 1, message_count: 0 });
+  });
+  await mount();
+  await page.waitForFunction(() => Number(document.querySelector('.sess-section-head[data-section="open"] .sess-section-count')?.textContent) >= 60);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { document.getElementById('sessions-table-wrap').scrollTop = 700; });
+  await page.waitForTimeout(100);
+  const switched = await page.evaluate(() => {
+    document.getElementById('sessions-mode-toggle').click();
+    return { heads: document.querySelectorAll('#sessions-table-body .sess-section-head').length, rows: document.querySelectorAll('#sessions-table-body tr[data-session-id]').length > 0, top: document.getElementById('sessions-table-wrap').scrollTop };
+  });
+  assert.deepEqual(switched, { heads: 0, rows: true, top: 0 });
+  await toggle.click();
+  await head('waiting').waitFor();
+  await page.waitForTimeout(500);
+  // Right-click on a heading: the whole section at once, after a second press.
+  await head('waiting').click({ button: 'right' });
+  const all = page.locator('.session-menu .popover-item');
+  assert.deepEqual(await all.allInnerTexts(), ['Settle all', 'Archive all']);
+  await all.first().click();
+  assert.equal(await all.first().innerText(), 'Settle all?');
+  await all.first().click();
+  await page.waitForFunction(() => window.writes.some((write) => write.path === '/sessions/group'));
+  assert.deepEqual(await page.evaluate(() => window.writes.at(-1).body), { action: 'settle', group: 'waiting', without: [], skip: [] });
+  await page.waitForFunction(() => !document.querySelector('.sess-section-head[data-section="waiting"]'));
   await page.evaluate(() => window.fixture.controller.destroy());
   assert.deepEqual(errors, []);
   console.log('PASS sessions page sections: six section headers with counts, Main Chats above, mark column, settle/archive/un-archive, sticky headers, sort inside sections, context parent search, FLAG dismissal, hidden view selector, saved mode and open sections');

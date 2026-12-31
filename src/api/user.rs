@@ -223,20 +223,74 @@ macro_rules! path_json {
 async fn sessions(
     Extension(app): Extension<App>,
     identity: Option<Extension<Value>>,
-    Query(args): Query<crate::SessionListArgs>,
+    Query(mut args): Query<crate::SessionListArgs>,
 ) -> Response {
-    let result = crate::sessions(State(app), Query(args)).await;
-    match result {
-        Ok(mut value) => {
-            if let Some(agent) = identity.as_ref().and_then(|v| v.0["_embed_agent"].as_str()) {
-                if let Some(items) = value.0["sessions"].as_array_mut() {
-                    items.retain(|s| s["agent_id"].as_str().unwrap_or("shared_default") == agent);
-                }
-            }
-            value.into_response()
-        }
+    // A website's chat lists its own agent's sessions only, whatever it asks for.
+    if let Some(agent) = identity.as_ref().and_then(|v| v.0["_embed_agent"].as_str()) {
+        args.agent = Some(agent.to_owned());
+    }
+    match crate::sessions(State(app), Query(args)).await {
+        Ok(value) => value.into_response(),
         Err(e) => e.into_response(),
     }
+}
+/// How long one `POST /sessions/group` call works before it answers; the page calls again for the rest.
+const GROUP_CHANGE_SECONDS: u64 = 10;
+/// Settles, un-settles, archives or un-archives every session of one group, each through the same
+/// scope, owner check and handler as its own request. Answers how many changed, the ones that
+/// could not be (`failed`), and whether some are left (`more`).
+async fn session_group_change(
+    Extension(app): Extension<App>,
+    Json(change): Json<crate::api::chat_sessions::GroupChange>,
+) -> Response {
+    use crate::api::chat_sessions::{group_targets, GroupAction};
+    let targets = match group_targets(&app, &change).await {
+        Ok(targets) => targets,
+        Err(error) => return error.into_response(),
+    };
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(GROUP_CHANGE_SECONDS);
+    let total = targets.len();
+    let (mut changed, mut failed) = (0, Vec::new());
+    for (id, revision) in targets {
+        if tokio::time::Instant::now() >= until {
+            break;
+        }
+        let one = async {
+            let app = session_app_lifecycle(app.clone(), &id, true).await?;
+            guard_owner(&app)?;
+            let request = uuid::Uuid::new_v4().to_string();
+            let settle = |settled| crate::store::session::SessionPatch {
+                client_request_id: request.clone(),
+                expected_revision: revision,
+                title: None,
+                pinned: None,
+                settled: Some(settled),
+                flag_dismissed: None,
+                flag_run_id: None,
+            };
+            let lifecycle = crate::store::session::SessionLifecycle {
+                client_request_id: request.clone(),
+                expected_revision: revision,
+            };
+            let (app, id) = (State(app), Path(id.clone()));
+            match change.action {
+                GroupAction::Settle => crate::patch_session_api(app, id, Json(settle(true))).await,
+                GroupAction::Unsettle => {
+                    crate::patch_session_api(app, id, Json(settle(false))).await
+                }
+                GroupAction::Archive => crate::archive_session_api(app, id, Json(lifecycle)).await,
+                GroupAction::Unarchive => {
+                    crate::unarchive_session_api(app, id, Json(lifecycle)).await
+                }
+            }
+        };
+        match one.await {
+            Ok(_) => changed += 1,
+            Err(error) => failed.push(serde_json::json!({"id": id, "error": error.1})),
+        }
+    }
+    let more = changed + failed.len() < total;
+    Json(serde_json::json!({"changed": changed, "failed": failed, "more": more})).into_response()
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -252,7 +306,8 @@ async fn joined_chats(app: &App) -> anyhow::Result<Vec<Value>> {
     let actor = crate::shared_chat::actor(app);
     let mut entries = app.store.shared_sessions_for(actor).await?;
     entries.retain(|entry| entry["owner_id"] != actor);
-    let mut rows = crate::api::chat_sessions::directory_rows(app, &entries, false, None).await?;
+    let mut rows =
+        crate::api::chat_sessions::directory_rows(app, &entries, Some(false), None).await?;
     rows.sort_by_key(|row| std::cmp::Reverse(row["last_active_at"].as_i64()));
     rows.truncate(JOINED_CHATS);
     for row in &mut rows {
@@ -1370,6 +1425,7 @@ pub(crate) fn router() -> Router<App> {
         .route("/storage/compact", post(storage_compact))
         .route("/sessions/search", get(session_search))
         .route("/sessions/stats", get(session_statistics))
+        .route("/sessions/group", post(session_group_change))
         .route("/sessions/{sid}/runs/{rid}/diagnostics", get(diagnostics))
         .route(
             "/sessions/{sid}/runs/{rid}/diagnostics/context/{attempt_id}",

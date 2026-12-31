@@ -383,7 +383,7 @@ body.sidebar-collapsed .nav-group-action {
 }
 
 .nav-dot,
-body.has-unread .sidebar-button::after {
+.sidebar-button-dot {
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
@@ -391,16 +391,17 @@ body.has-unread .sidebar-button::after {
   background: var(--danger);
 }
 
-body.has-unread .sidebar-button {
-  position: relative;
-}
-
-body.has-unread .sidebar-button::after {
-  content: '';
+/* On the icon's top right corner, at any button size. An element, not ::after: in the chat header
+   ::after is the button's touch target (control-box.css). */
+.sidebar-button { position: relative; }
+.sidebar-button-dot {
+  display: none;
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: calc(50% - 13px);
+  left: calc(50% + 5px);
+  pointer-events: none;
 }
+body.has-unread .sidebar-button-dot { display: block; }
 
 @media (min-width: 901px) {
   body.sidebar-collapsed .nav-item:has(.nav-unread, .nav-dot) {

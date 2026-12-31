@@ -1,7 +1,7 @@
-// Browser fixture: the chat header's section-mode mark squares. The marks must send their
-// PATCH/archive/unarchive through the transport's request helper, follow the session menu
-// order, clear their remembered state when hidden (Main Chat or list mode), and show a
-// failed press as the chat's note.
+// Browser fixture: the chat header's session bar with a mouse and with real touch sizes. A press on
+// its middle opens the session shelf, it carries no settle or archive squares, and its menu
+// (right-click or long press) settles, archives and un-archives through the transport's request
+// helper. The sidebar button's unread dot stays small and leaves the button its touch target.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -14,7 +14,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 const row = { left: [], center: ['input'], right: ['stop', 'send'] };
 const CONFIG = {
   'chat-shell': { surface: { style: 'plain' }, widths: { content_max_width: '800px', footer_max_width: '800px' } },
-  'chat-header': { rows: [{ left: [], center: [], right: ['session-title'] }], controls: {} },
+  'chat-header': { rows: [{ left: ['sidebar'], center: [], right: ['session-title'] }], controls: {} },
   'chat-footer': {
     surface: { style: 'plain', fill: 'page', ink: 'theme' },
     controls: { input: { placeholder: 'Send a message' } },
@@ -24,12 +24,12 @@ const CONFIG = {
   'chat-scroll': {}, 'chat-session': { zoom: {} }, 'screen-wake': {},
 };
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/chat/chat.css">
+<link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/chat/chat.css">
 <link rel="stylesheet" href="/web/chat/header/header.css"><link rel="stylesheet" href="/web/chat/controls/session-title/session-title.css">
 <link rel="stylesheet" href="/web/chat/composer/composer.css"><link rel="stylesheet" href="/web/chat/composer-above.css">
 <link rel="stylesheet" href="/web/components/control-box/control-box.css">
 <script src="/web/vendor/marked.min.js"></script><script src="/web/vendor/purify.min.js"></script>
-<body style="margin:0"><div id="chat-panel" style="height:100vh;display:flex;flex-direction:column"></div>
+<body class="has-unread" style="margin:0"><div id="chat-panel" style="height:100vh;display:flex;flex-direction:column"></div>
 <script type="module">
 import { mountChat } from '/web/chat/chat.js';
 window.calls = [];
@@ -93,6 +93,7 @@ window.setMode = async (mode) => {
   const { writeMode } = await import('/web/chat/session/sections.js');
   writeMode(mode);
 };
+document.documentElement.dataset.pointer = matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine';
 window.ready = true;
 </script>`;
 
@@ -119,8 +120,8 @@ async function startServer(getMenuOrder = () => ['pin', 'rename', 'flag', 'archi
   return { server, port: server.address().port };
 }
 
-async function openChatPage(browser, port) {
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 844 } })).newPage();
+async function openChatPage(browser, port, touch = false) {
+  const page = await (await browser.newContext({ reducedMotion: 'reduce', hasTouch: touch, isMobile: touch, viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 844 } })).newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -130,99 +131,87 @@ async function openChatPage(browser, port) {
   return { page, errors };
 }
 
-const markState = (page) => page.evaluate(() => {
-  const marks = document.querySelector('.chat-session-marks');
-  return { hidden: marks.hidden, buttons: [...marks.querySelectorAll('.sess-mark')].map((button) => button.dataset.mark) };
-});
+const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
 
-test('header marks in a transported chat use the transport request helper, not the app api', async () => {
-  const { server, port } = await startServer();
-  let browser = null;
-  try {
-    const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
-    const { page, errors } = await openChatPage(browser, port);
-    await page.waitForFunction(() => {
-      const marks = document.querySelector('.chat-session-marks');
-      return marks && !marks.hidden && marks.querySelector('[data-mark="settle"]');
-    });
-    await page.locator('.chat-session-title-wrap').hover();
-    await page.locator('.chat-session-marks [data-mark="settle"]').click();
-    await page.waitForFunction(() => window.calls.some((call) => call.method === 'PATCH' && call.url === '/sessions/s1' && call.body?.settled === true));
-    assert.equal((await page.evaluate(() => window.appApiCalls.length)), 0, 'settle did not use the app api');
-    await page.locator('.chat-session-title-wrap').hover();
-    const archive = page.locator('.chat-session-marks [data-mark="archive"]');
-    await archive.click();
-    assert.equal(await archive.evaluate((el) => el.classList.contains('is-armed')), true, 'archive asks twice');
-    await archive.click();
-    await page.waitForFunction(() => window.calls.some((call) => call.method === 'POST' && call.url === '/sessions/s1/archive'));
-    assert.equal((await page.evaluate(() => window.appApiCalls.length)), 0, 'archive did not use the app api');
-    await page.waitForFunction(() => document.querySelector('.chat-session-marks [data-mark="archive"]')?.classList.contains('is-active'));
-    await page.locator('.chat-session-title-wrap').hover();
-    await page.locator('.chat-session-marks [data-mark="archive"]').click();
-    await page.waitForFunction(() => window.calls.some((call) => call.method === 'POST' && call.url === '/sessions/s1/unarchive'));
-    assert.equal((await page.evaluate(() => window.appApiCalls.length)), 0, 'un-archive did not use the app api');
-    // Opening a Main Chat hides the marks; reopening the markable chat draws them again.
-    await page.evaluate(() => window.openSessionById('main'));
-    await page.waitForFunction(() => {
-      const marks = document.querySelector('.chat-session-marks');
-      return marks.hidden && marks.querySelectorAll('.sess-mark').length === 0;
-    });
-    await page.evaluate(() => window.openSessionById('s1'));
-    await page.waitForFunction(() => {
-      const marks = document.querySelector('.chat-session-marks');
-      return !marks.hidden && marks.querySelectorAll('.sess-mark').length === 2;
-    });
-    // Switching to list mode hides them; switching back draws them again.
-    await page.evaluate(() => window.setMode('list'));
-    await page.waitForFunction(() => {
-      const marks = document.querySelector('.chat-session-marks');
-      return marks.hidden && marks.querySelectorAll('.sess-mark').length === 0;
-    });
-    await page.evaluate(() => window.setMode('section'));
-    await page.waitForFunction(() => {
-      const marks = document.querySelector('.chat-session-marks');
-      return !marks.hidden && marks.querySelectorAll('.sess-mark').length === 2;
-    });
-    // A failed press is shown as the chat's note and re-enables the mark.
-    await page.evaluate(() => { window.failPatch = true; });
-    await page.locator('.chat-session-title-wrap').hover();
-    await page.locator('.chat-session-marks [data-mark="settle"]').click();
-    await page.waitForFunction(() => window.notes.includes('Session is archived'));
-    assert.equal(await page.locator('.chat-session-marks [data-mark="settle"]').isDisabled(), false, 'a failed press re-enables the mark');
-    assert.deepEqual(errors, []);
-  } finally {
-    await browser?.close();
-    await new Promise((resolve) => server.close(resolve));
+/** Opens the header's session menu: a right-click, or on touch a long press. */
+async function openMenu(page, touch) {
+  const [x, y] = middle(await page.locator('.chat-session-title').boundingBox());
+  if (!touch) await page.mouse.click(x, y, { button: 'right' });
+  else {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.waitForTimeout(700);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
-});
+  await page.locator('.session-menu').waitFor();
+  return page.locator('.session-menu [data-action]').evaluateAll((rows) => rows.map((row) => row.dataset.action));
+}
 
-test('header marks follow the session menu order', async () => {
-  let menuOrder = ['pin', 'rename', 'flag'];
+for (const touch of [false, true]) {
+  test(`the session bar opens the shelf and its menu settles and archives (${touch ? 'touch' : 'mouse'})`, async () => {
+    const { server, port } = await startServer();
+    let browser = null;
+    try {
+      const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+      browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+      const { page, errors } = await openChatPage(browser, port, touch);
+      const press = async (locator) => { if (touch) await locator.tap(); else await locator.click(); };
+      const bar = page.locator('.chat-session-title');
+      await page.waitForFunction(() => document.querySelector('.chat-session-title-label')?.textContent === 'A chat');
+      assert.equal(await bar.evaluate((el) => el.dataset.chatControl), 'session-title', 'the button itself is the painted control');
+      assert.equal(await page.locator('.chat-panel-head .sess-mark').count(), 0, 'no settle or archive squares on the bar');
+      // The unread dot: small, and the button's touch target is still a clear box around it.
+      const dot = await page.evaluate(() => {
+        const button = document.querySelector('.chat-panel-head .sidebar-button');
+        const target = getComputedStyle(button, '::after'), mark = button.querySelector('.sidebar-button-dot');
+        const a = button.getBoundingClientRect(), b = mark.getBoundingClientRect();
+        return { width: b.width, height: b.height, inside: b.left >= a.left && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom, target: parseFloat(target.width), paint: target.backgroundColor };
+      });
+      assert.deepEqual([dot.width, dot.height, dot.inside, dot.paint], [8, 8, true, 'rgba(0, 0, 0, 0)']);
+      if (touch) assert.ok(dot.target >= 44, 'the touch target stays thumb sized ' + dot.target);
+      // A real press on the middle of the bar reaches the button and opens the shelf.
+      const [x, y] = middle(await bar.boundingBox());
+      assert.equal(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('button.chat-session-title'), [x, y]), true);
+      if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+      await page.locator('.chat-shelf').waitFor();
+      await page.evaluate(() => document.querySelector('.chat-shelf-backdrop').click());
+      await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+      // The menu settles and archives (asking twice), through the transport.
+      const before = await page.evaluate(() => window.appApiCalls.length);
+      assert.deepEqual((await openMenu(page, touch)).filter((id) => ['settle', 'archive'].includes(id)), ['settle', 'archive']);
+      await press(page.locator('.session-menu [data-action="settle"]'));
+      await page.waitForFunction(() => window.calls.some((call) => call.method === 'PATCH' && call.url === '/sessions/s1' && call.body?.settled === true));
+      await page.waitForFunction(() => !document.querySelector('.session-menu'));
+      await page.waitForTimeout(750); // A second right-click this soon counts as the first press.
+      await openMenu(page, touch);
+      const archive = page.locator('.session-menu [data-action="archive"]');
+      await press(archive);
+      assert.equal(await archive.evaluate((el) => el.classList.contains('is-armed')), true, 'archive asks twice');
+      await press(archive);
+      await page.waitForFunction(() => window.calls.some((call) => call.method === 'POST' && call.url === '/sessions/s1/archive'));
+      await page.waitForFunction(() => !document.querySelector('.session-menu'));
+      assert.equal(await page.evaluate(() => window.appApiCalls.length), before, 'nothing went through the app api');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser?.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+}
+
+test('the header menu offers settle and archive only where the session menu order does', async () => {
+  let menuOrder = [];
   const { server, port } = await startServer(() => menuOrder);
   let browser = null;
   try {
     const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
     browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
-    for (const [order, expected] of [
-      [['pin', 'rename', 'flag'], ['settle']],
-      [['pin', 'rename', 'archive'], ['archive']],
-      [['pin', 'rename'], []],
-    ]) {
+    for (const [order, expected] of [[['pin', 'flag'], ['settle', 'pin']], [['pin', 'archive'], ['pin', 'archive']]]) {
       menuOrder = order;
       const { page, errors } = await openChatPage(browser, port);
-      if (expected.length) {
-        await page.waitForFunction((count) => {
-          const marks = document.querySelector('.chat-session-marks');
-          return marks && !marks.hidden && marks.querySelectorAll('.sess-mark').length === count;
-        }, expected.length);
-      } else {
-        await page.waitForFunction(() => {
-          const marks = document.querySelector('.chat-session-marks');
-          return marks && marks.hidden && marks.querySelectorAll('.sess-mark').length === 0;
-        });
-      }
-      assert.deepEqual(await markState(page), { hidden: expected.length === 0, buttons: expected }, JSON.stringify(order));
+      await page.waitForFunction(() => document.querySelector('.chat-session-title-label')?.textContent === 'A chat');
+      const shown = await openMenu(page, false);
+      assert.deepEqual(shown.filter((id) => ['pin', 'settle', 'archive'].includes(id)), expected);
       assert.deepEqual(errors, []);
       await page.context().close();
     }

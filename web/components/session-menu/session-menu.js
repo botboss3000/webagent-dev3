@@ -1,15 +1,18 @@
 // Session menu: the options a session row offers, in a Popover (components/popover). A live
 // session lists the actions its agent's design names for this person's level, in that order
-// (chat-sessions.json menu.order: pin, rename, flag, archive, refresh, widget, copy_agent_id,
-// copy_session_id); without an order it lists them all. An archived one offers unarchive and
-// delete. A chat somebody else shared also offers Leave chat. App administrators always get the ids. Archive, unarchive and delete need a second press.
+// (chat-sessions.json menu.order: pin, rename, flag, archive, refresh, widget, copy_session_id);
+// without an order it lists them all. Settle or Un-settle comes with `flag`, in both list views. An
+// archived one offers unarchive and delete. A chat somebody else shared also offers Leave chat. App
+// administrators always get Session id, which copies `agent, session: session`. Archive, unarchive
+// and delete need a second press.
 //
 //   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, orderFor, onError })
 //
 // opens it on right-click, or a long press (touch and pen), on any row under `container`.
 // `rowAt(event)` may find the row by pointer position instead of `rowSelector`.
-// `leadFor(row)` may add rows above the session's own (the chat header's window rows); an item
-// with no id (no session open yet) then shows only those.
+// `leadFor(row)` may add rows above the session's own (the chat header's window rows), each
+// [key, title, icon, action, confirm text]; an item with no id then shows only those (no session
+// open yet, or a section heading's Settle all and Archive all).
 
 import { openPopover } from '../popover/popover.js';
 import { loadStyle, popoverStyle } from '../popover/popover-style.js';
@@ -27,7 +30,7 @@ const SLOP_PX = 8;
 const glyph = (name) => `<i data-lucide="${name}" style="width:16px;height:16px" aria-hidden="true"></i>`;
 
 /** Every action of a live session's menu; the default when nothing names an order. */
-export const MENU_ACTIONS = ['pin', 'rename', 'widget', 'refresh', 'flag', 'archive', 'copy_agent_id', 'copy_session_id'];
+export const MENU_ACTIONS = ['pin', 'rename', 'widget', 'refresh', 'flag', 'archive', 'copy_session_id'];
 /** What only the chat's owner may do: never offered on a chat someone else shared. */
 const OWNER_ONLY = new Set(['pin', 'rename', 'flag', 'archive']);
 
@@ -48,10 +51,10 @@ function entries(item, actions, order) {
       ...(protectedSession ? [] : [['delete', 'Delete session', 'trash-2', actions.delete, 'Delete permanently?']]),
     ];
   }
-  // Section mode ignores dismissal: the flag row is hidden there and Settle/Un-settle takes its place.
+  // Section mode ignores dismissal, so the flag row is hidden there; Settle/Un-settle is in both.
   const sectionMode = readMode() === 'section';
   const flag = sectionMode ? null : flagToggle(item);
-  const settle = sectionMode && canMark(item) && actions.settle && order.includes('flag')
+  const settle = canMark(item) && actions.settle && order.includes('flag')
     && ['settle', item.settled ? 'Un-settle session' : 'Settle session', item.settled ? 'circle-x' : 'circle-check', actions.settle];
   const all = {
     pin: ['pin', item.pinned ? 'Unpin session' : 'Pin session', item.pinned ? 'pin-off' : 'pin', actions.pin],
@@ -158,7 +161,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
   const add = (key, title, icon, fn, confirm = '') => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'popover-item' + (confirm && key !== 'unarchive' ? ' is-danger' : '');
+    button.className = 'popover-item' + (confirm && ['archive', 'delete'].includes(key) ? ' is-danger' : '');
     button.setAttribute('role', 'menuitem');
     button.dataset.action = key;
     button.innerHTML = `${glyph(icon)}<span>${title}</span>`;
@@ -189,26 +192,24 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
   };
   // Leading rows (a corner window's move, minimize and close) come first, set apart.
   if (lead?.length) {
-    for (const [key, title, icon, fn] of lead) add(key, title, icon, fn);
+    for (const [key, title, icon, fn, confirm] of lead) add(key, title, icon, fn, confirm);
     if (item.id) separate();
   }
   const listed = order || MENU_ACTIONS;
   const rows = entries(item, actions, listed);
   for (const [key, title, icon, fn, confirm] of rows) add(key, title, icon, fn, confirm);
   const archived = item.status === 'archived' || item._origin === 'archived';
-  const ids = [['Agent', item.agent_id, 'copy_agent_id'], ['Session', item.id, 'copy_session_id']]
-    .filter(([, value, id]) => value && (archived || listed.includes(id) || isAdministrator()));
-  if (rows.length && ids.length) separate();
-  for (const [title, value] of ids) {
+  if (item.id && (archived || listed.includes('copy_session_id') || isAdministrator())) {
+    if (rows.length) separate();
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'popover-item session-menu-id';
     button.setAttribute('role', 'menuitem');
-    button.innerHTML = `${glyph('copy')}<span></span>`;
-    button.querySelector('span').textContent = `${title}: ${value}`;
+    button.dataset.action = 'copy_session_id';
+    button.innerHTML = `${glyph('copy')}<span>Session id</span>`;
     button.addEventListener('click', () => {
-      void navigator.clipboard?.writeText(value);
-      button.querySelector('span').textContent = `${title} ID copied ✓`;
+      void navigator.clipboard?.writeText(`${item.agent_id || 'shared_default'}, session: ${item.id}`);
+      button.querySelector('span').textContent = 'Copied ✓';
       setTimeout(() => popover?.close(), 600);
     });
     list.append(button);

@@ -13,7 +13,7 @@ function stub(tokens, writes) {
       return { ok: true, status: 200, json: async () => ({ csrf_token: next }) };
     }
     const status = writes.shift() ?? 200;
-    return { ok: status < 400, status, json: async () => (status < 400 ? { ok: true } : { error: 'refused' }) };
+    return { ok: status < 400, status, headers: { get: () => (status === 502 ? 'text/html' : 'application/json') }, json: async () => (status < 400 ? { ok: true } : { error: 'refused' }) };
   };
   return calls;
 }
@@ -38,4 +38,16 @@ test('GET sends no token and is not retried', async () => {
   const { api } = await import('./api.js?case=' + Date.now() + 'c');
   await assert.rejects(api('/x'), (error) => error.status === 403);
   assert.equal(calls.length, 1);
+});
+
+test('a read waits out the 502 of a release and a write does not repeat it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = stub(['a'], [502, 502, 200, 502]);
+  const { api } = await import('./api.js?case=' + Date.now() + 'd');
+  const read = api('/x');
+  for (let n = 0; n < 5; n += 1) { await new Promise((resolve) => setImmediate(resolve)); t.mock.timers.tick(1000); }
+  assert.deepEqual(await read, { ok: true });
+  assert.equal(calls.length, 3);
+  await assert.rejects(api('/x', 'POST', {}), (error) => error.status === 502);
+  assert.equal(calls.filter((call) => call.url === '/api/v3/x').length, 4);
 });

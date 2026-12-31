@@ -37,6 +37,12 @@ impl webagent_chat::RecordCodec for StoreCore {
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
         StoreCore::session_record_in(self, connection, sid)
     }
+    fn kept_session_row(&self, sid: &str, counter: i64) -> Option<std::sync::Arc<Value>> {
+        StoreCore::kept_session_row(self, sid, counter)
+    }
+    fn keep_session_row(&self, sid: &str, counter: i64, row: &Value) {
+        StoreCore::keep_session_row(self, sid, counter, row)
+    }
 }
 
 // Access borrows the existing cipher, identities and pools; no resource is duplicated.
@@ -401,6 +407,29 @@ impl StoreCore {
                 &self.context_cache_key(key),
                 counter,
                 std::sync::Arc::new(value),
+            );
+    }
+
+    /// The session's list row kept at exactly the record write counter the reader's own
+    /// transaction saw (`webagent_chat::RecordCodec::kept_session_row`).
+    pub fn kept_session_row(&self, sid: &str, counter: i64) -> Option<std::sync::Arc<Value>> {
+        self.context_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .session_rows
+            .get(&self.context_cache_key(sid), counter)
+    }
+
+    /// Keep a list row made from a record read in one committed snapshot with `counter`.
+    pub fn keep_session_row(&self, sid: &str, counter: i64, row: &Value) {
+        self.context_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .session_rows
+            .insert(
+                &self.context_cache_key(sid),
+                counter,
+                std::sync::Arc::new(row.clone()),
             );
     }
 

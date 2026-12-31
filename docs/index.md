@@ -74,7 +74,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [WebAgent v3 security specification](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) |
 | [Session creation and retry recovery](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract |
 | [Native session messaging](session-messaging.md) | Native cross-session messaging (steer/now) | living |
-| [Session list sections](session-sections.md) | Session list section mode — six fixed status sections, Settled and Archived marks, the shelf and Sessions page layout, and the server settled field | current |
+| [Session list sections](session-sections.md) | Session list section mode — six fixed status sections, Settled and Archived marks, the shelf (starred agents, group reads, instant changes) and Sessions page layout, and the server settled field | current |
 | [Shared conversations](shared-conversations.md) | Chats with several people - links and joining, staff of the agent joining and asking them for help, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits | living |
 | [Shop](shop.md) | The Shop ability: an agent's own Shopify or WooCommerce shop, product search, the shop's payment link, a customer's own order status and their refund request to staff; connection storage and its secret | current |
 | [Storage limits](storage-limits.md) | Per-user storage limit - what is counted, levels and notices, the storage panel and auto-cleanup, what is never deleted | current |

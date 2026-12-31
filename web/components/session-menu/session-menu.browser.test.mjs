@@ -42,7 +42,7 @@ try {
         bindSessionMenu(document.getElementById('rows'), {
           rowSelector: '.row',
           itemFor: () => ({ id: '47836811-181c-44f6-a896-0079e3e87681', agent_id: 'agent-b45439f9ccad494a2f5a6f40249cc524', ...(window.sharedRow ? { shared: true, can_delete: false, owner_name: 'Ann' } : {}) }),
-          actionsFor: () => ({ pin: none, rename: none, refresh: none, flag: none, archive: none, leave: () => { window.left = true; } }),
+          actionsFor: () => ({ pin: none, rename: none, refresh: none, flag: none, settle: none, archive: none, leave: () => { window.left = true; } }),
           onError: (error) => window.failures.push(error.message),
         });
       }, light);
@@ -78,6 +78,21 @@ try {
     await press(shared);
     await shared.locator('.session-menu [data-action="pin"]').waitFor();
     assert.equal(await shared.locator('.session-menu [data-action="leave"]').count(), 0);
+    // Settle is there in both list views. Session id shows no id; it copies the agent's and the session's.
+    assert.equal(await shared.locator('.session-menu [data-action="settle"]').innerText(), 'Settle session');
+    assert.equal(await shared.locator('.session-menu [data-action="copy_agent_id"]').count(), 0);
+    const ids = shared.locator('.session-menu [data-action="copy_session_id"]');
+    assert.equal(await ids.innerText(), 'Session id');
+    await shared.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copied = text; } } }); });
+    await ids.click();
+    assert.equal(await ids.innerText(), 'Copied ✓');
+    assert.equal(await shared.evaluate(() => window.copied), 'agent-b45439f9ccad494a2f5a6f40249cc524, session: 47836811-181c-44f6-a896-0079e3e87681');
+    await shared.waitForSelector('.popover', { state: 'detached' });
+    await shared.evaluate(() => localStorage.setItem('v3:sessions-mode', 'list'));
+    await shared.waitForTimeout(750);
+    await press(shared);
+    await shared.locator('.session-menu [data-action="settle"]').waitFor();
+    await shared.evaluate(() => localStorage.removeItem('v3:sessions-mode'));
     await shared.close();
 
     // A late stylesheet: the glimmer, not bare buttons, then the finished menu.

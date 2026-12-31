@@ -24,7 +24,8 @@ import { leaveChat } from '../../../chat/sharing/leave-chat.js';
 import { NARROW } from '../../../components/narrow/narrow.js';
 import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
-import { SECTION_KEYS,SECTION_LABELS,canMark,disarmMark,isArchived,isMainChat,layoutStickySections,markButtonsHTML,readMode,readOpenSections,sessionSection,toggleOpenSection,writeMode } from '../../../chat/session/sections.js';
+import { SECTION_KEYS,SECTION_LABELS,canMark,disarmMark,goToSection,isArchived,isMainChat,keepHeaderInView,layoutStickySections,markButtonsHTML,readMode,readOpenSections,sessionSection,toggleOpenSection,writeMode } from '../../../chat/session/sections.js';
+import { changeSection,sectionActions } from '../../../chat/session/section-changes.js';
 import { icon as svgIcon } from '../../../components/icon/icon.js';
 
 export function mountSessions(host, options) {
@@ -1087,8 +1088,8 @@ function _sectionHeaderHTML(entry) {
     + '</button></th></tr>';
 }
 
-// Keeps the section header cells on screen: Needs input and open sections stack under the table
-// head, closed ones stack at the bottom of the table's scroll area.
+// Keeps every section header cell on screen, stacked under the table head or at the bottom of the
+// table's scroll area.
 function _layoutSectionStick() {
   const tbody = _qs('sessions-table-body');
   const thead = _qs('sessions-table-head');
@@ -1096,10 +1097,7 @@ function _layoutSectionStick() {
   const rows = [...tbody.querySelectorAll('tr[data-section]')];
   if (!rows.length) return;
   const theadH = thead ? Math.round(thead.getBoundingClientRect().height) : 0;
-  layoutStickySections(rows.map((row) => {
-    const th = row.firstElementChild;
-    return { el: th, key: row.dataset.section, expanded: th.querySelector('.sess-section-head')?.getAttribute('aria-expanded') === 'true' };
-  }), { topOffset: theadH });
+  layoutStickySections(rows.map((row) => row.firstElementChild), { topOffset: theadH });
 }
 
 // Drop selected ids that are no longer selectable rows of the current list; true when any went.
@@ -2472,7 +2470,15 @@ function _wireDom() {
     _sectionPx = 0;
     if (!_initialized) return;
     const tab = document.getElementById('tab-agents');
-    if (tab && tab.classList.contains('active')) void _loadAndRender('mutation');
+    if (!tab || !tab.classList.contains('active')) return;
+    // The other view shows at once from the rows already here, from its top; a fresh reading follows.
+    if (_sessionsData.length && !_nativeCodexContext) {
+      const all = _effectiveViewId() === 'both';
+      _renderTable(all ? _sessionsData : _sessionsData.filter(row => isArchived(row) === (_viewId === 'archived')));
+    }
+    const wrap = _qs('sessions-table-wrap');
+    if (wrap) wrap.scrollTop = 0;
+    void _loadAndRender('mutation');
   });
 
   // Refresh button — full reload of the sessions page state, as if the page
@@ -2554,10 +2560,14 @@ function _wireDom() {
       if (sectionHead) {
         e.stopPropagation();
         const key = sectionHead.dataset.section;
+        const flow = sectionHead.closest('tr');
+        if (sectionHead.getAttribute('aria-expanded') === 'true' && goToSection(_qs('sessions-table-wrap'), flow.firstElementChild, { flow })) return;
         if (_searchQuery.trim() || _flagFilterOn) {
           if (_filterCollapsed.has(key)) _filterCollapsed.delete(key); else _filterCollapsed.add(key);
         } else toggleOpenSection(key);
         _renderTable(_sessionsData);
+        const row = _qs('sessions-table-body')?.querySelector('tr[data-section="' + key + '"]');
+        if (row) keepHeaderInView(_qs('sessions-table-wrap'), row.firstElementChild, { flow: row, expanded: row.querySelector('.sess-section-head').getAttribute('aria-expanded') === 'true' });
         return;
       }
       // The left column's settle and archive squares.
@@ -2594,6 +2604,17 @@ function _wireDom() {
       itemFor: (row) => _sessionRowById(row.dataset.sessionId),
       actionsFor: (item, row) => _sessionMenuActions(item, row),
       onError: (error) => { console.warn('[Sessions] Row action failed', error); _toast(error.message || 'Session action failed'); },
+      signal: abort.signal,
+    });
+    // On a section's heading they offer Settle all and Archive all; not while a search or the FLAG
+    // filter shows only some of its sessions.
+    bindSessionMenu(tbody, {
+      rowSelector: '.sess-section-row', itemFor: () => ({}), actionsFor: () => ({}),
+      leadFor: (row) => (_searchQuery.trim() || _flagFilterOn ? null : sectionActions(row.dataset.section, 'all', async (action) => {
+        try { await changeSection(options.request, action, row.dataset.section, { agent: _activeAgentFilter() }); }
+        finally { options.changed(); await _loadAndRender('mutation'); }
+      })),
+      onError: (error) => _toast(error.message),
       signal: abort.signal,
     });
   }

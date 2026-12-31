@@ -43,6 +43,7 @@ try {
       // This fixture covers list mode; section mode has its own fixture beside it.
       localStorage.setItem('v3:sessions-mode', 'list');
       const { openShelf } = await import('/web/chat/session/shelf.js');
+      const { answerGroups } = await import('/web/chat/session/shelf-listing.fixture.js');
       window.shelfRuns = [];
       document.addEventListener('transitionrun', (event) => {
         if (event.target.classList?.contains('chat-shelf')) window.shelfRuns.push('panel:' + event.propertyName);
@@ -59,16 +60,13 @@ try {
       window.request = async (url, method = 'GET', body) => {
         calls.push({ url, method, body });
         if (url.startsWith('/sessions?')) {
-          // The server's paging: `limit` rows from `offset`, for one `agent` when given.
-          const query = new URLSearchParams(url.split('?')[1]);
-          if (window.delay) await new Promise((resolve) => setTimeout(resolve, window.delay));
-          const status = query.get('status');
-          const rows = allSessions.filter((item) => (!status || (item.status || 'active') === status) && (!query.get('agent') || item.agent_id === query.get('agent')));
-          const offset = Number(query.get('offset') || 0);
-          const end = query.get('limit') ? Math.min(rows.length, offset + Number(query.get('limit'))) : rows.length;
-          return { sessions: rows.slice(offset, end), next_offset: end < rows.length ? end : null, flags: [] };
+          const wait = window.slow?.(url) || window.delay;
+          if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+          if (window.failOnce?.(url)) { window.failOnce = null; throw Error('Away for a moment'); }
+          return answerGroups(window.allSessions, url);
         }
         if (url === '/sessions') return { id: 'new-' + body.agent_id, agent_id: body.agent_id, title: 'New chat' };
+        if (url === '/sessions/s2/archive') { allSessions[1].status = 'archived'; return {}; }
         if (url.startsWith('/sessions/s')) return {};
         throw Error('Unscoped route ' + url);
       };
@@ -88,8 +86,8 @@ try {
       });
       window.openIt();
     }, light);
-    // The heading is the agent filter: All agents first, then every agent this account can use.
-    const filter = page.getByRole('button', { name: 'All agent sessions' });
+    // The heading lists the agents: Starred agents first, then each starred agent.
+    const filter = page.locator('.chat-shelf-filter');
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
     // The shelf is a shared slide-in shelf: it slides in from the right while its backdrop
     // fades, and its content lives on the shared shelf classes.
@@ -179,7 +177,9 @@ try {
       assert.equal((await page.evaluate(() => window.calls)).some((call) => call.url === '/sessions/s2/archive'), false, 'one tap does not archive');
       await archive.click();
       await page.waitForFunction(() => window.calls.some((call) => call.url === '/sessions/s2/archive' && call.method === 'POST'));
-      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="closed"]').length === 2 && document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="open"]').length === 0);
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="closed"]').length === 1 && document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="open"]').length === 0);
+      // Back for the rest: the next reading lists it again.
+      await page.evaluate(() => { window.allSessions[1].status = 'active'; });
       // Rename opens an expanding composer over the row with the session's name; Enter saves it.
       await swipeLeft('s1');
       await slidOpen('s1');
@@ -204,27 +204,26 @@ try {
       assert.equal((await page.evaluate(() => window.calls)).filter((call) => call.method === 'PATCH').length, patches, 'a cancelled rename saves nothing');
     }
     await filter.click();
-    await page.waitForSelector('.popover .chat-shelf-filter-option');
-    assert.equal(await page.locator('.chat-shelf-filter-option').count(), 3, 'All agents and every usable agent are listed');
-    assert.equal(await page.locator('.chat-shelf-filter-option').first().innerText(), 'All agents', 'All agents is first');
-    assert.equal(await page.locator('.chat-shelf-filter-option[aria-checked="true"]').innerText(), 'All agents', 'All agents is the default');
+    await page.waitForSelector('.popover .chat-shelf-agent');
+    assert.deepEqual(await page.locator('.popover .chat-shelf-agent-name').allInnerTexts(), ['Starred agents', 'WebAgent', 'Beta'], 'a new account has every agent starred');
+    assert.equal(await page.locator('.popover .chat-shelf-agent[aria-current="true"]').innerText(), 'Starred agents', 'Starred agents is the default');
     // The filter's agent rows carry the same stored placeholder.
-    assert.equal(await page.locator('.chat-shelf-filter-option[data-agent="agent-b"] .agent-placeholder-avatar').innerText(), 'B');
-    assert.equal(await page.locator('.chat-shelf-filter-option[data-agent="agent-b"] .agent-placeholder-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
-    assert.equal(await page.locator('.chat-shelf-row').count(), 2, 'every agent session is listed under All agents');
+    assert.equal(await page.locator('.popover .chat-shelf-agent[data-agent="agent-b"] .agent-placeholder-avatar').innerText(), 'B');
+    assert.equal(await page.locator('.popover .chat-shelf-agent[data-agent="agent-b"] .agent-placeholder-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
+    assert.equal(await page.locator('.chat-shelf-row').count(), 2, 'every starred agent\'s sessions are listed');
     // Choosing an agent narrows the list and marks the heading as filtered.
-    await page.locator('.chat-shelf-filter-option', { hasText: 'Beta' }).click();
+    await page.locator('.popover .chat-shelf-agent', { hasText: 'Beta' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 1);
     assert.match(await page.locator('.chat-shelf-row').innerText(), /Beta session/);
     assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), true, 'the heading shows an applied filter');
-    // Returning to All agents restores every agent's sessions.
+    // Returning to Starred agents restores their sessions.
     await filter.click();
-    await page.waitForSelector('.chat-shelf-filter-option');
-    await page.locator('.chat-shelf-filter-option', { hasText: 'All agents' }).click();
+    await page.waitForSelector('.popover .chat-shelf-agent');
+    await page.locator('.popover .chat-shelf-agent', { hasText: 'Starred agents' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
-    assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), false, 'All agents clears the filter mark');
+    assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), false, 'Starred agents clears the filter mark');
     const newButton = () => page.getByRole('button', { name: 'New session', exact: true });
     await newButton().click();
     await page.waitForSelector('.popover .chat-shelf-agent');
@@ -382,7 +381,7 @@ try {
     assert.equal(await page.evaluate(() => window.shelfRuns.includes('panel:transform') && window.shelfRuns.includes('backdrop:opacity')), true, 'the contained shelf slides out over its fading backdrop');
     await page.evaluate(() => document.getElementById('shelf-card').remove());
     if (!touch && !light) {
-      // A long list shows its first 40 sessions and loads 40 more only when scrolled near the end.
+      // A long list shows its first 30 sessions and loads 30 more only when scrolled near the end.
       await page.evaluate(() => {
         document.querySelector('.chat-shelf-backdrop')?.click();
         window.allSessions = Array.from({ length: 95 }, (_, n) => ({ id: 'm' + n, agent_id: 'shared_default', title: 'Session ' + n, status: 'active', last_active_at: 1000 - n }));
@@ -390,18 +389,20 @@ try {
       });
       await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
       await page.evaluate(() => window.openIt());
-      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 40);
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 30);
       await page.waitForTimeout(300);
-      assert.equal(await page.locator('.chat-shelf-row').count(), 40, 'only the first page is drawn before scrolling');
-      const listed = async () => (await page.evaluate(() => window.calls)).filter((call) => call.url.startsWith('/sessions?')).map((call) => new URLSearchParams(call.url.split('?')[1]).get('offset'));
+      assert.equal(await page.locator('.chat-shelf-row').count(), 30, 'only the first page is drawn before scrolling');
+      const listed = async () => (await page.evaluate(() => window.calls)).filter((call) => call.url.startsWith('/sessions?groups=list')).map((call) => new URLSearchParams(call.url.split('?')[1]).get('offset'));
       assert.deepEqual(await listed(), ['0'], 'one request, for the first page only');
       const scrollEnd = () => page.evaluate(() => { const list = document.querySelector('.chat-shelf-list'); list.scrollTop = list.scrollHeight; });
       await scrollEnd();
-      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 80);
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 60);
+      await scrollEnd();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 90);
       await scrollEnd();
       await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 95);
       assert.equal(await page.locator('.chat-shelf-more').count(), 0, 'no loading marker once every session is shown');
-      assert.deepEqual(await listed(), ['0', '40', '80'], 'each page is requested once');
+      assert.deepEqual(await listed(), ['0', '30', '60', '90'], 'each page is requested once');
       assert.equal(await page.locator('.chat-shelf-row').first().getAttribute('data-id'), 'm0', 'the server order is kept');
       // Reopening draws the kept first page at once, while the fresh one is still on its way.
       await page.evaluate(() => { document.querySelector('.chat-shelf-backdrop').click(); window.delay = 2000; });
@@ -413,13 +414,44 @@ try {
         return performance.now() - start;
       });
       assert.ok(shownAt < 500, 'the kept rows show before the fresh page arrives (' + Math.round(shownAt) + ' ms)');
-      assert.equal(await page.locator('.chat-shelf-row').count(), 40);
+      assert.equal(await page.locator('.chat-shelf-row').count(), 95, 'as many as were shown last');
       await page.evaluate(() => { window.delay = 0; });
+      // Pages asked for while the other groups' first reading is still on its way are kept: the line
+      // stays in view all the time, and nobody scrolls it away and back.
+      const isPage = "(url) => url.includes('groups=list&') && !url.includes('offset=0')";
+      const again = async (setUp) => {
+        await page.evaluate((code) => {
+          document.querySelector('.chat-shelf-backdrop').click();
+          window.allSessions = window.allSessions.map((item) => ({ ...item, agent_id: 'agent-' + Math.random() }));
+          (0, eval)(code);
+        }, setUp);
+        await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+        // Its own request helper: nothing kept from the readings before.
+        await page.evaluate(() => { const read = window.request; window.request = (...args) => read(...args); window.calls = []; window.openIt(); });
+        await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 30);
+        await scrollEnd();
+      };
+      await again("window.slow = (url) => (url.includes('groups=main') ? 400 : url.includes('offset=30') ? 900 : 0)");
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length >= 60);
+      assert.deepEqual((await listed()).slice(0, 2), ['0', '30'], 'the page on its way is not asked for twice');
+      // A change reads the shelf again while a page is on its way: that page is dropped and asked for anew.
+      await again("window.slow = (url) => (url.includes('offset=30') ? 700 : 0)");
+      await page.waitForFunction(() => window.calls.some((call) => call.url.includes('offset=30')));
+      await page.locator('.chat-shelf-row').last().click({ button: 'right' });
+      await page.locator('.session-menu [data-action="refresh"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length >= 60);
+      // A page that fails once comes on a later try, without asking in a tight loop.
+      await again(`window.slow = null; window.failOnce = ${isPage}`);
+      await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent === 'Away for a moment');
+      await page.waitForTimeout(1000);
+      assert.deepEqual(await listed(), ['0', '30']);
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length >= 60);
+      assert.equal(await page.getByText('Away for a moment').count(), 0);
     }
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf: the first 40 sessions show, scrolling loads 40 more at a time, a reopen shows the kept page at once, a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, the shared shelf slides in and out inside its clipped card, no overflow');
+  console.log('PASS session shelf: the first 30 sessions show, scrolling loads 30 more at a time, a reopen shows the kept page at once, a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, starred agents by default, the heading narrows to one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, the shared shelf slides in and out inside its clipped card, no overflow');
 } finally {
   await browser?.close();
   server.close();

@@ -228,6 +228,9 @@ pub struct ContextCache {
     clock: u64,
     /// The account's counter-checked decoded documents (stream B6).
     pub counted_records: CountedRecords,
+    /// The session list's rows (`webagent_chat::session::public_session`), each kept at its
+    /// session record's write counter, so a list decrypts only the records that changed.
+    pub session_rows: CountedRecords,
 }
 
 struct ContextEntry {
@@ -247,6 +250,7 @@ impl ContextCache {
             weight: 0,
             clock: 0,
             counted_records: CountedRecords::default(),
+            session_rows: CountedRecords::with_limits(DEFAULT_KEPT_BUDGET, MIN_KEPT_RECORD_LIMIT),
         }
     }
 

@@ -144,6 +144,12 @@ impl webagent_chat::RecordCodec for crate::Store {
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
         StoreCore::session_record_in(self, connection, sid)
     }
+    fn kept_session_row(&self, sid: &str, counter: i64) -> Option<std::sync::Arc<Value>> {
+        StoreCore::kept_session_row(self, sid, counter)
+    }
+    fn keep_session_row(&self, sid: &str, counter: i64, row: &Value) {
+        StoreCore::keep_session_row(self, sid, counter, row)
+    }
 }
 
 /// How long a hidden Chat designer session is kept after creation (docs/designer-agent.md).
@@ -355,8 +361,9 @@ impl ChatSessionStoreExt for Store {
         }
         let listed: Vec<&str> = summaries.iter().filter_map(|s| s["id"].as_str()).collect();
         let with_content: HashSet<String> = sqlx::query_scalar(
-            "SELECT DISTINCT session_id FROM chat WHERE role IN ('user','assistant')
-            AND session_id IN (SELECT value FROM json_each(?))",
+            // One index lookup per session, which stops at its first message.
+            "SELECT j.value FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM chat
+            WHERE session_id=j.value AND role IN ('user','assistant'))",
         )
         .bind(serde_json::to_string(&listed)?)
         .fetch_all(&self.pool)

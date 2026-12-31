@@ -33,7 +33,7 @@
   font-size: 16px;
 }
 
-/* The heading is the agent filter: "All agent sessions" with a funnel, opening below. */
+/* The heading lists the starred agents, with a funnel, opening below. */
 .chat-shelf-filter {
   display: inline-flex;
   align-items: center;
@@ -105,6 +105,8 @@
 .chat-shelf-list {
   flex: 1 1 auto;
   overflow-y: auto;
+  /* Rows added above the view must not pull the line that loaded them back into it. */
+  overflow-anchor: none;
   padding: 0 var(--space-2) var(--space-3);
 }
 
@@ -203,10 +205,8 @@
   opacity: 0;
 }
 
-.chat-shelf-swipe.is-archiving {
-  opacity: 0.5;
-  pointer-events: none;
-}
+/* The row that was just changed passes over the ones it crosses. */
+.chat-shelf-swipe.is-moving { z-index: 4; }
 
 /* Rename: an expanding composer grows over the row from its right edge. */
 .chat-shelf-swipe.is-renaming .chat-shelf-row {
@@ -271,23 +271,46 @@
   outline: none;
 }
 
-.chat-shelf-agent[aria-current="true"],
-.chat-shelf-filter-option[aria-checked="true"] {
+.chat-shelf-agent[aria-current="true"] {
   background: var(--accent-soft);
 }
 
-/* The filter menu's check: visible only on the chosen agent, on the row's trailing edge. */
-.chat-shelf-filter-check {
+.chat-shelf-agents-more { color: var(--fg-3); }
+.chat-shelf-agents-more .chat-shelf-agent-name { color: inherit; }
+.chat-shelf-agents-more[aria-expanded="true"] .chat-shelf-agent-icon { transform: rotate(90deg); }
+
+/* An agent in the heading's list: its handle, its name and its star. */
+.chat-shelf-agent-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--ap-radius-inner, var(--r-md));
+}
+.chat-shelf-agent-row > .chat-shelf-agent { flex: 1 1 auto; width: auto; min-width: 0; }
+.chat-shelf-agent-control {
   display: inline-flex;
   flex: none;
-  margin-left: auto;
-  color: var(--accent);
-  visibility: hidden;
+  align-items: center;
+  justify-content: center;
+  width: max(36px, var(--hit-target-min, 0px));
+  height: max(44px, var(--hit-target-min, 0px));
+  padding: 0;
+  border: 0;
+  border-radius: var(--ap-radius-inner, var(--r-md));
+  background: none;
+  color: var(--fg-3);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-
-.chat-shelf-filter-option[aria-checked="true"] .chat-shelf-filter-check {
-  visibility: visible;
-}
+.chat-shelf-agent-control:hover,
+.chat-shelf-agent-control:focus-visible { background: var(--bg-tint); color: var(--fg-1); outline: none; }
+.chat-shelf-agent-control.is-handle { cursor: grab; touch-action: none; }
+.chat-shelf-agent-control.is-star[aria-pressed="true"] { color: var(--accent); }
+.chat-shelf-agent-control.is-star[aria-pressed="true"] svg { fill: currentColor; }
+.chat-shelf-agent-row.is-dragging { z-index: 1; opacity: 0.8; background: var(--bg-tint); }
+.chat-shelf-agent-row.is-dragging .is-handle { cursor: grabbing; }
+.chat-shelf-agent-row.is-drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.chat-shelf-agent-row.is-drop-after { box-shadow: 0 2px 0 var(--accent); }
 
 .chat-shelf-agent-icon {
   display: inline-flex;
@@ -318,12 +341,15 @@
   white-space: nowrap;
 }
 
-/* ── Section mode ─────────────────────────────────────────────────────
-   One scroll flow: Main Chats, then the visible sections. Headers stay on screen: Needs input and
-   every open section stack at the top, closed sections stack at the bottom; when the content fits
-   the bottom group hugs the bottom of the shelf. */
+/* ── Sections ─────────────────────────────────────────────────────────
+   One scroll flow: Main Chats, then the visible sections (list mode: the list, then Settled). Every header stays on screen: the ones
+   scrolled past stack at the top, the ones still to come at the bottom (layoutStickySections);
+   when the content fits the bottom group hugs the bottom of the shelf. */
 .chat-shelf-list { display: flex; flex-direction: column; }
 .chat-shelf-list > * { flex: none; }
+/* A stuck header rests on the list's padding, which would show rows under the lowest one. */
+/* Without a header the last row keeps its distance. */
+.chat-shelf-list:has(.chat-shelf-section-head) { padding-bottom: 0; }
 .chat-shelf-sections { flex: 1 0 auto; display: flex; flex-direction: column; }
 .chat-shelf-section-head {
   display: flex;
@@ -364,8 +390,7 @@
   letter-spacing: 0;
 }
 .chat-shelf-section-head[aria-expanded="true"] .chat-shelf-section-count { background: var(--accent-soft); color: var(--accent); }
-.chat-shelf-section-head.is-top-stick { position: sticky; top: var(--sec-top, 0px); z-index: 3; box-shadow: 0 1px 0 var(--border-soft); }
-.chat-shelf-section-head.is-bottom-stick { position: sticky; bottom: var(--sec-bottom, 0px); z-index: 3; box-shadow: 0 -1px 0 var(--border-soft); }
+.chat-shelf-section-head { position: sticky; top: var(--sec-top, 0px); bottom: var(--sec-bottom, 0px); z-index: 3; box-shadow: 0 1px 0 var(--border-soft), 0 -1px 0 var(--border-soft); }
 .chat-shelf-section-head.is-bottom-first { margin-top: auto; }
 .chat-shelf-section-rows { display: flex; flex-direction: column; padding-bottom: 2px; }
 .chat-shelf-section-rows > * { flex: none; }

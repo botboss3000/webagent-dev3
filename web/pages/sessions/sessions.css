@@ -332,6 +332,7 @@
   white-space: nowrap;
   border-bottom: var(--border-width) solid var(--border);
   user-select: none;
+  box-shadow: 0 1px 0 var(--border); /* the collapsed border stays behind when the cell sticks */
 }
 #sessions-table thead th.col-cost { text-align: right; }
 #sessions-table thead th.col-tokens-in,
@@ -1358,8 +1359,10 @@ body.light-mode .sess-agent-badge {
 .storage-panel-link { border: none; background: none; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 
 /* ── Section mode ────────────────────────────────────────────────────
-   Full-width section header rows between the status sections. Their cells stick under the table
-   head for Needs input and open sections, or at the bottom of the scroll area for closed ones. */
+   Full-width section header rows between the status sections. Their cells stay on
+   screen: under the table head once scrolled past, at the bottom of the scroll area until reached. */
+/* A stuck cell rests on the area's padding, which would show rows under the lowest one. */
+#sessions-table-wrap:has(tr.sess-section-row) { padding-bottom: 0; }
 #sessions-table tbody tr.sess-section-row {
   background: transparent;
 }
@@ -1368,26 +1371,21 @@ body.light-mode .sess-agent-badge {
 }
 #sessions-table tbody tr.sess-section-row th.sess-section-cell {
   position: sticky;
-  top: auto;
+  top: var(--sec-top, 0px);
+  bottom: var(--sec-bottom, 0px);
   z-index: 2;
   height: 34px;
   padding: 0;
   background: var(--bg-1);
-  border-top: var(--border-width) solid var(--border-soft);
-  border-bottom: var(--border-width) solid var(--border-soft);
+  /* Collapsed borders stay behind when a cell sticks and leave a see-through line, so the cell
+     paints one pixel past itself and draws its lines inside. */
+  border: 0;
+  box-shadow: 0 0 0 1px var(--bg-1), inset 0 1px 0 var(--border-soft), inset 0 -1px 0 var(--border-soft);
   color: var(--fg-2);
   font-weight: 400;
   letter-spacing: normal;
   text-align: left;
   text-transform: none;
-}
-#sessions-table tbody tr.sess-section-row th.sess-section-cell.is-top-stick {
-  top: var(--sec-top, 0px);
-  box-shadow: 0 2px 5px rgba(var(--shadow-rgb), 0.14);
-}
-#sessions-table tbody tr.sess-section-row th.sess-section-cell.is-bottom-stick {
-  bottom: var(--sec-bottom, 0px);
-  box-shadow: 0 -2px 5px rgba(var(--shadow-rgb), 0.14);
 }
 .sess-section-head {
   display: inline-flex;

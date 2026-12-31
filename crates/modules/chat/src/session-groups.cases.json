@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"row": {"status": "active"}, "group": "open"},
+    {"row": {"status": "active", "flag": "complete"}, "group": "open"},
+    {"row": {"status": "active", "main_chat": true, "run_status": "running"}, "group": "main"},
+    {"row": {"status": "archived", "main_chat": true}, "group": "archived"},
+    {"row": {"status": "archived", "settled": true, "run_status": "running"}, "group": "archived"},
+    {"row": {"status": "active", "run_status": "waiting_approval", "settled": true}, "group": "needs_input"},
+    {"row": {"status": "active", "run_status": "waiting_external"}, "group": "waiting"},
+    {"row": {"status": "active", "run_status": "running", "settled": true}, "group": "working"},
+    {"row": {"status": "active", "run_status": "queued", "settled": true}, "group": "working"},
+    {"row": {"status": "active", "run_status": "waiting_gate", "settled": true}, "group": "working"},
+    {"row": {"status": "active", "run_status": "recovery", "settled": true}, "group": "working"},
+    {"row": {"status": "active", "run_status": "ready", "settled": true}, "group": "working"},
+    {"row": {"status": "active", "run_status": "resuming", "settled": true}, "group": "working"},
+    {"row": {"status": "active", "run_status": "completed", "settled": true, "flag": "error"}, "group": "settled"},
+    {"row": {"status": "active", "flag": "needs_input"}, "group": "needs_input"},
+    {"row": {"status": "active", "flag": "error"}, "group": "needs_input"},
+    {"row": {"status": "active", "flag": "failed"}, "group": "needs_input"},
+    {"row": {"status": "active", "flag": "incomplete"}, "group": "needs_input"},
+    {"row": {"status": "active", "flag": "error", "flag_dismissed": true}, "group": "needs_input"},
+    {"row": {"status": "active", "flag": "waiting"}, "group": "waiting"}
+  ]
+}

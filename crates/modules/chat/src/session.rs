@@ -463,6 +463,46 @@ pub async fn prepare_session_document<C: RecordCodec>(
     with_session_metadata(&next, None)
 }
 
+/// The session shelf's groups: Main Chats, the six sections, and `list`, every active session that
+/// is not settled (the shelf's list view).
+pub const GROUPS: [&str; 8] = [
+    "main",
+    "needs_input",
+    "open",
+    "working",
+    "waiting",
+    "settled",
+    "archived",
+    "list",
+];
+
+/// The group of one list row: `main` or its section. The same rules as `sessionSection` in
+/// `web/chat/session/sections.js`; both read `session-groups.cases.json`.
+pub fn row_group(row: &Value) -> &'static str {
+    if row["status"] == "archived" {
+        return "archived";
+    }
+    if row["main_chat"] == true {
+        return "main";
+    }
+    match row["run_status"].as_str() {
+        Some("waiting_approval") => return "needs_input",
+        Some("waiting_external") => return "waiting",
+        Some("running" | "queued" | "waiting_gate" | "recovery" | "ready" | "resuming") => {
+            return "working"
+        }
+        _ => {}
+    }
+    if row["settled"] == true {
+        return "settled";
+    }
+    match row["flag"].as_str() {
+        Some("needs_input" | "error" | "failed" | "incomplete") => "needs_input",
+        Some("waiting") => "waiting",
+        _ => "open",
+    }
+}
+
 /// The newest run's status of each of `ids` that has a run, with an approval pause reported as
 /// `waiting_approval`: one statement for the whole list.
 async fn latest_run_statuses(
@@ -491,48 +531,85 @@ pub async fn ordered_sessions_status<C: RecordCodec>(
     ordered_sessions_among(pool, codec, archived, None).await
 }
 
+/// The list row of one session record, or `None` for a session no list shows.
+fn listed_row(session: &Value) -> Result<Option<Value>> {
+    if session["module_silent"] == true || session["designer_hidden"] == true {
+        return Ok(None);
+    }
+    if !matches!(session["status"].as_str(), Some("active" | "archived")) {
+        return Ok(None);
+    }
+    if !session["id"].is_string() {
+        return Err(anyhow!("Invalid session ID"));
+    }
+    public_session(session).map(Some)
+}
+
 /// [`ordered_sessions_status`] over only the session records in `ids` when given, so a caller
-/// that knows the plain session facts decrypts just the records that can match.
+/// that knows the plain session facts decrypts just the records that can match. A row the codec
+/// kept at the record's write counter, read in the same transaction, is not decrypted again.
 pub async fn ordered_sessions_among<C: RecordCodec>(
     pool: &SqlitePool,
     codec: &C,
     archived: bool,
     ids: Option<&[String]>,
 ) -> Result<Vec<Value>> {
+    let wanted = if archived { "archived" } else { "active" };
     let mut tx = pool.begin().await?;
-    let rows: Vec<Vec<u8>> = match ids {
+    let mut summaries = Vec::new();
+    let mut read = Vec::new();
+    match ids {
         None => {
             // A primary-key range (';' follows ':'), not LIKE, which ignores case and so
             // cannot use the key index.
-            sqlx::query_scalar(
+            let rows: Vec<Vec<u8>> = sqlx::query_scalar(
                 "SELECT value FROM docs WHERE key>='session:' AND key<'session;' ORDER BY key",
             )
             .fetch_all(&mut *tx)
-            .await?
+            .await?;
+            for raw in rows {
+                summaries.extend(listed_row(&codec.unseal(&raw)?)?);
+            }
         }
         Some(ids) => {
-            sqlx::query_scalar(
-                "SELECT d.value FROM json_each(?) j JOIN docs d ON d.key='session:'||j.value
-            ORDER BY d.key",
+            // Without readable counters every record is decrypted.
+            let counters: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>(
+                "SELECT session_id,record FROM session_revisions
+                WHERE record IS NOT NULL AND session_id IN (SELECT value FROM json_each(?))",
             )
             .bind(serde_json::to_string(ids)?)
             .fetch_all(&mut *tx)
-            .await?
-        }
-    };
-    let mut summaries = Vec::with_capacity(rows.len());
-    for raw in rows {
-        let session = codec.unseal(&raw)?;
-        if session["module_silent"] != true
-            && session["designer_hidden"] != true
-            && session["status"] == if archived { "archived" } else { "active" }
-        {
-            if !session["id"].is_string() {
-                return Err(anyhow!("Invalid session ID"));
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+            let mut missing = Vec::new();
+            for sid in ids {
+                match counters
+                    .get(sid)
+                    .and_then(|counter| codec.kept_session_row(sid, *counter))
+                {
+                    Some(row) => summaries.push((*row).clone()),
+                    None => missing.push(sid),
+                }
             }
-            summaries.push(public_session(&session)?);
+            let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+                "SELECT j.value,d.value FROM json_each(?) j JOIN docs d ON d.key='session:'||j.value",
+            )
+            .bind(serde_json::to_string(&missing)?)
+            .fetch_all(&mut *tx)
+            .await?;
+            for (sid, raw) in rows {
+                if let Some(row) = listed_row(&codec.unseal(&raw)?)? {
+                    if let Some(counter) = counters.get(&sid) {
+                        read.push((sid, *counter, row.clone()));
+                    }
+                    summaries.push(row);
+                }
+            }
         }
     }
+    summaries.retain(|row| row["status"] == wanted);
     let listed: Vec<&str> = summaries.iter().filter_map(|s| s["id"].as_str()).collect();
     let statuses = latest_run_statuses(&mut tx, &listed).await?;
     for summary in &mut summaries {
@@ -540,6 +617,9 @@ pub async fn ordered_sessions_among<C: RecordCodec>(
         summary["run_status"] = json!(status);
     }
     tx.commit().await?;
+    for (sid, counter, row) in &read {
+        codec.keep_session_row(sid, *counter, row);
+    }
     summaries.sort_by(|a, b| {
         b["pinned"]
             .as_bool()
@@ -552,4 +632,18 @@ pub async fn ordered_sessions_among<C: RecordCodec>(
             .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
     Ok(summaries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rules the page applies to a row it just changed are the server's.
+    #[test]
+    fn rows_fall_in_the_groups_the_page_puts_them_in() {
+        let cases: Value = serde_json::from_str(include_str!("session-groups.cases.json")).unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            assert_eq!(row_group(&case["row"]), case["group"], "{}", case["row"]);
+        }
+    }
 }

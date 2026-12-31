@@ -1,6 +1,8 @@
 // The sidebar's agent rows: the agent link and a new-chat button, plus a drag handle and star
 // while editing, and the archived agents. Order, stars and the agents the caller archived for
-// themselves (`mine`, saved as `archived`) are saved per user.
+// themselves (`mine`, saved as `archived`) are saved per user. The session shelf's agent list shows
+// and changes the same order and stars (agentSidebar, changeAgentSidebar); every change says
+// `v3:agent-sidebar-changed` on window.
 import { api } from './api.js';
 import { icon } from '../components/icon/icon.js';
 import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
@@ -14,6 +16,19 @@ let roster = new Map();
 let saving = Promise.resolve();
 // Editing shows every agent with its handle and star; otherwise only starred agents show.
 let editing = false;
+
+// Saves a change of the order or stars and redraws the sidebar; set by wireAgentSidebar.
+let applyChange = null;
+
+const tellChanged = () => window.dispatchEvent(new Event('v3:agent-sidebar-changed'));
+
+/** The saved order and stars and the agents archived for the caller only (`mine`); `loaded` false while unread. */
+export const agentSidebar = () => sidebar;
+
+/** Applies and saves `{ order }` or `{ starred }`, as the sidebar's own handle and star do. */
+export function changeAgentSidebar(change) {
+  applyChange?.(change);
+}
 
 const shownIds = () => visibleIds({ ...sidebar, hide_unstarred: !editing }).filter((id) => !sidebar.mine.includes(id));
 
@@ -31,6 +46,7 @@ export async function loadAgentSidebar(agents, colorOf) {
   archived = list
     .filter((agent) => agent.status && agent.status !== 'active' && !active.has(String(agent.id)))
     .map((agent) => ({ id: String(agent.id), name: String(agent.name ?? 'Agent'), avatarColor: colorOf(agent.avatar_color), avatarImage: agent.avatar_image || '', owned: agent.is_owner === true }));
+  tellChanged();
 }
 
 // Keep the saved order in step with a changed roster (a new or removed agent).
@@ -123,6 +139,7 @@ export function wireAgentSidebar(host, { redraw, reload, refresh }) {
     const mine = sidebar.mine.filter((item) => item !== id);
     if (on) mine.push(id);
     sidebar.mine = mine;
+    tellChanged();
     await saving;
     const result = await save();
     if (result === 'stale') { await reload(); redraw(); throw Error('The sidebar changed in another tab; try again.'); }
@@ -142,10 +159,12 @@ export function wireAgentSidebar(host, { redraw, reload, refresh }) {
     Object.assign(sidebar, change);
     redraw();
     if (focus) host.querySelector(focus)?.focus();
+    tellChanged();
     saving = saving.then(save).then(async (result) => {
       if (result === 'stale') { await reload(); redraw(); }
     });
   };
+  applyChange = update;
   const rowFocus = (id, part) => `.nav-agent-row[data-agent-id="${CSS.escape(id)}"] .${part}`;
   host.addEventListener('click', (event) => {
     const button = event.target.closest('.nav-agent-control, .nav-agent-filter');

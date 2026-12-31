@@ -16,6 +16,7 @@ const PAGE = `<!doctype html><meta name="viewport" content="width=device-width,i
 <button id="trigger" type="button">Sessions</button>
 <script type="module">
 import { openShelf } from '/web/chat/session/shelf.js';
+import { answerGroups } from '/web/chat/session/shelf-listing.fixture.js';
 window.rows = [
   { id: 'open', title: 'Open chat', agent_id: 'shared_default', status: 'active', last_active_at: 30, metadata_revision: 1 },
   { id: 'arch', title: 'Archived chat', agent_id: 'shared_default', status: 'archived', last_active_at: 5, metadata_revision: 1 },
@@ -26,14 +27,7 @@ window.selected = [];
 window.request = async (url, method = 'GET', body) => {
   calls.push({ url, method, body });
   if (url.startsWith('/sessions?')) {
-    const query = new URLSearchParams(url.split('?')[1]);
-    const status = query.get('status');
-    return {
-      sessions: window.rows.filter((item) => !status || item.status === status),
-      next_offset: null,
-      flags: [],
-      row_controls: window.rowControls,
-    };
+    return answerGroups(window.rows, url, { row_controls: window.rowControls });
   }
   if (url.startsWith('/sessions/') && url.endsWith('/unarchive') && method === 'POST') {
     const id = url.split('/')[2];

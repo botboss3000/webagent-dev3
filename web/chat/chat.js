@@ -8,7 +8,6 @@ import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
-import { cachedFirstPage, refreshFirstPage } from './session/shelf-pages.js';
 import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
@@ -345,16 +344,15 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // chat's runs; a settled run reads the summary once more in case a push was missed.
   let row = null;
   let live = false;
-  // Redraws the header title only when the row or the session menu order it shows changed.
+  // Redraws the header title only when the row it shows actually changed.
   let shownRow = '';
-  let sessionMenuOrder = null;
   const showRow = () => {
     const title = host.querySelector('.chat-session-title');
-    const drawn = JSON.stringify(row) + ':' + JSON.stringify(sessionMenuOrder);
+    const drawn = JSON.stringify(row);
     if (!title?.showSession || (drawn === shownRow && title.dataset.shown === '1')) return;
     shownRow = drawn;
     title.dataset.shown = '1';
-    title.showSession(row, meta, request, sessionMenuOrder);
+    title.showSession(row, meta);
   };
   // A summary has every list-row field but the run state, which the runs keep current.
   const adopt = (summary) => {
@@ -391,14 +389,14 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);
     await fetchRow(item.id);
+    // The Sessions page beside this chat reads its list again.
+    window.dispatchEvent(new Event('v3:sessions-changed'));
   };
   const failed = (error) => host.querySelector('#chat-messages')?.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
   // The header lets the pointer through to the transcript under it, so the menu goes by position:
   // any right-click or long press inside the header's area.
   const head = host.querySelector('.chat-panel-head');
   const sessionLists = await loadChatConfig('chat-sessions.json', { agent: configAgent, profile });
-  sessionMenuOrder = sessionLists.menu?.order || null;
-  showRow();
   bindSessionMenu(host, {
     rowAt: (event) => {
       const box = head.getBoundingClientRect();
@@ -416,7 +414,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       },
       refresh: () => fetchRow(item.id),
       flag: (changes) => mutate(item, 'patch', changes),
+      settle: () => mutate(item, 'patch', { settled: !item.settled }),
       archive: () => mutate(item, 'archive'),
+      unarchive: () => mutate(item, 'unarchive'),
       ...(transport?.request ? {} : { leave: () => leaveChat(item.id, title) }),
     }),
     onError: failed,
@@ -473,9 +473,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // Once the page is idle, the shelf's code, styles and first page are fetched, so it opens on rows.
   const prefetchShelf = () => {
     if (signal.aborted) return;
-    const shelfAgent = transport ? agentId : null;
-    if (!cachedFirstPage(request, shelfAgent)) void refreshFirstPage(request, shelfAgent).catch(() => {});
-    void import('./session/shelf.js').then(({ addShelfStyles }) => addShelfStyles()).catch(() => {});
+    void import('./session/shelf.js').then(({ prefetchShelf }) => prefetchShelf({
+      agentId, request: transport?.request, agents: startAgent ? () => request('/models/agents') : null,
+    })).catch(() => {});
   };
   if (window.requestIdleCallback) requestIdleCallback(prefetchShelf, { timeout: 5000 });
   else setTimeout(prefetchShelf, 2000);

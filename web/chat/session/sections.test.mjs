@@ -124,34 +124,25 @@ test('mark labels and button markup follow the active state', () => {
   assert.match(archived, /class="sess-mark is-archive is-active"/);
 });
 
-function fakeHead(key, expanded, height = 32) {
-  const classes = new Set();
+function fakeHead(height = 32) {
   const vars = {};
-  return {
-    key,
-    expanded,
-    el: {
-      classList: { add: (name) => classes.add(name), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name) },
-      style: { setProperty: (name, value) => { vars[name] = value; }, removeProperty: (name) => { delete vars[name]; } },
-      getBoundingClientRect: () => ({ height }),
-    },
-    classes,
-    vars,
-  };
+  return { vars, style: { setProperty: (name, value) => { vars[name] = value; } }, getBoundingClientRect: () => ({ height }) };
 }
 
-test('sticky layout stacks open sections at the top and closed ones at the bottom', () => {
-  const heads = [fakeHead('needs_input', false), fakeHead('open', true), fakeHead('working', false), fakeHead('settled', false), fakeHead('archived', true)];
-  const height = sections.layoutStickySections(heads, { topOffset: 34 });
-  assert.equal(height, 32);
-  assert.deepEqual(heads.map((h) => [...h.classes].sort()), [
-    ['is-top-stick'],
-    ['is-top-stick'],
-    ['is-bottom-stick'],
-    ['is-bottom-stick'],
-    ['is-top-stick'],
-  ], 'Needs input stays pinned at the top even when closed; expanded sections join it');
-  assert.deepEqual(heads.map((h) => h.vars['--sec-top']), ['34px', '66px', undefined, undefined, '98px']);
-  assert.deepEqual(heads.map((h) => h.vars['--sec-bottom']), [undefined, undefined, '32px', '0px', undefined], 'closed sections stack upward from the bottom');
+test('sticky layout gives every header a place in the top stack and in the bottom stack', () => {
+  const heads = [fakeHead(), fakeHead(), fakeHead()];
+  assert.equal(sections.layoutStickySections(heads, { topOffset: 34 }), 32);
+  assert.deepEqual(heads.map((h) => h.vars['--sec-top']), ['34px', '66px', '98px']);
+  assert.deepEqual(heads.map((h) => h.vars['--sec-bottom']), ['64px', '32px', '0px']);
   assert.equal(sections.layoutStickySections([], {}), 0);
+});
+
+test('the page and the server put every case in the same group', async (t) => {
+  // The server's test reads the same list (crates/modules/chat/src/session.rs).
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(new URL('../../../crates/modules/chat/src/session-groups.cases.json', import.meta.url), 'utf8').catch(() => null);
+  if (!text) return t.skip('this copy has only the page files');
+  for (const { row, group } of JSON.parse(text).cases) {
+    assert.equal(sections.isMainChat(row) && !sections.isArchived(row) ? 'main' : sections.sessionSection(row), group, JSON.stringify(row));
+  }
 });

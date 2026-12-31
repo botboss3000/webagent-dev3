@@ -1,64 +1,52 @@
-// The session shelf's pages: 40 sessions at a time in the server's order (Main Chat, pins, then
-// the most recently active), the rest only when the list is scrolled to them. Each filter's first
-// page is kept for this page load, so the shelf opens on the rows it showed last while a fresh
-// page loads behind them; the chat fetches it ahead once the page is idle.
+// What the session shelf reads: every group's count, and one page of rows for the groups it draws
+// (GET /sessions?groups=…). The groups are Main Chats, the six sections, and `list`, every active
+// session that isn't settled. The last answer for each agent choice is kept for this page load, so
+// the shelf opens on the rows it showed last while a fresh answer loads behind them.
 
-export const PAGE_SIZE = 40;
+/** Rows in one page of a group. */
+export const PAGE_SIZE = 30;
+/** The most rows one request may ask for per group. */
+export const MOST_ROWS = 500;
+export const ALL_GROUPS = ['main', 'needs_input', 'open', 'working', 'waiting', 'settled', 'archived', 'list'];
+/** How many agent choices keep their last answer. */
+const KEPT = 8;
 
-// Per request helper (the app's cookie one, or a widget's), per agent filter (null: every agent):
-// the last first page and the fetch still in flight.
-const firstPages = new WeakMap();
+// Per request helper (the app's cookie one, or a widget's): agent choice -> { groups, flags, controls }.
+const keptPages = new WeakMap();
 
 /** The layout whose session menu and swipe buttons the rows ask for. */
 export const rowProfile = () => (matchMedia('(max-width: 800px)').matches ? 'mobile' : 'desktop');
 
-/** One page of active sessions from `offset`, for `agent` (null lists every agent's). */
-export function sessionPage(request, agent = null, offset = 0, profile = rowProfile()) {
-  const query = new URLSearchParams({ status: 'active', limit: String(PAGE_SIZE), offset: String(offset), profile });
-  if (agent) query.set('agent', agent);
-  return request('/sessions?' + query).then((listing) => ({
-    sessions: Array.isArray(listing) ? listing : listing.sessions || [],
-    next: listing.next_offset ?? null,
-    flags: listing.flags,
-    controls: listing.row_controls || {},
+/**
+ * Reads `groups` for `scope`: `agent` alone, or every agent but those in `without`. Resolves to
+ * `groups` ({ key: { count, rows, next } }, rows null for a group only counted), `flags` and `controls`.
+ */
+export function readGroups(request, scope, groups, { offset = 0, limit = PAGE_SIZE } = {}) {
+  const query = new URLSearchParams({ groups: groups.join(','), limit: String(limit), offset: String(offset), profile: rowProfile() });
+  if (scope.agent) query.set('agent', scope.agent);
+  else if (scope.without?.length) query.set('without', scope.without.join(','));
+  return request('/sessions?' + query).then((body) => ({
+    groups: Object.fromEntries(Object.entries(body.groups || {}).map(([key, group]) => [key, {
+      count: group.count || 0, rows: group.sessions || null, next: group.next_offset ?? null,
+    }])),
+    flags: body.flags,
+    controls: body.row_controls || {},
   }));
 }
 
-function entryFor(request, agent) {
-  if (!firstPages.has(request)) firstPages.set(request, new Map());
-  const entries = firstPages.get(request);
-  if (!entries.has(agent)) entries.set(agent, { page: null, pending: null });
-  return entries.get(agent);
+const keyOf = (scope) => JSON.stringify([scope.agent || null, scope.agent ? [] : [...(scope.without || [])].sort()]);
+
+/** The groups last shown for `scope`, or null before any. */
+export function keptGroups(request, scope) {
+  return keptPages.get(request)?.get(keyOf(scope)) || null;
 }
 
-/** Fetches the first page for `agent` and keeps it; a fetch already in flight is shared. */
-export function refreshFirstPage(request, agent = null) {
-  const entry = entryFor(request, agent);
-  entry.pending ??= sessionPage(request, agent)
-    .then((page) => { entry.page = page; return page; })
-    .finally(() => { entry.pending = null; });
-  return entry.pending;
-}
-
-/** The first page last fetched for `agent`, or null before any. */
-export function cachedFirstPage(request, agent = null) {
-  return firstPages.get(request)?.get(agent)?.page || null;
-}
-
-/** Every active and archived session for `agent` (null lists every agent's), for section mode's complete sections and counts. */
-export function sectionPages(request, agent = null, profile = rowProfile()) {
-  const listing = (status) => {
-    const query = new URLSearchParams({ status, profile });
-    if (agent) query.set('agent', agent);
-    return request('/sessions?' + query).then((body) => ({
-      sessions: Array.isArray(body) ? body : body.sessions || [],
-      flags: body.flags,
-      controls: body.row_controls || {},
-    }));
-  };
-  return Promise.all([listing('active'), listing('archived')]).then(([active, archived]) => ({
-    sessions: active.sessions.concat(archived.sessions),
-    flags: archived.flags || active.flags,
-    controls: { ...archived.controls, ...active.controls },
-  }));
+/** Keeps what the shelf shows for `scope`. */
+export function keepGroups(request, scope, page) {
+  if (!keptPages.has(request)) keptPages.set(request, new Map());
+  const pages = keptPages.get(request);
+  const key = keyOf(scope);
+  pages.delete(key);
+  pages.set(key, page);
+  if (pages.size > KEPT) pages.delete(pages.keys().next().value);
 }

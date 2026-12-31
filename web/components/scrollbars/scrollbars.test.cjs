@@ -66,4 +66,8 @@ test('a bar pinned to an edge keeps its depth whole, and a part of one stops the
   assert.equal(depth([at(0, 400, 440, 500)], 'bottom'), 60, 'the save shelf');
   assert.equal(depth([at(0, 0, 0, 0)], 'bottom'), 0, 'a hidden one');
   assert.equal(depth([at(340, 400, 106, 130)], 'top'), -1, 'one pinned button');
+  const stack = [at(0, 400, 398, 432), at(0, 400, 432, 466), at(0, 400, 466, 500)];
+  assert.equal(depth(stack, 'bottom'), 102, 'headings stacked at the bottom');
+  assert.equal(depth([at(0, 400, 100, 134), at(0, 400, 134, 168)], 'top'), 68, 'headings stacked at the top');
+  assert.equal(depth([at(0, 400, 200, 234), at(0, 400, 100, 134)], 'top'), 34, 'the next heading is still among the rows');
 });
