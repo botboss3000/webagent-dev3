@@ -29,7 +29,7 @@
     },
     {
       "id": "notifications.app_messages.keep_closed_days",
-      "description": "How many days a closed conversation between a user and the administrators is kept before it is deleted for good.",
+      "description": "How many days a closed conversation between a user and the administrators is kept before it is deleted for good. Announcements are kept as long after they were sent.",
       "type": "integer",
       "pointer": "/keep_closed_days",
       "layers": ["app"],

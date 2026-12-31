@@ -24,6 +24,7 @@ approved and made by the app are deferred: `docs/roadmap-deferred/owner-approved
 - The agent's owner and its operators are told in the app, on their devices and by email. Email follows once a mail
   service is chosen.
 - Push notifications open to all agent owners and operators, not only administrators.
+- Push notifications open to every app user, also members for their own chats (decided 2026-12-30, in force).
 - A request waits 7 days, with one reminder after a day. The person who asked is told when it closes.
 
 ## To build
@@ -36,4 +37,3 @@ approved and made by the app are deferred: `docs/roadmap-deferred/owner-approved
 
 - Which mail server and sender address to use.
 - Whether each person can turn the email off, and whether an owner can choose which operators are told.
-- Whether push notifications also open to members for their own chats.

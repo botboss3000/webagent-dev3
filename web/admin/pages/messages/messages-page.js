@@ -1,12 +1,14 @@
 // Messages from and to app users: conversations by whose turn it is (#/admin/messages), one of them
 // (#/admin/messages/<id>), and a new one to a user (#/admin/messages/to/<user id>, from the Users
-// page). What a user writes is shown as text. The server checks every right again.
+// page), and the announcements (announcements.js). What a user writes is shown as text. The server checks every right again.
 import { api } from '../../../shell/api.js';
 import { choiceDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { button, conversationRow, el, messageForm, messageList, when } from '../../../pages/notifications/conversation.js';
+import { announcementForm, announcementList } from './announcements.js';
 
 const HOME = '#/admin/messages';
 const STATES = [['waiting_for_us', 'Waiting for us'], ['waiting_for_user', 'Waiting for user'], ['open', 'No answer needed'], ['closed', 'Closed']];
+const ANNOUNCEMENTS = 'announcements';
 const EVERY_MS = 60000;
 
 const nameOf = (person) => person?.display_name || person?.username || 'Deleted account';
@@ -24,14 +26,19 @@ export function mountMessages(mount) {
 
   async function drawList() {
     const mine = ++turn;
-    const page = await api('/admin/messages?state=' + state);
+    const announced = state === ANNOUNCEMENTS;
+    const [page, sent] = await Promise.all([
+      api('/admin/messages' + (announced ? '' : '?state=' + state)),
+      announced ? announcementList(() => { window.location.hash = HOME + '/announce'; }) : null,
+    ]);
     if (mine !== turn) return;
     const tabs = el('div', 'messages-states');
-    for (const [id, label] of STATES) {
-      const tab = button(`${label} (${page.counts[id]})`, 'btn', () => { state = id; drawList().catch(failed(list)); });
+    for (const [id, label] of [...STATES.map(([key, name]) => [key, `${name} (${page.counts[key]})`]), [ANNOUNCEMENTS, 'Announcements']]) {
+      const tab = button(label, 'btn', () => { state = id; drawList().catch(failed(list)); });
       tab.setAttribute('aria-pressed', String(id === state));
       tabs.append(tab);
     }
+    if (sent) { list.replaceChildren(tabs, ...sent); return; }
     const rows = page.conversations.map((item) => conversationRow(item, HOME + '/' + item.id, nameOf(item.user) + ' · ' + when(item.updated_at)));
     list.replaceChildren(tabs, ...(rows.length ? rows : [el('p', 'messages-empty', 'No conversations here.')]));
   }
@@ -55,6 +62,7 @@ export function mountMessages(mount) {
       at.state = now;
       at.title.textContent = conversation.subject;
       at.about.textContent = nameOf(conversation.user) + ' · ' + STATES.find(([id]) => id === conversation.state)[1]
+        + (conversation.source_type === 'announcement' ? ' · answer to an announcement' : '')
         + (conversation.replies ? '' : ' · takes no more answers');
       at.body.replaceChildren(messageList(messages, {
         mine: (message) => message.from !== 'user',
@@ -121,6 +129,15 @@ export function mountMessages(mount) {
     if (shown === at) title.textContent = account ? 'New message to ' + (account.profile?.display_name || account.username) : 'This account is gone';
   }
 
+  function openAnnouncementForm() {
+    const at = {};
+    shown = at;
+    const body = el('div', '', 'Loading…');
+    talk.replaceChildren(back(), el('h2', '', 'New announcement'), body);
+    announcementForm(() => { state = ANNOUNCEMENTS; window.location.hash = HOME; })
+      .then((form) => { if (shown === at) body.replaceChildren(form); }, (error) => { body.textContent = error.message; });
+  }
+
   /** Shows what the address names. */
   function show() {
     const hash = window.location.hash;
@@ -131,6 +148,8 @@ export function mountMessages(mount) {
     talk.hidden = !list.hidden;
     if (to) {
       openForm(decodeURIComponent(to)).catch(() => {});
+    } else if (id === 'announce') {
+      openAnnouncementForm();
     } else if (id) {
       if (shown?.id === id) refresh().catch(() => {});
       else openConversation(id);

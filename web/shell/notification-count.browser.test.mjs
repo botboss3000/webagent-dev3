@@ -17,7 +17,7 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
   await page.evaluate(async()=>{
    localStorage.setItem('webagent.push.caused.u1','[40]');
-   window.reads=0;window.answer={notices:[41,40,39],help:2,alerts:false,messages:{count:1,newest:null},team:null};
+   window.reads=0;window.answer={notices:[41,40,39],help:2,alerts:false,messages:{count:1,newest:null},announcements:{count:1,newest:null},team:null};
    window.fetch=async url=>{if(url!=='/api/v3/notifications/counts')throw Error('Unexpected '+url);window.reads+=1;return window.answer?new Response(JSON.stringify(window.answer)):new Response('{}',{status:503});};
    window.count=await import('/web/shell/notification-count.js');
    // Nobody signed in: nothing is asked.
@@ -25,20 +25,20 @@ try{
    window.count.startNotificationCount({user_id:'u1',csrf_token:'c'});
   });
   const until=async(number,reads)=>{await page.waitForFunction(([n,r])=>window.reads===r&&(document.querySelector('.nav-unread')?.textContent||'')===n,[number,reads]);return seen(page);};
-  // Two entries of three (this browser caused one) and two people asking for help and one message.
-  assert.deepEqual(await until('5',1),{number:'5',dot:false,label:'Notifications, 5 unread',menu:true,reads:1});
+  // Two entries of three (this browser caused one) and two people asking for help one message and one announcement.
+  assert.deepEqual(await until('6',1),{number:'6',dot:false,label:'Notifications, 6 unread',menu:true,reads:1});
   // A redrawn sidebar shows it again without asking.
   await page.evaluate(()=>{for(const old of document.querySelectorAll('.nav-unread'))old.remove();window.count.paintNotificationCount();window.count.paintNotificationCount();});
-  assert.equal((await until('5',1)).reads,1);assert.equal(await page.locator('.nav-unread').count(),1);
+  assert.equal((await until('6',1)).reads,1);assert.equal(await page.locator('.nav-unread').count(),1);
   // A failed read keeps it; hidden asks nothing; back on screen asks at once.
-  await page.evaluate(()=>{window.answer=null;});await page.clock.runFor(60000);await until('5',2);
+  await page.evaluate(()=>{window.answer=null;});await page.clock.runFor(60000);await until('6',2);
   const hide=hidden=>page.evaluate(hidden=>{Object.defineProperty(document,'hidden',{configurable:true,value:hidden});document.dispatchEvent(new Event('visibilitychange'));},hidden);
   await hide(true);await page.clock.runFor(120000);assert.equal((await seen(page)).reads,2);
   // Administrator alerts are a dot, and leave the phone's menu button alone.
-  await page.evaluate(()=>{window.answer={notices:[],help:0,alerts:true,messages:{count:0,newest:null},team:{count:0,newest:null}};});await hide(false);
+  await page.evaluate(()=>{window.answer={notices:[],help:0,alerts:true,messages:{count:0,newest:null},announcements:{count:0,newest:null},team:{count:0,newest:null}};});await hide(false);
   assert.deepEqual(await until('',3),{number:'',dot:true,label:'Notifications, unread administrator alerts',menu:false,reads:3});
   // After the page marked something read, and capped at 99+.
-  await page.evaluate(()=>{window.answer={notices:Array.from({length:120},(_,i)=>100+i),help:0,alerts:true,messages:{count:0,newest:null},team:{count:3,newest:null}};window.dispatchEvent(new CustomEvent('v3-notices-read'));});
+  await page.evaluate(()=>{window.answer={notices:Array.from({length:120},(_,i)=>100+i),help:0,alerts:true,messages:{count:0,newest:null},announcements:{count:0,newest:null},team:{count:3,newest:null}};window.dispatchEvent(new CustomEvent('v3-notices-read'));});
   assert.deepEqual(await until('99+',4),{number:'99+',dot:true,label:'Notifications, 123 unread, unread administrator alerts',menu:true,reads:4});
   // Stays inside the link; on the desktop icon rail the number alone sits on the icon.
   const inside=()=>page.evaluate(()=>{const a=document.querySelector('.nav-item').getBoundingClientRect(),b=document.querySelector('.nav-unread').getBoundingClientRect();return b.width>0&&b.left>=a.left&&b.right<=a.right+.5&&b.top>=a.top&&b.bottom<=a.bottom+.5;});

@@ -26,7 +26,17 @@ pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
             author TEXT,reference TEXT NOT NULL UNIQUE,
             created_at INTEGER NOT NULL,body BLOB NOT NULL);
         CREATE INDEX IF NOT EXISTS app_message_conversation
-            ON app_message(conversation_id,number);",
+            ON app_message(conversation_id,number);
+        CREATE TABLE IF NOT EXISTS app_announcement(
+            number INTEGER PRIMARY KEY AUTOINCREMENT,
+            tier TEXT,author TEXT NOT NULL,reference TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL,body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS app_announcement_recipient(
+            announcement INTEGER NOT NULL REFERENCES app_announcement(number) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,read_at INTEGER,
+            PRIMARY KEY(announcement,user_id));
+        CREATE INDEX IF NOT EXISTS app_announcement_recipient_user
+            ON app_announcement_recipient(user_id,announcement);",
     )
     .execute(pool)
     .await?;

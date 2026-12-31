@@ -25,15 +25,15 @@ fn someone(user: &str, role: Role, kind: CredentialKind, test_account: bool) -> 
     }
 }
 
-fn user(id: &str) -> Identity {
+pub(crate) fn user(id: &str) -> Identity {
     someone(id, Role::User, CredentialKind::Person, false)
 }
 
-fn admin() -> Identity {
+pub(crate) fn admin() -> Identity {
     someone("admin", Role::Administrator, CredentialKind::Person, false)
 }
 
-fn status(result: Api) -> Result<Value, StatusCode> {
+pub(crate) fn status(result: Api) -> Result<Value, StatusCode> {
     result
         .map(|Json(value)| value)
         .map_err(|ApiError(status, _)| status)

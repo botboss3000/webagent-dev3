@@ -68,6 +68,8 @@ GET /api/v3/admin/access/registration
 GET /api/v3/admin/access/tiers
 GET /api/v3/admin/actions
 GET /api/v3/admin/alerts
+GET /api/v3/admin/announcements
+GET /api/v3/admin/announcements/audience
 GET /api/v3/admin/app-defaults/drafts
 GET /api/v3/admin/app-defaults/file
 GET /api/v3/admin/app-settings/encryption
@@ -243,6 +245,7 @@ GET /api/v3/status
 GET /api/v3/storage
 GET /api/v3/storage/cleanup-policy
 GET /api/v3/storage/sessions
+GET /api/v3/team-announcements/{number}
 GET /api/v3/team-messages
 GET /api/v3/team-messages/{id}
 GET /api/v3/usage/models/analytics
@@ -274,6 +277,7 @@ POST /api/v3/admin/access/accounts/{id}/password-reset
 POST /api/v3/admin/access/agents/{id}/safety-check
 POST /api/v3/admin/actions/{user}/{id}/resolve
 POST /api/v3/admin/alerts/read
+POST /api/v3/admin/announcements
 POST /api/v3/admin/app-defaults/drafts
 POST /api/v3/admin/app-defaults/save
 POST /api/v3/admin/billing/adjustments
@@ -433,6 +437,8 @@ POST /api/v3/sessions/{sid}/runs/{rid}/report
 POST /api/v3/sessions/{sid}/tasks
 POST /api/v3/storage/cleanup
 POST /api/v3/storage/compact
+POST /api/v3/team-announcements/{number}
+POST /api/v3/team-announcements/{number}/read
 POST /api/v3/team-messages
 POST /api/v3/team-messages/{id}
 POST /api/v3/team-messages/{id}/read

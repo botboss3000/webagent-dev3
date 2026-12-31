@@ -362,6 +362,21 @@ async fn subjects_and_texts_are_stored_sealed() {
     }
 }
 
+/// An active account on the plan `tier`.
+async fn account(f: &Fixture, user: &str, tier: &str) {
+    let account = json!({"user_id":user,"username":user,"status":"active","tier_id":tier,
+        "access_revision":1,"generation":"g"});
+    sqlx::query(
+        "INSERT INTO user_accounts(user_id,username,value,is_test_account) VALUES(?,?,?,0)",
+    )
+    .bind(user)
+    .bind(user)
+    .bind(f.store.seal(&account).unwrap())
+    .execute(&f.store.accounts_pool)
+    .await
+    .unwrap();
+}
+
 /// A device of `person` that is on.
 async fn device(f: &Fixture, id: &str, person: &str) {
     sqlx::query(
@@ -392,17 +407,7 @@ async fn a_message_notifies_the_other_side_until_it_is_read() {
     f.store.accounts_repository().initialize().await.unwrap();
     let ann = "ann";
     for (user, tier) in [("admin", "administrator"), (ann, "free"), ("bob", "free")] {
-        let account = json!({"user_id":user,"username":user,"status":"active","tier_id":tier,
-            "access_revision":1,"generation":"g"});
-        sqlx::query(
-            "INSERT INTO user_accounts(user_id,username,value,is_test_account) VALUES(?,?,?,0)",
-        )
-        .bind(user)
-        .bind(user)
-        .bind(f.store.seal(&account).unwrap())
-        .execute(&f.store.accounts_pool)
-        .await
-        .unwrap();
+        account(&f, user, tier).await;
     }
     for (id, person) in [("d-admin", "admin"), ("d-ann", ann), ("d-bob", "bob")] {
         device(&f, id, person).await;
@@ -448,4 +453,62 @@ async fn a_message_notifies_the_other_side_until_it_is_read() {
     assert!(still(last.number).await.unwrap().is_some());
     close(&f.store.app_pool, id, true, AT).await.unwrap();
     assert!(still(last.number).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn an_unreadable_account_stops_neither_the_message_nor_the_others_notifications() {
+    let f = fixture().await;
+    f.store.accounts_repository().initialize().await.unwrap();
+    for user in ["admin", "broken"] {
+        account(&f, user, "administrator").await;
+        device(&f, &format!("d-{user}"), user).await;
+    }
+    sqlx::query("UPDATE user_accounts SET value=x'00' WHERE user_id='broken'")
+        .execute(&f.store.accounts_pool)
+        .await
+        .unwrap();
+    assert!(f.store.account_by_id("broken").await.is_err());
+    let asked = f
+        .open(
+            &about("ann", "contact", "Help"),
+            &from_user("ann", "Hi", "r1"),
+            AT,
+        )
+        .await
+        .unwrap();
+    assert_eq!(told(&f, asked.number).await, ["d-admin"]);
+}
+
+#[tokio::test]
+async fn the_administrators_to_notify_are_read_once_a_minute() {
+    let f = fixture().await;
+    f.store.accounts_repository().initialize().await.unwrap();
+    for (user, tier) in [
+        ("admin", "administrator"),
+        ("later", "administrator"),
+        ("bob", "free"),
+    ] {
+        account(&f, user, tier).await;
+    }
+    device(&f, "d-admin", "admin").await;
+    device(&f, "d-bob", "bob").await;
+    let opening = about("ann", "contact", "Help");
+    let asked = f
+        .open(&opening, &from_user("ann", "Hi", "r1"), AT)
+        .await
+        .unwrap();
+    assert_eq!(told(&f, asked.number).await, ["d-admin"]);
+    // A device added meanwhile shows whether the accounts were read again.
+    device(&f, "d-later", "later").await;
+    let id = asked.conversation.as_str();
+    for (reference, at, devices) in [
+        ("r2", AT + 59, &["d-admin"][..]),
+        ("r3", AT + 60, &["d-admin", "d-later"][..]),
+    ] {
+        let more = f
+            .post(id, &from_user("ann", "More", reference), at)
+            .await
+            .unwrap();
+        assert_eq!(told(&f, more.number).await, devices);
+    }
 }

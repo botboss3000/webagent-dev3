@@ -4,10 +4,10 @@
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const CSS=['shell/tokens.css','shell/shell.css','components/config-controls/config-controls.css','components/button/button.css','components/confirm-dialog/confirm-dialog.css','pages/notifications/notifications.css','pages/notifications/conversation.css','admin/pages/messages/messages.css'];
+const CSS=['shell/tokens.css','shell/shell.css','components/config-controls/config-controls.css','components/button/button.css','components/card/card.css','components/confirm-dialog/confirm-dialog.css','pages/notifications/notifications.css','pages/notifications/conversation.css','admin/pages/messages/messages.css'];
 const page_=id=>'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+`</head><body style="overflow:auto"><main id="${id}"></main></body></html>`;
-let db,fail,sent;
-const reset=()=>{fail=null;sent=[];db=[
+let db,fail,sent,news_;
+const reset=()=>{fail=null;sent=[];news_=[{number:7,subject:'<i>New</i> prices',text:'From May.\nThanks',tier:null,created_at:1766450000,unread:true,conversation:null,people:40,read:12,answers:2,author:PERSON}];db=[
  {id:'c1',subject:'<b>Plan</b>',state:'waiting_for_user',replies:true,unread:true,updated_at:1766400000,messages:[{number:1,from:'administrators',text:'Which plan?\n<i>Pro</i> or Plus',answer_needed:true,created_at:1766400000}]},
  {id:'c2',subject:'Old question',state:'closed',replies:false,unread:false,updated_at:1766300000,messages:[{number:0,from:'user',text:'Hi',created_at:1766300000}]}];};
 const PERSON={id:'u1',username:'maria',display_name:'Maria Holm'};
@@ -19,9 +19,16 @@ function answer(method,url,body){
  if(p==='/notices')return[200,{notices:[],unread:0}];
  if(p==='/staff-requests')return[200,{requests:[],count:0}];
  if(p==='/admin/access/accounts')return[200,{accounts:[{user_id:'u1',username:'maria',profile:{display_name:'Maria Holm'}}]}];
- if(method==='GET'&&p==='/team-messages')return[200,{conversations:db.map(c=>row(c)),may_start:true}];
+ if(method==='GET'&&p==='/team-messages')return[200,{conversations:db.map(c=>row(c)),may_start:true,announcements:news_}];
+ if(p==='/admin/access/tiers')return[200,{tiers:[{id:'free',name:'Free'},{id:'pro',name:'Pro'}]}];
+ if(p==='/admin/announcements/audience')return[200,{everyone:3,tiers:{free:2,pro:1}}];
+ if(method==='GET'&&p==='/admin/announcements')return[200,{announcements:news_}];
+ if(method==='GET'&&p==='/team-announcements/7')return[200,news_[0]];
  if(method==='GET'&&p==='/admin/messages'){const counts={waiting_for_us:0,waiting_for_user:0,open:0,closed:0};for(const c of db)counts[c.state]+=1;return[200,{counts,conversations:db.filter(c=>c.state===url.searchParams.get('state')).map(c=>row(c,true))}];}
  if(method==='POST'){sent.push([p,body]);if(fail){const f=fail;fail=null;return[f,{error:'Try again later'}];}}
+ if(p==='/team-announcements/7/read'){news_[0].unread=false;return[200,{read:true}];}
+ if(p==='/team-announcements/7'){news_[0].conversation='c1';return[200,{conversation:'c1',number:9}];}
+ if(p==='/admin/announcements'){news_.unshift({...news_[0],number:8,subject:body.subject,text:body.text,tier:body.tier,people:1,read:0,answers:0});return[200,{number:8,people:1}];}
  if(p==='/team-messages'||p==='/admin/messages'){db.push({id:'c'+(db.length+1),subject:body.subject,state:admin?'open':'waiting_for_us',replies:true,unread:false,updated_at:1766500000,messages:[{number:9,from:admin?'administrators':'user',text:body.text,created_at:1766500000}]});return[200,{conversation:db.at(-1).id,number:9}];}
  if((m=/^(?:\/admin)?\/(?:team-)?messages\/(c\d)(\/\w+)?$/.exec(p))){const c=db.find(c=>c.id===m[1]);
   if(!c)return[404,{error:'Conversation not found'}];
@@ -51,7 +58,7 @@ try{
   // The user: what needs an answer first, then the rest, then the notifications.
   let page=await open('/user#/notifications',async()=>{const {start}=await import('/web/pages/notifications/notifications-page.js');start(document.querySelector('main'));},mobile);
   await page.locator('.msg-row').first().waitFor();
-  assert.deepEqual(await page.locator('h2').allTextContents(),['Needs your answer','Messages','Your notifications']);
+  assert.deepEqual(await page.locator('h2').allTextContents(),['Needs your answer','Messages','Announcements','Your notifications']);
   assert.equal(await page.locator('main b, main i').count(),0,'subjects are text');assert.equal(await fits(page),true);await shot(page,'user-list-'+size);
   await page.locator('.msg-row').first().click();
   await page.locator('.msg-item').waitFor();
@@ -96,6 +103,16 @@ try{
   db[0].messages.pop();db[0].state='waiting_for_us';
   await page.close();
 
+  // An announcement: read once, answered privately, then a link to that conversation.
+  sent=[];page=await open('/user#/notifications/announcement-7',async()=>{const {start}=await import('/web/pages/notifications/notifications-page.js');start(document.querySelector('main'));},mobile);
+  await page.locator('.msg-announcement .msg-text').waitFor();assert.equal(await page.locator('h2').filter({hasText:'prices'}).textContent(),'<i>New</i> prices');
+  await page.waitForFunction(()=>document.querySelector('.msg-form'));assert.equal(await fits(page),true);await shot(page,'user-announcement-'+size);
+  await page.getByLabel('Answer the team privately').fill('Which prices?');await page.getByRole('button',{name:'Send'}).click();
+  await page.waitForFunction(()=>location.hash==='#/notifications/c1');
+  assert.deepEqual(sent.slice(0,2).map(([p])=>p),['/team-announcements/7/read','/team-announcements/7']);
+  await page.evaluate(()=>{location.hash='#/notifications/announcement-7';});await page.getByRole('link',{name:'Open your conversation about this'}).waitFor();
+  await page.close();
+
   // The administrators: by whose turn it is, names, an answer that asks back, closing for good.
   sent=[];page=await open('/admin#/admin/messages',async()=>{const {mountMessages}=await import('/web/admin/pages/messages/messages-page.js');mountMessages(document.querySelector('main'));},mobile);
   await page.getByRole('button',{name:'Waiting for us (2)',pressed:true}).waitFor();assert.equal(await page.locator('.msg-row').count(),2);
@@ -110,17 +127,34 @@ try{
   await page.evaluate(()=>{location.hash='#/admin/messages/to/u1';});await page.getByText('New message to Maria Holm').waitFor();
   await page.getByLabel('Subject').fill('Hello');await page.getByLabel('Your message').fill('Welcome');await page.getByRole('button',{name:'Send'}).click();
   await page.waitForFunction(()=>location.hash==='#/admin/messages/c4');assert.equal(sent.find(([p])=>p==='/admin/messages')[1].user_id,'u1');
+
+  // Announcements: how many opened it, and a new one to one plan that asks before it goes out.
+  await page.evaluate(()=>{location.hash='#/admin/messages';});await page.getByRole('button',{name:'Announcements'}).click();
+  await page.getByText('Read by 12 of 40 · 2 answers').waitFor();assert.equal(await page.locator('.announcement i').count(),0);
+  assert.equal(await fits(page),true);await shot(page,'team-announcements-'+size);
+  await page.getByRole('button',{name:'New announcement'}).click();await page.getByLabel('To').selectOption('pro');
+  await page.getByLabel('Subject').fill('Pro news');await page.getByLabel('Text').fill('Hello Pro');await shot(page,'team-announce-'+size);
+  sent=[];const dialog=page.getByRole('dialog',{name:'Send to Pro (1 person)?'});
+  await page.getByRole('button',{name:'Send'}).click();await dialog.getByRole('button',{name:'Cancel'}).click();await page.getByText('Not sent.').waitFor();
+  assert.deepEqual(sent,[]);assert.equal(await page.getByLabel('Text').inputValue(),'Hello Pro');
+  await page.getByRole('button',{name:'Send'}).click();await dialog.getByRole('button',{name:'Send'}).click();
+  await page.getByText('Read by 0 of 1').waitFor();assert.equal(sent[0][1].tier,'pro');
   await page.close();
 
   // The pop-up: once per message, not over its own conversation, and a tap opens it.
   page=await open('/user#/sessions',async()=>{window.popup=await import('/web/shell/message-popup.js');},mobile);
-  const news=(number,list='messages')=>page.evaluate(([number,list])=>window.popup.newMessage({user_id:'u1'},{messages:{count:0,newest:null},team:null,[list]:{count:1,newest:{conversation:'c1',number,subject:'<b>Plan</b>'}}}),[number,list]);
+  const news=(number,list='messages')=>page.evaluate(([number,list])=>window.popup.newMessage({user_id:'u1'},{messages:{count:0,newest:null},team:null,announcements:{count:0,newest:null},[list]:{count:1,newest:{conversation:'c1',number,subject:'<b>Plan</b>'}}}),[number,list]);
   const popup=page.locator('.message-popup');
   await news(5);assert.equal(await popup.locator('.message-popup-open').textContent(),'New message<b>Plan</b>');assert.equal(await fits(page),true);await shot(page,'popup-'+size);
   await popup.getByRole('button',{name:'Dismiss'}).click();await news(5);assert.equal(await popup.count(),0);
   await news(6);await popup.locator('.message-popup-open').click();assert.equal(await page.evaluate(()=>location.hash),'#/notifications/c1');
   await news(7);assert.equal(await popup.count(),0,'its conversation is on screen');
+  await news(8,'announcements');assert.match(await popup.textContent(),/^Announcement/);
   await news(7,'team');assert.match(await popup.textContent(),/^Message for the team/);
+  // Two new things in one read: one pop-up now, the other with the next read, then neither.
+  const both=()=>page.evaluate(()=>window.popup.newMessage({user_id:'u1'},{team:null,announcements:{count:1,newest:{number:20,subject:'Prices'}},messages:{count:1,newest:{conversation:'c2',number:21,subject:'Help'}}}));
+  for(const title of [/^Announcement/,/^New message/]){await both();assert.equal(await popup.count(),1);assert.match(await popup.textContent(),title);}
+  await popup.getByRole('button',{name:'Dismiss'}).click();await both();assert.equal(await popup.count(),0);
   await page.close();
  }
  assert.deepEqual(errors,[]);

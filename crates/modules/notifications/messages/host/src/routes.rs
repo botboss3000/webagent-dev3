@@ -2,6 +2,7 @@
 //! (docs/app-messages.md). A user reaches only their own conversations, any other id answers "not
 //! found", and "the team" is all they learn about who wrote. Only a person's own sign-in may use
 //! them: no guest, test account, widget, agent's browser or outside agent.
+use crate::announcement_routes;
 use axum::extract::{DefaultBodyLimit, Path, Query};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -15,7 +16,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_app_messages::store::{
     self, Conversation, Message, Opening, Post, Posted, Refusal, Side,
 };
-use webagent_app_messages::Settings;
+use webagent_app_messages::{announcements, Settings};
 use webagent_app_state::App;
 use webagent_host_core::{bad, conflict, now, Api, ApiError, StoreCore};
 
@@ -28,6 +29,7 @@ pub fn router() -> Router<App> {
         .route("/team-messages", get(mine).post(contact))
         .route("/team-messages/{id}", get(mine_one).post(answer))
         .route("/team-messages/{id}/read", post(mine_read))
+        .merge(announcement_routes::router())
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
@@ -38,10 +40,11 @@ pub fn admin_router() -> Router<App> {
         .route("/admin/messages/{id}", get(one).post(reply))
         .route("/admin/messages/{id}/read", post(team_read))
         .route("/admin/messages/{id}/close", post(close))
+        .merge(announcement_routes::admin_router())
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
-fn person(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
+pub(crate) fn person(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
     let refused = |status, text: &str| ApiError(status, text.into());
     let identity = identity.ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "Sign in required"))?;
     if identity.kind != CredentialKind::Person
@@ -56,7 +59,7 @@ fn person(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
     Ok(identity)
 }
 
-fn administrator(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
+pub(crate) fn administrator(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
     let identity = person(identity)?;
     if !identity.admin_power() {
         return Err(ApiError(
@@ -72,7 +75,7 @@ fn not_found() -> ApiError {
 }
 
 /// The answer to a written message, or the refusal in words for the person writing.
-fn written(result: Result<Posted, Refusal>) -> Api {
+pub(crate) fn written(result: Result<Posted, Refusal>) -> Api {
     let too_many = |text: &str| ApiError(StatusCode::TOO_MANY_REQUESTS, text.into());
     match result {
         Ok(posted) => Ok(Json(
@@ -96,7 +99,7 @@ fn written(result: Result<Posted, Refusal>) -> Api {
 }
 
 /// A sender's own reference, kept apart from everybody else's and from those the app makes.
-fn reference(side: &str, writer: &str, given: &str) -> Result<String, ApiError> {
+pub(crate) fn reference(side: &str, writer: &str, given: &str) -> Result<String, ApiError> {
     if given.is_empty() || given.len() > 64 || !given.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(bad("Invalid reference"));
     }
@@ -114,9 +117,9 @@ struct NewConversation {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Answer {
-    text: String,
-    reference: String,
+pub(crate) struct Answer {
+    pub(crate) text: String,
+    pub(crate) reference: String,
 }
 
 #[derive(Deserialize)]
@@ -143,8 +146,10 @@ async fn mine(Extension(app): Extension<App>) -> Api {
 async fn mine_in(store: &StoreCore, identity: Option<&Identity>, settings: &Settings) -> Api {
     let user = person(identity)?.user_id();
     let conversations = store::of_user(store, user).await?;
+    let received = announcements::of_user(store, user).await?;
     Ok(Json(json!({
         "conversations": conversations.iter().map(for_user).collect::<Vec<_>>(),
+        "announcements": received.iter().map(announcement_routes::row).collect::<Vec<_>>(),
         "may_start": settings.user_conversations_per_day > 0,
     })))
 }
@@ -257,7 +262,7 @@ async fn mine_read(
 
 /// What the administrators see of an account: its sign-in name and display name, or nulls when
 /// the account is gone.
-async fn named(
+pub(crate) async fn named(
     store: &StoreCore,
     known: &mut HashMap<String, Value>,
     id: &str,
@@ -456,4 +461,4 @@ async fn close(
 
 #[cfg(test)]
 #[path = "routes_tests.rs"]
-mod tests;
+pub(crate) mod tests;

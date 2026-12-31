@@ -60,6 +60,7 @@ function startServer(admin, missing = [], delays = {}) {
       return send(200, JSON.stringify({
         notices: ['one', 'two'], help: 1, alerts: false,
         messages: { count: 0, newest: null }, team: null,
+        announcements: { count: 0, newest: null },
       }));
     }
     if (url.pathname === '/api/v3/models/agents') {

@@ -6,4 +6,6 @@
 #admin-messages .messages-states{display:flex;flex-wrap:wrap;gap:8px}
 #admin-messages .messages-states .btn{min-height:44px}
 #admin-messages .messages-empty{margin:0;color:var(--fg-3)}
+#admin-messages .announcement{display:grid;gap:4px}
+#admin-messages .announcement h3{margin:0;font-size:1rem;overflow-wrap:anywhere}
 #admin-messages .messages-close{justify-self:start;min-height:44px}

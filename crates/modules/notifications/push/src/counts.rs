@@ -17,7 +17,8 @@ pub(crate) async fn counts(Extension(app): Extension<App>) -> Api {
 /// `notices` holds the ids of the unread entries, because the browser leaves out the ones it
 /// caused itself (web/push/caused.js). `alerts` is only ever true for an administrator.
 /// `messages` are this person's conversations with something new from the administrators, `team`
-/// the ones that wait for the administrators (null for everybody else).
+/// the ones that wait for the administrators (null for everybody else), and `announcements` what
+/// this person was sent and has not opened.
 async fn counts_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
     // Refuses everything but a person's own sign-in.
     let help = crate::staff_requests::count_in(store, identity).await?;
@@ -25,6 +26,11 @@ async fn counts_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
     let alerts = admin && any_unread(&store.app_pool).await?;
     let user = identity.map(Identity::user_id).unwrap_or_default();
     let messages = news(webagent_app_messages::unread(store, user).await?);
+    let (count, newest) = webagent_app_messages::unread_announcements(store, user).await?;
+    let announcements = json!({
+        "count": count,
+        "newest": newest.map(|newest| json!({"number": newest.number, "subject": newest.subject})),
+    });
     let team = if admin {
         news(webagent_app_messages::waiting(store).await?)
     } else {
@@ -35,6 +41,7 @@ async fn counts_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
         "help": help,
         "alerts": alerts,
         "messages": messages,
+        "announcements": announcements,
         "team": team,
     })))
 }

@@ -2,12 +2,13 @@
 // conversation (#/notifications/<id>) or the Contact us form (#/notifications/new), which take the
 // page's place while they are open. The team is all a user learns about who wrote.
 import { api } from '../../shell/api.js';
+import { announcementOf, announcementRows, openAnnouncement } from './announcements.js';
 import { button, conversationRow, el, messageForm, messageList, when } from './conversation.js';
 
 const HOME = '#/notifications';
 const STATES = { waiting_for_us: 'Waiting for the team', waiting_for_user: 'Needs your answer', open: 'Open', closed: 'Closed' };
 
-/** The open part of the page's address: a conversation id, 'new', or '' for the list. */
+/** The open part of the page's address: a conversation id, 'new', 'announcement-<number>', or '' for the list. */
 const opened = () => /^#\/notifications\/([\w-]+)$/.exec(window.location.hash)?.[1] || '';
 
 /** `list` and `talk` are the page's two places; one of them shows. */
@@ -87,7 +88,12 @@ export function createMessages({ list, talk }) {
       window.dispatchEvent(new CustomEvent('v3-messages-changed'));
       return;
     }
-    if (id === 'new') openForm();
+    const announcement = announcementOf(id);
+    if (announcement) {
+      // Opened once: a refresh would take away what is being typed.
+      shown = {};
+      void openAnnouncement(talk, announcement, back());
+    } else if (id === 'new') openForm();
     else if (shown?.id === id) void refresh().catch(() => {});
     else openConversation(id);
   }
@@ -114,6 +120,7 @@ export function createMessages({ list, talk }) {
       ...(asked.length ? [section('Needs your answer', asked.map(row))] : []),
       section('Messages', others.length ? others.map(row)
         : [el('p', 'alerts-empty', asked.length ? 'No other messages.' : 'No messages. The team writes to you here.')], contact),
+      ...(page.announcements.length ? [section('Announcements', announcementRows(page.announcements))] : []),
     ];
   }
 

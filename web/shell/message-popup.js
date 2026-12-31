@@ -1,4 +1,4 @@
-// The short pop-up when a message arrives while the app is open: a user hears from the team, an
+// The short pop-up when a message arrives while the app is open: a user hears from the team, in a conversation or an announcement, an
 // administrator from a user. Each message shows once per browser, for a few seconds, and not while
 // its conversation is on screen; a tap opens it. notification-count.js calls it with every read of
 // the counts.
@@ -41,7 +41,7 @@ function show(title, message, href) {
   timer = setTimeout(hide, SHOWN_MS);
 }
 
-/** Whether message `number` of `list` ('messages' or 'team') is new to this browser; remembers it. */
+/** Whether message `number` of `list` ('messages', 'announcements' or 'team') is new to this browser; remembers it. */
 function firstTime(person, list, number) {
   const key = KEY + list + '.' + person.user_id;
   try {
@@ -54,14 +54,14 @@ function firstTime(person, list, number) {
   }
 }
 
-/** `counts` as GET /notifications/counts answers. */
+/** `counts` as GET /notifications/counts answers. One pop-up for each read: what else is new shows with a later one. */
 export function newMessage(person, counts) {
-  for (const [list, title, page] of [['team', 'Message for the team', '#/admin/messages/'], ['messages', 'New message', '#/notifications/']]) {
+  for (const [list, title, page] of [['team', 'Message for the team', '#/admin/messages/'], ['announcements', 'Announcement', '#/notifications/announcement-'], ['messages', 'New message', '#/notifications/']]) {
     const newest = counts[list]?.newest;
     if (!newest || !firstTime(person, list, newest.number)) continue;
-    const href = page + newest.conversation;
+    const href = page + (newest.conversation ?? newest.number);
     // Open pages read their lists and the open conversation again.
     window.dispatchEvent(new CustomEvent('v3-messages-changed'));
-    if (window.location.hash !== href || document.hidden) show(title, newest, href);
+    if (window.location.hash !== href || document.hidden) { show(title, newest, href); return; }
   }
 }

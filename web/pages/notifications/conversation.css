@@ -12,6 +12,7 @@
 .msg-list{display:grid;gap:12px;list-style:none;margin:0;padding:0}
 .msg-item{display:grid;gap:4px;justify-self:start;max-width:min(85%,640px);padding:10px 14px;border:var(--border-width) solid var(--border);border-radius:var(--r-lg);background:var(--bg-elev)}
 .msg-item[data-mine=true]{justify-self:end;background:var(--accent-soft)}
+.msg-announcement{display:grid;gap:12px}
 .msg-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg-form{display:grid;gap:12px}
 .msg-form[hidden]{display:none}

@@ -176,6 +176,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/ability-drift/dismiss"),
     none("/api/v3/admin/ability-drift"),
     none("/api/v3/admin/ability-drift/rebuild"),
+    none("/api/v3/admin/announcements"),
+    none("/api/v3/admin/announcements/audience"),
     none("/api/v3/admin/messages"),
     none("/api/v3/admin/messages/{id}"),
     none("/api/v3/admin/messages/{id}/close"),
@@ -541,6 +543,8 @@ pub(crate) const ROUTES: &[Route] = &[
     // The side menu's unread counts and who waits for the caller as staff: their own sign-in only.
     none("/api/v3/notifications/counts"),
     // Messages between a user and the administrators (webagent-app-messages).
+    none("/api/v3/team-announcements/{number}"),
+    none("/api/v3/team-announcements/{number}/read"),
     none("/api/v3/team-messages"),
     none("/api/v3/team-messages/{id}"),
     none("/api/v3/team-messages/{id}/read"),

@@ -194,6 +194,18 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         false,
     ),
     (
+        "crates/modules/notifications/messages/host/src/announcement_routes.rs",
+        "pub(crate) fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
+        "crates/modules/notifications/messages/host/src/announcement_routes.rs",
+        "pub(crate) fn admin_router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "crates/modules/notifications/messages/host/src/routes.rs",
         "pub fn router()",
         Some("/api/v3"),
@@ -595,6 +607,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         "/api/v3/sessions/{sid}/join",
         "/api/v3/staff-requests",
         "/api/v3/notifications/counts",
+        "/api/v3/team-announcements/{number}",
         "/api/v3/team-messages",
         "/api/v3/team-messages/{id}",
         "/api/v3/agents/{id}/shared-sessions",
@@ -605,7 +618,10 @@ fn the_widget_allowlist_stays_inside_the_chat() {
     }
     assert!(widget_may(&Method::HEAD, Some("/api/v3/sessions")));
     assert!(widget_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
-    assert!(widget_may(&Method::POST, Some("/api/v3/sessions/{id}/unarchive")));
+    assert!(widget_may(
+        &Method::POST,
+        Some("/api/v3/sessions/{id}/unarchive")
+    ));
     assert!(!widget_may(&Method::DELETE, Some("/api/v3/sessions/{id}")));
     assert!(!widget_may(
         &Method::POST,

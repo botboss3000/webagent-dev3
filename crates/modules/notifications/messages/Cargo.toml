@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tempfile = { version = "3", optional = true }
+tracing = "0.1"
 webagent-access = { path = "../../access" }
 webagent-accounts = { path = "../../accounts", optional = true }
 webagent-accounts-host = { path = "../../accounts/host" }

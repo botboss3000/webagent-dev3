@@ -71,6 +71,7 @@ async fn counts_say_what_waits_and_only_administrators_hear_of_alerts() {
         assert_eq!(
             value,
             json!({"notices": unread, "help": help, "alerts": alerts, "messages": none,
+                "announcements": none,
                 "team": if alerts { news(opened.number) } else { Value::Null }}),
             "{user}"
         );

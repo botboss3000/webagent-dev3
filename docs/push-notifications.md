@@ -82,10 +82,10 @@ clean-up).
 
 `push_job` in `db/app.db`: one waiting notification for one device. Plain columns only: the
 device, its service, the event id, the kind (`push.approval`, `push.decision`, `push.stopped`,
-`push.limited`, `push.resumed`, `push.completed`, `push.help`, `push.model`, or `ending` and
-`last_call` about the device itself), whether it is Needs you, the place, the person, the chat's
-owner, the chat and run ids, the model health target and outage time of a `push.model` job, the
-event time, when it expires and is due, its attempts, its state (`waiting`, `sent`, `dropped`)
+`push.limited`, `push.resumed`, `push.completed`, `push.help`, `push.model`, `push.message`, or
+`ending` and `last_call` about the device itself), whether it is Needs you, the place, the person, the chat's
+owner, the chat and run ids, the model health target and outage time of a `push.model` job (a
+`push.message` job holds its conversation's id in the target's place), the event time, when it expires and is due, its attempts, its state (`waiting`, `sent`, `dropped`)
 and a fixed result word. Never a title or a line of text. Kept 2 days after it
 ends.
 
@@ -96,8 +96,8 @@ not. Its id (16 characters of the base64url SHA-256 of the public key) is stored
 device.
 
 **Title and first line are never stored by us**: read in memory during one send and encrypted
-for that one device. At the push service they wait at most until the job expires (Needs you a
-day, a request for staff until it runs out, everything else 4 hours, continued half an hour).
+for that one device. At the push service they wait at most until the job expires (Needs you and
+messages a day, a request for staff until it runs out, everything else 4 hours, continued half an hour).
 
 ## Which runs notify
 
@@ -197,7 +197,8 @@ are removed, also those that came after their chat was deleted; a request still 
 A message between a user and the administrators ([app-messages.md](app-messages.md)) queues one
 `push.message` job, in the message's own transaction, for each device with the **Messages** switch
 on: of the user when the team wrote, of every active administrator when a user wrote, never of
-whoever wrote it. The event id is `message:<number>`, the place `message:<conversation>`, so a
+whoever wrote it. Which administrators have such a device is remembered for a minute, so a device
+just turned on can miss a message. The event id is `message:<number>`, the place `message:<conversation>`, so a
 newer message replaces the one on the screen; jobs last a day.
 
 **Not while it is being read.** A job is due 75 seconds after its message

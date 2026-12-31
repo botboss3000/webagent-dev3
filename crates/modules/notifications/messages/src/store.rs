@@ -9,6 +9,9 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use webagent_access::Principal;
 use webagent_accounts_host::AccountsStore;
 use webagent_host_core::StoreCore;
@@ -17,10 +20,12 @@ use webagent_notifications::push;
 /// Longest text and subject, in characters.
 pub(crate) const MAX_TEXT: usize = 4_000;
 pub(crate) const MAX_SUBJECT: usize = 120;
-const MAX_REFERENCE: usize = 200;
+pub(crate) const MAX_REFERENCE: usize = 200;
 /// Most conversations one list shows, newest first.
 const LISTED: i64 = 200;
-const DAY: u64 = 86_400;
+pub(crate) const DAY: u64 = 86_400;
+/// The source of a conversation that answers an announcement; its source id is the number.
+pub(crate) const ANNOUNCEMENT: &str = "announcement";
 
 /// Who wrote a message. A user sees `administrators` and `app` alike as the team.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,14 +145,14 @@ pub struct UnreadMessage {
     pub answer_needed: bool,
 }
 
-type Written<T> = Result<std::result::Result<T, Refusal>>;
+pub(crate) type Written<T> = Result<std::result::Result<T, Refusal>>;
 
-fn seconds(at: u64) -> i64 {
+pub(crate) fn seconds(at: u64) -> i64 {
     i64::try_from(at).unwrap_or(i64::MAX)
 }
 
 /// The trimmed text when it has 1 to `most` characters.
-fn within(text: &str, most: usize) -> std::result::Result<&str, Refusal> {
+pub(crate) fn within(text: &str, most: usize) -> std::result::Result<&str, Refusal> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > most {
         return Err(Refusal::Invalid);
@@ -172,7 +177,7 @@ pub async fn open(
         Ok(body) => body,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let team = listening_team(store, first).await?;
+    let team = listening_team(store, first, now).await?;
     let mut tx = store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
     if let Some((posted, stored)) = by_reference(store, &mut tx, first.reference).await? {
         let same = stored == body
@@ -193,13 +198,17 @@ pub async fn open(
     if first.side == Side::User {
         let started: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM app_conversation
-            WHERE user_id=? AND started_by='user' AND created_at>?",
+            WHERE user_id=? AND started_by='user' AND source_type<>'announcement'
+                AND created_at>?",
         )
         .bind(opening.user)
         .bind(seconds(now.saturating_sub(DAY)))
         .fetch_one(&mut *tx)
         .await?;
-        if started >= i64::from(limits.user_conversations_per_day) {
+        // Answering an announcement starts no topic of the user's own.
+        if opening.source_type != ANNOUNCEMENT
+            && started >= i64::from(limits.user_conversations_per_day)
+        {
             return Ok(Err(Refusal::ConversationsPerDay));
         }
         if written_today(&mut tx, opening.user, now).await?
@@ -251,7 +260,7 @@ pub async fn post(
         Ok(body) => body,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let team = listening_team(store, message).await?;
+    let team = listening_team(store, message, now).await?;
     let mut tx = store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
     let by_user = message.side == Side::User;
     let found: Option<(String, bool)> =
@@ -300,24 +309,61 @@ pub async fn post(
     }))
 }
 
+/// How long the administrators to notify are remembered, in seconds.
+const TEAM_KEPT: u64 = 60;
+
+/// The administrators to notify and when they were read, by the store's folder.
+type Teams = HashMap<PathBuf, (u64, Vec<String>)>;
+static TEAMS: LazyLock<Mutex<Teams>> = LazyLock::new(Mutex::default);
+
 /// The administrators whose devices take message notifications, for a message a user writes. Read
-/// before the write begins, from the few people with such a device.
-async fn listening_team(store: &StoreCore, message: &Post<'_>) -> Result<Vec<String>> {
-    let mut team = Vec::new();
+/// before the write begins.
+async fn listening_team(store: &StoreCore, message: &Post<'_>, now: u64) -> Result<Vec<String>> {
     if message.side != Side::User {
-        return Ok(team);
+        return Ok(Vec::new());
     }
+    let mut team = administrators_listening(store, now).await?;
+    team.retain(|person| message.author != Some(person.as_str()));
+    Ok(team)
+}
+
+/// Every administrator with such a device. Everybody may have one, and each account is a read of
+/// its own, so the answer is kept for [`TEAM_KEPT`]; the sender checks the role again before each
+/// send. An account that cannot be read is left out, never the message, and is tried again with
+/// the next one.
+async fn administrators_listening(store: &StoreCore, now: u64) -> Result<Vec<String>> {
+    if let Some((_, team)) = teams()
+        .get(&store.root)
+        .filter(|(read, _)| now.abs_diff(*read) < TEAM_KEPT)
+    {
+        return Ok(team.clone());
+    }
+    let mut team = Vec::new();
+    let mut complete = true;
     for person in push::message::listeners(&store.app_pool).await? {
-        let administrator = store
-            .account_by_id(&person)
-            .await?
-            .and_then(|account| Principal::from_account(&account).ok())
-            .is_some_and(|principal| principal.active() && principal.administrator());
-        if administrator && message.author != Some(person.as_str()) {
-            team.push(person);
+        match store.account_by_id(&person).await {
+            Ok(account) => {
+                let administrator = account
+                    .and_then(|account| Principal::from_account(&account).ok())
+                    .is_some_and(|principal| principal.active() && principal.administrator());
+                if administrator {
+                    team.push(person);
+                }
+            }
+            Err(error) => {
+                complete = false;
+                tracing::warn!(%error, "messages: an account could not be read; not notified");
+            }
         }
     }
+    if complete {
+        teams().insert(store.root.clone(), (now, team.clone()));
+    }
     Ok(team)
+}
+
+fn teams() -> MutexGuard<'static, Teams> {
+    TEAMS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Queues the notifications about a new message with it: for the user, or for `team`. Whether any
@@ -704,9 +750,13 @@ fn newest(store: &StoreCore, row: Option<SqliteRow>) -> Result<Option<Newest>> {
     .transpose()
 }
 
-/// Deletes every conversation of a deleted account.
+/// Deletes every conversation of a deleted account, and its place among announcement recipients.
 pub async fn forget_person(pool: &SqlitePool, user: &str) -> Result<()> {
     delete(pool, "user_id=?", user).await?;
+    sqlx::query("DELETE FROM app_announcement_recipient WHERE user_id=?")
+        .bind(user)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
