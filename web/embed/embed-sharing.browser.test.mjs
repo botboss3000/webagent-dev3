@@ -32,7 +32,7 @@ async function onWebsite({ width, state = {} }, body) {
     if (url.searchParams.get('view') === 'news') return [200, { session: { ...row, ...server.row }, others: server.others !== false, working: server.working === true, news: { open: false, help: null, staff: 0, wrote: null, ...server.news } }];
     if (at.endsWith('/descriptor')) return [200, { ...DESCRIPTOR, ...server.descriptor }];
     if (at.endsWith('/access-mode')) return [200, { guest_access: true }];
-    if (at.endsWith('/resume')) return [200, { token: 'fixture', resume_token: 'returning', expires_at: Date.now() / 1000 + 3600, user: { user_id: server.user, is_guest: true } }];
+    if (at.endsWith('/resume')) return [200, { token: 'fixture', resume_token: 'returning', expires_at: Date.now() / 1000 + 3600, user: { user_id: server.user, is_guest: true }, ...server.credential }];
     if (at === '/embed/redeem') server.redeemed = { challenge_id: sent.challenge_id, redeem_code: sent.redeem_code };
     if (server.answers?.[at]) return [200, server.answers[at]];
     if (at.endsWith('/main-chat/open')) return [200, {}];
@@ -498,5 +498,15 @@ test('a bubble that needs a sign-in opens it', async () => {
     await page.evaluate(() => window.WebAgentWidget.trigger('one', {}));
     await page.locator('.wa-suggest-text').click();
     await frame.getByText(/Sign in on /).first().waitFor();
+  });
+});
+
+test('the starter questions leave a chat with messages also after it was drawn again for the person who signed in', async () => {
+  const welcome = { text: 'Welcome.', starters: ['What are your prices?'] };
+  const state = { runs: [], descriptor: { welcome }, credential: { web_chat: DESCRIPTOR.web_chat, user: { user_id: 'gus', is_guest: false } } };
+  await onWebsite({ width: 1280, state }, async ({ frame, launch }) => {
+    await launch();
+    await frame.locator('#chat-panel .bubble-row').first().waitFor();
+    await frame.locator('.wa-starter').first().waitFor({ state: 'detached', timeout: 5000 });
   });
 });

@@ -621,11 +621,12 @@ function shelf(name){
     show('people');if(await wait(1900)&&!done)await tell(cf.ask);
   }
   /* closing the request, or removing the staff member, ends what they were doing */
-  function end(how){const was=st;no++;st='';shut=how==='out';tip.innerHTML='';$('.typing',log)?.remove();if(was==='in'){const t=shut?`${own()==='You'?"The chat's owner":own()} removed the team from this chat.`:`${cf.n} from the team left.`;line(t);chats[name].run([{join:t}])}if(!mate&&shown('people'))show();else draw()}
+  function end(how){const was=st;no++;st='';shut=how==='out';if(shut)link=null;tip.innerHTML='';$('.typing',log)?.remove();if(was==='in'){const t=shut?`${own()==='You'?"The chat's owner":own()} removed the team from this chat.`:`${cf.n} from the team left.`;line(t);chats[name].run([{join:t}])}if(!mate&&shown('people'))show();else draw()}
   async function join(){
     if(mate)return;const me=pal.n+' (guest)',in_=me+' joined this chat',m=++mates,here=()=>mate&&m===mates;if(narrow.matches)show();
     mate=true;if(link==='one')link=null;line(in_);draw();const you=own();
-    await chats[name].run([{join:in_,when:here},{by:me,t:pal.ask,when:here},`I can pass that to the leasing team. This needs a yes from ${you}, whose chat it is.`,
+    await chats[name].run([{join:in_,when:here},{by:me,t:pal.ask,when:here}]);if(!here())return;
+    await chats[name].run([`I can pass that to the leasing team. This needs a yes from ${you}, whose chat it is.`,
       {card:{id:'demo-mate',name:'staff_message_send',arguments:pal.card(you)},when:here,settled:`${pal.n} was removed, so that request stopped.`,
         then:d=>d==='approve'?[T('staff_message_send','ok','To the leasing team'),pal.yes]:[T('staff_message_send','no',`${you} said no`),'Okay, nothing was sent.']},
       {join:`Only ${you} can answer. ${pal.n} sees the card greyed out: “Waiting for the chat owner to decide”.`,when:here}]);

@@ -30,7 +30,8 @@ The rule is in `crates/modules/chat/src/controls.rs`.
   always offers them. A model or mode saved before its control was taken away stays stored but
   does not apply to that person's messages. Sub-agent and auditor chats keep theirs.
 - Resolved files hold only what the reader has; `chat-shell.json` adds the list as `held`. The ETag
-  covers it. `GET /sessions?profile=` adds `row_controls` per agent, so each row follows its own agent.
+  covers it. `GET /sessions?profile=` adds `row_controls` per agent, so each row follows its own agent. The app's
+  shelf asks for `mobile` or `desktop` by the window's width, a website's chat for the layout it is drawn in (`widget`).
 - A signed-out reader of the main agent or a share link gets that agent's look with a visitor's
   controls. Private and unknown agents answer the same app values.
 - **Websites** follow the same rule: `website_actions` in the catalogue lets a website sign-in use the

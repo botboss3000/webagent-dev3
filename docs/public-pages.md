@@ -139,7 +139,7 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   its panel in a side shelf (`shelf()` in `landing.js`, with the app's words copied from `web/chat/sharing/`: a change there needs the
   same change here). Request help explains that the chat is private and asks nobody until its button is pressed; then Luis joins, and the
   People button comes up with the number of unread messages. Share makes a sample link that opens nothing; "Send it to Mia" lets a guest in, and the
-  message Mia asks for waits on a card only Bob, whose chat it is, can answer. People lists who is in the chat, with Remove. What people write
+  message Mia asks for waits on a card only Bob, whose chat it is, can answer. People lists who is in the chat, with Remove. Removing Mia or Luis clears the sample link and stops what they were doing. What people write
   to each other stays out of the agent's chat. Played by itself, the demo asks for help, and after Luis agrees, the visitor asks the agent for an early move-in application (staff in somebody else's chat can't have the agent save files),
   which appears as a new file in the Building files card. The shop has Request help and People too.
 - **Requests only staff can settle** (a tour, a call, a hike, an interview, a print order): the agent asks for a name and email and sends the staff

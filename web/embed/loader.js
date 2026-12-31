@@ -127,7 +127,7 @@
    return command('trigger',{event,data:plain});
   },
   on(event,listener){if(typeof listener!=='function')throw new TypeError('Listener must be a function.');if(!listeners.has(event))listeners.set(event,new Set());listeners.get(event).add(listener);return ()=>listeners.get(event)?.delete(listener)},
-  destroy(){destroyed=true;page?.destroy();rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();shell?.destroy();launcher?.destroy();host.remove()}
+  destroy(){destroyed=true;page?.destroy();rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();if(shell)shell.destroy();else windowModule.then(module=>module.makeRoom(null)).catch(()=>{});launcher?.destroy();host.remove()}
  };
  // Only the visitor writes, decides and stops, in the chat itself; a website that still calls these is told so.
  for(const name of ['send','setDraft','approve','recover','stop','continue','newSession','selectSession'])api[name]=()=>Promise.reject(new Error('Only the visitor can do this, in the chat.'));

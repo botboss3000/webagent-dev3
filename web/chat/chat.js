@@ -457,6 +457,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       current: host.dataset.session,
       trigger: event.target,
       request: transport?.request,
+      profile: transport ? profile : undefined,
       agents: startAgent ? () => request('/models/agents') : null,
       startAgent,
       agentMeta: meta,
@@ -470,7 +471,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const prefetchShelf = () => {
     if (signal.aborted) return;
     void import('./session/shelf.js').then(({ prefetchShelf }) => prefetchShelf({
-      agentId, request: transport?.request, agents: startAgent ? () => request('/models/agents') : null,
+      agentId, request: transport?.request, profile: transport ? profile : undefined, agents: startAgent ? () => request('/models/agents') : null,
     })).catch(() => {});
   };
   if (window.requestIdleCallback) requestIdleCallback(prefetchShelf, { timeout: 5000 });

@@ -394,12 +394,15 @@ async function useSuggestion(id) {
   return sent;
 }
 renderSuggestions();
-// The starters leave the row once the chat has its first message.
-if (starters.length) {
+// The starters leave the row once the chat has its first message. Drawing the chat again (drawForLevel) makes a new
+// transcript, which is watched instead.
+const starterWatch = new MutationObserver(() => { if (!chatEmpty() && strip.querySelector('.wa-starter')) renderSuggestions(); });
+function watchStarters() {
+  starterWatch.disconnect();
   const watched = root.querySelector('#chat-messages');
-  if (watched) new MutationObserver(() => { if (!chatEmpty() && strip.querySelector('.wa-starter')) renderSuggestions(); })
-    .observe(watched, { childList: true, subtree: true });
+  if (starters.length && watched) starterWatch.observe(watched, { childList: true, subtree: true });
 }
+watchStarters();
 
 // A returning visitor reconnects at once; a first visit still creates nothing until they type.
 void refresh();
@@ -409,11 +412,12 @@ const VISIT_KEY = 'webagent.widget.session:' + agentId + ':' + hostOrigin;
 root.addEventListener('chat:session', (event) => {
   try { sessionStorage.setItem(VISIT_KEY, event.detail?.session?.id || ''); } catch { /* storage blocked */ }
 });
-/** This visit's conversation. */
-function visitedSession(items) {
+/** This visit's conversation, unless it was archived meanwhile. */
+async function visitedSession(items) {
   let id = '';
   try { id = sessionStorage.getItem(VISIT_KEY) || ''; } catch { /* storage blocked */ }
-  return chatOf(items, id);
+  const chat = await chatOf(items, id);
+  return chat?.status === 'archived' ? null : chat;
 }
 /** Chat `id` of this agent from `items`, else by its id: a new one without a message yet is in no list. */
 async function chatOf(items, id) {
@@ -445,6 +449,7 @@ async function drawForLevel(files) {
   root.dataset.chatMount = '';
   await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
   root.querySelector('#composer')?.prepend(picked, carouselHost(strip));
+  watchStarters();
   if (typed) setDraft(typed);
 }
 
@@ -777,14 +782,15 @@ renderSuggestions();
 
 // Panels past the chat's edge: while a panel is open on <body> (popover, dialog, chip popup),
 // ask the host to grow the frame; when the last one closes, ask it to restore. The popover keeps
-// itself open through the resize while body.dataset.frameResizing is set.
+// itself open through the resize while body.dataset.frameResizing is set. A hover text fits inside the
+// chat and is no panel: a frame resized under the pointer would lose the press that follows.
 const BODY_PARTS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK']);
 let framePanels = false;
 framePanelsOpen = () => framePanels;
 requestAnimationFrame(sendZones);
 const panelOpen = () => [...document.body.children].some((node) => !BODY_PARTS.has(node.tagName)
   && !node.classList.contains('wa-embed-root') && !node.classList.contains('wa-wiki-reader')
-  && node.id !== 'chat-panel' && !node.hidden && ((box) => box.width * box.height > 0)(node.getBoundingClientRect()));
+  && node.id !== 'chat-panel' && node.getAttribute('role') !== 'tooltip' && !node.hidden && ((box) => box.width * box.height > 0)(node.getBoundingClientRect()));
 new MutationObserver(() => {
   const open = panelOpen();
   if (open === framePanels) return;

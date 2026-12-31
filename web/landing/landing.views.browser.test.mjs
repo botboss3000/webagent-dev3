@@ -162,6 +162,28 @@ test('In the Apartments demo a shared link lets Mia in, and what she asks for wa
   await page.close();
 });
 
+test('In the Apartments demo removing Mia or the team stops what they were doing and clears the sample link', { timeout: 90000 }, async () => {
+  const page = await open(1440, 900);
+  const tap = (selector) => page.evaluate((sel) => document.querySelector(sel).click(), '.s-lofts ' + selector);
+  await press(page, '.s-lofts [data-share]');
+  await tap('[data-o=group]');
+  await tap('[data-a=link]');
+  await tap('[data-a=mate]');
+  await has(page, '.s-lofts .log', 'Mia (guest) joined this chat');
+  await tap('[data-out=mate]');
+  await has(page, '.s-lofts .log', 'Mia (guest) was removed');
+  await page.waitForTimeout(3000);
+  assert.doesNotMatch(await page.textContent('.s-lofts .log'), /I can pass that to the leasing team/, 'nobody is left to answer');
+  await tap('[data-a=link]');
+  assert.match(await page.textContent('.s-lofts .sh-k'), /join\/sample/);
+  await tap('[data-a=help]');
+  await has(page, '.s-lofts .sh-w', 'Staff');
+  await tap('[data-out=staff]');
+  assert.equal(await page.textContent('.s-lofts .sh-k'), '', 'the link is turned off with them');
+  assert.deepEqual(page.failed, []);
+  await page.close();
+});
+
 test('A tour request goes to the staff as a message with a contact, and promises no answer', { timeout: 60000 }, async () => {
   const page = await open(1440, 900);
   await say(page, '.s-lofts', 'Book a tour');

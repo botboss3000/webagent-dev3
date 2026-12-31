@@ -14,15 +14,15 @@ const KEPT = 8;
 // Per request helper (the app's cookie one, or a widget's): agent choice -> { groups, flags, controls }.
 const keptPages = new WeakMap();
 
-/** The layout whose session menu and swipe buttons the rows ask for. */
+/** The layout whose session menu and swipe buttons the app's rows ask for; a website's chat names its own. */
 export const rowProfile = () => (matchMedia('(max-width: 800px)').matches ? 'mobile' : 'desktop');
 
 /**
  * Reads `groups` for `scope`: `agent` alone, or every agent but those in `without`. Resolves to
  * `groups` ({ key: { count, rows, next } }, rows null for a group only counted), `flags` and `controls`.
  */
-export function readGroups(request, scope, groups, { offset = 0, limit = PAGE_SIZE } = {}) {
-  const query = new URLSearchParams({ groups: groups.join(','), limit: String(limit), offset: String(offset), profile: rowProfile() });
+export function readGroups(request, scope, groups, { offset = 0, limit = PAGE_SIZE, profile = rowProfile() } = {}) {
+  const query = new URLSearchParams({ groups: groups.join(','), limit: String(limit), offset: String(offset), profile });
   if (scope.agent) query.set('agent', scope.agent);
   else if (scope.without?.length) query.set('without', scope.without.join(','));
   return request('/sessions?' + query).then((body) => ({

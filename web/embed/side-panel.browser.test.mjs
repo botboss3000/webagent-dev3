@@ -20,6 +20,8 @@ const SHELL = { chat_is: 'embed', narrow_follows_mobile: false, surface: { radiu
 const SESSIONS = [{ id: 'main', agent_id: 'agent-a', main_chat: true, title: 'Main' }, { id: 'second', agent_id: 'agent-a', title: 'Second' }];
 // A conversation without a message yet: it opens by its id, but no list has it.
 const EMPTY = { id: 'empty', agent_id: 'agent-a', title: 'New' };
+// One the visitor archived: it too still opens by its id.
+const ARCHIVED = { id: 'archived', agent_id: 'agent-a', title: 'Old', status: 'archived' };
 
 /** The app's stub: the descriptor with `widget` over the shipped values, one returning guest and two conversations. */
 function appServer(widget) {
@@ -40,7 +42,7 @@ function appServer(widget) {
       }
       if (at.endsWith('/main-chat/open')) return json(200, { session_id: 'main' });
       if (at === '/sessions') return json(200, { sessions: SESSIONS });
-      const session = [...SESSIONS, EMPTY].find((item) => at === '/sessions/' + item.id);
+      const session = [...SESSIONS, EMPTY, ARCHIVED].find((item) => at === '/sessions/' + item.id);
       if (session) return json(200, { session, messages: [], runs: [], last_seq: 0, access: { can_send: true, can_control: true, can_manage_queue: true } });
       return json(404, {});
     }
@@ -285,5 +287,57 @@ test('a box without a height gets one, on a phone too; a missing box leaves the 
   await onWebsite({ attributes: 'data-target="#nowhere"', box: '' }, async ({ shell, launch }) => {
     await launch();
     assert.equal(await shell.isVisible(), true, 'the floating window');
+  });
+});
+
+test('a chat archived meanwhile does not open again on the next page', async () => {
+  await onWebsite({ widget: { layout: 'panel' } }, async ({ visit, frame, launch }) => {
+    await launch();
+    await choose(frame, 'archived');
+    await frame.locator('#chat-panel[data-session="archived"]').waitFor({ state: 'attached' });
+    await visit('/two');
+    await frame.locator('#chat-panel[data-session="main"]').waitFor({ state: 'attached' });
+  });
+});
+
+test('removed while it still loads, the widget gives the page its full width back', async () => {
+  await onWebsite({ widget: { layout: 'panel' } }, async ({ page, pageWidth, launch, frame }) => {
+    await launch();
+    await frame.locator('.composer-input').waitFor();
+    assert.equal(await pageWidth(), 880);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route('**/descriptor?**', async (route) => { await held; await route.continue().catch(() => {}); });
+    await page.goto(new URL('/two', page.url()).href);
+    await page.locator('html[data-webagent-panel]').waitFor({ state: 'attached' });
+    assert.equal(await pageWidth(), 880, 'the room is made before the widget is there');
+    await page.evaluate(() => window.WebAgentWidget.destroy());
+    await page.locator('html:not([data-webagent-panel])').waitFor({ state: 'attached' });
+    assert.equal(await pageWidth(), 1280);
+    release();
+    await page.waitForTimeout(300);
+    assert.equal(await pageWidth(), 1280, 'nor does the late answer take it again');
+  });
+});
+
+test('a hover text leaves the frame as it is, and the chat list asks for the website layout\'s rows', async () => {
+  await onWebsite({}, async ({ page, frame, launch }) => {
+    const lists = [];
+    page.on('request', (request) => { const url = new URL(request.url()); if (url.searchParams.has('groups')) lists.push(url.searchParams.get('profile')); });
+    await launch();
+    await choose(frame, 'second');
+    const size = () => page.locator('iframe').evaluate((item) => { const box = item.getBoundingClientRect(); return [box.width, box.height].map(Math.round); });
+    const before = await size();
+    const title = frame.locator('.chat-session-title');
+    await title.evaluate((item) => item.setAttribute('title', 'What this button does'));
+    await page.mouse.move(5, 5);
+    await title.hover();
+    await frame.getByRole('tooltip').waitFor();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await size(), before, 'the website beside the chat stays free to press');
+    await title.click();
+    await frame.locator('.chat-shelf').waitFor();
+    for (let i = 0; i < 50 && !lists.length; i += 1) await page.waitForTimeout(100);
+    assert.ok(lists.length && lists.every((profile) => profile === 'widget'), JSON.stringify(lists));
   });
 });

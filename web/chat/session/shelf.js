@@ -69,14 +69,14 @@ const agentList = (body) => (Array.isArray(body) ? body : body.agents || [])
 const drawnGroups = (mode) => (mode === 'section' ? ['main', ...readOpenSections()] : ['list']);
 
 /** Fetches ahead what the shelf opens on: its styles, the agents and the first rows. */
-export async function prefetchShelf({ agentId, request = api, agents = null }) {
+export async function prefetchShelf({ agentId, request = api, agents = null, profile }) {
   addShelfStyles();
   if (agents) {
     await loadSidebar();
     if (!lastRoster) lastRoster = agentList(await agents());
   }
   const scope = agents ? { without: hiddenAgents(savedAgents()) } : { agent: agentId };
-  if (!keptGroups(request, scope)) keepGroups(request, scope, await readGroups(request, scope, drawnGroups(readMode())));
+  if (!keptGroups(request, scope)) keepGroups(request, scope, await readGroups(request, scope, drawnGroups(readMode()), { profile }));
 }
 
 /** Adds the session list stylesheets the shelf's rows use, once per page. */
@@ -143,9 +143,10 @@ export function closeShelf() {
  * the account's agents; `startAgent(agentId, item)` opens the chosen one's session on that agent's
  * surface. Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts
  * for that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
- * window instead of over the whole page.
+ * window instead of over the whole page. `profile` is the layout the rows' menu and swipe buttons follow (the
+ * app's desktop or mobile one when left out).
  */
-export function openShelf({ agentId, current, select, trigger, request = api, agents = null, startAgent = null, agentMeta = null, container = null }) {
+export function openShelf({ agentId, current, select, trigger, request = api, agents = null, startAgent = null, agentMeta = null, container = null, profile }) {
   if (open) return;
   addShelfStyles();
   const supportsFilter = typeof agents === 'function';
@@ -1014,7 +1015,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     }
     const read = async (keys) => {
       const most = Math.max(PAGE_SIZE, ...keys.map((key) => groups[key]?.rows?.length || 0));
-      const page = await readGroups(request, scope, keys, { limit: Math.min(MOST_ROWS, most) });
+      const page = await readGroups(request, scope, keys, { limit: Math.min(MOST_ROWS, most), profile });
       if (run !== generation) return false;
       const play = watchPlaces(list);
       adopt(page);
@@ -1045,7 +1046,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const run = generation;
     let wait = 0;
     try {
-      const page = await readGroups(request, scopeNow(), [key], { offset: group.rows ? group.next : 0 });
+      const page = await readGroups(request, scopeNow(), [key], { offset: group.rows ? group.next : 0, profile });
       const answer = page.groups[key];
       // Dropped when the shelf was read again meanwhile; the line, watched again below, asks anew.
       if (run === generation && groups[key] === group) {
