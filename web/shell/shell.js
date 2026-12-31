@@ -654,13 +654,18 @@ const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)'
 const viewElement = (view) => document.getElementById(view === 'chat' ? 'chat-view' : 'content');
 
 const chatSurface = () => (phoneNow() ? document.querySelector('.chat-page') : document.getElementById('chat-panel'));
+/** The agent of the chat on screen. A chat opened without naming one is the app's own agent's. */
+function shownChatAgent() {
+  const chat = chatSurface()?.dataset;
+  return chat?.chatAgent || window.__webagentChatAgent || (chat?.chatMount ? 'shared_default' : '');
+}
 /** Shows the address of the page and the conversation that are open; adds no history entry. */
 function showAddress() {
   const url = new URL(window.location.href);
   // A computer opened by a chat's link keeps the chat's address until another page is chosen.
   if (url.hash.startsWith('#/')) state.chatLink = false;
   const beside = state.chatLink && !phoneNow() && state.route === '/sessions';
-  const chatAgent = chatSurface()?.dataset.chatAgent || window.__webagentChatAgent || '';
+  const chatAgent = shownChatAgent();
   if (!beside || shortNameOf(chatAgent)) {
     const next = shownAddress(url.href, { route: beside ? '/chat' : state.route, nameOf: shortNameOf, chatAgent, session: sessionInAddress(url.href) });
     if (next !== url.pathname + url.search + url.hash) history.replaceState(history.state, '', next);
