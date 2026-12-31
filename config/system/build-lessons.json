@@ -646,6 +646,46 @@
       "approved_by": "Live preview build",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "app-file-test-skip-class",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_build_audit*.py"
+      ],
+      "errors": [
+        "belongs in GATE_WHOLE_TREE"
+      ],
+      "hint": "A Python test that reads abilities/ or other app files and imports a broker module fails the broker's first, small test run. Skip the class when the folder is absent (see test_build_audit_dispute_app.py), then run check=python_test gate.",
+      "evidence": [
+        "job:bd5f9848",
+        "task:known-issues-rules"
+      ],
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30",
+      "state": "active"
+    },
+    {
+      "id": "root-readme-full-build",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "README.md"
+      ],
+      "hint": "Changing the root README.md makes the release a full app build. Leave it out of a docs, ability or broker release, and correct it in the next app release that builds anyway.",
+      "evidence": [
+        "job:6f32fbad",
+        "task:broker-docs-current"
+      ],
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30",
+      "state": "active"
     }
   ]
 }
