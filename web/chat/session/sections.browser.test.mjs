@@ -334,14 +334,10 @@ try {
     await page.waitForTimeout(100);
     await page.evaluate(() => { window.calls = []; });
     await modeButton.click();
-    // Its only heading is Settled, closed, below the active sessions.
-    assert.deepEqual(await headKeys(), ['settled']);
-    assert.equal(await head('settled').getAttribute('aria-expanded'), 'false');
+    // Active sessions only, without headings: the settled one is in the section view.
+    assert.deepEqual(await headKeys(), []);
     assert.equal(await page.locator('.chat-shelf-row[data-id="set"]').count(), 0);
     assert.ok(await page.locator('.chat-shelf-row').count() > 0);
-    await head('settled').click();
-    await page.waitForFunction(() => document.querySelector('.chat-shelf-section-rows .chat-shelf-row[data-id="set"]'));
-    await head('settled').click();
     assert.equal(await page.evaluate(() => localStorage.getItem('v3:sessions-mode')), 'list');
     assert.equal(await modeButton.getAttribute('aria-pressed'), 'false');
     assert.equal(await modeButton.getAttribute('title'), 'List view — switch to section view');

@@ -205,8 +205,10 @@
   opacity: 0;
 }
 
-/* The row that was just changed passes over the ones it crosses. */
-.chat-shelf-swipe.is-moving { z-index: 4; }
+/* The row that was just changed passes over the ones it crosses, and under the headings (3). */
+.chat-shelf-swipe.is-moving { z-index: 2; }
+/* The rows of a section being closed, on their way behind its heading (row-motion.js). */
+.chat-shelf-leaving { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
 
 /* Rename: an expanding composer grows over the row from its right edge. */
 .chat-shelf-swipe.is-renaming .chat-shelf-row {
@@ -342,7 +344,7 @@
 }
 
 /* ── Sections ─────────────────────────────────────────────────────────
-   One scroll flow: Main Chats, then the visible sections (list mode: the list, then Settled). Every header stays on screen: the ones
+   One scroll flow: Main Chats, then the visible sections (list mode: the list alone). Every header stays on screen: the ones
    scrolled past stack at the top, the ones still to come at the bottom (layoutStickySections);
    when the content fits the bottom group hugs the bottom of the shelf. */
 .chat-shelf-list { display: flex; flex-direction: column; }
@@ -350,7 +352,7 @@
 /* A stuck header rests on the list's padding, which would show rows under the lowest one. */
 /* Without a header the last row keeps its distance. */
 .chat-shelf-list:has(.chat-shelf-section-head) { padding-bottom: 0; }
-.chat-shelf-sections { flex: 1 0 auto; display: flex; flex-direction: column; }
+.chat-shelf-sections { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; }
 .chat-shelf-section-head {
   display: flex;
   align-items: center;

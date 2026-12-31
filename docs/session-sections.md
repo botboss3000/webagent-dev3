@@ -22,8 +22,8 @@ classification so both lists agree.
 - Both lists show a toggle button with the current mode's icon (`sections` or `list`):
   `.chat-shelf-mode` in the shelf header and `#sessions-mode-toggle` on the Sessions page. The
   other view is drawn at once from the rows already read, from the top of the list.
-- The shelf's list view adds a closed **Settled** group at the bottom once a session is settled;
-  the list above leaves those out. The Sessions page's list view has no such group.
+- The shelf's list view shows active sessions only, without headings: settled and archived ones are
+  in the section view.
 
 ## Whose sessions the shelf shows
 
@@ -57,7 +57,7 @@ read each second for up to 20 seconds instead of showing that error, and never a
 
 Settle, archive, pin and rename change the shelf before the server answers: the row glides to its
 new place, or into the heading of a closed section (`row-motion.js`; nothing moves with reduced
-motion). A refusal takes it back and shows why.
+motion). A row on its way passes behind the headings. A refusal takes it back and shows why.
 
 A long press or right-click on a section's heading offers **Settle all** and **Archive all**, on
 Settled **Un-settle all** and Archive all, on Archived **Un-archive all**, on Working only Archive
@@ -68,6 +68,13 @@ page repeats it, naming the failed ones in `skip`, until nothing is left. The ap
 menu too, for its own agent's sessions. The Sessions page offers
 the same, except while a search or the flag filter hides part of the section. Websites have neither
 the menu nor the route.
+
+## Swiping a row
+
+A row swiped left shows its buttons, swiped right it hides them: with a finger, or with two fingers
+on a touchpad (`wheel` events in `shelf.js`). A finger that pulls past the buttons in the section view
+presses the first one on release; a touchpad never does, because it does not tell when the fingers are
+lifted. An up-down move scrolls the list.
 
 ## The six sections
 

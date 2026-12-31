@@ -146,7 +146,8 @@ async function resume() {
 /** Bearer requests in the shape the chat client expects; a 401 drops the credential. */
 async function request(path, method = 'GET', body) {
   if (credential && Date.now() / 1000 >= expires && !authBusy) await refresh();
-  if ((engaged || method !== 'GET') && !authBusy) await ensureAuthenticated();
+  // A request the sign-in makes itself never waits for that sign-in.
+  if ((engaged || method !== 'GET') && !authBusy && !admitting && !refreshing) await ensureAuthenticated();
   if (!credential || Date.now() / 1000 >= expires) throw Error('Type /login to sign in, or send a message to chat as a guest');
   const response = await fetch('/api/v3' + path, {
     method, credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + credential },
@@ -451,11 +452,18 @@ async function connected(value, joined = '') {
   emit('authentication', { connected: true, is_guest: !!identity.is_guest });
 }
 
-async function guest() {
-  if (authBusy) throw Error('Connection is pending');
+// The guest sign-in in flight: a request made while the visitor types may have started it, and the
+// first message then waits for it instead of being refused.
+let admitting = null;
+function guest() {
+  if (admitting) return admitting;
+  if (authBusy) return Promise.reject(Error('Connection is pending'));
   authBusy = true;
-  try { await connected(await publicRequest('/embed/' + encodeURIComponent(agentId) + '/guest', { origin: hostOrigin, browser_id: browserId() })); }
-  finally { authBusy = false; }
+  admitting = (async () => {
+    try { await connected(await publicRequest('/embed/' + encodeURIComponent(agentId) + '/guest', { origin: hostOrigin, browser_id: browserId() })); }
+    finally { authBusy = false; admitting = null; }
+  })();
+  return admitting;
 }
 
 /** Renews an expired or revoked credential from the resume token, once at a time. */
@@ -465,6 +473,9 @@ function refresh() {
 }
 
 async function ensureAuthenticated() {
+  // One under way: its credential is there before its chat can take a message, so wait for the whole of it.
+  // Looked at again after each wait, so a second caller joins the sign-in that followed.
+  while (admitting || refreshing) await (admitting || refreshing);
   if (credential && Date.now() / 1000 < expires) return;
   if (await refresh()) return;
   if (!(access.guest_access && descriptor.visitors)) throw Object.assign(Error('Sign in to send your message'), { signIn: true });

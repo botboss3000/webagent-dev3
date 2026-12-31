@@ -9,7 +9,7 @@
 // The heading's mode button switches between section mode (session/sections.js: Main Chats above
 // six status sections, every section header kept on screen, settle/archive marks on hover and in
 // the swipe strip with an overswipe that acts on the first button) and list mode (every active
-// session, with a closed Settled group at the bottom once one is settled). Only the groups' counts
+// session that isn't settled). Only the groups' counts
 // and their first rows are read (shelf-pages.js); more rows load as the list is scrolled to them.
 // A change shows at once: the row glides to its new place (row-motion.js) while the server saves
 // it, and goes back if the save is refused. A long press or right-click on a section's heading
@@ -17,7 +17,8 @@
 // On a touch screen a row swiped left slides aside to show the buttons its agent's design names
 // (Pin, Rename and Archive unless changed; at most three fit), which follow the finger in from
 // the right edge. Rename opens an expanding composer over the row with the session's name;
-// Archive asks for a second tap, as the right-click menu does.
+// Archive asks for a second tap, as the right-click menu does. Two fingers sideways on a touchpad
+// move a row the same way, but never press a button by themselves.
 
 import { api } from '../../shell/api.js';
 import { ALL_GROUPS, MOST_ROWS, PAGE_SIZE, keepGroups, keptGroups, readGroups } from './shelf-pages.js';
@@ -46,6 +47,8 @@ const ACTION_W = 72;
 const SWIPE_LOCK_PX = 10;
 // How far past fully open a section-mode swipe arms its first button, in CSS px.
 const OVER_W = 24;
+// A touchpad does not tell when the fingers are lifted: its swipe ends after this pause.
+const WHEEL_END_MS = 120;
 // How long the shelf waits after a page of rows could not be read before it asks again.
 const READ_AGAIN_MS = 3000;
 
@@ -278,6 +281,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     filterMenu = null;
     filterMenuBox = null;
     clearInterval(timer);
+    clearTimeout(wheelTimer);
     moreObserver.disconnect();
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
@@ -298,6 +302,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   const openWraps = new Set();
   const openSwipeIds = new Set();
   let swipeEndedAt = 0;
+  let wheelTimer = 0;
   const widthOf = (wrap) => wrap.querySelectorAll('.chat-shelf-swipe-btn').length * ACTION_W;
   const setSwipeX = (wrap, x) => wrap.style.setProperty('--swipe-x', x + 'px');
   const itemOf = (wrap) => findItem(wrap.dataset.id);
@@ -409,6 +414,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }
   list.addEventListener('pointerdown', (event) => {
     if (event.pointerType !== 'touch') return;
+    endSwipe();
     const wrap = event.target.closest('.chat-shelf-swipe');
     if (!wrap || !widthOf(wrap) || wrap.classList.contains('is-renaming') || event.target.closest('.chat-shelf-swipe-actions, .chat-shelf-marks')) return;
     const base = wrap.dataset.swipeRow === 'open' ? -widthOf(wrap) : 0;
@@ -449,11 +455,12 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }, { passive: true });
   const endSwipe = () => {
     if (!swipe) return;
-    const { wrap, locked, dir, x, section, over } = swipe;
+    const { wrap, locked, dir, x, section, over, wheel } = swipe;
+    clearTimeout(wheelTimer);
     swipe = null;
     if (!locked) return;
     wrap.classList.remove('is-dragging');
-    swipeEndedAt = Date.now();
+    if (!wheel) swipeEndedAt = Date.now();
     if (section) {
       wrap.classList.remove('is-overswiping', 'is-overswipe-armed');
       wrap.style.removeProperty('--overswipe');
@@ -472,6 +479,32 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   };
   list.addEventListener('pointerup', endSwipe, { passive: true });
   list.addEventListener('pointercancel', endSwipe, { passive: true });
+  // The touchpad's sideways swipe: the row follows the fingers and settles once they rest. It keeps
+  // its row until then, whatever the pointer is over; an up-down move scrolls the list.
+  let sideways = 0;
+  list.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || (swipe && !swipe.wheel)) return;
+    const dx = -event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1);
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.2) { sideways = 0; endSwipe(); return; }
+    // Also where no row moves: the browser would go back or forward a page.
+    event.preventDefault();
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => { sideways = 0; endSwipe(); }, WHEEL_END_MS);
+    if (!swipe) {
+      const wrap = event.target.closest('.chat-shelf-swipe');
+      if (!wrap || !widthOf(wrap) || wrap.classList.contains('is-renaming')) return;
+      sideways += dx;
+      const base = wrap.dataset.swipeRow === 'open' ? -widthOf(wrap) : 0;
+      if (Math.abs(sideways) < SWIPE_LOCK_PX || (sideways > 0 && base === 0)) return;
+      swipe = { wrap, x: base, dir: Math.sign(sideways), turned: 0, locked: true, wheel: true };
+      wrap.classList.add('is-dragging');
+    }
+    // A small step back is the fingers' own wobble, not a change of mind.
+    swipe.turned = Math.sign(dx) === swipe.dir ? 0 : swipe.turned + dx;
+    if (Math.abs(swipe.turned) >= 4) { swipe.dir = Math.sign(dx); swipe.turned = 0; }
+    swipe.x = Math.max(-widthOf(swipe.wrap), Math.min(0, swipe.x + dx));
+    setSwipeX(swipe.wrap, swipe.x);
+  }, { passive: false });
 
   const choose = (item) => { done(); select(item); };
   list.addEventListener('click', (event) => {
@@ -625,11 +658,10 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   let groups = {};
   // Each listed agent's session menu and swipe buttons: a row follows its own agent.
   let controls = {};
-  // In list mode the Settled group starts closed each time the shelf opens.
-  let settledOpen = false;
-  const isOpen = (key) => (mode === 'section' ? readOpenSections().includes(key) : settledOpen);
+  const isOpen = (key) => readOpenSections().includes(key);
   const leadKey = () => (mode === 'section' ? 'main' : 'list');
-  const sectionKeys = () => (mode === 'section' ? SECTION_KEYS : ['settled']);
+  // List mode has no headings; settled and archived sessions are in section mode only.
+  const sectionKeys = () => (mode === 'section' ? SECTION_KEYS : []);
   const shownKeys = () => [leadKey(), ...sectionKeys().filter(isOpen)];
   function findItem(id) {
     for (const key of ALL_GROUPS) {
@@ -857,7 +889,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   function toggleSection(key, head) {
     if (isOpen(key) && goToSection(list, head)) return;
     const hadFocus = document.activeElement === head;
-    moveRows(() => { if (mode === 'section') toggleOpenSection(key); else settledOpen = !settledOpen; }, { settle: () => {
+    moveRows(() => toggleOpenSection(key), { settle: () => {
       const now = list.querySelector('.chat-shelf-section-head[data-section="' + key + '"]');
       if (!now) return;
       keepHeaderInView(list, now, { expanded: isOpen(key) });
@@ -867,7 +899,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }
   /** Changes the rows, redraws, and lets every row glide from its old place to the new one. */
   function moveRows(change, { settle = () => {}, over = null } = {}) {
-    const play = watchPlaces(list, shelf);
+    const play = watchPlaces(list);
     change();
     draw();
     settle();
@@ -897,7 +929,8 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       status.textContent = !Object.keys(groups).length ? 'Loading sessions…'
         : agentFilter !== null ? 'No sessions for this agent yet.'
           : severalAgents() && !sorted().starred.length ? 'No agent is starred. Open the list above and choose Show more to star one.'
-            : 'No sessions yet.';
+            : mode === 'list' && (groups.settled?.count || groups.archived?.count) ? 'No active sessions. Settled and archived ones are in the section view.'
+              : 'No sessions yet.';
       return;
     }
     const content = document.createElement('div');
@@ -959,7 +992,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       const most = Math.max(PAGE_SIZE, ...keys.map((key) => groups[key]?.rows?.length || 0));
       const page = await readGroups(request, scope, keys, { limit: Math.min(MOST_ROWS, most) });
       if (run !== generation) return false;
-      const play = watchPlaces(list, shelf);
+      const play = watchPlaces(list);
       adopt(page);
       keepGroups(request, scope, { groups, flags: page.flags, controls });
       if (lookOf() === drawn && list.querySelector('.chat-shelf-row')) return true;
