@@ -541,6 +541,28 @@
       "approved_by": "Shelf repairs",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "guest-access-own-agent",
+      "hint": "Guest or visitor access? Test it with an agent of its own (admin_agent): shared_default lets every guest in. For Connect, follow the window: challenge, GET challenges/{id}, authorize, redeem.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "src/api/embed.rs",
+        "crates/modules/access/app/src/website_return.rs",
+        "crates/modules/access/app/src/guest_rules.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:4f5d6eae",
+        "job:01e459fc"
+      ],
+      "state": "active",
+      "approved_by": "Shared conversation feature review",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
