@@ -1,6 +1,6 @@
 {
   "name": "mcp_call_tool",
-  "description": "Call an explicitly permitted remote MCP tool. May modify external systems; never replay uncertain effects. Uses the agent owner's connections and stored credentials: anyone allowed this tool acts with the owner's connection.",
+  "description": "Call an explicitly permitted remote MCP tool. May modify external systems; never replay uncertain effects. Each connection runs on the credential of the person who added it: anyone allowed this tool acts with it.",
   "strict": false,
   "effect": "write",
   "record": "ledger_guarded",

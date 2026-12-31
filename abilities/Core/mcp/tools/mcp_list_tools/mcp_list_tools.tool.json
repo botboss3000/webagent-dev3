@@ -1,6 +1,6 @@
 {
   "name": "mcp_list_tools",
-  "description": "Read the explicitly permitted schemas for one enabled MCP connection. Uses the agent owner's connections and stored credentials: anyone allowed this tool acts with the owner's connection.",
+  "description": "Read the explicitly permitted schemas for one enabled MCP connection. Each connection runs on the credential of the person who added it: anyone allowed this tool acts with it.",
   "effect": "read",
   "record": "disposable",
   "default_policy": {
