@@ -66,6 +66,12 @@ checked like a `hop`:
 - Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
   typing, Off for the rest; there are no rows to set them yet. An approval for another browser does not count here.
 
+### A link to it
+
+Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (`page-link.js`): `/app?tab=agents&agent=<id>&agentView=browser&page=<address>`. The agent puts it in
+its reply. Pressed in the app, it shows the open tab with that address in the same window. In a new window or on another device, which has a
+browser of its own, it opens the address there, without the first one's sign-ins. Only `http` and `https` addresses are opened.
+
 ### Websites
 
 The agent opens only its allowed sites and those the person allowed through `request_site`, never a blocked one or the app itself. The rules come
@@ -127,7 +133,8 @@ A website that blocks the worker for 20 seconds is ended and the browser starts 
 
 Cookies and website data are kept only on the device, encrypted, separately for each person and agent (`store.js`,
 IndexedDB `agent-browser`). The key is one the browser does not let scripts read out. They stay after signing out, and
-only the same person sees them again; **Clear browsing data** on the page deletes them. A private window keeps
+only the same person sees them again. The address of the page that is open is kept in the same way, and opened again when the app was reloaded; only
+once it had finished loading, so a website that breaks the browser or the tab is not opened again and again. **Clear browsing data** on the page deletes them. A private window keeps
 nothing. Downloaded files wait in the worker, at most 20 and 100 MB, until the person saves them or the browser ends.
 
 ## Page policy
@@ -151,6 +158,6 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `agent-rules.test.mjs` (which presses ask, which websites open), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
+`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `agent-rules.test.mjs` (which presses ask, which websites open), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

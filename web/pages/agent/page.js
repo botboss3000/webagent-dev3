@@ -64,7 +64,9 @@ export function render(host, ctx) {
     const note = document.createElement('p');
     note.className = 'card-note';
     note.textContent = 'This agent page could not load: ' + error.message;
-    host.append(note);
+    const again = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm', textContent: 'Try again' });
+    again.addEventListener('click', () => { host.replaceChildren(); render(host, ctx); });
+    host.append(note, again);
   });
 }
 
@@ -109,7 +111,15 @@ async function show(host, ctx) {
       return;
     }
   }
-  const pages = (await loadAgentPages()).filter(allowed);
+  const waiting = Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The app is restarting. This page opens when it is back…' });
+  waiting.setAttribute('role', 'status');
+  let pages;
+  try {
+    pages = (await loadAgentPages({ onWait: () => { if (!frame.isConnected) throw Error('left'); frame.append(waiting); } })).filter(allowed);
+  } catch (error) {
+    if (frame.isConnected) throw error;
+  } finally { waiting.remove(); }
+  if (!frame.isConnected) return; // the person went to another page meanwhile
   if (!pages.length) throw Error('no pages are available for this agent');
   const selected = pages.find((page) => page.id === requested);
   if (!selected) {

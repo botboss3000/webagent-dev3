@@ -5,6 +5,7 @@
 import { isLiveRunStatus } from '../../../chat/core/run-status.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { csrf } from '../../../shell/api.js';
+import { linkTo, readLink, want } from './page-link.js';
 import { keep, readKept } from './store.js';
 
 /** How long a question to the person stays; the server waits two minutes for a result. */
@@ -52,8 +53,37 @@ async function work(agentId, userId, call) {
   try { result = await perform(agentId, userId, call); }
   catch (error) { result = { error: error?.message || String(error), started: error?.started === true }; }
   if (!result) return;
+  // Reading and scrolling follow another call, which gave the link already.
+  if (result.output && !['read', 'scroll', 'close'].includes(call.args.action)) {
+    result.output.page_link = linkTo(agentId, result.output.url);
+    if (/^https?:/.test(result.output.url)) result.output.page_link_note = 'The page is open in the app on the person\'s device now. After opening a page for them, or when they ask to see it, give them the newest page_link, unchanged, as a Markdown link.';
+  }
   const { status } = await send(agentId, '/result', { id: call.id, ...result });
   if (status === 413) await send(agentId, '/result', { id: call.id, error: 'The page has too much to send at once.', started: true });
+}
+
+// A window opened by such a link: its address is read here, before followLinks takes it out.
+const opened = readLink(window.location.href);
+if (opened?.url) want(opened);
+
+/** Links in chat messages open a new window, which would start an empty browser: these stay here. */
+function followLinks(userId) {
+  // Taken once: a reload later shows the page that is open then, not the link's again.
+  const here = new URL(window.location.href);
+  if (readLink(here.href)?.url) {
+    here.searchParams.delete('page');
+    window.history.replaceState(window.history.state, '', here.href);
+  }
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = readLink(event.target.closest?.('a[href]')?.href || '');
+    if (!link) return;
+    event.preventDefault();
+    want(link);
+    const hash = `#/agents/${encodeURIComponent(link.agentId)}/browser`;
+    if (window.location.hash !== hash) window.location.hash = hash;
+    else void import('./page.js').then((page) => page.arriveAt(link.agentId, userId)).catch((error) => console.warn('browser:', error?.message));
+  });
 }
 
 /** Starts it for the signed-in person; `agents()` lists their agents as the shell knows them. */
@@ -95,6 +125,7 @@ export function linkAgentBrowser({ userId, agents }) {
     if (next.live) void follow(next.agentId);
   }
 
+  followLinks(userId);
   document.addEventListener('chat:session', ({ target, detail }) => update(target, { agentId: String(detail.session?.agent_id || '') }));
   document.addEventListener('chat:runs', ({ target, detail }) => update(target, { live: (detail.runs || []).some((run) => isLiveRunStatus(run.status)) }));
   document.addEventListener('agent-browser:shown', ({ detail }) => {

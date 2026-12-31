@@ -2,6 +2,7 @@
 // while the person is in the chat or on another page, and is there again on return. One runs at a
 // time; opening another agent's stops it, with its cookies kept for next time.
 import { mountPageAssets } from '../../../shell/page-assets.js';
+import { takeWanted } from './page-link.js';
 import { createBrowserView } from './view.js';
 
 let running = null;
@@ -29,6 +30,12 @@ export async function browserForAgent(agentId, userId) {
   return browserOf(agentId, userId);
 }
 
+/** A link was pressed while the page it leads to is shown already. */
+export async function arriveAt(agentId, userId) {
+  const view = await browserOf(agentId, userId);
+  await view?.arrive(takeWanted(agentId));
+}
+
 /** Shows this person's browser with the agent in `host`. */
 export async function renderBrowser(host, { agentId, userId }) {
   await mountPageAssets(host, import.meta.url, { css: ['browser.css'] });
@@ -36,4 +43,5 @@ export async function renderBrowser(host, { agentId, userId }) {
   if (!view || !host.isConnected) return;
   host.append(view.element);
   document.dispatchEvent(new CustomEvent('agent-browser:shown', { detail: { agentId, element: view.element } }));
+  void view.arrive(takeWanted(agentId));
 }

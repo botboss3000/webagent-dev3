@@ -374,6 +374,15 @@ const agent = createAgent({
 const commands = {
   agent: agent.run,
   open: ({ url }) => openPage(theirs(active), url),
+  // A link or a return to the page: shows the tab that is there already, else opens the address.
+  visit: ({ url, ifEmpty = false }) => {
+    const unused = !active.navigating && /^about:/.test(active.tab.url());
+    if (ifEmpty && (tabs.length > 1 || !unused)) return { ok: true };
+    const there = tabs.find(({ tab }) => !tab.isDisposed() && tab.url() === url);
+    if (there) { commands.tab(there); return { ok: true }; }
+    if (!unused) commands.newTab();
+    return openPage(theirs(active), url);
+  },
   back: traverse(-1),
   forward: traverse(1),
   reload: () => { const entry = theirs(active); return travel(entry, (options) => entry.tab.reload(options)); },

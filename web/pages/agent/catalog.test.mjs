@@ -28,6 +28,13 @@ test('operator pages show only to managers; the Dashboard is the landing page',a
  assert.equal(landingPage(pages).id,'dashboard');
  assert.equal(landingPage(pages.filter(p=>p.id!=='dashboard')).id,'chat-designer');
 });
+test('a restarting app is asked again, a refusal is not',async()=>{
+ const answers=[null,{ok:false,status:502},{ok:true,json:async()=>catalog}];let waits=0;
+ globalThis.fetch=async()=>{const next=answers.shift();if(!next)throw Error('offline');return next;};
+ assert.ok((await loadAgentPages({onWait:()=>waits++})).length);assert.equal(waits,2);
+ let asked=0;globalThis.fetch=async()=>{asked++;return {ok:false,status:404};};
+ await assert.rejects(loadAgentPages(),/unavailable/);assert.equal(asked,1);
+});
 test('invalid catalog types, versions, duplicates and scope fail closed',async()=>{
  for(const change of [
  c=>c.version=1,

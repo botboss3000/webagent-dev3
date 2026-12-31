@@ -3,10 +3,22 @@
 // The agent pages: catalog.json lists them (id, title, description, icon, order, panelId, type); the
 // sidebar and the agent page read them from here. Operator pages ("operator": true) show only to the
 // agent's managers; the server refuses everyone else as well.
-export async function loadAgentPages() {
-  const response = await fetch(new URL('./catalog.json', import.meta.url), { cache: 'no-store' });
-  if (!response.ok) throw Error('Agent page catalog unavailable');
-  const catalog = await response.json();
+// A release restarts the app for about half a minute, so a list that does not come is asked for again.
+const WAITS = [500, 1500, 3000, 5000, 10_000, 15_000, 20_000];
+async function readCatalog(onWait) {
+  for (const wait of [...WAITS, 0]) {
+    const response = await fetch(new URL('./catalog.json', import.meta.url), { cache: 'no-store' }).catch(() => null);
+    if (response?.ok) return response.json();
+    if (!wait || (response && response.status < 500)) break;
+    onWait?.();
+    await new Promise((done) => { setTimeout(done, wait); });
+  }
+  throw Error('Agent page catalog unavailable');
+}
+
+/** `onWait` is called each time the app does not answer and is asked again. */
+export async function loadAgentPages({ onWait } = {}) {
+  const catalog = await readCatalog(onWait);
   if (catalog.version !== 2) throw Error('Unsupported agent page catalog version');
   const ids = new Set();
   const types = new Set(['agent_configuration', 'sessions', 'create']);

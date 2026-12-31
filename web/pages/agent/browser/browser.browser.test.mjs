@@ -1,7 +1,7 @@
 // Browser fixture: the Browser page of an agent inside the shell's own frame, with a stand-in for the
 // browser's worker (the real engine is not in the source tree). Checks what the person sees and what
 // reaches the worker: size, address bar, mouse, touch and typing, tabs, files, questions, leaving and
-// coming back, one browser at a time, starting again, and the agent's calls (agent-link.js). SHOTS=<folder> keeps pictures.
+// coming back, one browser at a time, starting again, a link to the page, the app restarting, and the agent's calls (agent-link.js). SHOTS=<folder> keeps pictures.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,21 +17,25 @@ self.onmessage = ({ data }) => {
   new BroadcastChannel('told').postMessage(data.type === 'start' ? { ...data, canvas: null } : data);
   if (data.type === 'start') {
     const paper = data.canvas.getContext('2d'); paper.fillStyle = '#ddd'; paper.fillRect(0, 0, 9999, 9999);
-    if (data.agent === 'broken') return post('failed', { text: 'This server could not get the browser. Try again in a few minutes.' });
+    const asked = data.agent === 'broken' && new XMLHttpRequest();
+    if (asked) { asked.open('GET', '/mended', false); asked.send(); }
+    if (asked && asked.responseText !== 'true') return post('failed', { text: 'This server could not get the browser. Try again in a few minutes.' });
     // Like the real one, it takes a moment, in which the page gets its final size.
     setTimeout(() => { post('ready'); post('state', { state }); }, 500); return;
   }
   if (data.type === 'input') return;
   const { id, name, args } = data;
-  if (name === 'open') {
+  if (name === 'visit' && args.ifEmpty && state.url !== 'about:blank') return post('done', { id, value: { ok: true } });
+  if (args?.url?.includes('/slow')) { state = { ...state, url: args.url, loading: true }; post('state', { state }); state = { ...state, loading: false }; return post('done', { id, value: { ok: true } }); }
+  if (name === 'open' || name === 'visit') {
     const say = new URL(args.url).searchParams.get('say');
-    if (say) for (const message of JSON.parse(say)) post(message.type, message);
+    if (say && name === 'open') for (const message of JSON.parse(say)) post(message.type, message);
     state = { ...state, url: args.url, title: 'A page', back: true }; post('state', { state });
   }
   if (name === 'newTab') { state = { ...state, tabs: [{ id: 1, title: 'A page with a very long title that does not fit', active: false }, { id: 2, title: '', active: true }] }; post('state', { state }); }
   const { call, yes, agreed } = args || {};
   if (name === 'agent') return post('done', { id, value: call.ask_sites && !agreed.length ? { ask: { site: 'site.example', title: 'Let the agent use site.example?', text: '', yes: 'Allow', no: 'No' } }
-    : call.args.ref === 1 && yes !== 'mark' ? { ask: { mark: 'mark', title: 'Press “Pay”?', text: 'On site.example.', yes: 'Allow once', no: 'No' } } : { output: { did: call.args.action } } });
+    : call.args.ref === 1 && yes !== 'mark' ? { ask: { mark: 'mark', title: 'Press “Pay”?', text: 'On site.example.', yes: 'Allow once', no: 'No' } } : { output: { did: call.args.action, ...(call.args.url ? { url: call.args.url } : {}) } } });
   const value = { open: { ok: !args?.url?.includes('blocked'), reason: 'navigation-failed', problem: 'blocked' }, back: { ok: true }, save: { storage: { cookies: [] }, asChrome: [] }, file: { name: 'a.pdf', bytes: new Uint8Array([1, 2]) }, selection: 'marked text' }[name] ?? true;
   post('done', { id, value });
 };`;
@@ -42,7 +46,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <body><div class="app"><div class="shell-body"><main id="content"><header class="content-head"><h1 id="page-title"></h1></header><div class="content-body" id="page-body"></div></main></div></div>
 <script type="module" src="/boot.js"></script>`;
 const BOOT = `import { render } from '/web/pages/agent/page.js';
-import { linkAgentBrowser } from '/web/pages/agent/browser/agent-link.js';
+import { linkAgentBrowser } from '/web/pages/agent/browser/agent-link.js?v=1'; // stamped, as the shell loads it
 const agents = ['one', 'two', 'broken'].map((id) => ({ id, name: id, canManage: id === 'one', browserControl: true }));
 linkAgentBrowser({ userId: 'u', agents: () => agents });
 const chat = document.body.appendChild(document.createElement('div'));
@@ -54,10 +58,12 @@ window.told = [];
 new BroadcastChannel('told').onmessage = ({ data }) => window.told.push(data);
 window.leave = () => document.getElementById('page-body').replaceChildren();
 window.go = (id) => { window.leave(); render(document.getElementById('page-body'), { route: '/agents/' + id + '/browser', me: { user_id: 'u' }, agents }); };
-window.go('one');`;
+window.go(new URLSearchParams(location.search).get('agent') || 'one');`;
 const types = { '.css': 'text/css', '.json': 'application/json', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
 // The app's side of the agent's calls: `work` gives what waits for the asking agent.
 const work = { waiting: [], asked: [], results: [], stopped: false };
+let restarting = 0;
+let mended = false;
 async function answerWork(step, req) {
   const parts = [];
   for await (const part of req) parts.push(part);
@@ -80,7 +86,9 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(answer));
     return;
   }
-  const made = { '/': ['text/html', PAGE], '/boot.js': [types['.js'], BOOT], [WORKER]: [types['.js'], FAKE] }[pathname];
+  if (pathname === '/mended') { res.end(String(mended)); return; }
+  if (restarting && pathname.endsWith('/agent/catalog.json')) { restarting--; res.statusCode = 502; res.end(); return; }
+  const made = { '/': ['text/html', PAGE], '/app': ['text/html', PAGE], '/boot.js': [types['.js'], BOOT], [WORKER]: [types['.js'], FAKE] }[pathname];
   try {
     if (made) { res.setHeader('content-type', made[0]); res.end(made[1]); return; }
     const file = path.resolve(root, '.' + pathname);
@@ -113,6 +121,8 @@ try {
 
     await page.goto(base);
     await ready();
+    await page.getByText('Nothing is open here.').waitFor();
+    await shot('empty');
     // The size is sent once more when the browser is ready: the page may have changed meanwhile.
     await told(() => {
       const { width, height } = document.querySelector('.agent-browser-stage').getBoundingClientRect();
@@ -120,6 +130,7 @@ try {
       return sent && Math.abs(sent.width - width) < 1 && Math.abs(sent.height - height) < 1;
     });
     await visit('site.example');
+    await page.getByText('Nothing is open here.').waitFor({ state: 'hidden' });
     await told(() => window.told.some((item) => item.name === 'open' && item.args.url === 'https://site.example'));
     await visit('two words');
     await told(() => window.told.some((item) => item.name === 'open' && item.args.url.endsWith('?q=two%20words')));
@@ -213,6 +224,27 @@ try {
     await page.evaluate(() => window.run('one', 'running'));
     call({ action: 'read' });
     assert.deepEqual((await result()).output, { did: 'read' });
+    // An opened page comes with a link; pressed here it leads to the page in this window.
+    call({ action: 'open', url: 'https://site.example/news' });
+    const { page_link: link } = (await result()).output;
+    assert.equal(link, base + '/app?tab=agents&agent=one&agentView=browser&page=https%3A%2F%2Fsite.example%2Fnews');
+    await page.evaluate((href) => {
+      const a = Object.assign(document.createElement('a'), { href, target: '_blank', textContent: 'See it', id: 'see' });
+      a.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
+      document.body.append(a);
+    }, link);
+    await page.locator('#see').click();
+    assert.equal(await page.evaluate(() => location.hash), '#/agents/one/browser');
+    await page.evaluate(() => window.go('one'));
+    await told(() => window.told.some((item) => item.name === 'visit' && item.args.url === 'https://site.example/news' && !item.args.ifEmpty));
+    // Pressed again with the page shown, it needs no other route.
+    const visits = () => page.evaluate(() => window.told.filter((item) => item.name === 'visit' && !item.args.ifEmpty).length);
+    const seen = await visits();
+    await page.locator('#see').click();
+    await page.waitForTimeout(300);
+    assert.equal(await visits(), seen + 1);
+    assert.equal(context.pages().length, 1, 'no other window');
+    await page.evaluate(() => { document.getElementById('see').remove(); window.leave(); });
     call({ action: 'click', ref: 1 });
     await card.getByText('Press “Pay”?').waitFor();
     await shot('agent-asks');
@@ -220,7 +252,7 @@ try {
     assert.match((await result()).error, /did not allow/);
     call({ action: 'click', ref: 1 });
     await card.getByRole('button', { name: 'Allow once' }).click();
-    assert.deepEqual((await result()).output, { did: 'click' });
+    assert.equal((await result()).output.did, 'click');
     // A run stopped while the person thought about it: nothing more happens.
     const pressed = () => page.evaluate(() => window.told.filter((item) => item.args?.yes === 'mark').length);
     const presses = await pressed();
@@ -234,9 +266,9 @@ try {
     // On somebody else's agent each website is agreed to once, and kept.
     call({ action: 'navigate' }, { ask_sites: true });
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
-    assert.deepEqual((await result()).output, { did: 'navigate' });
+    assert.equal((await result()).output.did, 'navigate');
     call({ action: 'navigate' }, { ask_sites: true });
-    assert.deepEqual((await result()).output, { did: 'navigate' });
+    assert.equal((await result()).output.did, 'navigate');
     assert.equal(await card.count(), 0);
     // Another agent's call does not close the browser the person is looking at.
     await page.evaluate(() => window.go('one'));
@@ -254,12 +286,83 @@ try {
     work.off = false;
     await page.evaluate(() => window.run('two', 'completed'));
 
+    // The app restarts while the page opens, and the page that was open comes back with it.
+    await visit('https://site.example/kept');
+    await page.waitForTimeout(300);
+    restarting = 2;
+    await page.goto(base);
+    await page.getByText('The app is restarting.').waitFor();
+    await ready();
+    await told(() => window.told.some((item) => item.name === 'visit' && item.args.url === 'https://site.example/kept' && item.args.ifEmpty));
+    // One that never finished loading is not opened again, and clearing forgets the page, even while the browser starts.
+    const reopened = async () => { await page.goto(base); await ready(); await page.waitForTimeout(400); return page.evaluate(() => window.told.filter((item) => item.name === 'visit').map((item) => item.args.url)); };
+    const clearAll = async () => {
+      await page.getByRole('button', { name: 'Clear browsing data' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Clear', exact: true }).click();
+      await told(() => window.told.filter((item) => item.type === 'start').length === 2);
+      await ready();
+      await page.waitForTimeout(400);
+    };
+    await page.waitForTimeout(300);
+    assert.deepEqual(await reopened(), ['https://site.example/kept']);
+    await page.goto(base);
+    await page.getByRole('button', { name: 'Clear browsing data' }).waitFor();
+    await clearAll();
+    assert.deepEqual(await reopened(), []);
+    await visit('https://site.example/kept');
+    await page.waitForTimeout(300);
+    assert.deepEqual(await reopened(), ['https://site.example/kept']);
+    await page.waitForTimeout(300);
+    // Leaving the page and coming back keeps it for the next reload too.
+    await page.evaluate(() => { window.leave(); return window.go('one'); });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await reopened(), ['https://site.example/kept']);
+    await page.waitForTimeout(300);
+    await clearAll();
+    await visit('https://site.example/slow');
+    await page.waitForTimeout(300);
+    assert.deepEqual(await reopened(), []);
+    // Left while the app restarts: the other page is not touched.
+    restarting = 3;
+    await page.evaluate(() => { window.go('one'); window.leave(); document.getElementById('page-body').textContent = 'Another page'; });
+    await page.waitForTimeout(2600);
+    restarting = 0;
+    assert.equal(await page.locator('#page-body').textContent(), 'Another page');
+    // A window opened by a link shows the link's page.
+    await page.goto(link);
+    await told(() => window.told.some((item) => item.name === 'visit' && item.args.url === 'https://site.example/news' && !item.args.ifEmpty));
+    assert.equal(await page.evaluate(() => location.search), '?tab=agents&agent=one&agentView=browser', 'taken once');
+
     // A browser that cannot start says why and can be tried again.
     await page.evaluate(() => window.go('broken'));
     await says('This server could not get the browser.');
     await shot('failed');
     await page.getByRole('button', { name: 'Try again' }).click();
     await told(() => window.told.filter((item) => item.agent === 'broken').length === 2);
+    // A link whose browser could not start is shown when it does.
+    await page.goto(base + '/app?tab=agents&agent=broken&agentView=browser&page=https%3A%2F%2Fsite.example%2Flate');
+    await says('This server could not get the browser.');
+    mended = true;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await told(() => window.told.some((item) => item.name === 'visit' && item.args.url.endsWith('/late')));
+    // Clear can be what gets it going: Try again goes, and a link pressed then does not start it once more.
+    mended = false;
+    await page.goto(base);
+    await page.evaluate(() => { window.location.hash = '#/agents/broken/browser'; return window.go('broken'); });
+    await says('This server could not get the browser.');
+    mended = true;
+    await clearAll();
+    assert.equal(await page.getByRole('button', { name: 'Try again' }).isVisible(), false);
+    await page.evaluate(() => {
+      const a = Object.assign(document.createElement('a'), { href: '/app?tab=agents&agent=broken&agentView=browser&page=https%3A%2F%2Fsite.example%2Fthen', target: '_blank' });
+      document.body.append(a);
+      a.click();
+      a.remove();
+    });
+    await told(() => window.told.some((item) => item.name === 'visit' && item.args.url.endsWith('/then')));
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.told.filter((item) => item.type === 'start' && item.agent === 'broken').length), 2, 'not started again');
+    mended = false;
     assert.deepEqual(errors, []);
     await context.close();
   }

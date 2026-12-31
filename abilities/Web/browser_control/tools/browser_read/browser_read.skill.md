@@ -5,7 +5,8 @@ wait for conditions, scroll, and screenshot into the reply.
 It drives the person's own browser instead only when the agent's Browser setting chooses it:
 then only tabs, open, navigate, read, scroll and close work, with `tab` (see `browser_status`).
 The same goes for the browser inside the app (setting Browser page): a read gives numbered
-controls, 12,000 characters at a time (`next_offset`).
+controls, 12,000 characters at a time (`next_offset`). There every call but read, scroll and close also returns
+`page_link`, a link that shows the person the open page; `page_link_note` says when to give it.
 Input (click,
 type, press, touch, wheel, pinch, hover) is `browser_input`; signing in from the vault is
 `browser_sign_in`; page testing (screen sizes, keyboard, dark mode, measuring, colours,

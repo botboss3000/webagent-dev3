@@ -5,7 +5,7 @@ import { icon } from '../../../components/icon/icon.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
-import { forget } from './store.js';
+import { forget, keep, readKept } from './store.js';
 
 const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
@@ -47,7 +47,7 @@ const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (byte
 const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
 
 /**
- * A browser with everything around it: { element, agent(call, answer), close() }. `element` may
+ * A browser with everything around it: { element, agent(call, answer), arrive(url), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
  * (agent.js `run`) once the browser is ready.
  */
@@ -75,6 +75,8 @@ export function createBrowserView({ id, agent }) {
   status.setAttribute('role', 'status');
   foot.append(status, again, clear);
   element.append(bar, tabRow, stage, files, foot, typing);
+  const empty = node('p', 'agent-browser-empty', 'Nothing is open here. Enter an address above. If the agent opened a page in another window or on another device, press the link in its message.');
+  empty.hidden = true;
 
   const say = (text, bad = false) => { status.textContent = text; status.classList.toggle('is-bad', bad); };
 
@@ -149,23 +151,33 @@ export function createBrowserView({ id, agent }) {
     say('Clearing…');
     const [userId, agentId] = JSON.parse(id);
     await forget(agreedKey(agentId, userId));
+    clears++;
+    due = null;
     await client.clear();
+    last = '';
+    storing = storing.then(() => forget(lastKey));
+    await storing;
   });
   client.addEventListener('ready', () => {
     element.dataset.ready = 'true';
+    again.hidden = true; // Clear starts it too
     // The page may have got its final size while the browser was still starting.
     measure();
     void run('size', size);
     if (restarted) say('The website stopped responding, so the browser was restarted.', true);
     else say('');
     restarted = false;
+    showDue();
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
   client.addEventListener('crashed', () => { restarted = true; say('Starting the browser again…'); });
   client.addEventListener('refused', () => say(PROBLEMS.refused, true));
   client.addEventListener('log', ({ detail }) => console.debug('[browser]', detail.text));
   client.addEventListener('state', ({ detail: { state } }) => {
-    if (document.activeElement !== address) address.value = /^about:/.test(state.url) ? '' : state.url;
+    const url = /^about:/.test(state.url) ? '' : state.url;
+    if (document.activeElement !== address) address.value = url;
+    empty.hidden = Boolean(url) || state.loading;
+    if (!state.loading) remember(url);
     back.disabled = !state.back;
     forward.disabled = !state.forward;
     if (loading !== state.loading) {
@@ -177,6 +189,38 @@ export function createBrowserView({ id, agent }) {
     }
     drawTabs(state.tabs);
   });
+
+  // The page that is open is kept on the device, so a reload of the app does not lose it. A browser
+  // that starts again after a website broke it is empty, which forgets that website.
+  const lastKey = JSON.stringify([...JSON.parse(id), 'open page']);
+  let last = '';
+  let storing = Promise.resolve();
+  function remember(url) {
+    if (url === last) return;
+    last = url;
+    storing = storing.then(() => (url ? keep(lastKey, url) : forget(lastKey)));
+  }
+  /** What to show as soon as the browser is ready, also when it is started again first. */
+  let due = null;
+  let clears = 0;
+  function showDue() {
+    if (!due || !element.dataset.ready) return;
+    const what = due;
+    due = null;
+    // Kept again only once it has loaded: a website that ends the whole tab is not opened every time.
+    if (what.ifEmpty) remember('');
+    void go('visit', what);
+  }
+  /** The person comes to the page: shows `url`, or the page that was open last when nothing is open. */
+  async function arrive(url) {
+    const before = clears;
+    const kept = url ? '' : await readKept(lastKey);
+    if (before !== clears || (!url && (!kept || due || last))) return; // `last`: a page is open here already
+    if (!url) last = kept;
+    due = url ? { url } : { url: kept, ifEmpty: true };
+    if (url && !again.hidden) start(); // it failed before; the link is another try
+    showDue();
+  }
 
   client.addEventListener('dialog', async ({ detail }) => {
     const { tab, kind, message, defaultValue } = detail;
@@ -222,7 +266,8 @@ export function createBrowserView({ id, agent }) {
     delete element.dataset.ready;
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', 'The website');
-    stage.replaceChildren(canvas);
+    empty.hidden = true;
+    stage.replaceChildren(canvas, empty);
     listen(canvas);
   });
   function listen(canvas) {
@@ -337,6 +382,7 @@ export function createBrowserView({ id, agent }) {
   return {
     element,
     agent: agentCall,
+    arrive,
     async close() {
       watcher.disconnect();
       await client.close();
