@@ -149,8 +149,8 @@ pub const DESIGNER_RUN_TOOLS: &[&str] = &[
 ];
 
 /// Tools nobody but the chat's owner has, in any chat (docs/shared-conversations.md): the
-/// owner's private saved files, the compacted history and registering accounts. The tools refuse
-/// the call themselves too.
+/// owner's private saved files, the compacted history, registering accounts and what users wrote to
+/// the administrators. The tools refuse the call themselves too.
 pub const OWNER_ONLY_TOOLS: &[&str] = &[
     "save_file",
     "list_user_files",
@@ -158,6 +158,8 @@ pub const OWNER_ONLY_TOOLS: &[&str] = &[
     "attach_file",
     "recall_compacted",
     "register_user",
+    "user_messages_read",
+    "user_message_send",
 ];
 
 /// Tools that reach what a chat gathered before somebody joined it (its lists, records, folder,

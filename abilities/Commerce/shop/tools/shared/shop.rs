@@ -59,8 +59,8 @@ async fn within<T>(
 
 /// Whether the person who asked is the only person in chat `sid`: nobody else joined, wrote or
 /// came in as staff, and the run acts for the chat's owner. Anything that cannot be read counts
-/// as shared, so the verified address is then not used.
-async fn alone_in_chat(host: &dyn NativeHost, sid: &str) -> bool {
+/// as shared, so the verified address is then not used. User Messages asks the same question.
+pub(crate) async fn alone_in_chat(host: &dyn NativeHost, sid: &str) -> bool {
     let store = host.store();
     let owner = store.current_user_id();
     if host.actor() != owner {

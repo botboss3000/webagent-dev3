@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use webagent_access::identity::{CredentialKind, Identity};
-use webagent_access::{Principal, Role};
+use webagent_access::Role;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_messages::store::{
     self, Conversation, Message, Opening, Post, Posted, Refusal, Side,
@@ -338,12 +338,7 @@ async fn write_to_in(
     body: &TeamConversation,
 ) -> Api {
     let writer = administrator(identity)?.user_id();
-    let account = store.account_by_id(&body.user_id).await?;
-    let reachable = account
-        .as_ref()
-        .and_then(|account| Principal::from_account(account).ok())
-        .is_some_and(|user| user.active() && user.role != Role::Guest && !user.test_account);
-    if !reachable {
+    if !store::is_app_user(store, &body.user_id).await? {
         return Err(bad(
             "Only an active account that is not a guest can get messages",
         ));

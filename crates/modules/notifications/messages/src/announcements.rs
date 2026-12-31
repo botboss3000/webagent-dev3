@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 use std::collections::{BTreeMap, HashSet};
-use webagent_access::{Principal, Role};
+use webagent_access::Principal;
 use webagent_accounts_host::AccountsStore;
 use webagent_host_core::StoreCore;
 
@@ -93,7 +93,7 @@ async fn app_users(store: &StoreCore) -> Result<Vec<Principal>> {
         };
         let user = account.and_then(|account| Principal::from_account(&account).ok());
         if let Some(user) = user {
-            if user.active() && user.role != Role::Guest && !user.test_account {
+            if store::app_user(&user) {
                 users.push(user);
             }
         }

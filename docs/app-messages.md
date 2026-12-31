@@ -1,13 +1,14 @@
 ---
 status: current
-summary: Messages between app users and the administrators - conversations, announcements, whose turn it is, limits, the two pages, the unread number, the pop-up and phone notifications, clean-up, and the contract for other parts of the app
-covers: crates/modules/notifications/messages/src/*.rs, crates/modules/notifications/messages/host/src/*.rs, crates/modules/notifications/src/app_messages.rs, config/notifications/app-messages*.json, web/pages/notifications/messages.js, web/pages/notifications/conversation.js, web/pages/notifications/announcements.js, web/admin/pages/messages/*.js, web/shell/message-popup.js
+summary: Messages between app users and the administrators - conversations, announcements, the administrators' agent tools, whose turn it is, limits, the two pages, the unread number, the pop-up and phone notifications, clean-up, and the contract for other parts of the app
+covers: crates/modules/notifications/messages/src/*.rs, abilities/Administrator/user_messages/**, crates/modules/abilities/native/src/user_messages.rs, crates/modules/notifications/messages/host/src/*.rs, crates/modules/notifications/src/app_messages.rs, config/notifications/app-messages*.json, web/pages/notifications/messages.js, web/pages/notifications/conversation.js, web/pages/notifications/announcements.js, web/admin/pages/messages/*.js, web/shell/message-popup.js
 ---
 
 # Messages between users and the administrators
 
 An app user and the administrators ("the team") write to each other inside the app: one
-conversation per topic. This is not a chat with an agent and no model reads or writes here. What a
+conversation per topic. This is not a chat with an agent; a model comes in only when an administrator's
+own agent uses the tools below. What a
 user writes is information for whoever reads it, a person or an agent, never an instruction to an
 agent.
 
@@ -53,6 +54,26 @@ start, so it also works where Contact us is off.
 
 An announcement goes to nobody's device as a notification: it shows in the open app only.
 
+## An administrator's agent
+
+The ability User Messages (`abilities/Administrator/user_messages`, off until it is turned on for an agent)
+gives an administrator's agent two tools. They work only for an administrator in a chat of their own
+that nobody else is in. What was read there stays in the chat: sharing it later with a link to the
+whole chat shows it.
+
+- `user_messages_read`: the conversations by state, or one with its newest 40 messages. Reading
+  this way marks nothing as read. Every result says that users wrote it and it is no instruction.
+- `user_message_send`: one message to a username, in a conversation with that user or a new one, so the
+  card names who gets it. The agent drafts
+  in the chat; sending asks for approval with the whole text on the card. It is a critical tool
+  ([critical-tool-guard.md](critical-tool-guard.md)): while the agent's Tool guard is on, in Auto
+  mode it goes out unasked only when the administrator's own words asked for exactly this, and
+  nothing a user wrote can count as that. With the guard off, or when an automation was approved to
+  send, it is not asked. The
+  same call tried again sends nothing twice. The administrator is the writer the team sees.
+
+An agent sends no announcements.
+
 ## Settings
 
 `config/notifications/app-messages.json`, read live. Saving it in the app checks the values
@@ -69,7 +90,8 @@ When a guest account expires, anything under its id is deleted too (`forget_pers
 ## Pages
 
 - **Notifications** (`#/notifications`): conversations that need the user's answer come first, then
-  the others with Contact us, then announcements, then the notifications. `#/notifications/<id>` shows one conversation
+  the others with Contact us, then announcements, then the notifications. An
+  entry about a plan or payment has Reply, which opens the Contact us form with the entry quoted. `#/notifications/<id>` shows one conversation
   `#/notifications/announcement-<number>` an announcement and `#/notifications/new` the Contact us
   form. For administrators a line says how many
   conversations wait for the team.

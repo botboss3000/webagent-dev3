@@ -14,6 +14,9 @@ const opened = () => /^#\/notifications\/([\w-]+)$/.exec(window.location.hash)?.
 /** `list` and `talk` are the page's two places; one of them shows. */
 export function createMessages({ list, talk }) {
   let shown = null;
+  // What the next Contact us form starts with, and whether this person may start a conversation.
+  let start = null;
+  let mayStart = false;
 
   function back() {
     const link = el('a', 'msg-back', '‹ Notifications');
@@ -66,13 +69,21 @@ export function createMessages({ list, talk }) {
   function openForm() {
     shown = {};
     talk.replaceChildren(back(), el('h2', '', 'Contact us'), messageForm({
-      subject: true,
+      subject: true, start: start || {},
       send: async (message) => {
         const { conversation } = await api('/team-messages', 'POST', message);
         window.location.replace(HOME + '/' + conversation);
       },
     }));
+    start = null;
   }
+
+  /** Opens Contact us about one of the person's notifications, quoted at the top; null when they
+   *  may not start a conversation. */
+  const replyTo = () => (mayStart ? (subject, quote) => {
+    start = { subject, text: '\u201c' + quote + '\u201d\n\n' };
+    window.location.hash = HOME + '/new';
+  } : null);
 
   /** Shows what the address names. */
   function show() {
@@ -110,6 +121,7 @@ export function createMessages({ list, talk }) {
   /** The sections for the list; none for a visitor, who has no messages. */
   async function sections() {
     const page = await api('/team-messages').catch(() => null);
+    mayStart = Boolean(page?.may_start);
     if (!page) return [];
     const row = (conversation) => conversationRow(conversation, HOME + '/' + conversation.id,
       STATES[conversation.state] + ' · ' + when(conversation.updated_at));
@@ -125,5 +137,5 @@ export function createMessages({ list, talk }) {
   }
 
   window.addEventListener('hashchange', show);
-  return { show, sections, refresh };
+  return { show, sections, refresh, replyTo };
 }

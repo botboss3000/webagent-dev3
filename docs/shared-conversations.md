@@ -139,7 +139,7 @@ A person who joined "only from when they join" has a starting point in the chat:
 
 ## Tools that are not for joined people
 
-Some tools read or change what belongs to the owner: their files, the exact history behind a summary, other accounts. They are left out for everybody
+Some tools read or change what belongs to the owner: their files, the exact history behind a summary, other accounts, what users wrote to the administrators. They are left out for everybody
 but the owner, staff in the chat included. Those that reach the chat's earlier part (task list, background
 calls, sandbox and workspace files, browser, terminal, scripts and others) are also left out for from-joining
 people. This comes before every other rule: the tool is not offered and no approval is asked; a call to one

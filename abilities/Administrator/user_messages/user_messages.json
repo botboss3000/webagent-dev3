@@ -1,0 +1,20 @@
+{
+  "display_name": "User Messages",
+  "kind": "ability",
+  "description": "Read the conversations between app users and the administrators, prepare an answer and send it once you approve it. For administrators, in their own chats with nobody else in them.",
+  "tools": [
+    "user_messages_read",
+    "user_message_send"
+  ],
+  "icon": "message-square",
+  "color": "#7aa2f7",
+  "order": 18,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "migration_note": "Compiled Rust adapter over the webagent-app-messages module crate (docs/app-messages.md). Same conversations as the Messages page.",
+  "skill_summary": "Read what app users wrote to the administrators, draft answers and send them after approval.",
+  "owner_tier": [
+    "administrator"
+  ]
+}

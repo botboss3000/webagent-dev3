@@ -127,7 +127,7 @@ asked for this action and which of their messages did
   `voucher` and `gift card` count in an argument's name only when it does not end in code or
   number (a customer's own code). A critical tool whose own `tool.json` sets `guard.moves_no_money: true` is
   not asked; its record is `none` with `skipped`. Only a definition shipped with the app can set
-  it (today `shop_refund_request`; `shop_checkout` and `shop_order` are not critical, so the
+  it (today `shop_refund_request` and `user_message_send`; `shop_checkout` and `shop_order` are not critical, so the
   question is never asked for them); `mcp_call_tool` is always asked, whatever the remote tool's
   name or arguments say. The result is written only to the
   server log (`money question (recorded only)`: tool, answer, the model's own answer, confidence,

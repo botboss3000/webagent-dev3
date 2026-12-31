@@ -1,0 +1,61 @@
+{
+  "name": "user_message_send",
+  "description": "Send one message from the administrators to an app user, in an existing conversation or as a new one; administrators only. The user is notified and it cannot be taken back.",
+  "effect": "write",
+  "critical": true,
+  "task": "exempt",
+  "owner_tier": ["administrator"],
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "off",
+    "visitor": "off"
+  },
+  "guard": {
+    "check": "The administrator asked for this text to be sent to this user or in this conversation, not only for a draft.",
+    "show": ["text"],
+    "moves_no_money": true
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "conversation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The conversation with this user to answer in, from user_messages_read. Leave out to start a new one."
+      },
+      "username": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "The sign-in name of the user who gets the message, also when answering in a conversation."
+      },
+      "subject": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "description": "New conversation: its subject."
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000,
+        "description": "The message exactly as agreed with the administrator, as plain text."
+      },
+      "answer_needed": {
+        "type": "boolean",
+        "description": "true asks the user for an answer and puts the conversation first on their page."
+      }
+    },
+    "required": ["username", "text"],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "send this answer to the user",
+      "write to maria that her request is done",
+      "reply in this conversation"
+    ],
+    "keywords": ["user", "message", "send", "answer", "reply", "conversation"]
+  }
+}

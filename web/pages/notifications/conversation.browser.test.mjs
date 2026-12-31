@@ -16,7 +16,7 @@ const side=(m,admin)=>admin?{...m,author:m.from==='user'?PERSON:{username:'admin
 function answer(method,url,body){
  const p=url.pathname.slice(7),admin=p.startsWith('/admin/');let m;
  if(p==='/auth/me')return[200,{user_id:'u1',csrf_token:'c',is_admin:false}];
- if(p==='/notices')return[200,{notices:[],unread:0}];
+ if(p==='/notices')return[200,{notices:[{id:1,kind:'billing_credit_low',severity:'info',message:'Your credit is low.',created_at:1766300000,read_at:null},{id:2,kind:'device',severity:'info',message:'A device',created_at:1766300000,read_at:null}],unread:2}];
  if(p==='/staff-requests')return[200,{requests:[],count:0}];
  if(p==='/admin/access/accounts')return[200,{accounts:[{user_id:'u1',username:'maria',profile:{display_name:'Maria Holm'}}]}];
  if(method==='GET'&&p==='/team-messages')return[200,{conversations:db.map(c=>row(c)),may_start:true,announcements:news_}];
@@ -58,7 +58,7 @@ try{
   // The user: what needs an answer first, then the rest, then the notifications.
   let page=await open('/user#/notifications',async()=>{const {start}=await import('/web/pages/notifications/notifications-page.js');start(document.querySelector('main'));},mobile);
   await page.locator('.msg-row').first().waitFor();
-  assert.deepEqual(await page.locator('h2').allTextContents(),['Needs your answer','Messages','Announcements','Your notifications']);
+  assert.deepEqual(await page.locator('h2').allTextContents(),['Needs your answer','Messages','Announcements','Your notifications (2 unread)']);
   assert.equal(await page.locator('main b, main i').count(),0,'subjects are text');assert.equal(await fits(page),true);await shot(page,'user-list-'+size);
   await page.locator('.msg-row').first().click();
   await page.locator('.msg-item').waitFor();
@@ -101,6 +101,15 @@ try{
   assert.deepEqual(sent,[['/team-messages/c1/read',{number:20}]]);
   // As the administrators' part below expects them.
   db[0].messages.pop();db[0].state='waiting_for_us';
+  await page.close();
+
+  // Reply on an entry about the plan: Contact us, with the entry quoted. Other entries have none.
+  page=await open('/user#/notifications',async()=>{const {start}=await import('/web/pages/notifications/notifications-page.js');start(document.querySelector('main'));},mobile);
+  await page.getByRole('button',{name:'Reply'}).waitFor();assert.equal(await page.getByRole('button',{name:'Reply'}).count(),1);
+  assert.equal(await fits(page),true);await shot(page,'user-reply-'+size);await page.getByRole('button',{name:'Reply'}).click();
+  assert.equal(await page.getByLabel('Subject').inputValue(),'Plan and billing');assert.equal(await page.getByLabel('Your message').inputValue(),'\u201cYour credit is low.\u201d\n\n');
+  // The next Contact us is empty again.
+  await page.getByRole('link',{name:'Notifications'}).click();await page.getByRole('button',{name:'Contact us'}).click();assert.equal(await page.getByLabel('Subject').inputValue(),'');
   await page.close();
 
   // An announcement: read once, answered privately, then a link to that conversation.

@@ -1,0 +1,42 @@
+{
+  "name": "user_messages_read",
+  "description": "List the conversations between app users and the administrators by whose turn it is, or read one with its messages; administrators only.",
+  "effect": "read",
+  "task": "exempt",
+  "owner_tier": ["administrator"],
+  "default_policy": {
+    "operator": "allow",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["list", "get"]
+      },
+      "state": {
+        "type": "string",
+        "enum": ["waiting_for_us", "waiting_for_user", "open", "closed"],
+        "description": "list: whose turn it is; waiting_for_us when omitted."
+      },
+      "conversation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "get: the conversation's id from list."
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "what did users write to us",
+      "which messages wait for an answer",
+      "read the conversation with this user"
+    ],
+    "keywords": ["user", "message", "conversation", "contact", "answer", "waiting"]
+  }
+}

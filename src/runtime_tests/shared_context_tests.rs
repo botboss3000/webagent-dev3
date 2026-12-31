@@ -330,3 +330,78 @@ const REVIEWED: &str = "
     web_scrape_search web_scrape_url
     web_read web_search
 ";
+
+/// The answer of `user_messages_read` in the administrator's chat `sid`, asked for by `person`;
+/// a refusal before the tool starts counts as denied.
+async fn users_wrote(app: &App, sid: &str, person: &str) -> Value {
+    use crate::personal_reach_moved_tests::approved_call;
+    const TOOL: &str = "user_messages_read";
+    let mut view = app.clone();
+    view.chat_actor = Some(person.to_owned());
+    let args = json!({"action":"list"});
+    let agent = "shared_default";
+    let (run, pending) = approved_call(&view, sid, agent, "user_messages", TOOL, &args).await;
+    let place = crate::tools::native::Call {
+        sid,
+        run_id: &run,
+        generation: "fixture",
+        pending_id: &pending,
+    };
+    let host = crate::tools::native_host::Host(&view);
+    let stop = tokio_util::sync::CancellationToken::new();
+    crate::tools::native::user_messages::execute(&host, place, TOOL, &args, stop)
+        .await
+        .unwrap_or_else(|error| json!({"status":"denied","output":error.to_string()}))
+}
+
+/// What app users wrote to the administrators shows only in a chat the administrator is alone in.
+#[tokio::test]
+async fn what_users_wrote_is_read_only_where_the_administrator_is_alone() {
+    const SECRET: &str = "Private subject";
+    use webagent_app_messages::store::{open, Opening, Post, Side};
+    let (_root, app) = fixture().await;
+    crate::personal_reach_moved_tests::allow(
+        &app,
+        "shared_default",
+        "user_messages",
+        &["user_messages_read"],
+    )
+    .await;
+    share_chats(&app, true).await;
+    let bob = person(&app, "messages-bob", true).await;
+    let opening = Opening {
+        user: &bob,
+        source_type: "contact",
+        source_id: "",
+        subject: SECRET,
+    };
+    let first = Post {
+        side: Side::User,
+        author: Some(&bob),
+        text: "Private text",
+        answer_needed: false,
+        reference: "r1",
+    };
+    let limits = webagent_app_messages::Settings::default();
+    let stored = open(&app.store, &opening, &first, &limits, 1_800_000_000).await;
+    assert!(stored.unwrap().is_ok());
+
+    let sid = conversation(&app).await;
+    let alone = users_wrote(&app, &sid, "admin").await;
+    assert_eq!(alone["status"], "success", "{alone}");
+    assert!(alone.to_string().contains(SECRET), "{alone}");
+
+    join(&app, &sid, &bob).await;
+    let shared = users_wrote(&app, &sid, "admin").await;
+    assert_eq!(
+        (&shared["status"], &shared["no_effect"]),
+        (&json!("denied"), &json!(true)),
+        "{shared}"
+    );
+    // Somebody who joined, no administrator, gets nothing either.
+    let joined = users_wrote(&app, &sid, &bob).await;
+    assert_eq!(joined["status"], "denied", "{joined}");
+    for answer in [shared, joined] {
+        assert!(!answer.to_string().contains(SECRET), "{answer}");
+    }
+}

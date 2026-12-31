@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use webagent_access::Principal;
 use webagent_accounts::AccountStatus;
 use webagent_app_messages::fixtures::fixture;
 

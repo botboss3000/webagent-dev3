@@ -46,9 +46,10 @@ export function messageList(messages, { mine, name }) {
   return list;
 }
 
-/** The form for the next message. `send({text, reference, subject?, answer_needed?})` writes it; the form
- *  empties once that succeeds and keeps the text, with the reason, when it does not. */
-export function messageForm({ subject = false, answerNeeded = false, label = 'Your message', send }) {
+/** The form for the next message, starting with `start` ({subject, text}). `send({text, reference, subject?,
+ *  answer_needed?})` writes it; the form empties once that succeeds and keeps the text, with the reason, when it
+ *  does not. */
+export function messageForm({ start = {}, subject = false, answerNeeded = false, label = 'Your message', send }) {
   const form = el('form', 'msg-form');
   const field = (title, input) => {
     const row = el('label', 'msg-field', title);
@@ -57,9 +58,10 @@ export function messageForm({ subject = false, answerNeeded = false, label = 'Yo
     return input;
   };
   const subjectInput = subject ? field('Subject', el('input', 'ac-input ac-input-lg')) : null;
-  if (subjectInput) { subjectInput.maxLength = MAX_SUBJECT; subjectInput.required = true; }
+  if (subjectInput) { subjectInput.maxLength = MAX_SUBJECT; subjectInput.value = start.subject || ''; subjectInput.required = true; }
   const text = field(label, el('textarea', 'ac-input ac-input-lg'));
   text.maxLength = MAX_TEXT;
+  text.value = start.text || '';
   text.rows = 4;
   text.required = true;
   let needed = null;

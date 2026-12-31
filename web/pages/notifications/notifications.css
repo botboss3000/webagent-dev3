@@ -9,7 +9,7 @@
 #tab-notifications .alert-item[data-severity=info]{border-left-color:var(--accent)}
 #tab-notifications .alert-item[data-read=true]{opacity:.65}
 #tab-notifications .alert-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-#tab-notifications .alert-message{overflow-wrap:anywhere;font-weight:600}
+#tab-notifications .alert-message{margin-right:auto;overflow-wrap:anywhere;font-weight:600}
 #tab-notifications .alert-meta{font-size:.78rem;color:var(--fg-3)}
 @media(max-width:700px){#tab-notifications .alerts-help-requests .alert-top{display:contents}#tab-notifications .alerts-help-requests .btn{order:1}}
 #tab-notifications .alert-reason{font-size:.85rem;overflow-wrap:anywhere}

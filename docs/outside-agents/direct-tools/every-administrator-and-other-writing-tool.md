@@ -68,6 +68,7 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | source_publish | git_control | write | asks / off / off | asks | no (ability off) |
 | source_remote_commit | git_control | write | asks / off / off | asks | no (ability off) |
 | start_tunnel | remote_tunnel | write | asks / off / off | asks | no (ability off) |
+| user_message_send (added after the count) | user_messages | write | asks / off / off | asks | no (ability off) |
 
 ## 14.2 Every other tool that writes or is critical (133)
 

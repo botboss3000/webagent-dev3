@@ -86,6 +86,7 @@ pub fn definition_problems() -> Vec<String> {
         .collect();
     handlers.extend(pack.iter().map(String::as_str));
     if !pack.is_empty() {
+        handlers.extend(native::user_messages::TOOLS);
         handlers.extend(CODEBASE_TOOLS);
         handlers.extend(WORKSPACE_TOOLS);
     }
@@ -279,6 +280,7 @@ fn core_native_schemas() -> Vec<Value> {
     ));
     schemas.extend(native::schemas(webagent_abilities::base::UTILITY_TOOLS));
     schemas.extend(native::schemas(native::issue_reporting::TOOLS));
+    schemas.extend(native::schemas(native::user_messages::TOOLS));
     schemas.extend(native::schemas(native::shop::TOOLS));
     #[cfg(any(test, feature = "test-support"))] schemas.push(json!({"type":"function","name":"test_owner_purchase","description":"Development-only owner authorization fixture",
             "authorization":{"kind":"credential_owner","credential_kind":"test"},

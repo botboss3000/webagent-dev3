@@ -12,7 +12,7 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use webagent_access::Principal;
+use webagent_access::{Principal, Role};
 use webagent_accounts_host::AccountsStore;
 use webagent_host_core::StoreCore;
 use webagent_notifications::push;
@@ -315,6 +315,19 @@ const TEAM_KEPT: u64 = 60;
 /// The administrators to notify and when they were read, by the store's folder.
 type Teams = HashMap<PathBuf, (u64, Vec<String>)>;
 static TEAMS: LazyLock<Mutex<Teams>> = LazyLock::new(Mutex::default);
+
+/// Whether `account` is an app user: active, no guest and no test account.
+pub(crate) fn app_user(account: &Principal) -> bool {
+    account.active() && account.role != Role::Guest && !account.test_account
+}
+
+/// Whether account `id` exists and can get messages.
+pub async fn is_app_user(store: &StoreCore, id: &str) -> Result<bool> {
+    let account = store.account_by_id(id).await?;
+    Ok(account
+        .and_then(|account| Principal::from_account(&account).ok())
+        .is_some_and(|account| app_user(&account)))
+}
 
 /// The administrators whose devices take message notifications, for a message a user writes. Read
 /// before the write begins.

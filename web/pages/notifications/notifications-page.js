@@ -96,6 +96,14 @@ export function start(mount) {
         check.onclick = () => checkNow(item, check);
         top.append(check);
       }
+      // An entry about a plan or payment can be asked about; the answer comes as a conversation.
+      const reply = path === '/api/v3/notices/read' && item.kind.startsWith('billing_') && messages.replyTo();
+      if (reply) {
+        const ask = el('button', 'btn btn-sm', 'Reply');
+        ask.type = 'button';
+        ask.onclick = (event) => { requestTouchVibration(event); reply(noticeLabel(item.kind), item.message); };
+        top.append(ask);
+      }
       if (item.read_at === null) {
         const read = el('button', 'btn btn-sm', 'Mark read');
         read.type = 'button';

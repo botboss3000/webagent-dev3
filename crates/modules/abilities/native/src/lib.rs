@@ -63,6 +63,7 @@ pub mod task_list;
 pub mod text_search;
 #[path = "../../../../../abilities/Core/user_files/tools/shared/user_files.rs"]
 pub mod user_files;
+pub mod user_messages;
 #[path = "../../../../../abilities/Core/utilities/tools/shared/utilities.rs"]
 pub mod utilities;
 #[path = "../../../../../abilities/Core/credentials/tools/shared/vault.rs"]
@@ -578,6 +579,7 @@ pub fn argument_types(
         main_notes::ARGUMENT_TYPES,
         task_list::ARGUMENT_TYPES,
         user_files::ARGUMENT_TYPES,
+        user_messages::ARGUMENT_TYPES,
         utilities::ARGUMENT_TYPES,
         vault::ARGUMENT_TYPES,
         web_access::ARGUMENT_TYPES,

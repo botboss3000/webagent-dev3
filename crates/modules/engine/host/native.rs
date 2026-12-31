@@ -173,6 +173,15 @@ impl
                     cancel,
                 ))
                 .await
+            } else if tools::native::user_messages::owns(&name) {
+                webagent_boundary::boxed(tools::native::user_messages::execute(
+                    &tools::native_host::Host(&app),
+                    native_call,
+                    &name,
+                    &args,
+                    cancel,
+                ))
+                .await
             } else if tools::native::reply_buttons::owns(&name) {
                 webagent_boundary::boxed(tools::native::reply_buttons::execute(
                     &tools::native_host::Host(&app),

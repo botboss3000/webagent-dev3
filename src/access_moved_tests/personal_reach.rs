@@ -194,7 +194,7 @@ pub(crate) async fn allow(app: &App, agent: &str, ability: &str, tools: &[&str])
 
 /// Records tool `name` of `ability` in chat `sid` of `view`'s person as an approved, running
 /// call; returns its run and pending ids.
-async fn approved_call(
+pub(crate) async fn approved_call(
     view: &App,
     sid: &str,
     agent: &str,

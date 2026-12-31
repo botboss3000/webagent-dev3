@@ -23,11 +23,13 @@ uuid = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = "0.7"
+tracing = "0.1"
 webagent-shop = { path = "../../shop" }
 webagent-abilities = { path = ".." }
 webagent-abilities-host = { path = "../host/storage" }
 webagent-access = { path = "../../access" }
 webagent-accounts-host = { path = "../../accounts/host" }
+webagent-app-messages = { path = "../../notifications/messages" }
 webagent-assets-contracts = { path = "../../../assets-contracts" }
 webagent-chat = { path = "../../chat" }
 webagent-context = { path = "../../context" }
@@ -37,6 +39,9 @@ webagent-host-core = { path = "../../../host-core" }
 webagent-issue-reporting = { path = "../../issue_reporting" }
 webagent-models = { path = "../../models" }
 webagent-person-requests = { path = "../../chat/person_requests" }
+
+[dev-dependencies]
+webagent-app-messages = { path = "../../notifications/messages", features = ["test-support"] }
 
 [lints]
 workspace = true
