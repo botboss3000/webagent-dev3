@@ -30,7 +30,7 @@ The API's watch (`check_audit_copy` in `crates/modules/administration/host/api/s
 - `audit_copy_failed`: a run had a problem. Told once, also if the next run was good; while it lasts or comes and goes, once a day. After an hour without it, it is over.
 - `audit_copy_stale`: no good run for an hour, or a status that was there is gone, unreadable or not in the form above. Told when the watch has found this for 20 minutes, because after
   the host was off or asleep the program needs its next run first; then once a day until a run is good.
-  If the watch itself paused for more than 15 minutes, the 20 minutes start again: the host may have been off twice before the program ran.
+  If the watch itself paused for more than 9 minutes, the 20 minutes start again: the host may have been off twice before the program ran.
 
 Each also files an issue ([system failures](issue-reporting/system-failures.md)), whatever the alert settings. Without a status file from the start there is no warning.
 

@@ -473,10 +473,12 @@ mod tests {
         std::fs::write(&path, " ".repeat(5000) + &status.to_string()).unwrap();
         super::check_audit_copy(&pool, &path, now).await.unwrap();
         std::fs::remove_file(&path).unwrap();
-        super::check_audit_copy(&pool, &path, now + 600)
-            .await
-            .unwrap();
-        assert_eq!(kinds().await, ["audit_copy_failed"]);
+        for later in [300, 600, 900] {
+            super::check_audit_copy(&pool, &path, now + later)
+                .await
+                .unwrap();
+            assert_eq!(kinds().await, ["audit_copy_failed"]);
+        }
         super::check_audit_copy(&pool, &path, now + 1200)
             .await
             .unwrap();

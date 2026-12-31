@@ -21,8 +21,11 @@ const STALE_SECONDS: u64 = 3600;
 /// Good runs must be missing for this long under the watch's eyes: after the host was off or
 /// asleep, the program needs its next run first (10 minutes after a start, then every 15).
 const STALE_WAIT_SECONDS: u64 = 1200;
-/// The watch looks every 5 minutes; after a longer pause the host was off or asleep.
-const PAUSE_SECONDS: u64 = 900;
+/// The watch looks every 5 minutes, the first time a minute after a start; after a longer pause
+/// the host was off or asleep. The program runs 10 minutes after a start, so a second start could
+/// give a false alarm only 15 minutes or more after the first, and then the looks lie at least
+/// 10 minutes apart.
+const PAUSE_SECONDS: u64 = 540;
 /// A problem is over after this long without it.
 const OVER_SECONDS: u64 = 3600;
 /// A problem that lasts is told again after this long.
@@ -377,6 +380,40 @@ mod tests {
         // Still no run after the wait: told.
         let (count, _) = watched(&found, &memory, second + 900, second + 1500);
         assert_eq!(count, 1);
+    }
+
+    /// Off for eight minutes only, just before the program's first run. The watch looks one
+    /// minute after a start and then every five.
+    #[test]
+    fn a_short_second_time_off_is_no_missing_run_either() {
+        let known = pass(&status(Some(NOW), None, NOW), &Memory::default(), NOW).1;
+        let start = NOW + 8 * 3600;
+        let found = status(Some(NOW), None, start);
+        let mut memory = known;
+        for minute in [1, 6, 18, 23] {
+            let (kinds, next) = pass(&found, &memory, start + minute * 60);
+            assert!(kinds.is_empty(), "minute {minute}");
+            memory = next;
+        }
+        // The program's run was due by now. Without one the copy is really too old: told.
+        let (count, _) = watched(&found, &memory, start + 23 * 60, start + 38 * 60);
+        assert_eq!(count, 1);
+    }
+
+    /// Looks that take a little longer than five minutes still count as one wait.
+    #[test]
+    fn a_copy_that_is_too_old_is_told_although_the_looks_are_late() {
+        let known = pass(&status(Some(NOW), None, NOW), &Memory::default(), NOW).1;
+        let late = NOW + STALE_SECONDS + 1;
+        let found = status(Some(NOW), None, late);
+        let mut memory = known;
+        let mut told = 0;
+        for look in 0..4 {
+            let (kinds, next) = pass(&found, &memory, late + look * 420);
+            told += kinds.len();
+            memory = next;
+        }
+        assert_eq!(told, 1);
     }
 
     #[test]
