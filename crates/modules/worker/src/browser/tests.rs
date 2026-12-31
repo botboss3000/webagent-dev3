@@ -1201,7 +1201,44 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         Err(Fault::Refused { kind, message })
             if kind == SITE_NOT_ALLOWED && message.contains("may only open: example.com")
     ));
+    // Any public website, but not a blocked one, a private one or the app's own address.
+    let any = Sites {
+        allow: vec!["*".into(), "example.com".into()],
+        block: vec!["blocked-by-policy.test".into()],
+    };
+    let scope = Scope::SignedOut { sites: &any };
+    for url in ["https://other.test/", "https://www.example.com/"] {
+        assert!(validate_url(&json!(url), &scope, ORIGIN).is_ok(), "{url}");
+    }
+    for (url, reason) in [
+        ("https://sub.blocked-by-policy.test/", "blocks"),
+        ("https://blocked-by-policy.test./", "blocks"),
+        ("https://blocked-by-p%6flicy.test/", "plain letters"),
+        ("https://blocked-by-policy\u{3002}test/", "plain letters"),
+        ("https://b\u{fc}cher.test/", "plain letters"),
+        ("https://dev.webagent.live/app", "own address"),
+        ("https://webagent.live/", "own address"),
+        ("https://a.dev.webagent.live/", "own address"),
+        ("http://10.0.0.1/", "Private"),
+        ("http://localhost/", "Private"),
+    ] {
+        let result = validate_url(&json!(url), &scope, ORIGIN);
+        assert!(
+            matches!(&result, Err(Fault::Rejected(why) | Fault::Refused { message: why, .. }) if why.contains(reason)),
+            "{url} {result:?}"
+        );
+    }
+    let open = f.signed_out(json!({"sites":{"allow":["*","example.com"],"block":[]}}));
+    assert!(validate_trusted(&f.base, &open).is_ok());
+    let listed = f.call_with(json!({"action":"allowed_sites"}), &open).await;
+    assert_eq!(
+        (&listed["unrestricted"], &listed["allowed"]),
+        (&json!(true), &json!(["example.com"])),
+        "{listed}"
+    );
     let bad = f.signed_out(json!({"sites":{"allow":["Bad Host"],"block":[]}}));
+    assert!(validate_trusted(&f.base, &bad).is_err());
+    let bad = f.signed_out(json!({"sites":{"allow":[],"block":["*"]}}));
     assert!(validate_trusted(&f.base, &bad).is_err());
     let public = f.signed_out(json!({"sites":{"allow":["example.com","example.org","refused.test"],"block":["blocked-by-policy.test"]}}));
     lock(&f.start).refuse = Some("refused.test".into());

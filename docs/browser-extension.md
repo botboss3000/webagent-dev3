@@ -120,6 +120,13 @@ in `blocked_hosts` plus `blocked_sites`; older ones, or one with no version, get
 `blocked_hosts`, which blocks parents too. The server's own refusal of a parent before queueing applies only while the
 person has no browser at 0.14.0 or newer online.
 
+## Any website (0.16.0)
+
+For an agent whose owner turned Unrestricted on, a call's `sites` starts with `*` (`ANY_SITE` in guard.js): every public website but the
+blocked ones, the app's own and private addresses. Consent, on an agent of somebody else, is still given to each website by name. In frames `*` never
+makes two websites the same one. A page only `*` opens is offered to 0.16.0 or newer (`rules::ANY_SITE_MIN`); with an older one online the
+agent is told to ask the person to update. See [browser-sites.md](browser-sites.md).
+
 ## Version, updates and unknown actions (0.13.0)
 
 - The version the extension tells the server (`x-webagent-extension`) is written in `core.js`

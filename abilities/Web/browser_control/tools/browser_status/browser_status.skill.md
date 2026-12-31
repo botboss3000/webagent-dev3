@@ -10,6 +10,9 @@ browser_record) drive.
   `allowed` hosts, the `refused` ones with each `reason` (the app's own address, private hosts),
   the `blocked` ones and, while the person's extension is older than 0.14.0, the allowed hosts a blocked subdomain `closed`; check it before
   opening a site there. On the server browser, `browser_read` `allowed_sites` lists them.
+  `unrestricted: true` means any public website may be opened except the `blocked` ones, the app's own address and
+  private ones; `allowed` then only names sites saved earlier. A `next_step` about updating the person's extension
+  then means that an older one opens only those named sites.
 - Under `page` the browser runs inside the app on the person's device: `status` gives `app_page_open`,
   whether the person has the app open so that it can work, a `next_step` when not, and its `sites`.
   In the first seconds of a run it can still be false with the app open: try browser_read once, it waits for the page, before

@@ -20,6 +20,7 @@ mod engine;
 mod hop;
 mod limiter;
 mod live;
+mod sites;
 mod work;
 
 /// The ability whose people have the Browser page.
@@ -38,6 +39,7 @@ pub fn router() -> Router<App> {
             post(live::ticket).get(live::connect),
         )
         .route("/browser/page/engine/{name}", get(engine::file))
+        .route("/browser/page/rules", post(sites::rules))
         .route("/browser/page/work", post(work::wait))
         .route("/browser/page/work/ack", post(work::ack))
         .route("/browser/page/work/result", post(work::result))

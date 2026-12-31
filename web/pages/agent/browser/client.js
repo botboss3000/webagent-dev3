@@ -28,9 +28,9 @@ const thisWindow = () => (known ??= (async () => {
 })());
 
 /**
- * One running browser. `id` names the person and the agent, `agent` the agent and `view()` gives the
- * size of the picture. The open tabs are kept too, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `file`, `dialog`,
- * `refused` and `log` from the worker; `crashed` when a website blocked it and it starts again.
+ * One running browser. `id` names the person and the agent, `agent` the agent, `view()` gives the
+ * size of the picture and `rules()` reads where the person may go (sites.js), before anything opens. The open tabs are kept too, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `file`, `dialog`,
+ * `refused`, `stopped`, `outdated` and `log` from the worker; `crashed` when a website blocked it and it starts again.
  */
 export class BrowserClient extends EventTarget {
   #options;
@@ -60,6 +60,11 @@ export class BrowserClient extends EventTarget {
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     this.#worker = worker;
     this.#say('canvas', { canvas });
+    let rules;
+    try { rules = await this.#options.rules(); } catch (error) {
+      if (worker === this.#worker) { this.#end('failed'); this.#say('failed', { text: error.message }); }
+      return;
+    }
     this.#saved ??= await readKept(this.#options.id);
     const tabs = this.#tabs ?? await this.#readTabs();
     if (worker !== this.#worker) return;
@@ -82,7 +87,7 @@ export class BrowserClient extends EventTarget {
       else { this.#end('failed'); this.#say('failed', { text: 'The browser could not start on this device.' }); }
     };
     const screen = canvas.transferControlToOffscreen();
-    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
+    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, rules, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
   }
 
   #answered({ id, value, error }) {

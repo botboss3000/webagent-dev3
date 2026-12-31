@@ -18,7 +18,7 @@ use webagent_store_host::store::StoreExt;
 /// The largest result, as for the browser extension.
 const MAX_RESULT: usize = 200_000;
 
-fn text<'a>(input: &'a Value, field: &str, most: usize) -> Result<&'a str, ApiError> {
+pub(crate) fn text<'a>(input: &'a Value, field: &str, most: usize) -> Result<&'a str, ApiError> {
     input[field]
         .as_str()
         .filter(|text| {

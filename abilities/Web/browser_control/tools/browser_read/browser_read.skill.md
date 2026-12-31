@@ -63,12 +63,12 @@ steps never run in a script.
 ## Modes
 
 - Signed out (default): only the agent's allowed sites and sites approved for this
-  conversation with `request_site`, with a fresh private profile per chat session. Call
+  conversation with `request_site`, or any public website when `allowed_sites` says `unrestricted`, with a fresh private profile per chat session. Call
   `allowed_sites` before the first navigate to a site: it lists them without starting a
   browser.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
   sign-in fields with one `browser_sign_in` `fill` call, then `browser_sign_in` `save_login`.
-- Signed in to this app: only when its address is on the allowed sites and an
+- Signed in to this app: only when its address is on the allowed sites (also when unrestricted) and an
   administrator enables sign-in; settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
 - Your own unreleased page edits: navigate to a page of this app with `preview_task` (your Broker ID). Every

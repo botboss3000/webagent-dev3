@@ -15,7 +15,8 @@
 use super::egress::Guard;
 use super::rules::{
     canonical_id, hash_allowed, origin_of, truthy, validate_args, validate_path, validate_trusted,
-    validate_url, Pages, Preview, Scope, Site, Sites, Trusted, APP_SIGNED_OUT, PAGE_BLOCKED,
+    validate_url, Pages, Preview, Scope, Site, Sites, Trusted, ANY_SITE, APP_SIGNED_OUT,
+    PAGE_BLOCKED,
 };
 use super::url::{parse_qsl, quote, urlsplit, urlunsplit};
 use super::webdriver::{self as wd, Driver, Element, Factory, Launch};
@@ -229,6 +230,12 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
         .map_or((Vec::new(), Vec::new()), |sites| {
             (sites.allow.clone(), sites.block.clone())
         });
+    let (any, allow): (Vec<String>, Vec<String>) =
+        allow.into_iter().partition(|site| site == ANY_SITE);
+    if !any.is_empty() {
+        return json!({"status":"success","signed_in":false,"unrestricted":true,"allowed":allow,"blocked":block,
+            "output":"This agent may open any public website except the blocked ones; this app's own address only when it is in allowed"});
+    }
     let output = if allow.is_empty() {
         "This agent has no allowed sites; ask the user with request_site if that tool is on"
             .to_owned()

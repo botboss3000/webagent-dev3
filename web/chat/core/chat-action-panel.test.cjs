@@ -24,10 +24,10 @@ const tick=()=>new Promise(setImmediate);
 // The panel imports its card primitives from approval-card.js; run both as one script.
 const panelSource=()=>['approval-card.js','chat-action-panel.js'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8')).join('\n').replace(/^(import|export) \{[^}]*\}( from '[^']*')?;$/gm,'').replaceAll('export function','function');
 async function moduleAt(file,host){
- const document={createElement:t=>new E(t),createTextNode:text=>Object.assign(new E('#text'),{textContent:text})};
- const context=vm.createContext({document,crypto:require('node:crypto').webcrypto,Set,Map,URL});
+ const sent=[],document={dispatchEvent:event=>sent.push(event.type),createElement:t=>new E(t),createTextNode:text=>Object.assign(new E('#text'),{textContent:text})};
+ const context=vm.createContext({document,crypto:require('node:crypto').webcrypto,Set,Map,URL,CustomEvent});
  vm.runInContext(file==='chat-action-panel.js'?panelSource():fs.readFileSync(path.join(__dirname,file),'utf8').replaceAll('export function','function'),context);
- return {api:context,root:{querySelector:()=>host}};
+ return {api:context,root:{querySelector:()=>host},sent};
 }
 test('paused and stopped runs stay quiet while observer and recovery notices retain guarded actions',async()=>{
  const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host),calls=[];let guarded=0;
@@ -125,7 +125,7 @@ test('refreshes keep unchanged cards, carry typed input across changes, defer du
 });
 test('Allow site panel shows the host and reason, sends each decision and closes on dismiss',async()=>{
  // Allow for me sends the picked scope and hours (first choices: this chat, 1 hour).
- const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);const calls=[];
+ const host=new E(),{api,root,sent}=await moduleAt('chat-action-panel.js',host);const calls=[];
  const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async(...args)=>{calls.push(args);return {saved:true};},note:()=>{}});
  const all=(n,tag)=>[...(n.tag===tag?[n]:[]),...n.children.flatMap(c=>all(c,tag))];
  const detail={requestId:'c'.repeat(64),host:'example.com',reason:'Check the pricing page.'};
@@ -140,6 +140,7 @@ test('Allow site panel shows the host and reason, sends each decision and closes
  assert.equal(calls[1][2].decision,'allow');assert.equal(slot.children.length,0);
  ui.showSite({...detail,requestId:'e'.repeat(64)},'sid');await button('Dismiss').onclick();
  assert.equal(calls[2][2].decision,'dismiss');assert.equal(slot.children.length,0);
+ assert.deepEqual(sent,Array(3).fill('browser-sites-changed'),'the Browser page reads the sites again');
  ui.destroy();
 });
 

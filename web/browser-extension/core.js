@@ -9,7 +9,7 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {ACTIONS, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+import {ACTIONS, ANY_SITE, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal, blockedSites} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
@@ -18,7 +18,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.15.0';
+const VERSION = '0.16.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -700,7 +700,9 @@ async function afterAction(tabId, rules, before, what, typing = false) {
 // What a picture may show: frames on the sites this call may use and was agreed to; everything
 // else, and every secret field, is covered first (overlay.js mask).
 function shotRules(rules) {
-  const sites = Array.isArray(rules.consent) ? rules.sites.filter(site => rules.consent.includes(site)) : rules.sites;
+  const {sites: all, consent} = rules;
+  // Where any site is allowed the person agreed to websites by name: those are what may show.
+  const sites = !Array.isArray(consent) ? all : all.includes(ANY_SITE) ? consent : all.filter(site => consent.includes(site));
   return {sites, blocked: rules.blocked};
 }
 

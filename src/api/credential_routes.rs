@@ -427,6 +427,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // The Browser page: signed-in people only, with their agent (docs/browser-page.md).
     none("/api/v3/browser/page/engine/{name}"),
     none("/api/v3/browser/page/hop"),
+    none("/api/v3/browser/page/rules"),
     none("/api/v3/browser/page/socket"),
     none("/api/v3/browser/page/work"),
     none("/api/v3/browser/page/work/ack"),

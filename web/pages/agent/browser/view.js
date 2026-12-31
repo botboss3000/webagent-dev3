@@ -3,11 +3,14 @@
 import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { carouselHost, makeCarousel } from '../../../components/carousel/carousel.js';
 import { icon } from '../../../components/icon/icon.js';
+import { openPopover } from '../../../components/popover/popover.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
 import { chatNames } from './chat-names.js';
 import { forget } from './store.js';
+import { createSiteBar, problemText, readRules } from './sites.js';
+import { csrf } from '../../../shell/api.js';
 
 const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
@@ -21,6 +24,7 @@ const PROBLEMS = {
   connect: 'The website could not be reached.',
   limit: 'That is a lot at once. Wait a minute and try again.',
   refused: 'The browser is not available with this agent.',
+  not_allowed: 'This website is not one of this agent’s allowed sites, so it was not opened.',
 };
 const REASONS = {
   timeout: 'The website took too long; this is what arrived.',
@@ -51,11 +55,11 @@ const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (byte
 const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
 
 /**
- * A browser with everything around it: { element, agent(call, answer), arrive(link), inChat(id), close() }. `element` may
+ * A browser with everything around it: { element, agent(call, answer), arrive(link), inChat(id), readAgain(), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
- * (agent.js `run`) once the browser is ready.
+ * (agent.js `run`) once the browser is ready. `chat` is the one the person has open, '' for none.
  */
-export function createBrowserView({ id, agent }) {
+export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   const element = node('div', 'agent-browser');
   const bar = node('form', 'agent-browser-bar');
   const back = iconButton('arrow-left', 'Back');
@@ -93,7 +97,7 @@ export function createBrowserView({ id, agent }) {
     size = { width: Math.max(280, Math.round(width)), height: Math.max(200, Math.round(height)), scale: Math.min(2, window.devicePixelRatio || 1) };
     return true;
   }
-  const client = new BrowserClient({ id, agent, view: () => { measure(); return size; } });
+  const client = new BrowserClient({ id, agent, rules: () => readSites(), view: () => { measure(); return size; } });
   let sizing = 0;
   const watcher = new ResizeObserver(() => {
     clearTimeout(sizing);
@@ -106,7 +110,8 @@ export function createBrowserView({ id, agent }) {
     say('Loading…');
     const result = await run(name, args);
     if (!result) return;
-    if (result.ok === false) say(PROBLEMS[result.problem] || REASONS[result.reason] || REASONS['navigation-failed'], result.reason !== 'aborted');
+    if (result.problem?.reason) say(problemText(result.problem), true);
+    else if (result.ok === false) say(PROBLEMS[result.problem] || REASONS[result.reason] || REASONS['navigation-failed'], result.reason !== 'aborted');
     else say('');
   }
 
@@ -122,7 +127,38 @@ export function createBrowserView({ id, agent }) {
   back.addEventListener('click', () => go('back'));
   forward.addEventListener('click', () => go('forward'));
   reload.addEventListener('click', () => (loading ? run('stop') : go('reload')));
-  add.addEventListener('click', async () => { await run('newTab'); address.focus(); });
+  add.addEventListener('click', async () => {
+    if (siteBar.newTab(add)) return;
+    await run('newTab');
+    address.focus();
+  });
+  // An agent that is kept to its sites keeps the person to them too, and offers them here instead of the field.
+  const siteBar = createSiteBar({ address, open: (url) => go('open', { url }), add: (url) => go('newTab', { url }), openMenu: openPopover, arrow: icon('caret', 14) });
+  let reading = 0;
+  let readFor = '';
+  /** Reads where the person may go in the chat they are in; the newest answer counts. */
+  async function readSites() {
+    const mine = ++reading;
+    const chat = chatNow;
+    const rules = await readRules(agent, chat, csrf);
+    if (mine !== reading) return rules;
+    readFor = chat;
+    siteBar.setRules(rules);
+    add.disabled = siteBar.closed;
+    if (element.dataset.ready) void run('rules', { rules });
+    drawEmpty();
+    return rules;
+  }
+  /** The rules may have changed: a site was allowed, or the person was away, also on the settings page. What was read last stays when the app does not answer. */
+  const readAgain = () => { if (element.dataset.ready) readSites().catch((error) => console.debug('[browser]', error.message)); };
+  const onReturn = () => { if (!document.hidden && element.isConnected) readAgain(); };
+  document.addEventListener('visibilitychange', onReturn);
+  document.addEventListener('browser-sites-changed', readAgain);
+  let last = null;
+  function drawEmpty() {
+    if (!last) return;
+    empty.textContent = last.problem ? problemText(last.problem) : last.unopened ? 'This page is not open yet. Press Reload to open it.' : siteBar.nothing || NOTHING;
+  }
   element.addEventListener('click', (event) => { if (event.target.closest('button:enabled')) requestTouchVibration(event); });
 
   // Each chat has its own tabs, and so has the person ('' as chat): the row shows those of one, the menu the others.
@@ -207,17 +243,21 @@ export function createBrowserView({ id, agent }) {
     if (restarted) say('The website stopped responding, so the browser was restarted.', true);
     else say('');
     restarted = false;
-    if (chatNow) inChat(chatNow);
+    inChat(chatNow);
     showDue();
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
   client.addEventListener('crashed', () => { restarted = true; say('Starting the browser again…'); });
+  client.addEventListener('stopped', ({ detail }) => say(problemText(detail.problem), true));
+  client.addEventListener('outdated', readAgain);
   client.addEventListener('refused', () => say(PROBLEMS.refused, true));
   client.addEventListener('log', ({ detail }) => console.debug('[browser]', detail.text));
   client.addEventListener('state', ({ detail: { state } }) => {
     const url = /^about:/.test(state.url) ? '' : state.url;
     if (document.activeElement !== address) address.value = url;
-    empty.textContent = state.unopened ? 'This page is not open yet. Press Reload to open it.' : NOTHING;
+    siteBar.setUrl(url);
+    last = state;
+    drawEmpty();
     empty.hidden = (Boolean(url) && !state.unopened) || state.loading;
     back.disabled = !state.back;
     forward.disabled = !state.forward;
@@ -249,8 +289,13 @@ export function createBrowserView({ id, agent }) {
     showDue();
   }
   /** The person has the chat `id` open: its tabs come forward. */
-  let chatNow = '';
-  const inChat = (chat) => { chatNow = chat; if (element.dataset.ready) void run('chat', { id: chat }); };
+  let chatNow = firstChat;
+  const inChat = (chat) => {
+    chatNow = chat;
+    if (!element.dataset.ready) return;
+    void run('chat', { id: chat });
+    if (chat !== readFor) readAgain();
+  };
 
   client.addEventListener('dialog', async ({ detail }) => {
     const { tab, kind, message, defaultValue } = detail;
@@ -416,7 +461,10 @@ export function createBrowserView({ id, agent }) {
     agent: agentCall,
     arrive,
     inChat,
+    readAgain,
     async close() {
+      document.removeEventListener('visibilitychange', onReturn);
+      document.removeEventListener('browser-sites-changed', readAgain);
       watcher.disconnect();
       stopStrip();
       await client.close();

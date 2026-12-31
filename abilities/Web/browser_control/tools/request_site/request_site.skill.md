@@ -8,7 +8,7 @@ Send `site` (a host such as `example.com`; it covers its subdomains) and a one-s
 
 | state | meaning | next step |
 | --- | --- | --- |
-| allowed | already on the agent's allowed sites or approved for this conversation | open it with `browser_read` |
+| allowed | already open to the agent: on its allowed sites, approved for this conversation, or any site is allowed (Unrestricted) | open it with `browser_read` |
 | requested | the Allow site panel is open for the user | end your turn; you are told their answer and continue by yourself |
 | owner_needed | the user cannot edit this agent | tell them the owner must add the site |
 | blocked | on the agent's blocked sites | tell the user; only the owner can change it |

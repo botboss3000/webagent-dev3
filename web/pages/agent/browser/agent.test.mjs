@@ -3,11 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgent } from './agent.js';
+import { personProblem } from './sites.js';
 
 const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node) });
 
 /** controls: { role, name, tag, attributes, form, value }; form: { attributes }. */
-function made(controls, { answerYes = async () => {}, open = async () => ({ ok: true }) } = {}) {
+function made(controls, { answerYes = async () => {}, open = async () => ({ ok: true }), personProblem = () => null, stopped = () => {} } = {}) {
   const page = { url: 'https://shop.example/', title: 'Shop', sent: [] };
   const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: handle(at + 10) }));
   const form = { handle: handle(5), tag: 'form', attributes: { method: 'post' } };
@@ -34,7 +35,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   const agent = createAgent({
     tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
-    robotCheck: () => false, view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity,
+    robotCheck: () => false, view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
   });
   const act = (args, yes) => agent.run({ call: { session: 's', args, sites: ['shop.example'], blocked: [], ask_sites: false }, yes });
   return { page, entry, agent, act, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
@@ -93,14 +94,53 @@ test('a visit away from the agent’s tab is stopped; its frames and the person�
   const { agent, act, entry } = made([{ role: 'button', name: 'Next' }]);
   await act({ action: 'read' });
   const visit = (url, frame, from) => { const going = agent.mayVisit(url, from); if (frame) agent.began(entry, frame, url); return going; };
-  assert.equal(await visit('https://shop.example/b', 1n), true);
-  assert.equal(await visit('https://away.example/', 1n), false);
+  assert.deepEqual(await visit('https://shop.example/b', 1n), { frame: false });
+  assert.equal(await visit('https://away.example/', 1n), null);
   assert.match(entry.left, /away\.example/);
-  assert.equal(await visit('https://frame.example/', 2n), true);
-  assert.equal(await visit('https://away.example/c', 0, 'https://shop.example/b'), false, 'a redirect');
-  assert.equal(await visit('https://unknown.example/'), false);
+  assert.deepEqual(await visit('https://frame.example/', 2n), { frame: true });
+  assert.equal(await visit('https://away.example/c', 0, 'https://shop.example/b'), null, 'a redirect');
+  assert.equal(await visit('https://unknown.example/'), null);
   entry.driver = 'person';
-  assert.equal(await visit('https://away.example/', 1n), true);
+  assert.deepEqual(await visit('https://away.example/', 1n), { frame: false });
+});
+
+test('the agent may open a new tab at a site of its own chat, whatever the person’s chat allows', async () => {
+  let going;
+  const { agent, act, entry, page } = made([{ role: 'button', name: 'Next' }], { personProblem: () => ({ reason: 'not_allowed', site: 'shop.example' }) });
+  await act({ action: 'read' });
+  page.onSend = () => { going ??= Promise.all([agent.mayVisit('https://shop.example/new-tab'), agent.mayVisit('https://away.example/')]); };
+  await act({ action: 'click', ref: 1 });
+  assert.deepEqual(await going, [{ frame: false }, null]);
+  assert.match(entry.left, /away/, 'only the other one is refused');
+});
+
+test('the person is kept to the sites of the agent too, and told', async () => {
+  const stopped = [];
+  const rules = { unrestricted: false, sites: ['shop.example'], blocked: ['bad.example'] };
+  const { agent, act, entry } = made([{ role: 'button', name: 'Next' }], {
+    personProblem: (url, tab) => personProblem(url, rules, agent.sitesOf(tab)),
+    stopped: ({ reason, site }, tab) => stopped.push([reason, site, tab?.id]),
+  });
+  const visit = (url, frame) => { const going = agent.mayVisit(url); if (frame) agent.began(entry, frame, url); return going; };
+  entry.driver = 'person';
+  entry.chat = '';
+  assert.deepEqual(await visit('https://www.shop.example/a', 1n), { frame: false });
+  assert.equal(await visit('https://away.example/', 1n), null);
+  assert.deepEqual(await visit('https://frame.example/', 2n), { frame: true }, 'a part of a page may come from elsewhere');
+  assert.equal(await visit('https://bad.example/', 2n), null, 'but not from a blocked website');
+  assert.equal(await visit('https://new.example/'), null, 'a link that opens a new tab');
+  assert.deepEqual(stopped, [['not_allowed', 'away.example', 1], ['not_allowed', 'new.example', undefined]]);
+  rules.unrestricted = true;
+  assert.deepEqual(await visit('https://away.example/', 1n), { frame: false });
+  assert.equal(await visit('https://bad.example/', 1n), null);
+  // In a tab of the agent's chat the sites that chat was allowed count as well, but not "any site".
+  rules.unrestricted = false;
+  entry.chat = 's';
+  await act({ action: 'read' });
+  entry.driver = 'person';
+  await agent.run({ call: { session: 's', args: { action: 'tabs' }, sites: ['*', 'chat.example'], blocked: [], ask_sites: false } });
+  assert.deepEqual(await visit('https://chat.example/', 1n), { frame: false });
+  assert.equal(await visit('https://away.example/', 1n), null);
 });
 
 test('an error after a press, also one the person agreed to, says that something was started', async () => {

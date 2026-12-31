@@ -13,6 +13,12 @@ test('only allowed websites, a blocked one always loses, and odd spellings do no
   assert.equal(why('https://admin.shop.example/'), 'blocked');
   for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'about:blank', 'nonsense']) assert.equal(why(url), 'address', url);
   assert.equal(why('https://shop.example/', { agreed: [] }), 'ask');
+  // Any website, still not a blocked one, and agreed to by its own name only.
+  const any = { sites: ['*'] };
+  assert.equal(why('https://other.example/', any), '');
+  assert.equal(why('https://admin.shop.example/', any), 'blocked');
+  assert.equal(why('https://other.example/', { ...any, agreed: ['*'] }), 'ask');
+  assert.equal(why('https://a.other.example/', { ...any, agreed: ['other.example'] }), '');
   assert.equal(why('https://www.shop.example/', { agreed: ['shop.example'] }), '');
   assert.equal(why('https://admin.shop.example/', { agreed: ['shop.example'] }), 'blocked');
 });

@@ -133,7 +133,7 @@
       "action": "In the person's own browser and the one inside the app only tabs, open, navigate, read, scroll and close work; tabs and open work only there."
     },
     "actions": {
-      "allowed_sites": "List the sites this browser may open (saved and approved for this chat) or, signed in, the app pages; starts no browser. Check before the first navigate. Server browser only: in the others browser_status lists the sites.",
+      "allowed_sites": "List the sites this browser may open (saved and approved for this chat; unrestricted: true means any public website but the blocked ones) or, signed in, the app pages; starts no browser. Check before the first navigate. Server browser only: in the others browser_status lists the sites.",
       "navigate": "Open url. App URLs need sign-in on and an allowed page; returns with ready and ready_ms once the app has booted.",
       "read": "Rendered text of selector or the page; truncated results give next_offset. Starts with page_errors. Without a selector it also lists areas (main regions with a selector each): read one of those next instead of paging the whole page.",
       "wait_for": "Poll until condition holds or timeout_ms; returns met, elapsed_ms and since_last_action_ms.",

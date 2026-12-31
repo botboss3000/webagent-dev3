@@ -1,7 +1,7 @@
 // Browser fixture: the Browser page of an agent inside the shell's own frame, with a stand-in for the
 // browser's worker (the real engine is not in the source tree). Checks what the person sees and what
 // reaches the worker: size, address bar, mouse, touch and typing, tabs, files, questions, leaving and
-// coming back, one browser at a time, starting again, a link to the page, the app restarting, and the agent's calls (agent-link.js). SHOTS=<folder> keeps pictures.
+// coming back, an agent kept to its sites, one browser at a time, starting again, a link to the page, the app restarting, and the agent's calls (agent-link.js). SHOTS=<folder> keeps pictures, VIEW=phone or VIEW=desktop runs one of the two.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -27,11 +27,12 @@ self.onmessage = ({ data }) => {
     setTimeout(() => { post('ready'); post('state', { state }); }, 500); return;
   }
   if (data.type === 'input') return;
+  if (data.name === 'newTab' && data.args?.url) { state = { ...state, url: data.args.url, title: 'A page' }; post('state', { state }); return post('done', { id: data.id, value: { ok: true } }); }
   const { id, name, args } = data;
   if (args?.url?.includes('/slow')) { state = { ...state, url: args.url, loading: true }; post('state', { state }); keep(false); state = { ...state, loading: false }; return post('done', { id, value: { ok: true } }); }
   if (name === 'open' || name === 'visit') {
     const say = new URL(args.url).searchParams.get('say');
-    if (say && name === 'open') for (const message of JSON.parse(say)) post(message.type, message);
+    if (say && name === 'open') for (const message of JSON.parse(say)) if (message.later) setTimeout(() => post(message.type, message), 300); else post(message.type, message);
     state = { ...state, url: args.url, title: 'A page', back: true, unopened: false }; post('state', { state }); if (!args.url.endsWith('/closed')) keep(true); else post('tabs', { tabs: [] });
   }
   if (name === 'newTab') { state = { ...state, tabs: [{ id: 1, title: 'A page with a very long title that does not fit', active: false }, { id: 2, title: '', active: true }].map((tab) => ({ chat: '', ...tab })) }; post('state', { state }); }
@@ -76,6 +77,9 @@ const BARE = BOOT.split('\n').slice(1, -1).join('\n');
 const types = { '.css': 'text/css', '.json': 'application/json', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
 // The app's side of the agent's calls: `work` gives what waits for the asking agent.
 const work = { waiting: [], asked: [], results: [], stopped: false };
+/** Where the person may go with the asking agent, and the chats it was asked for. */
+const ANYWHERE = { unrestricted: true, sites: [], blocked: [] };
+const rules = { now: ANYWHERE, asked: [], off: false };
 let restarting = 0;
 let mended = false;
 async function answerWork(step, req) {
@@ -101,6 +105,14 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(answer));
     return;
   }
+  if (pathname === '/api/v3/browser/page/rules') {
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    rules.asked.push(JSON.parse(Buffer.concat(parts)).session);
+    if (rules.off) res.statusCode = 500;
+    res.end(JSON.stringify(rules.now));
+    return;
+  }
   if (pathname === '/api/v3/sessions') { res.end('{"sessions":[{"id":"c1","title":"Trip"},{"id":"c2","title":"Shoes"}]}'); return; }
   if (pathname === '/mended') { res.end(String(mended)); return; }
   if (restarting && pathname.endsWith('/agent/catalog.json')) { restarting--; res.statusCode = 502; res.end(); return; }
@@ -121,7 +133,7 @@ const saying = (...messages) => 'https://site.example/?say=' + encodeURIComponen
 let browser;
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
-  for (const phone of [false, true]) {
+  for (const phone of [false, true].filter((its) => !process.env.VIEW || (process.env.VIEW === 'phone') === its)) {
     const context = await browser.newContext(phone
       ? { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, colorScheme: 'light' }
       : { viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
@@ -448,6 +460,74 @@ try {
     await page.goto(link);
     await told(() => window.told.some((item) => item.name === 'visit' && item.args.url === 'https://site.example/news' && item.args.chat === 's' && item.args.tab === 2));
     assert.equal(await page.evaluate(() => location.search), '?tab=agents&agent=one&agentView=browser', 'taken once');
+
+    // An agent kept to its sites: the bar offers them instead of taking an address.
+    const sites = page.locator('button.agent-browser-place');
+    const plain = page.locator('span.agent-browser-place');
+    const plus = page.getByLabel('New tab', { exact: true });
+    const change = async (next) => {
+      rules.now = { unrestricted: false, sites: [], blocked: [], ...next };
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('browser-sites-changed')));
+    };
+    const opens = (name, url) => page.waitForFunction(([name, url]) => window.told.some((item) => item.name === name && item.args.url === url), [name, url], { timeout: 5000 });
+    await page.goto(base);
+    await ready();
+    await clearAll();
+    await change({ sites: ['shop.example', '<b>news</b>.example', 'bad.example'], blocked: ['bad.example'] });
+    await sites.waitFor();
+    assert.equal(await address.isVisible(), false);
+    assert.equal(await sites.textContent(), 'Choose a website');
+    await page.getByText('Press “Choose a website” above.').waitFor();
+    await shot('sites');
+    const rows = page.getByRole('menuitem');
+    await sites.click();
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.allTextContents(), ['shop.example', '<b>news</b>.example'], 'a blocked one is not offered');
+    if (phone) assert.ok(await rows.first().evaluate((row) => row.offsetHeight) >= 44);
+    if (process.env.SHOTS) await page.waitForTimeout(400); // it blurs in
+    await shot('sites-menu');
+    await rows.first().click();
+    await opens('open', 'https://shop.example');
+    await page.waitForFunction(() => document.querySelector('button.agent-browser-place').textContent === 'https://shop.example');
+    await plus.click();
+    await rows.first().click();
+    await opens('newTab', 'https://shop.example');
+    // One site: its address is only text, and + opens it.
+    await change({ sites: ['news.example'] });
+    await plain.waitFor();
+    assert.equal(await sites.isVisible(), false);
+    await plus.click();
+    await opens('newTab', 'https://news.example');
+    await page.waitForFunction(() => document.querySelector('span.agent-browser-place').textContent === 'https://news.example');
+    if (process.env.SHOTS) await page.waitForTimeout(400);
+    await shot('one-site');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // The rules reach the worker, before anything opens at a start as well; another chat has its own.
+    assert.deepEqual(await page.evaluate(() => window.told.findLast((item) => item.name === 'rules').args.rules.sites), ['news.example']);
+    rules.asked.length = 0;
+    await page.evaluate(() => window.chat('one', 'c2'));
+    await page.waitForTimeout(300);
+    assert.deepEqual(rules.asked, ['c2']);
+    await change({});
+    await page.goto(base);
+    await ready();
+    assert.deepEqual(await page.evaluate(() => window.told.find((item) => item.type === 'start').rules), { unrestricted: false, sites: [], blocked: [] });
+    await clearAll();
+    await page.getByText('No websites have been allowed for this agent yet.').waitFor();
+    assert.equal(await plus.isDisabled(), true);
+    await shot('no-sites');
+    // Nothing opens when the app does not say where the person may go.
+    rules.off = true;
+    await page.goto(base);
+    await says('The app did not say which websites this agent may open.');
+    rules.off = false;
+    rules.now = ANYWHERE;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await ready();
+    assert.equal(await address.isVisible(), true);
+    // A visit the worker stopped is told.
+    await visit(saying({ type: 'stopped', later: true, problem: { reason: 'not_allowed', site: 'other.example' } }));
+    await says('other.example is not one of this agent’s allowed sites');
 
     // A browser that cannot start says why and can be tried again.
     await page.evaluate(() => window.go('broken'));

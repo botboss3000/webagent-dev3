@@ -119,12 +119,16 @@ export function blockedSites(value) {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter(entry => typeof entry === 'string')
     .map(entry => entry.trim().toLowerCase().replace(/\.$/, ''))
-    .filter(entry => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(entry)))].map(entry => BLOCKED_MARK + entry);
+    .filter(entry => /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(entry)))].map(entry => BLOCKED_MARK + entry);
 }
 export function blockedSite(host, blocked) {
   host = String(host || '').toLowerCase().replace(/\.$/, '');
   return !!host && blocked.some(entry => entry?.startsWith(BLOCKED_MARK) && related(host, entry.slice(BLOCKED_MARK.length)));
 }
+
+// The entry of `sites` that stands for every public website (0.16.0): the server sends it for an
+// agent whose owner turned Unrestricted on. Consent is still given to each website by its name.
+export const ANY_SITE = '*';
 
 // Whether the agent may load `url`: http(s), on the list, not forbidden and not a blocked site.
 export function siteAllowed(url, sites, blocked) {
@@ -133,7 +137,7 @@ export function siteAllowed(url, sites, blocked) {
   if (!['http:', 'https:'].includes(parsed.protocol)) return false;
   const host = hostOf(url);
   if (forbiddenHost(host, blocked) || blockedSite(host, blocked)) return false;
-  return sites.some(site => related(host, site));
+  return sites.some(site => site === ANY_SITE || related(host, site));
 }
 
 // D3: everyone but the agent's owner, operators included, agrees to each listed site first. The
@@ -143,6 +147,7 @@ export function consentRefusal(url, sites, consent) {
   const host = hostOf(url);
   const entry = sites.find(site => related(host, site));
   if (entry && consent.includes(entry)) return null;
+  if (sites.includes(ANY_SITE) && host && consent.some(site => related(host, site))) return null;
   return `The user has not agreed to let this agent use ${entry || host} in their browser; they allow it under Manage account → Linked browsers`;
 }
 

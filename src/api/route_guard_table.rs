@@ -348,6 +348,7 @@ POST /api/v3/billing/link
 POST /api/v3/browser/consents/{id}
 POST /api/v3/browser/link-code
 POST /api/v3/browser/page/hop
+POST /api/v3/browser/page/rules
 POST /api/v3/browser/page/socket
 POST /api/v3/browser/page/work
 POST /api/v3/browser/page/work/ack

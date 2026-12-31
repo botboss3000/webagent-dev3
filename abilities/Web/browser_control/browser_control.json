@@ -37,14 +37,21 @@
             "label": "Browser page — a browser inside this app, on the person's own device; nothing to install"
           }
         ],
-        "hint": "Which browser this agent's browser tools drive. Own uses the browser of the person in the chat, through the browser extension; it is never used by automations, outside agents or visitors without an account, and sign-in, browser_test and browser_record are not available there yet. Under Both (server or own) a chat has no browser until the agent or the person picks one in Chat options. Browser page works while the person has the app open, for the same people as Own; it shows on the agent's Browser page, and reads, clicks and types only."
+        "hint": "Which browser the agent works in."
       },
       {
         "key": "sign_in_app",
         "label": "Sign in to this app",
         "type": "boolean",
         "default": true,
-        "hint": "Opening this app signs the browser in as the person chatting, with only their own permissions, when config/browser/browser-pages.json also allows it, and only on the person's own agents and the app's; settings, Administrator, Builds and Host Admin pages stay closed. Turn off to keep this agent signed out."
+        "hint": "Opens this app signed in as the person chatting."
+      },
+      {
+        "key": "unrestricted",
+        "label": "Unrestricted",
+        "type": "boolean",
+        "default": false,
+        "hint": "The agent may open any public website."
       },
       {
         "key": "allow_sites",
@@ -52,7 +59,10 @@
         "type": "text",
         "default": "",
         "max_length": 4000,
-        "hint": "Hosts separated by commas or new lines, for example example.com. Each covers its subdomains. An empty list allows no sites, the app's own address included."
+        "hint": "The only sites the agent may open, subdomains included.",
+        "hidden_when": {
+          "unrestricted": true
+        }
       },
       {
         "key": "block_sites",
@@ -60,7 +70,7 @@
         "type": "text",
         "default": "",
         "max_length": 4000,
-        "hint": "Hosts the agent may never open, separated by commas or new lines; each covers its subdomains. Internal and private addresses are always blocked. In the person's own browser, with an extension older than 0.14.0, a blocked host also closes the hosts above it (blocking admin.example.com closes example.com there)."
+        "hint": "Sites the agent may never open, subdomains included."
       }
     ]
   },

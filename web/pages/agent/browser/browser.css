@@ -24,6 +24,14 @@
 .agent-browser-bar { display: flex; align-items: center; gap: 4px; margin: 0; }
 .agent-browser-bar .ac-input { flex: 1; min-width: 0; }
 .agent-browser-bar .btn, .agent-browser-tab .btn-icon { flex: none; }
+.agent-browser-bar [hidden] { display: none; }
+/* The address of an agent that is kept to its sites (sites.js): text, or a button that lists them. */
+.agent-browser-bar .agent-browser-place { display: block; flex: 1; min-width: 0; padding-inline: 12px; overflow: hidden; color: var(--fg-1); font-size: 14px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.agent-browser-bar .agent-browser-place[hidden] { display: none; }
+button.agent-browser-place:not([hidden]) { display: flex; align-items: center; justify-content: flex-start; gap: 6px; }
+button.agent-browser-place > span { overflow: hidden; text-overflow: ellipsis; }
+button.agent-browser-place > svg { flex: none; }
+.agent-browser-choice { overflow-wrap: anywhere; }
 @media (max-width: 500px) {
   .agent-browser-bar { gap: 0; }
   .agent-browser-bar > [aria-label="Forward"]:disabled { display: none; } /* room for the address */

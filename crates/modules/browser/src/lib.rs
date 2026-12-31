@@ -7,6 +7,7 @@
 //! and the queued call's lifecycle. Browser Control runs in the worker's browser package;
 //! this crate holds its site-policy parsing. The root adapter (`host/browser.rs`) owns
 //! storage, routes, authority and tool dispatch.
+pub mod grants;
 pub mod limits;
 pub mod own;
 pub mod page;
@@ -41,7 +42,7 @@ pub const SERVER_TOOLS: &[&str] = &[
 /// The ability whose per-agent settings hold Browser Control's allow and block lists.
 pub const SERVER_ABILITY: &str = "browser_control";
 /// Most hosts in one Browser Control site list.
-pub const SERVER_SITES_MAX: usize = 200;
+pub const SERVER_SITES_MAX: usize = 600;
 /// The chat panel `request_site` opens for an agent editor to allow a site.
 pub const SITE_PANEL: &str = "site_allow";
 /// Most hosts one conversation may hold through Allow once.
@@ -58,17 +59,48 @@ pub enum SiteStanding {
     Missing,
 }
 
-/// Whether `host` is `entry` or one of its subdomains.
+/// The allow list entry that stands for every public website: put there by the server for an agent
+/// whose [`UNRESTRICTED_SETTING`] is on, never read from a site list ([`sites`] drops it).
+pub const ANY_SITE: &str = "*";
+/// Browser Control's setting that opens every public website; off unless set to true.
+pub const UNRESTRICTED_SETTING: &str = "unrestricted";
+
+/// Whether Browser Control's `settings` let the agent open any public website. Never for a
+/// visitor (`guest`): they get only the listed sites, in every browser.
+#[must_use]
+pub fn unrestricted(settings: &Value, guest: bool) -> bool {
+    !guest && settings[UNRESTRICTED_SETTING] == true
+}
+
+/// Whether an allow list holds [`ANY_SITE`].
+#[must_use]
+pub fn any_site(allow: &[String]) -> bool {
+    allow.iter().any(|entry| entry == ANY_SITE)
+}
+
+/// The allow list without [`ANY_SITE`]: the sites listed by name.
+#[must_use]
+pub fn named_sites(allow: &[String]) -> Vec<String> {
+    allow
+        .iter()
+        .filter(|entry| *entry != ANY_SITE)
+        .cloned()
+        .collect()
+}
+
+/// Whether `host` is `entry` or one of its subdomains; a dot at its end names the same website.
 fn covered(host: &str, entry: &str) -> bool {
+    let host = host.trim_end_matches('.');
     host == entry || host.ends_with(&format!(".{entry}"))
 }
 
 /// Where `host` stands: the block list wins, and only listed hosts are allowed; an empty
-/// allow list allows nothing.
+/// allow list allows nothing. [`ANY_SITE`] allows every host, so a caller that must keep the
+/// app's own or a private address closed checks [`forbidden_host`] as well.
 pub fn site_standing(host: &str, allow: &[String], block: &[String]) -> SiteStanding {
     if block.iter().any(|entry| covered(host, entry)) {
         SiteStanding::Blocked
-    } else if allow.iter().any(|entry| covered(host, entry)) {
+    } else if any_site(allow) || allow.iter().any(|entry| covered(host, entry)) {
         SiteStanding::Allowed
     } else {
         SiteStanding::Missing
@@ -103,7 +135,8 @@ pub const SITES_MAX_CHARS: usize = 2000;
 
 /// Hosts from the agent's `sites` setting: separated by commas, spaces or new lines, with
 /// any pasted scheme, path or port dropped. `*.` prefixes are accepted and mean the same
-/// as the bare host, which already covers its subdomains.
+/// as the bare host, which already covers its subdomains. Each has the form it has in a page's
+/// address, so a name in other letters is its `xn--` one.
 pub fn sites(setting: &str) -> Vec<String> {
     setting
         .split(|c: char| c == ',' || c.is_whitespace())
@@ -114,8 +147,16 @@ pub fn sites(setting: &str) -> Vec<String> {
                 .map_or(entry.as_str(), |(_, rest)| rest);
             let host = entry.split(['/', ':', '?', '#']).next().unwrap_or("");
             let host = host.trim_start_matches("*.").trim_matches('.');
-            ((!host.is_empty() && host.contains('.')) || host == "localhost")
-                .then(|| host.to_owned())
+            if host.is_empty() {
+                return None;
+            }
+            // First its form in an address, which can have dots the typed one writes otherwise.
+            let host = url::Url::parse(&format!("http://{host}/"))
+                .ok()
+                .and_then(|address| address.host_str().map(str::to_owned))
+                .unwrap_or_else(|| host.to_owned());
+            let host = host.trim_start_matches("*.").trim_matches('.');
+            (host.contains('.') || host == "localhost").then(|| host.to_owned())
         })
         .collect()
 }
@@ -129,7 +170,7 @@ pub fn server_sites(setting: &str) -> Vec<String> {
             host.len() <= 253
                 && host
                     .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-_".contains(&b))
         })
         .take(SERVER_SITES_MAX)
         .collect()
@@ -278,10 +319,13 @@ pub fn extension_sites(setting: &str, blocked: &[String]) -> (Vec<String>, Vec<S
 /// `block_sites`): the allowed hosts it may use, the allowed entries it refuses whatever the
 /// setting says ([`forbidden_host`]: the app's own address, private hosts), and the blocked
 /// hosts. Only the saved settings count: sites a person allowed for one conversation through
-/// `request_site` widen the server browser only.
-pub fn own_sites(settings: &Value, blocked: &[String]) -> OwnSites {
+/// `request_site` widen the server browser only. `any` ([`unrestricted`]) puts [`ANY_SITE`] first.
+pub fn own_sites(settings: &Value, blocked: &[String], any: bool) -> OwnSites {
     let text = |key: &str| settings[key].as_str().unwrap_or("");
-    let (allow, refused) = extension_sites(text("allow_sites"), blocked);
+    let (mut allow, refused) = extension_sites(text("allow_sites"), blocked);
+    if any {
+        allow.insert(0, ANY_SITE.to_owned());
+    }
     OwnSites {
         allow,
         refused,
@@ -359,7 +403,12 @@ impl OwnSites {
                 Some(json!({"site": host, "reason": format!("closed because this agent blocks {entry} and the person's browser extension is older than 0.14.0, which cannot tell a site apart from its blocked subdomains; updating it opens this site")}))
             })
             .collect();
-        json!({"allowed": self.allow, "refused": refused, "blocked": self.block, "closed": closed})
+        let mut view = json!({"allowed": named_sites(&self.allow), "refused": refused, "blocked": self.block, "closed": closed});
+        if any_site(&self.allow) {
+            view["unrestricted"] = json!(true);
+            view["rule"] = json!("Any public website may be opened, except the blocked ones, this app's own address and private addresses; allowed only names sites saved earlier.");
+        }
+        view
     }
 }
 
@@ -374,9 +423,13 @@ pub fn site_allowed(url: &str, sites: &[String]) -> bool {
     let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
         return false;
     };
-    sites
-        .iter()
-        .any(|site| host == *site || host.ends_with(&format!(".{site}")))
+    any_site(sites) || sites.iter().any(|site| covered(&host, site))
+}
+
+/// Whether `url` opens only through [`ANY_SITE`], not through a site listed by name: an extension
+/// older than [`ANY_SITE_MIN`] would refuse it.
+pub fn only_any_site(url: &str, sites: &[String]) -> bool {
+    any_site(sites) && !site_allowed(url, &named_sites(sites))
 }
 
 /// Admit one own-browser extension action: required fields per action and, for actions that
@@ -416,6 +469,9 @@ pub const CONFINED_MIN: (u32, u32, u32) = (0, 7, 2);
 /// The oldest extension that reads `blocked_sites` (a host and its subdomains, never a parent)
 /// and gives blocked sites their own reason (0.14.0).
 pub const BLOCKED_SITES_MIN: (u32, u32, u32) = (0, 14, 0);
+
+/// The oldest extension that reads [`ANY_SITE`] in a call's `sites` (0.16.0).
+pub const ANY_SITE_MIN: (u32, u32, u32) = (0, 16, 0);
 
 /// The never-list one queued call sends to the browser that polls for it, by that browser's
 /// `version`: an extension that reads `blocked_sites` gets only the app's hosts (`app_hosts`)
@@ -462,12 +518,14 @@ fn plain_host(host: &str) -> bool {
 /// that opened its tab, and another owner's agent's call (`confined`) only to an extension
 /// that sends a run id and is at least [`CONFINED_MIN`], which keeps its tabs apart from the
 /// person's own agents. A Browser Control call (`shared`) goes only to an extension at least
-/// [`own::SHARED_MIN`], whose action messages it relies on, also after `forget` requeues it.
+/// [`own::SHARED_MIN`], whose action messages it relies on, also after `forget` requeues it, and
+/// one for an agent that may open any site (`any_site`) only to one at least [`ANY_SITE_MIN`].
 pub fn offered_to(call: &Value, device: &str, boot: Option<&str>, version: Option<&str>) -> bool {
     pin_admits(&call["pin"], device, boot)
         && (call["confined"] != true
             || (boot.is_some() && extension_supported(version, CONFINED_MIN)))
         && (call["shared"] != true || extension_supported(version, own::SHARED_MIN))
+        && (call["any_site"] != true || extension_supported(version, ANY_SITE_MIN))
 }
 
 /// Refusal of `tabs` and `close` on another owner's agent.
@@ -534,36 +592,38 @@ pub fn extension_supported(sent: Option<&str>, minimum: (u32, u32, u32)) -> bool
         .is_some_and(|version| version >= minimum)
 }
 
-/// The entry of `sites` that covers `url`'s host: a member's consent is given per entry.
-pub fn site_entry<'a>(url: &str, sites: &'a [String]) -> Option<&'a str> {
+/// The site a member's consent to `url` is given for: the entry of `sites` that covers its host
+/// or, where only [`ANY_SITE`] does, the host itself, so nobody ever agrees to "every site".
+pub fn site_entry(url: &str, sites: &[String]) -> Option<String> {
     let host = url::Url::parse(url)
         .ok()?
         .host_str()?
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    sites
+    let named = sites
         .iter()
-        .find(|site| host == **site || host.ends_with(&format!(".{site}")))
-        .map(String::as_str)
+        .find(|site| *site != ANY_SITE && covered(&host, site));
+    named.cloned().or_else(|| any_site(sites).then_some(host))
 }
 
 /// The member-consent check for one own-browser action (D3), given the entries of
-/// `sites` the user agreed to for this agent: `Err(entry)` names the listed site an open or
-/// navigate needs consent for; `Err("")` refuses any other page action while the user has
-/// agreed to no site at all. `tabs` and `close` never need consent. The extension checks the
-/// tab's site against the same `consented` entries at every action.
-pub fn consent_refusal<'a>(
-    args: &Value,
-    sites: &'a [String],
-    consented: &[String],
-) -> Result<(), &'a str> {
+/// `sites` the user agreed to for this agent: `Err(entry)` names the site an open or
+/// navigate needs consent for ([`site_entry`]); `Err("")` refuses any other page action while the
+/// user has agreed to no site at all. `tabs` and `close` never need consent. The extension checks
+/// the tab's site against the same `consented` entries at every action.
+pub fn consent_refusal(args: &Value, sites: &[String], consented: &[String]) -> Result<(), String> {
+    let agreed = |entry: &str| {
+        consented
+            .iter()
+            .any(|site| site == entry || (any_site(sites) && covered(entry, site)))
+    };
     match args["action"].as_str().unwrap_or("") {
         "tabs" | "close" => Ok(()),
         "open" | "navigate" => match site_entry(args["url"].as_str().unwrap_or(""), sites) {
-            Some(entry) if !consented.iter().any(|c| c == entry) => Err(entry),
+            Some(entry) if !agreed(&entry) => Err(entry),
             _ => Ok(()),
         },
-        _ if consented.is_empty() => Err(""),
+        _ if consented.is_empty() => Err(String::new()),
         _ => Ok(()),
     }
 }
@@ -669,10 +729,20 @@ mod tests {
     #[test]
     fn server_sites_keep_package_safe_hosts_only() {
         assert_eq!(
-            super::server_sites("https://Example.com/path, *.docs.rs\nbad_host.test, ünïcode.test"),
-            ["example.com", "docs.rs"]
+            super::server_sites(
+                "https://Example.com/path, *.docs.rs\nbad!host.test, my_host.test, ünïcode.test"
+            ),
+            [
+                "example.com",
+                "docs.rs",
+                "my_host.test",
+                "xn--ncode-cta3g.test"
+            ]
         );
-        assert_eq!(super::server_sites(&"a.test ".repeat(300)).len(), 200);
+        assert_eq!(
+            super::server_sites(&"a.test ".repeat(SERVER_SITES_MAX + 1)).len(),
+            SERVER_SITES_MAX
+        );
     }
     #[test]
     fn a_link_for_the_person_is_known_however_it_is_written() {
@@ -768,6 +838,32 @@ mod tests {
         assert!(sites("").is_empty());
     }
 
+    /// Whatever way a blocked site is written, in the setting or in an address, it stays closed.
+    #[test]
+    fn a_blocked_site_is_closed_however_it_is_written() {
+        assert_eq!(
+            server_sites("Bücher.example, my_shop.example"),
+            ["xn--bcher-kva.example", "my_shop.example"]
+        );
+        let wide = "bad\u{3002}example, *\u{ff0e}bad\u{ff0e}example\u{3002}";
+        assert_eq!(server_sites(wide), ["bad.example", "bad.example"]);
+        let settings = json!({"unrestricted":true,"block_sites":"bücher.example, bad.example"});
+        let own = own_sites(&settings, &[], true);
+        for url in [
+            "https://bücher.example/",
+            "https://www.xn--bcher-kva.example/",
+            "https://bad.example./",
+            "https://BAD.example/",
+            "https://b%61d.example/",
+        ] {
+            assert!(own.refusal(url, true).is_some(), "{url}");
+        }
+        assert!(own.refusal("https://good.example/", true).is_none());
+        // The longest setting there can be fits as a whole.
+        let longest = "a.b,".repeat(SITES_MAX_CHARS / 4);
+        assert_eq!(server_sites(&longest).len(), SITES_MAX_CHARS / 4);
+    }
+
     #[test]
     fn site_standing_blocks_first_and_treats_an_empty_list_as_closed() {
         let allow = server_sites("example.com");
@@ -799,7 +895,7 @@ mod tests {
         let app = blocked_hosts("https://dev.webagent.live");
         let settings = json!({"allow_sites":"example.com","block_sites":"admin.example.com",
             "sites":"other.test","once_sites":["granted.test"]});
-        let own = own_sites(&settings, &app);
+        let own = own_sites(&settings, &app, false);
         assert_eq!(own.allow, vec!["example.com"]);
         assert_eq!(own.block, vec!["admin.example.com"]);
         assert!(own.refusal("https://admin.example.com/x", false).is_some());
@@ -828,7 +924,7 @@ mod tests {
             assert!(check_action(&json!({"action":"open","url":url}), &own.allow, &never).is_err());
         }
         // No allow list opens nothing.
-        assert!(own_sites(&json!({}), &app).allow.is_empty());
+        assert!(own_sites(&json!({}), &app, false).allow.is_empty());
     }
 
     /// The never-list is decided per browser that polls: one queued call reaches a 0.14.0
@@ -878,6 +974,7 @@ mod tests {
             &json!({"allow_sites": "example.com, localhost, dev.example.org, iana.org",
                 "block_sites": "www.iana.org"}),
             &app,
+            false,
         );
         let view = own.view(&app, false);
         assert_eq!(own.view(&app, true)["closed"], json!([]));
@@ -909,6 +1006,7 @@ mod tests {
         let own = own_sites(
             &json!({"allow_sites":"dev.webagent.live, webagent.live, localhost, 10.0.0.1, box.ts.net, example.com"}),
             &app,
+            false,
         );
         assert_eq!(own.allow, vec!["example.com"]);
         assert_eq!(own.refused.len(), 5);
@@ -1038,15 +1136,15 @@ mod tests {
         // Nothing agreed: open names the entry, page actions are refused, tabs/close are not.
         assert_eq!(
             consent_refusal(&open("https://www.example.com/a"), &list, &[]),
-            Err("example.com")
+            Err("example.com".to_owned())
         );
         assert_eq!(
             consent_refusal(&json!({"action":"read"}), &list, &[]),
-            Err("")
+            Err(String::new())
         );
         assert_eq!(
             consent_refusal(&json!({"action":"click","ref":3}), &list, &[]),
-            Err("")
+            Err(String::new())
         );
         assert!(consent_refusal(&json!({"action":"tabs"}), &list, &[]).is_ok());
         assert!(consent_refusal(&json!({"action":"close"}), &list, &[]).is_ok());
@@ -1060,13 +1158,86 @@ mod tests {
                 &list,
                 &agreed
             ),
-            Err("crm.test")
+            Err("crm.test".to_owned())
         );
         assert_eq!(
             site_entry("https://APP.example.com./", &list),
-            Some("example.com")
+            Some("example.com".to_owned())
         );
         assert_eq!(site_entry("https://badexample.com/", &list), None);
+    }
+
+    #[test]
+    fn any_site_opens_public_websites_and_nothing_else() {
+        let app = ["app.test".to_owned()];
+        let on = json!({"unrestricted":true,"allow_sites":"shop.test, app.test","block_sites":"bad.shop.test"});
+        assert!(unrestricted(&on, false) && !unrestricted(&on, true));
+        for off in [
+            json!({}),
+            json!({"unrestricted":"true"}),
+            json!({"unrestricted":false}),
+        ] {
+            assert!(!unrestricted(&off, false), "{off}");
+        }
+        // The text of a site list never means every site.
+        assert!(server_sites("*, *.").is_empty() && sites("*, https://*/, *.").is_empty());
+        let own = own_sites(&on, &app, true);
+        assert_eq!(own.allow, [ANY_SITE, "shop.test"]);
+        assert_eq!(named_sites(&own.allow), ["shop.test"]);
+        let open = |url: &str| check_action(&json!({"action":"open","url":url}), &own.allow, &app);
+        assert!(open("https://other.test/a").is_ok() && open("http://www.shop.test").is_ok());
+        for url in [
+            "https://app.test/",
+            "https://www.app.test/",
+            "http://10.0.0.1/",
+            "http://localhost/",
+            "https://box.internal/",
+            "file:///etc/passwd",
+        ] {
+            assert!(open(url).is_err(), "{url}");
+        }
+        assert!(own.refusal("https://bad.shop.test/", true).is_some());
+        assert_eq!(
+            site_standing("bad.shop.test", &own.allow, &own.block),
+            SiteStanding::Blocked
+        );
+        assert!(only_any_site("https://other.test/", &own.allow));
+        assert!(!only_any_site("https://www.shop.test/", &own.allow));
+        let view = own.view(&app, true);
+        assert_eq!(
+            (&view["unrestricted"], &view["allowed"]),
+            (&json!(true), &json!(["shop.test"]))
+        );
+        let listed = own_sites(&on, &app, false).view(&app, true);
+        assert!(listed["unrestricted"].is_null());
+    }
+
+    #[test]
+    fn any_site_is_agreed_to_one_website_at_a_time() {
+        let any = [ANY_SITE.to_owned(), "shop.test".to_owned()];
+        let open = |url: &str, agreed: &[&str]| {
+            let agreed: Vec<String> = agreed.iter().map(|site| (*site).to_owned()).collect();
+            consent_refusal(&json!({"action":"open","url":url}), &any, &agreed)
+        };
+        assert_eq!(open("https://www.shop.test/", &[]), Err("shop.test".into()));
+        assert_eq!(open("https://a.news.test/", &[]), Err("a.news.test".into()));
+        assert!(open("https://a.news.test/", &["news.test"]).is_ok());
+        assert!(open("https://a.news.test/", &["shop.test"]).is_err());
+        // An agreement never stands for every website.
+        assert!(open("https://a.news.test/", &[ANY_SITE]).is_err());
+    }
+
+    #[test]
+    fn a_site_open_to_everyone_goes_to_a_browser_that_knows_it() {
+        let call = json!({"shared":true,"any_site":true});
+        assert!(!offered_to(&call, "d", None, Some("0.15.0")));
+        assert!(offered_to(&call, "d", None, Some("0.16.0")));
+        assert!(offered_to(
+            &json!({"shared":true}),
+            "d",
+            None,
+            Some("0.15.0")
+        ));
     }
 
     #[test]

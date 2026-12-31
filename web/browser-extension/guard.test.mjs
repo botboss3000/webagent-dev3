@@ -121,6 +121,23 @@ test('a member of a shared agent acts only on sites they agreed to', () => {
   assert.match(source, /consent: call\.consent \?\? null/);
 });
 
+test('any site is open but the blocked, private and app ones, and agreed to by name (0.16.0)', () => {
+  const any = ['*', 'example.com'];
+  const blocked = [...APP, ...blockedSites(['bad.test'])];
+  assert.equal(siteAllowed('https://other.test/a', any, blocked), true);
+  for (const url of ['https://www.bad.test/', 'https://dev.webagent.live/', 'http://10.0.0.1/', 'http://nas.local/', 'file:///etc/passwd']) {
+    assert.equal(siteAllowed(url, any, blocked), false, url);
+  }
+  assert.equal(consentRefusal('https://a.other.test/', any, null), null);
+  assert.match(consentRefusal('https://a.other.test/', any, []), /a\.other\.test/);
+  assert.match(consentRefusal('https://a.other.test/', any, ['*']), /a\.other\.test/);
+  assert.equal(consentRefusal('https://a.other.test/', any, ['other.test']), null);
+  // An agreement counts only while its site is open to the agent.
+  assert.match(consentRefusal('https://a.other.test/', ['example.com'], ['other.test']), /a\.other\.test/);
+  // Another site's frame stays another site.
+  assert.match(frameRefusal('https://ads.test/f', 'https://other.test/', any), /another site/);
+});
+
 test('a click into a frame from another site is refused, the page and its own frames are not', () => {
   const sites = ['site-a.test', 'example.com'];
   const page = 'https://www.site-a.test/form';
@@ -142,8 +159,8 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.15.0', browser);
-    // The version the server is told is this code's own, equal to both manifests (0.15.0).
+    assert.equal(manifest.version, '0.16.0', browser);
+    // The version the server is told is this code's own, equal to both manifests (0.16.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
   assert.doesNotMatch(source, /VERSION = chrome\.runtime\.getManifest/);
@@ -611,6 +628,7 @@ test('frames already loaded when a Chrome tab is attached get the take-over watc
 test('blocked_sites closes a host and its subdomains, never a parent, and bad input means none', () => {
   const blocked = ['app.example', ...blockedSites(['Admin.Shop.test.', 'ads.shop.test', 7, 'not a host', 'x', ''])];
   assert.deepEqual(blocked.filter(b => b.startsWith(BLOCKED_MARK)), ['=admin.shop.test', '=ads.shop.test']);
+  assert.deepEqual(blockedSites(['my_shop.test']), [BLOCKED_MARK + 'my_shop.test']);
   for (const value of [undefined, null, 'admin.shop.test', {}, 3]) assert.deepEqual(blockedSites(value), [], String(value));
   assert.equal(blockedSite('admin.shop.test', blocked), true);
   assert.equal(blockedSite('eu.admin.shop.test', blocked), true);

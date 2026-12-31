@@ -11,5 +11,5 @@ the tool; the agent's owner may change that. Every call is recorded in the actio
 | state | meaning | next step |
 | --- | --- | --- |
 | saved | added to the agent's allowed sites | open it with `browser_read` |
-| allowed | already on the list | open it with `browser_read` |
+| allowed | already on the list, or the agent may open any site (Unrestricted) | open it with `browser_read` |
 | blocked | on the agent's blocked sites | tell the user; only the owner can change that |

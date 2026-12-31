@@ -33,8 +33,8 @@ const ASKED_MS = 120_000;
 /**
  * The agent in the browser of worker.js, which hands over: `tabs()`, `newTab()`, `closeTab(entry)`,
  * `show(entry)`, `open(entry, url)`, `send(entry, tag, val)`, `answerYes(question)`,
- * `inFlight(entry)`, `robotCheck(tab)`, `view()` and `personAt()`, when the person last pressed or
- * typed.
+ * `inFlight(entry)`, `robotCheck(tab)`, `view()`, `personAt()`, when the person last pressed or
+ * typed, `personProblem(url, entry)`, why they may not open an address in a tab, and `stopped(problem, entry)`, which tells them so.
  */
 export function createAgent(host) {
   /** The rules of each chat: { sites, blocked, agreed }, from its newest call. */
@@ -75,24 +75,35 @@ export function createAgent(host) {
     });
   }
 
-  /** Whether the visit to `address`, reached from `from` by a redirect, may be sent. */
+  /** Why the person may not be led to `url` in the tab `entry` (or an unknown one), or null. */
+  const personProblemAt = (entry, url) => host.personProblem(url, entry);
+
+  /**
+   * Whether the visit to `address`, reached from `from` by a redirect, may be sent: { frame }, or null. The
+   * agent keeps to the sites of its call, the person to those of the agent (sites.js).
+   */
   async function mayVisit(address, from) {
     const url = bare(address);
+    const during = acting; // the call may end while this waits
     // A redirect belongs to the visit that led to it.
     const led = from && begun.get(bare(from));
     if (led) begun.set(url, led);
     const mine = host.tabs().filter((entry) => entry.driver === 'agent');
-    if (!mine.some((entry) => problemAt(entry, url))) return true;
-    if (host.tabs().some((entry) => entry.driver === 'person' && entry.opening === url)) return true;
-    const place = led || await placeOf(url);
-    if (place && place.entry.driver !== 'agent') return true;
-    // A press of the person can open a tab whose first visit nothing names yet.
-    if (!place && !acting && performance.now() - host.personAt() < 2000) return true;
-    const entry = place?.entry ?? acting;
-    const problem = entry ? problemAt(entry, url) : null;
-    if (place && (!problem || (!place.main && problem.reason !== 'blocked'))) return true;
-    if (entry && (!place || place.main)) entry.left = problem?.text ?? `${siteName(url) || 'An address'} is not allowed.`;
-    return false;
+    if (!mine.some((entry) => problemAt(entry, url)) && !personProblemAt(null, url)) return { frame: false };
+    const opening = host.tabs().find((entry) => entry.driver === 'person' && entry.opening === url);
+    const place = led || (opening && { entry: opening, main: true }) || await placeOf(url);
+    // A press of the agent can open a tab whose first visit nothing names yet, and its chat may allow
+    // more than the one the person is in.
+    if (!place && during && !problemAt(during, url)) return { frame: false };
+    // So can one of the person.
+    const person = place ? place.entry.driver !== 'agent' : !during && (!mine.length || performance.now() - host.personAt() < 2000);
+    const entry = place?.entry ?? during;
+    const problem = person ? personProblemAt(entry, url) : entry && problemAt(entry, url);
+    if (place && !place.main && problem?.reason !== 'blocked') return { frame: true };
+    if (!problem && (place || person)) return { frame: false };
+    if (person) { if (!place || place.main) host.stopped(problem, entry); }
+    else if (entry && (!place || place.main)) entry.left = problem?.text ?? `${siteName(url) || 'An address'} is not allowed.`;
+    return null;
   }
 
   // ── Reading ──
@@ -492,5 +503,5 @@ export function createAgent(host) {
   /** Whether a call runs in `entry` now, or waits for the person's answer. */
   const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
 
-  return { run, began, mayVisit, offered, busy };
+  return { run, began, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []) };
 }

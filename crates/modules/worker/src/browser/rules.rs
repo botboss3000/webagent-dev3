@@ -127,6 +127,18 @@ pub fn valid_origin(value: &Value) -> bool {
         .is_some_and(|value| value.starts_with("https://") && origin_of(value) == value)
 }
 
+/// The allow list entry that stands for every public website (Browser Control's Unrestricted).
+pub const ANY_SITE: &str = "*";
+
+/// Whether the allow list `sites` opens `host`: listed, or any site is allowed. The app's own
+/// address (`app`, its host), what it belongs to and its subdomains open only when listed.
+#[must_use]
+pub fn site_open(host: &str, app: &str, sites: &[String]) -> bool {
+    let within = |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}"));
+    host_matches(host, sites)
+        || (sites.iter().any(|site| site == ANY_SITE) && !within(host, app) && !within(app, host))
+}
+
 /// A pattern covers its host and every subdomain.
 #[must_use]
 pub fn host_matches(host: &str, patterns: &[String]) -> bool {
@@ -301,15 +313,22 @@ impl Trusted {
     }
 }
 
-fn host_list(value: &Value) -> Option<Vec<String>> {
-    let list = value.as_array().filter(|list| list.len() <= 200)?;
+/// The most hosts in one site list, as the app sends them (`SERVER_SITES_MAX` there).
+const SITES_MAX: usize = 600;
+
+/// The hosts of a site list; `any` also takes [`ANY_SITE`], which only an allow list may hold.
+fn host_list(value: &Value, any: bool) -> Option<Vec<String>> {
+    let list = value.as_array().filter(|list| list.len() <= SITES_MAX)?;
     list.iter()
         .map(|host| {
             host.as_str()
                 .filter(|host| {
-                    shaped(host, 1, 253, |c| {
-                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'
-                    })
+                    (any && *host == ANY_SITE)
+                        || shaped(host, 1, 253, |c| {
+                            c.is_ascii_lowercase()
+                                || c.is_ascii_digit()
+                                || matches!(c, '.' | '-' | '_')
+                        })
                 })
                 .map(str::to_owned)
         })
@@ -352,8 +371,8 @@ pub fn validate_trusted(base: &Path, trusted: &Value) -> Result<Trusted, Fault> 
                 return None;
             }
             Some(Sites {
-                allow: host_list(sites.get("allow")?)?,
-                block: host_list(sites.get("block")?)?,
+                allow: host_list(sites.get("allow")?, true)?,
+                block: host_list(sites.get("block")?, false)?,
             })
         });
         Some(parsed.ok_or_else(|| Fault::rejected("Invalid trusted site policy"))?)
@@ -577,6 +596,16 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     }
     let host = host.unwrap_or_default();
     let host = host.trim_end_matches('.');
+    // Chrome turns other letters, wide dots and %-codes into another name than the one the site
+    // lists are compared with here.
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+    {
+        return Err(Fault::rejected(
+            "Write the site's name in plain letters: a name in other letters in its xn-- form",
+        ));
+    }
     let internal = || Fault::rejected("Private and internal addresses are not allowed");
     if let Ok(ip) = host.parse::<IpAddr>() {
         if !is_global(ip) {
@@ -600,7 +629,9 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     }
     // Only the agent's saved sites and sites approved for this conversation open; an empty
     // list opens nothing, the app's own address included.
-    if !host_matches(host, &sites.allow) {
+    let app = origin_of(origin);
+    let app = app.split_once("://").map_or("", |(_, app)| app);
+    if !site_open(host, app, &sites.allow) {
         return Err(Fault::refused(
             SITE_NOT_ALLOWED,
             not_allowed(host, &sites.allow),
@@ -608,7 +639,7 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     }
     // The app opens only signed in, where its page rules apply; signed out it would offer
     // its sign-in page to whatever credentials the agent can type.
-    if origin_of(origin).split_once("://").map(|(_, app)| app) == Some(host) {
+    if app == host {
         return Err(Fault::rejected(APP_SIGNED_OUT));
     }
     let path = if parsed.path.is_empty() {
@@ -656,7 +687,10 @@ pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -
 /// The refusal for `host` outside the allowed `sites`, naming them and the next step.
 #[must_use]
 pub fn not_allowed(host: &str, sites: &[String]) -> String {
-    let listed = if sites.is_empty() {
+    let listed = if sites.iter().any(|site| site == ANY_SITE) {
+        "This agent may open any public website, but this app's own address only when it is listed"
+            .to_owned()
+    } else if sites.is_empty() {
         "This agent has no allowed sites".to_owned()
     } else {
         format!("This agent may only open: {}", sites.join(", "))

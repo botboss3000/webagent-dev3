@@ -101,7 +101,7 @@ function install() {
     if (say && say.versions) {
       for (const group of say.versions) {
         const label = element('label', '');
-        const select = element('select', '');
+        const select = element('select', '', { className: 'ac-input' });
         for (const member of group.members) {
           select.append(element('option', 'version ' + (member.version || member.task_id), { value: member.key, selected: member.shown }));
         }

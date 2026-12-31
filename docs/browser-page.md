@@ -23,6 +23,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Starting, watching and ending the worker | `client.js` |
 | The agent's calls: fetching them, asking the person, sending results | `agent-link.js`, once for the whole app |
 | Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
+| Where the person may go, and the address bar of an agent kept to its sites | `sites.js` |
 | Which tab a link means, which one closes to make room, what is kept of them | `tabs.js` in the worker |
 | Asking a website for its files | The server: a web page may not read other websites, so each request goes through `crates/modules/browser/relay` |
 
@@ -35,14 +36,15 @@ All are under `/api/v3`.
 
 | Route | Does |
 | --- | --- |
-| `POST /browser/page/hop` | One request to a website. Both ways: a 4-byte length (big-endian), a JSON description, then the body. A failure is one word in `error`: `blocked`, `dns`, `connect`, `tls`, `timeout` or `limit`. |
+| `POST /browser/page/hop` | One request to a website. Both ways: a 4-byte length (big-endian), a JSON description, then the body. A failure is one word in `error`: `blocked`, `dns`, `connect`, `tls`, `timeout`, `limit` or `not_allowed`. |
+| `POST /browser/page/rules` | Which websites open for this person, agent and chat ([browser-sites.md](browser-sites.md)). |
 | `POST /browser/page/socket` | Takes the address of a website's live connection (WebSocket) and gives a ticket for one use within 15 seconds. |
 | `GET /browser/page/socket?ticket=` | The live connection. After both handshakes the bytes only pass through. |
 | `GET /browser/page/engine/{name}` | The engine's WebAssembly files and fonts. |
 
 Every `hop` and every ticket names the agent in `x-browser-agent`, and the access is read again each time: a signed-in
 person (not a visitor, an outside agent or another credential) who may use the agent and has Browser Control there.
-Both `POST` routes need the request token; the live connection needs the app's own `Origin` and the ticket's person.
+The `POST` routes need the request token; the live connection needs the app's own `Origin` and the ticket's person.
 A connection that is already open is not checked again; it ends with the page, or after 10 minutes without traffic.
 
 ## The agent in this browser
@@ -93,7 +95,7 @@ window or on another device, which has a browser of its own, it opens the addres
 
 ### Websites
 
-The agent opens only its allowed sites and those the person allowed through `request_site`, never a blocked one or the app itself. The rules come
+Which sites are allowed, what Unrestricted changes, and what holds for the person's own browsing: [browser-sites.md](browser-sites.md). The agent opens only its allowed sites and those the person allowed through `request_site`, never a blocked one or the app itself. The rules come
 with each call and are checked in the worker at every action. Before a page in the agent's tab leaves for another website, by link, redirect, form or script, the
 visit is stopped before it is sent. A frame from another address may load for the page's sake; the agent neither sees nor
 presses it unless its website is allowed. On an agent that somebody else owns, the person also agrees to each website once
@@ -136,7 +138,7 @@ The browser gives its real name. When a website does not open under it (it answe
 stays empty), the browser tries once more as Chrome and remembers that for the website. It does not try again after "too many requests" or
 a robot check: another name must not be a way around those.
 
-Words typed in the address bar go to Brave Search, which answers the browser under its real name; some other search sites
+With an agent that may open any website, words typed in the address bar go to Brave Search, which answers the browser under its real name; some other search sites
 ask for a robot check first.
 
 ## While the page is not open

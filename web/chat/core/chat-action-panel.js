@@ -399,6 +399,8 @@ export function mountChatActionPanel({root,guard,request,note}) {
       if(decision==='remember'){payload.scope=picked(reach);payload.hours=Number(picked(span));}
       try{await request('/browser/site-request','POST',payload);}
       catch(error){status.textContent=error.message;return;}
+      // The Browser page keeps to the agent's sites too (view.js there).
+      document.dispatchEvent(new CustomEvent('browser-sites-changed'));
       // The server tells the agent, which continues by itself, so the panel just closes.
       clearSite();
     };

@@ -75,7 +75,7 @@ test('a visit that answers with a file leaves the page that is showing', async (
 
 test('a visit that may not be sent is not sent, and a redirect names the visit that led to it', async () => {
   const asked = [];
-  const { state, relay } = made({ mayVisit: async (url, from) => { asked.push([url, from]); return !url.includes('away'); } });
+  const { state, relay } = made({ mayVisit: async (url, from) => { asked.push([url, from]); return url.includes('away') ? null : { frame: url.endsWith('/next') }; }, chats: () => ['c1'] });
   state.answer = frame({ status: 302, headers: [['location', '/next']] });
   await relay.fetch('https://site.example/a', { headers: VISIT });
   await relay.fetch('https://site.example/next', { headers: VISIT });
@@ -84,6 +84,13 @@ test('a visit that may not be sent is not sent, and a redirect names the visit t
   await relay.fetch('https://away.example/picture.png');
   assert.deepEqual(asked, [['https://site.example/a', undefined], ['https://site.example/next', 'https://site.example/a'], ['https://site.example/next', 'https://site.example/next'], ['https://away.example/', undefined]]);
   assert.deepEqual(state.asked.map(({ url }) => url), ['https://site.example/a', 'https://site.example/next', 'https://site.example/next', 'https://away.example/picture.png'], 'a file of the page is no visit');
+  // The server checks once more, by the chats whose sites count and whether it is a part of a page.
+  assert.deepEqual(state.asked.map(({ frame, chats }) => [frame, chats]), [[false, ['c1']], [true, ['c1']], [true, ['c1']], [undefined, undefined]]);
+  let told = 0;
+  const other = made({ onNotAllowed: () => { told++; } });
+  other.state.answer = frame({ error: 'not_allowed' });
+  await assert.rejects(other.relay.fetch('https://site.example/a', { headers: VISIT }), /not_allowed/);
+  assert.deepEqual([told, other.relay.visited('https://site.example/a').problem], [1, 'not_allowed']);
 });
 
 test('file names are safe and only files are files', () => {

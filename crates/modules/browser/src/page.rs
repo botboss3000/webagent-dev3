@@ -134,9 +134,10 @@ pub fn action(tool: &str, args: &Value) -> Result<Value, String> {
 }
 
 /// The websites an agent with Browser Control's `settings` may use there: its saved lists, and
-/// the sites the person allowed for a while through `request_site` (`allowed`).
-pub fn sites(settings: &Value, app_hosts: &[String], allowed: Vec<String>) -> OwnSites {
-    let mut sites = own_sites(settings, app_hosts);
+/// the sites the person allowed for a while through `request_site` (`allowed`). `any`:
+/// [`crate::unrestricted`].
+pub fn sites(settings: &Value, app_hosts: &[String], allowed: Vec<String>, any: bool) -> OwnSites {
+    let mut sites = own_sites(settings, app_hosts, any);
     for host in allowed {
         if !sites.allow.contains(&host) && crate::forbidden_host(&host, app_hosts).is_none() {
             sites.allow.push(host);
@@ -202,7 +203,7 @@ mod tests {
         let app = ["app.example".to_owned()];
         let settings = json!({"allow_sites":"shop.example, app.example","block_sites":"admin.shop.example, bad.example"});
         let extra = ["news.example", "10.0.0.1", "bad.example", "shop.example"];
-        let sites = sites(&settings, &app, extra.map(str::to_owned).to_vec());
+        let sites = sites(&settings, &app, extra.map(str::to_owned).to_vec(), false);
         assert_eq!(sites.allow, ["shop.example", "news.example", "bad.example"]);
         let why = |url: &str| refusal(&json!({"action":"open","url":url}), &sites, &app);
         for url in [
@@ -224,6 +225,18 @@ mod tests {
             assert!(why.contains(part), "{url}: {why}");
         }
         assert_eq!(refusal(&json!({"action":"read"}), &sites, &app), None);
+        // Unrestricted opens every public website, and still never those four.
+        let any = super::sites(&settings, &app, vec![], true);
+        let why = |url: &str| refusal(&json!({"action":"open","url":url}), &any, &app);
+        assert_eq!(why("https://other.example"), None);
+        for url in [
+            "https://bad.example",
+            "https://app.example/app",
+            "http://127.0.0.1/",
+            "file:///etc/passwd",
+        ] {
+            assert!(why(url).is_some(), "{url}");
+        }
         assert!(refusal(&json!({"action":"read"}), &OwnSites::default(), &app).is_some());
     }
 

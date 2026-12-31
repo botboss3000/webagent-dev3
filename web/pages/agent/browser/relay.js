@@ -39,10 +39,11 @@ async function unpack(data, name) {
  * The network of one browser. `agent` names whose page this is; `onVisit(url, headers, bytes, type)`
  * sees each page a website answers and returns true when it kept it as a file instead; `onRefused()`
  * hears that the app itself no longer lets this person browse here; `log(text)` keeps a line.
- * `mayVisit(url, from)` resolves false for a visit that must not be sent; `from` is the address
- * that redirected to it.
+ * `mayVisit(url, from)` resolves null for a visit that must not be sent, else { frame }: whether it is for
+ * a part of a page; `from` is the address that redirected to it. `chats()` lists the chats whose sites
+ * count, for the server's own check, and `onNotAllowed()` hears that it refused a visit.
  */
-export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => true }) {
+export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => ({ frame: false }), chats = () => [], onNotAllowed = () => {} }) {
   let token = '';
   let reading = null;
   let quietUntil = 0;
@@ -111,11 +112,6 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
     const headers = listed ? [...init.headers] : Object.entries(init.headers ?? {});
     const header = (name) => headers.find(([key]) => key.toLowerCase() === name)?.[1];
     const body = init.body == null ? new Uint8Array() : new Uint8Array(await new Response(init.body).arrayBuffer());
-    const about = encoder.encode(JSON.stringify({ method, url, headers, encodings: ENCODINGS }));
-    const packet = new Uint8Array(4 + about.length + body.length);
-    new DataView(packet.buffer).setUint32(0, about.length);
-    packet.set(about, 4);
-    packet.set(body, 4 + about.length);
     // The engine marks the opening of a page, unlike the page's own files, with this header.
     const visit = header('upgrade-insecure-requests') !== undefined;
     lastName = header('user-agent') ?? lastName;
@@ -125,12 +121,20 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
       throw new TypeError(problem);
     };
     init.signal?.throwIfAborted();
+    let more = {};
     if (visit) {
       const from = redirects.get(bare(url));
       redirects.delete(bare(url));
       // "No content" leaves the page that is showing.
-      if (!await mayVisit(url, from)) return new Response(null, { status: 204 });
+      const may = await mayVisit(url, from);
+      if (!may) return new Response(null, { status: 204 });
+      more = { frame: may.frame, chats: chats() };
     }
+    const about = encoder.encode(JSON.stringify({ method, url, headers, encodings: ENCODINGS, ...more }));
+    const packet = new Uint8Array(4 + about.length + body.length);
+    new DataView(packet.buffer).setUint32(0, about.length);
+    packet.set(about, 4);
+    packet.set(body, 4 + about.length);
     await turn(visit, init.signal);
     let answer;
     let bytes;
@@ -141,6 +145,7 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
     if (!answer.ok) fail(answer.status === 429 ? 'limit' : 'refused');
     const start = 4 + new DataView(bytes.buffer).getUint32(0);
     const meta = JSON.parse(decoder.decode(bytes.subarray(4, start)));
+    if (meta.error === 'not_allowed') onNotAllowed();
     if (meta.error) fail(meta.error);
     let data = bytes.subarray(start);
     const packed = meta.headers.filter(([name]) => name === 'content-encoding').map(([, value]) => value.trim().toLowerCase()).join(',');

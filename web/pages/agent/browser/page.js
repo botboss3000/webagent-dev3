@@ -19,8 +19,7 @@ async function browserOf(agentId, userId) {
     mine.opening = (async () => {
       await (await previous?.opening)?.close();
       if (running !== mine) return null;
-      mine.view = createBrowserView({ id, agent: agentId });
-      mine.view.inChat(chatOf(agentId));
+      mine.view = createBrowserView({ id, agent: agentId, chat: chatOf(agentId) });
       return mine.view;
     })();
   }
@@ -52,6 +51,7 @@ export async function renderBrowser(host, { agentId, userId }) {
   const view = await browserOf(agentId, userId);
   if (!view || !host.isConnected) return;
   host.append(view.element);
+  view.readAgain();
   document.dispatchEvent(new CustomEvent('agent-browser:shown', { detail: { agentId, element: view.element } }));
   view.arrive(takeWanted(agentId));
 }

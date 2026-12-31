@@ -93,7 +93,7 @@
     if (allowed.blocked.some(app => app && (app.startsWith('=') ? related(name, app.slice(1))
       : related(name, app) || related(app, name)))) return false;
     if (name.includes(':') || /^(\d|0x)/.test(last)) return false;
-    return allowed.sites.some(site => related(name, site));
+    return allowed.sites.some(site => site === '*' || related(name, site));
   };
   const TOP_LAYER = ':modal, :popover-open, :fullscreen';
   // The next box up as it is drawn: the slot it is shown in first (closed ones too where the

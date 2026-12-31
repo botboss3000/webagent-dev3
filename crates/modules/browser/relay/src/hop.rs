@@ -2,7 +2,7 @@
 //! it gets back a 4-byte length, a JSON description (the status and headers, or why it failed) and
 //! the body as the website sent it, still packed.
 use crate::limiter::{shared, Limiter, Place};
-use crate::{address, admitted, Caller};
+use crate::{address, admitted, agent_of, sites, Caller};
 use axum::body::{Body, Bytes};
 use axum::extract::Extension;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -55,6 +55,12 @@ pub(crate) struct Ask {
     /// The packings the person's browser can undo.
     #[serde(default)]
     pub(crate) encodings: String,
+    /// The chats whose sites count besides the agent's: those with a tab, and the open one.
+    #[serde(default)]
+    pub(crate) chats: Vec<String>,
+    /// Whether a visit is for a part of a page rather than the page itself.
+    #[serde(default)]
+    pub(crate) frame: bool,
 }
 
 /// The description and the body of a request; `None` when it is not one.
@@ -180,6 +186,9 @@ pub(crate) async fn hop(
     };
     if !address::allowed(&url, &own_hosts()) {
         return Ok(failed("blocked"));
+    }
+    if !sites::may_visit(&app, &user, agent_of(&headers)?, &ask).await? {
+        return Ok(failed("not_allowed"));
     }
     let limits = Limits::live().page;
     let Some(wait) = limiter.ask(&user, url.host_str().unwrap_or(""), &limits) else {

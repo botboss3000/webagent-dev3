@@ -5,6 +5,7 @@ import { createTinyBrowser, instantiate } from '../../../vendor/tinybrowser/engi
 import { createRelay, hostOf } from './relay.js';
 import { createAgent, sameNode } from './agent.js';
 import { addressOf, blank, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
 
 const ENGINE = '/api/v3/browser/page/engine/';
@@ -30,6 +31,8 @@ let tabs = [];
 let active = null;
 /** The chat with this agent that the person has open; '' for none. Kept with the tabs, so a reload shows the same tab. */
 let chatNow = '';
+/** Where the person may go with this agent (sites.js), for the chat they are in. */
+let rules = NOWHERE;
 
 // ── Files a website offers: the page stays, the file waits here until the person saves it. ──
 const files = [];
@@ -53,6 +56,7 @@ async function start(message) {
   canvas = message.canvas;
   paper = canvas.getContext('2d', { alpha: false });
   view = message.view;
+  ({ rules } = message);
   const [modules, fonts] = await Promise.all([
     Promise.all(WASM.map(async (name) => [name, await WebAssembly.compileStreaming(load(name))])),
     Promise.all(FONTS.map(async (name) => new Uint8Array(await (await load(name + '.woff2')).arrayBuffer()))),
@@ -67,6 +71,8 @@ async function start(message) {
       return Boolean(name);
     },
     mayVisit: agent.mayVisit,
+    chats: () => [...new Set([chatNow, ...tabs.map((entry) => entry.chat)])].filter(Boolean),
+    onNotAllowed: () => post('outdated'),
   });
   browser = await createTinyBrowser({
     instantiate,
@@ -88,7 +94,7 @@ async function start(message) {
   });
   restore(message.tabs || [], message.reopen);
   post('ready');
-  if (active.kept?.ok) void wake(active).catch((error) => log('open again: ' + error.message));
+  wakeActive();
   loop().catch((error) => post('broken', { text: error?.message || String(error) }));
 }
 
@@ -158,8 +164,28 @@ function restore(kept, reopen) {
   if (!active) addTab(context.createTab());
 }
 
-/** Opens the page of a sleeping tab again. */
+// ── Where the person may go (sites.js) ──
+const problemOf = (url, entry) => (blank(url) ? null : personProblem(url, rules, agent.sitesOf(entry)));
+const closed = (problem) => ({ ok: false, reason: 'not-allowed', problem });
+
+/** The person was about to be led to a website that is not allowed: the page stays, and they are told. */
+function stopped(problem, entry) {
+  // A link that opens a new tab leaves an empty one behind.
+  const left = entry ?? tabs.find((item) => item.from && Date.now() - item.openedAt < 5000 && blank(addressOf(item)));
+  if (left) left.halted = problem;
+  if (!left?.opening) post('stopped', { problem });
+  if (left?.from && !left.opening && blank(addressOf(left))) setTimeout(() => {
+    if (!tabs.includes(left) || !blank(addressOf(left)) || left.navigating) return;
+    const back = left === active && tabs.find((item) => item === left.from);
+    closeTab(left);
+    if (back) { active = back; touch(); }
+  }, 0);
+}
+
+/** Opens the page of a sleeping tab again, unless its website is no longer allowed. */
 function wake(entry) {
+  const problem = problemOf(entry.kept.url, entry);
+  if (problem) return closed(problem);
   entry.driver = 'person';
   return openPage(entry, entry.kept.url);
 }
@@ -260,7 +286,7 @@ async function loop() {
       sleepUntil(MAX_AWAKE);
       const entry = addTab(opened.tab, from === active);
       if (from.driver === 'agent') Object.assign(entry, { driver: 'agent', chat: from.chat, fresh: true });
-      else entry.mine = true;
+      else Object.assign(entry, { mine: true, from, openedAt: Date.now() });
     }
     const now = performance.now();
     const rest = Math.max(40, paintCost * 2);
@@ -291,7 +317,7 @@ function tell() {
   tellKept();
   const { tab } = active;
   const state = {
-    url: addressOf(active), title: active.kept?.title ?? tab.title(), unopened: Boolean(active.kept), back: tab.canGoBack(), forward: tab.canGoForward(),
+    url: addressOf(active), title: active.kept?.title ?? tab.title(), unopened: Boolean(active.kept), problem: active.kept ? problemOf(active.kept.url, active) : null, back: tab.canGoBack(), forward: tab.canGoForward(),
     agent: active.driver === 'agent',
     loading: active.navigating > 0 || browser.bridge.inFlightCount > 0,
     tabs: tabs.map((item) => ({ id: item.id, chat: item.chat, title: item.tab.isDisposed() ? '' : item.kept?.title || item.tab.title() || addressOf(item), active: item === active })),
@@ -316,10 +342,12 @@ async function travel(entry, run) {
   entry.stopper?.abort();
   const stopper = new AbortController();
   entry.stopper = stopper;
+  entry.halted = null;
   entry.navigating++;
   touch();
   try {
     const result = await run({ waitUntil: 'load', timeoutMs: NAV_TIMEOUT, maxSteps: 1_000_000, maxIdleSteps: 1_000_000, signal: stopper.signal });
+    if (entry.halted) return { ...closed(entry.halted), status: null };
     return { ok: result.ok, reason: result.reason, status: entry.tab.isDisposed() ? null : entry.tab.lastResponse()?.status ?? null };
   } finally {
     entry.navigating--;
@@ -368,7 +396,7 @@ async function visitPage(entry, url) {
     nameFor(entry, host);
     entry.opening = url.split('#')[0];
     const got = await travel(entry, (options) => entry.tab.navigate(url, options)).finally(() => { entry.opening = ''; });
-    return { ...got, problem: got.ok ? '' : relay.visited(url)?.problem || '' };
+    return { ...got, problem: got.ok ? '' : got.problem || relay.visited(url)?.problem || '' };
   };
   entry.retried = url;
   const first = await open();
@@ -456,18 +484,36 @@ const agent = createAgent({
   robotCheck,
   view: () => view,
   personAt: () => personAt,
+  personProblem: problemOf,
+  stopped,
 });
+
+/** Opens the tab that shows when it only waited for that; one that broke the browser waits for the person. */
+function wakeActive() {
+  if (active.kept?.ok && !problemOf(active.kept.url, active)) void wake(active).catch((error) => log('open again: ' + error.message));
+}
+
+/** Opens what the person asked for in the tab `into()` gives, when they may go there. */
+function openFor(url, into) {
+  const problem = problemOf(url, active);
+  return problem ? closed(problem) : openPage(theirs(into()), url);
+}
+const emptyTab = () => {
+  if (active.navigating || !blank(addressOf(active))) commands.newTab();
+  return active;
+};
 
 const commands = {
   agent: agent.run,
-  open: ({ url }) => openPage(theirs(active), url),
+  open: ({ url }) => openFor(url, () => active),
   // A link: shows its tab, or opens the address.
   visit: ({ url, chat, tab }) => {
     const there = linked(tabs, { url, chat, tab });
     if (there) return commands.tab(there);
-    if (active.navigating || !blank(addressOf(active))) commands.newTab();
-    return openPage(theirs(active), url);
+    return openFor(url, emptyTab);
   },
+  /** Where the person may go now: read again by the page (view.js). */
+  rules: (next) => { ({ rules } = next); touch(); wakeActive(); },
   /** The person went to another chat: its tabs come forward, when it has any. */
   chat: ({ id }) => {
     if (id === chatNow) return { ok: true };
@@ -476,7 +522,8 @@ const commands = {
     if (!its) return { ok: true };
     active = its;
     touch();
-    return its.kept?.ok ? wake(its) : { ok: true }; // one that broke the browser waits for the person
+    wakeActive(); // one whose site is allowed in that chat only opens once its rules are here
+    return { ok: true };
   },
   /** Shows the tabs of one chat, or ('') the person's own. */
   group: ({ chat }) => commands.tab(lastUsed(tabs, chat) || active),
@@ -492,7 +539,7 @@ const commands = {
     touch();
     return active.kept ? wake(active) : { ok: true };
   },
-  newTab: () => { theirs(createTab(true)); },
+  newTab: ({ url } = {}) => { if (url) return openFor(url, emptyTab); theirs(createTab(true)); return true; },
   closeTab: ({ id }) => {
     const entry = tabs.find((item) => item.id === id);
     if (!entry) return { ok: true };
