@@ -509,6 +509,8 @@ compare stage times. The build-speed keys:
 | `cargo_build_jobs` | 10 | 1–64 | `CARGO_BUILD_JOBS` for engine compiles and tests (plugin and workspace builds keep 3). |
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
+| `page_test_lanes` | 1 | 1–4 | Groups of page test files one check or release runs at the same time ("Lanes"). Live. |
+| `page_tests_follow_live` | true | true/false | A building release runs its page tests again beside the build when another release goes live ("Again after another release"). Live. |
 | `filtered_test_threads` | 8 | 1–64 | Tests a filtered check (`test_filter`, `test:<filter>`) runs at once; a test that fails is run again alone before it counts. 1 runs them one by one, without that rerun. Live. |
 | `filtered_tests_on_sidekick` | true | true/false | Filtered tests, busy-time combined checks, and `clippy` and `crate` checks use the sidekick ("Filtered tests on the sidekick"). Live. |
 | `check_reactions` | see right | | Speed hints and reused check results (section of that name): `hints` (true), `reuse_passed` (true), `affected_tests` (true; section "Affected tests"), `split_areas` (5, 2–100: from how many separate areas a change gets the split hint), `more_time_percent` (50, 0–100: extra time for a check or page test run that still reports progress at its limit, 0 = none). Live. |
@@ -1315,7 +1317,7 @@ Data for explaining a slow build stays in the job:
   pressure, 1 minute load average, free memory, and each running step with its CPU limit in thousandths)
   and `cpu_limits` ([seconds after the step's start, limit] for each of the last 128 limits it was given), with
   `cpu_seconds`, the processor time its containers had used at their last reading.
-- `ui_test_usage` (last 16 UI test runs of a job, check or release): `where` it ran (`server` or `sidekick`; a sidekick
+- `ui_test_usage` (last 32 UI test runs of a job, check or release): `where` it ran (`server` or `sidekick`; a sidekick
   run with failing tests, or that did not count, has a `reason`; it has no processor limits or load; `waited_seconds` for its slot), seconds, `cpu_seconds`, how many test files
   ran at once (`files_at_once`), the processor limits it was given (`cpu_limits`, as for a step), whether it passed, and the server load at its start and end.
 - `cargo_timings.summaries` keeps, per `--timings` report: rebuilt, reused and total units, the CPUs Cargo
@@ -1912,6 +1914,20 @@ attempt that did not count are not taken off it. Between two runs another waitin
 tests do not stop the later runs; all of them are named together at the end. When the time runs out after a failure, the
 failure is reported, not the time-out, and the files left run after its rerun.
 
+**Lanes.** With `scheduler.page_test_lanes` above 1 (default 1, up to 4, live) one check or release runs that many groups at
+the same time (`Runner.validate_selected_tests`, `lane`). Each lane takes the next group and offers it to the sidekick; without a
+place there it runs here when memory, processor floors and `max_phases` allow it; `page_tests_max` and `page_tests_free_bytes`
+limit only page tests of different jobs. A lane that finds no room leaves its group to the lanes still working. The groups then take about equal time, the slowest first
+(`Runner.ui_groups`), from the seconds each file took in its last run (`build-jobs/ui-test-seconds/seconds.json`,
+`Runner.record_ui_seconds`; safe to delete, a file never timed counts as a usual one). Each lane has the whole time limit. When
+one runs out of time, or a fault ends one, the others finish the group they are in and start no new one. Cause (12-30, job `4ee38d69`): four merged
+releases ran their groups in a row for 19 minutes while the sidekick had a second place free.
+
+**Again after another release.** A release that goes live while this one builds can make its early page tests stale.
+`Broker._follow_live_ui` looks every 15 seconds until the release reaches its page test step and runs the changed ones
+again beside the build (`scheduler.page_tests_follow_live`, default on, live; the job's `early_work.ui_follow`, phase
+`early_ui_again`). A failure there is only recorded: the page test step decides. In `4ee38d69` that repeat came after the build, 11 minutes.
+
 A run that ends with failures still records the files that passed: when node ran every
 file to its summary with nothing cancelled (`ℹ cancelled 0`), each file outside the failing list is
 recorded as passed with its read trace, so a repeat (a rerun, a base move, an accepted failure) runs
@@ -2133,7 +2149,8 @@ at once, 1–3, default 1), `page_test_files` (files at once in each, 1–8, def
 here at once). A clean pass counts. After failing tests the files that passed there count too (each with its own trace)
 and only the rest run here, so the sidekick never fails a page test. After a taken slot, low disk or any fault the whole run is
 done here. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
-sidekick status`; `ui-on` clears the pause). The job's `ui_test_usage` says where each run went and why one came back.
+sidekick status`; `ui-on` clears the pause). The job's `ui_test_usage` says where each run went and why one came back,
+with the files whose tests failed there (`failed_files`).
 
 **Sync.** `sidekick.py` ships in the broker release (install list) and reaches the sidekick
 automatically at its next job or `sidekick on`, so a broker install covers both machines.

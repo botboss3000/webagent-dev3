@@ -57,6 +57,9 @@ its pass. Failing tests are named together at the end, rerun once, and any files
 On the sidekick (`buildctl sidekick ui-on`) up to `scheduler.sidekick.page_tests_max` runs go side by side; when tests fail
 there, the files that passed count and only the rest run on this server. A check or page test run that still reports progress at its
 time limit goes on once for `scheduler.check_reactions.more_time_percent` of it.
+`scheduler.page_test_lanes` (default 1, up to 4, read live) lets one check or release run several groups at once, the slowest first by
+the time each file took before. When another release goes live during a build, the page tests it made stale run again beside
+that build (`scheduler.page_tests_follow_live`, default on), not after it.
 Details: `build-service/README.md` "Cross-release UI fixture reuse".
 
 Affected tests (`scheduler.check_reactions.affected_tests`, default on, read live): an unfiltered `check=test` runs only the

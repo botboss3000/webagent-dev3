@@ -1,5 +1,5 @@
 """Broker sidekick (remote Rust test half): live switch, pause, source mirroring, fetch bounds, kept steps and trust checks."""
-import contextlib,hashlib,importlib.util,io,json,os,tarfile,tempfile,time,types,unittest
+import ast,contextlib,hashlib,importlib.util,io,json,os,re,tarfile,tempfile,time,types,unittest
 from pathlib import Path
 import unittest.mock
 SERVICE=Path(__file__).parents[1]/"build-service"
@@ -394,7 +394,7 @@ class PageTestTests(unittest.TestCase):
     def test_a_clean_pass_counts_and_brings_the_traces_back(self):
         helper.STATE.mkdir();helper.LOCK.write_text(json.dumps({"job_id":"other","at":time.time()}))  # beside a Rust test half
         reply,usage=self.offer()
-        self.assertEqual(reply,("",'[{"test":"t"}]'));self.assertEqual((usage["where"],usage["passed"],usage["cpu_seconds"]),("sidekick",True,4.5))
+        self.assertEqual(reply,("",'[{"test":"t"}]',2));self.assertEqual((usage["where"],usage["passed"],usage["cpu_seconds"]),("sidekick",True,4.5))
         self.assertEqual((helper.UI_SOURCE/"v3/web/a.test.mjs").read_text(),"ok");self.assertEqual(list(helper.UI_RESULTS.iterdir()),[])
         self.assertEqual(json.loads(helper.LOCK.read_text())["job_id"],"other")
     def test_the_container_is_the_servers_own_recipe(self):
@@ -403,9 +403,10 @@ class PageTestTests(unittest.TestCase):
         self.assertEqual(create[create.index("--network"):create.index("--entrypoint")],recipe)
         ran=next(a for a in self.docker if a[1]=="exec"and"--test"in a);self.assertEqual(ran[4:],self.arguments[entry+3:])
         self.assertNotIn(helper.LABEL+"="+self.JOB,create)  # a job hold's clean-up never ends a page test run
-        self.assertIn(helper.READ_UI_TRACES.replace('"',""),(SERVICE/"host.py").read_text().replace('"\n                  "',"").replace('"',""))
+        own=re.search(r"^READ_UI_TRACES = (\(.*?\))\n",(SERVICE/"host.py").read_text(),re.M|re.S)[1]
+        self.assertEqual(helper.READ_UI_TRACES,ast.literal_eval(own))
     def test_failing_tests_and_a_taken_slot_run_here_and_pause_nothing(self):
-        self.code=1;reply,usage=self.offer();self.assertEqual(usage["reason"],"tests failed");self.assertFalse(usage["passed"])
+        self.code=1;reply,usage=self.offer();self.assertIs(reply.ui_record,usage);self.assertEqual(usage["reason"],"tests failed");self.assertFalse(usage["passed"])
         self.assertEqual((reply.exit_code,reply.ui_traces),(1,'[{"test":"t"}]'))  # the caller keeps what passed
         self.assertEqual(list(helper.UI_RESULTS.iterdir()),[]);del reply
         import gc;gc.collect()  # the first run's process has ended on a real sidekick, and its slot with it
@@ -444,7 +445,7 @@ class PageTestTests(unittest.TestCase):
             if words[0]=="ui-result":raise ValueError("private inspect exceeds bound")
             return real(settings,*words,**kw)
         self.w.sidekick_json=reply;result,usage=self.offer()
-        self.assertEqual(result,("",None));self.assertTrue(usage["passed"]);self.assertNotIn("ui_paused_until",self.w.sidekick_state())
+        self.assertEqual(result,("",None,2));self.assertTrue(usage["passed"]);self.assertNotIn("ui_paused_until",self.w.sidekick_state())
     def test_an_unexpected_error_there_is_a_fault_not_failing_tests(self):
         real=helper.run
         def slow(argv,**kw):

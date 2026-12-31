@@ -35,7 +35,10 @@ UI_SOURCE=STATE/"ui"/"source";UI_RESULTS=STATE/"ui"/"results";UI_LOCK=STATE/"ui.
 UI_SLOTS=3;UI_TAG="broker-sidekick-ui";UI_LABEL="broker-sidekick.ui"
 UI_ARGUMENT=re.compile(r"--experimental-vm-modules|--test|--test-concurrency=[1-8]|--test-name-pattern=\^.{1,2000}|/candidate/v3/(?:ui|web)/[A-Za-z0-9_./@+-]{1,400}",re.S)
 READ_UI_TRACES=("const fs=require('fs');const out=[];try{for(const f of fs.readdirSync('/tmp/ui-trace'))"
-    "out.push(JSON.parse(fs.readFileSync('/tmp/ui-trace/'+f,'utf8')))}catch{}process.stdout.write(JSON.stringify(out))")  # host.py's own
+    "{const p='/tmp/ui-trace/'+f,r=JSON.parse(fs.readFileSync(p,'utf8'));r.ended=fs.statSync(p).mtimeMs/1000;out.push(r)}}catch{}"
+    "try{const ticks=+fs.readFileSync('/proc/1/stat','utf8').split(') ').pop().split(' ')[19];"
+    "const began=+/btime (\\d+)/.exec(fs.readFileSync('/proc/stat','utf8'))[1]+ticks/100;for(const r of out)r.began=began}catch{}"
+    "process.stdout.write(JSON.stringify(out))")  # host.py's own
 TAG="broker-sidekick-compiler";INSTALLER_TAG="broker-sidekick-installer";LABEL="broker-sidekick.job"
 JOB=re.compile(r"[a-f0-9-]{36}");IMAGE=re.compile(r"sha256:[a-f0-9]{64}");KEY=re.compile(r"[a-f0-9]{64}")
 PHASES={"compile_test","test","installers","compile_release"}

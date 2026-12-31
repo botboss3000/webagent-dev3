@@ -22,6 +22,7 @@ import inspect
 import traceback
 import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -207,6 +208,11 @@ UI_TRACE_KEEP = 6144
 # Page-test files per container run. The passes of a finished run are kept, so a time-out only leaves the rest.
 MORE_TIME_QUIET_SECONDS = 180  # a run silent for longer than this at its time limit is not progressing (Runner.more_time)
 UI_TEST_BATCH = 40
+# Page tests in lanes (scheduler.page_test_lanes): a further group only when each has about this much to do.
+UI_GROUP_SECONDS = 60
+UI_SECONDS_LOCK = threading.Lock()
+UI_USAGE_KEEP = 32
+UI_FOLLOW_SECONDS = 15  # how often a release looks whether another one went live (_follow_live_ui)
 # Part of every reuse key beside the container command and the tracer: raise it when what the container sees
 # (release.ui_test_mount) or what counts as a pass (Runner.validate_selected_tests) changes.
 UI_RECIPE_VERSION = 1
@@ -275,7 +281,10 @@ if (process.env.NODE_TEST_CONTEXT && file.startsWith(ROOT)) {
 """
 UI_TRACE_LIMIT = 4 * 1024 * 1024
 READ_UI_TRACES = ("const fs=require('fs');const out=[];try{for(const f of fs.readdirSync('/tmp/ui-trace'))"
-                  "out.push(JSON.parse(fs.readFileSync('/tmp/ui-trace/'+f,'utf8')))}catch{}process.stdout.write(JSON.stringify(out))")
+                  "{const p='/tmp/ui-trace/'+f,r=JSON.parse(fs.readFileSync(p,'utf8'));r.ended=fs.statSync(p).mtimeMs/1000;out.push(r)}}catch{}"
+                  "try{const ticks=+fs.readFileSync('/proc/1/stat','utf8').split(') ').pop().split(' ')[19];"
+                  "const began=+/btime (\\d+)/.exec(fs.readFileSync('/proc/stat','utf8'))[1]+ticks/100;for(const r of out)r.began=began}catch{}"
+                  "process.stdout.write(JSON.stringify(out))")
 SEO_BLOCK_MAX = 16 * 1024
 ADMIN_WORKSPACE = "00000000-0000-0000-0000-000000000000"
 # The app's own requests, sent for no chat: the Builds page, live settings (src/live_files.rs) and App Default saves
@@ -3707,9 +3716,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if identity:
                     try:used=round(self.resource_request({"operation":"stats","container":name})["cpu_usec"]/1000000,1)
                     except Exception:pass
-                job["ui_test_usage"]=[*job.get("ui_test_usage",[]),{"seconds":round(time.monotonic()-run_started,1),"where":"server","cpu_seconds":used,
+                with executor_module.UI_USAGE_LOCK:job["ui_test_usage"]=[*job.get("ui_test_usage",[]),{"seconds":round(time.monotonic()-run_started,1),"where":"server","cpu_seconds":used,
                     "files_at_once":int(cpus),"cpu_limits":limits(job.get("job_id"),phase,run_wall)if limits else[],
-                    "passed":success and not oom,"load":{"start":load_start,"end":load()if load else{}}}][-16:]
+                    "passed":success and not oom,"load":{"start":load_start,"end":load()if load else{}}}][-UI_USAGE_KEEP:]
             finally:self.executor.finish_phase(name,identity,success and not oom)
 
     def plugin_artifact_verified(self,artifact,entry,key):
@@ -4036,6 +4045,41 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         Runner.trim_ui_records(store,UI_TRACES_PER_TEST,key+"-*.json")
 
     @staticmethod
+    def ui_file_seconds(store):
+        """Seconds each page test file took in its last finished run ({} when unknown); written by record_ui_seconds."""
+        try:value=json.loads((store/"seconds.json").read_bytes())
+        except (OSError,ValueError):return {}
+        return {k:v for k,v in value.items()if type(v)in(int,float)}if isinstance(value,dict)else{}
+
+    @staticmethod
+    def record_ui_seconds(store,rows,files_at_once):
+        """Keep how long each file of a run took. node starts them in name order, the next when one ends, so a file began
+        when a place came free: from the run's start and each file's end (READ_UI_TRACES)."""
+        rows=[r for r in rows if isinstance(r,dict)and isinstance(r.get("test"),str)and all(type(r.get(k))in(int,float)for k in("began","ended"))]
+        if not rows or store.is_symlink():return
+        free=[min(r["began"]for r in rows)]*files_at_once;found={}
+        for row in sorted(rows,key=lambda r:r["test"]):
+            place=free.index(min(free));found[row["test"].removeprefix("/candidate/")]=round(max(0.1,row["ended"]-free[place]),1);free[place]=max(free[place],row["ended"])
+        store.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with UI_SECONDS_LOCK:
+            kept={**Runner.ui_file_seconds(store),**found}
+            temporary=store/("seconds.tmp-"+uuid.uuid4().hex);temporary.write_text(json.dumps(dict(list(kept.items())[-2048:]),sort_keys=True));os.replace(temporary,store/"seconds.json")
+
+    @staticmethod
+    def ui_groups(tests,lanes,seconds):
+        """The runs of a page-test selection: groups of UI_TEST_BATCH in order for one lane; for more, groups of about equal
+        time with the slowest first, so no lane ends long after the others. A file never timed counts as a usual one."""
+        whole=[tests[i:i+UI_TEST_BATCH]for i in range(0,len(tests),UI_TEST_BATCH)]
+        if lanes<2:return whole
+        known=sorted(seconds[t]for t in tests if t in seconds);usual=known[len(known)//2]if known else 10
+        cost={t:seconds.get(t,usual)for t in tests}
+        count=min(len(tests),max(len(whole),min(lanes*3,math.ceil(sum(cost.values())/UI_GROUP_SECONDS))))
+        groups=[[0.0,[]]for _ in range(count)]
+        for test in sorted(tests,key=lambda t:-cost[t]):
+            group=min((g for g in groups if len(g[1])<UI_TEST_BATCH),key=lambda g:g[0]);group[0]+=cost[test];group[1].append(test)
+        return [files for _,files in sorted(groups,key=lambda g:-g[0])if files]
+
+    @staticmethod
     def ui_failures(errors,unfinished):
         """One error for the runs of a page-test selection that had failing tests: node's failing-tests lists joined into
         one at the end, where failing_tests and failing_fixtures read it. ui_unfinished: files no run got to."""
@@ -4109,12 +4153,14 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if tests:
             if not isinstance(image,str)or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise ValueError("Protected pinned UI test runtime required")
             if len(tests)>512 or len(set(tests))!=len(tests)or any(not p.startswith(UI_SOURCE_PREFIXES)or ".."in Path(p).parts or not(root/p).is_file()for p in tests):raise ValueError("Bounded selected frontend fixtures required")
-        waived_failed=set();errors=[];unfinished=[]
-        def settle(batch,recorded,failed_files,unwaived):
+        waived_failed=set();errors=[];unfinished=[];guard=threading.RLock()
+        def settle(batch,recorded,failed_files,unwaived,at_once=concurrency):
             """Record one finished run of these files: passes for reuse at once, so nothing later can lose them."""
             reads={}
             try:rows=json.loads(recorded)if recorded else[]
             except ValueError:rows=[]
+            if isinstance(rows,list)and not probe and not names:
+                with contextlib.suppress(OSError):Runner.record_ui_seconds(trace_store.with_name("ui-test-seconds"),rows,at_once)
             for row in rows if isinstance(rows,list)else[]:
                 if not isinstance(row,dict)or row.get("unsafe")or not isinstance(row.get("test"),str):continue
                 rel=lambda value:value.removeprefix("/candidate/")
@@ -4153,51 +4199,92 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             waived_ids={(w["test"],w["name"])for w in waivers}
             # One time limit for all runs together. It moves later only by what index_command says did not count: a wait
             # for room, or a sidekick attempt without a result. Never by the lease, which the app renews on its own.
-            more=more_seconds(job);limit=self.ui_test_timeout(pending)+more;deadline=time.monotonic()+limit
-            try:
-                for start in range(0,len(pending),UI_TEST_BATCH):
-                    batch=pending[start:start+UI_TEST_BATCH];left=deadline-time.monotonic()
+            more=more_seconds(job);limit=self.ui_test_timeout(pending)+more
+            lanes=1 if probe or names else CONFIG.get("scheduler",{}).get("page_test_lanes",1)
+            queue=Runner.ui_groups(pending,lanes,Runner.ui_file_seconds(trace_store.with_name("ui-test-seconds"))if lanes>1 else{})
+            late=[];fatal=[];finished=0;working=0
+            def groups():
+                """Take the next group until none is left: on the sidekick when it has a place, else here (index_command)."""
+                nonlocal finished
+                deadline=time.monotonic()+limit;first=True
+                while True:
+                    with guard:
+                        if not queue or late or fatal:return
+                        whole=batch=queue.pop(0)
+                    left=deadline-time.monotonic()
                     self.job_context.uncounted=0.0
                     try:
-                        if start and left<30:
+                        if not first and left<30:
                             raise TimeoutError("fixed build task timeout after %ds; stage %s"%(limit,(job or {}).get("phase")or"ui_test"))
                         def run(files,**where):
                             left=deadline+self.job_context.uncounted-time.monotonic()
                             return self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,files,concurrency),
-                                timeout=min(self.ui_test_timeout(files)+more,max(30,left))if start else self.ui_test_timeout(files)+more,kind="ui_test",traces=True,**where)
+                                timeout=self.ui_test_timeout(files)+more if first else min(self.ui_test_timeout(files)+more,max(30,left)),kind="ui_test",traces=True,**where)
                         try:
                             try:reply=run(batch)
                             except RuntimeError as error:
                                 if not getattr(error,"ran_elsewhere",False):raise
                                 # Tests failed on the sidekick: the files that passed there count, only the rest run here.
                                 there={f for f,_ in ui_publication_module.failing_tests(str(error))}
+                                if there:getattr(error,"ui_record",{})["failed_files"]=sorted(there)[:20]
                                 if there and not probe and not names and Runner.ui_summary_complete(str(error)):
-                                    settle([t for t in batch if t not in there],getattr(error,"ui_traces",None),set(),True)
+                                    with guard:settle([t for t in batch if t not in there],getattr(error,"ui_traces",None),set(),True,getattr(error,"ui_record",{}).get("files_at_once",concurrency))
                                     batch=[t for t in batch if fixtures[t]["status"]!="passed"]
                                 reply=run(batch,elsewhere=False)
                         finally:
                             deadline+=self.job_context.uncounted
                     except TimeoutError as error:
-                        # Failing tests of an earlier run are the finding; the files left are run after their rerun.
-                        if errors:unfinished=pending[start:];break
-                        if start and not getattr(error,"recoverable_admission",False)and error.args:
-                            error.args=(re.sub(r"(?<=timeout after )[0-9.]+(?=s)","%d"%(time.monotonic()-deadline+limit),str(error.args[0]),count=1)
-                                +"; %d page test files passed before that and are kept, %d are left"%(start,len(pending)-start),*error.args[1:])
-                        raise
+                        with guard:
+                            # No room here: another lane that still works takes this group too, only this lane ends.
+                            if getattr(error,"recoverable_admission",False)and working>1:queue.insert(0,whole)
+                            else:late.append((error,whole,deadline))
+                        return
                     except RuntimeError as error:
                         failed=ui_publication_module.failing_tests(str(error))
-                        if not failed:raise
-                        if any(f not in waived_ids for f in failed):
-                            errors.append(error)
-                            # node ran every file to a summary that adds up with nothing cancelled; each file runs in
-                            # its own process. A file outside the failing list that left its own trace in this
-                            # run is recorded as passed, so a repeat runs only the rest; the failure is raised below.
-                            if probe or names or not Runner.ui_summary_complete(str(error)):continue
-                            settle(batch,getattr(error,"ui_traces",None),{f for f,_ in failed},True);continue
-                        waived_failed|=set(failed);settle(batch,None,{f for f,_ in failed},False);continue
-                    settle(batch,reply[1]if isinstance(reply,tuple)and len(reply)==2 else None,set(),False)
+                        with guard:
+                            if not failed:fatal.append(error);return
+                            finished+=len(whole)
+                            if any(f not in waived_ids for f in failed):
+                                errors.append(error)
+                                # node ran every file to a summary that adds up with nothing cancelled; each file runs in
+                                # its own process. A file outside the failing list that left its own trace in this
+                                # run is recorded as passed, so a repeat runs only the rest; the failure is raised below.
+                                if not(probe or names)and Runner.ui_summary_complete(str(error)):
+                                    settle(batch,getattr(error,"ui_traces",None),{f for f,_ in failed},True)
+                            else:
+                                waived_failed.update(failed);settle(batch,None,{f for f,_ in failed},False)
+                    else:
+                        with guard:
+                            finished+=len(whole)
+                            settle(batch,reply[1]if isinstance(reply,tuple)and len(reply)>=2 else None,set(),False,reply[2]if isinstance(reply,tuple)and len(reply)==3 else concurrency)
+                    first=False
+            def lane():
+                """groups(), with every error kept in fatal: the others then stop, and all are joined before the mount goes."""
+                nonlocal working
+                try:groups()
+                except BaseException as error:
+                    with guard:fatal.append(error)
+                finally:
+                    with guard:working-=1
+            try:
+                working=max(1,min(lanes,len(queue)))
+                beside=[executor_module.Executor.background(types.SimpleNamespace(runner=self),lane,"page-tests-%d"%n)for n in range(1,min(lanes,len(queue)))]
+                lane()
+                # The mount goes only when no lane uses it any more.
+                for other in beside:other.result()
+                while queue and not late and not fatal:working=1;lane()  # put back just as the last other lane ended
             finally:
                 shutil.rmtree(mount,ignore_errors=True)
+            if fatal:raise next((e for e in fatal if isinstance(e,PermissionError)),fatal[0])
+            if late:
+                # Failing tests are the finding; the files left are run after their rerun.
+                unfinished=[t for _,files,_ in late for t in files]+[t for files in queue for t in files]
+                error,_,deadline=late[0]
+                if not errors:
+                    if finished and not getattr(error,"recoverable_admission",False)and error.args:
+                        error.args=(re.sub(r"(?<=timeout after )[0-9.]+(?=s)","%d"%(time.monotonic()-deadline+limit),str(error.args[0]),count=1)
+                            +"; %d page test files passed before that and are kept, %d are left"%(finished,len(pending)-finished),*error.args[1:])
+                    raise error
         if errors:raise Runner.ui_failures(errors,unfinished)
         binding=hashlib.sha256(canonical({p:row["binding"]for p,row in fixtures.items()})).hexdigest()
         hit=waived_failed
@@ -5552,7 +5639,7 @@ BESIDE_RECIPES = {"engine:rust1.90:compile_test:core-v1"}
 # Timed host steps that belong to a stage; early work runs beside the stages (background).
 HOST_STAGE = {"packaging_api": "package release", "packaging_loop": "package release",
     "image_build_api": "package release", "image_build_loop": "package release"}
-EARLY_WORK = {"early_ui_tests": ("early UI tests", "ui"), "early_rollback_save": ("rollback save", "rollback"),
+EARLY_WORK = {"early_ui_tests": ("early UI tests", "ui"), "early_ui_again": ("UI tests again after another release", "ui_follow"), "early_rollback_save": ("rollback save", "rollback"),
     "early_confined_artifacts": ("component builds", "confined")}
 # Broker eb579161 (2026-11-02 05:15) changed build_deploy timings: the suite and release compile
 # stopped sharing a Cargo lock, both images build at once, and UI fixtures and the rollback save
@@ -5799,6 +5886,8 @@ def early_work(job, now, needed_by):
             result = f"ran {recorded.get('executed', 0)}"
             if evidence.get("tests"):
                 result += f"; UI checks reused {len(evidence.get('reused_tests') or [])}/{len(evidence['tests'])}"
+        elif key == "ui_follow" and isinstance(recorded, list) and status == "completed":
+            result = f"ran {sum(r.get('executed') or 0 for r in recorded)} in {len(recorded)} round(s)"
         elif key == "rollback" and status == "completed":
             redo = [r.get("seconds") for r in job.get("phase_timings") or [] if r.get("phase") == "rollback_export"]
             if redo and redo[-1] is not None:
@@ -5959,7 +6048,7 @@ def step_name(phase, recipe, target=None):
     names = {"test": "tests", "compile_release": "optimized compile", "compile_linked": "linked compile",
              "linked_smoke": "linked smoke test", "live_smoke": "live smoke test", "packaging_api": "API packaging",
              "packaging_loop": "loop packaging", "image_build_api": "API image build", "image_build_loop": "loop image build",
-             "early_rollback_save": "rollback save", "early_ui_tests": "early page tests", "rollback_export": "rollback save (deploy)",
+             "early_rollback_save": "rollback save", "early_ui_tests": "early page tests", "early_ui_again": "page tests again after another release", "rollback_export": "rollback save (deploy)",
              "preparing_plugins": "plugin build", "plugin_compile": "plugin compile", "preparing_ui": "UI build",
              "frontend_tests": "UI tests", "fmt": "format check", "ui_test": "UI tests", "building_loop": "loop build",
              "broker_tests": "broker tests",
@@ -24457,14 +24546,18 @@ class Broker:
         def ui():
             try:
                 with host_phase(job, "early_ui_tests"):
-                    return self.ui_publication.prewarm(job, blob)
+                    result = self.ui_publication.prewarm(job, blob)
             except Exception as error:
                 record("ui", error)
                 raise
+            self._follow_live_ui(job, blob, settled)
+            return result
+        settled = threading.Event()
         early = {"rollback": executor.background(rollback, "early-rollback")}
         early["rollback"].paced = paced
         if self.ui_publication.enabled(job):
             early["ui"] = executor.background(ui, "early-ui-tests")
+            early["ui"].settled = settled
         if (job.get("release_root") and getattr(getattr(self, "scheduler", None), "mode", None) == "enforce"
                 and executor.tuning("early_confined", False)):
             # Engine components and ability plugins compile from the frozen release source in their own caches and
@@ -24487,6 +24580,33 @@ class Broker:
                     raise
             early["confined"] = (executor.background(confined, "early-confined-artifacts"), stop, root)
         return early
+
+    def _follow_live_ui(self, job, blob, settled):
+        """Until the release reaches its page test step (settled), run the page tests again that another release going live
+        meanwhile made stale (scheduler.page_tests_follow_live). Passes are kept by exact inputs, so only the changed ones
+        run, beside the build instead of after it (12-30, 4ee38d69: 11 min). That step stays the gate: a failure here
+        is only recorded."""
+        seen = None
+        while CONFIG.get("scheduler", {}).get("page_tests_follow_live", True) and not settled.wait(UI_FOLLOW_SECONDS):
+            try:
+                with self.lock:  # the release whose source the rebase reads: one still switching over is not seen yet
+                    live = self._release_id()
+                if live == seen:
+                    continue
+                seen = live
+                merged = self._rebase_after_ui(job, blob, tested_runtime=True, precompile=True)
+                if merged is blob or settled.is_set():
+                    continue
+                with host_phase(job, "early_ui_again"):
+                    result = self.ui_publication.prewarm(job, merged) or {}
+                row = {"live": live, "executed": len(result.get("executed_tests", ())), "reused": len(result.get("reused_tests", ()))}
+            except PermissionError:
+                return
+            except Exception as error:  # noqa: BLE001 - the page test step decides
+                row = {"live": seen, "error": failure_summary(scrub(str(error), self.runner.secrets))}
+            with self.lock:
+                job.setdefault("early_work", {}).setdefault("ui_follow", []).append(row)
+                del job["early_work"]["ui_follow"][:-5]
 
     def _build_confined(self, job):
         """Engine component and ability plugin artifacts from the job's frozen release source."""
@@ -24514,6 +24634,8 @@ class Broker:
         if "rollback" in early:
             paced = early["rollback"].paced
             (paced.hurry if needed else paced.drop).set()
+        if hasattr(early.get("ui"), "settled"):
+            early["ui"].settled.set()
         # Early confined work still here means the release ended before preparing_plugins: stop it, do not wait.
         confined = early.pop("confined", None)
         if confined is not None:

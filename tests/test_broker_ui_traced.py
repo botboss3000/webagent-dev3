@@ -5,6 +5,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -330,6 +332,144 @@ class BatchTests(unittest.TestCase):
             self.timeouts.clear()
             self.assertEqual(4, len(self.case.run_tests()["executed_tests"]))
             self.assertEqual([120, 110], [round(t) for t in self.timeouts])
+
+    def lanes(self, count=3, seconds=None):
+        """Lanes in place of one row of runs, with the seconds of earlier runs."""
+        self.case.config["scheduler"] = {**self.case.config["scheduler"], "page_test_lanes": count}
+        self.case.runner.job_context = threading.local()
+        self.case.runner.job_context.job = self.case.job
+        if seconds:
+            store = self.case.root / "state/ui-test-seconds"
+            store.mkdir(parents=True, exist_ok=True)
+            (store / "seconds.json").write_text(json.dumps(seconds))
+
+    def test_lanes_run_the_groups_at_the_same_time(self):
+        self.lanes()
+        together = threading.Barrier(3, timeout=10)
+        self.plan = [lambda: together.wait() and "ok" or "ok"] * 3
+        proof = self.case.run_tests()
+        self.assertEqual(sorted(self.names), sorted(proof["executed_tests"]))
+        self.assertEqual(sorted(self.names), sorted(t for run in self.ran for t in run))
+        self.assertEqual({"passed"}, set(proof["file_results"].values()))
+
+    def test_groups_take_about_equal_time_and_the_slowest_goes_first(self):
+        seconds = dict(zip(self.names, (10, 200, 10, 90, 100, 10)))
+        with patch.object(host, "UI_TEST_BATCH", 40):
+            groups = host.Runner.ui_groups(self.names, 3, seconds)
+            self.assertEqual([self.names[1]], groups[0])
+            self.assertEqual(sorted(self.names), sorted(t for g in groups for t in g))
+            costs = [sum(seconds[t] for t in g) for g in groups]
+            self.assertEqual(sorted(costs, reverse=True), costs)
+            self.assertEqual([self.names], host.Runner.ui_groups(self.names, 1, seconds))  # one lane: as before
+            self.assertEqual(1, len(host.Runner.ui_groups(self.names, 3, dict.fromkeys(self.names, 2))))  # short work is not split
+        many = ["v3/web/%03d.test.mjs" % n for n in range(9)]
+        groups = host.Runner.ui_groups(many, 3, {})  # never timed
+        self.assertTrue(all(len(g) <= host.UI_TEST_BATCH for g in groups))
+        self.assertEqual(many, sorted(t for g in groups for t in g))
+
+    def test_a_failure_in_one_lane_keeps_what_the_others_passed(self):
+        self.lanes(2)
+        self.case.runner.index_command = lambda argv, **kwargs: self.answer(argv, self.names[3])
+        with self.assertRaises(RuntimeError) as caught:
+            self.case.run_tests()
+        self.assertEqual([(self.names[3], "t fails")], host.ui_publication_module.failing_tests(str(caught.exception)))
+        self.assertEqual([], caught.exception.ui_unfinished)
+        self.case.runner.index_command = self.index_command
+        self.assertEqual([self.names[3]], self.case.run_tests()["executed_tests"])
+
+    def answer(self, argv, failing):
+        batch = [a.removeprefix("/candidate/") for a in argv if a.endswith(".test.mjs")]
+        self.ran.append(batch)
+        if failing in batch:
+            raise self.failure(failing, batch)
+        return "ok", "[]"
+
+    def test_a_late_lane_names_what_is_left_and_a_fault_ends_the_run(self):
+        self.lanes(2)
+        def late(argv, **kwargs):
+            if self.names[0] in self.answer_batch(argv):
+                raise self.late()
+            return "ok", "[]"
+        self.case.runner.index_command = late
+        with self.assertRaisesRegex(TimeoutError, "^fixed build task timeout after"):
+            self.case.run_tests()
+        def fault(argv, **kwargs):
+            raise PermissionError("host job stop requested") if self.names[0] in self.answer_batch(argv) else RuntimeError("no room")
+        self.case.runner.index_command = fault
+        with self.assertRaisesRegex(PermissionError, "stop requested"):
+            self.case.run_tests()
+        self.assertEqual([], list(self.case.root.glob("state/ui-test-mounts/*")))
+
+    def test_a_lane_without_room_leaves_its_group_to_the_others(self):
+        self.lanes(2)
+        refused = threading.Event()
+        def answer(argv, **kwargs):
+            batch = self.answer_batch(argv)
+            if threading.current_thread().name.startswith("page-tests-") and not refused.is_set():
+                refused.set()
+                raise host.resource_module.AdmissionTimeout("no room")
+            refused.wait(10)
+            self.ran.append(batch)
+            return "ok", "[]"
+        self.case.runner.index_command = answer
+        self.assertEqual("passed", self.case.run_tests()["status"])
+        self.assertEqual(sorted(self.names), sorted(t for run in self.ran for t in run))
+
+    def test_without_room_for_any_lane_the_admission_error_is_raised(self):
+        self.lanes(2)
+        def full(argv, **kwargs):
+            raise host.resource_module.AdmissionTimeout("no room")
+        self.case.runner.index_command = full
+        with self.assertRaises(host.resource_module.AdmissionTimeout):
+            self.case.run_tests()
+
+    def test_an_error_while_recording_waits_for_the_other_lane(self):
+        self.lanes(2)
+        inside, ended = threading.Event(), []
+        def answer(argv, **kwargs):
+            if threading.current_thread().name.startswith("page-tests-"):
+                inside.set()
+                time.sleep(0.3)
+                mount = next(a for a in argv if "dst=/candidate" in a).split("src=")[1].split(",")[0]
+                ended.append(Path(mount).is_dir())
+            else:
+                inside.wait(10)
+            self.ran.append(self.answer_batch(argv))
+            return "ok", "[]"
+        self.case.runner.index_command = answer
+        with patch.object(host, "record_ui_test", side_effect=OSError("disk full"), create=True), \
+                patch.object(host.Runner, "record_ui_test", side_effect=OSError("disk full"), create=True), \
+                self.assertRaisesRegex(OSError, "disk full"):
+            self.case.run_tests()
+        self.assertEqual([True], ended)
+        self.assertEqual(2, len(self.ran))
+
+    @staticmethod
+    def answer_batch(argv):
+        return [a.removeprefix("/candidate/") for a in argv if a.endswith(".test.mjs")]
+
+    def test_the_seconds_of_each_file_are_kept_from_its_run(self):
+        store = self.case.root / "state/ui-test-seconds"
+        # Two at once: t0 100-110, t1 100-105, then t2 from 105 to 125 and t3 from 110 to 111.
+        rows = [{"test": "/candidate/" + self.names[n], "began": 100, "ended": end} for n, end in enumerate((110, 105, 125, 111))]
+        host.Runner.record_ui_seconds(store, rows, 2)
+        self.assertEqual(dict(zip(self.names, (10, 5, 20, 1))), host.Runner.ui_file_seconds(store))
+        host.Runner.record_ui_seconds(store, [{"test": "/candidate/" + self.names[0], "began": 0, "ended": 3}, {"test": 1}, None], 2)
+        self.assertEqual(3, host.Runner.ui_file_seconds(store)[self.names[0]])
+        self.assertEqual(20, host.Runner.ui_file_seconds(store)[self.names[2]])
+        host.Runner.record_ui_seconds(store, [{"test": "/candidate/x", "touched": []}], 2)  # an older sidekick program
+        self.assertEqual(4, len(host.Runner.ui_file_seconds(store)))
+        (store / "seconds.json").write_text("broken")
+        self.assertEqual({}, host.Runner.ui_file_seconds(store))
+
+    def test_a_sidekick_run_names_its_failed_files_and_its_own_files_at_once(self):
+        error = self.failure(self.names[0], self.names[:2])
+        error.ran_elsewhere, error.ui_record = True, {"files_at_once": 3}
+        self.plan = [error]
+        with patch.object(host.Runner, "record_ui_seconds") as kept:
+            self.assertEqual("passed", self.case.run_tests()["status"])
+        self.assertEqual([self.names[0]], error.ui_record["failed_files"])
+        self.assertEqual(3, kept.call_args_list[0].args[2])
 
     def test_the_waived_failure_of_one_run_leaves_the_others_plain(self):
         self.plan = [self.failure(self.names[0])]

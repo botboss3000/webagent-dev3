@@ -576,6 +576,9 @@ class ResourceTests(unittest.TestCase):
     def test_the_page_test_settings_are_bounded_and_read_live(self):
         config=module("config");self.assertEqual((2,10*G),config.page_tests(config.scheduler_defaults()));self.assertEqual(1,config.page_tests({})[0])
         self.assertLessEqual({"page_tests_max","page_tests_free_bytes"},config.LIVE_KEYS)
+        self.assertLessEqual({"page_test_lanes","page_tests_follow_live"},config.ADOPT_KEYS);config.page_tests({"page_test_lanes":4,"page_tests_follow_live":False})
+        for bad in({"page_test_lanes":0},{"page_test_lanes":5},{"page_test_lanes":True},{"page_tests_follow_live":1}):
+            with self.assertRaisesRegex(ValueError,"page_test"):config.page_tests(bad)
         for bad in({"page_tests_max":0},{"page_tests_max":True},{"page_tests_free_bytes":G}):
             with self.assertRaisesRegex(ValueError,"page_tests_max"):config.page_tests(bad)
     def test_one_page_test_at_a_time_when_switched_off_or_unreadable(self):

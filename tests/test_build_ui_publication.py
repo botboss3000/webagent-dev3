@@ -912,7 +912,7 @@ class EarlyBuildWorkTests(unittest.TestCase):
         runner=types.SimpleNamespace(executor=executor,inspect=lambda name:{"Image":"sha256:"+name},export=export,secrets=())
         publication=types.SimpleNamespace(enabled=lambda job:ui_enabled,prewarm=lambda job,blob:prewarmed.append(blob)or{"executed_tests":["a"],"reused_tests":["b","c"]})
         broker=types.SimpleNamespace(runner=runner,state=root,ui_publication=publication,lock=threading.RLock())
-        for name in ("_start_early","_join_early"):setattr(broker,name,getattr(fixtures.host.Broker,name).__get__(broker))
+        for name in ("_start_early","_join_early","_follow_live_ui"):setattr(broker,name,getattr(fixtures.host.Broker,name).__get__(broker))
         return broker,exported,prewarmed
     def test_build_deploy_saves_live_images_and_prewarms_ui(self):
         broker,exported,prewarmed=self.broker()
@@ -923,6 +923,62 @@ class EarlyBuildWorkTests(unittest.TestCase):
         self.assertEqual(path,broker.state/"execution"/job["job_id"]/"rollback-early.tar");self.assertTrue(path.is_file())
         self.assertEqual(prewarmed,[b"blob"]);self.assertEqual(job["early_work"]["ui"],{"executed":1,"reused":2})
         self.assertEqual(sorted(t["phase"]for t in job["phase_timings"]),["early_rollback_save","early_ui_tests"])
+    def follow(self,rebase,prewarm=None,live=("one","two"),wait=None,**settings):
+        """A release whose page tests ended while the build goes on; settled once every live release was seen."""
+        broker,_,prewarmed=self.broker();job={"job_id":str(uuid.uuid4()),"operation":"build_deploy"}
+        seen=[];settled=threading.Event()
+        def current():
+            seen.append(live[min(len(seen),len(live)-1)])
+            if len(seen)>len(live):settled.set()
+            return seen[-1]
+        broker._release_id=current;broker._rebase_after_ui=rebase
+        if prewarm:broker.ui_publication.prewarm=prewarm
+        config={**fixtures.host.CONFIG,"scheduler":{**fixtures.host.CONFIG.get("scheduler",{}),**settings}}
+        with unittest.mock.patch.object(fixtures.host,"UI_FOLLOW_SECONDS",0.001),unittest.mock.patch.object(fixtures.host,"CONFIG",config):
+            broker._follow_live_ui(job,b"blob",settled)
+        return job,prewarmed,seen
+    def test_page_tests_another_release_made_stale_run_again_beside_the_build(self):
+        asked=[]
+        def rebase(job,blob,**how):asked.append(how);return blob if len(asked)==1 else b"merged"
+        job,prewarmed,_=self.follow(rebase)
+        self.assertEqual(prewarmed,[b"merged"]);self.assertEqual(asked,[{"tested_runtime":True,"precompile":True}]*2)  # once per live release
+        self.assertEqual(job["early_work"]["ui_follow"],[{"live":"two","executed":1,"reused":2}])
+        self.assertEqual([t["phase"]for t in job["phase_timings"]],["early_ui_again"])
+        self.assertIn("UI tests again after another release",json.dumps(fixtures.host.early_work(job,time.time(),{})))
+    def test_a_release_seen_while_it_still_switches_over_is_followed_once_it_completed(self):
+        """The asset pointer names a release before its job completes and its source can be read (audit of page-test-lanes)."""
+        broker,_,prewarmed=self.broker();host=fixtures.host;settled=threading.Event();looks=[]
+        for name in ("_release_id","_current_release_blob"):setattr(broker,name,getattr(host.Broker,name).__get__(broker))
+        def release(name,at,status):
+            (broker.state/name).mkdir();(broker.state/name/"candidate.tar").write_bytes(name.encode())
+            return {"job_id":name,"isolated":True,"status":status,"created_at":at,"finished_at":at,"inputs_sha256":name}
+        broker.jobs={"before":release("before",1,"completed"),"next":release("next",2,"running")}
+        broker.runner.current_asset_id=lambda:"next"
+        def rebase(job,blob,**how):
+            live=broker._current_release_blob();return blob if live==b"before" else b"merged with "+live
+        class Looks:
+            is_set=staticmethod(lambda:False)
+            def wait(self,seconds):
+                looks.append(1)
+                if len(looks)==3:broker.jobs["next"]["status"]="completed"
+                return len(looks)>6
+        job={"job_id":str(uuid.uuid4()),"operation":"build_deploy"};broker._rebase_after_ui=rebase
+        with unittest.mock.patch.object(host,"context_digest",lambda blob:(blob.decode(),None)):broker._follow_live_ui(job,b"blob",Looks())
+        self.assertEqual(prewarmed,[b"merged with next"]);self.assertEqual([r["live"]for r in job["early_work"]["ui_follow"]],["next"])
+    def test_a_failing_repeat_is_only_recorded_and_a_stopped_job_ends_it(self):
+        def failing(job,blob):raise RuntimeError("tests failed")
+        job,_,seen=self.follow(lambda job,blob,**how:b"merged",failing)
+        self.assertEqual([(r["live"],"tests failed"in str(r["error"]))for r in job["early_work"]["ui_follow"]],[("one",True),("two",True)])
+        def stopped(job,blob,**how):raise PermissionError("host job stop requested")
+        job,_,seen=self.follow(stopped);self.assertEqual(seen,["one"]);self.assertNotIn("early_work",job)
+    def test_the_repeat_can_be_switched_off(self):
+        job,prewarmed,seen=self.follow(lambda job,blob,**how:b"merged",page_tests_follow_live=False)
+        self.assertEqual((prewarmed,seen),([],[]))
+    def test_the_join_ends_the_repeat(self):
+        broker,_,_=self.broker();broker._release_id=lambda:"one";broker._rebase_after_ui=lambda job,blob,**how:blob
+        job={"job_id":str(uuid.uuid4()),"operation":"build_deploy"}
+        early=broker._start_early(job,b"blob");self.assertFalse(early["ui"].settled.is_set());settled=early["ui"].settled
+        broker._join_early(job,early);self.assertTrue(settled.is_set())
     def test_the_join_hurries_a_needed_save_and_drops_one_nobody_needs(self):
         for needed in (True,False):
             broker,_,_=self.broker(ui_enabled=False);seen=[]

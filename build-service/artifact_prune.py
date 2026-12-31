@@ -59,7 +59,7 @@ class JobRecords:
 # Steps a running job lists in active_phases ({"id","phase",...} records, not phase strings) that only compile,
 # test or package; any other step (rollback save, container swap, promotion) holds pruning back.
 SAFE_STEPS = {"dependency","compile_test","compile_release","compile_linked","test","linked_smoke","live_smoke",
-    "engine_metadata","plugin_compile","plugin_test","fmt","early_ui_tests","packaging_api","packaging_loop",
+    "engine_metadata","plugin_compile","plugin_test","fmt","early_ui_tests","early_ui_again","packaging_api","packaging_loop",
     "packaging_browser","image_build_api","image_build_loop","image_build_browser"}
 def active_steps(job):
     """Step names of a job's active_phases. Before 2026-11-27 they went into set() as dicts and the pruner crashed with

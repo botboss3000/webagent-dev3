@@ -462,6 +462,9 @@ def failure_log_excerpt(log,limit=8000):
     head=log[first.start():end if end!=-1 else len(log)][:FIRST_ERROR_CHARS]
     marker="\n[... first error above; end of the log below ...]\n"
     return _masking.mask_credentials(head)+marker+_masking.mask_credentials(log[-(limit-len(head)-len(marker)):])
+# Two lanes of one job's page tests end at once: each adds its row to ui_test_usage under this lock.
+UI_USAGE_LOCK=threading.Lock()
+
 class CheckTimeUsed(TimeoutError):
     """A check used up its own time on the sidekick; running it again on this server would only use it twice."""
 def check_time_used(error,began,allowed,compiling):
@@ -1135,8 +1138,8 @@ class Executor:
             job["sidekick"]={"decision":"paused","until":state["paused_until"],"reason":state.get("last_error","")[:300]};return None
         return value
     def sidekick_ui(self,job,arguments,timeout):
-        """One page test run (the docker arguments of release.ui_test_command) on the sidekick: (output, traces) after a
-        clean pass; the error, with its traces in ui_traces, when tests failed (the caller keeps the files that passed and
+        """One page test run (the docker arguments of release.ui_test_command) on the sidekick: (output, traces, files at
+        once there) after a clean pass; the error, with its traces in ui_traces, when tests failed (the caller keeps the files that passed and
         runs the rest here); else None and the caller runs the same tests here. It takes no job hold: page tests have
         slots of their own there (scheduler.sidekick page_tests_max), so a run goes there beside a Rust test half. With
         every slot taken it waits up to page_tests_wait_seconds, but only while this server is busy with other work.
@@ -1178,11 +1181,11 @@ class Executor:
             except PermissionError:raise
             except Exception:result={}
             record["cpu_seconds"]=result.get("cpu_seconds")
-            return output,result.get("traces")
+            return output,result.get("traces"),files
         except PermissionError:raise
         except Exception as error:
             if getattr(error,"exit_code",None)==1:
-                record["reason"]="tests failed"
+                record["reason"]="tests failed";error.ui_record=record
                 try:error.ui_traces=self.sidekick_json(settings,"ui-result",run).get("traces")
                 except PermissionError:raise
                 except Exception:error.ui_traces=None
@@ -1195,7 +1198,7 @@ class Executor:
             return None
         finally:
             record["seconds"]=round(time.monotonic()-started,1)
-            job["ui_test_usage"]=[*job.get("ui_test_usage",[]),record][-16:]
+            with UI_USAGE_LOCK:job["ui_test_usage"]=[*job.get("ui_test_usage",[]),record][-32:]
     def server_busy(self,job):
         """True while a step of another job runs on this server: then waiting for the sidekick beats starting here."""
         load=getattr(getattr(self.runner,"resources",None),"load_snapshot",None)
