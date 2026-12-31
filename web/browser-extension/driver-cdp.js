@@ -36,7 +36,8 @@ async function cdp(tabId, method, params = {}) {
     // An event that lets go of a press (release, touch end, key up) is always sent, so nothing stays
     // held down; the guard cancels its effect where it was refused, and the input stops after it.
     const stop = await guardEvent(tabId, method, params);
-    if (stop) { await sendInput(tabId, method, params); throw stop; }
+    // The release still sent after the guard ended; the guard is closed right after it.
+    if (stop) { await sendInput(tabId, method, params); await closeGuard(stop.bound); throw stop.error; }
     const bound = guarded.get(tabId);
     const result = await sendInput(tabId, method, params);
     if (bound) {
@@ -865,7 +866,8 @@ async function describe(tabId, target, nonce, extra) {
 // The bound input's own check, last before it (B4): the same element as described, with the same
 // digest, then the guard armed in its frame. Refused with nothing sent otherwise.
 async function bind(tabId, target, expect, extra) {
-  guarded.delete(tabId);
+  // A binding left from the same action (type and press bind twice) is closed in the page as well.
+  await unbind(tabId);
   const found = await targetIn(tabId, target);
   if (found.cross || found.none) throw bindRefusal('not_armed', INPUT_NOT_ARMED);
   const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: found.object.objectId, returnByValue: true,
@@ -876,7 +878,7 @@ async function bind(tabId, target, expect, extra) {
     expression: `window.__webagentArm?.arm(${JSON.stringify(expect.nonce)}, ${JSON.stringify(fresh.plain)}, ${JSON.stringify(extra)}, ${JSON.stringify(fresh.address)}) ?? 'not_armed'`});
   if (armed?.value === 'changed') throw bindRefusal('changed', INPUT_CHANGED);
   if (armed?.value !== 'armed') throw bindRefusal('not_armed', INPUT_NOT_ARMED);
-  guarded.set(tabId, {contextId: found.contextId, nonce: expect.nonce, objectId: found.object.objectId, down: 0, sent: false});
+  guarded.set(tabId, {tabId, contextId: found.contextId, nonce: expect.nonce, objectId: found.object.objectId, down: 0, sent: false});
 }
 
 // The bound input is over: 'done', 'changed' when the guard cancelled one of its events ('pressed' when
@@ -910,8 +912,15 @@ async function guardEvent(tabId, method, params) {
   const stop = state === 'person'
     ? failure('The user took over this browser window. Wait until they hand control back, then read the page again.')
     : bindRefusal('not_armed', bound.sent ? INPUT_GUARD_LOST : INPUT_NOT_ARMED);
-  if (ending) return stop;
+  if (ending) return {error: stop, bound};
+  await closeGuard(bound);
   throw stop;
+}
+
+// The page's guard closed for a binding the driver dropped, so its window judges nothing later.
+async function closeGuard(bound) {
+  await cdp(bound.tabId, 'Runtime.evaluate', {contextId: bound.contextId, returnByValue: true,
+    expression: `window.__webagentArm?.done(${JSON.stringify(bound.nonce)}) ?? 'not_armed'`}).catch(() => {});
 }
 
 export const driver = {

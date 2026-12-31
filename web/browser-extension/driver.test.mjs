@@ -23,7 +23,7 @@ globalThis.chrome = {
       if (method === 'Runtime.callFunctionOn' && /recheck/.test(params.functionDeclaration)) return {result: {value: guard.recheck}};
       if (method === 'Runtime.evaluate') {
         const arm = /__webagentArm\?\.(arm|push|done)/.exec(params.expression || '');
-        if (arm) return {result: {value: typeof guard[arm[1]] === 'function' ? guard[arm[1]]() : guard[arm[1]]}};
+        if (arm) { sent.push('guard.' + arm[1]); return {result: {value: typeof guard[arm[1]] === 'function' ? guard[arm[1]]() : guard[arm[1]]}}; }
         // The focused element (a bound press without a ref).
         if (/activeElement/.test(params.expression || '')) return {result: {objectId: 'a1'}};
         return {result: {value: /clear/.test(params.expression) ? clear : true}};
@@ -94,7 +94,7 @@ test('each event of a bound input opens the guard first; the person or a lost gu
   let run = await attempt(bindAnd(() => driver.click(1, 5, at)));
   assert.equal(run.error, null);
   // Three mouse events, each after its own push.
-  const pushes = sent.filter((method, i) => method === 'Runtime.evaluate' && sent[i + 1]?.startsWith('Input.')).length;
+  const pushes = sent.filter((method, i) => method === 'guard.push' && sent[i + 1]?.startsWith('Input.')).length;
   assert.equal(run.inputs, 3);
   assert.equal(pushes, 3);
   assert.equal(await driver.unbind(1), 'done');
@@ -127,4 +127,37 @@ test('after a cancelled event only the release of what was pressed still goes, a
   await assert.rejects(driver.key(1, 'Enter'), /^Error: changed: /);
   assert.equal(inputs(), 0);
   assert.equal(await driver.unbind(1), 'changed');
+});
+
+test('every dropped binding closes the page\'s guard, after a release still sent; later input goes unjudged (0.17.1)', async () => {
+  pausedAfter = Infinity; clear = false;
+  const expect = {digest: 'd'.repeat(64), nonce: 'n'.repeat(16), tab: 1, kind: 'click', with_nearby: false};
+  const bind = () => driver.bind(1, {focused: true}, expect, {tab: 1, top: 'https://a.test/'});
+  for (const [states, message, after] of [
+    [['armed', 'armed', 'person'], /took over/, 'Input.dispatchMouseEvent'],
+    [['armed', 'armed', 'expired'], /not_armed: the guard of this input ended/, 'Input.dispatchMouseEvent'],
+    [['not_armed'], /not_armed: /, null],
+    [['person'], /took over/, null],
+  ]) {
+    guard = {recheck: {same: true, digest: expect.digest}, arm: 'armed', push: () => states.shift() ?? 'armed', done: 'done'};
+    await bind();
+    sent = [];
+    await assert.rejects(driver.click(1, 5, at), message);
+    const closed = sent.lastIndexOf('guard.done');
+    assert.ok(closed >= 0, String(states));
+    // The release (when the press went) is sent before the guard is closed.
+    if (after) assert.ok(sent.lastIndexOf(after) < closed, String(sent));
+    // A later input without expect asks the guard nothing.
+    sent = [];
+    await driver.click(1, 5, at);
+    assert.equal(sent.filter(m => m.startsWith('guard.')).length, 0);
+    assert.equal(inputs(), 3);
+  }
+  // type and press bind twice: the second bind closes the first in the page.
+  guard = {recheck: {same: true, digest: expect.digest}, arm: 'armed', push: 'armed', done: 'done'};
+  await bind();
+  sent = [];
+  await bind();
+  assert.ok(sent.indexOf('guard.done') >= 0 && sent.indexOf('guard.done') < sent.indexOf('guard.arm'));
+  await driver.unbind(1);
 });

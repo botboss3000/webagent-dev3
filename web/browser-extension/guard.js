@@ -151,10 +151,6 @@ export function inputGuard(ms = 2000, types = ['pointerdown', 'mousedown', 'touc
   };
   const within = (node, el) => { for (let n = node; n; n = n.parentNode || n.host) if (n === el) return true; return false; };
   const focused = doc => { let a = doc.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
-  const elementsOf = form => {
-    try { return [...Object.getOwnPropertyDescriptor(win.HTMLFormElement.prototype, 'elements').get.call(form)]; } catch { return [...(form.elements || [])]; }
-  };
-  const isSubmit = f => (f.tagName === 'BUTTON' && (f.type || 'submit') === 'submit') || (f.tagName === 'INPUT' && (f.type === 'submit' || f.type === 'image'));
   const unchanged = (input, addressOnly = false) => {
     const fresh = win.__webagentDescribe?.recheck(input.el.deref(), input.nonce, input.extra, false);
     if (!fresh?.same || fresh.address !== input.address) return false;
@@ -175,7 +171,8 @@ export function inputGuard(ms = 2000, types = ['pointerdown', 'mousedown', 'touc
     if (POINTER.has(type)) {
       const ok = within(target, el) || [...(el.labels || [])].some(label => within(target, label))
         || (el.tagName === 'LABEL' && !!el.control && within(target, el.control))
-        || (type === 'click' && input.enter && !!form && target === elementsOf(form).find(isSubmit))
+        || (type === 'click' && input.enter && !!form && target === win.__webagentDescribe?.enterSubmit(el)?.button
+          && win.__webagentDescribe.enterSubmit(el).submits)
         || (type === 'click' && input.arrow && el.type === 'radio' && target?.type === 'radio' && target.name === el.name && target.form === el.form);
       if (!ok) return false;
       if (type === 'click' || (PRESS.has(type) && !input.pressed)) {

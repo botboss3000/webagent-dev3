@@ -216,6 +216,7 @@
   // the input (describe.js recheck, then the events, with no wait between): the page has no turn to
   // swap the element in between. Each input method takes the binding as its last argument.
   const CHANGED = 'changed: the target is not the element described, or the page around it changed; nothing more was sent. Describe it again';
+  const PRESSED = 'changed: the press reached the control and the page changed under it, so the rest was not let through; read the page to see what it opened';
   const NOT_ARMED = 'not_armed: the input cannot be guarded here (a frame of another process, a closed part of the page, or a page without the extension\'s script); nothing was sent. Ask the person to do it themselves';
   const within = (node, el) => { for (let n = node; n; n = n.parentNode || n.host) if (n === el) return true; return false; };
   function targetOf(target) {
@@ -254,6 +255,13 @@
     while (begun.size > 20) begun.delete(begun.keys().next().value);
   }
 
+  // Right before the activating step (click(), a submit, a key's effect), after events already went
+  // out: the same element, the same plain digest. A refusal now says the press arrived (0.17.1).
+  function activating(bound, into = null) {
+    if (!bound) return;
+    try { checkBound(bound, into, true); } catch { throw new Error(PRESSED); }
+  }
+
   // After the aim (point() aims again): the element the events go to is the marked one, inside it, its
   // label or (a label) its control.
   function usedBound(bound, el) {
@@ -273,6 +281,7 @@
     for (const type of ['pointerover', 'mouseover', 'pointerdown', 'mousedown']) mouse(el, type, x, y);
     if (typeof el.focus === 'function') el.focus({preventScroll: true});
     for (const type of ['pointerup', 'mouseup']) mouse(el, type, x, y);
+    activating(bound);
     // click() keeps the browser's own activation: links follow, checkboxes toggle, forms submit.
     el.click();
   }
@@ -305,6 +314,7 @@
     handled = touchEvent('touchend', []) || handled;
     if (handled) return {handled: true};
     for (const type of ['mouseover', 'mousedown', 'mouseup']) mouse(el, type, x, y);
+    activating(bound);
     el.click();
     return {handled: false};
   }
@@ -425,11 +435,22 @@
     checkBound(bound, el, name === 'Enter');
     const keyName = name === 'Space' ? ' ' : name;
     const init = {key: keyName, code: name, bubbles: true, cancelable: true, composed: true};
-    const go = el.dispatchEvent(new KeyboardEvent('keydown', init));
+    let go = el.dispatchEvent(new KeyboardEvent('keydown', init));
+    // Bound: a keydown the page moved the focus away in activates nothing; otherwise checked again
+    // before its effect.
+    if (go && bound && focused() !== el) go = false;
+    if (go) activating(bound, el);
     if (go) {
       const doc = el.ownerDocument, typing = editable(el);
       if (name === 'Enter') {
-        if (el.tagName === 'INPUT' && el.form) el.form.requestSubmit();
+        // A button-like input is clicked, in a form or not, as Chrome does.
+        if (el.tagName === 'INPUT' && ['submit', 'image', 'reset', 'button'].includes(el.type)) el.click();
+        else if (el.tagName === 'INPUT' && el.form) {
+          // The same rule as describe (enterSubmit): with the default button, so its formaction counts,
+          // and nothing where Chrome's Enter submits nothing.
+          const {submits, button} = window.__webagentDescribe.enterSubmit(el);
+          if (submits) el.form.requestSubmit(button && button.form === el.form ? button : undefined);
+        }
         else if (typing) doc.execCommand(el.isContentEditable ? 'insertParagraph' : 'insertText', false, '\n');
         else if (typeof el.click === 'function' && el !== doc.body) el.click();
       } else if (name === 'Space') {

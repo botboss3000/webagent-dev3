@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {INPUT_CHANGED, INPUT_NOT_ARMED, NO_DIALOG, describeRefusal, expectRefusal, inputAnswer, inputGuard} from './guard.js';
+import {INPUT_CHANGED, INPUT_NOT_ARMED, INPUT_PRESSED, NO_DIALOG, describeRefusal, expectRefusal, inputAnswer, inputGuard} from './guard.js';
 
 const source = readFileSync(new URL('./describe.js', import.meta.url), 'utf8');
 const sandbox = {TextEncoder, WeakRef, Map, URL};
@@ -69,6 +69,7 @@ test('a refusal\'s answer is read from its message, the same words in Chrome and
   const page = readFileSync(new URL('./page.js', import.meta.url), 'utf8');
   assert.ok(page.includes(INPUT_CHANGED.replace(/'/g, "\\'")), 'page.js CHANGED');
   assert.ok(page.includes(INPUT_NOT_ARMED.replace(/'/g, "\\'")), 'page.js NOT_ARMED');
+  assert.ok(page.includes(INPUT_PRESSED), 'page.js PRESSED');
 });
 
 // A window with the input guard, a described element and fake events.
@@ -83,7 +84,9 @@ function guarded(ms = 2000) {
   win.__webagentMarks = new Map([['nonce-a', new WeakRef(el)]]);
   // describe.js's recheck, as the guard calls it: the element's plain digest now.
   const digest = {value: 'plain-a'};
-  win.__webagentDescribe = {recheck: (target, nonce) => ({same: win.__webagentMarks.get(nonce)?.deref() === target, plain: digest.value})};
+  win.__webagentDescribe = {recheck: (target, nonce) => ({same: win.__webagentMarks.get(nonce)?.deref() === target, plain: digest.value}),
+    // describe.js's Enter rule, reduced: the form's first submit control.
+    enterSubmit: field => { const button = field.form?.elements?.find(c => c.tagName === 'BUTTON') || null; return {submits: !!button, button}; }};
   const fire = (type, target, {trusted = true, ago = 0, key, code} = {}) => {
     const event = {type, target, key, code, isTrusted: trusted, timeStamp: performance.now() - ago, cancelled: false,
       composedPath: () => [target], preventDefault() { this.cancelled = true; }, stopImmediatePropagation() { this.stopped = true; }};

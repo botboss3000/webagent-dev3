@@ -211,14 +211,19 @@ The extension's half of the check before pay, send, delete and account-access in
   - `frame_origin`, `url` (origin and path only), `editable`, `search_field`, `select`;
   - `tag`, `role`, `type`, `name` (up to 120 characters), `text` (200), `name_raw_differs` (the label hides
     invisible or look-alike characters), `icon_only`, `script` (the sorted Unicode script names present);
-  - `submits`, `submit_name` (for a field whose Enter submits: the label of the form's default button, whose
-    own `formaction` and `formmethod` are then the form's address and method, as is `search_field`; "" else),
+  - `submits` (what a click does; for a text field, what its Enter does), `enter_submits` (whether Enter in this
+    field submits its form: with an enabled default button from text-like, date and time fields, checkboxes,
+    radios and ranges; without one only from the form's single text-like field, a password counting as one;
+    never through a disabled button or fieldset; one rule, describe.js `enterSubmit`, for describe, the guard
+    and Firefox's Enter, checked against Chrome for every field type, image buttons and buttons outside the form with `form=` included), `submit_name` (when `enter_submits`:
+    the label of the form's default button, whose own `formaction` and `formmethod` are then the form's
+    address and method, as is `search_field`; "" else),
     `form` (`action_host`, `action_path`, `method`, `field_types`: types and autocomplete values only),
     `link` (host and path), `nearby` (300: the nearest dialog, form part, row or section holding more than the
     target's own text);
   - `digest` and `digest_nearby`: SHA-256 of the nonce and the canonical JSON (keys sorted, no spaces, NFC text,
     whitespace collapsed, the same limits) of the tab, the tab's and the frame's full addresses, the link and
-    form action with query and fragment, the method, field types, `submits`, `submit_name`, tag, role, type, name and text, and
+    form action with query and fragment, the method, field types, `submits`, `enter_submits`, `submit_name`, tag, role, type, name and text, and
     for `digest_nearby` the nearby text too. Full addresses go only into the digests.
   - Never in `name`, `text`, `nearby` or a digest: field values and what is written in an editable area, a
     text area or a text box, also when reached through a label or `aria-labelledby` (describe.js
@@ -228,7 +233,7 @@ The extension's half of the check before pay, send, delete and account-access in
   the action's name) is bound: right before it, and for type and press before the focus too, the target is
   described again with the same nonce. It must be the same element (held by nonce in the extension's own script
   world, nothing written into the page) with the same digest, or nothing is sent. Without `expect` the input
-  goes as before. The binding is let go of on every way out of the action.
+  is not checked; Enter in Firefox follows the `enter_submits` rule either way, as Chrome does. The binding is let go of on every way out of the action.
 - Chrome: then the input guard (guard.js `inputGuard`) is armed in the element's own frame. It runs in the overlay
   world of every frame the overlay reaches, from the start of each document, so its capture listeners come before
   the page's own scripts. It judges each event of the input by when it happened, against the 2-second window the
@@ -248,14 +253,22 @@ The extension's half of the check before pay, send, delete and account-access in
   refused. A trusted event outside every window is the person's own, never cancelled, and stops the input as a
   take-over does. An input's window closes when it ends in any way, also when the next one replaces it, so the
   person's next click or key, and an input without `expect`, are never judged by it; after a take-over it
-  opens again only for the release still sent.
-- Firefox: page.js checks and sends in one task, so the page cannot swap the element in between. The full digest
-  is checked before the input's first event; later chunks of typing need the same element, and a submitting
-  Enter also the same plain digest (a character counter nearby may change while typing).
+  opens again only for the release still sent. Since 0.17.1 the driver also closes the page's guard whenever
+  it drops a binding (a take-over, a lost guard, a second bind of the same action), right after any release it
+  still sends, so no window stays open behind it.
+- Firefox: page.js checks and sends in one task, so no other script runs between the check and the events.
+  The full digest is checked before the input's first event; later chunks of typing need the same element,
+  and a submitting Enter also the same plain digest (a character counter nearby may change while typing).
+  The page's own handlers of those events do run in between, so since 0.17.1 the same element and plain digest
+  are checked again right before the activating step: before `click()` in a click or tap, and after a key's
+  keydown before its effect. A key whose keydown moved the focus away activates nothing. Enter in a field
+  submits only where `enter_submits` says, with the form's default button (`requestSubmit(button)`, so its
+  `formaction` counts), as Chrome does.
 - The answer is `answer: "done"` in the result, or an error starting `changed:` or `not_armed:` with
   `answer` set and `started` as for any refusal (true when the press already went). `changed`: describe and
-  decide again. `changed` with `pressed: true` (Chrome): the press reached the control and the page changed
-  under it (a menu that opens on press and covers the page), so the release was refused; read the page. `not_armed`: the input cannot be guarded (a frame of another process, a target in a closed shadow
+  decide again. `changed` with `pressed: true`: the press reached the control and the page changed
+  under it (a menu that opens on press and covers the page), so the release (Chrome) or the activation
+  (Firefox) was refused; read the page. `not_armed`: the input cannot be guarded (a frame of another process, a target in a closed shadow
   root, a page without the extension's script) and is never sent, or its guard ended partway, which the message
   says; the person does it.
 - Limits: a page loaded before the extension attached registered its own window listeners first, which see an

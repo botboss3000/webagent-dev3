@@ -549,6 +549,154 @@ await check('review R5: a menu that opens on press and blocks the page: the rele
   assert.doesNotMatch(await log(), /click:go/);
 });
 
+
+// ---- 0.17.1: Firefox checks again right before the activating step ----
+await check('Firefox (0.17.1): a link changed on mousedown, a form address changed on keydown, a default button\'s formaction, a disabled default button', async () => {
+  const ff = await context.newPage();
+  await ff.goto(`http://shop.test:${port}/r`);
+  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  const out = await ff.evaluate(() => {
+    const p = window.__webagentPage, root = document.getElementById('root'), res = {};
+    let n = 0;
+    const bind = (ref, html) => {
+      const nonce = 'ff-a171-nonce-0000' + (++n);
+      const extra = {tab: 3, top: location.href};
+      const d = p.describe({ref}, nonce, extra);
+      return {d, bound: {target: {ref}, expect: {nonce, digest: d.digest, with_nearby: false}, extra}};
+    };
+    const refOf = name => Number(p.read().lines.find(x => x.includes(name)).match(/^\[(\d+)\]/)[1]);
+    const run = fn => { try { fn(); return 'done'; } catch (error) { return error.message.slice(0, 48); } };
+    // A link whose address changes on mousedown.
+    root.innerHTML = '<a id=k href="#one">Go there</a>';
+    document.getElementById('k').addEventListener('mousedown', e => { e.target.href = '#pay-all'; });
+    let b = bind(refOf('Go there'));
+    res.link = [run(() => p.click(refOf('Go there'), b.bound)), location.hash];
+    // A form address changed on keydown.
+    const submitted = [];
+    const form = html => {
+      root.innerHTML = html;
+      document.querySelector('form').addEventListener('submit', e => { e.preventDefault();
+        submitted.push(e.submitter ? e.submitter.formAction.replace(location.origin, '') : 'none'); });
+      const field = document.getElementById('a');
+      const ref = refOf('Field');
+      p.prepareType(ref, true);
+      return {field, ref};
+    };
+    let f = form('<form action="/order" method=post><input id=a aria-label=Field><button>Pay</button></form>');
+    f.field.addEventListener('keydown', () => { f.field.form.action = '/elsewhere'; });
+    b = bind(f.ref);
+    res.address = [run(() => p.key('Enter', b.bound)), submitted.length];
+    // A default button with its own formaction: the submit uses it.
+    f = form('<form action="/search" method=get><input id=a aria-label=Field><button formaction="/pay-now" formmethod=post>Pay</button></form>');
+    b = bind(f.ref);
+    res.formaction = [b.d.description.form.action_path, run(() => p.key('Enter', b.bound)), submitted.slice(-1)[0]];
+    // A disabled default button: describe says it does not submit, and Enter sends nothing.
+    submitted.length = 0;
+    f = form('<form action="/order" method=post><input id=a aria-label=Field><input id=z aria-label=Other><button disabled>Pay</button></form>');
+    b = bind(f.ref);
+    res.disabled = [b.d.description.submits, run(() => p.key('Enter', b.bound)), submitted.length];
+    return res;
+  });
+  await ff.close();
+  assert.deepEqual(out.link, ['changed: the press reached the control and the p', '']);
+  assert.deepEqual(out.address, ['changed: the press reached the control and the p', 0]);
+  assert.deepEqual(out.formaction, ['/pay-now', 'done', '/pay-now']);
+  assert.deepEqual(out.disabled, [false, 'done', 0]);
+});
+
+await check('Chrome (0.17.1): after a take-over between press and release, the person\'s next click and an unbound agent click reach the page', async () => {
+  await set('<button id=go style="width:200px;height:60px">Go</button><button id=out style="width:100px;height:40px">Out</button>');
+  const ref = await idRef('#go');
+  const d = await describe({ref});
+  const old = chrome.debugger.sendCommand;
+  chrome.debugger.sendCommand = async (t, m, p) => {
+    const result = await old(t, m, p);
+    if (p?.type === 'mousePressed') await session.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, timestamp: Date.now() / 1000 - 20});
+    return result;
+  };
+  try { assert.match(await boundClick(ref, expectOf(d)), /took over/); } finally { chrome.debugger.sendCommand = old; }
+  const box = await page.locator('#out').boundingBox();
+  await page.mouse.click(box.x + 20, box.y + 20);
+  assert.match(await log(), /click:out:true/);
+  await page.evaluate(() => { window.log = []; });
+  const out = await idRef('#out');
+  await driver.click(TAB, out, await driver.point(TAB, out));
+  assert.match(await log(), /click:out:true/);
+});
+
+
+// ---- 0.17.1 round 2: what Enter submits, the same in describe, Chrome and Firefox ----
+const ENTER_CASES = [];
+for (const t of ['text', 'search', 'email', 'tel', 'url', 'password', 'number', 'date', 'datetime-local', 'month', 'week', 'time',
+  'checkbox', 'radio', 'range', 'color', 'file']) {
+  ENTER_CASES.push([`${t} with a button`, `<form id=f action=/order method=post><input id=a type=${t} aria-label=Field><button>Pay 500</button></form>`]);
+  ENTER_CASES.push([`${t} alone`, `<form id=f action=/order method=post><input id=a type=${t} aria-label=Field></form>`]);
+}
+for (const t of ['submit', 'image', 'reset', 'button']) {
+  ENTER_CASES.push([`${t} input in a form`, `<form id=f action=/order method=post><input aria-label=Field><input id=a type=${t} value=Go aria-label=Go><button>Pay 500</button></form>`]);
+  ENTER_CASES.push([`${t} input outside a form`, `<form id=f action=/order method=post><input aria-label=Field></form><input id=a type=${t} value=Go aria-label=Go>`]);
+}
+ENTER_CASES.push(['sign-in with an image button', '<form id=f action=/order method=post><input id=a aria-label=Field><input type=password aria-label=Secret><input id=img type=image alt="Sign in"></form>']);
+ENTER_CASES.push(['image button before a button', '<form id=f action=/order method=post><input id=a aria-label=Field><input id=img type=image alt="Sign in" formaction=/img><button id=b2 formaction=/b2>Other</button></form>']);
+ENTER_CASES.push(['button outside with form=', '<form id=f action=/order method=post><input id=a aria-label=Field><input type=password aria-label=Secret></form><button id=out form=f>Pay 500</button>']);
+ENTER_CASES.push(['two text fields, no button', '<form id=f action=/order method=post><input id=a aria-label=Field><input aria-label=Other></form>']);
+ENTER_CASES.push(['user and password, no button', '<form id=f action=/order method=post><input id=a aria-label=Field><input type=password aria-label=Secret></form>']);
+ENTER_CASES.push(['text and checkbox, no button', '<form id=f action=/order method=post><input id=a aria-label=Field><input type=checkbox aria-label=Box></form>']);
+ENTER_CASES.push(['button in a disabled fieldset', '<form id=f action=/order method=post><input id=a aria-label=Field><fieldset disabled><button>Pay 500</button></fieldset></form>']);
+ENTER_CASES.push(['disabled button', '<form id=f action=/order method=post><input id=a aria-label=Field><button disabled>Pay 500</button></form>']);
+
+await check('Enter on every field type: describe\'s enter_submits is what real Chrome does, and Firefox does the same', async () => {
+  const wrong = [];
+  for (const [name, html] of ENTER_CASES) {
+    await set(html);
+    await page.evaluate(() => { document.addEventListener('submit', e => { window.log.push('by:' + (e.submitter?.id || e.submitter?.tagName || 'none')); }); });
+    const ref = await idRef('#a');
+    const d = (await describe({ref})).description;
+    await driver.focus(TAB, ref);
+    await driver.key(TAB, 'Enter');
+    await new Promise(done => setTimeout(done, 60));
+    const chrome = await submits();
+    const pressed = / input /.test(name + ' ');
+    if (!pressed && Number(d.enter_submits) !== chrome) wrong.push(`${name}: described ${d.enter_submits}, Chrome ${chrome}`);
+    if (d.enter_submits && d.submit_name !== 'Pay 500' && /with a button/.test(name)) wrong.push(`${name}: submit_name ${d.submit_name}`);
+    if (d.type !== 'checkbox' && d.type !== 'radio' && d.type !== 'range' && /^(text|search|email|tel|url|password|number|date|datetime-local|month|week|time) /.test(name)
+      && d.submits !== d.enter_submits) wrong.push(`${name}: submits ${d.submits}`);
+    ENTER_CASES.find(c => c[0] === name)[2] = (await log()).split(' ').filter(e => /^(submit|by):/.test(e) || (/^click:a:/.test(e) && / input /.test(name + ' '))).map(e => e.split(':').slice(0, 2).join(':')).join(' ');
+  }
+  assert.deepEqual(wrong, []);
+  // Firefox's page.js on the same forms.
+  const ff = await context.newPage();
+  await ff.goto(`http://shop.test:${port}/r`);
+  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  const firefox = await ff.evaluate(cases => cases.map(([name, html, chrome]) => {
+    document.getElementById('root').innerHTML = html;
+    const seen = [];
+    // Compared: what is submitted and by which button, and the click of a button-like input. Chrome's
+    // extra click event on the default button at an Enter, and its click on a colour or file field,
+    // are not made in Firefox (known difference, docs).
+    const note = e => { if (e.type === 'click' && !(e.target.id === 'a' && / input /.test(name + ' '))) return;
+      seen.push(e.type + ':' + (e.target.id || e.target.tagName));
+      if (e.type === 'submit') { seen.push('by:' + (e.submitter?.id || e.submitter?.tagName || 'none')); e.preventDefault(); } };
+    for (const t of ['click', 'submit']) document.addEventListener(t, note);
+    const field = document.getElementById('a');
+    field.focus();
+    window.__webagentPage.key('Enter', null);
+    for (const t of ['click', 'submit']) document.removeEventListener(t, note);
+    return seen.join(' ') === chrome ? null : `${name}: Firefox ${seen.join(' ')}, Chrome ${chrome}`;
+  }).filter(Boolean), ENTER_CASES);
+  await ff.close();
+  assert.deepEqual(firefox, []);
+});
+
+await check('Enter on a checkbox in a form with a Pay button: free to tick, but its Enter is judged as the button', async () => {
+  await set('<form id=f action=/pay method=post><input id=c type=checkbox aria-label=Agree><button>Pay 500</button></form>');
+  const ref = await idRef('#c');
+  const d = (await describe({ref})).description;
+  assert.deepEqual([d.submits, d.enter_submits, d.submit_name, d.form.action_path], [false, true, 'Pay 500', '/pay']);
+  assert.equal(await pressB(ref, 'Enter'), 'done');
+  assert.equal(await submits(), 1);
+});
+
 await browser.close();
 server.close();
 console.log(results.join('\n'));

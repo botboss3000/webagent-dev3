@@ -189,12 +189,30 @@
       for (const token of String(field.getAttribute?.('autocomplete') || '').toLowerCase().split(/\s+/)) if (token) types.add('autocomplete:' + token);
     }
     const texts = elements.filter(field => field.tagName === 'INPUT' && TEXT_TYPES.has(field.type) && field.type !== 'password');
-    const button = elements.some(field => (field.tagName === 'BUTTON' && (field.type || 'submit') === 'submit')
-      || (field.tagName === 'INPUT' && (field.type === 'submit' || field.type === 'image')));
-    // The control an Enter in a field uses: the form's default button, with its own formaction.
-    const first = elements.find(field => (field.tagName === 'BUTTON' && (field.type || 'submit') === 'submit')
-      || (field.tagName === 'INPUT' && (field.type === 'submit' || field.type === 'image'))) || null;
-    return {action, method, field_types: [...types].sort(), texts, button, first, form};
+    return {action, method, field_types: [...types].sort(), texts, form};
+  }
+
+  // Whether Enter in `field` submits its form, and with which button: one rule for describe, the input
+  // guard and page.js (0.17.1), measured against Chrome. With a default button (the first submit control)
+  // Enter submits from text-like, date and time fields, checkboxes, radios and ranges, unless that button
+  // is disabled (also through a fieldset). Without one, only from a text-like field that is the form's
+  // only field of the kinds that block it (password counts).
+  const ENTER_WITH_BUTTON = new Set(['', 'text', 'search', 'email', 'tel', 'url', 'password', 'number', 'date', 'datetime-local',
+    'month', 'week', 'time', 'checkbox', 'radio', 'range']);
+  const ENTER_ALONE = new Set(['', 'text', 'search', 'email', 'tel', 'url', 'password', 'number']);
+  const BLOCKING = new Set(['', 'text', 'search', 'email', 'tel', 'url', 'password', 'number', 'date', 'datetime-local', 'month', 'week', 'time']);
+  const submitControl = c => (c.tagName === 'BUTTON' && (c.type || 'submit') === 'submit')
+    || (c.tagName === 'INPUT' && (c.type === 'submit' || c.type === 'image'));
+  function enterSubmit(field) {
+    const form = field?.tagName === 'INPUT' ? field.form : null;
+    if (!form) return {submits: false, button: null};
+    // The form's controls in page order, read from the page: `elements` leaves image buttons out,
+    // and an image button can be the default button. Controls outside the form with form= count too.
+    const elements = [...form.getRootNode().querySelectorAll('button,input')].filter(c => c.form === form);
+    const button = elements.find(submitControl) || null;
+    if (button) return {submits: ENTER_WITH_BUTTON.has(field.type) && !button.matches(':disabled'), button};
+    const blocking = elements.filter(c => c.tagName === 'INPUT' && BLOCKING.has(c.type)).length;
+    return {submits: ENTER_ALONE.has(field.type) && blocking === 1, button: null};
   }
 
   // Whether pressing or clicking it submits its form: a submit button, or a field whose Enter does
@@ -203,7 +221,9 @@
     if (!form) return false;
     if (el.tagName === 'BUTTON') return (el.type || 'submit') === 'submit';
     if (el.tagName === 'INPUT' && (el.type === 'submit' || el.type === 'image')) return true;
-    if (el.tagName === 'INPUT' && TEXT_TYPES.has(el.type)) return form.button || form.texts.length <= 1;
+    // A text field: what its Enter does (enterSubmit). A checkbox's click stays free; its Enter is
+    // `enter_submits`.
+    if (el.tagName === 'INPUT' && TEXT_TYPES.has(el.type)) return enterSubmit(el).submits;
     return false;
   }
 
@@ -257,7 +277,8 @@
     const sends = submits(el, form);
     // A field whose Enter submits is judged as a click on the form's default button: that button's own
     // address and method count, and its label is `submit_name` ("" when the form has none).
-    const enter = sends && el.tagName === 'INPUT' && TEXT_TYPES.has(el.type) ? form.first : null;
+    const entering = enterSubmit(el);
+    const enter = entering.submits ? entering.button : null;
     if (enter?.hasAttribute('formaction')) form.action = enter.formAction;
     if (enter?.hasAttribute('formmethod')) form.method = String(enter.formMethod).toLowerCase();
     const submitName = enter ? norm(rawName(enter), LIMITS.name) : '';
@@ -272,14 +293,14 @@
       url: originPath(top || frameUrl), editable: editable(el), search_field: search, select: tag === 'select',
       tag, role: elRole, type, name, text, name_raw_differs: folded(raw) !== norm(raw, Infinity),
       icon_only: !norm(textOf(el), 1) && !!el.querySelector?.('svg,img,i,[class*="icon" i]'),
-      script: scriptsOf(name + ' ' + text), submits: sends, submit_name: submitName,
+      script: scriptsOf(name + ' ' + text), submits: sends, enter_submits: entering.submits, submit_name: submitName,
       form: form ? {action_host: addressOf(form.action)?.host ?? '', action_path: addressOf(form.action)?.path ?? '',
         method: form.method, field_types: form.field_types} : null,
       link: link ? addressOf(link.href) : null,
       nearby: around,
     };
     const bound = {tab: extra.tab ?? null, top: top || '', frame: frameUrl, link: link?.href ?? null, action: form?.action ?? null,
-      method: form?.method ?? null, field_types: form?.field_types ?? null, submits: sends, submit_name: submitName, tag, role: elRole, type, name, text};
+      method: form?.method ?? null, field_types: form?.field_types ?? null, submits: sends, enter_submits: entering.submits, submit_name: submitName, tag, role: elRole, type, name, text};
     // Where a submit goes, checked again at every submit (input guard).
     const address = sha256(nonce + canon({action: bound.action, method: bound.method, field_types: bound.field_types}));
     return {description, digest: sha256(nonce + canon(bound)), digest_nearby: sha256(nonce + canon({...bound, nearby: around})), address, element: el};
@@ -299,6 +320,6 @@
   // Without the element itself, which cannot leave this world by value.
   const describeOut = (target, nonce, extra) => { const {element, address, ...out} = describe(target, nonce, extra); return out; };
 
-  window.__webagentDescribe = {describe: describeOut, recheck, activator, shownText, sha256, canon, norm, scriptsOf,
+  window.__webagentDescribe = {describe: describeOut, recheck, activator, enterSubmit, shownText, sha256, canon, norm, scriptsOf,
     marked: nonce => marks.get(nonce)?.deref() || null};
 })();
