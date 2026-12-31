@@ -214,7 +214,7 @@ async fn upload_composer_auth_ownership_retry_and_persistence() {
 async fn voice_composer_audio_stays_ephemeral_and_describes_uploads_in_place() {
     let (_root, mut app) = fixture().await;
     let mut catalog = selection_fixture(&app).await;
-    catalog.connections.get_mut("one").unwrap().transport = model_selection::Transport::OpenaiApi;
+    catalog.connections.get_mut("one").unwrap().transport = model_selection::Transport::OPENAI_API;
     catalog
         .entries
         .get_mut("one")

@@ -30,6 +30,9 @@ pub struct Model {
     /// limit (models.dev `limit.input`); compaction keeps every request within it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input: Option<u64>,
+    /// This row's limits correct wrong live ones, so they win; otherwise they only fill gaps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub corrects_limits: bool,
     /// Absent inherits the provider scale; an empty list means no effort control.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub efforts: Option<Vec<String>>,
@@ -49,12 +52,58 @@ pub struct Model {
     pub free: bool,
 }
 
+/// The request format a configured provider speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiStyle {
+    /// OpenAI chat completions, at `<base_url>/chat/completions`.
+    Openai,
+    /// Claude Messages, at `<base_url>/messages`.
+    Anthropic,
+}
+
+/// How a configured provider takes an effort level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffortStyle {
+    /// `"reasoning_effort": "high"`.
+    ReasoningEffort,
+    /// `"reasoning": {"effort": "high"}`.
+    Reasoning,
+    /// As `ReasoningEffort`, but "none" is sent as `"thinking": {"type": "disabled"}`.
+    ThinkingOff,
+    /// `"output_config": {"effort": "high"}`, for the Claude format only.
+    OutputConfig,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provider {
     pub provider: ProviderId,
     pub name: String,
     pub base_url: String,
+    /// Required for a provider without its own code ([`ProviderId::Configured`]), as every
+    /// field down to `private_network` is meant only for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_style: Option<ApiStyle>,
+    /// The provider's name in models.dev, where missing limits and effort levels come from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_dev: Option<String>,
+    /// Absent: the provider takes no effort level, so none is offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_style: Option<EffortStyle>,
+    /// The reply limit is sent as `max_completion_tokens` instead of `max_tokens`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub max_completion_tokens: bool,
+    /// The provider needs its own `reasoning_content` back with the history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning_replay: bool,
+    /// What the provider's model listing puts before each id its calls take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listing_prefix: Option<String>,
+    /// Allow an address on the private network, also over plain HTTP.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_network: bool,
     /// Unvalidated providers are listed but cannot be selected.
     pub validated: bool,
     /// Scale for models this file does not list (for example a newly released model).
@@ -71,6 +120,9 @@ pub struct Provider {
     pub characters_per_token: Option<f64>,
     #[serde(default)]
     pub models: Vec<Model>,
+    /// Why this provider's file can't be used; set only on the row that stands in for it.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl Model {
@@ -122,13 +174,27 @@ fn less_margin(tokens: u64, margin: u64) -> u64 {
     (tokens / 100) * (100 - margin) + (tokens % 100) * (100 - margin) / 100
 }
 
+/// The sources of a model's limits, first choice first, each with its name.
+fn limit_order<'a>(
+    row: Option<&'a Model>,
+    reported: Option<&'a Model>,
+    public: Option<&'a Model>,
+) -> [(Option<&'a Model>, &'static str); 3] {
+    let (reported, public, row) = ((reported, "reported"), (public, "public"), (row, "file"));
+    if row.0.is_some_and(|row| row.corrects_limits) {
+        [row, reported, public]
+    } else {
+        [reported, public, row]
+    }
+}
+
 /// The first context limit a source gives, before any margin, and that source's name.
 fn full_context(
     row: Option<&Model>,
     reported: Option<&Model>,
     public: Option<&Model>,
 ) -> Option<(u64, &'static str)> {
-    [(reported, "reported"), (public, "public"), (row, "file")]
+    limit_order(row, reported, public)
         .into_iter()
         .find_map(|(model, source)| Some((model?.context?, source)))
 }
@@ -146,8 +212,8 @@ fn usable(provider: ProviderId, tokens: u64) -> u64 {
 }
 
 /// One model's facts from every source: what the provider or bridge `reported`, then the
-/// `public` catalog, then the provider file's `row`; names and measured values come from the
-/// file first. None when no source knows the model.
+/// `public` catalog, then the provider file's `row`; names, measured values and limits the row
+/// says it corrects come from the file first. None when no source knows the model.
 fn merged(
     provider: &Provider,
     row: Option<&Model>,
@@ -156,11 +222,13 @@ fn merged(
 ) -> Option<Model> {
     let id = row.or(reported).or(public)?.id.clone();
     let live = [reported, public];
-    let first =
-        |pick: fn(&Model) -> Option<u64>| live.into_iter().chain([row]).flatten().find_map(pick);
+    let first = |pick: fn(&Model) -> Option<u64>| {
+        limit_order(row, reported, public)
+            .into_iter()
+            .find_map(|(model, _)| pick(model?))
+    };
     // Only a provider whose file shows effort control passes a level on to the model.
-    let controlled =
-        !provider.efforts.is_empty() || provider.models.iter().any(|m| m.efforts.is_some());
+    let controlled = provider.effort_style.is_some() || provider.lists_efforts();
     let live_efforts = controlled
         .then(|| {
             live.into_iter()
@@ -195,6 +263,7 @@ fn merged(
             .map(|(tokens, _)| usable(provider.provider, tokens)),
         max_output: first(|model| model.max_output),
         max_input: first(|model| model.max_input).map(|tokens| usable(provider.provider, tokens)),
+        corrects_limits: row.is_some_and(|row| row.corrects_limits),
         efforts,
         default_effort,
         characters_per_token: row
@@ -210,6 +279,75 @@ fn merged(
 }
 
 impl Provider {
+    fn lists_efforts(&self) -> bool {
+        !self.efforts.is_empty() || self.models.iter().any(|model| model.efforts.is_some())
+    }
+    /// The row that stands in for a file that can't be read, so the others stay usable.
+    fn broken(provider: ProviderId, error: String) -> Self {
+        Self {
+            provider,
+            name: provider.as_str().to_owned(),
+            base_url: String::new(),
+            api_style: None,
+            models_dev: None,
+            effort_style: None,
+            max_completion_tokens: false,
+            reasoning_replay: false,
+            listing_prefix: None,
+            private_network: false,
+            validated: false,
+            efforts: Vec::new(),
+            default_effort: None,
+            cache_timeout_minutes: None,
+            characters_per_token: None,
+            models: Vec::new(),
+            error: Some(error),
+        }
+    }
+    /// The address and request format of a provider described by its file alone.
+    fn validate_format(&self) -> Result<()> {
+        if !self.provider.is_configured() {
+            if self.api_style.is_some()
+                || self.models_dev.is_some()
+                || self.effort_style.is_some()
+                || self.max_completion_tokens
+                || self.reasoning_replay
+                || self.listing_prefix.is_some()
+                || self.private_network
+            {
+                bail!("The app's own code sets this provider's request format");
+            }
+            return Ok(());
+        }
+        let id = self.provider.as_str();
+        if id.ends_with("_bridge") || RESERVED.contains(&id) {
+            bail!("The app uses this provider name itself");
+        }
+        if !address(&self.base_url, self.private_network) {
+            bail!(
+                "base_url must be a public HTTPS address without a trailing slash; \
+                 \"private_network\": true allows one on the private network"
+            );
+        }
+        let style = self
+            .api_style
+            .ok_or_else(|| anyhow!("api_style must be openai or anthropic"))?;
+        if self.effort_style.is_none() && self.lists_efforts() {
+            bail!("Effort levels need an effort_style");
+        }
+        if self.effort_style.is_some_and(|effort| {
+            (effort == EffortStyle::OutputConfig) != (style == ApiStyle::Anthropic)
+        }) {
+            bail!("This effort_style does not belong to this api_style");
+        }
+        let name = |text: &String| {
+            !text.is_empty() && text.len() <= 80 && text.bytes().all(|b| b.is_ascii_graphic())
+        };
+        if !self.models_dev.iter().chain(&self.listing_prefix).all(name) {
+            bail!("Invalid models_dev or listing_prefix");
+        }
+        Ok(())
+    }
     /// One model's facts from this file and the live sources; `facts` are `facts::reported`.
     fn resolve(&self, model: &str, facts: &[Model]) -> Option<Model> {
         let find = |rows: &[Model]| rows.iter().find(|row| row.id == model).cloned();
@@ -249,12 +387,13 @@ impl Provider {
         }
     }
     fn validate(&self, id: &str) -> Result<()> {
-        if self.provider_id() != id {
+        if self.provider.as_str() != id {
             bail!("Provider file name does not match its provider");
         }
         if self.name.trim().is_empty() || self.name.len() > 80 || self.base_url.len() > 200 {
             bail!("Invalid provider name or base URL");
         }
+        self.validate_format()?;
         scale(&self.efforts, self.default_effort.as_deref())?;
         if self
             .characters_per_token
@@ -293,12 +432,27 @@ impl Provider {
         }
         Ok(())
     }
-    fn provider_id(&self) -> String {
-        serde_json::to_value(self.provider)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    }
+}
+
+/// Names the app gives a meaning of its own beside the providers.
+const RESERVED: [&str; 3] = ["custom", "my_models", "webagent_catalog"];
+
+/// Whether `base` can be called: a public HTTPS address, or with `private` any address.
+fn address(base: &str, private: bool) -> bool {
+    let Ok(url) = reqwest::Url::parse(base) else {
+        return false;
+    };
+    let plain = url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && !base.ends_with('/');
+    let allowed = if private {
+        matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+    } else {
+        crate::api::credentials::public_https(base)
+    };
+    plain && allowed
 }
 
 /// Levels must be known, unique and ordered; a default must be one of them.
@@ -327,13 +481,13 @@ pub const FOLDER: &str = "config/models/providers";
 /// Every provider file shares this one schema; the parser checks a file against its own provider.
 fn parse(bytes: &[u8]) -> Result<Provider> {
     let provider: Provider = serde_json::from_slice(bytes)?;
-    provider.validate(&provider.provider_id())?;
+    provider.validate(provider.provider.as_str())?;
     Ok(provider)
 }
 
 /// A renamed file fails rather than serving a last good copy under the wrong provider.
 fn named(provider: Provider, id: &str) -> Result<Provider> {
-    if provider.provider_id() != id {
+    if provider.provider.as_str() != id {
         bail!("Invalid provider file {id}: Provider file name does not match its provider");
     }
     Ok(provider)
@@ -372,16 +526,13 @@ pub fn validate_folder(folder: &std::path::Path) -> Result<usize> {
 }
 
 /// One provider's file as written, or `None` when the provider has none.
-fn file(provider: ProviderId) -> Result<Option<Provider>> {
-    let id = serde_json::to_value(provider)?
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+pub(crate) fn file(provider: ProviderId) -> Result<Option<Provider>> {
+    let id = provider.as_str();
     let name = format!("{id}.json");
     if !webagent_configuration::live::list(FOLDER)?.contains(&name) {
         return Ok(None);
     }
-    read(&name, &id).map(Some)
+    read(&name, id).map(Some)
 }
 
 /// One provider's file with live facts merged in, or `None` when the provider has none.
@@ -389,21 +540,45 @@ pub fn load(provider: ProviderId) -> Result<Option<Provider>> {
     Ok(file(provider)?.map(Provider::enriched))
 }
 
-/// Every provider file with live facts merged in, validated providers first, then by name.
+/// The models.dev name of every provider file that gives one.
+pub(crate) fn models_dev_names() -> Vec<String> {
+    webagent_configuration::live::list(FOLDER)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|name| read(name, name.strip_suffix(".json")?).ok()?.models_dev)
+        .collect()
+}
+
+/// Every provider file with live facts merged in, validated providers first, then by name. A
+/// file that can't be used gives a row with its `error`, never a failure of the whole list.
 pub fn load_all() -> Result<Vec<Provider>> {
+    let names = webagent_configuration::live::list(FOLDER)?;
+    Ok(rows(&names, read))
+}
+
+/// The rows of `load_all` for the files `names`, each read by `read` on its own.
+fn rows(names: &[String], read: impl Fn(&str, &str) -> Result<Provider>) -> Vec<Provider> {
     let mut providers = Vec::new();
-    for name in webagent_configuration::live::list(FOLDER)? {
+    for name in names {
         let Some(id) = name.strip_suffix(".json") else {
             continue;
         };
-        providers.push(read(&name, id)?.enriched());
+        match read(name, id) {
+            Ok(provider) => providers.push(provider.enriched()),
+            Err(error) => {
+                tracing::warn!("{error:#}");
+                if let Some(provider) = ProviderId::named(id) {
+                    providers.push(Provider::broken(provider, format!("{error:#}")));
+                }
+            }
+        }
     }
     providers.sort_by(|a, b| {
         b.validated
             .cmp(&a.validated)
             .then_with(|| a.name.cmp(&b.name))
     });
-    Ok(providers)
+    providers
 }
 
 /// Supported levels for a model; empty when the provider has no file.
@@ -524,8 +699,12 @@ mod tests {
     /// A provider file with fixed values: the shipped files are live, so no test depends on
     /// a value they hold.
     fn fixed(id: &str, efforts: &[&str], models: Value) -> Provider {
-        let file = json!({"provider":id,"name":"Fixed","base_url":"","validated":true,
+        let mut file = json!({"provider":id,"name":"Fixed","base_url":"","validated":true,
             "efforts":efforts,"models":models});
+        if ProviderId::named(id).unwrap().is_configured() {
+            file["base_url"] = json!("https://api.example.com/v1");
+            file["api_style"] = json!("openai");
+        }
         parse(&serde_json::to_vec(&file).unwrap()).unwrap()
     }
     #[test]
@@ -552,25 +731,25 @@ mod tests {
             .levels
             .is_empty());
         // The lookups by provider give what the live file says, whatever it says.
-        let deepseek = file(ProviderId::Deepseek).unwrap().unwrap();
+        let deepseek = file(ProviderId::DEEPSEEK).unwrap().unwrap();
         for row in &deepseek.models {
-            let own = efforts(ProviderId::Deepseek, &row.id).unwrap();
+            let own = efforts(ProviderId::DEEPSEEK, &row.id).unwrap();
             assert_eq!(own, deepseek.efforts(&row.id));
             for level in EFFORTS {
                 assert_eq!(
-                    supported(ProviderId::Deepseek, &row.id, Some(level)).is_some(),
+                    supported(ProviderId::DEEPSEEK, &row.id, Some(level)).is_some(),
                     own.levels.iter().any(|known| known == level),
                     "{} {level}",
                     row.id
                 );
             }
-            assert_eq!(supported(ProviderId::Deepseek, &row.id, None), None);
+            assert_eq!(supported(ProviderId::DEEPSEEK, &row.id, None), None);
         }
     }
     #[test]
     fn catalog_maximums_come_only_from_listed_models() {
         // Each listed model, with or without an output maximum, gives what its live file says.
-        for provider in [ProviderId::Deepseek, ProviderId::OpenaiSubscription] {
+        for provider in [ProviderId::DEEPSEEK, ProviderId::OpenaiSubscription] {
             for row in load(provider).unwrap().unwrap().models {
                 assert_eq!(
                     max_output(provider, &row.id),
@@ -586,10 +765,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(max_output(ProviderId::Deepseek, "unlisted-model"), None);
-        assert_eq!(max_output(ProviderId::Openrouter, "any"), None);
+        assert_eq!(max_output(ProviderId::DEEPSEEK, "unlisted-model"), None);
+        assert_eq!(max_output(ProviderId::OPENROUTER, "any"), None);
         // No source knows it: the cautious default, never the caller's own guess.
-        assert_eq!(context(ProviderId::Openrouter, "any"), Some(200_000));
+        assert_eq!(context(ProviderId::OPENROUTER, "any"), Some(200_000));
     }
     #[test]
     fn live_facts_win_over_the_file_and_bridges_keep_a_margin() {
@@ -622,6 +801,39 @@ mod tests {
         assert_eq!(api.context, Some(500_000));
         assert_eq!(api.efforts, None);
         assert_eq!(less_margin(1_048_576, 10), 943_718);
+    }
+    #[test]
+    fn a_file_row_marked_as_a_correction_wins_over_live_limits() {
+        let model = |value: Value| crate::facts::model(&value).unwrap();
+        let router = fixed("openrouter", &[], json!([]));
+        let live = model(json!({"id":"m","context":500_000,"max_output":64_000,
+            "max_input":400_000}));
+        let mut row = model(json!({"id":"m","context":200_000,"max_output":8_000}));
+        let limits = |row: &Model| {
+            let all = merged(&router, Some(row), Some(&live), Some(&live)).unwrap();
+            let context = full_context(Some(row), Some(&live), Some(&live));
+            (all.context, all.max_output, all.max_input, context)
+        };
+        assert_eq!(
+            limits(&row),
+            (
+                Some(500_000),
+                Some(64_000),
+                Some(400_000),
+                Some((500_000, "reported"))
+            )
+        );
+        row.corrects_limits = true;
+        // A limit the row leaves out still comes from the live sources.
+        assert_eq!(
+            limits(&row),
+            (
+                Some(200_000),
+                Some(8_000),
+                Some(400_000),
+                Some((200_000, "file"))
+            )
+        );
     }
     #[test]
     fn a_published_input_limit_is_kept_and_bridges_take_their_margin_off_it() {
@@ -684,7 +896,7 @@ mod tests {
         assert_eq!(rows[1]["text_capable"], true);
         assert_eq!(rows[1]["vision_capable"], false);
         assert_eq!(rows[1]["free"], false);
-        assert!(bridge_models(ProviderId::Deepseek, &reported).is_err());
+        assert!(bridge_models(ProviderId::DEEPSEEK, &reported).is_err());
     }
     #[test]
     fn invalid_files_are_rejected() {
@@ -695,7 +907,7 @@ mod tests {
         };
         let base = |extra: &str| {
             format!(
-                r#"{{"provider":"deepseek","name":"DeepSeek","base_url":"x","validated":true,"models":[{extra}]}}"#
+                r#"{{"provider":"deepseek","name":"DeepSeek","base_url":"https://api.example.com/v1","api_style":"openai","effort_style":"reasoning_effort","validated":true,"models":[{extra}]}}"#
             )
         };
         assert!(parse(&base(
@@ -715,5 +927,63 @@ mod tests {
         assert!(parse(&base(r#"{"id":"m","characters_per_token":0.5}"#)).is_err());
         assert!(parse(&base(r#"{"id":"m","characters_per_token":17}"#)).is_err());
         assert!(parse(&base("").replace("deepseek\",\"name", "openrouter\",\"name")).is_err());
+    }
+    #[test]
+    fn a_new_file_alone_describes_a_provider_within_the_rules() {
+        let file = |id: &str, extra: Value| {
+            let mut file = json!({"provider":id,"name":"New","validated":false,
+                "base_url":"https://api.example.com/v1","api_style":"openai"});
+            file.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse(&serde_json::to_vec(&file).unwrap())
+        };
+        let none = json!({});
+        assert!(file("added_later", none.clone()).is_ok());
+        assert!(file("claude_messages", json!({"api_style":"anthropic"})).is_ok());
+        for id in [
+            "new_bridge",
+            "custom",
+            "my_models",
+            "claude_bridge",
+            "typesafe",
+        ] {
+            assert!(file(id, none.clone()).is_err(), "{id}");
+        }
+        for bad in [
+            json!({"api_style":null}),
+            json!({"api_style":"other"}),
+            json!({"efforts":["low"]}),
+            json!({"effort_style":"output_config"}),
+            json!({"api_style":"anthropic","effort_style":"reasoning"}),
+            json!({"base_url":""}),
+            json!({"base_url":"https://api.example.com/v1/"}),
+            json!({"base_url":"https://api.example.com/v1?key=x"}),
+            json!({"base_url":"http://api.example.com/v1"}),
+            json!({"base_url":"https://10.0.0.1/v1"}),
+            json!({"error":"x"}),
+        ] {
+            assert!(file("added_later", bad.clone()).is_err(), "{bad}");
+        }
+        let private = json!({"base_url":"http://10.0.0.1:8000/v1","private_network":true});
+        assert!(file("added_later", private).is_ok());
+    }
+    #[test]
+    fn a_broken_file_gives_a_disabled_row_with_its_reason() {
+        let names = ["broken_one.json", "good_one.json", "README.md"].map(str::to_owned);
+        let all = rows(&names, |_, id| {
+            if id == "broken_one" {
+                bail!("why");
+            }
+            Ok(fixed(id, &[], json!([])))
+        });
+        assert_eq!(all.len(), 2);
+        assert!(all[0].provider.as_str() == "good_one" && all[0].validated);
+        assert!(!all[1].validated && all[1].models.is_empty());
+        assert_eq!(serde_json::to_value(&all[1]).unwrap()["error"], "why");
+        assert!(serde_json::to_value(fixed("deepseek", &[], json!([])))
+            .unwrap()
+            .get("error")
+            .is_none());
     }
 }

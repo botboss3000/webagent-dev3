@@ -5,19 +5,18 @@
 //! Public capability metadata is descriptive, never an entitlement or execution grant.
 use serde_json::{json, Value};
 use webagent_models::discovery::ModelDiscovery;
-use webagent_models::provider::ProviderId;
 
 pub struct Discovery;
 
 impl ModelDiscovery for Discovery {
     async fn provider_models(
         &self,
-        provider: ProviderId,
+        catalog: &str,
         rows: &[Value],
         models_dev: &Value,
         openrouter: &Value,
     ) -> anyhow::Result<Vec<Value>> {
-        Ok(provider_models(provider, rows, models_dev, openrouter))
+        Ok(provider_models(catalog, rows, models_dev, openrouter))
     }
     async fn subscription_models(&self, catalog: &Value) -> anyhow::Result<Value> {
         subscription_model_list(catalog)
@@ -26,7 +25,7 @@ impl ModelDiscovery for Discovery {
 
 /// At most 1024 unique valid model ids, in listing order, enriched from the public catalogs.
 fn provider_models(
-    provider: ProviderId,
+    catalog: &str,
     rows: &[Value],
     models_dev: &Value,
     openrouter: &Value,
@@ -35,18 +34,13 @@ fn provider_models(
     rows.iter()
         .filter_map(|row| {
             let id = row["id"].as_str()?;
-            // Gemini may list "models/<id>"; its chat endpoint and provider file use the bare id.
-            let id = match provider {
-                ProviderId::Gemini => id.strip_prefix("models/").unwrap_or(id),
-                _ => id,
-            };
             if !webagent_models::valid_model(id) || !ids.insert(id.to_owned()) {
                 return None;
             }
             Some(normalize(
                 id,
                 row,
-                &lookup(id, provider, models_dev, openrouter),
+                &lookup(id, catalog, models_dev, openrouter),
             ))
         })
         .take(1024)
@@ -190,20 +184,11 @@ fn normalize(id: &str, row: &Value, fallback: &Value) -> Value {
 }
 
 /// The public models.dev catalog is the backbone; the OpenRouter listing fills gaps.
-fn lookup(id: &str, provider: ProviderId, models_dev: &Value, openrouter: &Value) -> Value {
-    let hint = match provider {
-        ProviderId::OpenaiSubscription | ProviderId::OpenaiApi => "openai",
-        ProviderId::Gemini => "google",
-        ProviderId::AnthropicApi => "anthropic",
-        ProviderId::Deepseek => "deepseek",
-        ProviderId::Mistral => "mistral",
-        ProviderId::Xai => "xai",
-        _ => "",
-    };
+fn lookup(id: &str, catalog: &str, models_dev: &Value, openrouter: &Value) -> Value {
     let bare = id.rsplit('/').next().unwrap_or(id);
-    let direct = models_dev[hint]["models"]
+    let direct = models_dev[catalog]["models"]
         .get(id)
-        .or_else(|| models_dev[hint]["models"].get(bare));
+        .or_else(|| models_dev[catalog]["models"].get(bare));
     // Gateways use vendor prefixes; only unique bare matches are safe fallbacks.
     let mut matches = Vec::new();
     if let Some(providers) = models_dev.as_object() {
@@ -300,28 +285,16 @@ mod tests {
             json!({"id":"bad\nmodel"}),
             json!({"id":"valid"}),
         ];
-        let models = provider_models(ProviderId::Openrouter, &rows, &Value::Null, &Value::Null);
+        let models = provider_models("openrouter", &rows, &Value::Null, &Value::Null);
         assert_eq!(models.len(), 2);
         assert_eq!(models[0]["id"], "vendor/model");
         assert_eq!(models[1]["id"], "valid");
         assert!(!json!(models).to_string().contains("must-not-project"));
         let many: Vec<Value> = (0..1100).map(|n| json!({"id":format!("m{n}")})).collect();
         assert_eq!(
-            provider_models(ProviderId::Openrouter, &many, &Value::Null, &Value::Null).len(),
+            provider_models("openrouter", &many, &Value::Null, &Value::Null).len(),
             1024
         );
-    }
-    #[test]
-    fn gemini_listing_ids_drop_the_models_prefix() {
-        let rows = [
-            json!({"id":"models/gemini-4-neon"}),
-            json!({"id":"gemini-4-neon"}),
-        ];
-        let gemini = provider_models(ProviderId::Gemini, &rows, &Value::Null, &Value::Null);
-        assert_eq!(gemini.len(), 1);
-        assert_eq!(gemini[0]["id"], "gemini-4-neon");
-        let other = provider_models(ProviderId::Openrouter, &rows, &Value::Null, &Value::Null);
-        assert_eq!(other[0]["id"], "models/gemini-4-neon");
     }
     #[test]
     fn zero_priced_models_are_marked_free() {
@@ -330,7 +303,7 @@ mod tests {
             json!({"id":"a/paid","pricing":{"prompt":"0.000001","completion":"0"}}),
             json!({"id":"a/unpriced"}),
         ];
-        let models = provider_models(ProviderId::Openrouter, &rows, &Value::Null, &Value::Null);
+        let models = provider_models("openrouter", &rows, &Value::Null, &Value::Null);
         assert_eq!(models[0]["free"], true);
         assert!(models[1].get("free").is_none());
         assert!(models[2].get("free").is_none());
@@ -346,7 +319,7 @@ mod tests {
             json!({"id":"vendor/gpt-x"}),
             json!({"id":"router/only"}),
         ];
-        let models = provider_models(ProviderId::OpenaiApi, &rows, &models_dev, &openrouter);
+        let models = provider_models("openai", &rows, &models_dev, &openrouter);
         assert_eq!(models[0]["vision_capable"], true);
         assert_eq!(models[1]["vision_capable"], true);
         assert_eq!(models[2]["voice_capable"], true);

@@ -226,7 +226,10 @@ impl Provider {
                 "Decision request exceeds 64 KiB",
             ));
         }
-        let key = ask.tokens["api_key"].as_str().unwrap_or("");
+        let key = match crate::provider::key_host(ask.provider)? {
+            Some(host) => crate::provider::bound_key(ask.tokens, ask.provider, &host)?,
+            None => ask.tokens["api_key"].as_str().unwrap_or(""),
+        };
         let meter = CallMeter::of(ask.tokens)?;
         let sending = meter.sent(self.recorder.as_ref(), || text_bytes(ask.body))?;
         let result = async {

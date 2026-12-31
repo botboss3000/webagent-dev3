@@ -2,6 +2,10 @@
   "provider": "openai_api",
   "name": "ChatGPT API",
   "base_url": "https://api.openai.com/v1",
+  "api_style": "openai",
+  "models_dev": "openai",
+  "effort_style": "reasoning_effort",
+  "max_completion_tokens": true,
   "validated": true,
   "models": [
     {

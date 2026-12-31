@@ -502,7 +502,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
                 connection_revision: connection.revision,
                 connection_owner_id: connection.owner_id.clone(),
                 credential_ref: connection.credential_ref.clone(),
-                transport: connection.transport.clone(),
+                transport: connection.transport,
                 upstream_model: entry.upstream_model.clone(),
                 vision: entry.capabilities.contains("vision"),
                 bridge_clients: entry.bridge_clients.clone(),

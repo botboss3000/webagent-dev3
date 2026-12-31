@@ -211,7 +211,7 @@ async fn the_start_names_the_published_models_and_outlives_its_page() {
     let (mut world, billing, mut conn) = World::connected("waiting").await;
     let model = |id: &str, transport| (id.to_owned(), format!("{id}-model"), transport);
     let many: Vec<_> = (0..201)
-        .map(|n| model(&format!("m{n}"), Transport::AnthropicApi))
+        .map(|n| model(&format!("m{n}"), Transport::ANTHROPIC_API))
         .collect();
     world.publish(&many).await;
     let start = json!({"prices_revision":4});
@@ -224,7 +224,7 @@ async fn the_start_names_the_published_models_and_outlives_its_page() {
     conn.quiet(Duration::from_millis(50)).await;
 
     // Neither does one that owners can't be charged for.
-    world.publish(&[model("odd", Transport::Deepseek)]).await;
+    world.publish(&[model("odd", Transport::DEEPSEEK)]).await;
     let refused = world.admin("POST", "/start", start.clone()).await;
     let (status, page) = refused.await.unwrap();
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -237,7 +237,7 @@ async fn the_start_names_the_published_models_and_outlives_its_page() {
 
     world
         .publish(&[
-            model("cloud", Transport::AnthropicApi),
+            model("cloud", Transport::ANTHROPIC_API),
             model("own", Transport::Local),
             model("bridge", Transport::ClaudeBridge),
         ])
@@ -400,7 +400,7 @@ async fn the_overview_answers_without_billing() {
 /// earlier publication that has one. Everything else also works while billing is away.
 #[tokio::test]
 async fn a_model_is_published_to_owners_only_with_a_price() {
-    use Transport::{AnthropicApi, ClaudeBridge, Deepseek, Local, OpenaiApi};
+    use Transport::{ClaudeBridge, Local};
     let (mut world, billing, mut conn) = World::connected("waiting").await;
     let model = |id: &str, transport| (id.to_owned(), format!("{id}-model"), transport);
     let store = world.app.store.clone();
@@ -423,12 +423,20 @@ async fn a_model_is_published_to_owners_only_with_a_price() {
         tokio::spawn(async move { call(&app, "POST", &path, &token, body).await })
     };
     let now = |revision: u64| json!({"expected_revision":revision});
-    let a = model("a", AnthropicApi);
-    let renamed = ("a".to_owned(), "other-model".to_owned(), AnthropicApi);
+    let a = model("a", Transport::ANTHROPIC_API);
+    let renamed = (
+        "a".to_owned(),
+        "other-model".to_owned(),
+        Transport::ANTHROPIC_API,
+    );
     let bridge = model("bridge", ClaudeBridge);
 
     // Nobody is charged: as without billing.
-    let revision = draft(&[a.clone(), model("shown", AnthropicApi)], &["shown"]).await;
+    let revision = draft(
+        &[a.clone(), model("shown", Transport::ANTHROPIC_API)],
+        &["shown"],
+    )
+    .await;
     let (status, _) = publish("publish", now(revision)).await.unwrap();
     assert_eq!(status, StatusCode::OK);
     let first = revision + 1;
@@ -454,7 +462,7 @@ async fn a_model_is_published_to_owners_only_with_a_price() {
         (
             vec![
                 renamed.clone(),
-                model("b", AnthropicApi),
+                model("b", Transport::ANTHROPIC_API),
                 model("own", Local),
                 bridge.clone(),
             ],
@@ -493,11 +501,11 @@ async fn a_model_is_published_to_owners_only_with_a_price() {
     // No price opens a model whose stopped replies would be charged by an estimate, or one that
     // makes pictures, so billing is not asked. For administrators only both can be published.
     for (transport, capability, why) in [
-        (Deepseek, "text", "its provider doesn't report"),
-        (OpenaiApi, "image", "it makes images"),
+        (Transport::DEEPSEEK, "text", "its provider doesn't report"),
+        (Transport::OPENAI_API, "image", "it makes images"),
     ] {
         for closed in [false, true] {
-            let mut entries = World::entries(&[renamed.clone(), model("odd", transport.clone())]);
+            let mut entries = World::entries(&[renamed.clone(), model("odd", transport)]);
             let odd = entries.get_mut("odd").unwrap();
             odd.capabilities = [capability.to_owned()].into();
             odd.administrators_only = closed;
@@ -537,7 +545,7 @@ async fn a_model_is_published_to_owners_only_with_a_price() {
         .await;
     let (status, _) = publish("rollback", back).await.unwrap();
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    let revision = draft(&[renamed, model("c", AnthropicApi)], &["c"]).await;
+    let revision = draft(&[renamed, model("c", Transport::ANTHROPIC_API)], &["c"]).await;
     let (status, _) = publish("publish", now(revision)).await.unwrap();
     assert_eq!(status, StatusCode::OK);
     let revision = draft(&[], &[]).await;

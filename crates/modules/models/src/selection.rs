@@ -423,7 +423,7 @@ impl Catalog {
                 connection_revision: connection.revision,
                 connection_owner_id: connection.owner_id.clone(),
                 credential_ref: connection.credential_ref.clone(),
-                transport: connection.transport.clone(),
+                transport: connection.transport,
                 upstream_model: entry.upstream_model.clone(),
                 vision: entry.capabilities.contains("vision"),
                 bridge_clients: entry.bridge_clients.clone(),
@@ -673,81 +673,8 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Transport {
-    OpenaiSubscription,
-    Typesafe,
-    Deepseek,
-    OpenaiApi,
-    AnthropicApi,
-    Openrouter,
-    Abacus,
-    Gemini,
-    Groq,
-    Together,
-    Mistral,
-    Fireworks,
-    Xai,
-    Perplexity,
-    Deepinfra,
-    ClaudeBridge,
-    OpencodeBridge,
-    MuseBridge,
-    FreebuffBridge,
-    CodexBridge,
-    AntigravityBridge,
-    GeminiBridge,
-    GrokBridge,
-    CopilotBridge,
-    Loadtest,
-    Local,
-}
-
-impl Transport {
-    pub fn uses_api_key(&self) -> bool {
-        matches!(self, Self::Typesafe)
-            || self.provider_id().is_bridge()
-            || self.provider_id().chat_endpoint().is_some()
-    }
-    /// Whether the input of a reply that is stopped half-way is known: the provider reports it
-    /// at the start, or answers in one piece so that nothing is owed yet. The others report it
-    /// at the end only, and a stopped call of theirs is counted by an estimate.
-    #[must_use]
-    pub fn counts_stopped_input(&self) -> bool {
-        matches!(self, Self::AnthropicApi | Self::Typesafe | Self::Local)
-    }
-    pub fn provider_id(&self) -> crate::provider::ProviderId {
-        match self {
-            Self::OpenaiSubscription => crate::provider::ProviderId::OpenaiSubscription,
-            Self::Typesafe => crate::provider::ProviderId::Typesafe,
-            Self::Deepseek => crate::provider::ProviderId::Deepseek,
-            Self::OpenaiApi => crate::provider::ProviderId::OpenaiApi,
-            Self::AnthropicApi => crate::provider::ProviderId::AnthropicApi,
-            Self::Openrouter => crate::provider::ProviderId::Openrouter,
-            Self::Abacus => crate::provider::ProviderId::Abacus,
-            Self::Gemini => crate::provider::ProviderId::Gemini,
-            Self::Groq => crate::provider::ProviderId::Groq,
-            Self::Together => crate::provider::ProviderId::Together,
-            Self::Mistral => crate::provider::ProviderId::Mistral,
-            Self::Fireworks => crate::provider::ProviderId::Fireworks,
-            Self::Xai => crate::provider::ProviderId::Xai,
-            Self::Perplexity => crate::provider::ProviderId::Perplexity,
-            Self::Deepinfra => crate::provider::ProviderId::Deepinfra,
-            Self::ClaudeBridge => crate::provider::ProviderId::ClaudeBridge,
-            Self::OpencodeBridge => crate::provider::ProviderId::OpencodeBridge,
-            Self::MuseBridge => crate::provider::ProviderId::MuseBridge,
-            Self::FreebuffBridge => crate::provider::ProviderId::FreebuffBridge,
-            Self::CodexBridge => crate::provider::ProviderId::CodexBridge,
-            Self::AntigravityBridge => crate::provider::ProviderId::AntigravityBridge,
-            Self::GeminiBridge => crate::provider::ProviderId::GeminiBridge,
-            Self::GrokBridge => crate::provider::ProviderId::GrokBridge,
-            Self::CopilotBridge => crate::provider::ProviderId::CopilotBridge,
-            Self::Loadtest => crate::provider::ProviderId::Loadtest,
-            Self::Local => crate::provider::ProviderId::Local,
-        }
-    }
-}
+/// A connection's transport is its provider.
+pub use crate::provider::ProviderId as Transport;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1373,7 +1300,7 @@ mod tests {
                 id: id.into(),
                 display_name: id.into(),
                 upstream_model: "deepseek-chat".into(),
-                transport: Transport::Deepseek,
+                transport: Transport::DEEPSEEK,
                 capabilities: BTreeSet::from(["text".into()]),
                 bridge_client: None,
                 bridge_route: None,

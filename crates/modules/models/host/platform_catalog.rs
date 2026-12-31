@@ -117,7 +117,7 @@ mod credential_tests {
             id: "model".into(),
             display_name: "Model".into(),
             upstream_model: "deepseek-chat".into(),
-            transport: Transport::Deepseek,
+            transport: Transport::DEEPSEEK,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
             bridge_route: None,

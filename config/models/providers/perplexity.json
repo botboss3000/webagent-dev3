@@ -1,0 +1,10 @@
+{
+  "provider": "perplexity",
+  "name": "Perplexity",
+  "base_url": "https://api.perplexity.ai",
+  "api_style": "openai",
+  "models_dev": "perplexity",
+  "effort_style": "reasoning_effort",
+  "validated": false,
+  "models": []
+}

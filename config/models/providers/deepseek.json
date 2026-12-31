@@ -2,6 +2,10 @@
   "provider": "deepseek",
   "name": "DeepSeek",
   "base_url": "https://api.deepseek.com",
+  "api_style": "openai",
+  "models_dev": "deepseek",
+  "effort_style": "thinking_off",
+  "reasoning_replay": true,
   "validated": true,
   "models": [
     {

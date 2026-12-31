@@ -1,0 +1,10 @@
+{
+  "provider": "fireworks",
+  "name": "Fireworks AI",
+  "base_url": "https://api.fireworks.ai/inference/v1",
+  "api_style": "openai",
+  "models_dev": "fireworks-ai",
+  "effort_style": "reasoning_effort",
+  "validated": false,
+  "models": []
+}

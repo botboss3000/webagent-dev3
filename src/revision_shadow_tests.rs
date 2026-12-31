@@ -337,7 +337,7 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
         id: "model".into(),
         display_name: "Platform".into(),
         upstream_model: "fixture".into(),
-        transport: crate::model_selection::Transport::Deepseek,
+        transport: crate::model_selection::Transport::DEEPSEEK,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,

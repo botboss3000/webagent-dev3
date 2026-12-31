@@ -259,7 +259,7 @@ async fn anthropic_calls_are_recorded_however_they_end() {
         let (provider, _) = server(stream(&events), hold).await;
         let row = call(
             &provider,
-            ProviderId::AnthropicApi,
+            ProviderId::ANTHROPIC_API,
             &catalog_key("reply"),
             then,
         )
@@ -414,7 +414,7 @@ async fn compatible_calls_are_recorded_however_they_end() {
     ];
     for (name, events, hold, then, expected) in cases {
         let (provider, _) = server(stream(&events), hold).await;
-        let row = call(&provider, ProviderId::Deepseek, &catalog_key("reply"), then).await;
+        let row = call(&provider, ProviderId::DEEPSEEK, &catalog_key("reply"), then).await;
         check(name, row, expected);
     }
 }
@@ -495,12 +495,12 @@ async fn own_models_leave_no_record() {
     let events = stream(&[json!({"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]})]);
     let (mut provider, asked) = server(events, false).await;
     let own = json!({"api_key":"fixture"});
-    assert!(call(&provider, ProviderId::Deepseek, &own, Then::Wait)
+    assert!(call(&provider, ProviderId::DEEPSEEK, &own, Then::Wait)
         .await
         .is_none());
     provider.recorder = None;
     let selection = ProviderSelection {
-        provider: ProviderId::Deepseek,
+        provider: ProviderId::DEEPSEEK,
         model: "fixture".into(),
     };
     let send = |tokens: Value| {
@@ -539,7 +539,7 @@ async fn own_models_leave_no_record() {
 async fn a_call_stopped_before_it_was_sent_leaves_no_record() {
     let (provider, asked) = server(Vec::new(), false).await;
     let selection = ProviderSelection {
-        provider: ProviderId::Deepseek,
+        provider: ProviderId::DEEPSEEK,
         model: "fixture".into(),
     };
     let cancel = CancellationToken::new();
@@ -610,19 +610,19 @@ async fn pictures_are_recorded_and_never_estimated_from_their_data() {
         "partial_image_b64":picture});
     let cases = [
         (
-            ProviderId::OpenaiApi,
+            ProviderId::OPENAI_API,
             plain(json!({"input_tokens":12,"output_tokens":1_290}))
                 .to_string()
                 .into_bytes(),
             (Completed, 12, 1_290, false),
         ),
         (
-            ProviderId::OpenaiApi,
+            ProviderId::OPENAI_API,
             plain(Value::Null).to_string().into_bytes(),
             (Completed, 100, 0, true),
         ),
         (
-            ProviderId::Gemini,
+            ProviderId::GEMINI,
             json!({"candidates":[{"content":{"parts":[{"inlineData":{"data":picture}}]}}],
                 "usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":1_290}})
             .to_string()
@@ -635,7 +635,7 @@ async fn pictures_are_recorded_and_never_estimated_from_their_data() {
             (Completed, 100, 0, true),
         ),
         (
-            ProviderId::OpenaiApi,
+            ProviderId::OPENAI_API,
             json!({"data":[],"usage":{"input_tokens":12,"output_tokens":0}})
                 .to_string()
                 .into_bytes(),
@@ -709,7 +709,7 @@ async fn measuring_a_long_stream_is_cheap() {
         {
             let (provider, _) = server(answer.clone(), false).await;
             let started = Instant::now();
-            let row = call(&provider, ProviderId::AnthropicApi, tokens, Then::Wait).await;
+            let row = call(&provider, ProviderId::ANTHROPIC_API, tokens, Then::Wait).await;
             fastest[index] = fastest[index].min(started.elapsed());
             assert_eq!(
                 row.map(|row| row.counts.output),

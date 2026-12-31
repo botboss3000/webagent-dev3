@@ -1,0 +1,10 @@
+{
+  "provider": "deepinfra",
+  "name": "DeepInfra",
+  "base_url": "https://api.deepinfra.com/v1/openai",
+  "api_style": "openai",
+  "models_dev": "deepinfra",
+  "effort_style": "reasoning_effort",
+  "validated": false,
+  "models": []
+}

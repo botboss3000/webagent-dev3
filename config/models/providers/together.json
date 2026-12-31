@@ -1,0 +1,10 @@
+{
+  "provider": "together",
+  "name": "Together AI",
+  "base_url": "https://api.together.xyz/v1",
+  "api_style": "openai",
+  "models_dev": "togetherai",
+  "effort_style": "reasoning_effort",
+  "validated": false,
+  "models": []
+}

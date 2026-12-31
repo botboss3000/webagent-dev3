@@ -1,0 +1,9 @@
+{
+  "provider": "abacus",
+  "name": "Abacus AI",
+  "base_url": "https://routellm.abacus.ai/v1",
+  "api_style": "openai",
+  "models_dev": "abacus",
+  "validated": false,
+  "models": []
+}

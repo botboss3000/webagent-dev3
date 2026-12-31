@@ -146,14 +146,14 @@ pub(crate) async fn catalog_models(
         administrators_only: false,
     };
     let entries = BTreeMap::from([
-        ("cloud".into(), entry("cloud", Transport::Deepseek, "text")),
+        ("cloud".into(), entry("cloud", Transport::DEEPSEEK, "text")),
         (
             "judge".into(),
             entry("judge", Transport::Typesafe, "decision"),
         ),
         (
             "painter".into(),
-            entry("painter", Transport::Openrouter, "image"),
+            entry("painter", Transport::OPENROUTER, "image"),
         ),
     ]);
     let store = &app.store;
@@ -776,17 +776,19 @@ const CLAUDE: &str = "crates/modules/models/src/transport/anthropic.rs";
 const PICTURES: &str = "crates/modules/models/src/transport/images.rs";
 const DISPATCH: &str = "crates/modules/models/src/transport/call.rs";
 const DECISIONS: &str = "crates/modules/models/src/decision.rs";
-const PROVIDERS: &str = "crates/modules/models/src/provider.rs";
+/// Names the addresses of earlier keys.
+const EARLIER: &str = "crates/modules/models/src/transport/wire.rs";
 
 /// Where a model provider's address may stand, and why.
 const ADDRESSES: &[(&str, &str)] = &[
-    (PROVIDERS, "the addresses send_compatible sends to"),
+    (
+        EARLIER,
+        "builds the addresses Provider::send sends to; whose keys were saved before that",
+    ),
     (
         TRANSPORT,
         "the subscription's address, sent to by send_subscription; names of sign-in claims",
     ),
-    (CLAUDE, "sent to by send_messages"),
-    (DIRECT, "only recognizes the address of a Claude key"),
     (PICTURES, "sent to by send_image"),
     (DECISIONS, "sent to by Provider::decide"),
     (
@@ -927,13 +929,19 @@ fn uses(file: &str, code: &str, patterns: &[&str], allowed: &[(&str, &str, &str)
     found
 }
 
-/// The hosts of every model provider's chat address, read from the source of `chat_endpoint`.
-fn provider_hosts(providers: &str) -> Vec<String> {
-    let body = &providers[providers.find("fn chat_endpoint").unwrap()..];
-    let body = &body[..body.find("\n}").unwrap()];
-    body.split("\"https://")
-        .skip(1)
-        .map(|rest| rest[..rest.find('/').unwrap()].to_owned())
+/// The host of every public address in the provider files under `folder`.
+fn provider_hosts(folder: &FilePath) -> Vec<String> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .filter_map(|file| {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let file: Value = serde_json::from_str(&text).unwrap();
+            let address = file["base_url"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("https://")?;
+            Some(address.split('/').next().unwrap().to_owned())
+        })
         .collect()
 }
 
@@ -1007,7 +1015,7 @@ fn sources(dir: &FilePath, out: &mut Vec<PathBuf>) {
 #[test]
 fn no_model_call_is_sent_past_the_record() {
     let root = FilePath::new(env!("CARGO_MANIFEST_DIR"));
-    let hosts = provider_hosts(&std::fs::read_to_string(root.join(PROVIDERS)).unwrap());
+    let hosts = provider_hosts(&root.join("config/models/providers"));
     assert!(hosts.len() > 10, "{hosts:?}");
     let mut files = Vec::new();
     for dir in ["src", "crates", "abilities"] {
@@ -1031,9 +1039,13 @@ fn no_model_call_is_sent_past_the_record() {
 /// Each check reports a violation planted in it; without this a broken search would pass.
 #[test]
 fn the_source_check_finds_planted_violations() {
-    let hosts = provider_hosts(
-        "fn chat_endpoint() { Some(\"https://new.example.test/v1/chat\") }\n}\nfn b() {}",
-    );
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(
+        folder.path().join("new.json"),
+        r#"{"base_url":"https://new.example.test/v1"}"#,
+    )
+    .unwrap();
+    let hosts = provider_hosts(folder.path());
     assert_eq!(hosts, ["new.example.test"]);
     let other = "crates/modules/chat/src/lib.rs";
     let models = "crates/modules/models/src/new.rs";

@@ -134,7 +134,7 @@ mod tests {
             id: "model".into(),
             display_name: "First".into(),
             upstream_model: "deepseek-chat".into(),
-            transport: crate::model_selection::Transport::Deepseek,
+            transport: crate::model_selection::Transport::DEEPSEEK,
             capabilities: std::collections::BTreeSet::from(["text".into()]),
             bridge_client: None,
             bridge_route: None,

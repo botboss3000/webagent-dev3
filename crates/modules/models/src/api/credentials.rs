@@ -6,8 +6,9 @@ use super::{
     selection::{authority, byo_credential_permission, principal},
     Api, ApiError,
 };
+use crate::provider::{key_host, saved_host, ProviderId};
 use crate::storage::UserModels;
-use crate::{provider::ProviderId, runtime::Runtime, storage::RuntimeStorage};
+use crate::{runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -154,13 +155,18 @@ pub async fn save<C: RuntimeStorage>(
             "Invalid API key: use 8–512 printable non-space characters",
         ));
     }
+    let host =
+        key_host(body.provider).map_err(|_| bad("This provider has no usable settings file"))?;
     if body.base_url.len() > 500
         || body.base_url.chars().any(char::is_control)
         || !(body.base_url.is_empty() || public_https(&body.base_url))
     {
         return Err(bad("Invalid base URL: use a public HTTPS address"));
     }
-    let record = json!({"owner_id":caller.user_id,"label":label,"provider":body.provider,"base_url":body.base_url,"api_key":body.api_key});
+    let mut record = json!({"owner_id":caller.user_id,"label":label,"provider":body.provider,"base_url":body.base_url,"api_key":body.api_key});
+    if let Some(host) = host {
+        record["host"] = json!(host);
+    }
     let _guard = app.gate.lock().await;
     if !upsert(&pool, &key(&caller.user_id, label), &record).await? {
         return Err(conflict("Saved key limit reached"));
@@ -177,6 +183,18 @@ pub async fn load<C: RuntimeStorage>(
     let record = read(&pool, &caller.user_id, body.label.trim())
         .await?
         .ok_or_else(not_found)?;
+    // Loaded to be saved for the provider's address of today, so it must have been entered for it.
+    if let Some(provider) = record["provider"].as_str().and_then(ProviderId::named) {
+        let host = key_host(provider)
+            .map_err(|_| conflict("This provider has no usable settings file"))?;
+        if let Some(host) = host {
+            if saved_host(&record, provider) != Some(host.as_str()) {
+                return Err(conflict(
+                    "The provider's address changed after this key was saved; enter the key again",
+                ));
+            }
+        }
+    }
     Ok(Json(
         json!({"credential":public(&record),"api_key":record["api_key"]}),
     ))
@@ -233,7 +251,7 @@ mod tests {
             &app,
             admin.clone(),
             agent(),
-            body(" ", ProviderId::Deepseek)
+            body(" ", ProviderId::DEEPSEEK)
         )
         .await
         .is_err());
@@ -249,7 +267,7 @@ mod tests {
             &app,
             admin.clone(),
             agent(),
-            body(" Work key ", ProviderId::Deepseek),
+            body(" Work key ", ProviderId::DEEPSEEK),
         )
         .await
         .unwrap()
@@ -317,7 +335,7 @@ mod tests {
             &app,
             admin.clone(),
             agent(),
-            body("Work key", ProviderId::Deepseek),
+            body("Work key", ProviderId::DEEPSEEK),
         )
         .await
         .unwrap();
@@ -365,7 +383,7 @@ mod tests {
             None,
             Save {
                 label: "Own key".into(),
-                provider: ProviderId::Deepseek,
+                provider: ProviderId::DEEPSEEK,
                 base_url: String::new(),
                 api_key: value.clone(),
             },
@@ -406,9 +424,10 @@ mod tests {
 
 /// A provider base URL must be HTTPS to a public host: never loopback, private,
 /// link-local, Tailscale (100.64/10) or a metadata address.
-// shortcut: checks IP literals and local names only, not what a hostname resolves to; add a
-// resolve-and-pin check if the server ever dials this URL.
-fn public_https(raw: &str) -> bool {
+// shortcut: checks IP literals and local names only, not what a hostname resolves to. Enough for
+// a provider file, which only an administrator writes; an address a user gives also needs a
+// resolve-and-pin check before the server dials it.
+pub(crate) fn public_https(raw: &str) -> bool {
     use std::net::IpAddr;
     let Ok(url) = reqwest::Url::parse(raw) else {
         return false;

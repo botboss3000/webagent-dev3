@@ -11,6 +11,7 @@ mod anthropic;
 pub mod call;
 mod deepseek;
 mod loadtest;
+mod wire;
 pub use call::CallDraft;
 mod capabilities;
 mod images;
@@ -18,6 +19,8 @@ pub(crate) mod meter;
 pub use images::{image_transport, GeneratedImage};
 pub use meter::CallMeter;
 pub use webagent_usage::catalog_calls::Recorder;
+pub(crate) use wire::{bound_key, saved_host};
+pub use wire::{key_host, keyed};
 
 const ISSUER: &str = "https://auth.openai.com";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -33,23 +36,15 @@ pub use crate::provider::{ProviderId, ProviderSelection};
 // Map host-selected providers into the pure projection contract without granting endpoint or credential selection.
 /// Bind the projection contract to the already selected installation provider.
 /// No component result may select another provider, endpoint or credential family.
+/// The contract knows formats, not providers: a configured provider is projected as the plain
+/// chat format, or as the one that gives reasoning back when its file asks for that.
 pub fn projection_id(provider: ProviderId) -> webagent_provider_contracts::ProviderIdV1 {
     use webagent_provider_contracts::ProviderIdV1 as P;
     match provider {
         ProviderId::OpenaiSubscription => P::OpenaiSubscription,
-        ProviderId::Deepseek => P::Deepseek,
-        ProviderId::OpenaiApi => P::OpenaiApi,
-        ProviderId::AnthropicApi => P::AnthropicApi,
-        ProviderId::Openrouter => P::Openrouter,
-        ProviderId::Abacus => P::Abacus,
-        ProviderId::Gemini => P::Gemini,
-        ProviderId::Groq => P::Groq,
-        ProviderId::Together => P::Together,
-        ProviderId::Mistral => P::Mistral,
-        ProviderId::Fireworks => P::Fireworks,
-        ProviderId::Xai => P::Xai,
-        ProviderId::Perplexity => P::Perplexity,
-        ProviderId::Deepinfra => P::Deepinfra,
+        ProviderId::Configured(_) => {
+            configured_projection(wire::Wire::of(provider).is_ok_and(|wire| wire.reasoning_replay))
+        }
         ProviderId::Typesafe => P::Typesafe,
         ProviderId::ClaudeBridge => P::ClaudeBridge,
         ProviderId::OpencodeBridge => P::OpencodeBridge,
@@ -62,6 +57,14 @@ pub fn projection_id(provider: ProviderId) -> webagent_provider_contracts::Provi
         ProviderId::CopilotBridge => P::CopilotBridge,
         ProviderId::Loadtest => P::Loadtest,
         ProviderId::Local => P::Local,
+    }
+}
+/// A configured provider's projection, by whether it needs its reasoning back.
+fn configured_projection(reasoning_replay: bool) -> webagent_provider_contracts::ProviderIdV1 {
+    if reasoning_replay {
+        webagent_provider_contracts::ProviderIdV1::Deepseek
+    } else {
+        webagent_provider_contracts::ProviderIdV1::OpenaiApi
     }
 }
 /// Sanitized transport error; no provider payload, token or user input escapes.
@@ -1432,8 +1435,8 @@ mod core_effort_tests {
         // The provider files are live: each listed level is accepted and every other refused.
         for provider in [
             ProviderId::OpenaiSubscription,
-            ProviderId::Deepseek,
-            ProviderId::OpenaiApi,
+            ProviderId::DEEPSEEK,
+            ProviderId::OPENAI_API,
         ] {
             let file = load(provider).unwrap().unwrap();
             for model in &file.models {

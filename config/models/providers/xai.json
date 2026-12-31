@@ -2,6 +2,9 @@
   "provider": "xai",
   "name": "Grok API",
   "base_url": "https://api.x.ai/v1",
+  "api_style": "openai",
+  "models_dev": "xai",
+  "effort_style": "reasoning_effort",
   "validated": true,
   "models": [
     {

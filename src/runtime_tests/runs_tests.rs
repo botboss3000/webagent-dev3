@@ -958,7 +958,7 @@ async fn legacy_run_binds_selection_once_and_invalid_selection_pauses_before_dis
     let sid2 = conversation(&app).await;
     let id2 = queued(&app, &sid2).await;
     let mut invalid = app.run(&id2).await.unwrap();
-    invalid["provider_selection"] = json!({"provider":"unsupported","model":"valid"});
+    invalid["provider_selection"] = json!({"provider":"not a provider","model":"valid"});
     app.save(&mut invalid).await.unwrap();
     running(&app, &id2, "invalid").await;
     execute_run(

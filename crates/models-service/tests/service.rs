@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use webagent_model_discovery::Discovery;
 use webagent_models::discovery::{ModelDiscovery, ModelDiscoveryClient};
-use webagent_models::provider::ProviderId;
 use webagent_module_service::{Limits, Process, Services};
 
 async fn exercise(discovery: &impl ModelDiscovery) -> Vec<Value> {
@@ -17,8 +16,14 @@ async fn exercise(discovery: &impl ModelDiscovery) -> Vec<Value> {
     let openrouter = json!({"data": [{"id": "imagen-3", "description": "Images"}]});
     let catalog = json!({"models": [{"slug": "new-gpt", "visibility": "list"}, {"slug": "hidden", "visibility": "hide"}]});
     vec![
-        json!(discovery.provider_models(ProviderId::OpenaiApi, &rows, &models_dev, &openrouter).await.unwrap()),
-        json!(discovery.provider_models(ProviderId::Openrouter, &[], &Value::Null, &Value::Null).await.unwrap()),
+        json!(discovery
+            .provider_models("openai", &rows, &models_dev, &openrouter)
+            .await
+            .unwrap()),
+        json!(discovery
+            .provider_models("openrouter", &[], &Value::Null, &Value::Null)
+            .await
+            .unwrap()),
         discovery.subscription_models(&catalog).await.unwrap(),
         json!(discovery.subscription_models(&json!({})).await.is_err()),
     ]

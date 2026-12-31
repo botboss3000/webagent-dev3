@@ -1,4 +1,5 @@
-//! Native Anthropic Messages transport for the Claude API provider.
+//! Native Anthropic Messages transport for the Claude API and every provider file with
+//! `"api_style": "anthropic"`.
 //! Anthropic's OpenAI-compatible route ignores effort and prompt caching, so calls use
 //! `/v1/messages`: adaptive thinking, `output_config.effort`, and two cache breakpoints: on the
 //! system prompt (covering tools before it) and on the last block of the shared history before
@@ -14,7 +15,6 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub(super) const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
 /// Output allowance when the model file names none; streaming keeps large caps safe.
 const DEFAULT_MAX_TOKENS: usize = 64_000;
 
@@ -345,10 +345,12 @@ impl Reply {
 }
 
 impl Provider {
-    /// Send to the fixed Messages endpoint with the selected key only; bounded SSE with cancellation.
+    /// Send to the provider file's Messages endpoint with the selected key only; bounded SSE with cancellation.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_messages(
         &self,
         body: Value,
+        configured_endpoint: &str,
         api_key: &str,
         response_start: Duration,
         delta: mpsc::Sender<String>,
@@ -356,9 +358,12 @@ impl Provider {
         meter: &CallMeter,
     ) -> Result<Value> {
         #[cfg(not(any(test, feature = "test-support")))]
-        let endpoint = ENDPOINT;
+        let endpoint = configured_endpoint;
         #[cfg(any(test, feature = "test-support"))]
-        let endpoint = self.responses_endpoint.as_deref().unwrap_or(ENDPOINT);
+        let endpoint = self
+            .responses_endpoint
+            .as_deref()
+            .unwrap_or(configured_endpoint);
         let request = self
             .client
             .post(endpoint)
@@ -602,7 +607,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let provider = Provider::for_test(format!("http://{addr}/messages"));
         let selection = crate::provider::ProviderSelection {
-            provider: crate::provider::ProviderId::AnthropicApi,
+            provider: crate::provider::ProviderId::ANTHROPIC_API,
             model: "claude-opus-5-5".into(),
         };
         // The provider file is live: "high" is sent while the model offers it.

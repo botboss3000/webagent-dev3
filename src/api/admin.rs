@@ -31,7 +31,10 @@ pub(crate) fn requested_selection(
 ) -> std::result::Result<provider::ProviderSelection, ApiError> {
     required(body, "model", 128)?;
     provider::ProviderSelection::parse(body, DEFAULT_AGENT_MODEL)
-        .map_err(|_| bad("Invalid model or unsupported provider"))
+        .ok()
+        // A well-formed name is no provider until it has a settings file.
+        .filter(|selection| webagent_models::provider::key_host(selection.provider).is_ok())
+        .ok_or_else(|| bad("Invalid model or unsupported provider"))
 }
 pub(crate) async fn settings(State(app): State<App>, Json(body): Json<Value>) -> Api {
     require_agent_operator(&app, app.store.current_agent_id()).await?;

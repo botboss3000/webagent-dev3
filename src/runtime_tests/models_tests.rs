@@ -991,7 +991,7 @@ async fn model_catalog_api_uses_profile_admin_role_and_enforces_csrf_and_retries
 async fn deepseek_pins_transport_and_mixed_provider_backup() {
     let (_root, app) = fixture().await;
     let mut catalog = selection_fixture(&app).await;
-    catalog.connections.get_mut("two").unwrap().transport = model_selection::Transport::Deepseek;
+    catalog.connections.get_mut("two").unwrap().transport = model_selection::Transport::DEEPSEEK;
     catalog.entries.get_mut("two").unwrap().upstream_model = "deepseek-chat".into();
     app.store
         .put_model_credential(
@@ -1078,7 +1078,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         id: "model".into(),
         display_name: "Platform".into(),
         upstream_model: "fixture".into(),
-        transport: model_selection::Transport::Deepseek,
+        transport: model_selection::Transport::DEEPSEEK,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,
@@ -1163,7 +1163,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
     caller.pin_model_plan(&mut plan).await.unwrap();
     let run = json!({"agent_id":"shared_default","selection_plan":plan,"failover_state":model_selection::FailoverState::default()});
     let selection = provider::ProviderSelection {
-        provider: provider::ProviderId::Deepseek,
+        provider: provider::ProviderId::DEEPSEEK,
         model: "fixture".into(),
     };
     assert_eq!(
@@ -2316,7 +2316,7 @@ async fn health_view_skips_a_refused_catalog_backup_for_an_own_backup() {
     let mut connection = catalog.connections["one"].clone();
     connection.id = "platform:p".into();
     connection.credential_ref = "credential:platform-p".into();
-    connection.transport = Transport::Deepseek;
+    connection.transport = Transport::DEEPSEEK;
     catalog.connections.insert("platform:p".into(), connection);
     let mut entry = catalog.entries["one"].clone();
     entry.id = "platform:p".into();
@@ -2332,7 +2332,7 @@ async fn health_view_skips_a_refused_catalog_backup_for_an_own_backup() {
                 id: "p".into(),
                 display_name: "Catalog P".into(),
                 upstream_model: "deepseek-chat".into(),
-                transport: Transport::Deepseek,
+                transport: Transport::DEEPSEEK,
                 capabilities: std::collections::BTreeSet::from(["text".into()]),
                 bridge_client: None,
                 bridge_route: None,

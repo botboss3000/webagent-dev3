@@ -139,7 +139,7 @@ async fn fixture() -> Fixture {
         .unwrap();
     let repo = f.repo();
     let entries = [
-        entry("cloud", Transport::Deepseek, "text"),
+        entry("cloud", Transport::DEEPSEEK, "text"),
         entry("judge", Transport::Typesafe, "decision"),
         Entry {
             upstream_model: "laya".into(),
@@ -1127,10 +1127,10 @@ async fn billing_reasons_reach_the_refusal_and_never_an_administrators_agent() {
 async fn a_model_for_administrators_only_is_refused_by_its_payer() {
     let f = fixture().await;
     republish(&f, |entries| {
-        entries.insert("spare".into(), entry("spare", Transport::Deepseek, "text"));
+        entries.insert("spare".into(), entry("spare", Transport::DEEPSEEK, "text"));
         entries.insert(
             "painter".into(),
-            entry("painter", Transport::OpenaiApi, "image"),
+            entry("painter", Transport::OPENAI_API, "image"),
         );
     })
     .await;
@@ -1298,14 +1298,14 @@ async fn a_model_for_administrators_only_is_no_choice() {
 /// once it is stopped. For administrators only, any model will do.
 #[test]
 fn only_models_with_a_countable_stopped_reply_can_be_sold() {
-    use Transport::{AnthropicApi, Deepseek, Local, OpenaiApi, Typesafe};
+    use Transport::{Local, Typesafe};
     for (transport, capability, sellable) in [
-        (AnthropicApi, "text", true),
+        (Transport::ANTHROPIC_API, "text", true),
         (Typesafe, "decision", true),
         (Local, "decision", true),
-        (AnthropicApi, "image", false),
-        (Deepseek, "text", false),
-        (OpenaiApi, "text", false),
+        (Transport::ANTHROPIC_API, "image", false),
+        (Transport::DEEPSEEK, "text", false),
+        (Transport::OPENAI_API, "text", false),
     ] {
         let mut model = entry("model", transport, capability);
         let what = format!("{:?} {capability}", model.transport);

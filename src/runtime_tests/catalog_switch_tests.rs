@@ -24,7 +24,7 @@ async fn catalog_model(app: &App, owner: &str, agent: &str) {
         id: "cloud".into(),
         display_name: "Cloud".into(),
         upstream_model: "cloud-model".into(),
-        transport: model_selection::Transport::Deepseek,
+        transport: model_selection::Transport::DEEPSEEK,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,
@@ -188,7 +188,7 @@ async fn own_model(app: &App, owner: &str, agent: &str) {
         Connection {
             id: "mine".into(),
             owner_id: owner.into(),
-            transport: Transport::Deepseek,
+            transport: Transport::DEEPSEEK,
             credential_ref,
             allowed_agents: allowed_agents.clone(),
             revision: 1,

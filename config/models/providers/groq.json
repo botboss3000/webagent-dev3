@@ -1,0 +1,10 @@
+{
+  "provider": "groq",
+  "name": "GroqCloud",
+  "base_url": "https://api.groq.com/openai/v1",
+  "api_style": "openai",
+  "models_dev": "groq",
+  "effort_style": "reasoning_effort",
+  "validated": false,
+  "models": []
+}

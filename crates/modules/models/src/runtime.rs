@@ -1009,7 +1009,7 @@ mod ownership_tests {
             &stop,
         );
         let selection = provider::ProviderSelection {
-            provider: provider::ProviderId::Deepseek,
+            provider: provider::ProviderId::DEEPSEEK,
             model: "model-a".into(),
         };
         let authority = FixtureAuthority(&f);

@@ -183,7 +183,7 @@ pub async fn response<C: RuntimeStorage>(
     Ok(Json(
         json!({"adoptions":adoptions,"catalog_label":catalog_label,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],"health":health,
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
-        "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","anthropic_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
+        "available_entries":available}),
     ))
 }
 /// The catalog models of `catalog` that are closed to the payer behind `access`, as they are
@@ -553,6 +553,9 @@ async fn check_own_rows<C: RuntimeStorage>(
                 ));
             }
         } else {
+            if crate::provider::key_host(connection.transport).is_err() {
+                return Err(super::bad("This provider has no usable settings file"));
+            }
             // Client-supplied references must never select another tenant's stored credential.
             connection.credential_ref =
                 format!("provider_credential:{}", uuid::Uuid::new_v4().to_string());
@@ -1181,7 +1184,7 @@ pub async fn connection_key<C: RuntimeStorage>(
     app.store
         .user_models(&caller.user_id)
         .await?
-        .put(&reference, &json!({"api_key":api_key}))
+        .put(&reference, &keyed(provider, &api_key)?)
         .await?;
     let old_reference = std::mem::replace(&mut connection.credential_ref, reference);
     app.store
@@ -1189,6 +1192,12 @@ pub async fn connection_key<C: RuntimeStorage>(
         .await?;
     forget_replaced(app, &caller.user_id, &catalog, &old_reference).await?;
     Ok(Json(json!({"saved":true})))
+}
+/// The document to save for a key the caller entered; refused for a provider that has no usable
+/// settings file, so a mistyped provider never holds a key.
+fn keyed(provider: crate::provider::ProviderId, api_key: &str) -> Result<Value, ApiError> {
+    crate::provider::keyed(provider, api_key)
+        .map_err(|_| super::bad("This provider has no usable settings file"))
 }
 /// Delete a replaced credential document unless another connection still names it.
 async fn forget_replaced<C: RuntimeStorage>(
@@ -1256,7 +1265,7 @@ pub async fn stage_connection_key<C: RuntimeStorage>(
     app.store
         .user_models(&caller.user_id)
         .await?
-        .put(&reference, &json!({"api_key":api_key}))
+        .put(&reference, &keyed(provider, &api_key)?)
         .await?;
     Ok(reference)
 }
@@ -1420,13 +1429,12 @@ pub async fn discover<C: RuntimeStorage>(
             .ok_or_else(|| super::bad("API key required"))?;
         if !key.bytes().all(|b| b.is_ascii_graphic())
             || !(8..=512).contains(&key.len())
-            || (provider.chat_endpoint().is_none()
-                && provider != crate::provider::ProviderId::Typesafe
-                && !provider.is_bridge())
+            || !provider.uses_api_key()
         {
             return Err(super::bad("Invalid discovery credential or provider"));
         }
-        (provider, json!({"api_key":key}))
+        let tokens = keyed(provider, &key)?;
+        (provider, tokens)
     };
     Ok(Json(
         app.provider
@@ -1437,11 +1445,21 @@ pub async fn discover<C: RuntimeStorage>(
                 discovery,
             )
             .await
-            .map_err(|_| {
-                ApiError(
-                    StatusCode::BAD_GATEWAY,
-                    "Provider discovery unavailable; check provider and credential".into(),
-                )
+            .map_err(|error| {
+                match error.downcast_ref::<crate::provider::ProviderFailure>() {
+                    // Not sent: the saved key belongs to an earlier address.
+                    Some(failure)
+                        if failure.kind
+                            == crate::model_selection::FailureKind::InvalidCredentials
+                            && failure.http_status.is_none() =>
+                    {
+                        super::conflict(&failure.to_string())
+                    }
+                    _ => ApiError(
+                        StatusCode::BAD_GATEWAY,
+                        "Provider discovery unavailable; check provider and credential".into(),
+                    ),
+                }
             })?,
     ))
 }

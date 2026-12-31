@@ -622,7 +622,7 @@ fn example_models() -> [(String, String, Transport); 2] {
         ("example_text", "example-text-1"),
         ("example_large", "example/large:2"),
     ]
-    .map(|(id, model)| (id.into(), model.into(), Transport::AnthropicApi))
+    .map(|(id, model)| (id.into(), model.into(), Transport::ANTHROPIC_API))
 }
 
 /// The example's greeting, answered as the example does, with `accounts` in the list.

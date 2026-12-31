@@ -308,7 +308,7 @@ pub(crate) fn byo_catalog() -> crate::model_selection::Catalog {
         Connection {
             id: "connection".into(),
             owner_id: "alice".into(),
-            transport: Transport::Deepseek,
+            transport: Transport::DEEPSEEK,
             credential_ref: "provider_credential:synthetic".into(),
             allowed_agents: BTreeSet::new(),
             revision: 1,

@@ -2,23 +2,12 @@
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Who answers a model's calls. A variant exists only where the app needs its own code for the
+/// provider; every other provider is [`ProviderId::Configured`] and described by its settings
+/// file alone (`config/models/providers/<id>.json`, see `crate::providers`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderId {
     OpenaiSubscription,
-    Deepseek,
-    OpenaiApi,
-    AnthropicApi,
-    Openrouter,
-    Abacus,
-    Gemini,
-    Groq,
-    Together,
-    Mistral,
-    Fireworks,
-    Xai,
-    Perplexity,
-    Deepinfra,
     Typesafe,
     /// A linked client (for example a local Claude Code) answers each call; no network endpoint.
     ClaudeBridge,
@@ -44,9 +33,150 @@ pub enum ProviderId {
     /// Self-hosted decision models on the private network, reached through the host's local
     /// models relay socket; no key in the app and no network endpoint of its own.
     Local,
+    /// An API-key provider whose settings file gives its address and request format.
+    Configured(ConfiguredId),
+}
+
+/// The id of a configured provider: its settings file's name. Kept inline so that
+/// [`ProviderId`] stays `Copy`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ConfiguredId {
+    len: u8,
+    bytes: [u8; Self::MAX],
+}
+
+impl ConfiguredId {
+    /// The longest id, in bytes.
+    pub const MAX: usize = 32;
+
+    /// A lowercase letter, then lowercase letters, digits and underscores; `None` otherwise.
+    #[must_use]
+    pub const fn new(id: &str) -> Option<Self> {
+        let source = id.as_bytes();
+        if source.is_empty() || source.len() > Self::MAX || !source[0].is_ascii_lowercase() {
+            return None;
+        }
+        let mut bytes = [0; Self::MAX];
+        let mut at = 0;
+        while at < source.len() {
+            let byte = source[at];
+            if !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_') {
+                return None;
+            }
+            bytes[at] = byte;
+            at += 1;
+        }
+        Some(Self {
+            len: source.len() as u8,
+            bytes,
+        })
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for ConfiguredId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A configured provider known at compile time.
+const fn configured(id: &str) -> ProviderId {
+    match ConfiguredId::new(id) {
+        Some(id) => ProviderId::Configured(id),
+        None => panic!("invalid provider id"),
+    }
+}
+
+/// The providers with their own code, by the name saved models and settings files use.
+const BUILT_IN: [(ProviderId, &str); 13] = [
+    (ProviderId::OpenaiSubscription, "openai_subscription"),
+    (ProviderId::Typesafe, "typesafe"),
+    (ProviderId::ClaudeBridge, "claude_bridge"),
+    (ProviderId::OpencodeBridge, "opencode_bridge"),
+    (ProviderId::MuseBridge, "muse_bridge"),
+    (ProviderId::FreebuffBridge, "freebuff_bridge"),
+    (ProviderId::CodexBridge, "codex_bridge"),
+    (ProviderId::AntigravityBridge, "antigravity_bridge"),
+    (ProviderId::GeminiBridge, "gemini_bridge"),
+    (ProviderId::GrokBridge, "grok_bridge"),
+    (ProviderId::CopilotBridge, "copilot_bridge"),
+    (ProviderId::Loadtest, "loadtest"),
+    (ProviderId::Local, "local"),
+];
+
+impl serde::Serialize for ProviderId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ProviderId {
+    /// Any well-formed id is read, so a saved model whose provider file is gone stays readable
+    /// and only its calls fail.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = std::borrow::Cow::<str>::deserialize(deserializer)?;
+        Self::named(&name).ok_or_else(|| serde::de::Error::custom("Unsupported provider"))
+    }
 }
 
 impl ProviderId {
+    // Configured providers that code names: image routes, and tests.
+    pub const OPENAI_API: Self = configured("openai_api");
+    pub const ANTHROPIC_API: Self = configured("anthropic_api");
+    pub const OPENROUTER: Self = configured("openrouter");
+    pub const GEMINI: Self = configured("gemini");
+    pub const DEEPSEEK: Self = configured("deepseek");
+
+    /// The provider saved as `name`; `None` for a malformed name. A well-formed name needs no
+    /// settings file here (see `crate::transport`).
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        BUILT_IN
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(provider, _)| *provider)
+            .or_else(|| ConfiguredId::new(name).map(Self::Configured))
+    }
+    /// The name saved models, settings files and usage records use.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Configured(id) => id.as_str(),
+            _ => BUILT_IN
+                .iter()
+                .find(|(provider, _)| provider == self)
+                .map_or("", |(_, name)| name),
+        }
+    }
+    /// Described by its settings file alone: called with an API key at the file's address.
+    #[must_use]
+    pub fn is_configured(self) -> bool {
+        matches!(self, Self::Configured(_))
+    }
+    /// A connection's transport is its provider: one type under both names.
+    #[must_use]
+    pub fn provider_id(self) -> Self {
+        self
+    }
+    /// Whether a connection to this provider holds a credential document with an API key (a
+    /// bridge's is its link secret).
+    #[must_use]
+    pub fn uses_api_key(self) -> bool {
+        self == Self::Typesafe || self.is_bridge() || self.is_configured()
+    }
+    /// Whether the input of a reply that is stopped half-way is known: the provider reports it
+    /// at the start, or answers in one piece so that nothing is owed yet. The others report it
+    /// at the end only, and a stopped call of theirs is counted by an estimate. Owners are
+    /// charged by this, so a file's Claude format alone does not claim it.
+    #[must_use]
+    pub fn counts_stopped_input(self) -> bool {
+        matches!(self, Self::ANTHROPIC_API | Self::Typesafe | Self::Local)
+    }
     /// A linked client answers these providers' calls through the host's harness bridge queue.
     pub fn is_bridge(self) -> bool {
         matches!(
@@ -82,41 +212,6 @@ impl ProviderId {
     /// reply keeps the cache. OpenCode forks only for summaries; a chat fork starts fresh.
     pub fn bridge_session_copy(self) -> bool {
         matches!(self, Self::ClaudeBridge | Self::CodexBridge)
-    }
-    /// Installation-owned endpoints only. Client catalog payloads cannot override these.
-    pub fn chat_endpoint(self) -> Option<&'static str> {
-        match self {
-            Self::OpenaiSubscription
-            | Self::Typesafe
-            | Self::ClaudeBridge
-            | Self::OpencodeBridge
-            | Self::MuseBridge
-            | Self::FreebuffBridge
-            | Self::CodexBridge
-            | Self::AntigravityBridge
-            | Self::GeminiBridge
-            | Self::GrokBridge
-            | Self::CopilotBridge
-            | Self::Loadtest
-            | Self::Local => None,
-            Self::Deepseek => Some("https://api.deepseek.com/chat/completions"),
-            Self::OpenaiApi => Some("https://api.openai.com/v1/chat/completions"),
-            // Marks Claude API as key-based; calls go to the native Messages endpoint
-            // (`transport::anthropic`), which carries effort and prompt caching.
-            Self::AnthropicApi => Some("https://api.anthropic.com/v1/chat/completions"),
-            Self::Openrouter => Some("https://openrouter.ai/api/v1/chat/completions"),
-            Self::Abacus => Some("https://routellm.abacus.ai/v1/chat/completions"),
-            Self::Gemini => {
-                Some("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
-            }
-            Self::Groq => Some("https://api.groq.com/openai/v1/chat/completions"),
-            Self::Together => Some("https://api.together.xyz/v1/chat/completions"),
-            Self::Mistral => Some("https://api.mistral.ai/v1/chat/completions"),
-            Self::Fireworks => Some("https://api.fireworks.ai/inference/v1/chat/completions"),
-            Self::Xai => Some("https://api.x.ai/v1/chat/completions"),
-            Self::Perplexity => Some("https://api.perplexity.ai/chat/completions"),
-            Self::Deepinfra => Some("https://api.deepinfra.com/v1/openai/chat/completions"),
-        }
     }
 }
 
@@ -227,12 +322,36 @@ mod selection_tests {
             parsed.input_budget_bytes().unwrap(),
             Some((200_000 - 8_192) * 4)
         );
-        for provider in [json!("other"), json!(null), json!(7), json!("")] {
+        for provider in [json!("Other"), json!(null), json!(7), json!("")] {
             assert!(ProviderSelection::parse(
                 &json!({"provider":provider,"model":"valid"}),
                 "default"
             )
             .is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+    /// Names are what saved models hold, so each must read back as the provider it was.
+    #[test]
+    fn ids_keep_their_saved_names() {
+        for (provider, name) in BUILT_IN {
+            assert_eq!(provider.as_str(), name);
+            assert_eq!(ProviderId::named(name), Some(provider));
+            assert!(!provider.is_configured());
+        }
+        for name in ["deepseek", "anthropic_api", "a_provider_added_later"] {
+            let provider: ProviderId = serde_json::from_value(serde_json::json!(name)).unwrap();
+            assert!(provider.is_configured() && provider.uses_api_key());
+            assert_eq!(serde_json::to_value(provider).unwrap(), name);
+        }
+        assert_eq!(ProviderId::named("deepseek"), Some(ProviderId::DEEPSEEK));
+        let long = "a".repeat(ConfiguredId::MAX + 1);
+        for name in ["", "../x", "A", "a-b", "a.b", "1a", "_a", long.as_str()] {
+            assert_eq!(ProviderId::named(name), None, "{name}");
         }
     }
 }
@@ -259,7 +378,10 @@ mod upstream_id_tests {
     }
 }
 
-pub use crate::transport::{projection_id, typed_failure, CallDraft, Provider, ProviderFailure};
+pub(crate) use crate::transport::{bound_key, saved_host};
+pub use crate::transport::{
+    key_host, keyed, projection_id, typed_failure, CallDraft, Provider, ProviderFailure,
+};
 
 #[cfg(test)]
 pub use crate::transport::DEFAULT_INSTRUCTIONS;

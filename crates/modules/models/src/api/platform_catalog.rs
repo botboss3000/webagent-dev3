@@ -180,6 +180,22 @@ pub async fn history<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value) -
     ))
 }
 pub async fn draft<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value, input: Draft) -> Api {
+    super::administrator(app, &identity).await?;
+    // An entry whose provider file is gone stays; a new one can't name a provider without one.
+    let saved = app.store.platform_roster().await?;
+    let known = |entry: &Entry| {
+        saved
+            .as_ref()
+            .and_then(|roster| roster.draft.get(&entry.id))
+            .is_some_and(|before| before.transport == entry.transport)
+    };
+    if input
+        .entries
+        .values()
+        .any(|entry| !known(entry) && crate::provider::key_host(entry.transport).is_err())
+    {
+        return Err(super::bad("This provider has no usable settings file"));
+    }
     mutate(
         &app,
         &identity,
@@ -251,6 +267,9 @@ pub async fn credential<C: RuntimeStorage>(
         return Err(super::bad(
             "Invalid credential input or unavailable transport",
         ));
+    }
+    if input.api_key.is_some() && crate::provider::key_host(entry.transport).is_err() {
+        return Err(super::bad("This provider has no usable settings file"));
     }
     app.store
         .platform_credential_set(

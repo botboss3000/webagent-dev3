@@ -1,9 +1,11 @@
 //! Ephemeral call preparation, not proof of live authorization.
 //! No state is persisted or cloneable; callers revalidate authority at dispatch.
 use super::meter::text_bytes;
+use super::wire::{bound_key, Wire};
 use super::{
     projection_id, required, typed_failure, CallMeter, Provider, ProviderId, ProviderSelection,
 };
+use crate::providers::ApiStyle;
 use crate::transport::Projection;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -23,6 +25,10 @@ pub struct CallDraft<'a> {
     bridge_closing: bool,
     cache_key: Option<&'a str>,
     history: Value,
+    /// A configured provider's format, read once so that one call never mixes two versions of
+    /// its settings file. Without a usable file the call is prepared all the same and fails when
+    /// it is bound, where a failure moves the run to its backup models.
+    wire: Option<Result<Wire>>,
 }
 
 pub struct ValidatedCall<'a> {
@@ -69,12 +75,14 @@ pub(super) struct SubscriptionCredentials<'a> {
 
 enum PreparedRequest<'a> {
     Subscription(SubscriptionRequest<'a>),
-    Compatible {
+    /// A configured provider without a usable settings file, and the failure that says so.
+    Unusable(anyhow::Error),
+    /// A configured provider's request, in the format of its file.
+    Configured {
         body: Value,
-        endpoint: &'static str,
+        provider: ProviderId,
+        wire: Wire,
     },
-    /// Claude API through the native Messages endpoint.
-    Anthropic(Value),
     Bridge {
         body: Value,
         session: &'a str,
@@ -85,12 +93,11 @@ enum PreparedRequest<'a> {
 
 enum ReadyTransport<'a> {
     Subscription(SubscriptionRequest<'a>, SubscriptionCredentials<'a>),
-    Compatible {
+    Configured {
         body: Value,
-        endpoint: &'static str,
+        wire: Wire,
         api_key: &'a str,
     },
-    Anthropic(Value, &'a str),
     Bridge {
         body: Value,
         session: &'a str,
@@ -126,6 +133,7 @@ impl<'a> CallDraft<'a> {
             bridge_closing: false,
             cache_key: None,
             history: Value::Null,
+            wire: None,
         }
     }
 
@@ -231,9 +239,18 @@ impl<'a> CallDraft<'a> {
             &self.selection.model,
             self.reasoning_effort,
         )?;
+        let wire = self
+            .selection
+            .provider
+            .is_configured()
+            .then(|| Wire::of(self.selection.provider));
+        let reasoning_replay = wire
+            .as_ref()
+            .and_then(|wire| wire.as_ref().ok())
+            .is_some_and(|wire| wire.reasoning_replay);
         for item in &mut self.input {
             if let Some(object) = item.as_object_mut() {
-                if self.selection.provider != ProviderId::Deepseek {
+                if !reasoning_replay {
                     object.remove("deepseek_reasoning");
                     object.remove("reasoning_content");
                 }
@@ -254,7 +271,10 @@ impl<'a> CallDraft<'a> {
         }
         let request = webagent_provider_contracts::RequestV1::Project {
             version: webagent_provider_contracts::CONTRACT_VERSION,
-            provider: projection_id(self.selection.provider),
+            provider: match &wire {
+                Some(_) => super::configured_projection(reasoning_replay),
+                None => projection_id(self.selection.provider),
+            },
             model: self.selection.model.clone(),
             instructions: self.instructions.to_owned(),
             input: std::mem::take(&mut self.input),
@@ -271,10 +291,11 @@ impl<'a> CallDraft<'a> {
         // or credential work is attempted for a Decision-only model.
         if self.selection.provider != ProviderId::OpenaiSubscription
             && !self.selection.provider.is_bridge()
-            && self.selection.provider.chat_endpoint().is_none()
+            && wire.is_none()
         {
             return Err(anyhow!("Provider does not use API keys"));
         }
+        self.wire = wire;
         Ok(request)
     }
 
@@ -290,7 +311,13 @@ impl<'a> CallDraft<'a> {
                 model,
                 instructions,
                 ..
-            } if *provider == projection_id(self.selection.provider)
+            } if *provider
+                == match &self.wire {
+                    Some(wire) => super::configured_projection(
+                        wire.as_ref().is_ok_and(|wire| wire.reasoning_replay),
+                    ),
+                    None => projection_id(self.selection.provider),
+                }
                 && model == &self.selection.model
                 && instructions == self.instructions => {}
             _ => {
@@ -343,6 +370,7 @@ impl<'a> CallDraft<'a> {
                     messages,
                     tools,
                     self.output_cap.or_else(|| output_cap(self.selection)),
+                    "max_tokens",
                 );
                 if let Some(effort) = self.reasoning_effort {
                     body["reasoning_effort"] = json!(effort);
@@ -360,15 +388,25 @@ impl<'a> CallDraft<'a> {
                     fork: self.bridge_fork,
                 }
             }
-            webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools }
-                if self.selection.provider == ProviderId::AnthropicApi =>
-            {
-                PreparedRequest::Anthropic(
-                    super::anthropic::messages_body(
+            webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools } => {
+                let wire = match self
+                    .wire
+                    .ok_or_else(|| anyhow!("Provider does not use API keys"))?
+                {
+                    Ok(wire) => wire,
+                    Err(error) => {
+                        return Ok(ValidatedCall {
+                            request: PreparedRequest::Unusable(error),
+                        })
+                    }
+                };
+                let cap = self.output_cap.or_else(|| output_cap(self.selection));
+                let body = match wire.style {
+                    ApiStyle::Anthropic => super::anthropic::messages_body(
                         &self.selection.model,
                         messages,
                         tools,
-                        self.output_cap.or_else(|| output_cap(self.selection)),
+                        cap,
                         self.reasoning_effort,
                     )
                     .map_err(|_| {
@@ -378,32 +416,20 @@ impl<'a> CallDraft<'a> {
                             "Invalid Provider request",
                         )
                     })?,
-                )
-            }
-            webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools } => {
-                let endpoint = self
-                    .selection
-                    .provider
-                    .chat_endpoint()
-                    .ok_or_else(|| anyhow!("Provider does not use API keys"))?;
-                let mut body = compatible_body(
-                    self.selection,
-                    messages,
-                    tools,
-                    self.output_cap.or_else(|| output_cap(self.selection)),
-                );
-                if let Some(effort) = self.reasoning_effort {
-                    if self.selection.provider == ProviderId::Openrouter {
-                        body["reasoning"] = json!({"effort":effort});
+                    ApiStyle::Openai => {
+                        let mut body =
+                            compatible_body(self.selection, messages, tools, cap, wire.limit_field);
+                        if let Some(effort) = self.reasoning_effort {
+                            wire.set_effort(&mut body, effort);
+                        }
+                        body
                     }
-                    // DeepSeek has no "none" level; thinking is switched off instead.
-                    else if self.selection.provider == ProviderId::Deepseek && effort == "none" {
-                        body["thinking"] = json!({"type":"disabled"});
-                    } else {
-                        body["reasoning_effort"] = json!(effort);
-                    }
+                };
+                PreparedRequest::Configured {
+                    body,
+                    provider: self.selection.provider,
+                    wire,
                 }
-                PreparedRequest::Compatible { body, endpoint }
             }
         };
         Ok(ValidatedCall { request })
@@ -418,11 +444,13 @@ pub(super) fn output_cap(selection: &ProviderSelection) -> Option<usize> {
 
 /// Host-owned network framing; the projection component never chooses limits,
 /// tool choice, endpoints, streaming options, cache keys or credentials.
+/// `limit_field` names the output cap: OpenAI's chat API renamed it.
 pub(super) fn compatible_body(
     selection: &ProviderSelection,
     messages: Vec<Value>,
     tools: Vec<Value>,
     cap: Option<usize>,
+    limit_field: &str,
 ) -> Value {
     let mut body = json!({"model":selection.model,"messages":messages,"stream":true,
         "stream_options":{"include_usage":true}});
@@ -431,13 +459,7 @@ pub(super) fn compatible_body(
         body["tool_choice"] = json!("auto");
     }
     if let Some(cap) = cap {
-        // OpenAI's chat API renamed the field; other compatible providers keep max_tokens.
-        let field = if selection.provider == ProviderId::OpenaiApi {
-            "max_completion_tokens"
-        } else {
-            "max_tokens"
-        };
-        body[field] = json!(cap);
+        body[limit_field] = json!(cap);
     }
     body
 }
@@ -467,14 +489,16 @@ impl<'a> ValidatedCall<'a> {
                 };
                 ReadyTransport::Subscription(request, credentials)
             }
-            PreparedRequest::Compatible { body, endpoint } => ReadyTransport::Compatible {
+            PreparedRequest::Unusable(error) => return Err(error),
+            PreparedRequest::Configured {
                 body,
-                endpoint,
-                api_key: required(tokens, "api_key")?,
+                provider,
+                wire,
+            } => ReadyTransport::Configured {
+                body,
+                api_key: bound_key(tokens, provider, &wire.host)?,
+                wire,
             },
-            PreparedRequest::Anthropic(body) => {
-                ReadyTransport::Anthropic(body, required(tokens, "api_key")?)
-            }
             PreparedRequest::Bridge {
                 body,
                 session,
@@ -520,9 +544,7 @@ impl ReadyTransport<'_> {
                     + request.input.iter().map(text_bytes).sum::<u64>()
                     + request.tools.iter().map(text_bytes).sum::<u64>()
             }
-            Self::Compatible { body, .. }
-            | Self::Anthropic(body, _)
-            | Self::Bridge { body, .. } => text_bytes(body),
+            Self::Configured { body, .. } | Self::Bridge { body, .. } => text_bytes(body),
         }
     }
 }
@@ -583,17 +605,22 @@ impl Provider {
                 self.send_subscription(request, credentials, start, delta, cancel, meter)
                     .await
             }
-            ReadyTransport::Compatible {
+            ReadyTransport::Configured {
                 body,
-                endpoint,
+                wire,
                 api_key,
             } => {
-                self.send_compatible(body, endpoint, api_key, start, delta, cancel, meter)
-                    .await
-            }
-            ReadyTransport::Anthropic(body, api_key) => {
-                self.send_messages(body, api_key, start, delta, cancel, meter)
-                    .await
+                let endpoint = wire.endpoint.as_str();
+                match wire.style {
+                    ApiStyle::Openai => {
+                        self.send_compatible(body, endpoint, api_key, start, delta, cancel, meter)
+                            .await
+                    }
+                    ApiStyle::Anthropic => {
+                        self.send_messages(body, endpoint, api_key, start, delta, cancel, meter)
+                            .await
+                    }
+                }
             }
             ReadyTransport::Bridge {
                 body,
@@ -684,7 +711,7 @@ mod tests {
     /// Verify long instruction bodies are accepted under the complete envelope budget rather than an unrelated fixed prompt cap.
     #[test]
     fn large_instructions_are_valid_when_the_complete_model_input_fits() {
-        for provider in [ProviderId::OpenaiSubscription, ProviderId::Deepseek] {
+        for provider in [ProviderId::OpenaiSubscription, ProviderId::DEEPSEEK] {
             let selection = ProviderSelection {
                 provider,
                 model: "fixture".into(),
@@ -701,7 +728,7 @@ mod tests {
     #[test]
     fn explicit_output_cap_overrides_the_catalog_maximum() {
         let selection = ProviderSelection {
-            provider: ProviderId::Deepseek,
+            provider: ProviderId::DEEPSEEK,
             model: "deepseek-flash".into(),
         };
         let body = compatible_body(
@@ -709,9 +736,10 @@ mod tests {
             vec![json!({"role":"user","content":"hi"})],
             vec![],
             Some(9_000),
+            "max_tokens",
         );
         assert_eq!(body["max_tokens"], 9_000);
-        let body = compatible_body(&selection, vec![], vec![], None);
+        let body = compatible_body(&selection, vec![], vec![], None, "max_tokens");
         assert!(body.get("max_tokens").is_none());
     }
 
@@ -757,7 +785,7 @@ mod tests {
             .unwrap();
         assert_eq!(kind(&error), FailureKind::Cancelled);
         let compatible = ProviderSelection {
-            provider: ProviderId::Deepseek,
+            provider: ProviderId::DEEPSEEK,
             model: "fixture".into(),
         };
         let error = CallDraft::new(&compatible, vec![], vec![], "s", "help")
@@ -914,7 +942,7 @@ mod tests {
     /// Verify exact compatible text/schema framing while retaining reasoning only for DeepSeek.
     #[test]
     fn compatible_preparation_preserves_wire_values_and_reasoning_rules() {
-        for provider in [ProviderId::Deepseek, ProviderId::Openrouter] {
+        for provider in [ProviderId::DEEPSEEK, ProviderId::OPENROUTER] {
             let selection = ProviderSelection {
                 provider,
                 model: "vendor/model".into(),
@@ -930,16 +958,16 @@ mod tests {
                 .unwrap()
                 .bind_credentials(&tokens, &CancellationToken::new())
                 .unwrap();
-            let ReadyTransport::Compatible {
+            let ReadyTransport::Configured {
                 body,
-                endpoint,
+                wire,
                 api_key,
             } = ready.transport
             else {
                 panic!("compatible transport expected")
             };
             let mut prior = json!({"role":"assistant","content":"é\ntext"});
-            if provider == ProviderId::Deepseek {
+            if provider == ProviderId::DEEPSEEK {
                 prior["reasoning_content"] = json!("thought");
             }
             assert_eq!(
@@ -951,16 +979,34 @@ mod tests {
                     "tool_choice":"auto"
                 })
             );
-            assert_eq!(endpoint, provider.chat_endpoint().unwrap());
+            assert!(wire.endpoint.ends_with("/chat/completions"));
             assert_eq!(api_key, "api");
         }
+    }
+
+    /// A removed provider fails where failures move a run to its backup models, not while the
+    /// request is prepared, which would pause the chat.
+    #[test]
+    fn a_provider_without_a_file_fails_only_when_the_call_is_bound() {
+        let selection = ProviderSelection {
+            provider: ProviderId::named("no_such_file").unwrap(),
+            model: "fixture".into(),
+        };
+        let input = vec![json!({"role":"user","content":"hi"})];
+        let error = CallDraft::new(&selection, input, vec![], "s", "help")
+            .validate()
+            .unwrap()
+            .bind_credentials(&json!({}), &CancellationToken::new())
+            .err()
+            .unwrap();
+        assert_eq!(kind(&error), FailureKind::ModelUnavailable);
     }
 
     /// DeepSeek "none" turns thinking off; other levels travel as reasoning_effort; unlisted levels are refused.
     #[test]
     fn deepseek_effort_maps_to_thinking_or_reasoning_effort() {
         let selection = ProviderSelection {
-            provider: ProviderId::Deepseek,
+            provider: ProviderId::DEEPSEEK,
             model: "deepseek-flash".into(),
         };
         let tokens = json!({"api_key":"api"});
@@ -975,13 +1021,13 @@ mod tests {
             .with_reasoning_effort(Some(effort))
             .validate()?
             .bind_credentials(&tokens, &CancellationToken::new())?;
-            let ReadyTransport::Compatible { body, .. } = ready.transport else {
+            let ReadyTransport::Configured { body, .. } = ready.transport else {
                 panic!("compatible transport expected")
             };
             Ok::<_, anyhow::Error>(body)
         };
         // The provider file is live: it says which levels the model offers.
-        let offered = crate::providers::efforts(ProviderId::Deepseek, "deepseek-flash")
+        let offered = crate::providers::efforts(ProviderId::DEEPSEEK, "deepseek-flash")
             .unwrap()
             .levels;
         for level in crate::providers::EFFORTS {
@@ -1007,7 +1053,7 @@ mod tests {
         ));
         for transport in [
             ProviderId::OpenaiSubscription,
-            ProviderId::Deepseek,
+            ProviderId::DEEPSEEK,
             ProviderId::Typesafe,
         ] {
             let selection = ProviderSelection {
@@ -1061,17 +1107,17 @@ mod output_cap_tests {
             let ready = CallDraft::new(&selection, input, vec![], "s", "help")
                 .validate()
                 .unwrap();
-            let PreparedRequest::Compatible { body, .. } = ready.request else {
+            let PreparedRequest::Configured { body, .. } = ready.request else {
                 panic!("compatible")
             };
             body
         };
         // The provider file is live: each listed model sends exactly the maximum it gives.
-        let file = crate::providers::load(ProviderId::Deepseek)
+        let file = crate::providers::load(ProviderId::DEEPSEEK)
             .unwrap()
             .unwrap();
         for model in &file.models {
-            let listed = body(ProviderId::Deepseek, &model.id, vec![]);
+            let listed = body(ProviderId::DEEPSEEK, &model.id, vec![]);
             assert_eq!(
                 listed.get("max_tokens").and_then(Value::as_u64),
                 model.max_output,
@@ -1080,9 +1126,9 @@ mod output_cap_tests {
             );
         }
         let large = vec![json!({"role":"user","content":"x".repeat(500_000)})];
-        let unlisted = body(ProviderId::Deepseek, "fixture", large);
+        let unlisted = body(ProviderId::DEEPSEEK, "fixture", large);
         assert!(unlisted.get("max_tokens").is_none());
-        let api = body(ProviderId::OpenaiApi, "fixture", vec![]);
+        let api = body(ProviderId::OPENAI_API, "fixture", vec![]);
         assert!(api.get("max_completion_tokens").is_none() && api.get("max_tokens").is_none());
     }
     /// A subscription model the catalog gives no maximum for sends no output cap.

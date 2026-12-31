@@ -1,4 +1,5 @@
 //! Fixed image-output transports. Provider-selected remote URLs are never fetched.
+use super::wire::bound_key;
 use super::{call, response_failure, CallMeter, Provider, ProviderId, ProviderSelection};
 use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -15,9 +16,9 @@ pub fn image_transport(provider: ProviderId) -> bool {
     matches!(
         provider,
         ProviderId::OpenaiSubscription
-            | ProviderId::OpenaiApi
-            | ProviderId::Openrouter
-            | ProviderId::Gemini
+            | ProviderId::OPENAI_API
+            | ProviderId::OPENROUTER
+            | ProviderId::GEMINI
     )
 }
 fn image(data: &str, declared: Option<&str>) -> Result<GeneratedImage> {
@@ -48,13 +49,13 @@ fn image(data: &str, declared: Option<&str>) -> Result<GeneratedImage> {
 }
 pub fn image_output(provider: ProviderId, value: &Value) -> Result<GeneratedImage> {
     match provider {
-        ProviderId::OpenaiApi | ProviderId::Openrouter => image(
+        ProviderId::OPENAI_API | ProviderId::OPENROUTER => image(
             value["data"][0]["b64_json"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Image output missing"))?,
             value["data"][0]["media_type"].as_str(),
         ),
-        ProviderId::Gemini => {
+        ProviderId::GEMINI => {
             let part = value["candidates"][0]["content"]["parts"]
                 .as_array()
                 .and_then(|parts| parts.iter().find(|v| v["inlineData"].is_object()))
@@ -96,7 +97,7 @@ fn makes_webp(model: &str) -> bool {
 /// a fraction of a PNG's size, where the model has it; other models keep their usual format.
 fn images_body(provider: ProviderId, model: &str, prompt: &str, compact: bool) -> Value {
     let mut body = json!({"model":model,"prompt":prompt,"n":1});
-    if provider == ProviderId::Openrouter {
+    if provider == ProviderId::OPENROUTER {
         body["output_format"] = json!("png");
     } else if !model.starts_with("gpt-image") {
         body["response_format"] = json!("b64_json");
@@ -191,20 +192,16 @@ impl Provider {
         prompt: &str,
         compact: bool,
     ) -> Result<reqwest::RequestBuilder> {
-        let api_key = tokens["api_key"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| anyhow!("Image connection unavailable"))?;
         let (endpoint, body) = match selection.provider {
-            ProviderId::OpenaiApi => (
+            ProviderId::OPENAI_API => (
                 "https://api.openai.com/v1/images/generations".to_owned(),
                 images_body(selection.provider, &selection.model, prompt, compact),
             ),
-            ProviderId::Openrouter => (
+            ProviderId::OPENROUTER => (
                 "https://openrouter.ai/api/v1/images".to_owned(),
                 images_body(selection.provider, &selection.model, prompt, compact),
             ),
-            ProviderId::Gemini => {
+            ProviderId::GEMINI => {
                 let mut url = reqwest::Url::parse(
                     "https://generativelanguage.googleapis.com/v1beta/models/",
                 )?;
@@ -219,12 +216,17 @@ impl Provider {
             }
             _ => bail!("Unsupported image transport"),
         };
+        // These routes are fixed, so a provider file that names another address gets no picture.
+        let host = reqwest::Url::parse(&endpoint)?
+            .origin()
+            .ascii_serialization();
+        let api_key = bound_key(tokens, selection.provider, &host)?;
         #[cfg(not(any(test, feature = "test-support")))]
         let endpoint = endpoint.as_str();
         #[cfg(any(test, feature = "test-support"))]
         let endpoint = self.responses_endpoint.as_deref().unwrap_or(&endpoint);
         let request = self.client.post(endpoint).json(&body);
-        Ok(if selection.provider == ProviderId::Gemini {
+        Ok(if selection.provider == ProviderId::GEMINI {
             request.header("x-goog-api-key", api_key)
         } else {
             request.bearer_auth(api_key)
@@ -283,7 +285,7 @@ mod tests {
     #[test]
     fn only_a_compact_request_to_a_model_that_makes_webp_asks_for_it() {
         let ask = |provider, model, compact| images_body(provider, model, "a cat", compact);
-        let (api, router) = (ProviderId::OpenaiApi, ProviderId::Openrouter);
+        let (api, router) = (ProviderId::OPENAI_API, ProviderId::OPENROUTER);
         for (provider, model) in [(api, "gpt-image-2"), (router, "openai/gpt-image-2")] {
             let body = ask(provider, model, true);
             assert_eq!(body["output_format"], "webp", "{body}");
@@ -313,15 +315,15 @@ mod tests {
         let png = STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture");
         let value = json!({"data":[{"b64_json":png}]});
         assert_eq!(
-            image_output(ProviderId::OpenaiApi, &value)
+            image_output(ProviderId::OPENAI_API, &value)
                 .unwrap()
                 .media_type,
             "image/png"
         );
         let remote = json!({"choices":[{"message":{"images":[{"image_url":{"url":"https://example.invalid/image.png"}}]}}]});
-        assert!(image_output(ProviderId::Openrouter, &remote).is_err());
+        assert!(image_output(ProviderId::OPENROUTER, &remote).is_err());
         assert!(image("aGVsbG8=", None).is_err());
         assert!(image(&png, Some("image/jpeg")).is_err());
-        assert!(!image_transport(ProviderId::Deepseek));
+        assert!(!image_transport(ProviderId::DEEPSEEK));
     }
 }

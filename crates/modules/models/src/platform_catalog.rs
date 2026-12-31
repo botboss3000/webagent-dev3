@@ -313,7 +313,7 @@ mod tests {
             id: "beam".into(),
             display_name: "Beam".into(),
             upstream_model: "opencode/beam-free".into(),
-            transport: transport.clone(),
+            transport,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: bridge_client.map(str::to_owned),
             bridge_route: None,
@@ -334,7 +334,7 @@ mod tests {
         }
         // A client on a keyed provider is refused too.
         let mut keyed = entry(Some("client"));
-        keyed.transport = Transport::Deepseek;
+        keyed.transport = Transport::DEEPSEEK;
         roster.draft.insert("beam".into(), keyed);
         assert!(roster.validate().is_err());
     }
@@ -348,14 +348,14 @@ mod tests {
     fn catalog_limits_fit_the_model_and_leave_summarizing_to_agents() {
         // The provider file is live: the effort is whichever level it offers for the model.
         let offered =
-            crate::providers::efforts(crate::provider::ProviderId::Deepseek, "deepseek-flash")
+            crate::providers::efforts(crate::provider::ProviderId::DEEPSEEK, "deepseek-flash")
                 .unwrap()
                 .levels;
         let mut entry = Entry {
             id: "flash".into(),
             display_name: "Flash".into(),
             upstream_model: "deepseek-flash".into(),
-            transport: Transport::Deepseek,
+            transport: Transport::DEEPSEEK,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
             bridge_route: None,
@@ -398,7 +398,7 @@ mod tests {
             id: id.into(),
             display_name: id.into(),
             upstream_model: "deepseek-flash".into(),
-            transport: Transport::Deepseek,
+            transport: Transport::DEEPSEEK,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
             bridge_route: None,
@@ -479,6 +479,27 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         let kind = match operation {
             Mutation::Draft { entries } => {
+                // A key waiting for Publish was entered for the entry's provider then.
+                for (id, before) in &roster.draft {
+                    if entries.get(id).map(|entry| entry.transport) == Some(before.transport) {
+                        continue;
+                    }
+                    let key = format!("{CREDENTIAL_PREFIX}{id}");
+                    let row = sqlx::query("SELECT value FROM docs WHERE key=?")
+                        .bind(&key)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                    let Some(row) = row else { continue };
+                    let mut credential: Credential =
+                        serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
+                    if credential.pending.take().is_some() {
+                        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+                            .bind(self.seal(&serde_json::to_value(&credential)?)?)
+                            .bind(&key)
+                            .execute(&mut *tx)
+                            .await?;
+                    }
+                }
                 roster.draft = entries;
                 roster.revision = expected
                     .checked_add(1)
@@ -510,7 +531,8 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                             pending.generation,
                         ));
                         credential.api_key = Some(pending.api_key);
-                        credential.transport = entry.transport.clone();
+                        credential.host = pending.host;
+                        credential.transport = entry.transport;
                     }
                     sqlx::query("UPDATE docs SET value=? WHERE key=?")
                         .bind(self.seal(&serde_json::to_value(&credential)?)?)
@@ -556,6 +578,10 @@ struct Credential {
     generation: String,
     transport: Transport,
     api_key: Option<String>,
+    /// The address `api_key` was entered for (see [`crate::provider::key_host`]); absent for
+    /// the address `crate::provider::saved_host` gives without a record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
     /// A replacement key for a published entry, served only after the next Publish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<PendingKey>,
@@ -570,6 +596,8 @@ struct Credential {
 struct PendingKey {
     generation: String,
     api_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
 }
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// The caller must authorize installation administration. Rotation advances the
@@ -616,6 +644,15 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !entry.transport.uses_api_key() {
             bail!("Transport does not accept API keys");
         }
+        let host = match api_key {
+            // Left out where its absence already means this address: an earlier release can't
+            // read a record that has it.
+            Some(_) => crate::provider::key_host(entry.transport)?.filter(|host| {
+                let unrecorded = serde_json::Value::Null;
+                crate::provider::saved_host(&unrecorded, entry.transport) != Some(host.as_str())
+            }),
+            None => None,
+        };
         let generation = uuid::Uuid::new_v4().to_string();
         let credential_key = format!("{CREDENTIAL_PREFIX}{entry_id}");
         let published = roster
@@ -633,8 +670,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     }
                     None => Credential {
                         generation: uuid::Uuid::new_v4().to_string(),
-                        transport: entry.transport.clone(),
+                        transport: entry.transport,
                         api_key: None,
+                        host: None,
                         pending: None,
                         previous_generation: None,
                     },
@@ -642,13 +680,15 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 credential.pending = Some(PendingKey {
                     generation: generation.clone(),
                     api_key: key.to_owned(),
+                    host,
                 });
                 credential
             }
             _ => Credential {
                 generation: generation.clone(),
-                transport: entry.transport.clone(),
+                transport: entry.transport,
                 api_key: api_key.map(str::to_owned),
+                host,
                 pending: None,
                 previous_generation: None,
             },
@@ -820,9 +860,14 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let key = credential
             .api_key
             .ok_or_else(|| anyhow::anyhow!("Platform credential unavailable"))?;
-        Ok(serde_json::json!({"api_key":key}))
+        let mut tokens = serde_json::json!({"api_key":key});
+        if let Some(host) = credential.host {
+            tokens["host"] = serde_json::json!(host);
+        }
+        Ok(tokens)
     }
-    /// Safe status only. A metadata transport edit cannot reuse an incompatible key.
+    /// Safe status only. A metadata transport edit cannot reuse an incompatible key, and a key
+    /// entered for another address than the provider's present one has to be entered again.
     pub async fn platform_credential_configured(&self, entry: &Entry) -> Result<bool> {
         use sqlx::Row;
         if !webagent_access::valid_id(&entry.id) {
@@ -838,7 +883,11 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let Some(row) = row else { return Ok(false) };
         let credential: Credential =
             serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
-        Ok(credential.transport == entry.transport && credential.api_key.is_some())
+        let saved = serde_json::json!({"host":credential.host});
+        let same_host = crate::provider::key_host(entry.transport).is_ok_and(|host| {
+            host.as_deref() == crate::provider::saved_host(&saved, entry.transport)
+        });
+        Ok(credential.transport == entry.transport && credential.api_key.is_some() && same_host)
     }
 }
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {

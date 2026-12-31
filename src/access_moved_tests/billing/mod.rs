@@ -146,7 +146,7 @@ impl World {
                 id: id.clone(),
                 display_name: id.clone(),
                 upstream_model: model.clone(),
-                transport: transport.clone(),
+                transport: *transport,
                 capabilities: [if local { "decision" } else { "text" }.to_owned()].into(),
                 bridge_client: transport.provider_id().is_bridge().then(|| "client".into()),
                 bridge_route: None,

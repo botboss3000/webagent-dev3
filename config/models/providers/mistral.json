@@ -1,0 +1,10 @@
+{
+  "provider": "mistral",
+  "name": "Mistral AI",
+  "base_url": "https://api.mistral.ai/v1",
+  "api_style": "openai",
+  "models_dev": "mistral",
+  "effort_style": "reasoning_effort",
+  "validated": false,
+  "models": []
+}

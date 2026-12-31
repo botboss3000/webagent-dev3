@@ -617,7 +617,7 @@ mod tests {
     /// subscription model, and "two" is "one"'s backup on shared_default.
     async fn windowed(app: &App) -> Catalog {
         let mut catalog = selection_fixture(app).await;
-        catalog.connections.get_mut("one").unwrap().transport = Transport::Deepseek;
+        catalog.connections.get_mut("one").unwrap().transport = Transport::DEEPSEEK;
         catalog.entries.get_mut("one").unwrap().upstream_model = "deepseek-flash".into();
         catalog.entries.get_mut("two").unwrap().upstream_model = "gpt-6-sol".into();
         app.store
@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(
             view["models"]["one"]["context_tokens"],
             json!(webagent_models::providers::context(
-                webagent_models::provider::ProviderId::Deepseek,
+                webagent_models::provider::ProviderId::DEEPSEEK,
                 "deepseek-flash"
             ))
         );

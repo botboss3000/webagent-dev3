@@ -215,7 +215,7 @@ async fn platform_rotation_and_rollback_never_restore_a_cleared_secret() {
         id: "model".into(),
         display_name: "Published".into(),
         upstream_model: "model-a".into(),
-        transport: Transport::Deepseek,
+        transport: Transport::DEEPSEEK,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,
@@ -296,7 +296,7 @@ async fn live_model_source_and_dispatch_recheck_access_and_credential_generation
         id: "model".into(),
         display_name: "Published".into(),
         upstream_model: "model-a".into(),
-        transport: Transport::Deepseek,
+        transport: Transport::DEEPSEEK,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,
@@ -399,7 +399,7 @@ async fn platform_pending_keys_clear_without_touching_the_live_key() {
         id: "model".into(),
         display_name: "Published".into(),
         upstream_model: "model-a".into(),
-        transport: Transport::Deepseek,
+        transport: Transport::DEEPSEEK,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,
@@ -449,6 +449,7 @@ async fn platform_pending_keys_clear_without_touching_the_live_key() {
         .await
         .unwrap();
     assert!(repo.platform_pending_keys().await.unwrap().is_empty());
+    assert!(repo.platform_credential_configured(&entry).await.unwrap());
     assert_eq!(
         repo.platform_tokens_pinned(&entry, &live).await.unwrap()["api_key"],
         "synthetic-key-one"
@@ -457,4 +458,32 @@ async fn platform_pending_keys_clear_without_touching_the_live_key() {
     assert!(!serde_json::to_string(&roster)
         .unwrap()
         .contains("synthetic-key"));
+    // A waiting key never follows its entry to another provider.
+    repo.platform_credential_set(
+        "model",
+        roster.revision,
+        Some("synthetic-key-four"),
+        "admin",
+    )
+    .await
+    .unwrap();
+    assert_eq!(repo.platform_pending_keys().await.unwrap(), ["model"]);
+    let mut moved = entry.clone();
+    moved.transport = Transport::OPENROUTER;
+    let revision = repo.platform_roster().await.unwrap().unwrap().revision;
+    repo.mutate_platform_roster(
+        revision,
+        Mutation::Draft {
+            entries: BTreeMap::from([("model".into(), moved.clone())]),
+        },
+        "admin",
+    )
+    .await
+    .unwrap();
+    assert!(repo.platform_pending_keys().await.unwrap().is_empty());
+    let revision = repo.platform_roster().await.unwrap().unwrap().revision;
+    repo.mutate_platform_roster(revision, Mutation::Publish { rollback: None }, "admin")
+        .await
+        .unwrap();
+    assert!(!repo.platform_credential_configured(&moved).await.unwrap());
 }

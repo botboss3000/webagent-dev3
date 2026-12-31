@@ -2,6 +2,10 @@
   "provider": "gemini",
   "name": "Gemini API",
   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+  "api_style": "openai",
+  "models_dev": "google",
+  "effort_style": "reasoning_effort",
+  "listing_prefix": "models/",
   "validated": true,
   "models": [
     {

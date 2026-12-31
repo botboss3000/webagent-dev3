@@ -87,17 +87,19 @@ jobs (Compaction, Session naming, Run status, guards), keep the whole roster.
 
 `crates/modules/models/src/providers.rs` merges three sources for each model, field by field.
 Context limit, output maximum and input limit (`max_input`, the largest request when it is
-smaller than the context limit, from models.dev `limit.input`): reported, then public, then file;
+smaller than the context limit, from models.dev `limit.input`): reported, then public, then file,
+or the file first for a model row with `"corrects_limits": true`;
 bridges take their margin off the context and input limits. Effort levels: the file's
-own row, then reported, then public, and only for a provider whose file shows effort control.
+own row, then reported, then public, and only for a provider whose file shows effort control
+(an `effort_style`, or levels of its own).
 Image input: reported, then file, then public. Names: the file, then reported, then public.
 Measured values (`characters_per_token`, cache timeout): the file.
 
 | Source | Saved as (under `state/model-facts/`) | Written when |
 | --- | --- | --- |
 | Reported | `reported-<provider>.json` | An API provider's listing, or a ChatGPT account's model catalog, is read by the model picker; a bridge computer polls. Codex, OpenCode and Gemini report context limits, Claude its effort levels; Grok and Antigravity only names. |
-| Public | `public.json` | models.dev is read by a picker listing, or on a bridge poll once the copy is 6 hours old. A failed fetch keeps the last copy. |
-| Provider file | `config/models/providers/<provider>.json` | By hand; needed only for gaps. |
+| Public | `public.json` | models.dev is read by a picker listing, or on a bridge poll once the copy is 6 hours old or lacks a provider a file names. A failed fetch keeps the last copy. |
+| Provider file | `config/models/providers/<provider>.json` | By hand: how the provider is called, and values that fill gaps ([model-providers.md](model-providers.md)). |
 
 Only a bridge computer paired on an administrator's or the Model Catalog's link sets facts,
 because every agent uses them (`save_facts` in `host/harness_bridge.rs`). A ChatGPT subscription
@@ -270,8 +272,9 @@ Applied at the next model call (`chat/host/api/chat_controls.rs`):
 
 ## Claude API wire format
 
-The Claude API provider (`anthropic_api`) calls Anthropic's native Messages endpoint
-(`models/src/transport/anthropic.rs`), not its OpenAI-compatible route, which ignores effort
+The Claude API provider (`anthropic_api`), like every provider file with `"api_style": "anthropic"`,
+is called at its native Messages endpoint
+(`models/src/transport/anthropic.rs`), not Anthropic's OpenAI-compatible route, which ignores effort
 and caching. Each call sends adaptive thinking, the chosen effort as `output_config.effort`
 (levels from `config/models/providers/anthropic_api.json`, default `medium`), a cache
 breakpoint on the system prompt (caching the tool list and instructions), and an explicit

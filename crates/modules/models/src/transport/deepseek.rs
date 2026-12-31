@@ -1,9 +1,12 @@
-//! Shared fixed-endpoint OpenAI-compatible transport, including DeepSeek.
+//! Shared OpenAI-compatible transport, and model discovery, for the providers whose settings
+//! file gives their address.
+use super::wire::{bound_key, Wire};
 use super::{
     required, response_failure, transport_failure, typed_failure, CallMeter, Frames, Provider,
     ProviderId, MAX_FRAME,
 };
 use crate::model_selection::FailureKind;
+use crate::providers::ApiStyle;
 use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -37,7 +40,7 @@ pub(super) fn request_body(
         bail!("Compatible provider fixture expected");
     };
     let selection = crate::provider::ProviderSelection {
-        provider: ProviderId::Deepseek,
+        provider: ProviderId::DEEPSEEK,
         model: model.to_owned(),
     };
     Ok(super::call::compatible_body(
@@ -45,6 +48,7 @@ pub(super) fn request_body(
         messages,
         tools,
         super::call::output_cap(&selection),
+        "max_tokens",
     ))
 }
 
@@ -185,7 +189,7 @@ pub(super) fn bridge_result(reply: &Value, meter: &CallMeter) -> Result<Value> {
         .map_err(|e| typed_failure(FailureKind::Protocol, true, e.to_string()))
 }
 impl Provider {
-    /// Fixed installation endpoints, bounded bytes/time, and no secrets in query strings.
+    /// The provider file's address, bounded bytes/time, and no secrets in query strings.
     /// `discovery` normalizes the fetched listing; it receives no credential.
     pub async fn discover_models(
         &self,
@@ -217,26 +221,23 @@ impl Provider {
                 "provider_acceptance_verified":false}),
             );
         }
-        let base = provider
-            .chat_endpoint()
-            .ok_or_else(|| anyhow!("Subscription discovery is unavailable"))?;
-        let fixed = base
-            .strip_suffix("chat/completions")
-            .ok_or_else(|| anyhow!("Discovery unavailable"))?
-            .to_owned()
-            + "models";
+        if !provider.is_configured() {
+            bail!("Subscription discovery is unavailable");
+        }
+        let wire = Wire::of(provider)?;
+        let api_key = bound_key(tokens, provider, &wire.host)?;
         #[cfg(not(any(test, feature = "test-support")))]
-        let endpoint = fixed.as_str();
+        let endpoint = wire.models.as_str();
         #[cfg(any(test, feature = "test-support"))]
-        let endpoint = self.responses_endpoint.as_deref().unwrap_or(&fixed);
+        let endpoint = self.responses_endpoint.as_deref().unwrap_or(&wire.models);
         let read = async {
-            let response = anthropic_key(
-                self.client
-                    .get(endpoint)
-                    .bearer_auth(required(tokens, "api_key")?),
-                fixed.as_str(),
-                required(tokens, "api_key")?,
-            )
+            let request = self.client.get(endpoint);
+            let response = match wire.style {
+                ApiStyle::Openai => request.bearer_auth(api_key),
+                ApiStyle::Anthropic => request
+                    .header("x-api-key", api_key)
+                    .header("anthropic-version", "2023-06-01"),
+            }
             .header("Accept", "application/json")
             .send()
             .await
@@ -277,7 +278,8 @@ impl Provider {
                     "Invalid provider discovery response",
                 )
             })?;
-            let rows = data["data"].as_array().ok_or_else(|| {
+            // Together answers with the bare list.
+            let rows = data["data"].as_array().or(data.as_array()).ok_or_else(|| {
                 typed_failure(
                     FailureKind::Protocol,
                     false,
@@ -287,7 +289,12 @@ impl Provider {
             let (models_dev, openrouter) = super::capabilities::metadata(&self.client).await;
             crate::facts::save_public(&models_dev);
             let models = discovery
-                .provider_models(provider, rows, &models_dev, &openrouter)
+                .provider_models(
+                    &wire.models_dev,
+                    &wire.listed(rows),
+                    &models_dev,
+                    &openrouter,
+                )
                 .await
                 .map_err(|_| {
                     typed_failure(
@@ -305,12 +312,12 @@ impl Provider {
             result=tokio::time::timeout(Duration::from_secs(60),read)=>result.map_err(|_|typed_failure(FailureKind::Transient,false,"Provider discovery timed out"))?
         }
     }
-    /// Send only the fixed endpoint and selected API key, then consume bounded SSE with cancellation and trailing-usage retention.
+    /// Send to the provider file's endpoint only the selected API key, then consume bounded SSE with cancellation and trailing-usage retention.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_compatible(
         &self,
         body: Value,
-        fixed_endpoint: &str,
+        configured_endpoint: &str,
         api_key: &str,
         response_start: Duration,
         delta: mpsc::Sender<String>,
@@ -318,16 +325,18 @@ impl Provider {
         meter: &CallMeter,
     ) -> Result<Value> {
         #[cfg(not(any(test, feature = "test-support")))]
-        let endpoint = fixed_endpoint;
+        let endpoint = configured_endpoint;
         #[cfg(any(test, feature = "test-support"))]
-        let endpoint = self.responses_endpoint.as_deref().unwrap_or(fixed_endpoint);
-        let request = anthropic_key(
-            self.client.post(endpoint).bearer_auth(api_key),
-            fixed_endpoint,
-            api_key,
-        )
-        .header("Accept", "text/event-stream")
-        .json(&body);
+        let endpoint = self
+            .responses_endpoint
+            .as_deref()
+            .unwrap_or(configured_endpoint);
+        let request = self
+            .client
+            .post(endpoint)
+            .bearer_auth(api_key)
+            .header("Accept", "text/event-stream")
+            .json(&body);
         // Live stall limit (`models-runtime.json`), fixed for this call.
         let streaming = crate::settings::Settings::live().streaming;
         let response = tokio::select! {
@@ -472,7 +481,7 @@ data: [DONE]
         let provider = Provider::for_test(format!("http://{addr}/chat"));
         let (tx, _rx) = mpsc::channel(8);
         let selection = ProviderSelection {
-            provider: ProviderId::Deepseek,
+            provider: ProviderId::DEEPSEEK,
             model: "fixture".into(),
         };
         let result = async {
@@ -495,7 +504,7 @@ data: [DONE]
     impl crate::discovery::ModelDiscovery for Rows {
         async fn provider_models(
             &self,
-            _: ProviderId,
+            _: &str,
             rows: &[Value],
             _: &Value,
             _: &Value,
@@ -523,7 +532,7 @@ data: [DONE]
         let provider = Provider::for_test(format!("http://{addr}/models"));
         let result = provider
             .discover_models(
-                ProviderId::Openrouter,
+                ProviderId::OPENROUTER,
                 &json!({"api_key":"discovery-key"}),
                 CancellationToken::new(),
                 &Rows,
@@ -538,7 +547,7 @@ data: [DONE]
         cancel.cancel();
         assert!(provider
             .discover_models(
-                ProviderId::Openrouter,
+                ProviderId::OPENROUTER,
                 &json!({"api_key":"discovery-key"}),
                 cancel,
                 &Rows
@@ -560,7 +569,7 @@ data: [DONE]
         let provider = Provider::for_test(format!("http://{addr}/models"));
         let error = provider
             .discover_models(
-                ProviderId::Openrouter,
+                ProviderId::OPENROUTER,
                 &json!({"api_key":"discovery-key"}),
                 CancellationToken::new(),
                 &Rows,
@@ -587,23 +596,16 @@ data: [DONE]
             axum::serve(listener, app).await.unwrap();
         });
         let provider = Provider::for_test(format!("http://{addr}/chat"));
-        for id in [
-            ProviderId::OpenaiApi,
-            // Claude API uses the native Messages transport (`anthropic.rs` tests).
-            ProviderId::Openrouter,
-            ProviderId::Abacus,
-            ProviderId::Gemini,
-            ProviderId::Groq,
-            ProviderId::Together,
-            ProviderId::Mistral,
-            ProviderId::Fireworks,
-            ProviderId::Xai,
-            ProviderId::Perplexity,
-            ProviderId::Deepinfra,
-        ] {
-            let endpoint = reqwest::Url::parse(id.chat_endpoint().unwrap()).unwrap();
-            assert_eq!(endpoint.scheme(), "https");
-            assert!(endpoint.username().is_empty());
+        // Claude-style providers use the native Messages transport (`anthropic.rs` tests); one
+        // that gets its reasoning back is covered below.
+        let compatible: Vec<ProviderId> = crate::providers::load_all()
+            .unwrap()
+            .into_iter()
+            .filter(|file| file.api_style == Some(ApiStyle::Openai) && !file.reasoning_replay)
+            .map(|file| file.provider)
+            .collect();
+        assert!(compatible.contains(&ProviderId::OPENROUTER));
+        for id in compatible {
             let selection = ProviderSelection {
                 provider: id,
                 model: "vendor/model".into(),
@@ -611,7 +613,10 @@ data: [DONE]
             let (sender, _receiver) = mpsc::channel(8);
             let result=async {
                 let selection = &selection;
-                let tokens = &json!({"api_key":"isolated-key","access_token":"never-forward","account_id":"never-forward"});
+                let mut tokens = crate::provider::keyed(id, "isolated-key")?;
+                tokens["access_token"] = json!("never-forward");
+                tokens["account_id"] = json!("never-forward");
+                let tokens = &tokens;
                 let cancel = CancellationToken::new();
                 let ready = crate::provider::CallDraft::new(
                         selection, vec![json!({"role":"assistant","content":"prior","deepseek_reasoning":"private reasoning"})], vec![], "session", "help",
@@ -651,7 +656,7 @@ data: [DONE]
         let (sender, _receiver) = mpsc::channel(8);
         let error = async {
             let selection = &ProviderSelection {
-                provider: ProviderId::Openrouter,
+                provider: ProviderId::OPENROUTER,
                 model: "vendor/model".into(),
             };
             let tokens = &json!({"api_key":"never-leak-key"});
@@ -704,21 +709,5 @@ data: [DONE]
         let output = c.result().unwrap();
         assert_eq!(output["output"][0]["arguments"], "{}");
         assert_eq!(output["output"][0]["deepseek_reasoning"], "think");
-    }
-}
-
-/// Anthropic's endpoints (including its OpenAI-compatible chat route) read the key from
-/// `x-api-key` with a pinned API version; every other provider uses only the bearer header.
-fn anthropic_key(
-    request: reqwest::RequestBuilder,
-    endpoint: &str,
-    api_key: &str,
-) -> reqwest::RequestBuilder {
-    if endpoint.starts_with("https://api.anthropic.com/") {
-        request
-            .header("x-api-key", api_key)
-            .header("anthropic-version", "2023-06-01")
-    } else {
-        request
     }
 }

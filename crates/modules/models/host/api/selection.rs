@@ -842,7 +842,7 @@ mod tests {
             .is_err());
         assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), before);
         // The same connection with an ordinary provider is accepted: the refusal is the rule's.
-        let _ = attempt(crate::model_selection::Transport::Deepseek)
+        let _ = attempt(crate::model_selection::Transport::DEEPSEEK)
             .await
             .unwrap();
     }
@@ -977,7 +977,7 @@ mod tests {
         let (_root, app) = fixture().await;
         let mut catalog = selection_fixture(&app).await;
         catalog.connections.get_mut("one").unwrap().transport =
-            crate::model_selection::Transport::Deepseek;
+            crate::model_selection::Transport::DEEPSEEK;
         app.store
             .save_model_catalog(&catalog, catalog.revision)
             .await
@@ -1086,7 +1086,7 @@ mod tests {
             State(app),
             Extension(identity),
             Json(Discovery {
-                provider: Some(crate::provider::ProviderId::Openrouter),
+                provider: Some(crate::provider::ProviderId::OPENROUTER),
                 api_key: Some("secret-key".into()),
                 connection_id: Some("ambiguous".into())
             })

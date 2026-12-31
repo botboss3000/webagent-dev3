@@ -19,27 +19,21 @@ const MAX_MODELS: usize = 1024;
 const PUBLIC_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 /// Limits outside this range are treated as not reported.
 const TOKENS: std::ops::RangeInclusive<u64> = 1_024..=10_000_000;
-/// The models.dev providers the app has a use for.
-const PUBLIC: [&str; 10] = [
+/// The models.dev providers the bridges' models are looked up in; a provider file names its own.
+const PUBLIC: [&str; 7] = [
     "anthropic",
-    "deepseek",
     "github-copilot",
     "google",
-    "mistral",
     "openai",
     "opencode",
     "opencode-go",
-    "openrouter",
     "xai",
 ];
 
 type Catalog = BTreeMap<String, Vec<Model>>;
 
 fn provider_name(provider: ProviderId) -> String {
-    serde_json::to_value(provider)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
+    provider.as_str().to_owned()
 }
 
 fn saved(name: &str) -> Arc<Catalog> {
@@ -150,6 +144,7 @@ pub fn model(row: &Value) -> Option<Model> {
         context: tokens("context"),
         max_output: tokens("max_output"),
         max_input: tokens("max_input"),
+        corrects_limits: false,
         efforts: (!efforts.is_empty()).then_some(efforts),
         default_effort,
         characters_per_token: None,
@@ -194,14 +189,23 @@ pub(crate) fn save_subscription(catalog: &Value) {
     }
 }
 
-/// The models.dev rows of the providers the app uses, in this module's shape.
-fn public_catalog(models_dev: &Value) -> Catalog {
-    PUBLIC
+/// The models.dev names the app has a use for now.
+fn wanted() -> Vec<String> {
+    let mut names = crate::providers::models_dev_names();
+    names.extend(PUBLIC.map(str::to_owned));
+    names
+}
+
+/// The models.dev rows of the `wanted` providers, in this module's shape. A name models.dev does
+/// not have gets an empty list, so it is not fetched for again before the catalog is due.
+fn public_catalog(models_dev: &Value, wanted: &[String]) -> Catalog {
+    wanted
         .iter()
-        .filter_map(|name| {
-            let models: Vec<Model> = models_dev[*name]["models"]
-                .as_object()?
-                .iter()
+        .map(|name| {
+            let models: Vec<Model> = models_dev[name]["models"]
+                .as_object()
+                .into_iter()
+                .flatten()
                 .filter_map(|(id, row)| {
                     let efforts = row["reasoning_options"]
                         .as_array()
@@ -217,13 +221,18 @@ fn public_catalog(models_dev: &Value) -> Catalog {
                 })
                 .take(MAX_MODELS)
                 .collect();
-            Some(((*name).to_owned(), models))
+            (name.clone(), models)
         })
         .collect()
 }
 
-/// Whether the saved public catalog is missing or due for another fetch.
+/// Whether the saved public catalog is missing, due for another fetch, or older than a provider
+/// file that names another part of it.
 pub(crate) fn public_due() -> bool {
+    let known = saved("public.json");
+    if wanted().iter().any(|name| !known.contains_key(name)) {
+        return true;
+    }
     std::fs::metadata(
         webagent_configuration::paths::state()
             .join(FOLDER)
@@ -237,8 +246,8 @@ pub(crate) fn public_due() -> bool {
 
 /// Save a fetched models.dev catalog; an empty one (a failed fetch) keeps the last good copy.
 pub(crate) fn save_public(models_dev: &Value) {
-    let catalog = public_catalog(models_dev);
-    if catalog.is_empty() {
+    let catalog = public_catalog(models_dev, &wanted());
+    if catalog.values().all(Vec::is_empty) {
         return;
     }
     let state = webagent_configuration::paths::state();
@@ -250,20 +259,30 @@ pub(crate) fn save_public(models_dev: &Value) {
 /// The public catalog's row for one of our models. ChatGPT subscriptions get none, and Codex
 /// gets no limits: models.dev lists the larger API limits, not the subscription's.
 pub(crate) fn public(provider: ProviderId, model: &str) -> Option<Model> {
-    public_in(&saved("public.json"), provider, model)
+    let models_dev = provider
+        .is_configured()
+        .then(|| crate::providers::file(provider).ok().flatten()?.models_dev)
+        .flatten();
+    public_in(
+        &saved("public.json"),
+        provider,
+        models_dev.as_deref(),
+        model,
+    )
 }
 
-fn public_in(catalog: &Catalog, provider: ProviderId, model: &str) -> Option<Model> {
+fn public_in(
+    catalog: &Catalog,
+    provider: ProviderId,
+    models_dev: Option<&str>,
+    model: &str,
+) -> Option<Model> {
     let (name, id) = match provider {
-        ProviderId::AnthropicApi | ProviderId::ClaudeBridge => ("anthropic", model),
-        ProviderId::OpenaiApi | ProviderId::CodexBridge => ("openai", model),
-        ProviderId::Gemini | ProviderId::GeminiBridge | ProviderId::AntigravityBridge => {
-            ("google", model)
-        }
-        ProviderId::Xai | ProviderId::GrokBridge => ("xai", model),
-        ProviderId::Deepseek => ("deepseek", model),
-        ProviderId::Mistral => ("mistral", model),
-        ProviderId::Openrouter => ("openrouter", model),
+        ProviderId::Configured(_) => (models_dev?, model),
+        ProviderId::ClaudeBridge => ("anthropic", model),
+        ProviderId::CodexBridge => ("openai", model),
+        ProviderId::GeminiBridge | ProviderId::AntigravityBridge => ("google", model),
+        ProviderId::GrokBridge => ("xai", model),
         ProviderId::CopilotBridge => ("github-copilot", model),
         ProviderId::OpencodeBridge => model.split_once('/')?,
         _ => return None,
@@ -345,15 +364,25 @@ mod tests {
                 "modalities":{"input":["text","image","pdf"]},
                 "reasoning_options":[{"type":"effort","values":["low","high"]}]})
         };
-        let catalog = public_catalog(&json!({
+        let listing = json!({
             "anthropic":{"models":{"claude-x":entry(1_000_000)}},
             "openai":{"models":{"gpt-x":entry(1_050_000)}},
             "google":{"models":{"gemini-x":entry(1_048_576)}},
             "opencode-go":{"models":{"kimi-x":entry(262_144)}},
             "unused":{"models":{"other":entry(5000)}},
-        }));
+            "new-provider":{"models":{"new-x":entry(64_000)}},
+        });
+        let mut wanted = PUBLIC.map(str::to_owned).to_vec();
+        wanted.extend(["new-provider", "not-in-models-dev"].map(str::to_owned));
+        let catalog = public_catalog(&listing, &wanted);
         assert!(!catalog.contains_key("unused"));
-        let find = |provider, id| public_in(&catalog, provider, id);
+        assert!(catalog["not-in-models-dev"].is_empty());
+        let find = |provider, id| public_in(&catalog, provider, None, id);
+        // A provider file's own name for models.dev decides, whatever the provider is called.
+        let added = ProviderId::named("added_later").unwrap();
+        let row = public_in(&catalog, added, Some("new-provider"), "new-x").unwrap();
+        assert_eq!(row.context, Some(64_000));
+        assert!(find(added, "new-x").is_none());
         let claude = find(ProviderId::ClaudeBridge, "claude-x").unwrap();
         assert_eq!(claude.context, Some(1_000_000));
         assert_eq!(claude.input, ["text", "image"]);
