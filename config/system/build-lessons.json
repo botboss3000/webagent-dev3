@@ -427,7 +427,7 @@
     },
     {
       "id": "default-change-search-tests",
-      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Agents that already exist pick it up where a level has no saved choice, the Steward and Build Auditor too. Search tests, tool lists and counted model steps for the old default.",
+      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Existing agents pick it up, the Steward and Build Auditor too: list an ability they must not have in abilities_off, crates/modules/agents/src/build_agents.json. Search tests.",
       "moments": [
         "edit",
         "failure"
@@ -445,7 +445,8 @@
       "evidence": [
         "job:fa55ace7",
         "job:6c1338ff",
-        "job:db30fb1c"
+        "job:db30fb1c",
+        "job:6dc8d9dd"
       ],
       "state": "active",
       "approved_by": "user",
@@ -1135,6 +1136,92 @@
       ],
       "state": "active",
       "approved_by": "Browser in widget build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "read-tool-no-ledger",
+      "hint": "A read tool can't use record ledger or ledger_guarded. A tool whose action changes something (such as opening a credential box) is effect write, task exempt, like cf_account. Check: check=test test_filter=shipped_tool_definitions_all_load.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "abilities/*/*/tools/*/*.tool.json"
+      ],
+      "tests": [
+        "shipped_tool_definitions_all_load"
+      ],
+      "errors": [
+        "A read tool cannot use the action ledger"
+      ],
+      "evidence": [
+        "job:f22caa43"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "new-tool-joined-review",
+      "hint": "New tool? Add it to REVIEWED in src/runtime_tests/shared_context_tests.rs once you know it reaches nothing a joined person may not see; otherwise to EARLIER_PART_TOOLS or OWNER_ONLY_TOOLS in crates/modules/access/src/authority.rs.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "abilities/*/*/tools/*/*.tool.json",
+        "abilities/*/*/plugin.json"
+      ],
+      "tests": [
+        "every_tool_is_reviewed_for_people_who_joined"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:6dc8d9dd"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "new-plugin-stable-link",
+      "hint": "New Core or Web plugin? Link it into stable builds like web_search: optional dependency and stable-abilities in Cargo.toml, Cargo.lock, a run arm and a Linked Host impl in crates/modules/extensions/host/plugins.rs. Check compile:core.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "abilities/Core/*/plugin.json",
+        "abilities/Web/*/plugin.json"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:9682d377"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "plugin-tests-in-plugin-check",
+      "hint": "Tests inside an ability's own Cargo workspace (abilities/*/*/plugin) run only in check=plugin. A test:<name> part of a combined check on the main workspace finds 0 tests and fails.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "abilities/*/*/plugin/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:41c96625"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
     }
