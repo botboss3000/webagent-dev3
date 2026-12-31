@@ -354,7 +354,7 @@ impl Provider {
     pub(super) async fn send_messages(
         &self,
         body: Value,
-        configured_endpoint: &str,
+        wire: &super::wire::Wire,
         api_key: &str,
         response_start: Duration,
         delta: mpsc::Sender<String>,
@@ -362,14 +362,11 @@ impl Provider {
         meter: &CallMeter,
     ) -> Result<Value> {
         #[cfg(not(any(test, feature = "test-support")))]
-        let endpoint = configured_endpoint;
+        let endpoint = wire.endpoint.as_str();
         #[cfg(any(test, feature = "test-support"))]
-        let endpoint = self
-            .responses_endpoint
-            .as_deref()
-            .unwrap_or(configured_endpoint);
+        let endpoint = self.responses_endpoint.as_deref().unwrap_or(&wire.endpoint);
         let request = self
-            .client
+            .client_for(wire)
             .post(endpoint)
             .header("x-api-key", api_key)
             .header("anthropic-version", "2023-06-01")

@@ -1619,6 +1619,7 @@ async fn my_models_are_managed_by_their_owner_only_without_an_agent() {
     );
     let key = ApiKey {
         api_key: concat!("fixture-", "key-value").into(),
+        custom: None,
     };
     assert!(connection_key(&runtime, other.clone(), "one".into(), key)
         .await
@@ -1665,6 +1666,7 @@ async fn my_models_are_managed_by_their_owner_only_without_an_agent() {
     // The owner's key write and removal work with no agent named.
     let key = ApiKey {
         api_key: concat!("fixture-", "key-value").into(),
+        custom: None,
     };
     assert!(connection_key(&runtime, admin.clone(), "one".into(), key)
         .await

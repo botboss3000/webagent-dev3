@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/models/src/provider.rs, crates/modules/models/src/providers.rs, crates/modules/models/**/provider_test*.rs, crates/modules/models/src/facts.rs, crates/modules/models/src/transport/wire.rs, crates/modules/models/src/transport/deepseek.rs, config/models/providers/*.json, web/components/models/provider-*.js
-summary: Adding a model provider with one settings file, its fields, testing it, the "Not tested" mark, and which address a saved key belongs to
+covers: crates/modules/models/src/provider.rs, crates/modules/models/src/providers.rs, crates/modules/models/src/custom.rs, crates/modules/models/**/provider_test*.rs, crates/modules/models/src/facts.rs, crates/modules/models/src/transport/wire.rs, crates/modules/models/src/transport/deepseek.rs, config/models/providers/*.json, web/components/models/provider-*.js
+summary: Adding a model provider with one settings file, its fields, a person's own Custom provider, testing, the "Not tested" mark, and which address a saved key belongs to
 ---
 
 # Model providers
@@ -57,6 +57,29 @@ own `models` are offered, and any other name can be typed. A file for a provider
 the format fields. Making pictures works only with the providers in
 `crates/modules/models/src/transport/images.rs`, at fixed addresses.
 
+## A provider of one's own (Custom)
+
+Everyone whose plan allows own keys can choose **Custom** as the provider on Account > My models and on their
+agents' Models page, and enter a base URL, an API style (OpenAI or Claude) and a key. Nothing is added for
+anyone else: it has no settings file and appears in no list of providers. The Model Catalog doesn't offer it.
+
+- **Where it is kept.** The connection is saved with the provider `custom`. Its address and format are sealed
+  in the same document as the key (`crates/modules/models/src/custom.rs`), in the person's own model database.
+  Each call and model listing reads them from there, so a key can't go to another address. A new key alone keeps the address;
+  another address needs a key entered for it. Only the person sees the address, on both pages (`custom` in
+  `GET /models/me/models` and `GET /models/catalog`). Like every own model, the people who chat with an
+  agent that uses it get its answers, and the owner pays.
+- **Which addresses.** Public HTTPS with a host name; an address written as numbers is refused. The name is
+  looked up for every new connection, and only public IPv4 addresses are connected to, without proxy or
+  redirect (`public_only` in `crates/web-egress`). A name that leads elsewhere fails as "This provider's address
+  does not lead to a public server". Only a settings file can name an address on the private network.
+- **What is sent.** No effort level and no adaptive thinking; the reply limit is the app's own, sent as
+  `max_tokens`. The model's limits are unknown, so the context limit is assumed (200,000 tokens) until the
+  model's row sets a ceiling. The model's name can always be typed. It makes no pictures and
+  can't be the decision model.
+- **Testing.** The same Test button. Its mark is the person's own (`custom_providers_passed` in their
+  model database), for that address and format. Administrators never hear of a failed test or call.
+
 ## Testing a provider
 
 **Test** in the add-model form of every Models page makes real calls with the key typed there
@@ -66,7 +89,7 @@ administrators and to everyone whose plan allows own keys, one running test per 
 A missing list, or a key that may not read it, doesn't fail the test, because the model's name can be typed. A key
 the provider refuses outright ends it.
 
-A provider is marked **Not tested** until someone's test passes; it can be used all the same. Nobody sets
+A provider with a settings file is marked **Not tested** until someone's test passes; it can be used all the same. Nobody sets
 the mark: the server records the first pass (address, format, model and time, not who) in
 `state/provider-tests/<provider>.json`, and it is gone for everyone. A failed test never brings it back. A
 changed `base_url` or `api_style` does, because the record is of another address or format. The six

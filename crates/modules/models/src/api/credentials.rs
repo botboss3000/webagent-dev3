@@ -6,6 +6,7 @@ use super::{
     selection::{authority, byo_credential_permission, principal},
     Api, ApiError,
 };
+use crate::custom::Custom;
 use crate::provider::{key_host, saved_host, ProviderId};
 use crate::storage::UserModels;
 use crate::{runtime::Runtime, storage::RuntimeStorage};
@@ -23,6 +24,9 @@ pub struct Save {
     pub provider: ProviderId,
     #[serde(default)]
     pub base_url: String,
+    /// With `base_url`, the address and format of a provider the person describes themselves.
+    #[serde(default)]
+    pub api_style: Option<crate::providers::ApiStyle>,
     pub api_key: String,
 }
 #[derive(Deserialize)]
@@ -47,7 +51,7 @@ fn key(owner: &str, label: &str) -> String {
 }
 fn public(record: &Value) -> Value {
     let secret = record["api_key"].as_str().unwrap_or("");
-    json!({"kind":"api_key","label":record["label"],"provider":record["provider"],"base_url":record["base_url"],
+    json!({"kind":"api_key","label":record["label"],"provider":record["provider"],"base_url":record["base_url"],"api_style":record["api_style"],
         "credential_suffix":secret.get(secret.len().saturating_sub(4)..).unwrap_or("")})
 }
 fn not_found() -> ApiError {
@@ -155,8 +159,24 @@ pub async fn save<C: RuntimeStorage>(
             "Invalid API key: use 8–512 printable non-space characters",
         ));
     }
-    let host =
-        key_host(body.provider).map_err(|_| bad("This provider has no usable settings file"))?;
+    let custom = match (body.provider == ProviderId::CUSTOM, body.api_style) {
+        (false, None) => None,
+        (true, Some(api_style)) => Some(super::selection::usable_custom(Custom {
+            base_url: body.base_url.clone(),
+            api_style,
+        })?),
+        _ => {
+            return Err(bad(
+                "An API style belongs to a Custom provider, and only there",
+            ))
+        }
+    };
+    let host = match custom {
+        Some(_) => None,
+        None => {
+            key_host(body.provider).map_err(|_| bad("This provider has no usable settings file"))?
+        }
+    };
     if body.base_url.len() > 500
         || body.base_url.chars().any(char::is_control)
         || !(body.base_url.is_empty() || public_https(&body.base_url))
@@ -166,6 +186,11 @@ pub async fn save<C: RuntimeStorage>(
     let mut record = json!({"owner_id":caller.user_id,"label":label,"provider":body.provider,"base_url":body.base_url,"api_key":body.api_key});
     if let Some(host) = host {
         record["host"] = json!(host);
+    }
+    if let (Some(custom), Some(record)) = (custom, record.as_object_mut()) {
+        if let Value::Object(sealed) = custom.keyed(&body.api_key) {
+            record.extend(sealed);
+        }
     }
     let _guard = app.gate.lock().await;
     if !upsert(&pool, &key(&caller.user_id, label), &record).await? {
@@ -184,7 +209,9 @@ pub async fn load<C: RuntimeStorage>(
         .await?
         .ok_or_else(not_found)?;
     // Loaded to be saved for the provider's address of today, so it must have been entered for it.
-    if let Some(provider) = record["provider"].as_str().and_then(ProviderId::named) {
+    let provider = record["provider"].as_str().and_then(ProviderId::named);
+    // A Custom provider's address is saved with its key, so the two can't part.
+    if let Some(provider) = provider.filter(|provider| *provider != ProviderId::CUSTOM) {
         let host = key_host(provider)
             .map_err(|_| conflict("This provider has no usable settings file"))?;
         if let Some(host) = host {
@@ -245,6 +272,7 @@ mod tests {
             label: label.into(),
             provider,
             base_url: "https://api.deepseek.com".into(),
+            api_style: None,
             api_key: value.clone(),
         };
         assert!(save(
@@ -279,6 +307,38 @@ mod tests {
         assert_eq!(listed["credentials"].as_array().unwrap().len(), 1);
         assert_eq!(listed["credentials"][0]["provider"], "deepseek");
         assert!(listed["credentials"][0].get("api_key").is_none());
+        // A key for the person's own provider comes back with its address and format.
+        let own = |base_url: &str, api_style| Save {
+            base_url: base_url.into(),
+            api_style,
+            ..body("Own", ProviderId::CUSTOM)
+        };
+        let openai = Some(crate::providers::ApiStyle::Openai);
+        for refused in [
+            own("https://llm.example.com/v1", None),
+            own("https://10.0.0.1/v1", openai),
+            Save {
+                api_style: openai,
+                ..body("Other", ProviderId::DEEPSEEK)
+            },
+        ] {
+            assert!(save(&app, admin.clone(), agent(), refused).await.is_err());
+        }
+        let kept = own("https://llm.example.com/v1/", openai);
+        save(&app, admin.clone(), agent(), kept).await.unwrap();
+        let label = || Label {
+            label: "Own".into(),
+        };
+        let loaded = load(&app, admin.clone(), agent(), label()).await.unwrap().0;
+        assert_eq!(
+            [
+                &loaded["credential"]["base_url"],
+                &loaded["credential"]["api_style"]
+            ],
+            ["https://llm.example.com/v1", "openai"]
+        );
+        assert_eq!(loaded["api_key"], json!(value));
+        delete(&app, admin.clone(), agent(), label()).await.unwrap();
         // Another manager of the same agent cannot see or load the owner's key.
         assert_eq!(
             list(&app, alice.clone(), agent()).await.unwrap().0["credentials"],
@@ -385,6 +445,7 @@ mod tests {
                 label: "Own key".into(),
                 provider: ProviderId::DEEPSEEK,
                 base_url: String::new(),
+                api_style: None,
                 api_key: value.clone(),
             },
         )
@@ -425,8 +486,8 @@ mod tests {
 /// A provider base URL must be HTTPS to a public host: never loopback, private,
 /// link-local, Tailscale (100.64/10) or a metadata address.
 // shortcut: checks IP literals and local names only, not what a hostname resolves to. Enough for
-// a provider file, which only an administrator writes; an address a user gives also needs a
-// resolve-and-pin check before the server dials it.
+// a provider file, which only an administrator writes; an address a person gives is also looked up
+// and checked for every connection (`webagent_web_egress::public_only`).
 pub(crate) fn public_https(raw: &str) -> bool {
     use std::net::IpAddr;
     let Ok(url) = reqwest::Url::parse(raw) else {

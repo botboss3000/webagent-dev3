@@ -19,7 +19,7 @@ pub(crate) mod meter;
 pub use images::{image_transport, GeneratedImage};
 pub use meter::CallMeter;
 pub use webagent_usage::catalog_calls::Recorder;
-pub(crate) use wire::{bound_key, saved_host};
+pub(crate) use wire::{bound_key, origin, saved_host};
 pub use wire::{key_host, keyed};
 
 const ISSUER: &str = "https://auth.openai.com";
@@ -175,6 +175,13 @@ pub struct TransportDiagnostic {
 /// Extract allowlisted reqwest and nested I/O facts while keeping URLs and provider text out of diagnostics.
 fn transport_failure(error: reqwest::Error, started: bool, detail: &str) -> anyhow::Error {
     use std::error::Error;
+    if webagent_web_egress::refused(&error) {
+        return typed_failure(
+            crate::model_selection::FailureKind::ModelUnavailable,
+            started,
+            "This provider's address does not lead to a public server",
+        );
+    }
     let mut source = error.source();
     let mut io_kind = None;
     while let Some(cause) = source {
@@ -312,6 +319,8 @@ pub trait BridgeQueue: Send + Sync {
 #[derive(Clone)]
 pub struct Provider {
     client: reqwest::Client,
+    /// Reaches only public addresses, for the providers people describe themselves.
+    public_client: reqwest::Client,
     bridge: Option<std::sync::Arc<dyn BridgeQueue>>,
     /// Where Model catalog calls are recorded; without one they are refused.
     pub(crate) recorder: Option<Recorder>,
@@ -647,10 +656,29 @@ impl Provider {
                 .user_agent("webagent-v3/0.1")
                 .build()
                 .expect("HTTP client initialization"),
+            public_client: webagent_web_egress::public_only()
+                .connect_timeout(Duration::from_secs(20))
+                .user_agent("webagent-v3/0.1")
+                .build()
+                .expect("HTTP client initialization"),
             bridge: None,
             recorder: None,
             #[cfg(any(test, feature = "test-support"))]
             responses_endpoint: None,
+        }
+    }
+
+    /// The client for a provider's address. A test's own server is on this computer, which the
+    /// public one never reaches.
+    fn client_for(&self, wire: &wire::Wire) -> &reqwest::Client {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.responses_endpoint.is_some() {
+            return &self.client;
+        }
+        if wire.public_only {
+            &self.public_client
+        } else {
+            &self.client
         }
     }
 

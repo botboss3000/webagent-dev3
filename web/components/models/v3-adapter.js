@@ -1,7 +1,7 @@
  'use strict';
 // V3 boundary for the actual reference renderer. No v2 network fallback is allowed.
 import { brand } from '../../shared-assets/brand/brand.js';
-import { providerPresets as presetsOf, requireUsable } from './provider-presets.js';
+import { CUSTOM, customPart, providerPresets as presetsOf, requireAddress, requireUsable } from './provider-presets.js';
 export const MISSING = 'Unavailable in v3';
 const reject = detail => { throw Error(MISSING + ': ' + detail); };
 const response = (data,status=200) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
@@ -112,7 +112,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
   const rows=()=> (roster()?.entry_ids||[]).map(shown).filter(Boolean).map(e=>{
     const c=catalog.connections[e.connection_id];
     return {entry_id:e.id,connection_id:c.id,catalog_source_id:data.adoptions?.[e.id]?.source_id||(catalog.platform_sources?.[e.id]?'':'byo:'+e.id),provider:c.transport,model:e.upstream_model,display_name:data.adoptions?.[e.id]?.alias||e.display_name,
-      base_url:c.transport==='deepseek'?'https://api.deepseek.com':'codex://chatgpt',api_key:'',
+      base_url:c.transport==='deepseek'?'https://api.deepseek.com':'codex://chatgpt',...(data.custom||{})[c.id],api_key:'',
       ...catalogCapabilityFlags(e.capabilities,c.transport),
       default_effort:roster()?.efforts?.[e.id]||'',
       // The Model Catalog's effort for a catalog model, used when this agent sets none.
@@ -140,6 +140,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     // A draft that was current before then is rebased onto that new live revision below.
     const ownDraft=draftView.revision>0&&!draftView.stale;
     let adopted=false;
+    for(const p of providers)if(p.api_key)requireAddress(p);
     for(const p of providers){
       // A fresh pick from either list is adopted first, even when the server already offers it in
       // this agent's catalog (published local models are offered to every agent unadopted).
@@ -156,7 +157,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       }
     }
     const next=structuredClone(catalog);
-    const rowIds=[],efforts={},details={},known=await presets();
+    const rowIds=[],efforts={},details={},known={...await presets(),custom:CUSTOM};
     for(const p of providers){
       if(p.reference_cost_input!=null || p.reference_cost_output!=null)reject('reference pricing');
       if(!Object.hasOwn(known,p.provider))reject('provider transport');
@@ -232,8 +233,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
         const e=catalog.entries[p.entry_id];const c=catalog.connections[e.connection_id];
         if(c.owner_id!==data.caller_id)throw Error('Connection credentials are owner-only');
         // A published model's new key waits for Publish; any other key is used at once.
-        if(draftView.published?.roster?.entry_ids?.includes(e.id))setDraft(await request(draftPath+'/keys/'+encodeURIComponent(c.id),'PUT',{revision:draftView.revision,api_key:p.api_key}));
-        else await request('/models/connections/'+encodeURIComponent(c.id)+'/api-key','PUT',{api_key:p.api_key});
+        if(draftView.published?.roster?.entry_ids?.includes(e.id))setDraft(await request(draftPath+'/keys/'+encodeURIComponent(c.id),'PUT',{revision:draftView.revision,api_key:p.api_key,...customPart(p)}));
+        else await request('/models/connections/'+encodeURIComponent(c.id)+'/api-key','PUT',{api_key:p.api_key,...customPart(p)});
         p.api_key='';
       }
     }
@@ -250,7 +251,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     clearModelHealth:id=>request('/models/health/clear','POST',{entry_id:id,agent_id:agentId}),
     saveRoster:payload=>queued(()=>save(payload)),
     loadPresets:async()=>({webagent_catalog:{name:`${brand.name} Catalog`,base_url:''},my_models:{name:'My Models',base_url:''},...await presets()}),
-    fetchModels:async({provider,api_key,entry_id})=>{
+    fetchModels:async({provider,api_key,entry_id,...address})=>{
       if(provider==='openai_subscription'){
         const connectionId=catalog.entries[entry_id]?.connection_id||drafts.get(entry_id);
         if(!connectionId)return {models:await previewModels(provider),preview:true};
@@ -265,7 +266,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
         models:await previewModels(provider),
         preview:true,preview_message:'Current DeepSeek models. Enter an API key to confirm account access.',
       };
-      if(provider!=='webagent_catalog'&&provider!=='my_models')return request('/models/discovery','POST',{provider,api_key});
+      if(provider!=='webagent_catalog'&&provider!=='my_models')return request('/models/discovery','POST',{provider,api_key,...customPart({provider,...address})});
       // WebAgent Catalog is the platform roster only; My Models is the account's saved BYO models.
       const own=provider==='my_models';
       const [choices,prices]=await Promise.all([accountChoices(),own?null:catalogRates()]);
@@ -300,7 +301,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     pairBridge:()=>request('/models/bridge/pairing','POST'),
     revokeBridgeClient:id=>request('/models/bridge/clients/'+encodeURIComponent(id),'DELETE'),
     loadCredential:label=>request(vault+'/load','POST',{label}),
-    saveCredential:({label,provider,base_url,api_key})=>request(vault,'PUT',{label,provider,base_url,api_key}),
+    saveCredential:input=>request(vault,'PUT',input),
     deleteCredential:label=>request(vault,'DELETE',{label}),
     resetSubscriptionCredentials:async()=>{
       if(destroyed)throw Error('Models page closed');
@@ -315,8 +316,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       const url=new URL(path,location.origin);const entryId=url.searchParams.get('entry_id');
       if(url.pathname.endsWith('/model-credentials/validate')){
         // A key validates when the provider accepts it for model discovery.
-        const {provider,api_key}=JSON.parse(options.body||'{}');
-        try{await request('/models/discovery','POST',{provider,api_key});return response({validated:true});}
+        const {provider,api_key,...own}=JSON.parse(options.body||'{}');
+        try{await request('/models/discovery','POST',{provider,api_key,...customPart({provider,...own})});return response({validated:true});}
         catch(error){return response({detail:error.message||'Credential validation failed'},400);}
       }
       if(url.pathname.endsWith('/login/start')){

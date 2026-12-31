@@ -37,6 +37,8 @@ pub(super) struct DraftRevision {
 pub(super) struct DraftKey {
     revision: u64,
     api_key: String,
+    #[serde(default)]
+    custom: Option<webagent_models::custom::Custom>,
 }
 
 /// What is live for the agent, as the draft and its checks compare with it.
@@ -410,6 +412,7 @@ pub(super) async fn key_set(
         &identity,
         &connection,
         input.api_key,
+        input.custom,
     )
     .await?;
     let repository = app.store.models_repository();

@@ -83,6 +83,14 @@ enum PreparedRequest<'a> {
         provider: ProviderId,
         wire: Wire,
     },
+    /// A call to a provider one person describes themselves: its format comes with the
+    /// credentials, so the request is built when they are bound.
+    Custom {
+        selection: &'a ProviderSelection,
+        messages: Vec<Value>,
+        tools: Vec<Value>,
+        cap: Option<usize>,
+    },
     Bridge {
         body: Value,
         session: &'a str,
@@ -388,6 +396,16 @@ impl<'a> CallDraft<'a> {
                     fork: self.bridge_fork,
                 }
             }
+            webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools }
+                if self.selection.provider == ProviderId::CUSTOM =>
+            {
+                PreparedRequest::Custom {
+                    selection: self.selection,
+                    messages,
+                    tools,
+                    cap: self.output_cap,
+                }
+            }
             webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools } => {
                 let wire = match self
                     .wire
@@ -401,31 +419,14 @@ impl<'a> CallDraft<'a> {
                     }
                 };
                 let cap = self.output_cap.or_else(|| output_cap(self.selection));
-                let body = match wire.style {
-                    ApiStyle::Anthropic => super::anthropic::messages_body(
-                        &self.selection.model,
-                        messages,
-                        tools,
-                        cap,
-                        self.reasoning_effort,
-                        wire.adaptive_thinking,
-                    )
-                    .map_err(|_| {
-                        typed_failure(
-                            crate::model_selection::FailureKind::MalformedRequest,
-                            false,
-                            "Invalid Provider request",
-                        )
-                    })?,
-                    ApiStyle::Openai => {
-                        let mut body =
-                            compatible_body(self.selection, messages, tools, cap, wire.limit_field);
-                        if let Some(effort) = self.reasoning_effort {
-                            wire.set_effort(&mut body, effort);
-                        }
-                        body
-                    }
-                };
+                let body = configured_body(
+                    &wire,
+                    self.selection,
+                    messages,
+                    tools,
+                    cap,
+                    self.reasoning_effort,
+                )?;
                 PreparedRequest::Configured {
                     body,
                     provider: self.selection.provider,
@@ -441,6 +442,41 @@ impl<'a> CallDraft<'a> {
 /// catalog. Without one no cap is sent and the provider applies its own.
 pub(super) fn output_cap(selection: &ProviderSelection) -> Option<usize> {
     crate::providers::max_output(selection.provider, &selection.model)
+}
+
+/// A configured provider's request, in the format `wire` gives.
+fn configured_body(
+    wire: &Wire,
+    selection: &ProviderSelection,
+    messages: Vec<Value>,
+    tools: Vec<Value>,
+    cap: Option<usize>,
+    effort: Option<&str>,
+) -> Result<Value> {
+    match wire.style {
+        ApiStyle::Anthropic => super::anthropic::messages_body(
+            &selection.model,
+            messages,
+            tools,
+            cap,
+            effort,
+            wire.adaptive_thinking,
+        )
+        .map_err(|_| {
+            typed_failure(
+                crate::model_selection::FailureKind::MalformedRequest,
+                false,
+                "Invalid Provider request",
+            )
+        }),
+        ApiStyle::Openai => {
+            let mut body = compatible_body(selection, messages, tools, cap, wire.limit_field);
+            if let Some(effort) = effort {
+                wire.set_effort(&mut body, effort);
+            }
+            Ok(body)
+        }
+    }
 }
 
 /// Host-owned network framing; the projection component never chooses limits,
@@ -500,6 +536,19 @@ impl<'a> ValidatedCall<'a> {
                 api_key: bound_key(tokens, provider, &wire.host)?,
                 wire,
             },
+            PreparedRequest::Custom {
+                selection,
+                messages,
+                tools,
+                cap,
+            } => {
+                let wire = Wire::with(selection.provider, tokens)?;
+                ReadyTransport::Configured {
+                    api_key: bound_key(tokens, selection.provider, &wire.host)?,
+                    body: configured_body(&wire, selection, messages, tools, cap, None)?,
+                    wire,
+                }
+            }
             PreparedRequest::Bridge {
                 body,
                 session,
@@ -611,14 +660,14 @@ impl Provider {
                 wire,
                 api_key,
             } => {
-                let endpoint = wire.endpoint.as_str();
+                let wire = &wire;
                 match wire.style {
                     ApiStyle::Openai => {
-                        self.send_compatible(body, endpoint, api_key, start, delta, cancel, meter)
+                        self.send_compatible(body, wire, api_key, start, delta, cancel, meter)
                             .await
                     }
                     ApiStyle::Anthropic => {
-                        self.send_messages(body, endpoint, api_key, start, delta, cancel, meter)
+                        self.send_messages(body, wire, api_key, start, delta, cancel, meter)
                             .await
                     }
                 }
@@ -983,6 +1032,88 @@ mod tests {
             assert!(wire.endpoint.ends_with("/chat/completions"));
             assert_eq!(api_key, "api");
         }
+    }
+
+    /// A person's own provider is called at the address and in the format sealed with their key.
+    #[test]
+    fn an_own_provider_gets_its_address_and_format_from_its_key() {
+        let selection = ProviderSelection {
+            provider: ProviderId::CUSTOM,
+            model: "own-model".into(),
+        };
+        let bind = |tokens: &Value| {
+            let input = vec![json!({"role":"user","content":"hi"})];
+            let ready = CallDraft::new(&selection, input, vec![], "s", "help")
+                .validate()
+                .unwrap()
+                .bind_credentials(tokens, &CancellationToken::new())?;
+            let ReadyTransport::Configured { body, wire, .. } = ready.transport else {
+                panic!("configured transport expected")
+            };
+            assert!(wire.public_only);
+            Ok((body, wire.endpoint))
+        };
+        for (api_style, endpoint, system_first) in [
+            (
+                ApiStyle::Openai,
+                "https://llm.example.com/v1/chat/completions",
+                true,
+            ),
+            (
+                ApiStyle::Anthropic,
+                "https://llm.example.com/v1/messages",
+                false,
+            ),
+        ] {
+            let own = crate::custom::Custom {
+                base_url: "https://llm.example.com/v1".into(),
+                api_style,
+            };
+            let (body, sent_to) = bind(&own.keyed("api")).unwrap();
+            assert_eq!(sent_to, endpoint);
+            assert_eq!(body["model"], "own-model");
+            assert_eq!(body["messages"][0]["role"] == "system", system_first);
+            assert!(body.get("thinking").is_none(), "nothing optional is sent");
+        }
+        let kinds = [
+            json!({"api_key":"api"}),
+            json!({"api_key":"api","host":"https://10.0.0.1","base_url":"https://10.0.0.1/v1",
+                "api_style":"openai"}),
+        ]
+        .map(|tokens| kind(&bind(&tokens).unwrap_err()));
+        assert_eq!(kinds, [FailureKind::InvalidCredentials; 2]);
+        // Every other provider keeps the address of its settings file, whatever a key says.
+        let wire = Wire::with(
+            ProviderId::OPENROUTER,
+            &json!({"base_url":"https://llm.example.com/v1","api_style":"openai"}),
+        )
+        .unwrap();
+        assert!(!wire.public_only && wire.endpoint.starts_with("https://openrouter.ai/"));
+    }
+
+    /// The address a person names is asked for only by the client that reaches public servers.
+    #[tokio::test]
+    async fn an_own_provider_never_reaches_this_servers_network() {
+        let own = crate::custom::Custom {
+            base_url: "https://llm.example.com/v1".into(),
+            api_style: ApiStyle::Openai,
+        };
+        let own = Wire::with(ProviderId::CUSTOM, &own.keyed("api")).unwrap();
+        let other = Wire::of(ProviderId::OPENROUTER).unwrap();
+        let provider = Provider::new();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let inner = format!(
+            "https://localhost:{}/",
+            listener.local_addr().unwrap().port()
+        );
+        let sent = provider.client_for(&own).get(&inner).send().await;
+        let failure = super::super::transport_failure(sent.unwrap_err(), false, "x");
+        assert_eq!(kind(&failure), FailureKind::ModelUnavailable);
+        assert!(failure.to_string().contains("public server"));
+        drop(listener);
+        let sent = provider.client_for(&other).get(&inner).send().await;
+        let failure = super::super::transport_failure(sent.unwrap_err(), false, "x");
+        assert_eq!(kind(&failure), FailureKind::Transient);
     }
 
     /// A removed provider fails where failures move a run to its backup models, not while the

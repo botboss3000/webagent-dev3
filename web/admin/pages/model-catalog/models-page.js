@@ -142,6 +142,7 @@ export async function mountAppModels(host) {
       providers=providerPresets(files.filter(f=>f.provider!=='openai_subscription'));
       return providers;
     },
+    customProvider:false,
     testProvider:input=>request('/models/providers/test','POST',input),
     saveRoster:async({providers:next})=>{
       if(!live())throw Error('Catalog is not editable');

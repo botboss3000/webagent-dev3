@@ -959,6 +959,21 @@ mod tests {
         let identity = json!({"_user_id":user});
         let caller = principal(&app, &identity).await.unwrap();
         assert!(byo_credential_permission(&app, &caller).await.is_err());
+        // Nor may they use a provider of their own.
+        let own = json!({"provider":"custom","api_key":concat!("fixture-", "value"),
+            "custom":{"base_url":"https://llm.example.com/v1","api_style":"openai"}});
+        let listing = discover(
+            State(app.clone()),
+            Extension(identity.clone()),
+            Json(serde_json::from_value(own).unwrap()),
+        );
+        assert_eq!(listing.await.unwrap_err().0, StatusCode::FORBIDDEN);
+        let vault: Save = serde_json::from_value(json!({"label":"Mine","provider":"custom",
+            "base_url":"https://llm.example.com/v1","api_style":"openai",
+            "api_key":concat!("fixture-", "value")}))
+        .unwrap();
+        let saved = vault::save(&app.models_runtime(), identity.clone(), None, vault).await;
+        assert!(saved.is_err());
         assert!(connection_authorize(
             State(app.clone()),
             Extension(identity.clone()),
@@ -971,7 +986,8 @@ mod tests {
             Extension(identity),
             Path("ordinary-byo".into()),
             Json(ApiKey {
-                api_key: "fixture-no-network-key".into()
+                api_key: "fixture-no-network-key".into(),
+                custom: None,
             })
         )
         .await
@@ -995,6 +1011,7 @@ mod tests {
             Path("one".into()),
             Json(ApiKey {
                 api_key: "bad key".into(),
+                custom: None,
             }),
         )
         .await;
@@ -1004,7 +1021,8 @@ mod tests {
             Extension(identity.clone()),
             Path("two".into()),
             Json(ApiKey {
-                api_key: "test-key-no-network".into()
+                api_key: "test-key-no-network".into(),
+                custom: None,
             })
         )
         .await
@@ -1022,6 +1040,7 @@ mod tests {
             Path("one".into()),
             Json(ApiKey {
                 api_key: "test-key-no-network".into(),
+                custom: None,
             }),
         )
         .await
@@ -1061,11 +1080,114 @@ mod tests {
             Extension(identity),
             Path("one".into()),
             Json(ApiKey {
-                api_key: "test-key-no-network".into()
+                api_key: "test-key-no-network".into(),
+                custom: None,
             })
         )
         .await
         .is_err());
+    }
+
+    /// A person's own provider: its address and format are sealed with the key, a new key alone
+    /// keeps them, and only the owner sees them.
+    #[tokio::test]
+    async fn an_own_provider_keeps_its_address_with_its_key() {
+        use webagent_models::custom::Custom;
+        use webagent_models::provider::ProviderId;
+        let (_root, app) = fixture().await;
+        let mut catalog = selection_fixture(&app).await;
+        catalog.connections.get_mut("one").unwrap().transport = ProviderId::CUSTOM;
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let admin = json!({"_user_id":"admin"});
+        let save = |api_key: &str, base_url: Option<&str>| {
+            let custom = base_url.map(|base_url| Custom {
+                base_url: base_url.into(),
+                api_style: webagent_models::providers::ApiStyle::Anthropic,
+            });
+            let api_key = api_key.to_owned();
+            connection_key(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path("one".into()),
+                Json(ApiKey { api_key, custom }),
+            )
+        };
+        let sealed = || async {
+            let catalog = app.store.model_catalog_of("admin").await.unwrap();
+            let reference = &catalog.connections["one"].credential_ref;
+            app.store
+                .model_credential("admin", reference)
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        assert!(save("first-fixture", None).await.is_err(), "no address yet");
+        assert!(save("first-fixture", Some("https://10.0.0.1/v1"))
+            .await
+            .is_err());
+        save("first-fixture", Some("https://llm.example.com/v1/"))
+            .await
+            .unwrap();
+        save("second-fixture", None).await.unwrap();
+        assert_eq!(
+            sealed().await,
+            json!({"api_key":concat!("second-", "fixture"),"host":"https://llm.example.com",
+                "base_url":"https://llm.example.com/v1","api_style":"anthropic"})
+        );
+        // Another provider's key never takes an address.
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        catalog.connections.get_mut("two").unwrap().transport = ProviderId::OPENROUTER;
+        let catalog = app
+            .store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let elsewhere = ApiKey {
+            api_key: concat!("third-", "fixture").into(),
+            custom: Some(Custom {
+                base_url: "https://llm.example.com/v1".into(),
+                api_style: webagent_models::providers::ApiStyle::Openai,
+            }),
+        };
+        assert!(connection_key(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path("two".into()),
+            Json(elsewhere),
+        )
+        .await
+        .is_err());
+        let member = tenant_user(&app, "other-member").await;
+        app.store
+            .set_agent_membership(&member, "agent-a", Relationship::Member, 0)
+            .await
+            .unwrap();
+        let runtime = app.models_runtime();
+        let view = |user: String| {
+            let (runtime, catalog) = (&runtime, &catalog);
+            async move {
+                let identity = json!({"_user_id":user});
+                let Json(view) = webagent_models::api::selection::response(
+                    runtime, &identity, "agent-a", catalog,
+                )
+                .await
+                .unwrap();
+                view
+            }
+        };
+        let own = view("admin".into()).await;
+        assert_eq!(
+            own["custom"],
+            json!({"one":{"base_url":"https://llm.example.com/v1","api_style":"anthropic",
+                "untested":true}})
+        );
+        assert!(!own.to_string().contains("second-fixture"));
+        let other = view(member).await;
+        assert_eq!(other["custom"], json!({}));
+        assert!(!other.to_string().contains("llm.example.com"));
     }
 
     // TENANT-API-FIXTURE: use real encrypted stores; no network or live account data.
@@ -1083,7 +1205,8 @@ mod tests {
             Json(Discovery {
                 provider: None,
                 api_key: None,
-                connection_id: Some("not-owned".into())
+                connection_id: Some("not-owned".into()),
+                custom: None,
             })
         )
         .await
@@ -1094,7 +1217,8 @@ mod tests {
             Json(Discovery {
                 provider: Some(crate::provider::ProviderId::OPENROUTER),
                 api_key: Some("secret-key".into()),
-                connection_id: Some("ambiguous".into())
+                connection_id: Some("ambiguous".into()),
+                custom: None,
             })
         )
         .await
@@ -1111,6 +1235,7 @@ mod tests {
                 provider: Some(crate::provider::ProviderId::OpencodeBridge),
                 api_key: Some("test-key-no-network".into()),
                 connection_id: None,
+                custom: None,
             }),
         )
         .await
@@ -1151,6 +1276,7 @@ mod tests {
                 provider: Some(crate::provider::ProviderId::Typesafe),
                 api_key: Some("test-key-no-network".into()),
                 connection_id: None,
+                custom: None,
             }),
         )
         .await
@@ -1376,7 +1502,8 @@ mod tests {
             Extension(identity.clone()),
             Path("private".into()),
             Json(ApiKey {
-                api_key: "valid-fixture-secret".into()
+                api_key: "valid-fixture-secret".into(),
+                custom: None,
             })
         )
         .await

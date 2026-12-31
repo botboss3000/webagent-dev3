@@ -1,10 +1,10 @@
 //! Account model preferences. Browser auth/CSRF are supplied by the owning router.
-use webagent_app_models::ModelsAppExt;
 use crate::account_catalog::AccountModelsStoreExt;
 use crate::State;
 use crate::{account_catalog::Preferences, Api, App};
 use axum::{Extension, Json};
 use serde_json::Value;
+use webagent_app_models::ModelsAppExt;
 pub use webagent_models::api::account_catalog::DefaultUpdate;
 pub async fn read(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
     webagent_models::api::account_catalog::read(&app.models_runtime(), identity)
@@ -34,8 +34,8 @@ pub async fn set_default(
 }
 #[cfg(test)]
 mod tests {
-    use crate::account_catalog::AccountModelsStoreExt;
     use super::*;
+    use crate::account_catalog::AccountModelsStoreExt;
     #[tokio::test]
     async fn default_write_is_fenced_and_rejects_forged_sources() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -185,6 +185,7 @@ pub async fn connection_discover(
             provider: None,
             api_key: None,
             connection_id: Some(id),
+            custom: None,
         },
         &crate::model_discovery::Service,
     )

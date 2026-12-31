@@ -2,7 +2,7 @@
 //! what they say about the provider, and the record that lifts its "Not tested" mark. The
 //! record is `state/provider-tests/<provider>.json`; it never holds a key or an account name.
 use crate::model_selection::FailureKind;
-use crate::provider::{keyed, CallDraft, ProviderFailure, ProviderId, ProviderSelection};
+use crate::provider::{CallDraft, ProviderFailure, ProviderId, ProviderSelection};
 use crate::providers::{ApiStyle, Provider as File};
 use crate::transport::Projection;
 use anyhow::Result;
@@ -236,22 +236,18 @@ async fn call(
 }
 
 /// List the models of `file`'s provider, then ask `model` for one short reply and one tool call,
-/// with the tester's own `api_key`.
-///
-/// # Errors
-/// The provider has no usable settings file.
+/// with `tokens`, the credential document of the tester's own key.
 pub async fn run(
     client: &crate::transport::Provider,
     projection: &impl Projection,
     file: &File,
-    api_key: &str,
+    tokens: &Value,
     model: &str,
     discovery: &impl crate::discovery::ModelDiscovery,
-) -> Result<Outcome> {
+) -> Outcome {
     let provider = file.provider;
-    let tokens = keyed(provider, api_key)?;
     let mut outcome = Outcome::default();
-    let found = client.discover_models(provider, &tokens, CancellationToken::new(), discovery);
+    let found = client.discover_models(provider, tokens, CancellationToken::new(), discovery);
     let listing = match found.await {
         Ok(found) if found["from_file"] == true => {
             let detail = "The provider has no list; its settings file names the models";
@@ -274,7 +270,7 @@ pub async fn run(
             if failure.is_some_and(|f| f.kind == FailureKind::InvalidCredentials) {
                 outcome.add("Model list", "failed", told(&error));
                 outcome.cause = Some(Cause::Key);
-                return Ok(outcome);
+                return outcome;
             }
             // Calls can work without a list, or with a key that may not read it.
             let detail = "No usable list; type the model's name";
@@ -296,7 +292,7 @@ pub async fn run(
         client,
         projection,
         &selection,
-        &tokens,
+        tokens,
         "Reply with the single word OK.",
         vec![],
     );
@@ -305,18 +301,18 @@ pub async fn run(
         Ok(_) => {
             outcome.add("Reply", "failed", "The model's answer had no text");
             outcome.cause = Some(Cause::Format);
-            return Ok(outcome);
+            return outcome;
         }
         Err(error) => {
             outcome.add("Reply", "failed", told(&error));
             outcome.cause = cause(&error, false, listing);
-            return Ok(outcome);
+            return outcome;
         }
     }
     let tool = json!({"type":"function","name":TOOL,"description":"Reports the word of this test.",
         "parameters":{"type":"object","properties":{"word":{"type":"string"}},"required":["word"]}});
     let prompt = format!("Call the {TOOL} tool with word set to OK.");
-    match call(client, projection, &selection, &tokens, &prompt, vec![tool]).await {
+    match call(client, projection, &selection, tokens, &prompt, vec![tool]).await {
         Ok(output) if called_tool(&output) => {
             outcome.add("Tool call", "passed", "Used a tool");
             outcome.passed = true;
@@ -332,7 +328,7 @@ pub async fn run(
             outcome.cause = cause(&error, true, listing);
         }
     }
-    Ok(outcome)
+    outcome
 }
 
 fn said_something(output: &[Value]) -> bool {

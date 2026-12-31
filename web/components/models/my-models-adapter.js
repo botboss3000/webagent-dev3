@@ -2,7 +2,7 @@
 // Account > My models: the signed-in user's own connections and model entries, saved whole
 // through /models/me/models. No agent is involved: roles and aliases belong to agent pages.
 import { catalogCapabilityFlags } from './v3-adapter.js';
-import { providerPresets as presetsOf, requireUsable } from './provider-presets.js';
+import { CUSTOM, customPart, providerPresets as presetsOf, requireAddress, requireUsable } from './provider-presets.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 const CAPS = ['decision', 'text', 'vision', 'image', 'voice', 'video'];
@@ -31,6 +31,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
   const rows = () => Object.values(data.entries).map(e => {
     const c = data.connections[e.connection_id] || {};
     return { entry_id: e.id, connection_id: e.connection_id, provider: c.transport, model: e.upstream_model, display_name: e.display_name,
+      ...(data.custom || {})[e.connection_id],
       api_key: '', catalog_origin: 'byo', ...catalogCapabilityFlags([...e.capabilities], c.transport),
       bridge_clients: e.bridge_clients || [], bridge_route: e.bridge_route || '',
       auto_resume_on_usage_reset: !!e.auto_resume_on_usage_reset, own_entry: true, credential_configured: stored(e.connection_id), health: (data.health || {})[e.id] || null };
@@ -44,11 +45,12 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     }
   }
   async function save({ providers }) {
-    const known = await providerPresets();
+    const known = { ...await providerPresets(), custom: CUSTOM };
     const connections = {}, entries = {};
     for (const p of providers) {
       if (!/^[!-~]{1,200}$/.test(p.model || '')) throw Error('Invalid model ID');
       if (p.api_key && (isBridge(p.provider) || p.provider === 'openai_subscription' || !/^[!-~]{8,512}$/.test(p.api_key))) throw Error('Invalid API key');
+      if (p.api_key) requireAddress(p);
       const old = data.entries[p.entry_id];
       if (!old && !known[p.provider]) throw Error('Unsupported provider');
       if (!old) requireUsable(known[p.provider]);
@@ -71,7 +73,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     await guarded(async () => { data = await request('/models/me/models', 'PUT', { revision: data.revision, connections, entries }); });
     for (const id of [...pending.keys()]) if (data.entries[id]) pending.delete(id);
     for (const p of providers) if (p.api_key) {
-      await guarded(() => request(path(p.connection_id) + '/key', 'POST', { api_key: p.api_key }));
+      await guarded(() => request(path(p.connection_id) + '/key', 'POST', { api_key: p.api_key, ...customPart(p) }));
       p.api_key = '';
     }
     await read();
@@ -100,7 +102,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     clearModelHealth: entryId => request('/models/health/clear', 'POST', { entry_id: entryId }),
     loadPresets: providerPresets,
     saveRoster: save,
-    fetchModels: async ({ provider, api_key, entry_id }) => {
+    fetchModels: async ({ provider, api_key, entry_id, ...own }) => {
       const connectionId = data?.entries[entry_id]?.connection_id || pending.get(entry_id);
       if (!api_key?.trim() && connectionId && stored(connectionId)) {
         try { return await request(path(connectionId) + '/discover', 'POST', {}); }
@@ -108,7 +110,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
       }
       if (provider === 'openai_subscription' || !api_key?.trim() && (await providerPresets())[provider]?.models?.length)
         return { models: await previewModels(provider), preview: true };
-      return request('/models/discovery', 'POST', { provider, api_key });
+      return request('/models/discovery', 'POST', { provider, api_key, ...customPart({ provider, ...own }) });
     },
     fetchModelInfo: async (model, provider) => {
       const m = (await providerPresets())[provider]?.models.find(row => row.id === model);
@@ -122,7 +124,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     // Named API keys (the Saved key row) live in the caller's own vault; values come back only to them.
     listCredentials: () => request('/models/me/credentials'),
     loadCredential: label => request('/models/me/credentials/load', 'POST', { label }),
-    saveCredential: ({ label, provider, base_url, api_key }) => request('/models/me/credentials', 'PUT', { label, provider, base_url, api_key }),
+    saveCredential: input => request('/models/me/credentials', 'PUT', input),
     deleteCredential: label => request('/models/me/credentials', 'DELETE', { label }),
     bridgeClients: () => request('/models/bridge/clients'),
     pairBridge: () => request('/models/bridge/pairing', 'POST'),
@@ -132,8 +134,8 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
       const url = new URL(rowPath, location.origin), entryId = url.searchParams.get('entry_id');
       try {
         if (url.pathname.endsWith('/model-credentials/validate')) {
-          const { provider, api_key } = JSON.parse(options.body || '{}');
-          await request('/models/discovery', 'POST', { provider, api_key }); return json({ validated: true });
+          const { provider, api_key, ...own } = JSON.parse(options.body || '{}');
+          await request('/models/discovery', 'POST', { provider, api_key, ...customPart({ provider, ...own }) }); return json({ validated: true });
         }
         if (url.pathname.endsWith('/login/start')) {
           const { id, connectionId } = await connectionFor(entryId);

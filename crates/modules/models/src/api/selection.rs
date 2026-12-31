@@ -4,6 +4,8 @@ use crate::account_catalog::ResolvedSource;
 use crate::catalog_switch::{
     self, covers, label, payer_reader, refused_text, CatalogBlocked, READER_TEXT,
 };
+use crate::custom::Custom;
+use crate::provider::ProviderId;
 use crate::{model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
@@ -13,6 +15,9 @@ use webagent_access::Principal;
 #[serde(deny_unknown_fields)]
 pub struct ApiKey {
     pub api_key: String,
+    /// The address and format of the caller's own provider; left out, a replaced key keeps them.
+    #[serde(default)]
+    pub custom: Option<Custom>,
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +25,9 @@ pub struct Discovery {
     pub provider: Option<crate::provider::ProviderId>,
     pub api_key: Option<String>,
     pub connection_id: Option<String>,
+    /// The address and format of the caller's own provider.
+    #[serde(default)]
+    pub custom: Option<Custom>,
 }
 pub async fn byo_credential_permission<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
@@ -180,10 +188,11 @@ pub async fn response<C: RuntimeStorage>(
             status["backup_in_use"] = Value::Null;
         }
     }
+    let custom = own_providers(app, &caller.user_id, catalog).await?;
     Ok(Json(
         json!({"adoptions":adoptions,"catalog_label":catalog_label,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],"health":health,
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
-        "available_entries":available}),
+        "available_entries":available,"custom":custom}),
     ))
 }
 /// The catalog models of `catalog` that are closed to the payer behind `access`, as they are
@@ -553,7 +562,9 @@ async fn check_own_rows<C: RuntimeStorage>(
                 ));
             }
         } else {
-            if crate::provider::key_host(connection.transport).is_err() {
+            if connection.transport != ProviderId::CUSTOM
+                && crate::provider::key_host(connection.transport).is_err()
+            {
                 return Err(super::bad("This provider has no usable settings file"));
             }
             // Client-supplied references must never select another tenant's stored credential.
@@ -664,10 +675,38 @@ pub async fn own_models<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value
         .store
         .health_view(&catalog, None, &caller.user_id, false, &refused)
         .await?;
+    let custom = own_providers(app, &caller.user_id, &catalog).await?;
     Ok(Json(
         json!({"owner_id":caller.user_id,"revision":catalog.revision,
-        "connections":connections,"entries":entries,"stored_credentials":stored,"health":health}),
+        "connections":connections,"entries":entries,"stored_credentials":stored,"custom":custom,"health":health}),
     ))
+}
+/// The address, format and "Not tested" mark of each provider `owner` described themselves, by
+/// connection. Only `owner` may see them.
+async fn own_providers<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    owner: &str,
+    catalog: &Catalog,
+) -> anyhow::Result<BTreeMap<String, Value>> {
+    let mut found = BTreeMap::new();
+    for (id, connection) in &catalog.connections {
+        if connection.transport != ProviderId::CUSTOM
+            || connection.owner_id != owner
+            || connection.credential_ref.is_empty()
+        {
+            continue;
+        }
+        let db = app.store.user_models(owner).await?;
+        let document = db.get(&connection.credential_ref).await?;
+        if let Some(own) = document.as_ref().and_then(Custom::saved) {
+            let untested = own.untested(&db).await?;
+            found.insert(
+                id.clone(),
+                json!({"base_url":own.base_url,"api_style":own.api_style,"untested":untested}),
+            );
+        }
+    }
+    Ok(found)
 }
 /// `old` with the caller's own rows replaced by `input` (removed entries leave every roster).
 async fn own_next<C: RuntimeStorage>(
@@ -1179,12 +1218,13 @@ pub async fn connection_key<C: RuntimeStorage>(
     } else {
         body.api_key
     };
+    let document = replaced(app, &caller.user_id, connection, &api_key, body.custom).await?;
     let reference = format!("provider_credential:{}", uuid::Uuid::new_v4().to_string());
     // Store the secret only in the encrypted credential plane. No key in catalog/events.
     app.store
         .user_models(&caller.user_id)
         .await?
-        .put(&reference, &keyed(provider, &api_key)?)
+        .put(&reference, &document)
         .await?;
     let old_reference = std::mem::replace(&mut connection.credential_ref, reference);
     app.store
@@ -1195,9 +1235,38 @@ pub async fn connection_key<C: RuntimeStorage>(
 }
 /// The document to save for a key the caller entered; refused for a provider that has no usable
 /// settings file, so a mistyped provider never holds a key.
-fn keyed(provider: crate::provider::ProviderId, api_key: &str) -> Result<Value, ApiError> {
-    crate::provider::keyed(provider, api_key)
-        .map_err(|_| super::bad("This provider has no usable settings file"))
+fn keyed(provider: ProviderId, api_key: &str, custom: Option<Custom>) -> Result<Value, ApiError> {
+    match (provider == ProviderId::CUSTOM, custom) {
+        (true, Some(custom)) => Ok(usable_custom(custom)?.keyed(api_key)),
+        (true, None) => Err(super::bad("Enter the provider's base URL and API style")),
+        (false, Some(_)) => Err(super::bad("Only a Custom provider takes an address")),
+        (false, None) => crate::provider::keyed(provider, api_key)
+            .map_err(|_| super::bad("This provider has no usable settings file")),
+    }
+}
+/// `custom` with its address checked, or what is wrong with it.
+pub(super) fn usable_custom(custom: Custom) -> Result<Custom, ApiError> {
+    custom.checked().ok_or_else(|| {
+        super::bad("Invalid base URL: use a public HTTPS address with a name, such as https://api.example.com/v1")
+    })
+}
+/// The document for a key entered for a saved connection. A key alone for the owner's own
+/// provider keeps the address and format of the key it replaces.
+async fn replaced<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    owner: &str,
+    connection: &crate::model_selection::Connection,
+    api_key: &str,
+    custom: Option<Custom>,
+) -> Result<Value, ApiError> {
+    let custom = if connection.transport == ProviderId::CUSTOM && custom.is_none() {
+        let db = app.store.user_models(owner).await?;
+        let current = db.get(&connection.credential_ref).await?;
+        current.as_ref().and_then(Custom::saved)
+    } else {
+        custom
+    };
+    keyed(connection.transport, api_key, custom)
 }
 /// Delete a replaced credential document unless another connection still names it.
 async fn forget_replaced<C: RuntimeStorage>(
@@ -1230,6 +1299,7 @@ pub async fn stage_connection_key<C: RuntimeStorage>(
     identity: &Value,
     id: &str,
     api_key: String,
+    custom: Option<Custom>,
 ) -> Result<String, ApiError> {
     let caller = principal(app, identity).await?;
     if api_key.len() < 8 || api_key.len() > 512 || !api_key.bytes().all(|b| b.is_ascii_graphic()) {
@@ -1261,11 +1331,12 @@ pub async fn stage_connection_key<C: RuntimeStorage>(
     if provider == crate::provider::ProviderId::Loadtest && !caller.administrator() {
         return Err(denied());
     }
+    let document = replaced(app, &caller.user_id, connection, &api_key, custom).await?;
     let reference = format!("provider_credential:{}", uuid::Uuid::new_v4());
     app.store
         .user_models(&caller.user_id)
         .await?
-        .put(&reference, &keyed(provider, &api_key)?)
+        .put(&reference, &document)
         .await?;
     Ok(reference)
 }
@@ -1402,7 +1473,7 @@ pub async fn discover<C: RuntimeStorage>(
         byo_credential_permission(&app, &caller).await?;
     }
     let (provider, tokens) = if let Some(id) = input.connection_id {
-        if input.provider.is_some() || input.api_key.is_some() {
+        if input.provider.is_some() || input.api_key.is_some() || input.custom.is_some() {
             return Err(super::bad("Use one discovery credential source"));
         }
         let catalog = app.store.model_catalog_of(&caller.user_id).await?;
@@ -1433,7 +1504,7 @@ pub async fn discover<C: RuntimeStorage>(
         {
             return Err(super::bad("Invalid discovery credential or provider"));
         }
-        let tokens = keyed(provider, &key)?;
+        let tokens = keyed(provider, &key, input.custom)?;
         (provider, tokens)
     };
     Ok(Json(
@@ -1454,6 +1525,15 @@ pub async fn discover<C: RuntimeStorage>(
                             && failure.http_status.is_none() =>
                     {
                         super::conflict(&failure.to_string())
+                    }
+                    // The person's own address does not lead to a public server.
+                    Some(failure)
+                        if provider == ProviderId::CUSTOM
+                            && failure.kind
+                                == crate::model_selection::FailureKind::ModelUnavailable
+                            && failure.http_status.is_none() =>
+                    {
+                        super::bad(&failure.to_string())
                     }
                     _ => ApiError(
                         StatusCode::BAD_GATEWAY,

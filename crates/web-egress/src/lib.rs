@@ -3,10 +3,13 @@
 //! found must be public, and the connection goes to exactly those, so a name that changes its
 //! answer cannot lead into this server's network. IPv6 is never used: the server and the devices
 //! in its own network have ordinary public IPv6 addresses, which no list of ranges can tell apart.
-//! No proxy and no redirect. Errors never name the address.
+//! No proxy and no redirect. Errors never name the address. [`public_only`] gives the same guarantees
+//! to a caller that needs a client of its own, for example to read a long reply as it arrives.
 use anyhow::{anyhow, bail, Result};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 pub use reqwest::header::HeaderMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use webagent_platform::egress;
 
@@ -201,6 +204,40 @@ fn usable(found: impl IntoIterator<Item = SocketAddr>) -> Option<Vec<SocketAddr>
     (public && !addresses.is_empty()).then_some(addresses)
 }
 
+/// The look-up of [`public_only`]: every new connection goes only to addresses checked here.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let addresses = usable(found).ok_or(Failure::Address)?;
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// A builder of clients that reach named hosts at public IPv4 addresses only, over https, with no
+/// proxy and no redirect. An address written as numbers is never looked up, so the caller must
+/// refuse one.
+#[must_use]
+pub fn public_only() -> reqwest::ClientBuilder {
+    client().https_only(true).dns_resolver(Arc::new(PublicOnly))
+}
+
+/// Whether a client of [`public_only`] refused the address the host leads to.
+#[must_use]
+pub fn refused(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if cause.downcast_ref::<Failure>() == Some(&Failure::Address) {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
 fn client() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .no_proxy()
@@ -368,6 +405,16 @@ mod tests {
         let url = "https://localhost/x".parse().unwrap();
         let kept = send_keeping_headers(&url, HeaderMap::new(), Some(vec![]), LIMIT, 4).await;
         assert_eq!(kept.unwrap_err(), Failure::Address);
+    }
+
+    #[tokio::test]
+    async fn a_client_of_the_callers_own_never_reaches_this_computer() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://localhost:{}/", server.local_addr().unwrap().port());
+        let client = public_only().build().unwrap();
+        assert!(refused(&client.get(url).send().await.unwrap_err()));
+        let plain = client.get("http://example.com/").send().await.unwrap_err();
+        assert!(!refused(&plain), "plain http is refused for another reason");
     }
 
     #[test]

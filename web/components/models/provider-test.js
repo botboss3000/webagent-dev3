@@ -1,7 +1,7 @@
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 /** The Test row of the add-model form: real calls with the typed key that show whether the provider
- * works here. `state()` gives {preset, provider, api_key, model}; `run(input)` sends the test;
- * `onTested(untested)` hears whether the provider is still marked "Not tested". */
+ * works here. `state()` gives {preset, input: {provider, api_key, model, custom}}; `run(input)` sends the
+ * test; `onTested(input, untested)` hears whether the provider is still marked "Not tested". */
 export function createProviderTest({ state, run, onTested }) {
   const row = document.createElement('div');
   row.className = 'list-row cfr-row ac-model-cfg-row ac-model-cfg-several list-item-static ac-provider-test';
@@ -15,18 +15,18 @@ export function createProviderTest({ state, run, onTested }) {
   control.append(button, text); row.append(control);
   // A result belongs to the provider, key and model it was made with.
   let busy = false, shown = '';
-  const inputs = () => { const { provider, api_key, model } = state(); return JSON.stringify([provider, api_key, model]); };
+  const inputs = () => JSON.stringify(state().input);
 
   function refresh() {
-    const { preset, api_key, model } = state();
+    const { preset, input: { api_key, model, custom } } = state();
     row.hidden = !run || !preset?.testable;
     row.style.display = row.hidden ? 'none' : '';
     if (row.hidden || busy) return;
-    button.disabled = !api_key || !model;
+    button.disabled = !api_key || !model || custom?.base_url === '';
     if (shown && shown === inputs()) return;
     shown = '';
-    const missing = !api_key ? ' Enter an API key first.' : !model ? ' Choose a model below first.' : '';
-    text.replaceChildren((preset.untested ? 'Nobody has tested this provider here yet. ' : '')
+    const missing = custom?.base_url === '' ? ' Enter a base URL first.' : !api_key ? ' Enter an API key first.' : !model ? ' Choose a model below first.' : '';
+    text.replaceChildren((!preset.untested ? '' : custom ? 'You have not tested this provider yet. ' : 'Nobody has tested this provider here yet. ')
       + 'Makes three small calls with your key: the model list, a reply and a tool call.' + missing);
   }
 
@@ -45,13 +45,12 @@ export function createProviderTest({ state, run, onTested }) {
 
   button.addEventListener('click', async event => {
     event.stopPropagation(); requestTouchVibration(event);
-    const { provider, api_key, model } = state();
-    const asked = inputs();
+    const { input } = state(), asked = inputs();
     busy = true; button.disabled = true; button.textContent = 'Testing…';
     text.replaceChildren('Testing. This can take a minute.');
     try {
-      const result = await run({ provider, api_key, model });
-      onTested(provider, result.untested === true);
+      const result = await run(input);
+      onTested(input, result.untested === true);
       show(result);
     } catch (error) { text.replaceChildren(error?.message || 'The test could not run.'); }
     busy = false; button.textContent = 'Test'; shown = asked;

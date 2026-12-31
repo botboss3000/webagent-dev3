@@ -24,6 +24,7 @@ webagent-provider-contracts = { path = "../../provider-contracts" }
 webagent-context-contracts = { path = "../../context-contracts" }
 webagent-module-service = { path = "../../module-service" }
 webagent-usage = { path = "../usage" }
+webagent-web-egress = { path = "../../web-egress" }
 
 [features]
 test-support = []

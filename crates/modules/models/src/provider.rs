@@ -131,6 +131,8 @@ impl ProviderId {
     pub const OPENROUTER: Self = configured("openrouter");
     pub const GEMINI: Self = configured("gemini");
     pub const DEEPSEEK: Self = configured("deepseek");
+    /// A provider one person describes themselves; see `crate::custom`. It has no settings file.
+    pub const CUSTOM: Self = configured("custom");
 
     /// The provider saved as `name`; `None` for a malformed name. A well-formed name needs no
     /// settings file here (see `crate::transport`).

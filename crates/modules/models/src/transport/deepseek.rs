@@ -224,14 +224,14 @@ impl Provider {
         if !provider.is_configured() {
             bail!("Subscription discovery is unavailable");
         }
-        let wire = Wire::of(provider)?;
+        let wire = Wire::with(provider, tokens)?;
         let api_key = bound_key(tokens, provider, &wire.host)?;
         #[cfg(not(any(test, feature = "test-support")))]
         let endpoint = wire.models.as_str();
         #[cfg(any(test, feature = "test-support"))]
         let endpoint = self.responses_endpoint.as_deref().unwrap_or(&wire.models);
         let read = async {
-            let request = self.client.get(endpoint);
+            let request = self.client_for(&wire).get(endpoint);
             let response = match wire.style {
                 ApiStyle::Openai => request.bearer_auth(api_key),
                 ApiStyle::Anthropic => request
@@ -241,12 +241,8 @@ impl Provider {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|_| {
-                typed_failure(
-                    FailureKind::Transient,
-                    false,
-                    "Provider discovery connection failed",
-                )
+            .map_err(|error| {
+                transport_failure(error, false, "Provider discovery connection failed")
             })?;
             // A provider without a listing offers the models its settings file names.
             if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -312,7 +308,10 @@ impl Provider {
                         "Provider discovery normalization unavailable",
                     )
                 })?;
-            crate::facts::save_listing(provider, &models);
+            // The saved listing is everyone's; one person's own provider stays out of it.
+            if provider != ProviderId::CUSTOM {
+                crate::facts::save_listing(provider, &models);
+            }
             Ok(json!({"models":models,"provider_acceptance_verified":false}))
         };
         tokio::select! {
@@ -326,7 +325,7 @@ impl Provider {
     pub(super) async fn send_compatible(
         &self,
         body: Value,
-        configured_endpoint: &str,
+        wire: &Wire,
         api_key: &str,
         response_start: Duration,
         delta: mpsc::Sender<String>,
@@ -334,14 +333,11 @@ impl Provider {
         meter: &CallMeter,
     ) -> Result<Value> {
         #[cfg(not(any(test, feature = "test-support")))]
-        let endpoint = configured_endpoint;
+        let endpoint = wire.endpoint.as_str();
         #[cfg(any(test, feature = "test-support"))]
-        let endpoint = self
-            .responses_endpoint
-            .as_deref()
-            .unwrap_or(configured_endpoint);
+        let endpoint = self.responses_endpoint.as_deref().unwrap_or(&wire.endpoint);
         let request = self
-            .client
+            .client_for(wire)
             .post(endpoint)
             .bearer_auth(api_key)
             .header("Accept", "text/event-stream")

@@ -25,6 +25,8 @@ Failures nobody files by hand reach the tracker through the same `file_detected`
   choice is not their consent. Turning the ability off stops counting at once, including
   failures queued but not yet filed. A failure that cannot be matched to an account, or whose
   ability state cannot be read, is not counted.
+- Failed calls and tests of a person's own Custom provider ([model providers](../model-providers.md))
+  are never filed, whoever's they are.
 - Nothing about the account is stored: it stays in memory until the filing decides, and every
   entry and occurrence is the system's (`created_by` `system`, no chat id). The ability's
   description on the Abilities page says this before it is turned on.

@@ -28,6 +28,8 @@ pub(super) struct Wire {
     pub(super) models_dev: String,
     /// What its listing puts before each model id.
     listing_prefix: String,
+    /// One person named this address, so it is reached only where it is a public one.
+    pub(super) public_only: bool,
 }
 
 impl Wire {
@@ -43,6 +45,23 @@ impl Wire {
                     FailureKind::ModelUnavailable,
                     false,
                     "This model's provider has no usable settings file",
+                )
+            })
+    }
+
+    /// The format for a call with the credential `tokens`: a provider one person describes
+    /// themselves has its address and format in there, every other one in its settings file.
+    pub(super) fn with(provider: ProviderId, tokens: &Value) -> Result<Self> {
+        if provider != ProviderId::CUSTOM {
+            return Self::of(provider);
+        }
+        crate::custom::Custom::saved(tokens)
+            .and_then(|custom| Self::from_file(&custom.file()))
+            .ok_or_else(|| {
+                typed_failure(
+                    FailureKind::InvalidCredentials,
+                    false,
+                    "This model's own provider has no saved address; enter its address and key again",
                 )
             })
     }
@@ -68,6 +87,7 @@ impl Wire {
             adaptive_thinking: file.adaptive_thinking,
             models_dev: file.models_dev.clone().unwrap_or_default(),
             listing_prefix: file.listing_prefix.clone().unwrap_or_default(),
+            public_only: file.provider == ProviderId::CUSTOM,
         })
     }
 
@@ -106,7 +126,7 @@ impl Wire {
 }
 
 /// Scheme, host and any unusual port of `address`.
-fn origin(address: &str) -> Option<String> {
+pub(crate) fn origin(address: &str) -> Option<String> {
     let origin = reqwest::Url::parse(address).ok()?.origin();
     origin.is_tuple().then(|| origin.ascii_serialization())
 }

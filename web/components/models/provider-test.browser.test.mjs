@@ -4,7 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 // The add-model form's Test row: which providers have it, what it sends, its result, and the
-// "Not tested" mark in the provider list, on desktop and phone. Stubbed adapter; nothing leaves the page.
+// "Not tested" mark in the provider list, and a provider of the person's own (Custom), on desktop and phone. Stubbed adapter; nothing leaves the page.
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
@@ -36,10 +36,10 @@ try{
      {name:'Reply',result:'failed',detail:'The provider rejected the request because one of its fields is not supported there'}]},
     {passed:true,untested:false,reported:false,steps:[{name:'Model list',result:'passed',detail:'1 models'},{name:'Reply',result:'passed',detail:'Answered'},{name:'Tool call',result:'passed',detail:'Used a tool'}]}];
    const adapter={loadPresets:async()=>presets,loadConfig:async()=>({roster:[],role_assignments:{}}),
-    fetchModels:async()=>({models:[{id:'model-a',name:'model-a',text_capable:true}]}),
-    fetchModelInfo:async()=>({}),fetchModelUsage:async()=>({}),saveRoster:async()=>({}),
+    fetchModels:async input=>{window.asked=input;if(input.provider==='custom')throw Error('No usable list');return {models:[{id:'model-a',name:'model-a',text_capable:true}]};},
+    fetchModelInfo:async()=>({}),fetchModelUsage:async()=>({}),saveRoster:async({providers})=>{window.saved=providers.map(p=>({...p}));providers.forEach((p,i)=>{p.entry_id=p.entry_id||'saved-'+i;});return {providers};},
     testProvider:async input=>{window.sent.push(input);return window.answers.shift();}};
-   window.table=mountModelTable(document.getElementById('host'),{adapter,agentLocalRoster:true,fetchFn:async()=>new Response('{}')});
+   window.table=mountModelTable(document.getElementById('host'),{adapter,agentLocalRoster:true,catalogOnly:true,inlineCatalogAdd:true,manualModelEntry:true,fetchFn:async()=>new Response('{}')});
    await window.table.reload();
    window.choose=id=>{const sel=[...document.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value==='fresh'));
     sel.value=id;sel.dispatchEvent(new Event('change'));};
@@ -74,6 +74,34 @@ try{
   await page.waitForFunction(()=>/This provider works/.test(document.querySelector('.ac-provider-test').textContent));
   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('option')].find(o=>o.value==='fresh').textContent),'Fresh',label+': a passed test lifts the mark');
   if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/provider-test-${label}-passed.png`});
+  // A provider of the person's own: its address and format are asked, any model name can be typed.
+  await page.evaluate(()=>{window.answers=[{passed:true,untested:false,reported:false,steps:[{name:'Reply',result:'passed',detail:'Answered'}]}];window.choose('_custom');});
+  const style=page.locator('.list-row',{hasText:'API style'}).locator('select');
+  await style.waitFor();
+  assert.match(await text.textContent(),/You have not tested this provider yet.*Enter a base URL first/);
+  await page.evaluate(()=>{const set=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
+   set([...document.querySelectorAll('.list-row')].find(r=>r.textContent.startsWith('Base URL')).querySelector('input'),'https://llm.example.com/v1/');
+   set(document.querySelector('input[aria-label="API key"]'),'fixture-own');});
+  await style.evaluate(s=>{s.value='anthropic';s.dispatchEvent(new Event('change'));});
+  await page.waitForFunction(()=>window.asked.provider==='custom'&&window.asked.api_style==='anthropic');
+  assert.equal(await page.evaluate(()=>window.asked.base_url),'https://llm.example.com/v1');
+  await page.evaluate(()=>{const search=document.querySelector('.ac-model-search,input[placeholder*="odel"]');search.value='own-model';search.dispatchEvent(new Event('input'));});
+  const typed=page.locator('.ac-model-item',{hasText:'own-model'}).first();
+  await typed.waitFor();await typed.evaluate(n=>n.click());
+  await page.waitForFunction(()=>!document.querySelector('.ac-provider-test button').disabled);
+  await press();
+  await page.waitForFunction(()=>/This provider works/.test(document.querySelector('.ac-provider-test').textContent));
+  const custom={base_url:'https://llm.example.com/v1',api_style:'anthropic'};
+  assert.deepEqual(await page.evaluate(()=>window.sent.at(-1)),{provider:'custom',api_key:'fixture-own',model:'own-model',custom});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,label+': no sideways page scroll with Custom');
+  if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/custom-${label}.png`,fullPage:true});
+  await page.evaluate(()=>document.querySelector('.ac-model-inline-plus').click());
+  await page.waitForFunction(()=>window.saved?.length);
+  const {provider,base_url,api_style,model,untested}=await page.evaluate(()=>window.saved[0]);
+  assert.deepEqual({provider,base_url,api_style,model,untested},{provider:'custom',...custom,model:'own-model',untested:false});
+  // Any other provider has its format in its file.
+  await page.evaluate(()=>window.choose('fresh'));
+  await style.waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
   await context.close();
  }

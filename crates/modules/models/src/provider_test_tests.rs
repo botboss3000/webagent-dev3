@@ -66,6 +66,20 @@ async fn answer(fake: Fake, body: Value) -> impl IntoResponse {
 }
 
 async fn test_against(fake: Fake, listing: StatusCode, model: &str) -> Outcome {
+    let file = crate::providers::file(ProviderId::OPENROUTER)
+        .unwrap()
+        .unwrap();
+    let tokens = crate::provider::keyed(file.provider, "fixture-key").unwrap();
+    test_of(&file, &tokens, fake, listing, model).await
+}
+
+async fn test_of(
+    file: &File,
+    tokens: &Value,
+    fake: Fake,
+    listing: StatusCode,
+    model: &str,
+) -> Outcome {
     let rows = json!({"data":[{"id":"vendor/model"}]});
     let list = move || async move { (listing, Json(rows)) };
     let reply = move |Json(body): Json<Value>| answer(fake, body);
@@ -74,12 +88,7 @@ async fn test_against(fake: Fake, listing: StatusCode, model: &str) -> Outcome {
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = crate::transport::Provider::for_test(format!("http://{address}/"));
-    let file = crate::providers::file(ProviderId::OPENROUTER)
-        .unwrap()
-        .unwrap();
-    let outcome = run(&client, &Linked, &file, "fixture-key", model, &Rows)
-        .await
-        .unwrap();
+    let outcome = run(&client, &Linked, file, tokens, model, &Rows).await;
     server.abort();
     outcome
 }
@@ -96,6 +105,18 @@ async fn a_working_provider_passes_with_or_without_a_model_list() {
     let no_list = test_against(Fake::Works, StatusCode::NOT_IMPLEMENTED, "typed-model").await;
     assert!(no_list.passed && no_list.cause.is_none());
     assert_eq!(results(&no_list), ["skipped", "passed", "passed"]);
+}
+
+#[tokio::test]
+async fn a_persons_own_provider_is_tested_and_its_models_stay_theirs() {
+    let own = crate::custom::Custom {
+        base_url: "https://llm.example.com/v1".into(),
+        api_style: ApiStyle::Openai,
+    };
+    let (file, tokens) = (own.file(), own.keyed("fixture-key"));
+    let works = test_of(&file, &tokens, Fake::Works, StatusCode::OK, "vendor/model").await;
+    assert!(works.passed, "{:?}", works.steps);
+    assert!(crate::facts::reported(ProviderId::CUSTOM).is_empty());
 }
 
 #[tokio::test]

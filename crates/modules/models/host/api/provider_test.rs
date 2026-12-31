@@ -43,6 +43,10 @@ impl webagent_models::transport::Projection for Engine<'_> {
 /// most one a day; a passed test resolves the provider's entries. Neither names the tester.
 /// Returns whether a problem was reported.
 async fn tell_administrators(app: &App, tested: &Tested) -> anyhow::Result<bool> {
+    // One person's own provider is their business.
+    if tested.file.provider == webagent_models::provider::ProviderId::CUSTOM {
+        return Ok(false);
+    }
     let provider = tested.file.provider.as_str();
     let place = format!("provider test {provider}: ");
     if tested.outcome.passed {
@@ -96,4 +100,71 @@ async fn tell_administrators(app: &App, tested: &Tested) -> anyhow::Result<bool>
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{response::IntoResponse, routing::get, Router};
+    use webagent_models::provider::ProviderId;
+
+    /// A provider that lists one model, answers, and uses the tool it is offered.
+    async fn works(Json(body): Json<Value>) -> impl IntoResponse {
+        let delta = if body["tools"].is_array() {
+            let name = body["tools"][0]["function"]["name"].clone();
+            json!({"tool_calls":[{"index":0,"id":"c","function":{"name":name,"arguments":"{}"}}]})
+        } else {
+            json!({"content":"OK"})
+        };
+        let event = json!({"choices":[{"delta":delta,"finish_reason":"stop"}]});
+        let body = format!("data: {event}\n\ndata: [DONE]\n\n");
+        ([("content-type", "text/event-stream")], body)
+    }
+
+    /// Only the tester learns how their own provider did: its mark goes for them alone, and
+    /// administrators hear nothing.
+    #[tokio::test]
+    async fn an_own_provider_is_tested_for_its_owner_alone() {
+        let (_root, mut app) = crate::runtime_tests::fixture().await;
+        let list = || async { Json(json!({"data":[{"id":"own-model"}]})) };
+        let service = Router::new().route("/", get(list).post(works));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+        app.provider = crate::provider::Provider::for_test(format!("http://{address}/"));
+        let input = |provider: ProviderId, custom: Value| -> Input {
+            serde_json::from_value(
+                json!({"provider":provider,"api_key":concat!("fixture-", "value"),
+                "model":"own-model","custom":custom}),
+            )
+            .unwrap()
+        };
+        let own = json!({"base_url":"https://llm.example.com/v1","api_style":"openai"});
+        let run = |input: Input| {
+            provider_test(
+                State(app.clone()),
+                Extension(json!({"_user_id":"admin"})),
+                Json(input),
+            )
+        };
+        for refused in [
+            input(ProviderId::CUSTOM, Value::Null),
+            input(ProviderId::OPENROUTER, own.clone()),
+            input(
+                ProviderId::CUSTOM,
+                json!({"base_url":"http://llm.example.com/v1","api_style":"openai"}),
+            ),
+        ] {
+            assert!(run(refused).await.is_err());
+        }
+        let Json(result) = run(input(ProviderId::CUSTOM, own)).await.unwrap();
+        assert_eq!(
+            [&result["passed"], &result["untested"], &result["reported"]],
+            [&json!(true), &json!(false), &json!(false)],
+            "{result}"
+        );
+        let issues = Issues::open(&app.store.root).await.unwrap();
+        let table = issues.table().await.unwrap().to_string();
+        assert!(!table.contains("example.com") && !table.contains("provider test"));
+    }
 }

@@ -14,6 +14,7 @@ pub mod account_catalog;
 pub mod backup_policy;
 pub mod catalog_switch;
 pub mod compaction;
+pub mod custom;
 pub mod decision;
 pub mod discovery;
 pub mod facts;

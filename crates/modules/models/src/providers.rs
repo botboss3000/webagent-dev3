@@ -317,6 +317,18 @@ impl Provider {
             untested: false,
         }
     }
+    /// What a file would say about a provider one person describes themselves: nothing is known
+    /// of it but its address and format, so nothing optional is sent.
+    pub(crate) fn custom(base_url: &str, api_style: ApiStyle) -> Self {
+        Self {
+            name: "Custom".into(),
+            base_url: base_url.to_owned(),
+            api_style: Some(api_style),
+            adaptive_thinking: false,
+            error: None,
+            ..Self::broken(ProviderId::CUSTOM, String::new())
+        }
+    }
     /// The address and request format of a provider described by its file alone.
     fn validate_format(&self) -> Result<()> {
         if !self.provider.is_configured() {
@@ -455,7 +467,7 @@ impl Provider {
 const RESERVED: [&str; 3] = ["custom", "my_models", "webagent_catalog"];
 
 /// Whether `base` can be called: a public HTTPS address, or with `private` any address.
-fn address(base: &str, private: bool) -> bool {
+pub(crate) fn address(base: &str, private: bool) -> bool {
     let Ok(url) = reqwest::Url::parse(base) else {
         return false;
     };
@@ -673,9 +685,20 @@ pub struct ContextLimit {
     pub source: &'static str,
 }
 
+impl ContextLimit {
+    const UNKNOWN: Self = Self {
+        tokens: UNKNOWN_CONTEXT as usize,
+        full: None,
+        source: "unknown",
+    };
+}
+
 /// The context limit (input plus output) for a model; `UNKNOWN_CONTEXT` when no source gives
 /// one, `None` for a provider without a file.
 pub fn context_limit(provider: ProviderId, model: &str) -> Option<ContextLimit> {
+    if provider == ProviderId::CUSTOM {
+        return Some(ContextLimit::UNKNOWN);
+    }
     let file = file(provider).ok().flatten()?;
     let facts = crate::facts::reported(provider);
     let find = |rows: &[Model]| rows.iter().find(|row| row.id == model).cloned();
@@ -690,11 +713,7 @@ pub fn context_limit(provider: ProviderId, model: &str) -> Option<ContextLimit> 
             full: Some(usize::try_from(full).ok()?),
             source,
         },
-        None => ContextLimit {
-            tokens: UNKNOWN_CONTEXT as usize,
-            full: None,
-            source: "unknown",
-        },
+        None => ContextLimit::UNKNOWN,
     })
 }
 

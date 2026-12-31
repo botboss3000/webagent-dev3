@@ -11,7 +11,7 @@ import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
 import { createProviderTest } from './provider-test.js';
-import { optionText } from './provider-presets.js';
+import { CUSTOM, optionText } from './provider-presets.js';
 import { mountBridgeComputers, createPairingPrompt, confirmRevoke, computerState, routeWarningBadge, routeLabel } from './bridge-computers.js';
 import { openPopover } from '../popover/popover.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
@@ -412,7 +412,10 @@ export function mountModelTable(host, opts = {}) {
   const showsProviderDetails = (p) => catalogOnly || !isCatalogRow(p);
   // A row's provider as its details name it: catalog rows read as the WebAgent Catalog.
   const rowProviderName = (p) => (isCatalogRow(p) && !showsProviderDetails(p) ? catalogProviderName()
-    : (S.presets?.[p.provider]?.name || p.provider || 'custom'));
+    : p.provider === 'custom' ? customName(p) : (S.presets?.[p.provider]?.name || p.provider || 'custom'));
+  // OWN-PROVIDER: only its owner is sent the address, so only they see which one it is.
+  const hostOf = (address) => (URL.canParse(address || '') ? new URL(address).host : address || '');
+  const customName = (p) => (p.api_style ? `${CUSTOM.name}: ${optionText({ name: hostOf(p.base_url), untested: p.untested })}` : CUSTOM.name);
   const accountsOf = (p) => modelAccounts(p, S.bridgeClients || []);
   // Level 1 — the model name. A catalog row shows the catalog's alias; a BYO row
   // shows its real model id. A blank catalog alias shows the neutral label below
@@ -629,6 +632,15 @@ export function mountModelTable(host, opts = {}) {
   urlRow.appendChild(urlCtrl);
   table.appendChild(urlRow);
 
+  // OWN-PROVIDER: the person's own provider has no settings file, so its request format is asked here.
+  const styleRow = createSelectRow(table, { title: 'API style', options: [['openai', 'OpenAI'], ['anthropic', 'Claude']] });
+  styleRow.row.classList.add('ac-model-cfg-row', 'list-item-static');
+  styleRow.control.parentElement.classList.add('ac-model-cfg-control');
+  const customProvider = () => (S.currentProvider === '_custom'
+    ? { base_url: urlInput.value.trim().replace(/\/+$/, ''), api_style: styleRow.control.value } : null);
+  // The own providers that passed a test since the page opened, or before the server listed them.
+  const testedCustom = new Set();
+
   // API Key row
   const keyRow = document.createElement('div');
   keyRow.className = 'list-row cfr-row ac-model-cfg-row list-item-static';
@@ -779,10 +791,16 @@ export function mountModelTable(host, opts = {}) {
   table.appendChild(savedKeyRow);
   // PROVIDER-TEST: a passed test lifts the provider's "Not tested" mark for everyone.
   const providerTest = createProviderTest({
-    state: () => ({ preset: catalogReadOnly ? null : S.presets?.[S.currentProvider], provider: S.currentProvider,
-      api_key: keyInput.value.trim(), model: S.selectedModel }),
+    state: () => {
+      const custom = customProvider();
+      return {
+        preset: catalogReadOnly ? null : custom ? { ...CUSTOM, untested: !testedCustom.has(JSON.stringify(custom)) } : S.presets?.[S.currentProvider],
+        input: { provider: custom ? 'custom' : S.currentProvider, api_key: keyInput.value.trim(), model: S.selectedModel, ...(custom ? { custom } : {}) },
+      };
+    },
     run: adapter.testProvider,
-    onTested: (provider, untested) => {
+    onTested: ({ provider, custom }, untested) => {
+      if (custom && !untested) testedCustom.add(JSON.stringify(custom));
       const preset = S.presets?.[provider];
       if (!preset) return;
       preset.untested = untested;
@@ -1239,7 +1257,7 @@ export function mountModelTable(host, opts = {}) {
     providerTest.refresh();
     modelDd.innerHTML = '';
     const manualRow = inlineCatalogAdd && opts.manualModelEntry && !listProvider()
-      && !isSubscriptionProvider() && !!S.currentProvider && S.currentProvider !== '_custom';
+      && !isSubscriptionProvider() && !!S.currentProvider;
     const manualId = manualRow ? modelSearch.value.trim() : '';
     if (!S.allModels.length && !manualRow) {
       modelDd.innerHTML = '<div class="ac-model-results-empty">Models will appear here when available.</div>';
@@ -1544,14 +1562,14 @@ export function mountModelTable(host, opts = {}) {
     // appear in the user's Available models flow, regardless of provider.
     if (userCatalog) freeBtn.style.display = 'none';
     if (userCatalog && listProvider()) {
-      [urlRow, keyRow, bridgeClientRow, savedKeyRow, subscriptionRow].forEach(row => { row.hidden = true; row.style.display = 'none'; });
+      [urlRow, styleRow.row, keyRow, bridgeClientRow, savedKeyRow, subscriptionRow].forEach(row => { row.hidden = true; row.style.display = 'none'; });
       return;
     }
     if (!userCatalog) freeBtn.style.display = '';
     if (catalogReadOnly) {
       // This helper is also called after the initial catalog hide pass. Keep it
       // from restoring Base URL/API Key while reconciling subscription state.
-      [urlRow, keyRow, bridgeClientRow, savedKeyRow, subscriptionRow].forEach(row => { row.hidden = true; row.style.display = 'none'; });
+      [urlRow, styleRow.row, keyRow, bridgeClientRow, savedKeyRow, subscriptionRow].forEach(row => { row.hidden = true; row.style.display = 'none'; });
       return;
     }
     const subscription = isSubscriptionProvider();
@@ -1565,7 +1583,7 @@ export function mountModelTable(host, opts = {}) {
     const vaultName = !subscription ? 'your personal' : subscriptionScope === 'agent' ? "this agent's" : subscriptionScope === 'platform' ? "the app's" : 'your personal';
     saveCredentialBtn.title = `Save this validated credential to ${vaultName} vault`;
     updateCredentialSaveState();
-    [urlRow, keyRow, savedKeyRow, subscriptionRow].forEach(row => { row.hidden = false; });
+    [urlRow, styleRow.row, keyRow, savedKeyRow, subscriptionRow].forEach(row => { row.hidden = false; });
     // A bridge's base URL is fixed by its provider; its key is the generated link token.
     const bridge = isBridgeProvider();
     bridgeClientRow.hidden = !bridge;
@@ -1574,6 +1592,7 @@ export function mountModelTable(host, opts = {}) {
     keyRow.querySelector('.list-title').textContent = bridge ? 'Link token' : 'API Key';
     const keyless = subscription || bridge || isRelayProvider();
     urlRow.style.display = keyless ? 'none' : '';
+    styleRow.row.style.display = customProvider() ? '' : 'none';
     keyRow.style.display = keyless ? 'none' : '';
     // No named-key library on this page (for example the admin Model Catalog): hide the row.
     savedKeyRow.style.display = keyless || !adapter.listCredentials ? 'none' : '';
@@ -1730,7 +1749,7 @@ export function mountModelTable(host, opts = {}) {
   subscriptionConnect.addEventListener('click', startSubscriptionLogin);
   async function loadModels() {
     const revision = ++modelLoadRevision;
-    const provider = S.currentProvider === '_custom' ? '' : S.currentProvider;
+    const provider = currentCredentialProvider(), custom = customProvider();
     const key = keyInput.value.trim();
     const base = urlInput.value.trim() || S.presets[S.currentProvider]?.base_url || '';
     const platformCatalog = userCatalog && listProvider();
@@ -1740,10 +1759,14 @@ export function mountModelTable(host, opts = {}) {
       renderModelDropdown(modelSearch.value.toLowerCase());
       return;
     }
+    if (custom && !custom.base_url) {
+      setModelStatus('Enter a base URL to see available models.');
+      return;
+    }
     setModelStatus('Loading models…');
     setAddBusy(true);
     try {
-      const data = await fetchModels({ provider, api_key: key, base_url: base,
+      const data = await fetchModels({ provider, api_key: key, base_url: base, ...custom,
         entry_id: isSubscriptionProvider() ? matchingSubscriptionRow()?.entry_id : undefined });
       if (revision !== modelLoadRevision) return;
       if (!data || data.error) {
@@ -1895,7 +1918,7 @@ export function mountModelTable(host, opts = {}) {
       credentialSelect.appendChild(placeholder);
       matches.forEach((credential) => {
         const option = document.createElement('option'); option.value = credential.label;
-        option.textContent = `${credential.label}${credential.credential_email ? ` (${credential.credential_email})` : ''}${credential.credential_suffix ? ` (••••${credential.credential_suffix})` : ''}`;
+        option.textContent = `${credential.label}${credential.api_style ? ` (${hostOf(credential.base_url)})` : ''}${credential.credential_email ? ` (${credential.credential_email})` : ''}${credential.credential_suffix ? ` (••••${credential.credential_suffix})` : ''}`;
         credentialSelect.appendChild(option);
       });
       credentialSelect.hidden = false;
@@ -1935,6 +1958,7 @@ export function mountModelTable(host, opts = {}) {
       keyInput.value = data.api_key;
       credentialLabelInput.value = credential.label || '';
       if (credential.base_url) urlInput.value = credential.base_url;
+      if (credential.api_style) styleRow.control.value = credential.api_style;
       credentialSelect.hidden = true; credentialSelect.value = '';
       keyInput.dispatchEvent(new Event('input', { bubbles: true }));
       if (credential.base_url) urlInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1951,7 +1975,7 @@ export function mountModelTable(host, opts = {}) {
     advToggle._credentialPulseT = setTimeout(() => advToggle.classList.remove('ac-model-credential-pulse'), 1800);
   }
   function credentialFingerprint() {
-    return JSON.stringify([S.currentProvider, urlInput.value.trim(), keyInput.value.trim()]);
+    return JSON.stringify([S.currentProvider, urlInput.value.trim(), styleRow.control.value, keyInput.value.trim()]);
   }
   function updateCredentialSaveState() {
     saveCredentialBtn.disabled = isSubscriptionProvider()
@@ -1971,7 +1995,7 @@ export function mountModelTable(host, opts = {}) {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               label: 'Credential validation', provider: currentCredentialProvider(),
-              base_url: urlInput.value.trim(), api_key: keyInput.value.trim(),
+              base_url: urlInput.value.trim(), ...customProvider(), api_key: keyInput.value.trim(),
             }),
           },
         ));
@@ -2011,10 +2035,10 @@ export function mountModelTable(host, opts = {}) {
     const provider = currentCredentialProvider();
     if (!apiKey || validatedCredential !== credentialFingerprint()) return setModelStatus('Enter and validate the provider credential before saving.');
     if (!provider || LIST_PROVIDERS.has(provider) || isSubscriptionProvider()) return setModelStatus('Select an API-key provider before saving.');
-    const label = credentialLabelInput.value.trim() || `${S.presets[provider]?.name || provider} key`;
+    const label = credentialLabelInput.value.trim() || `${provider === 'custom' ? hostOf(urlInput.value.trim()) : S.presets[provider]?.name || provider} key`;
     saveCredentialBtn.disabled = true;
     try {
-      const data = await saveSavedCredential({ label, provider, base_url: urlInput.value.trim(), api_key: apiKey });
+      const data = await saveSavedCredential({ label, provider, base_url: urlInput.value.trim(), ...customProvider(), api_key: apiKey });
       flashCheck(credentialSaveCheck, SAVED);
       pulseAdvancedCredential();
       setModelStatus(`Saved credential “${data?.credential?.label || label}”.`, true);
@@ -3714,6 +3738,8 @@ export function mountModelTable(host, opts = {}) {
       // Persisted IDs are owned by the server. `_uid` is the only client-side row
       // identity; adapters hydrate `entry_id` into this same object after save.
       const newP = { entry_id: platformCatalog ? S.selectedModel : (subscription && pendingSubscriptionRow?.entry_id ? pendingSubscriptionRow.entry_id : ''), connection_id: subscriptionConnection?.connection_id || '', catalog_source_id: platformCatalog ? S.selectedModel : '', display_name: requestedName, provider, auth_mode: subscription ? 'chatgpt' : 'api_key', base_url: platformCatalog ? '' : (subscription ? 'codex://chatgpt' : baseUrl), api_key: platformCatalog ? '' : apiKey, model: free ? 'openrouter/free' : S.selectedModel, catalog_origin: platformCatalog && provider === 'webagent_catalog' ? 'platform' : 'byo', catalog_name: platformCatalog ? (chosen.catalog_name || chosen.display_name || '') : '', routing_mode: free ? 'openrouter_free' : '', text_capable: free || capText, vision_capable: free ? false : capVision, image_capable: free ? false : capImage, voice_capable: free ? false : capVoice, high_effort_capable: false, credential_scope: subscription ? subscriptionScope : '', credential_configured: subscription ? !!subscriptionConnection?.credential_configured : true, credential_email: subscription ? (subscriptionConnection?.credential_email || '') : '', credential_plan_type: subscription ? (subscriptionConnection?.credential_plan_type || '') : '', _uid: ++S.uid };
+      const custom = customProvider();
+      if (custom) Object.assign(newP, custom, { untested: !testedCustom.has(JSON.stringify(custom)) });
       newP.video_capable = free ? false : !!chosen.video_capable;
       newP.decision_capable = !!chosen.decision_capable;
       if (pendingEffort) newP.default_effort = pendingEffort;
@@ -3794,6 +3820,7 @@ export function mountModelTable(host, opts = {}) {
   });
   keyInput.addEventListener('input', () => { modelLoadRevision++; S.allModels = []; renderModelDropdown(modelSearch.value.toLowerCase()); scheduleCredentialValidation(); scheduleFetch(); scheduleAutosave(keyCheck); });
   urlInput.addEventListener('input', () => { modelLoadRevision++; S.allModels = []; renderModelDropdown(modelSearch.value.toLowerCase()); scheduleCredentialValidation(); scheduleFetch(); scheduleAutosave(urlCheck); });
+  styleRow.control.addEventListener('change', () => urlInput.dispatchEvent(new Event('input')));
   loadCredentialBtn.addEventListener('click', showCredentialPicker);
   saveCredentialBtn.addEventListener('click', saveCurrentCredential);
   credentialSelect.addEventListener('change', () => applySavedCredential(credentialSelect.value));
@@ -3905,13 +3932,16 @@ export function mountModelTable(host, opts = {}) {
         }
       } else {
         for (const [key, preset] of Object.entries(S.presets)) appendProviderOption(key, preset);
-        const custom = document.createElement('option'); custom.value = '_custom'; custom.textContent = 'Custom'; provSel.appendChild(custom);
+        // The Model Catalog takes only providers with a settings file.
+        if (adapter.customProvider !== false) {
+          const custom = document.createElement('option'); custom.value = '_custom'; custom.textContent = 'Custom'; provSel.appendChild(custom);
+        }
       }
 
       S.providerConfigs = cfg.providerConfigs || {};
       S.currentProvider = (cfg.provider && S.presets[cfg.provider])
         ? cfg.provider
-        : (userCatalog && S.presets.webagent_catalog ? 'webagent_catalog' : '_custom');
+        : (userCatalog && S.presets.webagent_catalog ? 'webagent_catalog' : adapter.customProvider === false ? provSel.options[0]?.value || '' : '_custom');
       provSel.value = S.currentProvider;
       urlInput.value = cfg.base_url || '';
       keyInput.value = cfg.api_key || '';
@@ -3954,6 +3984,7 @@ export function mountModelTable(host, opts = {}) {
         // The caller's own saved model, which the row's More menu can delete from My Models.
         own_entry: !!p.own_entry,
         provider: p.provider || 'openrouter', auth_mode: p.auth_mode || (p.provider === 'openai_subscription' ? 'chatgpt' : 'api_key'), base_url: p.base_url || '', api_key: p.api_key || '', model: p.model || '',
+        ...(p.api_style ? { api_style: p.api_style, untested: p.untested === true } : {}),
         decision_capable: !!p.decision_capable, text_capable: p.text_capable !== false, vision_capable: !!p.vision_capable,
         image_capable: !!p.image_capable,
         high_effort_capable: !!p.high_effort_capable, voice_capable: !!p.voice_capable, video_capable: !!p.video_capable,

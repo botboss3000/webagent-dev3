@@ -358,6 +358,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         .as_str()
         .unwrap_or("")
         .to_owned();
+    // One person's own provider says nothing administrators could repair.
+    let own_provider = failure.is_some()
+        && failed_provider == webagent_models::provider::ProviderId::CUSTOM.as_str();
     // Provider failures become detected issues for the run's owner, counted when it is an
     // administrator or has Issue Reporting on (docs/issue-reporting.md, "System failures"):
     // model unavailable and real protocol errors at once, temporary errors past their hourly
@@ -369,7 +372,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
             FailureKind::Transient => Some("temporary"),
             _ => None,
         };
-        if let Some(filed) = filed {
+        if let Some(filed) = filed.filter(|_| !own_provider) {
             webagent_issue_reporting::system::report_provider(
                 &failed_provider,
                 filed,
@@ -560,6 +563,10 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         NextAction::Terminal if resumable => "stopped",
         NextAction::Terminal => "failed",
     });
+    if own_provider && run["status"] == "failed" {
+        // As if already filed, so saving the run files nothing (`failure_to_file`).
+        run["failure_filed"] = json!(true);
+    }
     // A switch to the next alias is silent: the activity group's retry row records it.
     run["error"] = match action {
         NextAction::Retry if offline_resume => json!(format!(
@@ -1144,6 +1151,7 @@ pub fn role_model_failure(
         "limit_wait",
         "retry_rows",
         "_activity_items",
+        "failure_filed",
     ] {
         run[field] = dispatch[field].clone();
     }
@@ -1507,6 +1515,27 @@ mod tests {
             (&json!("paused"), &json!(DATABASE_BUSY))
         );
         assert_eq!(fold["compaction_failover_state"], cursor);
+    }
+
+    /// A failure of a person's own provider ends the run without an issue for administrators; the
+    /// app's own failure on such a run is still filed.
+    #[test]
+    fn an_own_providers_failure_is_marked_as_filed() {
+        let refused = webagent_models::transport::typed_failure(
+            model_selection::FailureKind::InvalidCredentials,
+            false,
+            "refused",
+        );
+        let ended = |provider: &str, error: &anyhow::Error| {
+            let mut run = json!({"id":"r","status":"running","attempt":1,
+                "provider_selection":{"provider":provider,"model":"m"}});
+            model_failure(&mut run, error).unwrap();
+            assert_eq!(run["status"], "failed", "{run}");
+            run["failure_filed"] == true
+        };
+        assert!(ended("custom", &refused));
+        assert!(!ended("openrouter", &refused));
+        assert!(!ended("custom", &sqlx::Error::PoolClosed.into()));
     }
 
     /// A run with a Compaction plan of two models, pinned as admission pins it.
