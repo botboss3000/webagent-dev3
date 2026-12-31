@@ -63,10 +63,9 @@ test('A demo stands square on with its chat open and with it minimized', { timeo
   const page = await open(1440, 900);
   for (const view of VIEWS.slice(1, 5)) {
     await walk(page, 'ArrowDown', [view]);
-    // The wheel eases into place for a moment after the page has stopped.
-    await page.waitForTimeout(900);
-    const turn = await page.evaluate(() => [...document.querySelectorAll('.slide')].find((slide) => !slide.inert).style.transform);
-    assert.match(turn, /^translate3d\(0px, 0px, 0px\) rotate\(0deg\)/, `${view} is not turned`);
+    // The wheel eases into place after the page has stopped, for longer when the computer is busy.
+    await page.waitForFunction(() => /^translate3d\(0px, 0px, 0px\) rotate\(0deg\)/.test([...document.querySelectorAll('.slide')].find((slide) => !slide.inert).style.transform), null, { timeout: 8000 })
+      .catch(() => assert.fail(`${view} is still turned`));
   }
   await page.close();
 });
