@@ -68,10 +68,8 @@
 /* The message box is see-through at its edges. */
 .chat-surface:has(> .chat-browser-stage) > .chat-messages { visibility: hidden; }
 /* On a phone the message box of Point (web/pages/agent/browser/point.js) takes the place of the chat's own: never two at once. */
-@media (max-width: 800px) {
-  .chat-browser-stage:has(.agent-browser-comment.is-shown) { bottom: 0 !important; }
-  .chat-surface:has(> .chat-browser-stage .agent-browser-comment.is-shown) > #composer { visibility: hidden; }
-}
+.chat-browser-stage[data-narrow]:has(.agent-browser-comment.is-shown) { bottom: 0 !important; }
+.chat-surface:has(> .chat-browser-stage[data-narrow] .agent-browser-comment.is-shown) > #composer { visibility: hidden; }
 .chat-browser-head { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 8px 0 16px; }
 .chat-browser-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
 .chat-browser-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -82,3 +80,10 @@
 .chat-browser-body .agent-browser-bar { gap: 0; }
 .chat-browser-body .agent-browser-foot { padding: 0 8px 4px 16px; }
 .chat-browser-body .agent-browser-stage { border-inline: 0; border-radius: 0; }
+.chat-browser-stage[data-narrow] .agent-browser-bar > [aria-label="Forward"]:disabled { display: none; } /* room for the address */
+/* A low window, such as a small chat on a website: Close stands in the bar, and a line below only when it says something. */
+.chat-browser-stage[data-short] .chat-browser-head { position: absolute; top: 0; right: 0; z-index: 1; padding: 0 8px 0 0; }
+.chat-browser-stage[data-short] .chat-browser-name { display: none; }
+.chat-browser-stage[data-short] .agent-browser-bar { padding-right: 52px; }
+.chat-browser-stage[data-short] .agent-browser-foot > .btn-quiet { display: none; }
+.chat-browser-stage[data-short] .agent-browser-foot:not(:has(> .agent-browser-status:not(:empty), > .btn:not(.btn-quiet, [hidden]))) { display: none; }

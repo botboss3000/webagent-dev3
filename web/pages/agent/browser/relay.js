@@ -4,6 +4,8 @@
 
 const HOP = '/api/v3/browser/page/hop';
 const SOCKET = '/api/v3/browser/page/socket';
+/** Where the chat on a website connects: its ticket alone admits it, since it has no cookie. */
+const LIVE = '/api/v3/browser/page/live';
 /** Requests at once; the server takes 48 from one person, so this leaves room for a second window. */
 const AT_ONCE = 24;
 const encoder = new TextEncoder();
@@ -41,10 +43,12 @@ async function unpack(data, name) {
  * hears that the app itself no longer lets this person browse here; `log(text)` keeps a line.
  * `mayVisit(url, from)` resolves null for a visit that must not be sent, else { frame }: whether it is for
  * a part of a page; `from` is the address that redirected to it. `chats()` lists the chats whose sites
- * count, for the server's own check, and `onNotAllowed()` hears that it refused a visit.
+ * count, for the server's own check, and `onNotAllowed()` hears that it refused a visit. In the chat on a
+ * website `signIn` is { token, renew(used) }: that chat's sign-in, sent as a header and never in an address,
+ * and how to get the next one ('' for none). Without it the app's cookie and CSRF token are used.
  */
-export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => ({ frame: false }), chats = () => [], onNotAllowed = () => {} }) {
-  let token = '';
+export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => ({ frame: false }), chats = () => [], onNotAllowed = () => {}, signIn = null }) {
+  let token = signIn?.token ?? '';
   let reading = null;
   let quietUntil = 0;
   /** What came back for each visited address: { method, status, problem }. */
@@ -73,15 +77,19 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
   }
   const leave = () => { const next = line.shift(); if (next) next(); else going--; };
 
-  /** Reads the sign-in's CSRF token; not again for 10 seconds after a read that found nothing new. */
+  const readNew = () => (signIn ? signIn.renew(token)
+    : fetch('/api/v3/auth/me', { cache: 'no-store' }).then((answer) => (answer.ok ? answer.json() : {})).then((me) => me.csrf_token));
+  const signed = () => (signIn ? { authorization: 'Bearer ' + token } : { 'x-csrf-token': token });
+  const refused = ({ status }) => status === 401 || status === 403;
+
+  /** Reads the sign-in's CSRF token, or the next sign-in; not again for 10 seconds after a read that found nothing new. */
   function readToken() {
     if (!reading && performance.now() < quietUntil) return Promise.resolve();
-    reading ??= fetch('/api/v3/auth/me', { cache: 'no-store' })
-      .then((answer) => (answer.ok ? answer.json() : {}))
-      .catch(() => ({}))
-      .then((me) => {
-        if (!me.csrf_token || me.csrf_token === token) quietUntil = performance.now() + 10_000;
-        token = me.csrf_token || token;
+    reading ??= readNew()
+      .catch(() => '')
+      .then((next) => {
+        if (!next || next === token) quietUntil = performance.now() + 10_000;
+        token = next || token;
         reading = null;
       });
     return reading;
@@ -90,16 +98,17 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
   /** One request to the app. A token changed elsewhere is read again and the request sent once more. */
   async function send(path, type, body, signal) {
     const attempt = () => fetch(path, {
-      method: 'POST', body, signal, cache: 'no-store',
-      headers: { 'content-type': type, 'x-browser-agent': agent, 'x-csrf-token': token },
+      method: 'POST', body, signal, cache: 'no-store', credentials: signIn ? 'omit' : 'same-origin',
+      headers: { 'content-type': type, 'x-browser-agent': agent, ...signed() },
     });
     if (!token) await readToken();
     const used = token;
     let answer = await attempt();
-    if (answer.status === 403 || answer.status === 401) {
-      if (token === used) await readToken();
+    if (refused(answer)) {
+      // A website's sign-in that may not do this is not renewed for it.
+      if (token === used && !(signIn && answer.status === 403)) await readToken();
       if (token && token !== used) answer = await attempt();
-      if (answer.status === 403 || answer.status === 401) onRefused();
+      if (refused(answer)) onRefused();
     }
     return answer;
   }
@@ -199,7 +208,7 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
       if (!answer.ok) throw new Error('refused (' + answer.status + ')');
       const { ticket } = await answer.json();
       if (this.#ended) return;
-      const at = new URL(SOCKET + '?ticket=' + ticket, self.location.href);
+      const at = new URL((signIn ? LIVE : SOCKET) + '?ticket=' + ticket, self.location.href);
       at.protocol = at.protocol.replace('http', 'ws');
       const real = new WebSocket(at, [...protocols]);
       this.#real = real;

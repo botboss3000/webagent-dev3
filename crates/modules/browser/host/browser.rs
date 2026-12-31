@@ -3404,15 +3404,14 @@ mod tests {
         )));
     }
 
-    /// Restricted credentials never read where the person may go.
+    /// An agent's own browser never reads where the person may go, and the chat on a website has no
+    /// use for the app's own live connections, which go by the sign-in cookie.
     #[test]
-    fn page_rules_route_refuses_widget_and_agent_browser_credentials() {
+    fn page_routes_refuse_agent_browser_credentials() {
         use crate::api::credential_routes::{agent_browser_may_read, widget_may};
-        let path = "/api/v3/browser/page/rules";
-        for method in [axum::http::Method::GET, axum::http::Method::POST] {
-            assert!(!widget_may(&method, Some(path)), "{method}");
-        }
-        assert!(!agent_browser_may_read(Some(path)));
+        assert!(!agent_browser_may_read(Some("/api/v3/browser/page/rules")));
+        let connect = Some("/api/v3/browser/page/socket");
+        assert!(!widget_may(&axum::http::Method::GET, connect));
     }
 
     /// Restricted credentials never answer the Allow site panel.

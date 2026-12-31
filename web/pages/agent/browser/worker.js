@@ -47,8 +47,18 @@ function keepFile(name, bytes, url, entry) {
   post('file', { file });
 }
 
+/** The sign-in of a website's chat (relay.js `signIn`), or null in the app. The page has it and renews it. */
+let signIn = null;
+const asking = [];
+const askToken = (used) => new Promise((done) => { asking.push(done); post('token', { used }); });
+
 async function load(name) {
-  const answer = await fetch(ENGINE + name);
+  const get = () => fetch(ENGINE + name, signIn ? { credentials: 'omit', headers: { authorization: 'Bearer ' + signIn.token } } : {});
+  let answer = await get();
+  if (signIn && answer.status === 401) {
+    signIn.token = await askToken(signIn.token) || signIn.token;
+    answer = await get();
+  }
   if (answer.ok) return answer;
   const { error } = await answer.json().catch(() => ({}));
   throw new Error(error || 'The browser could not be loaded.');
@@ -59,12 +69,14 @@ async function start(message) {
   paper = canvas.getContext('2d', { alpha: false });
   view = message.view;
   ({ rules } = message);
+  if (message.website) signIn = { token: message.token, renew: askToken };
   const [modules, fonts] = await Promise.all([
     Promise.all(WASM.map(async (name) => [name, await WebAssembly.compileStreaming(load(name))])),
     Promise.all(FONTS.map(async (name) => new Uint8Array(await (await load(name + '.woff2')).arrayBuffer()))),
   ]);
   relay = createRelay({
     agent: message.agent,
+    signIn,
     log,
     onRefused: () => post('refused'),
     onVisit: (url, headers, bytes) => {
@@ -617,6 +629,7 @@ self.onmessage = async ({ data }) => {
     try { await start(data); } catch (error) { post('failed', { text: error?.message || String(error) }); }
     return;
   }
+  if (data.type === 'token') { asking.shift()?.(data.token); return; }
   if (data.type === 'input') {
     try { input(data); } catch (error) { log('input: ' + error.message); }
     return;

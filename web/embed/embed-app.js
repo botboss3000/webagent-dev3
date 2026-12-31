@@ -19,6 +19,7 @@ import { withPanelClose } from '../chat/widget/window.js';
 import { announceLook } from '../components/appearance/appearance.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
 import { createSuggestionStore } from './triggers.js';
+import { createWidgetBrowser } from './browser.js';
 import { createClosedChat } from './closed-chat.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
 import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
@@ -50,12 +51,13 @@ document.documentElement.dataset.chatWindow = 'yes';
 root.addEventListener('chat:window', (event) => emit('window', event.detail || {}));
 // The grip buttons' places, for the website's window to lay its own drag areas over
 // (chat/widget/window.js): dragging there runs on the website's page. None while the frame is
-// grown for a panel, when the chat no longer fills the frame.
+// grown for a panel, when the chat no longer fills the frame, nor while the browser covers the chat's
+// header: its own buttons stand there (chat/browser/stage.js).
 let zoneKey = '';
 // Set once the frame-panel watch below exists.
 let framePanelsOpen = () => false;
 const sendZones = () => {
-  const rects = framePanelsOpen() ? [] : [...document.querySelectorAll('.chat-window-grip')]
+  const rects = framePanelsOpen() || document.querySelector('.chat-browser-stage') ? [] : [...document.querySelectorAll('.chat-window-grip')]
     .map((node) => node.getBoundingClientRect())
     .filter((box) => box.width > 0 && box.height > 0)
     .map((box) => ({ x: Math.round(box.left), y: Math.round(box.top), w: Math.round(box.width), h: Math.round(box.height) }));
@@ -151,18 +153,27 @@ async function request(path, method = 'GET', body) {
   // A request the sign-in makes itself never waits for that sign-in.
   if ((engaged || method !== 'GET') && !authBusy && !admitting && !refreshing) await ensureAuthenticated();
   if (!credential || Date.now() / 1000 >= expires) throw Error('Type /login to sign in, or send a message to chat as a guest');
+  const used = credential;
+  const who = identity.user_id;
   const response = await fetch('/api/v3' + path, {
-    method, credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + credential },
+    method, credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + used },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const value = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) {
+      // The browser in this chat renews the sign-in too. With a chat open that asks nothing here, so waiting is safe.
+      if (refreshing && root.chatControl) await refreshing;
+      const newer = credential && credential !== used;
+      // Never in the name of somebody else who took over meanwhile.
+      if (newer && identity.user_id === who) return request(path, method, body);
+      if (newer) throw Object.assign(Error('Somebody else signed in to this chat meanwhile'), { status: 401 });
       credential = null;
       clearAssets();
       // Another tab's page loads can retire this credential: reconnect from the resume token.
       if (!authBusy && await refresh()) return request(path, method, body);
       root.disconnectChat?.();
+      browser.end();
       emit('authentication', { connected: false });
     }
     const error = Error(value.error || value.message || `Request failed (${response.status})`);
@@ -236,13 +247,24 @@ const transport = {
   createStream: (url) => createFetchStream(url, { headers: () => ({ Authorization: 'Bearer ' + credential }) }),
   resolveAsset,
   onLogin: (command) => login(command),
-  onRuns: (items) => { noteFinishedRuns(items); runs = items; },
+  onRuns: (items) => { noteFinishedRuns(items); runs = items; browser.runs(items); },
   get me() { return identity; },
   // The owner's welcome (public, only while the widget is enabled); its starters join the
   // suggestion row above the message box instead of a second row.
   welcome: descriptor.welcome || null,
   starterRow: true,
 };
+// The browser in this chat, for a signed-in person whose level has it (docs/browser-page.md).
+const browser = createWidgetBrowser({
+  root, agentId, request, transport, meta: descriptor.agent,
+  signIn: () => (credential && Date.now() / 1000 < expires ? { token: credential, userId: identity.user_id } : null),
+  renew: async () => { if (!authBusy || refreshing) await refresh(); },
+  lost: () => !authBusy && !RESUME_KEYS.some(readKey),
+  openChat: (id) => openSession(id),
+  visible: () => windowOpen(),
+  // Behind the closed window the website's page may say that something is asked, never what or where.
+  asks: (id) => { if (!windowOpen()) { noted = id; emit('attention', { session_id: id, flag: 'needs_input', note: 'The agent asks you something' }); } },
+});
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
 // The chat's sample messages are for the app's preview; the widget starts empty.
 root.querySelector('#chat-messages')?.showTranscript?.([]);
@@ -407,6 +429,7 @@ function adopt(value) {
   credential = value.token;
   expires = value.expires_at;
   identity = { ...value.user, is_admin: false };
+  void browser.person(identity.user_id, value.browser === true);
 }
 
 // The files the chat is drawn from now: the public ones are a visitor's.
@@ -739,6 +762,7 @@ window.addEventListener('pagehide', () => {
   if (windowOpen() && root.dataset.session) closedChat.closed(...asItCloses());
   closedChat.stop();
   wikiReader.destroy();
+  browser.end();
   authWatch?.cancel();
   root.disconnectChat?.();
   clearAssets();

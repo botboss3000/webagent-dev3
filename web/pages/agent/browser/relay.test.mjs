@@ -140,3 +140,22 @@ test('a page with many files asks for a few at a time, and an opened page goes f
   assert.equal(asked.length, 61);
   assert.ok(!asked.includes('https://site.example/dropped'));
 });
+
+test('in the chat on a website each request carries that chat’s sign-in, and the next one once it has run out', async () => {
+  const seen = [];
+  let good = 'first';
+  const used = [];
+  const signIn = { token: 'first', renew: async (old) => { used.push(old); return good; } };
+  const { relay } = made({ signIn });
+  globalThis.fetch = async (path, { headers, credentials } = {}) => {
+    seen.push([path, headers?.authorization, headers?.['x-csrf-token'], credentials]);
+    return headers.authorization === 'Bearer ' + good ? new Response(frame({ status: 200, headers: [] }, 'yes')) : new Response('{}', { status: 401 });
+  };
+  await relay.fetch('https://site.example/');
+  good = 'second';
+  assert.equal(await (await relay.fetch('https://site.example/b')).text(), 'yes');
+  assert.deepEqual(used, ['first']);
+  assert.deepEqual(seen.map(([path, bearer]) => [path, bearer]), [['/api/v3/browser/page/hop', 'Bearer first'], ['/api/v3/browser/page/hop', 'Bearer first'], ['/api/v3/browser/page/hop', 'Bearer second']]);
+  assert.ok(seen.every(([, , csrf]) => csrf === undefined), 'the app’s own sign-in is not touched');
+  assert.equal(seen.some(([path]) => path.includes('auth/me')), false);
+});

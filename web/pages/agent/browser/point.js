@@ -5,7 +5,7 @@
 import { readDraft } from '../../../chat/core/composer-draft.js';
 import { carried, tagText } from '../../../chat/core/pointed.js';
 import { icon } from '../../../components/icon/icon.js';
-import { api } from '../../../shell/api.js';
+import { door } from './door.js';
 import { chatOf } from './page-link.js';
 
 const CROSSHAIR = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
@@ -14,15 +14,16 @@ const MOVE_MS = 60;
 const FOLLOW_MS = 400;
 /** How long an element found again stays outlined. */
 const FOUND_MS = 6000;
-const phone = () => window.matchMedia('(max-width: 800px)').matches;
 const node = (className, tag = 'div', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 const plain = (label, className = 'btn btn-sm') => Object.assign(node(className, 'button', label), { type: 'button' });
 
 /** The chat a comment goes to: its row, or null for a new one. */
-async function chatFor(id) {
-  if (!id) return null;
-  const data = await api(`/sessions/${encodeURIComponent(id)}?view=summary`).catch((error) => { if ([403, 404].includes(error.status)) return null; throw error; });
-  return data?.session ? { ...data.session, id } : null;
+async function chatFor(id, agent) {
+  // A website's chat makes its own new one: it has none to hand the first message to.
+  const none = () => (door().website ? door().request('/sessions', 'POST', { agent_id: agent, client_request_id: crypto.randomUUID(), reuse_draft: true }) : null);
+  if (!id) return none();
+  const data = await door().request(`/sessions/${encodeURIComponent(id)}?view=summary`).catch((error) => { if ([403, 404].includes(error.status)) return null; throw error; });
+  return data?.session ? { ...data.session, id } : none();
 }
 
 /** Puts `words` into a message box. */
@@ -35,8 +36,9 @@ function write({ host }, words) {
 
 /** The agent's message box for the chat `id` ('' for a new one), hidden until it is `shown`. Its messages do not
  *  show, so `say` tells why a chat could not start or open. */
-async function mountBox(agent, id, onSent, say) {
-  const row = await chatFor(id);
+async function mountBox(agent, id, onSent, say, phone) {
+  const row = await chatFor(id, agent);
+  const its = door().chat;
   const host = node('agent-browser-comment');
   host.inert = true; // the chat takes the keyboard when it opens; not while nobody sees it
   host.dataset.chatSecondary = host.dataset.chatLockAgent = 'true';
@@ -56,7 +58,7 @@ async function mountBox(agent, id, onSent, say) {
       parent.append(host);
       const { mountChat } = await import('../../../chat/chat.js');
       // An existing chat keeps its own half-written message; a new one hands the words over as its draft.
-      await mountChat(host, phone() ? 'mobile' : 'desktop', agent, row ? { keepCopy: false } : null, row, null, true);
+      await mountChat(host, its?.mount ?? (phone() ? 'mobile' : 'desktop'), agent, row ? { ...its?.transport, keepCopy: false } : null, row, its?.meta ?? null, true);
       const card = host.querySelector('.chat-surface');
       // A see-through message box would show the website through it.
       const fill = getComputedStyle(card).backgroundColor;
@@ -112,6 +114,9 @@ export function createPoint({ agent, element, stage, client, say }) {
   let making = null;
   let follow = 0;
   let tabChat = '';
+
+  /** Too narrow for a box beside the element: a phone, or a chat of that width (chat/browser/stage.js). */
+  const phone = () => element.closest('.chat-browser-stage')?.hasAttribute('data-narrow') ?? window.matchMedia('(max-width: 800px)').matches;
 
   const ask = (name, args) => client.call(name, args).catch(() => null);
 
@@ -188,7 +193,7 @@ export function createPoint({ agent, element, stage, client, say }) {
     throwAway();
     const mine = making = { id, words };
     mine.done = (async () => {
-      const made = await mountBox(agent, id, (chat) => sent(chat), say);
+      const made = await mountBox(agent, id, (chat) => sent(chat), say, phone);
       if (making !== mine) return null;
       box = made;
       // Given up meanwhile, it is only complete now, and its chat connected: it goes for good.
@@ -255,7 +260,7 @@ export function createPoint({ agent, element, stage, client, say }) {
       open.hidden = false;
       open.onclick = () => {
         open.hidden = true;
-        void import('../../../shell/open-chat.js').then(({ openInChat }) => openInChat(chat)).catch((error) => say(error.message, true));
+        void door().openChat(chat).catch((error) => say(error.message, true));
       };
     });
   }

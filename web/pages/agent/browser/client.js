@@ -1,4 +1,5 @@
 // Starts, watches and stops the browser's worker (worker.js) and keeps its cookies on this device.
+import { door } from './door.js';
 import { forget, forgetAll, keep, readKept } from './store.js';
 
 const HANG_MS = 20_000;
@@ -56,6 +57,7 @@ export class BrowserClient extends EventTarget {
   #picturing = 0;
   #writing = Promise.resolve();
   #ready = false;
+  #closing = false;
 
   constructor(options) {
     super();
@@ -80,12 +82,15 @@ export class BrowserClient extends EventTarget {
     }
     this.#saved ??= await readKept(this.#options.id);
     const tabs = this.#tabs ?? await readTabs(this.#options.id);
-    if (worker !== this.#worker) return;
+    const { website } = door();
+    const token = website ? await door().token() : '';
+    if (worker !== this.#worker || this.#closing) return;
     if (!this.#tabs) for (const { id, picture } of tabs) if (picture) this.#pictures.set(id, picture);
     this.#tabs = tabs.map(({ picture, ...tab }) => tab);
     worker.onmessage = ({ data }) => {
       if (worker !== this.#worker) return;
       if (data.type === 'done') return this.#answered(data);
+      if (data.type === 'token') { void this.#renew(worker, data.used); return; }
       if (data.type === 'ready') { this.#ready = true; this.#guard(); }
       if (data.type === 'state' && !data.state.loading) this.#keepSoon();
       if (data.type === 'tabs') { this.#tabs = data.tabs; void this.#keepTabs(); this.#say('tabs'); return; }
@@ -102,7 +107,13 @@ export class BrowserClient extends EventTarget {
       else { this.#end('failed'); this.#say('failed', { text: 'The browser could not start on this device.' }); }
     };
     const screen = canvas.transferControlToOffscreen();
-    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, rules, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
+    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, website, token, rules, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
+  }
+
+  /** The worker's sign-in was refused: it gets the renewed one, but not once this browser is being closed. */
+  async #renew(worker, used) {
+    const token = await door().token(used).catch(() => '');
+    if (worker === this.#worker) worker.postMessage({ type: 'token', token: this.#closing ? '' : token });
   }
 
   #answered({ id, value, error }) {
@@ -216,6 +227,7 @@ export class BrowserClient extends EventTarget {
 
   /** Keeps what is there and stops for good. */
   async close() {
+    this.#closing = true;
     document.removeEventListener('visibilitychange', this.onHide);
     // A blocked worker does not answer; what was kept last stays.
     await Promise.race([this.save(), new Promise((done) => { setTimeout(done, 1500); })]);

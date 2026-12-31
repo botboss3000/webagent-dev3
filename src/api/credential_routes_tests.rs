@@ -272,6 +272,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/browser/relay/src/lib.rs",
+        "pub fn public_router()",
+        Some("/api/v3"),
+        false,
+    ),
+    (
         "crates/modules/shop/host/src/lib.rs",
         "pub fn router()",
         Some("/api/v3"),
@@ -553,13 +559,13 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
-    // 51: unarchive follows archive for widget visitors (Action::Archive). Before it 50: links,
+    // 58: the browser in the chat for signed-in people (user decision 2026-12-31). Before it 51: unarchive follows archive for widget visitors (Action::Archive). Before it 50: links,
     // people and the answer to the agent's request for help, as in the app. Before them
     // 42: Report an issue follows the member level too (the same decision). Before it 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
     // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        51,
+        58,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -571,6 +577,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
                 || path == "/api/v3/user/status"
                 || path == "/api/v3/agents/{id}/access-summary"
                 || path == "/api/v3/wiki/articles/{slug}"
+                || path.starts_with("/api/v3/browser/page/")
                 // Decided 2026-12-11: a widget visitor has their own Main Chat with the bound
                 // agent (embed::scope_request refuses any other agent).
                 || path == "/api/v3/models/agents/{id}/main-chat/open"

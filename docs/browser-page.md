@@ -1,7 +1,7 @@
 ---
 status: living
-summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, how a chat shows it, what the server passes on, its limits, what is kept on the device, and how to update the engine
-covers: web/pages/agent/browser/*, web/chat/browser/*, web/chat/controls/browser/*, web/chat/core/pointed.js, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
+summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, how a chat in the app or on a website shows it, what the server passes on, its limits, what is kept on the device, and how to update the engine
+covers: web/pages/agent/browser/*, web/chat/browser/*, web/chat/controls/browser/*, web/chat/core/pointed.js, web/embed/browser.js, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
 ---
 
 # The Browser page of an agent
@@ -10,7 +10,8 @@ Agents → an agent → Browser (next to Artifacts) is a browser that runs insid
 extension is needed, and no browser runs on the server for it. The engine is
 [tinybrowser](https://www.npmjs.com/package/@tinybrowser/wasm) (WebAssembly, MIT licence).
 
-Everybody who has Browser Control with the agent sees the page. Visitors do not. The person can always use it. The
+Everybody who has Browser Control with the agent sees the page. Visitors do not. The person can always use it. In a chat on
+a website the same people have the browser in the chat, without the page ([In a website's chat](#in-a-websites-chat)). The
 agent works in it when Browser Control's Browser setting is **Browser page** (`page`); with another choice its tools drive the server browser
 or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)).
 
@@ -27,6 +28,8 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Where the person may go, and the address bar of an agent kept to its sites | `sites.js` |
 | Which tab a link means, which one closes to make room, what is kept of them | `tabs.js` in the worker |
 | The browser inside a chat: its card, the pictures of its tabs, the browser over the conversation | `web/chat/browser/`: `card.js`, `pictures.js`, `stage.js`; `picture.js` makes the pictures in the worker |
+| How its requests are signed: the app's cookie, or the sign-in of the chat on a website | `door.js` for the page, `relay.js` for the worker |
+| Starting and ending it in the chat on a website | `web/embed/browser.js` |
 | Asking a website for its files | The server: a web page may not read other websites, so each request goes through `crates/modules/browser/relay` |
 
 The relay passes answers on unread and as the website packed them. It keeps nothing and does not log addresses.
@@ -42,10 +45,11 @@ All are under `/api/v3`.
 | `POST /browser/page/rules` | Which websites open for this person, agent and chat ([browser-sites.md](browser-sites.md)). |
 | `POST /browser/page/socket` | Takes the address of a website's live connection (WebSocket) and gives a ticket for one use within 15 seconds. |
 | `GET /browser/page/socket?ticket=` | The live connection. After both handshakes the bytes only pass through. |
+| `GET /browser/page/live?ticket=` | The same for the chat on a website, whose ticket admits it here and nowhere else. |
 | `GET /browser/page/engine/{name}` | The engine's WebAssembly files and fonts. |
 
 Every `hop` and every ticket names the agent in `x-browser-agent`, and the access is read again each time: a signed-in
-person (not a visitor, an outside agent or another credential) who may use the agent and has Browser Control there.
+person (not a visitor, an outside agent or another credential; the chat on a website has its own rule, below) who may use the agent and has Browser Control there.
 The `POST` routes need the request token; the live connection needs the app's own `Origin` and the ticket's person.
 A connection that is already open is not checked again; it ends with the page, or after 10 minutes without traffic.
 
@@ -112,6 +116,27 @@ A chat shows the browser of its agent itself, on every screen size, for an agent
 - After a reload the card and the pictures come from what the device keeps; the browser starts only when it is needed.
 - In a window or on a device without the chat's tabs the card says so and opens the address there. It knows of them only from a link to the page
   in the agent's reply, so without a link there is no card.
+
+### In a website's chat
+
+The chat of the widget ([chat-widget.md](chat-widget.md)) has the card, the opened browser, Point and Chat options → Browser for a person who
+connected their account and has Browser Control with the agent at their member level for the website. The answer that signs the widget in says so (`browser`,
+in `src/api/embed.rs`). A visitor, or a person without it, gets nothing of it, and none of its files are loaded for them. The engine is loaded with the first call or press that needs it.
+
+- **Which routes**: `hop`, `rules`, `socket`, `work`, `work/ack`, `work/result` and `engine`, for the widget's own agent only. The server refuses a
+  visitor, another agent, another website, an expired or withdrawn sign-in and an outside agent, each time.
+- **The sign-in** goes in the `Authorization` header, never in an address. When it has run out the chat gets the next one and the request is sent once more. A live connection
+  cannot carry a header, so its ticket alone admits it, once and within 15 seconds, from the app's own `Origin`; the person's access is read again then.
+- **No Browser page there**: the button that leads to it is missing, and a link to the page in a message opens it over the conversation.
+- **Another person** in the same window, or signing out: the browser is stopped, its card and tabs go, and calls that were under way are dropped.
+- **The website around it** hears nothing of the browser and cannot steer it: there is no command for it, and no event names an address, title or picture. When the agent asks
+  something while the window is closed, the launcher's bubble says "The agent asks you something" and no more.
+- **With the app open too**: the widget counts as one of the person's windows. The window that worked for the chat last goes first, then the one in sight; a closed widget is not in sight.
+- **What is kept** follows the rules below. Where the web browser gives a frame no storage, tabs and sign-ins last until the page is left, and the opened browser says so. Many web browsers keep a
+  frame's storage apart for each website, so the browser there does not know the tabs or sign-ins of the app.
+- **Small windows**: under 480 pixels in height Close moves into the bar, the status line shows only when it says something and **Clear browsing data** is hidden (make the window taller, or use the
+  app). At the smallest size, 300 by 320, the page is shown reduced, and the message box stays free.
+- Under Both, the choice of browser is made in the app; the row in the widget shows only the tabs.
 
 ### Websites
 
@@ -217,6 +242,7 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
+`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `web/embed/embed-browser.browser.test.mjs` (the same in a website's chat; its refusals are in
+`the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent` in `src/api/embed.rs`), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

@@ -796,6 +796,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/auth/login", post(login))
         // Browser notifications: the stop route, without a sign-in (webagent-push).
         .merge(webagent_push::public_router())
+        // A live connection of the browser in a website's chat, by its one-use ticket.
+        .merge(webagent_browser_relay::public_router())
         // Sign-in of outside agents' apps (docs/outside-agents.md).
         .merge(webagent_outside_agents_host::public_router())
         // What outside agents use this app's agents by; every request brings its own token.

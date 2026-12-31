@@ -2,7 +2,7 @@
 //! the source tree, so the server fetches the pinned version once from a public copy of the npm
 //! registry, checks each file's fingerprint and keeps it, packed, in the state folder. The
 //! JavaScript half of the same version is `web/vendor/tinybrowser/`: change both together.
-use crate::{person, Caller};
+use crate::{admitted_with, on_website, person, refused, Caller};
 use axum::body::Body;
 use axum::extract::{Extension, Path};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -130,13 +130,18 @@ async fn ready(root: &FilePath, file: &'static File) -> anyhow::Result<PathBuf> 
     Ok(target)
 }
 
-/// One engine file, for any signed-in person: it is public code, the same for everyone.
+/// One engine file. It is public code, the same for everyone, so any person signed in to the app
+/// gets it; on a website only who has the browser there.
 pub(crate) async fn file(
     Extension(app): Caller,
     Path(name): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    person(&app)?;
+    let caller = person(&app)?;
+    if on_website(caller) {
+        let agent = caller.agent_id.as_deref().ok_or_else(refused)?;
+        admitted_with(&app, agent).await?;
+    }
     let Some(file) = FILES.iter().find(|file| file.name == name) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };

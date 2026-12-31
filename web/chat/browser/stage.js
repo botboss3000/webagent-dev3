@@ -2,7 +2,12 @@
 // message box stays below it. The browser itself is the one of the Browser page (web/pages/agent/browser/page.js).
 import { icon } from '../../components/icon/icon.js';
 import { backAnswered, backSettled, pushBackHandler } from '../../shell/history-back.js';
+import { door } from '../../pages/agent/browser/door.js';
 import { addStyles } from './pictures.js';
+
+/** Up to this width the chat is too narrow for Point's box beside an element; below this height every line counts. */
+const NARROW = 800;
+const SHORT = 480;
 
 function iconButton(name, label, run) {
   const button = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-icon btn-quiet', title: label, innerHTML: icon(name, 18) });
@@ -13,7 +18,7 @@ function iconButton(name, label, run) {
 
 /**
  * Opens it over `surface` at `tab` (a tab's number) or `link` ({ url, chat, tab }). `toPage`, when there is one, leads to
- * the Browser page. Returns { element, show(tab), close() }; `onClose` hears every end.
+ * the Browser page. Returns { element, show({ tab, link }), close() }; `onClose` hears every end.
  */
 export function openStage({ surface, agentId, userId, tab, link, toPage, onClose }) {
   addStyles();
@@ -52,7 +57,11 @@ export function openStage({ surface, agentId, userId, tab, link, toPage, onClose
 
   // The message box grows and moves with what is typed and with a phone's keyboard.
   const composer = surface.querySelector('#composer');
+  // On a website the frame around the chat grows while a menu is open; only the chat's own box tells its size.
+  const phone = window.matchMedia(`(max-width: ${NARROW}px)`);
   const fit = () => {
+    element.toggleAttribute('data-narrow', door().website ? card.clientWidth <= NARROW : phone.matches);
+    element.toggleAttribute('data-short', !toPage && card.clientHeight < SHORT); // only a website's chat, which has one button here
     const box = composer?.getBoundingClientRect();
     element.style.bottom = box?.height ? `${Math.max(0, Math.round(card.getBoundingClientRect().bottom - box.top))}px` : '0px';
   };
@@ -78,5 +87,5 @@ export function openStage({ surface, agentId, userId, tab, link, toPage, onClose
     }
   }
   void show({ tab, link });
-  return { element, show: (next) => show({ tab: next }), close };
+  return { element, show, close };
 }

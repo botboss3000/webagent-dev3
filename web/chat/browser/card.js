@@ -11,8 +11,8 @@ const ELSEWHERE = 'Not open here. It may be open in another window or on another
 
 /**
  * Mounts it on the chat `surface`, which has the session `chat` of the person `userId` with the agent open. `toPage`,
- * when there is one, leads to the Browser page. Returns { runs(items), destroy() } and puts { tabs(), open(tab) } on
- * `surface.chatBrowser` for the Chat options row.
+ * when there is one, leads to the Browser page. Returns { runs(items), destroy() } and puts { tabs(), open(tab), follow(link) } on
+ * `surface.chatBrowser` for the Chat options row and for links where there is no Browser page.
  */
 export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   const list = surface.querySelector('#chat-messages-inner');
@@ -33,7 +33,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   addStyles();
 
   function open(what) {
-    if (stage) { if (what.tab) stage.show(what.tab); return; }
+    if (stage) { if (what.tab || what.link) stage.show(what); return; }
     stage = openStage({ surface, agentId, userId, ...what, toPage, onClose: () => { stage = null; } });
   }
 
@@ -125,6 +125,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
       return tabsOfChat(await tabsOf(agentId, userId, fresh ? chat : ''), chat);
     },
     open: (tab) => open({ tab }),
+    follow: (link) => open({ link }),
   };
   surface.chatBrowser = api;
   return { runs(items) { runs = items; paint(); }, destroy };

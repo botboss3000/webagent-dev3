@@ -103,6 +103,7 @@ event (`flag`, `note`). `web/embed/closed-chat.js` decides what is new.
 
 | What happened | Bubble |
 | --- | --- |
+| The agent's browser in the chat asks the person something ([browser-page.md](browser-page.md)) | "The agent asks you something", without what or where |
 | A run ended and nobody else is or was in the chat | the run's notification note (its closing status, `config/engine/gates/closing_status.json`) |
 | A run ended in a chat with others, whoever asked | "The agent answered in the chat"; only the ring after a failure, an error or a stop |
 | Staff joined | "Someone from the team joined" |

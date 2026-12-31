@@ -9,9 +9,9 @@ import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
 import { chatNames } from './chat-names.js';
 import { createPoint } from './point.js';
-import { forget } from './store.js';
+import { door, ask } from './door.js';
+import { forget, keeps } from './store.js';
 import { createSiteBar, problemText, readRules } from './sites.js';
-import { csrf } from '../../../shell/api.js';
 
 const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
@@ -89,7 +89,14 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   const empty = node('p', 'agent-browser-empty', NOTHING);
   empty.hidden = true;
 
-  const say = (text, bad = false) => { status.textContent = text; status.classList.toggle('is-bad', bad); };
+  /** What the line says when there is nothing else to say. */
+  let idle = '';
+  void keeps().then((kept) => {
+    if (kept) return;
+    idle = `This browser keeps nothing ${door().website ? 'for this chat' : 'here'}: tabs, sign-ins and allowed websites are gone when you leave or reload the page.`;
+    if (!status.textContent) say('');
+  });
+  const say = (text, bad = false) => { status.textContent = text || idle; status.classList.toggle('is-bad', bad); };
 
   // Out of sight the picture has no size; the website keeps the last one instead of shrinking.
   let size = { width: 800, height: 600, scale: 1 };
@@ -143,7 +150,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   async function readSites() {
     const mine = ++reading;
     const chat = chatNow;
-    const rules = await readRules(agent, chat, csrf);
+    const rules = await readRules(agent, chat, ask);
     if (mine !== reading) return rules;
     readFor = chat;
     siteBar.setRules(rules);
@@ -157,6 +164,8 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   const onReturn = () => { if (!document.hidden && element.isConnected) readAgain(); };
   document.addEventListener('visibilitychange', onReturn);
   document.addEventListener('browser-sites-changed', readAgain);
+  /** Ends the questions that still stand when the browser is closed for good. */
+  const over = new AbortController();
   let last = null;
   function drawEmpty() {
     if (!last) return;
@@ -227,7 +236,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   }
   again.addEventListener('click', start);
   clear.addEventListener('click', async () => {
-    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.', approveLabel: 'Clear', danger: true });
+    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.', approveLabel: 'Clear', danger: true, signal: over.signal });
     if (!sure) return;
     files.replaceChildren();
     files.hidden = true;
@@ -312,7 +321,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (kind === 'alert') { say('The website says: ' + message); return; }
     // Never over another page of the app, and only when a press of the person can be repeated.
     if (!detail.again || !element.isConnected) { say(`The website asked “${message}”. It got No.`); return; }
-    const options = { title: 'The website asks', text: message, approveLabel: 'Yes', cancelLabel: 'No' };
+    const options = { title: 'The website asks', text: message, approveLabel: 'Yes', cancelLabel: 'No', signal: over.signal };
     const answer = kind === 'prompt'
       ? await promptDialog({ ...options, approveLabel: 'Send', label: 'Answer', value: defaultValue || '' })
       : await confirmDialog(options);
@@ -488,6 +497,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     },
     readAgain,
     async close() {
+      over.abort();
       document.removeEventListener('visibilitychange', onReturn);
       document.removeEventListener('browser-sites-changed', readAgain);
       watcher.disconnect();

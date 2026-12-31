@@ -40,6 +40,16 @@ export async function browserForAgent(agentId, userId) {
   return browserOf(agentId, userId);
 }
 
+/** Another person uses this page now, or nobody (a website's chat): the browser stops at once. */
+export function endBrowser() {
+  const last = running;
+  if (!last) return;
+  place = waiting = null;
+  last.view?.element.remove();
+  // Whoever comes next waits until the cookies are kept for the one who left.
+  running = { id: '', view: null, opening: Promise.resolve(last.opening).then(async (view) => { await view?.close(); return null; }) };
+}
+
 // The browser is one element: it stands on its page or in a chat. Who loses it to the other is told.
 let place = null; // { host, lost }
 function put(view, host, agentId, lost) {
@@ -66,6 +76,7 @@ export async function tabsOf(agentId, userId, chat) {
  *  `lost` is called when it goes elsewhere. */
 export async function showInChat(host, { agentId, userId, tab, link, lost }) {
   await mountPageAssets(host, import.meta.url, { css: ['browser.css'] });
+  if (!host.isConnected) return false; // closed meanwhile, perhaps because the person left
   const view = await browserOf(agentId, userId);
   if (!view || !host.isConnected) return false;
   put(view, host, agentId, lost);

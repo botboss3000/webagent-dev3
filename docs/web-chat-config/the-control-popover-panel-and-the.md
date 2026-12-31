@@ -61,7 +61,7 @@ The Chat options row **Browser** (`web/chat/controls/browser/`, listed in `chat-
 `controls.chat-options.items`) shows when the chat has tabs in the Browser page's browser or the agent's Browser Control
 setting is Both. Its view starts with a picture of each of those tabs; a press opens the tab in the chat
 ([browser-page.md](../browser-page.md), "In the chat"). With Both, below them: the chat's browser, who chose it and the agent's
-reason, and the person's choice (server, own, or let the agent choose), sent to `PUT /api/v3/sessions/{id}/browser`
+reason, and, in the app only, the person's choice (server, own, or let the agent choose), sent to `PUT /api/v3/sessions/{id}/browser`
 (docs/roadmap/browser-control-merge.md).
 
 The Chat options row **Chat designer** (`web/chat/controls/chat-configurator/`, which keeps the

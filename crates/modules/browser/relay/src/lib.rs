@@ -3,12 +3,13 @@
 //! cannot ask another website for its files, so each request comes here and goes on to that
 //! website. Bodies pass through unread. The page also gets here what the agent asks of the browser
 //! ([`work`]). Only public addresses are reached, never this app, and
-//! only for a signed-in person whose agent has Browser Control, checked on every request.
+//! only for a signed-in person whose agent has Browser Control, checked on every request. Somebody
+//! signed in to the chat on a website has it there too, with that chat's agent only.
 use axum::extract::{DefaultBodyLimit, Extension};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::Router;
-use webagent_access::identity::CredentialKind;
+use webagent_access::identity::{CredentialKind, Identity};
 use webagent_access::Role;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_app_state::App;
@@ -46,6 +47,12 @@ pub fn router() -> Router<App> {
         .layer(DefaultBodyLimit::max(MAX_REQUEST))
 }
 
+/// The live connection of somebody signed in to the chat on a website. A browser can send no
+/// credential with it, so it is mounted outside the sign-in and its one-use ticket admits it.
+pub fn public_router() -> Router<App> {
+    Router::new().route("/api/v3/browser/page/live", get(live::connect_from_website))
+}
+
 /// Whether `user` has the Browser page with `agent`: an account of their own (not a visitor) that
 /// may use the agent, and Browser Control on for them there.
 ///
@@ -67,18 +74,22 @@ fn refused() -> ApiError {
     )
 }
 
-/// The person behind a request, signed in as themselves.
-fn person(app: &App) -> Result<&str, ApiError> {
+/// The person behind a request: signed in to the app as themselves, or to the chat on a website.
+/// A website's visitors have no browser.
+fn person(app: &App) -> Result<&Identity, ApiError> {
     app.identity
         .as_deref()
-        .filter(|caller| {
-            matches!(
-                caller.kind,
-                CredentialKind::Person | CredentialKind::TestPersona
-            )
+        .filter(|caller| match caller.kind {
+            CredentialKind::Person | CredentialKind::TestPersona => true,
+            CredentialKind::Widget => caller.principal.role != Role::Guest,
+            _ => false,
         })
-        .map(webagent_access::identity::Identity::user_id)
         .ok_or_else(refused)
+}
+
+/// Whether `caller` uses the chat on a website, whose sign-in is for one agent.
+fn on_website(caller: &Identity) -> bool {
+    caller.kind == CredentialKind::Widget
 }
 
 /// The agent a request names.
@@ -91,9 +102,16 @@ fn agent_of(headers: &HeaderMap) -> Result<&str, ApiError> {
 
 /// The person whose page sends this request, when they have the page with the agent it names.
 async fn admitted(app: &App, headers: &HeaderMap) -> Result<String, ApiError> {
-    let user = person(app)?;
-    match available(&app.store, user, agent_of(headers)?).await {
-        Ok(true) => Ok(user.to_owned()),
+    admitted_with(app, agent_of(headers)?).await
+}
+
+async fn admitted_with(app: &App, agent: &str) -> Result<String, ApiError> {
+    let caller = person(app)?;
+    if on_website(caller) && caller.agent_id.as_deref() != Some(agent) {
+        return Err(refused());
+    }
+    match available(&app.store, caller.user_id(), agent).await {
+        Ok(true) => Ok(caller.user_id().to_owned()),
         _ => Err(refused()),
     }
 }

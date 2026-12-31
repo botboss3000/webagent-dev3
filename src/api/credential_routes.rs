@@ -90,7 +90,7 @@ impl Route {
 /// messaging routes: nobody comes into somebody else's chat through a widget. Changing the
 /// conversation's mode and model is allowed: their handlers accept only what the bound agent
 /// offers, and administrators cannot sign in to a widget. `embed::scope_request` then binds
-/// every session, run and approval to the widget's agent.
+/// every session, run and approval to the widget's agent; the browser's own routes bind themselves.
 pub(crate) const ROUTES: &[Route] = &[
     // The visitor's runs and the open conversation list (status poll every 3 s).
     both("/api/v3/user/status", "GET"),
@@ -167,6 +167,15 @@ pub(crate) const ROUTES: &[Route] = &[
     both("/api/v3/agents/{id}/access-summary", "GET"),
     // The Wiki reader opens an article the agent linked.
     both("/api/v3/wiki/articles/{slug}", "GET"),
+    // The browser in the chat (docs/browser-page.md), with the bound agent only; the handlers
+    // refuse visitors, who have none.
+    widget("/api/v3/browser/page/engine/{name}", "GET"),
+    widget("/api/v3/browser/page/hop", "POST"),
+    widget("/api/v3/browser/page/rules", "POST"),
+    widget("/api/v3/browser/page/socket", "POST"),
+    widget("/api/v3/browser/page/work", "POST"),
+    widget("/api/v3/browser/page/work/ack", "POST"),
+    widget("/api/v3/browser/page/work/result", "POST"),
     // Everything else, in path order.
     none("/admin/events"),
     none("/admin/events/stream"),
@@ -422,16 +431,10 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/browser/devices/{id}"),
     none("/api/v3/browser/link-code"),
     public("/api/v3/browser/link"),
+    public("/api/v3/browser/page/live"),
     public("/api/v3/browser/next"),
     public("/api/v3/browser/result"),
     // The Browser page: signed-in people only, with their agent (docs/browser-page.md).
-    none("/api/v3/browser/page/engine/{name}"),
-    none("/api/v3/browser/page/hop"),
-    none("/api/v3/browser/page/rules"),
-    none("/api/v3/browser/page/socket"),
-    none("/api/v3/browser/page/work"),
-    none("/api/v3/browser/page/work/ack"),
-    none("/api/v3/browser/page/work/result"),
     none("/api/v3/browser/site-request"),
     none("/api/v3/browser/sites"),
     none("/api/v3/browser/sites/{id}"),

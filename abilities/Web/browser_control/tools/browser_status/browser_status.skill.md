@@ -14,7 +14,7 @@ browser_record) drive.
   private ones; `allowed` then only names sites saved earlier. A `next_step` about updating the person's extension
   then means that an older one opens only those named sites.
 - Under `page` the browser runs inside the app on the person's device: `status` gives `app_page_open`,
-  whether the person has the app open so that it can work, a `next_step` when not, and its `sites`.
+  whether the person has the app (or the agent's chat on a website) open so that it can work, a `next_step` when not, and its `sites`.
   In the first seconds of a run it can still be false with the app open: try browser_read once, it waits for the page, before
   you ask the person.
   It takes the same calls as the own browser, below, and never chooses another browser instead.

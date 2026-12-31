@@ -3,7 +3,7 @@
 //! browser then connects with the ticket. After both handshakes the bytes only pass through.
 use crate::hop::own_hosts;
 use crate::limiter::{shared, Place};
-use crate::{address, admitted, person, Caller};
+use crate::{address, admitted, agent_of, available, on_website, person, refused, Caller};
 use axum::body::Body;
 use axum::extract::{Extension, Query, Request};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
+use webagent_app_state::{App, State};
 use webagent_browser::limits::Limits;
 use webagent_host_core::ApiError;
 
@@ -46,6 +47,8 @@ pub(crate) struct Wanted {
 
 struct Ticket {
     user: String,
+    /// The agent of a ticket for the chat on a website, which only [`connect_from_website`] takes.
+    website: Option<String>,
     url: reqwest::Url,
     wanted: Wanted,
     issued: Instant,
@@ -79,6 +82,11 @@ pub(crate) async fn ticket(
     Json(wanted): Json<Wanted>,
 ) -> Result<Response, ApiError> {
     let user = admitted(&app, &headers).await?;
+    let website = if on_website(person(&app)?) {
+        Some(agent_of(&headers)?.to_owned())
+    } else {
+        None
+    };
     let Some(url) =
         handshake_address(&wanted.url).filter(|url| address::allowed(url, &own_hosts()))
     else {
@@ -104,6 +112,7 @@ pub(crate) async fn ticket(
         id.clone(),
         Ticket {
             user,
+            website,
             url,
             wanted,
             issued: Instant::now(),
@@ -113,11 +122,11 @@ pub(crate) async fn ticket(
     Ok(Json(json!({"ticket": id})).into_response())
 }
 
-/// The ticket `id` when it is `user`'s and still good; used up either way.
-fn redeem(id: &str, user: &str) -> Option<Ticket> {
+/// The ticket `id` when it is still good and `whose` is true of it; used up either way.
+fn redeem(id: &str, whose: impl Fn(&Ticket) -> bool) -> Option<Ticket> {
     tickets()
         .remove(id)
-        .filter(|ticket| ticket.user == user && ticket.issued.elapsed() < TICKET)
+        .filter(|ticket| ticket.issued.elapsed() < TICKET && whose(ticket))
 }
 
 /// The handshake as the website gets it.
@@ -151,18 +160,48 @@ pub(crate) async fn connect(
     Query(query): Query<HashMap<String, String>>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    let user = person(&app)?;
-    let refused = StatusCode::FORBIDDEN;
+    let user = person(&app)?.user_id();
+    if !from_the_app(&app, &request) {
+        return Err(refused());
+    }
+    let ticket = query
+        .get("ticket")
+        .and_then(|id| redeem(id, |ticket| ticket.website.is_none() && ticket.user == user))
+        .ok_or_else(refused)?;
+    join_up(&app, ticket, request).await
+}
+
+/// The same from the chat on a website. The ticket was given to a page that proved who it is, at
+/// most 15 seconds ago; whether that person still has the browser is read again.
+pub(crate) async fn connect_from_website(
+    State(app): State<App>,
+    Query(query): Query<HashMap<String, String>>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    if !from_the_app(&app, &request) {
+        return Err(refused());
+    }
+    let ticket = query
+        .get("ticket")
+        .and_then(|id| redeem(id, |ticket| ticket.website.is_some()))
+        .ok_or_else(refused)?;
+    let agent = ticket.website.as_deref().unwrap_or_default();
+    if !matches!(available(&app.store, &ticket.user, agent).await, Ok(true)) {
+        return Err(refused());
+    }
+    join_up(&app, ticket, request).await
+}
+
+/// Whether a page of this app asks, the chat's frame on a website included.
+fn from_the_app(app: &App, request: &Request) -> bool {
     // Browsers send this header with every such connection and pages cannot change it, so another
     // website's page cannot use the person's sign-in here.
     let origin = text(request.headers(), header::ORIGIN);
     let host = text(request.headers(), header::HOST).unwrap_or("");
-    if origin.is_none() || !webagent_accounts::valid_origin(origin, host, app.secure) {
-        return Ok(refused.into_response());
-    }
-    let Some(ticket) = query.get("ticket").and_then(|id| redeem(id, user)) else {
-        return Ok(refused.into_response());
-    };
+    origin.is_some() && webagent_accounts::valid_origin(origin, host, app.secure)
+}
+
+async fn join_up(app: &App, ticket: Ticket, request: Request) -> Result<Response, ApiError> {
     let Some(client) = address::client() else {
         return Ok(StatusCode::BAD_GATEWAY.into_response());
     };
@@ -285,10 +324,12 @@ mod tests {
 
     #[test]
     fn a_ticket_works_once_and_only_for_its_person() {
+        let hers = |ticket: &Ticket| ticket.user == "live-test";
         let issue = |id: &str, issued| {
             let place = shared().place("live-test", Some(9)).unwrap();
             let ticket = Ticket {
                 user: "live-test".into(),
+                website: None,
                 url: "https://site.example/".parse().unwrap(),
                 wanted: wanted("wss://site.example/"),
                 issued,
@@ -297,14 +338,14 @@ mod tests {
             tickets().insert(id.into(), ticket);
         };
         issue("live-1", Instant::now());
-        assert!(redeem("live-1", "live-test").is_some());
-        assert!(redeem("live-1", "live-test").is_none());
+        assert!(redeem("live-1", hers).is_some());
+        assert!(redeem("live-1", hers).is_none());
         issue("live-2", Instant::now());
-        assert!(redeem("live-2", "somebody-else").is_none());
-        assert!(redeem("live-2", "live-test").is_none());
+        assert!(redeem("live-2", |ticket| ticket.user == "somebody-else").is_none());
+        assert!(redeem("live-2", hers).is_none());
         if let Some(earlier) = Instant::now().checked_sub(TICKET) {
             issue("live-3", earlier);
-            assert!(redeem("live-3", "live-test").is_none());
+            assert!(redeem("live-3", hers).is_none());
         }
     }
 
@@ -347,6 +388,7 @@ mod tests {
                     .unwrap();
                 let ticket = Ticket {
                     user: "tunnel-test".into(),
+                    website: None,
                     url: format!("http://site.example:{}/live", to.port())
                         .parse()
                         .unwrap(),

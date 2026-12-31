@@ -1,5 +1,5 @@
 // The names of chats, for the tabs and questions of the Browser page.
-import { api } from '../../../shell/api.js';
+import { door } from './door.js';
 
 /** chat id → name, as last read. */
 const known = new Map();
@@ -17,9 +17,11 @@ export const chatNames = {
     const age = performance.now() - readAt;
     if (age > OLD_MS || (age > AGAIN_MS && ids.some((id) => id && !known.get(id)))) {
       readAt = performance.now();
-      reading = api('/sessions?status=active&limit=100').catch(() => ({}));
+      reading = door().request('/sessions?status=active&limit=100').catch(() => ({}));
     }
     for (const chat of (await reading)?.sessions || []) if (chat.title) known.set(chat.id, chat.title);
     return known;
   },
+  /** Another person uses this chat now (a website's chat): the names are not theirs. */
+  forget() { known.clear(); readAt = -Infinity; reading = null; },
 };

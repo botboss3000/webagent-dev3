@@ -21,21 +21,10 @@ export const problemText = ({ reason, site }) => ({
   not_allowed: `${site || 'This website'} is not one of this agent’s allowed sites, so it was not opened.`,
 }[reason] ?? 'This address can’t be opened here.');
 
-/** The rules for the chat `session` ('' for none), read from the app. Fails when they cannot be read. */
-export async function readRules(agent, session, csrf) {
-  const ask = async () => fetch('/api/v3/browser/page/rules', {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify({ session }),
-    headers: { 'content-type': 'application/json', 'x-browser-agent': agent, 'x-csrf-token': await csrf() },
-  });
-  let answer = await ask();
-  if (answer.status === 403) {
-    // The token may have changed since; the shell hears of the new one (shell/api.js).
-    const me = await fetch('/api/v3/auth/me', { cache: 'no-store' }).then((got) => got.json()).catch(() => ({}));
-    if (me.csrf_token && me.csrf_token !== await csrf()) {
-      window.dispatchEvent(new CustomEvent('v3-csrf-changed', { detail: { token: me.csrf_token } }));
-      answer = await ask();
-    }
-  }
+/** The rules for the chat `session` ('' for none), read from the app with `ask` (door.js; the worker loads this
+ *  file too, and has no page). Fails when they cannot be read. */
+export async function readRules(agent, session, ask) {
+  const answer = await ask('rules', { agent, body: { session } });
   if ([401, 403].includes(answer.status)) throw Object.assign(new Error('The browser is not available with this agent.'), { refused: true });
   if (!answer.ok) throw new Error('The app did not say which websites this agent may open. Try again.');
   const { unrestricted, sites, blocked } = await answer.json();

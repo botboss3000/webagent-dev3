@@ -916,8 +916,12 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     } else {
         widget_files(app, agent, &viewer).await?.1
     };
+    // Whether the chat has the browser: nothing of it is loaded for anybody else.
+    let browser = webagent_browser_relay::available(&app.store, user, agent)
+        .await
+        .unwrap_or(false);
     Ok(Json(
-        json!({"web_chat":web_chat,"token":token,"credential_id":id,"expires_at":expires,"resume_token":resume.0,"resume_expires_at":resume.1,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
+        json!({"browser":browser,"web_chat":web_chat,"token":token,"credential_id":id,"expires_at":expires,"resume_token":resume.0,"resume_expires_at":resume.1,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
     ))
 }
 /// Live credentials one resume token keeps: one per open tab or page load within the hour;
@@ -2309,6 +2313,219 @@ mod tests {
             router(app.clone()).oneshot(me()).await.unwrap().status(),
             StatusCode::FORBIDDEN
         );
+    }
+    /// Somebody signed in to the chat on a website has the browser with that chat's agent. A
+    /// visitor, another agent, another website, an expired sign-in and an outside agent have not.
+    #[tokio::test]
+    async fn the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent() {
+        use tower::ServiceExt;
+        use webagent_access_host_storage::CapabilityStore;
+        const LIVE: &str = "/api/v3/browser/page/live";
+        const ROUTES: [&str; 6] = ["hop", "rules", "socket", "work", "work/ack", "work/result"];
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let member = widget_member(&app, "browsing-member").await;
+        let access = app
+            .store
+            .live_access(&member, "shared_default")
+            .await
+            .unwrap();
+        let level_id = access.capability_level.id.clone();
+        let switch = |on: bool| {
+            let (app, level_id) = (app.clone(), level_id.clone());
+            async move {
+                let levels = app.store.capability_levels("shared_default").await.unwrap();
+                let mut level = levels.levels[&level_id].clone();
+                if on {
+                    level.ability_exposure.insert(
+                        "browser_control".into(),
+                        crate::access::capabilities::Exposure::Loaded,
+                    );
+                } else {
+                    level.ability_exposure.insert(
+                        "browser_control".into(),
+                        crate::access::capabilities::Exposure::Off,
+                    );
+                }
+                app.store
+                    .save_capability_level("shared_default", level, levels.revision)
+                    .await
+                    .unwrap();
+            }
+        };
+        switch(true).await;
+        let generation =
+            app.store.account_by_id(&member).await.unwrap().unwrap()["generation"].clone();
+        let revision = allowed(&app, "shared_default", "https://example.com")
+            .await
+            .unwrap()["revision"]
+            .clone();
+        let credential = |origin: &'static str, expires: u64| {
+            let (app, member, generation, revision) = (
+                app.clone(),
+                member.clone(),
+                generation.clone(),
+                revision.clone(),
+            );
+            async move {
+                let token = format!("{}{}", uuid(), uuid());
+                let key = format!("embed:credential:{}", digest(&json!(token)));
+                let doc = json!({"id":"c","credential_key":key,"agent_id":"shared_default",
+                    "origin":origin,"revision":revision,"user_id":member,
+                    "generation":generation,"expires":expires});
+                app.store.put(&key, &doc).await.unwrap();
+                token
+            }
+        };
+        let call = |token: &str, method: &str, path: &str, agent: &str, body: Value| {
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/api/v3/browser/page/{path}"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-browser-agent", agent)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let response = router(app).oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+                )
+            }
+        };
+        let signed_in = credential("https://example.com", now() + 3600).await;
+        let own = "shared_default";
+        let session = json!({"session":""});
+        let (status, rules) = call(&signed_in, "POST", "rules", own, session.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{rules}");
+        assert!(rules["sites"].is_array(), "{rules}");
+        // A made-up engine file: past the gate and not there. A real one would be downloaded.
+        let made_up = call(&signed_in, "GET", "engine/none", own, json!({})).await;
+        assert_eq!(made_up.0, StatusCode::NOT_FOUND);
+
+        let visitor = guest(
+            State(app.clone()),
+            Path("shared_default".into()),
+            None,
+            widget_page(),
+            Json(json!({"origin":"https://example.com"})),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(visitor["browser"], false);
+        let visitor = visitor["token"].as_str().unwrap().to_owned();
+        let elsewhere = credential("https://other.example", now() + 3600).await;
+        let expired = credential("https://example.com", now() - 1).await;
+        // The shape of an outside agent's token, which only its own address takes.
+        let outside = "x".repeat(72);
+        for (who, token, agent, expected) in [
+            ("visitor", &visitor, own, StatusCode::FORBIDDEN),
+            (
+                "other agent",
+                &signed_in,
+                "other-agent",
+                StatusCode::FORBIDDEN,
+            ),
+            ("no agent", &signed_in, "", StatusCode::FORBIDDEN),
+            ("other website", &elsewhere, own, StatusCode::UNAUTHORIZED),
+            ("expired", &expired, own, StatusCode::UNAUTHORIZED),
+            ("outside agent", &outside, own, StatusCode::UNAUTHORIZED),
+        ] {
+            for path in ROUTES {
+                let body = json!({"session":"","page":"p","id":"i","url":"wss://site.example/"});
+                let (status, answer) = call(token, "POST", path, agent, body).await;
+                assert_eq!(status, expected, "{who} {path} {answer}");
+            }
+            // The engine's files name no agent; the sign-in's own one counts.
+            if !matches!(who, "other agent" | "no agent") {
+                let (status, _) = call(token, "GET", "engine/none", agent, json!({})).await;
+                assert_eq!(status, expected, "{who} engine");
+            }
+        }
+
+        // A live connection goes by a ticket for one use, without the sign-in in its address.
+        let site = json!({"url":"wss://site.example/live","origin":"https://site.example"});
+        let ticket = |token: String| {
+            let asked = call(&token, "POST", "socket", own, site.clone());
+            async move {
+                let (status, answer) = asked.await;
+                assert_eq!(status, StatusCode::OK, "{answer}");
+                answer["ticket"].as_str().unwrap().to_owned()
+            }
+        };
+        let connect = |path: &str, ticket: &str, origin: &str, cookie: &str| {
+            let request = Request::get(format!("{path}?ticket={ticket}"))
+                .header("host", "127.0.0.1:4567")
+                .header("origin", origin)
+                .header("cookie", cookie)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let app = app.clone();
+            async move { router(app).oneshot(request).await.unwrap().status() }
+        };
+        let page = "http://127.0.0.1:4567";
+        let first = ticket(signed_in.clone()).await;
+        assert_eq!(
+            connect(LIVE, &first, "https://example.com", "").await,
+            StatusCode::FORBIDDEN,
+            "a page of the website itself"
+        );
+        // Past the gate: this request asks for no upgrade, so nothing is sent to the website.
+        assert_eq!(
+            connect(LIVE, &first, page, "").await,
+            StatusCode::UPGRADE_REQUIRED
+        );
+        assert_eq!(connect(LIVE, &first, page, "").await, StatusCode::FORBIDDEN);
+        assert_eq!(
+            connect(LIVE, "made-up", page, "").await,
+            StatusCode::FORBIDDEN
+        );
+        // The two ways in do not take each other's tickets, not even from the same person.
+        let cookie = uuid();
+        app.store
+            .put_account_doc(
+                &format!("auth:{}", digest(&json!(cookie))),
+                &json!({"user_id":member,"generation":generation,"csrf":"c","expires":now()+3600}),
+            )
+            .await
+            .unwrap();
+        let cookie = format!("v3_session={cookie}");
+        let app_path = "/api/v3/browser/page/socket";
+        let widgets = ticket(signed_in.clone()).await;
+        assert_eq!(
+            connect(app_path, &widgets, page, &cookie).await,
+            StatusCode::FORBIDDEN
+        );
+        let request = Request::post(app_path)
+            .header("cookie", &cookie)
+            .header("x-csrf-token", "c")
+            .header("x-browser-agent", own)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(site.to_string()))
+            .unwrap();
+        let response = router(app.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let apps: Value = serde_json::from_slice(&bytes).unwrap();
+        let apps = apps["ticket"].as_str().unwrap();
+        assert_eq!(connect(LIVE, apps, page, "").await, StatusCode::FORBIDDEN);
+
+        // The owner takes Browser Control from this level: at once also for a ticket given before.
+        let late = ticket(signed_in.clone()).await;
+        switch(false).await;
+        assert_eq!(connect(LIVE, &late, page, "").await, StatusCode::FORBIDDEN);
+        let (status, _) = call(&signed_in, "POST", "rules", own, session).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
     /// A visitor's own chat has sharing as in the app: a link, the people's messages, removing
     /// somebody and answering the agent that asks for staff. A person who joined it has none of
@@ -4629,13 +4846,13 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        // 57: unarchive follows archive for widget visitors (Action::Archive). Before it 56: links,
+        // 64: the browser in the chat for signed-in people (user decision 2026-12-31). Before it 57: unarchive follows archive for widget visitors (Action::Archive). Before it 56: links,
         // people and the answer to the agent's request for help. Before them 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
         // level in `website_action`. Before them 38: a signed-in person answers their own issue
         // report card in the widget; the handler refuses guests.
         assert_eq!(
             listed.len(),
-            57,
+            64,
             "the routes a website chat may call changed: confirm that with the user, then set this count and \
              `allowed.len()` in src/api/credential_routes_tests.rs"
         );

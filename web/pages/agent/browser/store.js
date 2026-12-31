@@ -7,6 +7,8 @@ const wait = (request) => new Promise((done, fail) => {
   request.onerror = () => fail(request.error);
 });
 
+/** What is kept where the device keeps nothing: only until this page closes. */
+const meanwhile = new Map();
 let opening = null;
 /** { table(name, mode), key }; rejects where the device keeps nothing, such as a private window. */
 function open() {
@@ -31,10 +33,14 @@ function open() {
   return opening;
 }
 
+/** Whether this device keeps anything at all. */
+export const keeps = () => open().then(() => true, () => false);
+
 const label = (id) => new TextEncoder().encode(id);
 
 /** What was kept for `id`; undefined when nothing was, or it cannot be read. */
 export async function readKept(id) {
+  if (!await keeps()) return meanwhile.get(id);
   try {
     const { table, key } = await open();
     const kept = await wait(table('browsers').get(id));
@@ -46,6 +52,7 @@ export async function readKept(id) {
 
 /** Keeps `state` for `id`; a device that keeps nothing starts afresh next time. */
 export async function keep(id, state) {
+  if (!await keeps()) { meanwhile.set(id, state); return; }
   try {
     const { table, key } = await open();
     const plain = new TextEncoder().encode(JSON.stringify(state));
@@ -58,6 +65,7 @@ export async function keep(id, state) {
 
 /** Forgets everything whose id starts with `start` and that was kept before `before`. */
 export async function forgetAll(start, before = Infinity) {
+  if (before === Infinity) for (const id of meanwhile.keys()) if (id.startsWith(start)) meanwhile.delete(id);
   try {
     const { table } = await open();
     for (const id of await wait(table('browsers').getAllKeys())) {
@@ -70,5 +78,6 @@ export async function forgetAll(start, before = Infinity) {
 
 /** Forgets what was kept for `id`. */
 export async function forget(id) {
+  meanwhile.delete(id);
   try { const { table } = await open(); await wait(table('browsers', 'readwrite').delete(id)); } catch { /* nothing was kept */ }
 }

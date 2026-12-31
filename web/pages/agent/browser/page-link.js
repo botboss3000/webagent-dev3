@@ -26,4 +26,6 @@ export function takeWanted(agentId) {
 /** The chat the person has open with each agent, kept the same way. */
 const CHATS = '__agentBrowserChats';
 export const setChat = (agentId, chat) => { (globalThis[CHATS] ??= new Map()).set(agentId, chat); };
+/** Another person uses this page now (a website's chat): nothing of the last one's stays. */
+export const forgetLinks = () => { globalThis[KEY] = null; globalThis[CHATS]?.clear(); };
 export const chatOf = (agentId) => globalThis[CHATS]?.get(agentId) || '';
