@@ -78,40 +78,28 @@ pub fn reconcile_flight(root: &std::path::Path) -> std::sync::Arc<ReconcileFligh
         .or_default()
         .clone()
 }
-/// PEOPLE-LINE: the agent's people-at-once line for the person of run `rid`. `ahead` counts the
-/// agent's other people (not its owner, not administrators) who joined the line before them,
-/// each by their earliest held slot there; only typed messages make a person (a page-event
-/// run's slot does not, `page_event`). `typed` is whether this person holds a typed slot there:
-/// a page-event-only person is not counted but still never overtakes a typed person admitted
-/// before their run ([`line_holds`]). The one count the claim's rule and the place shown to a
-/// waiting person share, so the two cannot disagree.
+/// PEOPLE-LINE: how many of the agent's other people (not its owner, not administrators) joined its
+/// people-at-once line before the person of run `rid`, each by their earliest held slot there. The
+/// one count the claim's rule and the place shown to a waiting person share, so the two cannot disagree.
 async fn people_ahead(
     conn: &mut sqlx::SqliteConnection,
     agent: &str,
     owner: &str,
     rid: &str,
-) -> Result<(i64, bool)> {
-    let own_first: Option<i64> = sqlx::query_scalar("SELECT MIN(sequence) FROM requester_run_slots WHERE agent_id=? AND released=0 AND page_event=0 AND requester_id=(SELECT requester_id FROM requester_run_slots WHERE run_id=?)")
-        .bind(agent)
-        .bind(rid)
-        .fetch_one(&mut *conn)
-        .await?;
-    let ahead: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM (SELECT MIN(sequence) AS first FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND page_event=0 AND requester_id<>? GROUP BY requester_id) WHERE first < COALESCE(?,(SELECT sequence FROM requester_run_slots WHERE run_id=?))")
+) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM (SELECT MIN(sequence) AS first FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND requester_id<>? GROUP BY requester_id) WHERE first < (SELECT MIN(sequence) FROM requester_run_slots WHERE agent_id=? AND released=0 AND requester_id=(SELECT requester_id FROM requester_run_slots WHERE run_id=?))")
         .bind(agent)
         .bind(owner)
-        .bind(own_first)
+        .bind(agent)
         .bind(rid)
         .fetch_one(&mut *conn)
-        .await?;
-    Ok((ahead, own_first.is_some()))
+        .await?)
 }
 
-/// PEOPLE-LINE: whether the line holds back a run with `ahead` people before it at a limit of
-/// `at_once`: a counted (typed) person waits while `at_once` people are ahead; a page-event-only
-/// person takes no place, so they wait only while more than `at_once` are ahead (someone admitted
-/// before them is still waiting). Their place in line, 1 being next, when held.
-fn line_holds(ahead: i64, typed: bool, at_once: u32) -> Option<i64> {
-    let place = ahead - i64::from(at_once) + i64::from(typed);
+/// PEOPLE-LINE: the place in line, 1 being next, of a person with `ahead` people before them at a
+/// limit of `at_once`; `None` when they are within it.
+fn line_holds(ahead: i64, at_once: u32) -> Option<i64> {
+    let place = ahead - i64::from(at_once) + 1;
     (place > 0).then_some(place)
 }
 
@@ -145,8 +133,8 @@ impl StorageStore {
             return Ok(None);
         }
         let mut conn = self.app_pool.acquire().await?;
-        let (ahead, typed) = people_ahead(&mut conn, &agent, &access.agent_owner_id, &rid).await?;
-        Ok(line_holds(ahead, typed, at_once).map(|place| {
+        let ahead = people_ahead(&mut conn, &agent, &access.agent_owner_id, &rid).await?;
+        Ok(line_holds(ahead, at_once).map(|place| {
             u32::try_from(place)
                 .unwrap_or(u32::MAX)
                 .min(LINE_PLACE_SHOWN + 1)
@@ -203,9 +191,6 @@ impl StorageStore {
             ("first_at", "INTEGER NOT NULL DEFAULT 0"),
             // When the slot was last taken (Unix seconds; 0 for rows from before this column).
             ("reserved_at", "INTEGER NOT NULL DEFAULT 0"),
-            // PEOPLE-LINE: 1 when the run was started by a website page event (`[Page event] `), not a
-            // typed message: such a slot does not make its person count in the people line.
-            ("page_event", "INTEGER NOT NULL DEFAULT 0"),
             // QUEUE-LEVELS: the run's level in the scheduler's line by the agent owner's plan
             // (0 Administrator, 1 Plus, 2 Free, 3 guest-owned), set each time the slot is
             // taken; rows from before this column count as Free.
@@ -920,13 +905,6 @@ impl StorageStore {
             }
             sqlx::query("INSERT INTO requester_run_slots(run_id,requester_id,owner_id,session_id,sequence,agent_id,admin,agent_owner,paid,first_at,reserved_at,queue_level) VALUES(?,?,?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),?,?,?,?,?,?,?)").bind(rid).bind(actor).bind(self.current_user_id()).bind(sid).bind(agent).bind(admin).bind(&access.agent_owner_id).bind(paid).bind(first_at).bind(now).bind(queue_level).execute(&mut *tx).await?;
         }
-        // PEOPLE-LINE: admission marked a run started by a website page event (`page_event`).
-        if run["page_event"] == true {
-            sqlx::query("UPDATE requester_run_slots SET page_event=1 WHERE run_id=?")
-                .bind(rid)
-                .execute(&mut *tx)
-                .await?;
-        }
         if run["outside"].is_object() {
             sqlx::query("UPDATE requester_run_slots SET outside=1 WHERE run_id=?")
                 .bind(rid)
@@ -963,7 +941,7 @@ impl StorageStore {
             .bind(owner)
             .fetch_one(&self.app_pool)
             .await?;
-        let people: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT requester_id) FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND page_event=0 AND requester_id<>?")
+        let people: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT requester_id) FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND requester_id<>?")
             .bind(agent)
             .bind(owner)
             .fetch_one(&self.app_pool)
@@ -1064,20 +1042,10 @@ impl StorageStore {
         // fewer than the limit of the agent's other people (not the owner, not administrators)
         // joined it before them. Someone already being served stays ahead while any of their
         // runs is held, so they keep going; the line survives restarts in `app.db`.
-        // PEOPLE-LINE: a person runs at most one page-event run at a time on an agent: a later one
-        // waits until the earlier ends. The page-event text can be faked, so this bounds what a
-        // fake gains (every other limit here still applies to it).
-        let earlier_page_event: Option<i64> = sqlx::query_scalar("SELECT 1 FROM requester_run_slots AS mine JOIN requester_run_slots AS other ON other.requester_id=mine.requester_id AND other.agent_id=mine.agent_id AND other.released=0 AND other.page_event=1 AND other.sequence<mine.sequence WHERE mine.run_id=? AND mine.page_event=1 LIMIT 1")
-            .bind(rid)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if earlier_page_event.is_some() {
-            return Ok(false);
-        }
         if let Some(at_once) = access.agent_limits.users_at_once {
-            let (ahead, typed) =
+            let ahead =
                 people_ahead(&mut *tx, &access.agent_id, &access.agent_owner_id, rid).await?;
-            if line_holds(ahead, typed, at_once).is_some() {
+            if line_holds(ahead, at_once).is_some() {
                 return Ok(false);
             }
         }
@@ -1345,7 +1313,7 @@ async fn agent_admission(
         return Err(anyhow!(AGENT_USERS_FULL));
     }
     if let (0, Some(at_once)) = (mine, limits.users_at_once) {
-        let others: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT requester_id) FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND page_event=0 AND requester_id<>? AND requester_id<>?")
+        let others: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT requester_id) FROM requester_run_slots WHERE agent_id=? AND released=0 AND admin=0 AND requester_id<>? AND requester_id<>?")
             .bind(agent)
             .bind(actor)
             .bind(&access.agent_owner_id)

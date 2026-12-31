@@ -51,18 +51,18 @@ Selectors break when a site's layout changes; `data-wa-*` attributes or the JS c
 
 ## Rules
 
-Stored per agent as `agent:{id}:embed_triggers` (`{revision, routing, rules}`), apart from the widget
+Stored per agent as `agent:{id}:embed_triggers` (`{revision, rules}`), apart from the widget
 settings, because saving those ends every live widget credential. Managers read and replace them
-with `GET`/`PUT /api/v3/agents/{id}/embed/triggers` (`{expected_revision, routing, rules}`,
-revision fenced; `routing` is `open_chat`, the default, or `main_chat`); Agents → the agent → Embedding Options → Page triggers edits the same JSON (saved with the page's save pill). An agent with the Agent Management ability can do the same with the `manage_widget_triggers` tool (read, then save at the revision; approval required by default), which reaches these routes through the plugin host requests `agents.widget_triggers.read`/`write`. The rules are
+with `GET`/`PUT /api/v3/agents/{id}/embed/triggers` (`{expected_revision, rules}`,
+revision fenced); Agents → the agent → Embedding Options → Page triggers edits the same JSON (saved with the page's save pill). An agent with the Agent Management ability can do the same with the `manage_widget_triggers` tool (read, then save at the revision; approval required by default), which reaches these routes through the plugin host requests `agents.widget_triggers.read`/`write`. The rules are
 public: the widget descriptor serves them (`triggers`) so the widget page can apply them, so a rule
-must hold nothing secret. At most 100 rules. Each rule (`TriggerRule` in `src/api/embed.rs`):
+must hold nothing secret. At most 100 rules. Rules saved before 2026-12-31 may
+still carry `mode`: take it out before saving. Each rule (`TriggerRule` in `src/api/embed.rs`):
 
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique name; a newer suggestion from the same rule replaces the older one. |
 | `event` | The page event it answers. |
-| `mode` | `suggest` (default) or `auto_run`: sent without a tap (see Auto-run). |
 | `text` | `template` (default) or `agent` (agent-written from `guidance`, later release; the template until then). |
 | `template` | 1-280 characters; `{{field}}` takes a declared field's value. Every placeholder must name a declared field. |
 | `guidance` | Optional, up to 1000 characters, for agent-written text. |
@@ -88,25 +88,11 @@ them as bubbles above or beside the closed launcher (`launcher.bubble.place`; `.
 tapping a bubble opens the chat and sends it. Bubble and chip text is set as text, never markup.
 Bridge commands: `trigger {event, data}`, `useSuggestion {id}`, `dismissSuggestion {id}`.
 
-## Auto-run and routing
-
-A rule with `mode: auto_run` does not wait for a tap. The widget page queues it (one per rule; a
-newer event replaces a waiting one) and sends it once the target chat has no run going, so the
-agent answers it after its current reply. Sending needs a visitor identity, so an auto-run event
-creates a widget guest when guests are allowed; otherwise it waits until the visitor connects.
-The target is set by `routing`: `open_chat` sends to the chat on screen, else the visitor's Main
-Chat; `main_chat` always sends to the Main Chat, so side chats are never interrupted. The widget
-opens the visitor's own Main Chat (`POST /api/v3/models/agents/{id}/main-chat/open`, allowed for
-widget credentials with their bound agent only) when it connects and lands there by default.
-
-The message is `[Page event] <text>`, followed by the declared data under `[Untrusted page
-data]`. The chat draws it as a quiet "Page event: …" line, not a visitor bubble (`page_event` in
-`web/chat/messages/row-kinds.js`), and the base skill tells every agent that such a message comes
-from the website and its data is untrusted. Agent-written suggestion text (`text: agent`) still
-uses the template; it arrives in a later release.
-
-An auto-run's run does not make the visitor count in the agent's people at once until they type
-(and a visitor runs one page-event run at a time); `docs/person-limits.md`, People at once.
+No rule sends a message by itself: the visitor's tap does. **Known limit:** the bubbles by the closed launcher stand on
+the website's own page, so the website's code can press one too, or use the same suggestion by command, also while the chat
+is open. What it can send that way is the text of a rule, with the values it gives for the fields that rule declares:
+never what waits in the message box, typed text or files, and never page text the visitor picked
+([chat-widget.md](chat-widget.md), "What the website's code can do").
 
 ## The closed launcher after a run
 
@@ -114,7 +100,7 @@ When a run finishes while the widget is closed, the widget page reads the sessio
 notification note (the run's closing status, `config/engine/gates/closing_status.json`) and sends
 an `attention` event to the host page (without the note once somebody else is or was in the chat:
 [shared-conversations.md](shared-conversations.md)). A closed widget's chat does not follow live updates, so
-after every auto-run send, and when the widget closes while a run is going, it asks that session
+when the widget closes while a run is going, it asks that session
 every 10 seconds for up to 10 minutes. The loader then rings
 the launcher in the flag's colour (`data-flag`: green complete, yellow needs input or waiting,
 orange unverified or incomplete, red failed or error) and shows the note as the top bubble, above

@@ -119,14 +119,6 @@
   async minimize(){await initialized;shell.minimize()},
   async close(){await initialized;shell.close()},
   setTheme:theme=>command('setTheme',{theme}),
-  setDraft:text=>command('setDraft',{text}),
-  send:text=>command('send',{text}),
-  selectSession:sessionId=>command('selectSession',{sessionId}),
-  newSession:()=>command('newSession'),
-  stop:()=>command('stop'),
-  continue:()=>command('continue'),
-  approve:(approvalId,decision)=>command('approve',{approvalId,decision}),
-  recover:(runId,decision,output)=>command('recover',{runId,decision,output}),
   // A page event for the agent owner's trigger rules: a name (a-z 0-9 _ - .) and plain data.
   trigger(event,data={}){
    if(typeof event!=='string'||!/^[a-z0-9_.-]{1,64}$/.test(event))return Promise.reject(new TypeError('Trigger event must be 1-64 of a-z 0-9 _ - .'));
@@ -137,6 +129,10 @@
   on(event,listener){if(typeof listener!=='function')throw new TypeError('Listener must be a function.');if(!listeners.has(event))listeners.set(event,new Set());listeners.get(event).add(listener);return ()=>listeners.get(event)?.delete(listener)},
   destroy(){destroyed=true;page?.destroy();rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();shell?.destroy();launcher?.destroy();host.remove()}
  };
+ // Only the visitor writes, decides and stops, in the chat itself; a website that still calls these is told so.
+ for(const name of ['send','setDraft','approve','recover','stop','continue','newSession','selectSession'])api[name]=()=>Promise.reject(new Error('Only the visitor can do this, in the chat.'));
+ // The app itself opens a chosen chat in its widget (session menu, Open in widget).
+ if(location.origin===origin)api.selectSession=sessionId=>command('selectSession',{sessionId});
  // Purpose: Load the public embed descriptor, derive the widget profile, and create the iframe shell and launcher.
  const initialized=(async()=>{
   const response=await fetch(origin+'/api/v3/embed/'+encodeURIComponent(agent)+'/descriptor?origin='+encodeURIComponent(location.origin),{credentials:'omit'});
@@ -160,12 +156,12 @@
   for(const data of earlyWindow)shell.handle(data);earlyWindow=[];
   iframe.hidden=false;
   if(!box){
-  launcher=createChatLauncher({profile,agent:descriptor.agent,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await api.newSession();else if(type!=='open_all')throw new Error('Unknown launcher action');},onSend:async text=>{await api.open();return command('send',{text})}});
+  launcher=createChatLauncher({profile,agent:descriptor.agent,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await command('newSession');else if(type!=='open_all')throw new Error('Unknown launcher action');}});
   shadow.append(launcher.element);
   bubbles=createLauncherBubbles(launcher,{
    onUse:async item=>{await api.open();command('useSuggestion',{id:item.id}).catch(error=>notify('error',{message:error.message}))},
    onDismiss:item=>{command('dismissSuggestion',{id:item.id}).catch(()=>{})},
-   onNote:async session=>{await api.open();if(session)command('selectSession',{sessionId:session}).catch(()=>{})},
+   onNote:async()=>{await api.open();command('openNoted').catch(()=>{})},
   });
   bubbles.setItems(bubbleItems);if(attention)bubbles.setAttention(attention);
   }

@@ -28,13 +28,14 @@ async function onWebsite({ width, state = {} }, body) {
   const files = [];
   const api = ({ method, at, body: sent, server, url }) => {
     if (url.searchParams.get('view') === 'summary') return [200, { session: { id: 's1', agent_id: 'a', flag: 'complete', flag_set_at: Date.now() / 1000 + 60, notification: 'Refund approved for Bo' }, others: server.others }];
-    if (at.endsWith('/descriptor')) return [200, DESCRIPTOR];
+    if (at.endsWith('/descriptor')) return [200, { ...DESCRIPTOR, ...server.descriptor }];
     if (at.endsWith('/access-mode')) return [200, { guest_access: true }];
     if (at.endsWith('/resume')) return [200, { token: 'fixture', resume_token: 'returning', expires_at: Date.now() / 1000 + 3600, user: { user_id: server.user, is_guest: true } }];
     if (at.endsWith('/main-chat/open')) return [200, {}];
     if (at === '/sessions') return [200, { sessions: [...(server.gone ? [] : [{ id: 's1', agent_id: 'a', title: 'Order 1042', shared: server.shared === true }]), own] }];
     if (at === '/sessions/s2') return [200, { session: own, messages: [{ id: 'n1', seq: 1, role: 'user', content: 'A question of mine', created_at: 1766740000 }], first_seq: 1, last_seq: 1, runs: [], access: { can_send: true, can_control: true, can_manage_queue: true } }];
     if (at === '/sessions/s2/sharing') return [200, { ...start().sharing, staff: staff({ available: false, can_ask: false }), participants: [visitor] }];
+    if (method === 'POST' && at === '/sessions/s1/messages') { (server.sent ||= []).push(sent.text); (server.files ||= []).push(sent.attachment_ids); return [200, { id: 'sent', run_id: 'sent-run' }]; }
     if (method === 'POST' && at.startsWith('/approvals/')) { server.decided = [at, sent.decision]; return [200, {}]; }
     return null;
   };
@@ -195,16 +196,130 @@ for (const width of [360, 1280]) {
   });
 }
 
-test('the website\'s script cannot decide what somebody else in the chat asked for', async () => {
-  const run = (id, more) => ({ id, session_id: 's1', status: 'waiting_approval', created_at: 1766740000, can_decide: true, pending: { id: `ask-${id}`, name: 'file_write', arguments: {}, can_decide: true, ...more } });
-  const state = { runs: [run('r1', { by_other: true }), run('r2')] };
-  await onWebsite({ width: 1280, state }, async ({ page, launch, server }) => {
+test('the website\'s script can suggest, and never send, write, decide, stop or change the chat', async () => {
+  const run = { id: 'r1', session_id: 's1', status: 'waiting_approval', created_at: 1766740000, can_decide: true, pending: { id: 'ask-r1', name: 'file_write', arguments: {}, can_decide: true } };
+  const rules = [{ id: 'cart', event: 'cart_add', template: 'Tell me about {{name}}', fields: [{ name: 'name', kind: 'text', max_length: 64 }], lifetime: 'visit', mode: 'auto_run' }];
+  await onWebsite({ width: 1280, state: { runs: [run], descriptor: { triggers: { revision: 1, rules } } } }, async ({ page, frame, launch, server }) => {
     await launch();
-    const approve = (id) => page.evaluate((id) => window.WebAgentWidget.approve(id, 'approve').then(() => '', (error) => error.message), id);
-    assert.equal(await approve('ask-r1'), 'Only the visitor can decide this in the chat');
-    assert.equal(server.decided, undefined);
-    assert.equal(await approve('ask-r2'), '');
-    assert.deepEqual(server.decided, ['/approvals/ask-r2/decision', 'approve']);
+    const refused = await page.evaluate(async () => {
+      const api = window.WebAgentWidget, told = {};
+      for (const [name, ...args] of [['send', 'Buy it'], ['setDraft', 'Buy it'], ['approve', 'ask-r1', 'approve'], ['recover', 'r1', 'retry'], ['stop'], ['continue'], ['newSession'], ['selectSession', 's2']]) {
+        told[name] = await api[name](...args).then(() => 'done', (error) => error.message);
+      }
+      return told;
+    });
+    for (const [name, message] of Object.entries(refused)) assert.match(message, /^Only the visitor can do this/, name);
+    // The same without the loader, straight to the chat's frame.
+    const straight = await page.evaluate(async () => {
+      const frame = document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('iframe');
+      const { namespace, version, channel } = window.heard.map((text) => JSON.parse(text)).findLast((message) => message.type === 'ready');
+      const told = {};
+      for (const [command, args] of [['send', { text: 'Buy it' }], ['setDraft', { text: 'Buy it' }], ['approve', { approvalId: 'ask-r1', decision: 'approve' }], ['recover', { runId: 'r1', decision: 'retry' }], ['stop', {}], ['continue', {}], ['selectSession', { sessionId: 's2' }]]) {
+        const id = crypto.randomUUID();
+        told[command] = await new Promise((resolve) => {
+          addEventListener('message', function answer({ data }) { if (data?.id === id) { removeEventListener('message', answer); resolve(data.error || 'done'); } });
+          frame.contentWindow.postMessage({ namespace, version, type: 'command', channel, id, command, args }, new URL(frame.src).origin);
+        });
+      }
+      return told;
+    });
+    for (const [name, message] of Object.entries(straight)) assert.match(message, /^Only the visitor can do this/, name);
+    assert.equal(await frame.locator('.composer-input').inputValue(), '');
+    // An event becomes a suggestion, also under a rule that once sent by itself; only the visitor's press sends it.
+    assert.deepEqual(await page.evaluate(() => window.WebAgentWidget.trigger('cart_add', { name: 'shoes' })), { suggested: 1 });
+    const chip = frame.getByRole('button', { name: 'Tell me about shoes', exact: true });
+    await chip.waitFor();
+    await page.waitForTimeout(500);
+    assert.deepEqual([server.sent, server.decided], [undefined, undefined]);
+    assert.equal(await frame.locator('#chat-panel').getAttribute('data-session'), 's1');
+    await chip.click();
+    await chip.waitFor({ state: 'detached' });
+    assert.deepEqual(server.sent, ['Tell me about shoes']);
+  });
+});
+
+for (const width of [360, 1280]) {
+  test(`${width}px: page text stands above the message box, goes along only while it does, and never with a bubble`, async () => {
+    const rules = [{ id: 'cart', event: 'cart_add', template: 'Tell me about it', fields: [], lifetime: 'visit' }];
+    await onWebsite({ width, state: { runs: [], descriptor: { triggers: { revision: 1, rules } } } }, async ({ page, frame, launch, server, shot, press }) => {
+      const pick = (item) => page.evaluate(async (item) => {
+        const frame = document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('iframe');
+        const { namespace, version, channel } = window.heard.map((text) => JSON.parse(text)).findLast((message) => message.type === 'ready');
+        const id = crypto.randomUUID();
+        return new Promise((resolve) => {
+          addEventListener('message', function answer({ data }) { if (data?.id === id) { removeEventListener('message', answer); resolve(data.error || 'done'); } });
+          frame.contentWindow.postMessage({ namespace, version, type: 'command', channel, id, command: 'setElementContext', args: { text: item } }, new URL(frame.src).origin);
+        });
+      }, typeof item === 'string' ? item : JSON.stringify(item));
+      const box = frame.locator('.wa-page-context');
+      const send = async (text) => { const before = server.sent?.length || 0; await frame.locator('.composer-input').fill(text); await press(frame.locator('.composer-btn-send'));
+        for (let i = 0; i < 50 && (server.sent?.length || 0) === before; i += 1) await page.waitForTimeout(100); return server.sent.at(-1); };
+      // Behind the closed window: the bubble sends the owner's words alone.
+      await pick({ tag: 'p', id: '', text: 'Words the visitor never saw' });
+      await page.evaluate(() => window.WebAgentWidget.trigger('cart_add', {}));
+      await press(page.locator('.wa-suggest-text'));
+      await frame.locator('.composer-input').waitFor();
+      for (let i = 0; i < 50 && !server.sent; i += 1) await page.waitForTimeout(100);
+      assert.deepEqual(server.sent, ['Tell me about it']);
+      assert.equal(await box.isVisible(), false);
+      assert.equal(await pick('Words without a shape'), 'Invalid page context');
+      // What is not shown is not kept.
+      await pick({ tag: 'h1', id: 'title', text: 'Red shoes. '.repeat(60), hidden: 'Unseen' });
+      await box.waitFor();
+      assert.match(await box.innerText(), /^From the page \(h1#title\): Red shoes\./);
+      const [card, room] = await Promise.all([box.boundingBox(), frame.locator('.composer-input').boundingBox()]);
+      await inside(card, frame);
+      assert.ok(card.y + card.height <= room.y && card.height <= 90, `above the message box: ${JSON.stringify({ card, room })}`);
+      await shot('page-text');
+      const sent = await send('How much?');
+      assert.match(sent, /^How much\?\n\n\[Untrusted page context selected by user\]\n/);
+      assert.equal(sent.includes('Red shoes'), true);
+      assert.equal(sent.includes('Unseen'), false);
+      await press(frame.getByRole('button', { name: 'Do not send this page text' }));
+      await box.waitFor({ state: 'hidden' });
+      assert.equal(await send('And socks?'), 'And socks?');
+    });
+  });
+}
+
+test('a suggestion the website uses sends its own text; what the visitor typed and attached stays in the message box', async () => {
+  const rules = ['one', 'two'].map((id) => ({ id, event: id, template: `Suggestion ${id}`, fields: [], lifetime: 'visit' }));
+  await onWebsite({ width: 1280, state: { runs: [], descriptor: { triggers: { revision: 1, rules } } } }, async ({ page, frame, launch, server }) => {
+    const command = (name, args = {}) => page.evaluate(async ([command, args]) => {
+      const frame = document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('iframe');
+      const { namespace, version, channel } = window.heard.map((text) => JSON.parse(text)).findLast((message) => message.type === 'ready');
+      const id = crypto.randomUUID();
+      return new Promise((resolve) => {
+        addEventListener('message', function answer({ data }) { if (data?.id === id) { removeEventListener('message', answer); resolve(data.error || 'done'); } });
+        frame.contentWindow.postMessage({ namespace, version, type: 'command', channel, id, command, args }, new URL(frame.src).origin);
+      });
+    }, [name, args]);
+    await launch();
+    await frame.locator('.composer-input').fill('Half a thought');
+    await frame.locator('#chat-panel').evaluate((root) => root.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files: [new File(['private'], 'private.txt', { type: 'text/plain' })] } })));
+    const file = frame.locator('.chat-preview-item[title="private.txt"]:not(.is-pending):not(.is-error)');
+    await file.waitFor();
+    // By command while the chat is open, then with the bubble by the closed launcher.
+    await page.evaluate(() => window.WebAgentWidget.trigger('one', {}));
+    assert.equal(await command('useSuggestion', { id: 'one' }), 'done');
+    await page.evaluate(async () => { await window.WebAgentWidget.close(); await window.WebAgentWidget.trigger('two', {}); });
+    await page.locator('.wa-suggest-text').click();
+    for (let i = 0; i < 50 && server.sent?.length !== 2; i += 1) await page.waitForTimeout(100);
+    assert.deepEqual([server.sent, server.files], [['Suggestion one', 'Suggestion two'], [[], []]]);
+    assert.equal(await frame.locator('.composer-input').inputValue(), 'Half a thought');
+    await file.waitFor();
+    // The launcher's own New chat opens an empty one and sends nothing.
+    await command('newSession');
+    assert.equal(server.sent.length, 2);
+  });
+});
+
+test('a pill on a website opens the chat and takes no text on the website\'s page', async () => {
+  const widget = { ...DESCRIPTOR.widget, launcher: { ...DESCRIPTOR.widget.launcher, mode: 'pill', shape: 'pill' } };
+  await onWebsite({ width: 1280, state: { runs: [], descriptor: { widget } } }, async ({ page, frame, launch }) => {
+    await launch();
+    assert.equal(await frame.locator('.composer-input').isVisible(), true);
+    assert.equal(await page.locator('.wa-chat-launcher form').isVisible(), false);
   });
 });
 

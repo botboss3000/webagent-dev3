@@ -321,8 +321,8 @@ async fn forward_later_messages(admin: &App, app: &App, open: &Value) -> anyhow:
     Ok(())
 }
 
-/// The broker request carrying a builder chat's 20 newest user messages; agent,
-/// notice and page-event messages are left out as they are for the frozen intent.
+/// The broker request carrying a builder chat's 20 newest user messages; agent
+/// and notice messages are left out as they are for the frozen intent.
 fn later_messages_request(audit_id: &str, rows: &[Value]) -> Value {
     let record = webagent_administration_host::tools::intent_record(
         rows,

@@ -184,7 +184,7 @@ to the text model has the administrator's criteria in its trusted instructions a
   shortened. Approved means accepted by a review, or written by the owner or a member added by
   hand. Refused and undecided messages, those sent while review was off or passed on without one
   with the replies to them, what the agent wrote between tool calls, other
-  agents' messages, notices and page events are left out, and so are the replies a forked chat copied.
+  agents' messages and notices are left out, and so are the replies a forked chat copied.
   A forked chat keeps which copied messages were approved, or passed on without a review
   (`reviewed`, `not_reviewed` in `message_meta`). When the
   writer sees a shared chat only from joining, so does the reviewer ([shared-conversations.md](shared-conversations.md)).

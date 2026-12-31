@@ -116,8 +116,8 @@ chats with that agent, and the same rules hold. A panel covers the chat inside t
   panels say the same at any time; while neither button shows, the line comes back each time the chat is loaded.
 - **A window that was never opened reads nothing.** Who is in the chat, the request and unread People messages are read when it opens. One closed
   again reads them only when the server says that something changed.
-- **The website's own scripts** get no command and no event for sharing, people or help. `approve` is refused for what somebody else in the
-  chat asked for: only the visitor decides that, in the chat. In a chat with others the
+- **The website's own scripts** get no command and no event for sharing, people or help, and cannot write, send, decide or stop
+  anything ([chat-widget.md](chat-widget.md), "What the website's code can do"). In a chat with others the
   `attention` event tells only how a run ended, without the agent's note.
 - **Leaving** somebody else's chat is in the People panel only; the visitor's own chat opens next.
 

@@ -58,7 +58,7 @@ A missing or unreadable section means off. Goes live without a release.
 | `outside_messages` | the person's own | H1 | `handover.md` 3.4 |
 | `outside_calls` | the person's own | R5 | `direct-tools.md` 4.2 |
 
-All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. `outside_connections.unused_after` was added on 2026-12-28 and is empty on older rows. One existing table gets one column with a default: `requester_run_slots.outside`, added like `page_event` was (`requester_quota.rs:208`). Tokens are stored as SHA-256 only. No chat text, link or key is readable in `app.db`.
+All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. `outside_connections.unused_after` was added on 2026-12-28 and is empty on older rows. One existing table gets one column with a default: `requester_run_slots.outside`, added like `queue_level` was (`requester_quota.rs`). Tokens are stored as SHA-256 only. No chat text, link or key is readable in `app.db`.
 
 ### 3.4 Addresses
 

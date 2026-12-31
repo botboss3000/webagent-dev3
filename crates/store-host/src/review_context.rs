@@ -87,7 +87,7 @@ pub(crate) async fn approved(store: &Store, run: &str, meta: &Value) -> Result<b
 ///
 /// Only a run's published reply counts, or the words it left beside a panel it ended with; not
 /// what it wrote between tool calls. A forked chat's copied replies carry no such mark and are
-/// left out. Other agents' messages, notices and page events are not the visitor's words.
+/// left out. Other agents' messages and notices are not the visitor's words.
 /// `writer` wrote message `id`; the reviewer gets only the part of the chat they see.
 pub async fn earlier(store: &Store, sid: &str, id: &str, writer: &str) -> Result<Vec<Earlier>> {
     let from = crate::participation::first_seq(store, sid, writer).await?;
@@ -117,10 +117,7 @@ pub async fn earlier(store: &Store, sid: &str, id: &str, writer: &str) -> Result
         let row = store.chat_rows(std::slice::from_ref(row))?.remove(0);
         let agent = row["role"] == "assistant";
         let text = row["content"].as_str().unwrap_or("");
-        if text.trim().is_empty()
-            || (agent && replies == EARLIER_EACH)
-            || (!agent && webagent_chat::is_page_event(text))
-        {
+        if text.trim().is_empty() || (agent && replies == EARLIER_EACH) {
             continue;
         }
         let run = row["run_id"].as_str().unwrap_or("");

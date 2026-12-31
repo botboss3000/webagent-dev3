@@ -36,12 +36,12 @@ try{
    const {layOver,mergePatch}=await import('/web/components/appearance/appearance-model.js');
    const base={'widget.layout':{layout:widget.layout,panel:widget.panel},'widget.window':{window:widget.window}};
    const stub=window.stub={overlay:{},revision:7,patches:[],embed:{revision:1,config:{enabled:false,allowed_origins:['https://example.com']},widget_plan:{plan:'trial',state:'not_started',days:14}},
-    triggers:{revision:1,routing:'open_chat',rules:[]},puts:[]};
+    triggers:{revision:1,rules:[]},puts:[]};
    const view=()=>structuredClone({overlay:stub.overlay,revision:stub.revision,
     effective:{components:Object.fromEntries(Object.entries(base).map(([name,tree])=>[name,{widget:layOver(tree,stub.overlay[name]?.widget)}]))}});
    const request=async(url,method='GET',body)=>{
     if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==stub.embed.revision)throw Object.assign(Error('changed'),{status:409});stub.puts.push({url,body:structuredClone(body)});stub.embed={...stub.embed,revision:stub.embed.revision+1,config:structuredClone(body.config)};}return structuredClone(stub.embed);}
-    if(url==='/agents/one/embed/triggers'){if(method==='PUT'){stub.puts.push({url,body:structuredClone(body)});stub.triggers={revision:stub.triggers.revision+1,routing:body.routing,rules:body.rules};}return structuredClone(stub.triggers);}
+    if(url==='/agents/one/embed/triggers'){if(method==='PUT'){stub.puts.push({url,body:structuredClone(body)});stub.triggers={revision:stub.triggers.revision+1,rules:body.rules};}return structuredClone(stub.triggers);}
     if(url!=='/agents/one/chat-config/web')throw Error('Unscoped route '+url);
     if(method==='GET')return view();
     if(body.expected_revision!==stub.revision)throw Object.assign(Error('changed'),{status:409});

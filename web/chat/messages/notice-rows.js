@@ -1,6 +1,6 @@
 import { icon } from '../../components/icon/icon.js';
 import { makeCarousel } from '../../components/carousel/carousel.js';
-import { kindOf, PAGE_EVENT } from './row-kinds.js';
+import { kindOf } from './row-kinds.js';
 import { fillText } from './text.js';
 import { contextRemedyCard } from './context-remedy.js';
 import { ADD_CREDIT, createChatActionButton } from '../core/chat-action-panel.js';
@@ -141,16 +141,6 @@ export function noticeRow(message, how, host = null) {
     card.append(Object.assign(document.createElement('strong'), { textContent: 'From the build auditor' }),
       Object.assign(document.createElement('p'), { textContent: String(message.content.text || '') }));
     row.append(card);
-    return row;
-  }
-  if (kind === 'page_event') {
-    // Only the event's first line; the data after it is for the agent.
-    const text = String(message.content ?? message.text).slice(PAGE_EVENT.length).split('\n')[0];
-    row.classList.add('page-event-row');
-    const line = document.createElement('span');
-    line.innerHTML = icon('zap', 13);
-    line.append(` Page event: ${text}`);
-    row.append(line);
     return row;
   }
   row.append(Object.assign(document.createElement('span'), { textContent: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) }));

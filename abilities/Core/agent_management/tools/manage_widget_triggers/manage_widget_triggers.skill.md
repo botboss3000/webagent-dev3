@@ -3,13 +3,12 @@
 ## Usage
 
 - Reads or replaces the agent's website widget trigger rules (docs/widget-triggers.md). `read`
-  first: it returns `revision`, `routing` and `rules`; `save` sends `request:
-  {expected_revision, routing?, rules}` and replaces every rule (keep the ones you are not
+  first: it returns `revision` and `rules`; `save` sends `request:
+  {expected_revision, rules}` and replaces every rule (keep the ones you are not
   changing). Saving needs agent administration and asks for approval by default.
 - A rule: `{id, event, template}` plus optional `fields` (`[{name, kind: text|number,
   max_length}]`; only declared fields reach the text, `{{name}}` in the template uses one),
-  `mode` (`suggest` chip, default, or `auto_run`, sent without a tap), `text` (`template` or
-  `agent`, with `guidance`), `lifetime` (`page`, `visit` or `days` with `days`),
+  `text` (`template` or `agent`, with `guidance`), `lifetime` (`page`, `visit` or `days` with `days`),
   `cooldown_seconds`, `once_per_visitor`, and `match` for rules that need no site code:
   `{on: click|view, selector?, text?}`, `{on: load, url}`, `{on: datalayer, datalayer_event}`.
 - Ids, event and field names are 1-64 of a-z 0-9 _ - . . Templates are 1-280 characters and
@@ -18,4 +17,5 @@
   `data-wa-trigger="event"` / `data-wa-view="event"` attributes with `data-wa-<field>` data, or a
   `WebAgentWidget.trigger('event', {...})` call for business events (cart, checkout); use
   `match` selectors only when the site cannot be changed, since layout changes break them.
-- `routing` decides where auto-run events go: `open_chat` (default) or `main_chat`.
+- A suggestion is sent only when the visitor taps it; no rule sends a message by itself.
+  Rules saved earlier may still carry `mode`: remove it before saving.

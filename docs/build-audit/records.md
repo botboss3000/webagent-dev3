@@ -15,7 +15,7 @@ task's verification steps). Version 1's criteria come only from the user's messa
 per message (`intent_criteria`); task-list sections and operator steering never become
 criteria (`intent_record` in `crates/modules/administration/host/src/tools.rs` leaves out
 role user rows with a `message_kind` of operator, agent_message, which includes background
-notices, or after_stop, and page events, and messages of the build audit itself (`AUDITOR_NOTE`)), and a release with no user message is refused rather than audited.
+notices, or after_stop, and messages of the build audit itself (`AUDITOR_NOTE`)), and a release with no user message is refused rather than audited.
 **Request naming.** `build_work finish` takes `requests`, the task-list labels (`u7`, 1-16)
 of the user messages this task delivers, and an optional `part` (at most 200 characters)
 naming its stage of a staged plan, for example "R2 of 3: the expiry notice". The broker

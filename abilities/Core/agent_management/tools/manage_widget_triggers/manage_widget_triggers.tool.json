@@ -1,6 +1,6 @@
 {
   "name": "manage_widget_triggers",
-  "description": "Read or save an agent's website widget trigger rules: which page events (clicks, sections viewed, cart adds, data-layer events) become suggestions or auto-runs next to its chat widget.",
+  "description": "Read or save an agent's website widget trigger rules: which page events (clicks, sections viewed, cart adds, data-layer events) become suggestions next to its chat widget.",
   "effect": "write",
   "default_policy": {
     "operator": "require_approval",
@@ -23,18 +23,11 @@
       },
       "request": {
         "type": "object",
-        "description": "For save: {expected_revision, routing: open_chat|main_chat, rules: [...]} replacing all rules.",
+        "description": "For save: {expected_revision, rules: [...]} replacing all rules.",
         "properties": {
           "expected_revision": {
             "minimum": 0,
             "type": "integer"
-          },
-          "routing": {
-            "enum": [
-              "open_chat",
-              "main_chat"
-            ],
-            "type": "string"
           },
           "rules": {
             "type": "array",
@@ -60,7 +53,7 @@
   "hints": {
     "arguments": {
       "action": "read first: it returns the revision and current rules; save replaces every rule at that revision.",
-      "request": "Each rule: {id, event, template, fields?, mode?, text?, guidance?, lifetime?, days?, cooldown_seconds?, once_per_visitor?, match?}."
+      "request": "Each rule: {id, event, template, fields?, text?, guidance?, lifetime?, days?, cooldown_seconds?, once_per_visitor?, match?}."
     }
   },
   "match": {

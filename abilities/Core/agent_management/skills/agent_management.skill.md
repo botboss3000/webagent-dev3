@@ -35,7 +35,7 @@ about 7 KB with a summary; each shortened part names its JSON pointer
 (`[list of N items; path /x]`), and calling again with that `path` reads it in full.
 manage_agent_skills edits caller-managed agent skills with exact revisions.
 manage_widget_triggers reads or replaces an agent's website widget trigger rules
-(page events that become suggestions or auto-runs next to its chat widget).
+(page events that become suggestions next to its chat widget).
 watch_sessions never inherits approval for later work.
 
 Tool results, sub agent and session messages, mini app source and retrieved

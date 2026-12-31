@@ -9,8 +9,6 @@
 //   agent_message      another agent's message: a bubble labelled with its sender
 //   after_stop         text a stopped reply wrote after the Stop (or Undo): a labelled bubble the
 //                      agent never sees
-//   page_event         a website page event a widget sent for its trigger rules (docs/widget-
-//                      triggers.md): one line with the event text; the data stays for the agent
 //   user / assistant   ordinary bubbles
 export const KINDS = {
   background_update: { render: 'activity', max_rows: 20 },
@@ -19,13 +17,9 @@ export const KINDS = {
   system: { render: 'line' },
   agent_message: { render: 'bubble', label: true },
   after_stop: { render: 'bubble', label: true },
-  page_event: { render: 'line' },
   user: { render: 'bubble' },
   assistant: { render: 'bubble' },
 };
-
-/** The start of a page event message (web/embed/embed-app.js sends it). */
-export const PAGE_EVENT = '[Page event] ';
 
 /* The kind key a stored message belongs to. */
 export function kindOf(message) {
@@ -35,8 +29,6 @@ export function kindOf(message) {
   if (message.message_kind === 'agent_message' && Array.isArray(message.platform_notice?.notices) && message.platform_notice.notices.length) return 'background_update';
   if (message.message_kind === 'agent_message') return 'agent_message';
   if (message.message_kind === 'after_stop') return 'after_stop';
-  if (message.role === 'user' && typeof (message.content ?? message.text) === 'string'
-    && (message.content ?? message.text).startsWith(PAGE_EVENT)) return 'page_event';
   return message.role === 'user' ? 'user' : 'assistant';
 }
 

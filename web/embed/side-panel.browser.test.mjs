@@ -74,6 +74,15 @@ function boxServer(appOrigin, attributes, box) {
 }
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
+/** The visitor goes to another of their chats: only the chat itself does that, never the website. */
+const choose = async (frame, id) => {
+  // A first message connects them as a guest.
+  await frame.locator('.composer-input').fill('Hello');
+  await frame.locator('.composer-btn-send').click();
+  await frame.locator('#chat-panel[data-session]:not([data-session=""])').waitFor({ state: 'attached' });
+  await frame.locator('#chat-panel').evaluate((root, id) => root.attachChat({ id }), id);
+};
+
 /** Runs `body` on the client website with the widget set up as given, at the given screen size. */
 async function onWebsite({ widget = {}, attributes = '', box = null, width = 1280, height = 800, touch = false }, body) {
   const app = appServer(widget);
@@ -93,7 +102,7 @@ async function onWebsite({ widget = {}, attributes = '', box = null, width = 128
       await page.goto(site + at);
       await page.waitForFunction((placed) => window.WebAgentWidget && (placed || document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('.wa-launcher-main')), box !== null && attributes.includes('#chat'));
       // Ready, and the panel's own opening (or not) settled.
-      await page.evaluate(() => window.WebAgentWidget.setDraft(''));
+      await page.evaluate(() => window.WebAgentWidget.setTheme('auto'));
     };
     const shell = page.locator('.wa-chat-window');
     const frame = page.frameLocator('iframe');
@@ -128,7 +137,7 @@ test('the side panel pushes the page over, stays open in the same conversation o
     await page.mouse.up();
     assert.equal((await shell.boundingBox()).width, 480);
     assert.equal(await pageWidth(), 800);
-    await page.evaluate(() => window.WebAgentWidget.selectSession('second'));
+    await choose(frame, 'second');
     await visit('/two');
     assert.equal(await shell.isVisible(), true, 'still open on the next page');
     assert.equal((await shell.boundingBox()).width, 480, 'at the width the visitor chose');
@@ -145,7 +154,7 @@ test('the side panel pushes the page over, stays open in the same conversation o
 test('a new conversation without a message yet is also the one on the next page', async () => {
   await onWebsite({ widget: { layout: 'panel' } }, async ({ page, visit, frame, launch }) => {
     await launch();
-    await page.evaluate(() => window.WebAgentWidget.selectSession('empty'));
+    await choose(frame, 'empty');
     await visit('/two');
     await frame.locator('#chat-panel[data-session]').waitFor({ timeout: 10000 });
     assert.equal(await frame.locator('#chat-panel').getAttribute('data-session'), 'empty');
@@ -217,7 +226,7 @@ test('the floating window takes the owner’s size, in pixels or a share of the 
     await frame.locator('.composer-input').waitFor();
     let box = await shell.boundingBox();
     assert.deepEqual([box.width, box.height], [640, 500]);
-    await page.evaluate(() => window.WebAgentWidget.selectSession('second'));
+    await choose(frame, 'second');
     await visit('/two');
     assert.equal(await shell.isVisible(), false, 'the floating window starts closed on each page');
     await launch();
@@ -249,7 +258,7 @@ test('the chat fills a box in the page: always open, no launcher, no window butt
     assert.deepEqual(await page.evaluate(() => [scrollY, document.activeElement === document.body]), [0, true], 'it leaves the page where it is, and its focus');
     await page.evaluate(async () => { await window.WebAgentWidget.close(); await window.WebAgentWidget.minimize(); });
     assert.equal(await shell.isVisible(), true, 'there is nothing to close it to');
-    await page.evaluate(() => window.WebAgentWidget.selectSession('second'));
+    await choose(frame, 'second');
     await visit('/two');
     await frame.locator('#chat-panel[data-session="second"]').waitFor({ timeout: 10000 });
     await page.setViewportSize({ width: 1280, height: 520 });

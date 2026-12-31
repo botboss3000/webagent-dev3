@@ -247,7 +247,7 @@ So an A2A task stays the task of its first run while the work goes over several 
 Otherwise a message typed by the person would end the caller's run and give the result to another run. The typed message waits in the
 existing queue until the approval is decided; the page says "Your message will be read after you answer the request above."
 
-**A waiting ask gives its run slot back.** Otherwise two visitors with open cards would fill a Free owner's total of 2 runs for up to 24 hours. `requester_run_slots` gets a column `outside` (added like `page_event`, `requester_quota.rs:208`); a row with it is set aside (`released` = 2) while the run is `waiting_approval`, and taken again when the run is queued after the decision (`retake_requester_slot`, `scheduler.rs`).
+**A waiting ask gives its run slot back.** Otherwise two visitors with open cards would fill a Free owner's total of 2 runs for up to 24 hours. `requester_run_slots` gets a column `outside` (added like `queue_level` in `requester_quota.rs`); a row with it is set aside (`released` = 2) while the run is `waiting_approval`, and taken again when the run is queued after the decision (`retake_requester_slot`, `scheduler.rs`).
 The saved run and `run_index` keep `waiting_approval`, so no second run can start in that chat. Ordinary chats are unchanged.
 
 ## 7. How the caller is told, and `check_request`

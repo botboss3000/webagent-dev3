@@ -100,10 +100,8 @@ export async function renderEmbedding(host, request, {agentId}) {
   try { triggers = await request(scope + '/triggers'); }
   catch (error) { events.say('Page triggers unavailable: ' + error.message, true); return; }
   if (!host.isConnected) return;
-  const values = () => ({routing: triggers.routing || 'open_chat', rules: JSON.stringify(triggers.rules, null, 2)});
+  const values = () => ({rules: JSON.stringify(triggers.rules, null, 2)});
   const rules = createRowDraft(values(), changed);
-  rules.add(createSelectRow, events.list, 'routing', {title: 'Auto-run events', hint: 'The chat that gets them.',
-    options: [['open_chat', 'The open chat, else Main Chat'], ['main_chat', 'Always the Main Chat']]});
   rules.add(createAreaRow, events.list, 'rules', {title: 'Rules', hint: 'A JSON list.', rows: 8, code: true});
   const parsed = () => {
     try { const list = JSON.parse(rules.now.rules); return Array.isArray(list) ? list : null; }
@@ -114,7 +112,7 @@ export async function renderEmbedding(host, request, {agentId}) {
     problems: () => (rules.changes().some(({key}) => key === 'rules') && !parsed() ? ['The page trigger rules must be a JSON list.'] : []),
     async save() {
       if (!rules.changes().length) return;
-      triggers = await request(scope + '/triggers', 'PUT', {expected_revision: triggers.revision, routing: rules.now.routing, rules: parsed()});
+      triggers = await request(scope + '/triggers', 'PUT', {expected_revision: triggers.revision, rules: parsed()});
       rules.take(values());
     },
   });

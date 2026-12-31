@@ -1452,11 +1452,6 @@ async fn prepare_message_inner_body(
     if session["audit_id"].is_string() || session["audit_builder_session_id"].is_string() {
         run["auto_plus"] = json!({"audit": true});
     }
-    // PEOPLE-LINE: a run a website page event started does not make its person count in the
-    // agent's people line (requester_quota `page_event`); judged here, on the kept text.
-    if webagent_chat::is_page_event(text) {
-        run["page_event"] = json!(true);
-    }
     if body["compaction_only"] == true {
         run["compaction_only"] = json!(true);
     }

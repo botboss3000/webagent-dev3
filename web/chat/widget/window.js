@@ -326,8 +326,8 @@ function paintLauncherImage(button,image){
  Object.assign(button.style,src?{backgroundImage:`url("${src}")`,backgroundSize:tile?(Number(image.tile_px)?Number(image.tile_px)+'px auto':'auto'):image.fit==='contain'?'contain':image.fit==='stretch'?'100% 100%':'cover',backgroundPosition:/^[a-z]+(-[a-z]+)?$/.test(image.position||'')?image.position.replace('-',' '):tile?'top left':'center',backgroundRepeat:tile?'repeat':'no-repeat',backgroundOrigin:'border-box'}
   :{backgroundImage:'',backgroundSize:'',backgroundPosition:'',backgroundRepeat:'',backgroundOrigin:''});
 }
-/** Builds the launcher, draft input, and corner actions. `agent` {name, avatar_color, avatar_image} is who the "avatar" icon shows. Draft text is kept in localStorage until a successful send; callbacks own chat actions, and the feature controller handles pickup, drag, focus, and teardown. The optional synchronous feedback callback covers launcher/corner actions and is disposed by destroy. */
-export function createChatLauncher({profile={},agent=null,onOpen=()=>{},onSend=async()=>{},onAction=async()=>{throw Error('Unknown launcher action')},onPickup=()=>{},storageKey='webagent.widget.draft',feedback}){
+/** Builds the launcher, draft input, and corner actions. `agent` {name, avatar_color, avatar_image} is who the "avatar" icon shows. Without `onSend` (on a website, whose code could fill in and send the draft) a pill opens the chat instead of a draft input. Draft text is kept in localStorage until a successful send; callbacks own chat actions, and the feature controller handles pickup, drag, focus, and teardown. The optional synchronous feedback callback covers launcher/corner actions and is disposed by destroy. */
+export function createChatLauncher({profile={},agent=null,onOpen=()=>{},onSend=null,onAction=async()=>{throw Error('Unknown launcher action')},onPickup=()=>{},storageKey='webagent.widget.draft',feedback}){
  const element=document.createElement('div');element.className='wa-chat-launcher';
  const button=document.createElement('button'),disposeFeedback=mountControlFeedback(element,{vibrate:feedback});button.type='button';button.className='wa-launcher-main';
  const form=document.createElement('form');form.hidden=true;
@@ -338,7 +338,7 @@ export function createChatLauncher({profile={},agent=null,onOpen=()=>{},onSend=a
  try{input.value=localStorage.getItem(storageKey)||''}catch{}
  input.addEventListener('input',()=>{try{localStorage.setItem(storageKey,input.value)}catch{}});
  let features;
- button.addEventListener('click',e=>{if(!features.beforeOpen(e))return;if(state!=='minimized'&&profile.launcher?.mode==='pill'){form.hidden=!form.hidden;if(!form.hidden)input.focus()}else onOpen()});
+ button.addEventListener('click',e=>{if(!features.beforeOpen(e))return;if(onSend&&state!=='minimized'&&profile.launcher?.mode==='pill'){form.hidden=!form.hidden;if(!form.hidden)input.focus()}else onOpen()});
  form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!input.value.trim())return;busy=true;send.disabled=true;error.textContent='';
  try{await onSend(input.value);input.value='';try{localStorage.removeItem(storageKey)}catch{};onOpen()}catch(e){error.textContent=e.message||'Unable to send. Please try again.'}finally{busy=false;send.disabled=false}});
  /** Methods: show renders open/minimized state, hide closes visibility, setProfile rebuilds configured launcher UI (hidden stays hidden), and destroy removes its feature listeners and element. */

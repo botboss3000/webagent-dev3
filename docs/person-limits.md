@@ -118,18 +118,6 @@ administrators are never limited.
   start runs (`people_ahead`), so the two never disagree. It is a count of the caller's own place only:
   never who else waits, never shown to anyone else, and capped at 21 so it cannot measure the owner's
   traffic precisely. Someone being served, the owner and administrators see no place.
-- **Only typed messages make a person.** A run started by a website page event (a widget trigger's
-  auto-run, `docs/widget-triggers.md`) does not make its person count in the line or in the
-  Dashboard's People at once: admission marks it once, from the message's `[Page event] ` start
-  (`webagent_chat::is_page_event`; the run's slot keeps `page_event`). Such a run takes no place,
-  but it still waits behind a typed person admitted before it, so it never jumps the line. Once
-  that person types, their typed runs count like anyone's. **The page-event text can be faked**
-  (it is the client's text), and faking gains nothing worth having: a person runs at most one
-  page-event run at a time on an agent (a later one waits), every other limit still holds (their
-  level's runs at once and daily turns, the owner's visitor daily turns and runs at once on all
-  their agents, the per-agent cap, the owner's daily compute, the server ceiling, the guest
-  creation caps), and the message is shown and given to the agent as an untrusted page event,
-  not as the visitor's own words.
 - **What the owner sees.** Members and access → Levels and limits says under People at once that at the
   limit replies wait in line. The Dashboard's People at
   once counts people with a run going or waiting. The owner alert at 80 % and 100 % stays (once a

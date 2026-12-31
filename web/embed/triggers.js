@@ -46,7 +46,7 @@ export function expiry(rule, now) {
 }
 
 /** The suggestions `event` with `data` produces under `rules`, given the visitor's fire `history`
- * ({ruleId: lastFiredMs}) at `now`. Each carries its rule id, text, declared data and expiry. */
+ * ({ruleId: lastFiredMs}) at `now`. Each carries its rule id, text and expiry. */
 export function suggestionsFor(rules, event, data, history, now) {
   if (typeof event !== 'string' || !NAME.test(event)) return [];
   const made = [];
@@ -58,7 +58,7 @@ export function suggestionsFor(rules, event, data, history, now) {
     const values = fieldValues(rule, data);
     if (!values) continue;
     made.push({
-      id: rule.id, text: fill(rule.template, values), data: values, mode: rule.mode || 'suggest',
+      id: rule.id, text: fill(rule.template, values),
       lifetime: rule.lifetime || 'visit', at: now, expires: expiry(rule, now),
     });
   }

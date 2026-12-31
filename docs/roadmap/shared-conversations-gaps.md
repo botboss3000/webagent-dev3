@@ -1,6 +1,6 @@
 ---
 status: planned
-summary: Known gaps of shared conversations - what the closed website chat button does not show, share links that open only in the app, what a website's own script can do in the visitor's name, and smaller leftovers; each with what happens now, a direction and how to check it
+summary: Known gaps of shared conversations - what the closed website chat button does not show, share links that open only in the app, and smaller leftovers; each with what happens now, a direction and how to check it
 ---
 
 # Shared conversations: known gaps
@@ -13,8 +13,7 @@ This page lists what they leave open. Nothing here is scheduled. No gap lets any
 | 1 | The closed website chat button does not show that staff joined or wrote | visitors | medium |
 | 2 | The closed button can miss that somebody else's request ended | visitors | small |
 | 3 | A share link made on a website opens in the app | visitors and the people they invite | large |
-| 4 | A website's own script can write and approve in the visitor's name | website visitors | decision first |
-| 5 | The package that forwards notifications does not know "help was taken" | agent owners who use it | small |
+| 4 | The package that forwards notifications does not know "help was taken" | agent owners who use it | small |
 
 ## 1. The closed button does not show that staff joined or wrote
 
@@ -55,16 +54,7 @@ sees the app's join page. The widget itself cannot open a link.
   the chat. This has to be solved first.
 - Guests: a guest from an app link needs a plan with public visitors (`invited_guest_target`). A website's guests need their own rule.
 
-## 4. A website's own script can write and approve in the visitor's name
-
-**Now.** The widget takes the commands `send` and `approve` from the page around it. They are made for the website's own buttons. In
-a chat with others, `approve` is refused for what somebody else asked for, but what the visitor's own requests ask can be approved.
-Only websites the agent's owner allowed can hold the widget, so this is a matter of trusting the website.
-
-**To decide.** Whether owners get a switch that turns `approve` from the page off, and whether it starts off. Turning it off for
-everybody would break websites with their own approve button.
-
-## 5. Forwarded notifications do not know "help was taken"
+## 4. Forwarded notifications do not know "help was taken"
 
 **Now.** The app stages `session.help_taken` when staff join on a request. The outbound notifications package
 (`src/plugin_packages/outbound_notifications/main.rs`) knows only `help_requested`, `help_cancelled` and `help_resolved`, so a

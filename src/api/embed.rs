@@ -40,15 +40,8 @@ struct Config {
 #[derive(Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Triggers {
-    /// Where auto-run events go: `open_chat` (the chat on screen, else the visitor's Main
-    /// Chat) or `main_chat` (always the Main Chat, so side chats are never interrupted).
-    #[serde(default = "open_chat")]
-    routing: String,
     #[serde(default)]
     rules: Vec<TriggerRule>,
-}
-fn open_chat() -> String {
-    "open_chat".into()
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -58,9 +51,6 @@ struct TriggerRule {
     /// The event name the page sends (`WebAgentWidget.trigger`, `data-wa-trigger`,
     /// `data-wa-view`).
     event: String,
-    /// `suggest` (a chip the visitor taps) or `auto_run`.
-    #[serde(default = "suggest")]
-    mode: String,
     /// `template` (fill `template`) or `agent` (the agent writes it from `guidance`).
     #[serde(default = "template")]
     text: String,
@@ -149,9 +139,6 @@ struct TriggerField {
     #[serde(default = "field_length")]
     max_length: u32,
 }
-fn suggest() -> String {
-    "suggest".into()
-}
 fn template() -> String {
     "template".into()
 }
@@ -177,9 +164,6 @@ impl Triggers {
     /// Refuse anything a widget must not serve: unknown modes, bad names, placeholders that
     /// name no declared field, oversized text.
     fn validate(&self) -> std::result::Result<(), String> {
-        if !matches!(self.routing.as_str(), "open_chat" | "main_chat") {
-            return Err("Trigger routing must be open_chat or main_chat".into());
-        }
         if self.rules.len() > MAX_TRIGGER_RULES {
             return Err(format!("Use at most {MAX_TRIGGER_RULES} trigger rules"));
         }
@@ -194,9 +178,6 @@ impl Triggers {
             }
             if !trigger_name(&rule.event) {
                 return Err(named("the event name must be 1-64 of a-z 0-9 _ - ."));
-            }
-            if !matches!(rule.mode.as_str(), "suggest" | "auto_run") {
-                return Err(named("mode must be suggest or auto_run"));
             }
             if !matches!(rule.text.as_str(), "template" | "agent") {
                 return Err(named("text must be template or agent"));
@@ -261,7 +242,7 @@ async fn triggers_record(app: &App, id: &str) -> std::result::Result<Value, ApiE
         .store
         .get(&format!("agent:{id}:embed_triggers"))
         .await?
-        .unwrap_or_else(|| json!({"revision":0,"routing":"open_chat","rules":[]})))
+        .unwrap_or_else(|| json!({"revision":0,"rules":[]})))
 }
 pub(super) async fn triggers_get(
     State(app): State<App>,
@@ -279,11 +260,7 @@ pub(super) async fn triggers_put(
     Json(body): Json<Value>,
 ) -> Api {
     authority(&app, &identity, &id).await?;
-    let mut shape = json!({"rules":body["rules"]});
-    if !body["routing"].is_null() {
-        shape["routing"] = body["routing"].clone();
-    }
-    let triggers: Triggers = serde_json::from_value(shape)
+    let triggers: Triggers = serde_json::from_value(json!({"rules":body["rules"]}))
         .map_err(|error| bad(&format!("Invalid trigger rules: {error}")))?;
     triggers.validate().map_err(|message| bad(&message))?;
     let expected = body["expected_revision"]
@@ -295,7 +272,6 @@ pub(super) async fn triggers_put(
     }
     let value = json!({
         "revision": expected.checked_add(1).ok_or_else(|| bad("Revision exhausted"))?,
-        "routing": triggers.routing,
         "rules": triggers.rules,
     });
     admin_agent_view(&app, &id)
@@ -655,7 +631,6 @@ pub(super) async fn descriptor(
         "config": config["config"],
         "triggers": {
             "revision": triggers["revision"],
-            "routing": triggers.get("routing").cloned().unwrap_or_else(|| json!("open_chat")),
             "rules": rules,
         },
         "widget": widget,
@@ -3315,7 +3290,6 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(saved["revision"], 1);
-        assert_eq!(saved["rules"][0]["mode"], "suggest");
         assert_eq!(saved["rules"][0]["text"], "template");
         assert_eq!(saved["rules"][0]["match"]["datalayer_event"], "add_to_cart");
         // A stale revision is refused.
@@ -3323,7 +3297,8 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(stale.0, StatusCode::CONFLICT);
-        // Refused shapes: an undeclared placeholder, an unknown mode, days without a count,
+        // Refused shapes: an undeclared placeholder, a mode (nothing is sent
+        // without the visitor), days without a count,
         // duplicate ids, an unknown key, a bad event name.
         let base = |change: &dyn Fn(&mut Value)| {
             let mut rule = json!({"id":"r","event":"e","template":"Hi"});
@@ -3332,7 +3307,7 @@ mod tests {
         };
         for body in [
             base(&|r| r["template"] = json!("Hi {{who}}")),
-            base(&|r| r["mode"] = json!("shout")),
+            base(&|r| r["mode"] = json!("auto_run")),
             base(&|r| r["lifetime"] = json!("days")),
             base(&|r| r["extra"] = json!(true)),
             base(&|r| r["event"] = json!("Cart Add")),
@@ -3377,23 +3352,6 @@ mod tests {
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["triggers"]["revision"], 1);
         assert_eq!(body["triggers"]["rules"][0]["event"], "cart_add");
-        assert_eq!(body["triggers"]["routing"], "open_chat");
-        // Routing is open_chat or main_chat, nothing else.
-        let refused = put(
-            &admin,
-            json!({"expected_revision":1,"routing":"anywhere","rules":[]}),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
-        let saved = put(
-            &admin,
-            json!({"expected_revision":1,"routing":"main_chat","rules":[]}),
-        )
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(saved["routing"], "main_chat");
     }
     #[tokio::test]
     async fn descriptor_carries_welcome() {
@@ -3462,7 +3420,7 @@ mod tests {
         let bob = member(&app, "trigger-owner", "plus").await;
         let bobs = owned_agent(&app, &bob).await;
         let rule = json!({"id":"chat-text","event":"chat_text","template":"{{ text }}",
-            "fields":[{"name":"text","max_length":500}],"mode":"auto_run",
+            "fields":[{"name":"text","max_length":500}],
             "match":{"on":"view","selector":"#chat-panel .bubble","seconds":0}});
         for (who, agent) in [("admin", "shared_default"), (bob.as_str(), bobs.as_str())] {
             let _ = config_put(

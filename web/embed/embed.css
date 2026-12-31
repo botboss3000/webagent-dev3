@@ -36,6 +36,11 @@ body.wa-frame-grown .wa-embed-root, body.wa-frame-grown .wa-wiki-reader { height
 .wa-suggestion button { font: inherit; color: var(--fg-1); background: transparent; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .wa-suggestion-text { min-height: 36px; padding: 6px 4px 6px 12px; font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wa-suggestion-dismiss { min-width: 32px; min-height: 36px; padding: 0 10px 0 4px; color: var(--fg-3, var(--fg-2)); font-size: 16px; }
+.wa-page-context { display: flex; align-items: flex-start; gap: 4px; margin: 0 12px 6px; padding: 6px 4px 6px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elev); color: var(--fg-2); font-size: 13px; pointer-events: auto; }
+.wa-page-context[hidden] { display: none; }
+.wa-page-context-text { flex: 1; min-width: 0; max-height: 72px; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wa-page-context-text:focus-visible { outline: 2px solid var(--accent, #8caaff); outline-offset: 2px; }
+.wa-page-context .wa-suggestion-dismiss { font: inherit; font-size: 16px; background: transparent; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .wa-suggestion:hover { border-color: var(--accent, var(--border)); }
 .wa-suggestion button:active { opacity: .7; }
 .wa-suggestion button:focus-visible { outline: 2px solid var(--accent, #8caaff); outline-offset: -2px; border-radius: 999px; }

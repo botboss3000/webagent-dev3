@@ -985,24 +985,22 @@ pub fn intent_record(
                     .to_owned(),
                 _ => String::new(),
             };
-            // A literal, like the page-event line: this crate does not depend on webagent_chat
+            // A literal: this crate does not depend on webagent_chat
             // (`AUDITOR_NOTE` there).
-            (!text.trim().is_empty()
-                && !text.starts_with("[Page event] ")
-                && !text.starts_with("[From the build auditor, not the user."))
-            .then(|| {
-                let mut message = json!({"role": "user", "text": text});
-                // The send time lets the broker drop requests from the session's earlier task.
-                if row["created_at"].is_number() {
-                    message["at"] = row["created_at"].clone();
-                }
-                let id = row["id"].as_str().unwrap_or_default();
-                if let Some(label) = labels.get(id) {
-                    message["id"] = json!(id);
-                    message["label"] = json!(label);
-                }
-                message
-            })
+            (!text.trim().is_empty() && !text.starts_with("[From the build auditor, not the user."))
+                .then(|| {
+                    let mut message = json!({"role": "user", "text": text});
+                    // The send time lets the broker drop requests from the session's earlier task.
+                    if row["created_at"].is_number() {
+                        message["at"] = row["created_at"].clone();
+                    }
+                    let id = row["id"].as_str().unwrap_or_default();
+                    if let Some(label) = labels.get(id) {
+                        message["id"] = json!(id);
+                        message["label"] = json!(label);
+                    }
+                    message
+                })
         })
         .collect();
     let list = task_list
@@ -1073,12 +1071,11 @@ mod tests {
     }
 
     #[test]
-    fn intent_record_leaves_out_agent_notice_and_page_event_messages() {
+    fn intent_record_leaves_out_agent_and_notice_messages() {
         let rows = vec![
             json!({"role":"user","content":"Fix the docs"}),
             json!({"role":"user","message_kind":"agent_message","content":"Broker check ended"}),
             json!({"role":"user","message_kind":"after_stop","content":"late text"}),
-            json!({"role":"user","content":"[Page event] clicked buy"}),
         ];
         assert_eq!(
             intent_record(&rows, None, &HashMap::new())["raw_messages"],

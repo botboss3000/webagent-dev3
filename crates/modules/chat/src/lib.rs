@@ -49,32 +49,10 @@ pub trait RecordCodec: Sync {
 #[cfg(test)]
 mod tests;
 
-/// The start of a message a website page event sends (`docs/widget-triggers.md`, Auto-run; the
-/// page draws it as a page-event line, `web/chat/messages/row-kinds.js` `PAGE_EVENT`).
-pub const PAGE_EVENT: &str = "[Page event] ";
-
-/// Whether a message's text is a page event: judged once, at admission, on the text the run
-/// keeps (the people line counts only typed messages). Client text: it can be faked, so the
-/// line bounds what a fake gains instead of trusting it (`docs/person-limits.md`).
-pub fn is_page_event(text: &str) -> bool {
-    text.starts_with(PAGE_EVENT)
-}
-
 /// The start of every message the build audit sends into a builder's chat. It is not the user's.
 pub const AUDITOR_NOTE: &str = "[From the build auditor, not the user.";
 
 /// Whether a stored user-role message came from the build audit.
 pub fn is_auditor_note(text: &str) -> bool {
     text.starts_with(AUDITOR_NOTE)
-}
-
-#[cfg(test)]
-mod page_event_tests {
-    #[test]
-    fn only_the_page_event_prefix_marks_a_message() {
-        assert!(super::is_page_event("[Page event] clicked buy"));
-        assert!(!super::is_page_event("please [Page event] x"));
-        assert!(!super::is_page_event("[Page event]no space"));
-        assert!(!super::is_page_event(""));
-    }
 }

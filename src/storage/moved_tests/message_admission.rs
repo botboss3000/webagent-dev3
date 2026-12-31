@@ -421,7 +421,6 @@ mod tests {
         said(&store, "user", "b", "Write a poem", Some(refused)).await;
         let agent = json!({"context_eligible":true,"queued":false,"message_kind":"agent_message"});
         said(&store, "user", "c", "From another agent", Some(agent)).await;
-        said(&store, "user", "d", "[Page event] clicked buy", allowed()).await;
         // Passed on without a review, by the scheduler or from the private queue.
         store
             .put("manager_review:e", &json!({"not_reviewed":true}))

@@ -469,11 +469,15 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // in the composer stay there.
   async function sendSuggestion(prompt) {
     if (!access.canSend()) return;
+    await suggest(prompt).catch((error) => console.warn('chat: suggestion not sent', error));
+  }
+  // The same for a host, which is told when it was not sent.
+  async function suggest(prompt) {
     panels.clearSendError();
-    try { await deliver(prompt, []); }
+    try { return await deliver(prompt, []); }
     catch (error) {
-      showRefused(error, () => sendSuggestion(prompt));
-      console.warn('chat: suggestion not sent', error);
+      showRefused(error, () => suggest(prompt));
+      throw Object.assign(error, { shown: true });
     }
   }
 
@@ -534,7 +538,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   composer.addEventListener('click', onClick);
   composer.addEventListener('keydown', onKey);
   // What a host drives directly (the embed widget's parent commands).
-  surface.chatControl = { send, stop, client, refresh: () => progress.poll(), sessionId: session.id };
+  surface.chatControl = { send, suggest, stop, client, refresh: () => progress.poll(), sessionId: session.id };
   return () => {
     surface.chatControl = null;
     composer.removeEventListener('click', onClick);

@@ -18,7 +18,6 @@ import { withPanelClose } from '../chat/widget/window.js';
 import { announceLook } from '../components/appearance/appearance.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
 import { createSuggestionStore } from './triggers.js';
-import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
 import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
 import { carouselHost, makeCarousel } from '../components/carousel/carousel.js';
@@ -72,9 +71,7 @@ const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await 
 let credential = null, identity = {}, expires = 0, authBusy = false, popup = null, authWatch = null;
 // The renewal in flight (see refresh); declared before the startup reconnect uses it.
 let refreshing = null;
-// Auto-run page events waiting for the chat to be free (see drainAutoRuns).
-let runs = [], mainChatId = null, draining = false;
-const pendingRuns = new Map();
+let runs = [], mainChatId = null;
 const assetUrls = new Map();
 
 // Attachments need the bearer too: each is fetched once and shown from an object URL.
@@ -233,7 +230,7 @@ const transport = {
   createStream: (url) => createFetchStream(url, { headers: () => ({ Authorization: 'Bearer ' + credential }) }),
   resolveAsset,
   onLogin: (command) => login(command),
-  onRuns: (items) => { noteFinishedRuns(items); runs = items; void drainAutoRuns(); },
+  onRuns: (items) => { noteFinishedRuns(items); runs = items; },
   get me() { return identity; },
   // The owner's welcome (public, only while the widget is enabled); its starters join the
   // suggestion row above the message box instead of a second row.
@@ -260,23 +257,18 @@ window.lucide?.createIcons();
 // owner's rules. They wait here (and as bubbles by the closed launcher) until the visitor taps
 // one, which sends its text as their message; nothing reaches the server before that.
 const triggerRules = Array.isArray(descriptor.triggers?.rules) ? descriptor.triggers.rules : [];
-const triggerRouting = descriptor.triggers?.routing === 'main_chat' ? 'main_chat' : 'open_chat';
-// Auto-run events wait here, one per rule (a newer event replaces the older), and are sent one at
-// a time once the target chat has no run going: the agent answers each after its current reply.
-/** The message an auto-run event sends: a "Page event" line, then the declared data marked as
- * untrusted page data. The chat draws it as an event line (row-kinds.js page_event). */
-const pageEventText = (item) => PAGE_EVENT + item.text + (Object.keys(item.data || {}).length
-  ? '\n\n[Untrusted page data]\n' + JSON.stringify(item.data) : '');
 // A run that finishes while the widget is closed leaves its flag and note on the launcher (the
 // host draws a coloured ring and a bubble; docs/widget-triggers.md). Runs of the chat on screen
-// come with its updates while the widget is open; once it closes during a run, and after every
-// auto-run send, the session itself is asked.
+// come with its updates while the widget is open; once it closes during a run, the session itself is
+// asked. `noted` is the chat the newest note is about: the launcher opens it without naming it.
+let noted = '';
 const ENDED = ['completed', 'failed', 'cancelled', 'stopped'];
 async function reportAttention(sessionId, since) {
   const data = await request('/sessions/' + encodeURIComponent(sessionId) + '?view=summary').catch(() => null);
   const session = data?.session || data;
   if (!session?.flag || (since && (session.flag_set_at || 0) < since)) return false;
   // The website is not told what the agent says of a run in a chat with others: it may be about their request.
+  noted = sessionId;
   emit('attention', { session_id: sessionId, flag: String(session.flag).slice(0, 32),
     note: data.others === false && typeof session.notification === 'string' ? session.notification.slice(0, 200) : '' });
   return true;
@@ -299,28 +291,6 @@ function watchOffscreen(sessionId, since) {
   }, 10_000);
   watches.set(sessionId, timer);
 }
-async function drainAutoRuns() {
-  if (draining || !pendingRuns.size) return;
-  draining = true;
-  try {
-    if (!credential || Date.now() / 1000 >= expires) await ensureAuthenticated();
-    const target = triggerRouting === 'main_chat' ? mainChatId || root.dataset.session : root.dataset.session || mainChatId;
-    if (!target) return;
-    if (runs.some((run) => isLiveRunStatus(run.status) && (!run.session_id || run.session_id === target))) return;
-    const [id, item] = pendingRuns.entries().next().value;
-    pendingRuns.delete(id);
-    const sentAt = Math.floor(Date.now() / 1000);
-    await request('/sessions/' + encodeURIComponent(target) + '/messages', 'POST',
-      { text: pageEventText(item), attachment_ids: [], client_message_id: crypto.randomUUID(),
-        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined });
-    // A closed widget's chat does not follow live updates, so ask the session itself.
-    watchOffscreen(target, sentAt);
-  } catch (error) {
-    note(error.message);
-  } finally {
-    draining = false;
-  }
-}
 const suggestions = createSuggestionStore(agentId);
 const strip = document.createElement('div');
 strip.className = 'wa-suggestions';
@@ -330,6 +300,36 @@ strip.setAttribute('aria-label', 'Suggestions');
 const composer = root.querySelector('#composer');
 composer?.prepend(strip);
 if (composer) makeCarousel(strip);
+// What the visitor picked on the website goes with their messages as page context. The website's own
+// code can set it too, so it always stands above the message box, whole, until the visitor removes it.
+const picked = document.createElement('div');
+picked.className = 'wa-page-context';
+picked.hidden = true;
+const pickedText = document.createElement('span');
+pickedText.className = 'wa-page-context-text';
+pickedText.tabIndex = 0;
+const unpick = document.createElement('button');
+unpick.type = 'button';
+unpick.className = 'wa-suggestion-dismiss';
+unpick.setAttribute('aria-label', 'Do not send this page text');
+unpick.textContent = '×';
+unpick.addEventListener('click', () => setPageContext(''));
+picked.append(pickedText, unpick);
+composer?.prepend(picked);
+/** Takes page context as the launcher sends it: JSON with the element's `tag`, `id` and `text`; '' clears it.
+ * Only what is shown is kept, so nothing goes along unseen. */
+function setPageContext(value) {
+  let item = null;
+  if (value) {
+    try { item = JSON.parse(value); } catch { /* refused below */ }
+    if (!item || typeof item.text !== 'string') throw Error('Invalid page context');
+  }
+  const [tag, id] = [item?.tag, item?.id].map((part) => typeof part === 'string' ? part.slice(0, 100) : '');
+  const shown = item && (item.text.trim() || id) ? { tag, id, text: item.text.trim() } : null;
+  root.elementContext = shown ? JSON.stringify(shown) : '';
+  pickedText.textContent = shown ? `From the page (${tag}${id ? '#' + id : ''}): ${shown.text}` : '';
+  picked.hidden = !shown;
+}
 const starters = starterList(descriptor.welcome);
 // Starters show only while the chat is empty, first in the row; page suggestions with the same
 // text are not repeated, and a phone shows at most four chips.
@@ -370,13 +370,12 @@ function renderSuggestions() {
   // The host shows the newest three by the closed launcher.
   emit('suggestions', { items: items.slice(0, 3).map(({ id, text }) => ({ id, text })) });
 }
-/** Sends suggestion `id`'s text as the visitor's message. */
+/** Sends suggestion `id`'s text as the visitor's message; what waits in the message box, text and files, stays there. */
 async function useSuggestion(id) {
   const item = suggestions.list().find((entry) => entry.id === id);
   if (!item) throw Error('That suggestion is no longer available');
-  setDraft(item.text);
   await ensureAuthenticated();
-  const sent = await control().send();
+  const sent = await control().suggest(item.text);
   suggestions.take(id);
   renderSuggestions();
   return sent;
@@ -427,7 +426,7 @@ async function drawForLevel(files) {
   seedChatConfig({ agent: agentId, profile: 'widget', docs: chatFiles(files || descriptor.web_chat) });
   root.dataset.chatMount = '';
   await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
-  root.querySelector('#composer')?.prepend(carouselHost(strip));
+  root.querySelector('#composer')?.prepend(picked, carouselHost(strip));
   if (typed) setDraft(typed);
 }
 
@@ -449,7 +448,7 @@ async function connected(value) {
   adopt(value);
   await drawForLevel(value.web_chat);
   // The visitor's own Main Chat with this agent (created the first time; none while the agent's
-  // Main Notes is off): where returning visitors land and where routed page events go.
+  // Main Notes is off): where returning visitors land.
   const main = await request('/models/agents/' + encodeURIComponent(agentId) + '/main-chat/open', 'POST', {}).catch(() => null);
   mainChatId = main?.session_id || null;
   const items = await activeChats();
@@ -569,9 +568,12 @@ const control = () => {
   if (!root.chatControl) throw Error('Type /login to sign in, or send a message to chat as a guest');
   return root.chatControl;
 };
-const runFor = (id) => runs.find((run) => run.id === id);
 
-// The exact supported parent command set; session actions need a current credential.
+// What only the visitor does, in the chat itself: nothing a website's code can send, decide or stop.
+const VISITOR_ONLY = ['send', 'setDraft', 'approve', 'recover', 'stop', 'continue'];
+
+// The exact supported parent command set. The website's page can send any of them itself, not only
+// through the loader, so none may put words into the chat or decide something for the visitor.
 async function action(command, args) {
   if (command === 'visibility') {
     if (typeof args.visible !== 'boolean') throw Error('Visibility must be boolean');
@@ -609,11 +611,10 @@ async function action(command, args) {
     }
     return { grown: Boolean(ok) };
   }
-  if (command === 'setDraft') { setDraft(args.text); return { updated: true }; }
-  if (command === 'send' && signInCommand(args.text)) { login(signInCommand(args.text)); return { login: true }; }
+  if (VISITOR_ONLY.includes(command)) throw Error('Only the visitor can do this, in the chat');
   if (command === 'setElementContext') {
     if (typeof args.text !== 'string' || args.text.length > 2000) throw Error('Invalid page context');
-    root.elementContext = args.text;
+    setPageContext(args.text);
     return { updated: true };
   }
   if (command === 'trigger') {
@@ -621,15 +622,13 @@ async function action(command, args) {
     const data = args.data && typeof args.data === 'object' && !Array.isArray(args.data) ? args.data : {};
     if (JSON.stringify(data).length > 4096) throw Error('Trigger data is too large');
     const made = suggestions.fire(triggerRules, args.event, data);
-    // Auto-run rules do not wait for a tap: they leave the suggestions and queue a run.
-    const runNow = made.filter((item) => item.mode === 'auto_run');
-    for (const item of runNow) { suggestions.take(item.id); pendingRuns.set(item.id, item); }
     if (made.length) renderSuggestions();
-    if (runNow.length) void drainAutoRuns();
-    return { suggested: made.length - runNow.length, queued: runNow.length };
+    return { suggested: made.length };
   }
   if (command === 'useSuggestion') {
     if (typeof args.id !== 'string') throw Error('Suggestion ID required');
+    // The bubble stands on the website's page, whose code can press it too: page text never goes along unseen.
+    setPageContext('');
     return useSuggestion(args.id);
   }
   if (command === 'dismissSuggestion') {
@@ -638,17 +637,16 @@ async function action(command, args) {
     renderSuggestions();
     return { dismissed: true };
   }
-  if (command === 'send') {
-    if (typeof args.text !== 'string') throw Error('Message must be text');
-    setDraft(args.text);
-    try { await ensureAuthenticated(); return await control().send(); }
-    catch (error) { noteError(error); throw error; }
-  }
   await ensureAuthenticated();
+  if (command === 'openNoted') {
+    if (noted && noted !== root.dataset.session) await openSession(noted);
+    return { opened: true };
+  }
+  // The app's own "Open in widget" only: a website does not choose the visitor's chat.
   if (command === 'selectSession') {
+    if (hostOrigin !== location.origin) throw Error('Only the visitor can do this, in the chat');
     if (typeof args.sessionId !== 'string') throw Error('Session ID required');
-    const data = await request('/sessions/' + encodeURIComponent(args.sessionId) + '?view=summary');
-    await root.attachChat({ ...(data.session || {}), id: args.sessionId });
+    await openSession(args.sessionId);
     return { session_id: root.dataset.session };
   }
   if (command === 'showSessions') {
@@ -660,32 +658,12 @@ async function action(command, args) {
     await root.attachChat(created);
     return { session_id: created.id };
   }
-  if (command === 'stop') {
-    const run = args.runId ? runFor(args.runId) : runs.find((item) => isLiveRunStatus(item.status) && item.can_stop !== false);
-    if (!run) throw Error('No active run');
-    await control().client.cancel(run.id, { client_request_id: crypto.randomUUID() });
-    return { stopped: true };
-  }
-  if (command === 'continue') { setDraft('Continue'); return control().send(); }
-  if (command === 'approve') {
-    if (!['approve', 'deny'].includes(args.decision)) throw Error('Approval decision required');
-    const run = runs.find((item) => item.pending?.id === args.approvalId && item.status === 'waiting_approval');
-    if (!run || run.pending.can_decide === false) throw Error('Approval is not available to this user');
-    // What somebody else in the chat asked for waits for the visitor's own press, never for the website's script.
-    if (run.pending.by_other) throw Error('Only the visitor can decide this in the chat');
-    await control().client.decide(args.approvalId, { decision: args.decision, client_request_id: crypto.randomUUID() });
-    await control().refresh();
-    return { decided: true };
-  }
-  if (command === 'recover') {
-    if (typeof args.runId !== 'string' || typeof args.decision !== 'string') throw Error('Recovery decision required');
-    const run = runFor(args.runId);
-    if (!run || (!run.uncertain && run.status !== 'recovery')) throw Error('Run is not waiting for recovery');
-    await control().client.recover(args.runId, { decision: args.decision, output: args.output, client_request_id: crypto.randomUUID() });
-    await control().refresh();
-    return { decided: true };
-  }
   throw Error('Unknown widget command');
+}
+
+async function openSession(id) {
+  const data = await request('/sessions/' + encodeURIComponent(id) + '?view=summary');
+  await root.attachChat({ ...(data.session || {}), id });
 }
 
 function setDraft(text) {
