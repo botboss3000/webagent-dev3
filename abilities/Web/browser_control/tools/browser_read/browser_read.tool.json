@@ -40,6 +40,10 @@
       "signed_in": {
         "type": "boolean"
       },
+      "preview_task": {
+        "type": "string",
+        "maxLength": 80
+      },
       "selector": {
         "type": "string"
       },
@@ -113,6 +117,7 @@
     "arguments": {
       "url": "navigate: full http(s) URL on port 80 or 443; a URL of this app needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
       "signed_in": "navigate: false opens this app signed out (default true).",
+      "preview_task": "navigate to a page of this app, administrators only: the Broker ID of this chat's own open task with web/ or config/web/ edits. The app then shows the release plus that task's unreleased page edits, for the rest of the run; an empty text goes back to the release.",
       "selector": "CSS selector; read and wait_for use every match; scroll uses its scroll container.",
       "offset": "Paging for read: pass next_offset from the previous result (0-1000000).",
       "condition": "wait_for: visible or hidden need selector; text needs text; quiet and network_idle use quiet_ms; animations_done ignores endless animations.",

@@ -1512,6 +1512,32 @@ async fn step_permission(
     Ok((permission, approved))
 }
 
+/// Which task's live preview the signed-in browser shows after this call, or why not
+/// (docs/live-preview.md). Only an administrator's own sign-in opens one, never a test account's.
+#[cfg(all(unix, feature = "administrator"))]
+async fn task_preview(
+    app: &App,
+    call: tools::native::Call<'_>,
+    authority: &Value,
+    args: &Value,
+) -> Result<std::result::Result<Option<String>, String>> {
+    let own = authority["signed_in_as"].is_null();
+    let token = authority["cookie"].as_str().filter(|_| own);
+    crate::api::live_preview::agent_view(app, call.sid, call.run_id, token, args).await
+}
+#[cfg(not(all(unix, feature = "administrator")))]
+async fn task_preview(
+    _app: &App,
+    _call: tools::native::Call<'_>,
+    _authority: &Value,
+    args: &Value,
+) -> Result<std::result::Result<Option<String>, String>> {
+    Ok(match args["preview_task"].as_str() {
+        Some(task) if !task.is_empty() => Err("This app has no live preview".into()),
+        _ => Ok(None),
+    })
+}
+
 /// [`execute_server`] after the run's authority is checked.
 pub(crate) async fn browse(
     app: &App,
@@ -1578,6 +1604,20 @@ pub(crate) async fn browse(
         }
         Err(error) => return Err(error),
     };
+    let previewing = if name == "browser_read" {
+        match task_preview(app, call, &authority, args).await? {
+            Ok(task) => task,
+            Err(why) => return Ok(no_preview(("preview_unavailable", why.as_str()))),
+        }
+    } else {
+        None
+    };
+    // The worker opens the page as always: the app decides by the browser's sign-in what it shows.
+    let mut without_preview = args.clone();
+    if let Some(fields) = without_preview.as_object_mut() {
+        fields.remove("preview_task");
+    }
+    let args = &without_preview;
     // Signed out, the caller's own vault values and saved sign-in go to the worker for this
     // call only; the model never sees them. On another owner's agent only those saved
     // through that owner's agents (PERSONAL-REACH).
@@ -1651,6 +1691,9 @@ pub(crate) async fn browse(
     .await?;
     if let Some(fields) = output.as_object_mut() {
         fields.insert("test_sign_in".into(), test_sign_in);
+        if let Some(task) = previewing {
+            fields.insert("previewing".into(), json!(task));
+        }
         // `user_id` names the browser's owner; a test-account browser's page is signed in as
         // the test account, so name it too.
         if let Some(account) = authority["signed_in_as"].as_str() {

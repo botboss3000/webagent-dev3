@@ -1,7 +1,7 @@
 //! AA1 security proof for the access and accounts handlers moved into `webagent-app-access`.
 //! The root keeps mounting them on the same route lines, so the layer order is unchanged:
 //! outermost `http_errors`, then `request_limits::per_address`, the body timeout and size limits,
-//! `live_ui`, then per route `auth` and (for `/api/v3/admin/*`) `admin_auth`. These tests check
+//! `live_preview_layer`, then per route `auth` and (for `/api/v3/admin/*`) `admin_auth`. These tests check
 //! it through the real assembled router: every moved administrator route refuses a request
 //! without credentials and a signed-in member who is not an administrator, and the public
 //! sign-up routes answer without the administrator guard but still count against the per-address

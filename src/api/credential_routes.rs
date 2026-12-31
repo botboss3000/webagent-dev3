@@ -270,6 +270,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/lessons"),
     none("/api/v3/admin/lessons/candidates"),
     none("/api/v3/admin/lessons/flags/{id}/decide"),
+    none("/api/v3/admin/live-preview"),
+    none("/api/v3/admin/live-preview/bar"),
     none("/api/v3/admin/loop-runtime"),
     // Mail section: settings view and counts, and the test mail (administrators only).
     none("/api/v3/admin/mail"),

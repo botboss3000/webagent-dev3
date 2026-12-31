@@ -58,6 +58,7 @@
           "check",
           "check_release_cancel",
           "stack_alone",
+          "withdraw",
           "receipt",
           "create",
           "reservations",
@@ -240,6 +241,8 @@
         "minimum": -1
       },
       "on": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
+      "alternative_of": {"type": "string", "maxLength": 80},
+      "version": {"type": "string", "maxLength": 20},
       "paths": {
         "type": "array",
         "minItems": 1,

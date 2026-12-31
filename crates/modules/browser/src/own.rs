@@ -43,6 +43,12 @@ pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
     if !args["selector"].is_null() {
         return Err("In the person's own browser, target an element by its ref from the last read, not a CSS selector.".into());
     }
+    if args["preview_task"]
+        .as_str()
+        .is_some_and(|task| !task.is_empty())
+    {
+        return Err(NO_OWN_PREVIEW.into());
+    }
     let keep: &[&str] = match (tool, action) {
         ("browser_read", "tabs") => &[],
         ("browser_read", "open" | "navigate") => &["url"],
@@ -135,6 +141,9 @@ fn server_only_refusal(key: &str) -> String {
     }
 }
 
+const NO_OWN_PREVIEW: &str = "In the person's own browser, preview_task shows nothing: the preview of a task opens only in the server browser. The person can switch Live preview on at Builds.";
+const PREVIEW_ON_NAVIGATE: &str = "preview_task goes with navigate, as a call of its own; a script after it stays on that preview.";
+
 /// `args` for the server browser: an own-browser-only argument left empty (`ref` "", `clear` or
 /// `submit` false, any of them null) is removed, since models fill optional arguments and the
 /// worker refuses names it does not know; a real one, or an own-browser-only action, is refused.
@@ -146,7 +155,20 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
     // Only the names these two tools added for the own browser; browser_sign_in keeps its own
     // `submit` selector and every other tool its arguments.
     let keys: &[&str] = match tool {
-        "browser_read" => &["tab"],
+        "browser_read" => {
+            // Only opening a page can show a task's preview.
+            if !args["preview_task"].is_null() && action != "navigate" {
+                if args["preview_task"] != "" {
+                    return Err(PREVIEW_ON_NAVIGATE.into());
+                }
+                let mut args = args.clone();
+                if let Some(map) = args.as_object_mut() {
+                    map.remove("preview_task");
+                }
+                return server_args(tool, &args);
+            }
+            &["tab"]
+        }
         "browser_input" => &["ref", "tab", "clear", "submit"],
         _ => return Ok(args.clone()),
     };
@@ -170,6 +192,26 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_preview_opens_only_with_navigate() {
+        let navigate =
+            json!({"action":"navigate","url":"https://a.test","preview_task":"task-one"});
+        assert_eq!(server_args("browser_read", &navigate), Ok(navigate.clone()));
+        let read = json!({"action":"read","preview_task":"task-one"});
+        assert_eq!(
+            server_args("browser_read", &read),
+            Err(PREVIEW_ON_NAVIGATE.into())
+        );
+        assert_eq!(
+            server_args("browser_read", &json!({"action":"read","preview_task":""})),
+            Ok(json!({"action":"read"}))
+        );
+        assert_eq!(
+            extension_call("browser_read", &navigate),
+            Err(NO_OWN_PREVIEW.into())
+        );
+    }
 
     #[test]
     fn allowed_sites_in_the_own_browser_points_to_browser_status() {

@@ -1,7 +1,7 @@
 ---
 status: wip
 summary: Live preview - an administrator sees the unreleased page edits of every open task combined in the real app; how the copy is merged, conflicts and versions, a task's own view, and what is released so far
-covers: build-service/live_preview.py
+covers: build-service/live_preview.py, crates/modules/webapp/src/live_preview.rs, crates/modules/administration/host/api/live_preview.rs, web/live-preview/*, crates/modules/webapp/src/web_stamps.rs
 ---
 
 # Live preview
@@ -10,9 +10,8 @@ Live preview shows an administrator the page edits (`web/` and `config/web/`) of
 served release, in the app itself. It is a view: it never moves the queue, takes a claim, starts an audit or releases
 anything. Everybody else always gets the release.
 
-**In progress.** The broker's part below is live. The app part (the switch, serving the copy at `/app` and `/web/`, the
-conflict bar; broker task `live-preview-app`) and the Builds page part (broker task `live-preview-builds`) are not
-released, so nobody sees a copy yet.
+**In progress.** The broker's and the app's parts are live. The panel on the Builds page (broker task
+`live-preview-builds`) is not released, so the switch has only its address so far.
 
 ## Which tasks, in which order
 
@@ -41,7 +40,11 @@ lasts until a task of its group is released or abandoned.
 ## A single task's own view
 
 An agent looks at the release plus its own task, never at an administrator's combination. A pass
-(`buildctl preview-pass TASK`) works once, within 2 minutes, and is kept in the broker's memory. The signed-in
+(`buildctl preview-pass TASK`) works once, within 2 minutes, and is kept in the broker's memory; it is for a local
+operator's own browser, which redeems it signed in: `POST /api/v3/admin/live-preview` with
+`{"action":"redeem","pass":"…"}`. An in-app agent gets no pass: `browser_read` `navigate` with `preview_task` (the Broker ID of an
+open task of its own chat) opens the view for the test browser, for the rest of that run or until a `navigate` with an
+empty `preview_task`. It needs an administrator's chat and the page opened signed in, not as a test account. The signed-in
 browser that uses it sees that task (with the task it is stacked on) for 4 hours or until it closes the view. The broker
 knows the browser only by the SHA-256 of its sign-in, so signing out ends the view too.
 
@@ -55,6 +58,29 @@ process. Each copy's time is the step `live_preview.build` in the broker timings
 If the helper fails, the last good copy stays, the reason is kept for the Builds page, and it is tried again after 5
 seconds, then later each time, at most a minute apart. A restarted broker goes on publishing the last good copy until
 its first new one. A sleeping broker changes nothing: any edit wakes it.
+
+## What the app shows
+
+The addresses stay the same. For a signed-in administrator with the preview on, `/app`, `/web/`, the page catalog and the
+page settings of `config/web/` come from the copy, and the browser is told to keep none of it (`no-store`). A tab left
+open when a preview ends still asks for files under the copy's `?v=` stamps; the release answers, and only a stamp the
+release gave itself is kept for long (`crates/modules/webapp/src/web_stamps.rs`). Everybody else, any request with a bearer
+token (widgets) and the agents' test browser without a task view get the release. Without a finished copy an administrator
+gets the release; a task's own view then answers 503 until there is one, so nobody takes the release for the draft.
+
+`/app` then also loads `web/live-preview/bar.js` and `bar.css`, always from the release, so a broken edit cannot remove
+the way out. The bar at the bottom of the page shows only when there is something to say, in this order:
+
+1. The page has not started after 20 seconds: "This page did not start with the preview on", with **Turn preview off**
+   (in a task's own view it closes that view).
+2. The copy misses an edit for over a minute: "Preview out of date (N min)", with a link to Builds.
+3. A task is left out of a clash: "Conflict with <task>" and how many more, with a link to Builds.
+4. Versions: "Showing version A of <name>"; picking another waits for its copy and loads the page again.
+
+It asks every 15 seconds while the page is in view, and is answered from `state.json` without asking the broker.
+
+Routes, administrators only: `GET /api/v3/admin/live-preview` (switch, tasks, groups, copy), `POST` to the same address
+(`switch`, `leave_out`, `pick`, `redeem`, `close`) and `GET /api/v3/admin/live-preview/bar`.
 
 ## What the app reads
 
@@ -81,3 +107,7 @@ this on 2026-12-31 for development: administrators only, off until switched on, 
 - `build-service/host.py`: `_preview_rows` (which tasks, in which order), `live_preview_request` (the operation
   `v3_build_preview` and who may use it).
 - `tests/test_live_preview.py`.
+- `crates/modules/webapp/src/live_preview.rs` (reading `state.json`, what the bar needs) and `live_preview_layer` in
+  `crates/modules/webapp/host/ui_pages.rs` (who gets which files).
+- `crates/modules/administration/host/api/live_preview.rs` (the routes, an agent's task view).
+- `web/live-preview/bar.js` and `bar.css`.

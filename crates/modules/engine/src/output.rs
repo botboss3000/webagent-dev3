@@ -53,6 +53,7 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
             "production_request",
             "lesson_flag",
             "stack_alone",
+            "withdraw",
         ],
     ),
     (

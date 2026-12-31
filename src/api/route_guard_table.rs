@@ -95,6 +95,8 @@ GET /api/v3/admin/host/requests
 GET /api/v3/admin/issues
 GET /api/v3/admin/issues/{id}
 GET /api/v3/admin/lessons
+GET /api/v3/admin/live-preview
+GET /api/v3/admin/live-preview/bar
 GET /api/v3/admin/loop-runtime
 GET /api/v3/admin/mail
 GET /api/v3/admin/messages
@@ -308,6 +310,7 @@ POST /api/v3/admin/issues/manage
 POST /api/v3/admin/issues/write
 POST /api/v3/admin/lessons/candidates
 POST /api/v3/admin/lessons/flags/{id}/decide
+POST /api/v3/admin/live-preview
 POST /api/v3/admin/mail/test
 POST /api/v3/admin/messages
 POST /api/v3/admin/messages/{id}

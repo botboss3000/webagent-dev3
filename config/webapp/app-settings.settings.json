@@ -124,7 +124,6 @@
     }
   ],
   "excluded": {
-    "/development/**": "Development-only live UI switch; not offered to the composer.",
     "/page_previews/**": "Needs a DNS name and a Cloudflare route first; not offered to the composer."
   }
 }

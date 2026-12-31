@@ -13,6 +13,7 @@ use tower::ServiceExt;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
+use webagent_webapp::live_preview;
 
 /// Whether this browser request carries a signed-in administrator's own sign-in. Bearer callers
 /// (chat widgets) and sessions the diagnostics (agent) browser signed in with never count.
@@ -46,53 +47,180 @@ pub(crate) async fn administrator_browser(_app: &crate::App, _headers: &HeaderMa
     false
 }
 
-pub(super) async fn live_ui(
+pub(super) async fn live_preview_layer(
     State(app): State<crate::App>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     // Files in `web/admin/` get the missing-file 404 unless the caller is a
-    // signed-in administrator; checked first, so the live root is gated too.
+    // signed-in administrator; checked first, so a preview's files are gated too.
     if webagent_webapp::pages::administrator_file(request.uri().path())
         && !administrator_browser(&app, request.headers()).await
     {
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = request.uri().path();
-    if matches!(path, "/" | "/app" | "/setup.html") || path.starts_with("/web/") {
-        // The source checkout's `web/` is served while live UI editing is on.
-        if let Some(web) = webagent_webapp::configuration::live_root(
-            Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
-            &webagent_webapp::pages::checkout_web_root(),
-        ) {
-            return webagent_webapp::pages::routes(&web)
-                .oneshot(request)
-                .await
-                .expect("infallible UI router");
-        }
+    let page = path == "/app";
+    let settings = path.starts_with("/config/web/");
+    if !(page || settings || path.starts_with("/web/"))
+        || path.starts_with(live_preview::BAR_FOLDER)
+    {
+        return next.run(request).await;
     }
-    next.run(request).await
+    let Some(preview) = preview(&app, request.headers()).await else {
+        return next.run(request).await;
+    };
+    let copy = match preview.copy(page).await {
+        Some(copy) => copy,
+        // An agent must not take the release for its task's pages.
+        None if preview.seen.own => return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The preview of this task is still being made. Load the page again in a few seconds.",
+        )
+            .into_response(),
+        None => {
+            let mut response = next.run(request).await;
+            response.extensions_mut().insert(Previewed);
+            return if page {
+                barred(response).await
+            } else {
+                response
+            };
+        }
+    };
+    // Nothing the browser kept from the release may stand in for the copy's file.
+    for asked in [header::IF_MODIFIED_SINCE, header::IF_NONE_MATCH] {
+        request.headers_mut().remove(asked);
+    }
+    let mut response = if settings {
+        live_preview::with_settings(copy, next.run(request)).await
+    } else {
+        webagent_webapp::pages::routes(&copy.join("web"))
+            .oneshot(request)
+            .await
+            .expect("infallible UI router")
+    };
+    response.extensions_mut().insert(Previewed);
+    if page {
+        barred(response).await
+    } else {
+        response
+    }
 }
-/// Whether a UI file request is answered from the release `web/` folder: live UI
-/// editing off and not at the preview address. Only then may a `?v=`-stamped file be cached as
-/// immutable, because a preview or a live edit changes a file's bytes without changing its stamp.
+
+/// Marks a response a live preview answered: the browser never keeps it.
+#[derive(Clone)]
+pub(super) struct Previewed;
+
+/// The live preview one browser sees, read once per request.
+pub(crate) struct Preview {
+    folder: std::path::PathBuf,
+    state: live_preview::State,
+    seen: live_preview::Seen,
+}
+
+impl Preview {
+    /// The merged copy to serve. A new view's first copy takes some seconds; a page waits for it.
+    async fn copy(&self, wait: bool) -> Option<std::path::PathBuf> {
+        let found = self.state.copy(&self.folder, &self.seen);
+        if found.is_some() || !wait {
+            return found;
+        }
+        for _ in 0..COPY_WAITS {
+            tokio::time::sleep(COPY_WAIT).await;
+            let found = live_preview::state(&self.folder).copy(&self.folder, &self.seen);
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    /// What the page's bar shows ([`live_preview::State::bar`]).
+    pub(crate) fn bar(&self, asleep: bool) -> Value {
+        self.state
+            .bar(&self.seen, webagent_host_core::now(), asleep)
+    }
+}
+const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+const COPY_WAITS: u32 = 16;
+
+#[cfg(test)]
+thread_local! {
+    /// The live preview folder of the current test instead of the broker's.
+    static PREVIEW_FOLDER: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The live preview of this request's browser, or `None` for everybody who gets the release: all
+/// but administrators, and administrators who did not switch it on. A one-task view belongs to
+/// one browser sign-in and is the only view a browser an agent drives can have.
+#[cfg(feature = "administrator")]
+pub(crate) async fn preview(app: &crate::App, headers: &HeaderMap) -> Option<Preview> {
+    let folder = live_preview::folder();
+    #[cfg(test)]
+    let folder = PREVIEW_FOLDER.with_borrow(|set| set.clone()).or(folder);
+    let folder = folder?;
+    let state = live_preview::state(&folder);
+    let token = webagent_accounts::session_token(headers);
+    if state.idle() || token.is_empty() || headers.contains_key(header::AUTHORIZATION) {
+        return None;
+    }
+    let now = webagent_host_core::now();
+    let account = app
+        .store
+        .accounts_repository()
+        .inspect_session(token, now)
+        .await
+        .ok()??;
+    let principal = crate::access::Principal::from_account(account.account_state()).ok()?;
+    if !principal.active() || !principal.administrator() {
+        return None;
+    }
+    let user = account.finish()?.document["user_id"].as_str()?.to_owned();
+    let seen = match state.own_view(&live_preview::session_mark(token), now) {
+        Some(own) => own,
+        None if administrator_browser(app, headers).await => state.combined_view(&user)?,
+        None => return None,
+    };
+    Some(Preview {
+        folder,
+        state,
+        seen,
+    })
+}
+#[cfg(not(feature = "administrator"))]
+pub(crate) async fn preview(_app: &crate::App, _headers: &HeaderMap) -> Option<Preview> {
+    None
+}
+
+/// The app page with the preview's bar.
+async fn barred(response: Response) -> Response {
+    let (mut parts, body) = response.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, 4 * 1024 * 1024).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let html = live_preview::with_bar(&String::from_utf8_lossy(&body));
+    Response::from_parts(parts, html.into())
+}
+
+/// Whether a UI file request may be answered from the release `web/` folder: not at the preview
+/// address. Only then, and when no live preview answered it ([`Previewed`]), may a file with a
+/// stamp of the release be cached as immutable.
 pub(super) fn release_files(headers: &HeaderMap) -> bool {
-    webagent_webapp::configuration::live_root(
-        Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
-        &webagent_webapp::pages::checkout_web_root(),
-    )
-    .is_none()
-        && !address::requested(headers)
+    !address::requested(headers)
 }
 pub async fn catalog(
     State(app): State<crate::App>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let web = webagent_webapp::configuration::live_root(
-        Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
-        &webagent_webapp::pages::checkout_web_root(),
-    )
-    .unwrap_or_else(webagent_webapp::pages::release_web_root);
+    let copy = match preview(&app, &headers).await {
+        Some(preview) => preview.copy(false).await,
+        None => None,
+    };
+    let web = copy.map_or_else(webagent_webapp::pages::release_web_root, |copy| {
+        copy.join("web")
+    });
     catalog_at(&app, &headers, &web).await
 }
 /// The main page catalog in `web`; administrator pages only for a signed-in administrator.
@@ -201,7 +329,10 @@ mod administrator_pages_tests {
             request = request.header(*name, *value);
         }
         let response = webagent_webapp::pages::routes::<crate::App>(web)
-            .layer(axum::middleware::from_fn_with_state(app.clone(), live_ui))
+            .layer(axum::middleware::from_fn_with_state(
+                app.clone(),
+                live_preview_layer,
+            ))
             .with_state(app.clone())
             .oneshot(request.body(Body::empty()).unwrap())
             .await
@@ -328,5 +459,80 @@ mod administrator_pages_tests {
         }
         let ids = catalog_ids(&app, &ui.path().join("web"), &caller).await;
         assert!(ids.contains(&"wiki".into()) && ids.contains(&"builds".into()));
+    }
+
+    /// The broker's folder: `admin` has the preview on, and `sign_in` opened one task's view.
+    fn preview_tree(sign_in: &str) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        for (view, word) in [("admin-a", "merged"), ("task-t", "one task")] {
+            let web = folder.path().join("views").join(view).join("b1/web");
+            std::fs::create_dir_all(web.join("live-preview")).unwrap();
+            std::fs::write(web.join("a.js"), word).unwrap();
+            std::fs::write(web.join("live-preview/bar.js"), "broken edit").unwrap();
+            std::fs::write(
+                web.join("index.html"),
+                format!("<head></head><body>{word}</body>"),
+            )
+            .unwrap();
+        }
+        let mark = live_preview::session_mark(sign_in);
+        let state = json!({"checked_at":webagent_host_core::now(),"admins":{"admin":"admin-a"},
+            "sessions":{mark:{"view":"task-t","until":webagent_host_core::now()+60}},
+            "views":{"admin-a":{"build":"b1"},"task-t":{"build":"b1"}}});
+        std::fs::write(folder.path().join("state.json"), state.to_string()).unwrap();
+        folder
+    }
+
+    /// Only the administrator who switched it on gets the merged copy, an agent's browser only the
+    /// task view opened for its own sign-in, and the bar always comes from the release.
+    #[cfg(feature = "administrator")]
+    #[tokio::test]
+    async fn a_live_preview_is_served_only_to_the_browser_it_is_for() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let ui = web_tree();
+        let web = ui.path().join("web");
+        std::fs::create_dir_all(web.join("live-preview")).unwrap();
+        std::fs::write(web.join("live-preview/bar.js"), "release bar").unwrap();
+        std::fs::write(web.join("a.js"), "release").unwrap();
+        std::fs::write(web.join("index.html"), "<head></head><body>release</body>").unwrap();
+        let admin = session(&app, "admin", "Fixture browser").await;
+        let agent = session(&app, "admin", webagent_accounts::DIAGNOSTICS_BROWSER_AGENT).await;
+        let viewer = session(&app, "admin", webagent_accounts::DIAGNOSTICS_BROWSER_AGENT).await;
+        let member = session(&app, "test_free", "Fixture browser").await;
+        let folder = preview_tree(viewer.strip_prefix("v3_session=").unwrap());
+        PREVIEW_FOLDER.set(Some(folder.path().to_path_buf()));
+        for (cookie, file, page) in [
+            (Some(&admin), "merged", "merged"),
+            (Some(&viewer), "one task", "one task"),
+            (Some(&agent), "release", "release"),
+            (Some(&member), "release", "release"),
+            (None, "release", "release"),
+        ] {
+            let headers: Vec<_> = cookie.map(|c| ("cookie", c.as_str())).into_iter().collect();
+            let got = |path: &'static str| fetch(&app, &web, path, &headers);
+            assert_eq!(got("/web/a.js?v=1").await.2, file.as_bytes(), "{page}");
+            assert_eq!(got("/web/live-preview/bar.js").await.2, b"release bar");
+            let html = String::from_utf8(got("/app").await.2).unwrap();
+            assert!(html.contains(page), "{html}");
+            assert_eq!(html.contains("/web/live-preview/bar.js"), page != "release");
+        }
+        // The browser keeps nothing of a preview, however the address is stamped.
+        let asked = Request::builder()
+            .uri("/web/a.js?v=0123456789ab")
+            .header("cookie", &admin)
+            .body(Body::empty())
+            .unwrap();
+        let answer = crate::router(app.clone()).oneshot(asked).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store");
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, admin.parse().unwrap());
+        assert_eq!(
+            preview(&app, &headers).await.unwrap().bar(false)["own"],
+            false
+        );
+        headers.insert(header::AUTHORIZATION, "Bearer widget".parse().unwrap());
+        assert!(preview(&app, &headers).await.is_none());
+        PREVIEW_FOLDER.set(None);
     }
 }

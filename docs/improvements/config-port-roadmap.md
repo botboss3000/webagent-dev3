@@ -23,7 +23,7 @@ through `GET /api/v3/auth/ui-config`.
 | `ui.pull_to_refresh.start_zone_px` | Ported (2026-12-07) | `boot()` in `web/shell/shell.js` fetches ui-config and passes it to `installPullToRefresh()` (`web/components/refresh/refresh.js`) | Was unwired: the gesture always used its built-in 40 px. Adopted on page load. |
 | `feedback.enabled` | Ported | `web/shell/account-panel.js` (`refresh()`), from ui-config | Verified by reading code. |
 | `feedback.per_account_per_hour`, `per_installation_per_day`, `relay_url` | Ported (server only) | `crates/modules/webapp/src/feedback.rs` (`settings()`, `try_charge()`) | Never sent to the browser. |
-| `development.live_ui_editing` | Needs review | `live_root()` in `configuration.rs` | Its `_instructions` still name `/code/ui`; check what it serves now that `ui/` is retired. |
+| `development.live_ui_editing` | Removed (2026-12-31) | — | Replaced by the live preview, a switch per administrator (`docs/live-preview.md`). |
 
 ## Other `config/` files
 

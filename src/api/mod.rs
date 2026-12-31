@@ -122,6 +122,9 @@ pub(crate) mod issues_admin;
 mod lessons;
 #[path = "../../crates/modules/configuration/host/api.rs"]
 pub(crate) mod live_configuration;
+#[cfg(all(unix, feature = "administrator"))]
+#[path = "../../crates/modules/administration/host/api/live_preview.rs"]
+pub(crate) mod live_preview;
 mod loop_settings;
 #[path = "../../crates/modules/notifications/host/mail.rs"]
 pub(crate) mod mail;
@@ -235,6 +238,14 @@ fn performance_routes() -> Router<App> {
 fn lessons_routes() -> Router<App> {
     #[cfg(all(unix, feature = "administrator"))]
     return lessons::admin_router();
+    #[cfg(not(all(unix, feature = "administrator")))]
+    Router::new()
+}
+
+/// The live preview's routes; empty without the Administrator tier on Unix.
+fn live_preview_routes() -> Router<App> {
+    #[cfg(all(unix, feature = "administrator"))]
+    return live_preview::admin_router();
     #[cfg(not(all(unix, feature = "administrator")))]
     Router::new()
 }
@@ -375,6 +386,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(build_dashboard::admin_router())
         .merge(performance_routes())
         .merge(lessons_routes())
+        .merge(live_preview_routes())
         .merge(build_audit_routes())
         .merge(billing_admin_routes())
         .merge(app_defaults::admin_router())
@@ -898,7 +910,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(webagent_webapp::pages::routes(&web))
         .layer(middleware::from_fn_with_state(
             app.clone(),
-            ui_pages::live_ui,
+            ui_pages::live_preview_layer,
         ))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         // A body that sends nothing for 30 s ends (each received frame restarts the timer).
@@ -925,7 +937,7 @@ pub(super) fn router(app: App) -> Router {
                 let public_widget_module = public_widget_file(request.uri().path());
                 // Static UI code is the same for every account: let the browser keep it and
                 // revalidate each use (a body-less 304 when unchanged), so a page load stops
-                // re-downloading every module while a live UI publish still applies at once.
+                // re-downloading every module while a page release still applies at once.
                 // Everything else, including generated JSON and API data, is never stored.
                 let path = request.uri().path();
                 let content_policy = webagent_webapp::pages::content_policy(path);
@@ -933,25 +945,32 @@ pub(super) fn router(app: App) -> Router {
                     && [".js", ".css", ".svg", ".png", ".woff2"]
                         .iter()
                         .any(|ext| path.ends_with(ext));
-                // A file named with the release stamp (`?v=`, see web/shell/version.js) never
-                // changes under that URL, so the browser keeps it without asking again; a new
-                // release bumps the stamp in index.html. Live UI editing serves other bytes under the same
-                // URL, so it keeps revalidating.
-                // A chat look's picture never changes under its link either.
-                let stamped = path.starts_with("/chat-images/")
-                    || static_code
-                        && release_stamped(request.uri().query())
-                        && ui_pages::release_files(request.headers());
+                // A file named with a stamp of the running release (`?v=`, see
+                // web/shell/version.js) never changes under that URL, so the browser keeps it
+                // without asking again; a new release bumps the stamps. A tab a live preview left
+                // open asks under the stamp of that preview: such a file keeps revalidating.
+                let picture = path.starts_with("/chat-images/");
+                let stamp = webagent_webapp::web_stamps::value(request.uri().query())
+                    .filter(|_| static_code && ui_pages::release_files(request.headers()))
+                    .map(str::to_owned);
                 let mut response = next.run(request).await;
+                // What a live preview answered is never kept: the release has the same addresses.
+                let previewed = response.extensions().get::<ui_pages::Previewed>().is_some();
+                // A chat look's picture never changes under its link either.
+                let stamped = picture
+                    || match stamp {
+                        Some(stamp) => webagent_webapp::web_stamps::given(&stamp).await,
+                        None => false,
+                    };
                 if public_widget_module {
                     response
                         .headers_mut()
                         .insert("access-control-allow-origin", HeaderValue::from_static("*"));
                 }
                 let policy = cache_policy(
-                    static_code,
-                    stamped,
-                    response.headers().contains_key("etag"),
+                    static_code && !previewed,
+                    stamped && !previewed,
+                    response.headers().contains_key("etag") && !previewed,
                     response.status(),
                 );
                 response
@@ -1001,15 +1020,6 @@ fn public_widget_file(path: &str) -> bool {
         || path.starts_with("/web/vendor/fonts/") && path.ends_with(".woff2")
 }
 
-/// Whether a UI file URL carries the release stamp (a non-empty `v=` query parameter).
-fn release_stamped(query: Option<&str>) -> bool {
-    query.is_some_and(|query| {
-        query
-            .split('&')
-            .any(|pair| pair.strip_prefix("v=").is_some_and(|v| !v.is_empty()))
-    })
-}
-
 /// The `cache-control` of a response. A stamped release UI file is kept for a year without
 /// revalidation; other static UI code, and generated JSON that carries an ETag
 /// (/auth/ui-config), is kept but revalidated on each use; everything else, errors included,
@@ -1051,12 +1061,6 @@ mod cache_policy_tests {
 
     #[test]
     fn only_stamped_release_files_are_immutable() {
-        assert!(release_stamped(Some("v=2026-12-13a")));
-        assert!(release_stamped(Some("x=1&v=2026-12-13a")));
-        assert!(!release_stamped(None));
-        assert!(!release_stamped(Some("v=")));
-        assert!(!release_stamped(Some("version=1")));
-        assert!(!release_stamped(Some("xv=1")));
         let ok = StatusCode::OK;
         assert_eq!(
             cache_policy(true, true, false, ok),

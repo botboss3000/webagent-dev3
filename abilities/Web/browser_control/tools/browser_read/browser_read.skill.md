@@ -18,7 +18,7 @@ names the tool to use.
 
 | action | key arguments | returns |
 | --- | --- | --- |
-| navigate | url, signed_in | url, ready, ready_ms |
+| navigate | url, signed_in, preview_task | url, ready, ready_ms, previewing |
 | read | selector, offset | text, page_errors, url, next_offset when truncated |
 | wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
 | delay | ms | waited_ms |
@@ -71,6 +71,10 @@ steps never run in a script.
 - Signed in to this app: only when its address is on the allowed sites and an
   administrator enables sign-in; settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
+- Your own unreleased page edits: navigate to a page of this app with `preview_task` (your Broker ID). Every
+  page then shows the release plus that task only, until the run ends or a navigate with an empty `preview_task`;
+  results name it in `previewing`. After a new edit wait about 3 seconds and navigate again. Without it you always see
+  the release, also when the user has the live preview on.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`
   in one step and browser calls in a later step, never together: calls in one step run at

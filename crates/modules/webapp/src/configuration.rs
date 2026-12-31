@@ -1,7 +1,7 @@
 //! Existing presentation JSON is read on demand; shared-file siblings remain untouched.
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn pull_refresh_start_zone(settings: &Value) -> Result<f64> {
     let mut section = settings;
@@ -61,11 +61,6 @@ pub fn validate_app_settings(settings: &Value) -> Result<()> {
     for page in SEARCH_PAGES {
         search_description(settings, page)?;
     }
-    if let Some(dev) = settings.get("development") {
-        if !dev.is_object() || dev.get("live_ui_editing").is_some_and(|v| !v.is_boolean()) {
-            return Err(anyhow!("Invalid development settings"));
-        }
-    }
     Ok(())
 }
 /// The live UI settings file (`live-files.json`), relative to the checkout. Database
@@ -88,13 +83,6 @@ pub fn app_settings(settings: &Path) -> Result<Value> {
         Err(error) if webagent_configuration::live::missing(&error) => Ok(json!({})),
         Err(error) => Err(error),
     }
-}
-pub fn live_root(settings: &Path, root: &Path) -> Option<PathBuf> {
-    (app_settings(settings)
-        .is_ok_and(|s| s["development"]["live_ui_editing"].as_bool() == Some(true))
-        && root.is_dir()
-        && !root.is_symlink())
-    .then(|| root.to_path_buf())
 }
 /// The app-wide UI switches the browser reads (`GET /api/v3/auth/ui-config`): derived from
 /// the app settings only, with no private siblings and no chat presentation.
@@ -200,7 +188,6 @@ mod tests {
         for value in [
             json!({"ui":false}),
             json!({"ui":{"pull_to_refresh":{"start_zone_px":-1}}}),
-            json!({"development":{"live_ui_editing":"yes"}}),
         ] {
             assert!(validate_app_settings(&value).is_err());
         }

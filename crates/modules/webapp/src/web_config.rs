@@ -2400,20 +2400,20 @@ fn digest_of(parts: &[(String, Vec<u8>)]) -> String {
 /// Read every `config/web/chat/*.json` and the shared recipes through the live-file reader
 /// (checkout first), and digest all their bytes. A file that is not a JSON object is an error.
 pub fn load_live() -> anyhow::Result<Loaded> {
-    use webagent_configuration::live;
-    let mut names = live::list(CHAT_FOLDER)?;
+    use crate::live_preview::{list_settings, read_setting};
+    let mut names = list_settings(CHAT_FOLDER)?;
     names.retain(|name| name.ends_with(".json"));
     names.sort();
     let mut parts = Vec::new();
     let mut parsed = BTreeMap::new();
     for name in names {
-        let bytes = live::read(&format!("{CHAT_FOLDER}/{name}"), FILE_LIMIT, |_| Ok(()))?;
+        let bytes = read_setting(&format!("{CHAT_FOLDER}/{name}"), FILE_LIMIT)?;
         let document: Value = serde_json::from_slice(&bytes)?;
         anyhow::ensure!(document.is_object(), "{name} must be a JSON object");
         parsed.insert(name.clone(), document);
         parts.push((name, bytes));
     }
-    let bytes = live::read(STYLES_FILE, FILE_LIMIT, |_| Ok(()))?;
+    let bytes = read_setting(STYLES_FILE, FILE_LIMIT)?;
     let styles: Value = serde_json::from_slice(&bytes)?;
     parts.push(("styles.json".to_owned(), bytes));
     Ok(Loaded {

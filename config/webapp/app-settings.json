@@ -1,9 +1,5 @@
 {
   "_instructions": "Live UI settings (live-files.json): edit in place; the API rereads this file per request and signed-in pages adopt changes within five seconds, without a release or restart. The admin database encryption switch lives in config/storage/storage-settings.json and trusted proxies in config/accounts/authentication.json.",
-  "development": {
-    "_instructions": "Development only. true serves v3 UI directly from /code/ui (/home/ar/webagent-dev3/code/ui on the host). Save and refresh; no restart. false restores broker-selected frozen UI. Disable before broker releases, then re-enable after promotion. Backend code and shared V2 assets remain frozen.",
-    "live_ui_editing": false
-  },
   "page_previews": {
     "_instructions": "The separate web address that shows page previews with sample data (docs/page-previews.md). address: https:// and a lower-case host name only, on another domain than the app's own address; empty = none. enabled: true lets it answer; with an address and false it refuses everything. Every request to that host is answered by the preview code and never reaches the app, so keep the address set for as long as its DNS name points here. The API rereads this file per request.",
     "address": "",
