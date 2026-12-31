@@ -80,6 +80,13 @@ try {
 
     await page.goto(base);
     await ready();
+    await says('Only you use this browser for now.');
+    // The size is sent once more when the browser is ready: the page may have changed meanwhile.
+    await told(() => {
+      const { width, height } = document.querySelector('.agent-browser-stage').getBoundingClientRect();
+      const sent = window.told.filter((item) => item.name === 'size').at(-1)?.args;
+      return sent && Math.abs(sent.width - width) < 1 && Math.abs(sent.height - height) < 1;
+    });
     await visit('site.example');
     await told(() => window.told.some((item) => item.name === 'open' && item.args.url === 'https://site.example'));
     await visit('two words');
@@ -107,6 +114,12 @@ try {
       await page.mouse.wheel(0, 120);
       await told(() => window.told.some((item) => item.tag === 'wheel' && item.val.deltaY === 120));
     }
+
+    // A browser that broke starts again by itself and says so.
+    const before = await page.evaluate(() => window.told.filter((item) => item.type === 'start').length);
+    await visit(saying({ type: 'broken' }));
+    await says('the browser was restarted');
+    assert.equal(await page.evaluate(() => window.told.filter((item) => item.type === 'start').length), before + 1);
 
     // Problems, tabs and files.
     await visit('https://blocked.example');
@@ -138,21 +151,21 @@ try {
     await page.evaluate(() => window.leave());
     await page.evaluate(() => window.go('one'));
     await tabs.first().waitFor();
-    assert.deepEqual(await starts(), ['one']);
+    assert.deepEqual(await starts(), ['one', 'one'], 'not started again');
     await page.evaluate(() => window.go('two'));
     await told(() => window.told.some((item) => item.agent === 'two'));
     await ready();
     assert.equal(await page.locator('.agent-browser').count(), 1);
     assert.ok(await page.evaluate(() => window.told.some((item) => item.name === 'save')), 'kept before it stopped');
     await page.evaluate(() => window.go('one'));
-    await told(() => window.told.filter((item) => item.agent === 'one').length === 2);
+    await told(() => window.told.filter((item) => item.agent === 'one').length === 3);
     assert.ok(await page.evaluate(() => window.told.findLast((item) => item.type === 'start').saved?.storage), 'cookies come back');
 
     // Clearing starts afresh, without them.
     await ready();
     await page.getByRole('button', { name: 'Clear browsing data' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Clear', exact: true }).click();
-    await told(() => window.told.filter((item) => item.agent === 'one').length === 3);
+    await told(() => window.told.filter((item) => item.agent === 'one').length === 4);
     assert.equal(await page.evaluate(() => window.told.findLast((item) => item.type === 'start').saved?.storage), undefined);
 
     // A browser that cannot start says why and can be tried again.

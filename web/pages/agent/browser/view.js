@@ -5,7 +5,7 @@ import { icon } from '../../../components/icon/icon.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
 
-const SEARCH = 'https://duckduckgo.com/html/?q=';
+const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
 const PROBLEMS = {
   blocked: 'This address can’t be opened here.',
@@ -129,6 +129,7 @@ export function createBrowserView({ id, agent }) {
   }
 
   // ── What the browser reports ──
+  let restarted = false;
   function start() {
     again.hidden = true;
     say('Starting the browser. The first time it downloads 7 MB…');
@@ -143,9 +144,17 @@ export function createBrowserView({ id, agent }) {
     say('Clearing…');
     await client.clear();
   });
-  client.addEventListener('ready', () => { element.dataset.ready = 'true'; say(''); });
+  client.addEventListener('ready', () => {
+    element.dataset.ready = 'true';
+    // The page may have got its final size while the browser was still starting.
+    measure();
+    void run('size', size);
+    if (restarted) say('The website stopped responding, so the browser was restarted.', true);
+    else say('Only you use this browser for now. The agent can’t work in it yet.');
+    restarted = false;
+  });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
-  client.addEventListener('crashed', () => say('The website stopped responding, so the browser was restarted.', true));
+  client.addEventListener('crashed', () => { restarted = true; say('Starting the browser again…'); });
   client.addEventListener('refused', () => say(PROBLEMS.refused, true));
   client.addEventListener('log', ({ detail }) => console.debug('[browser]', detail.text));
   client.addEventListener('state', ({ detail: { state } }) => {

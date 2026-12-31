@@ -4,6 +4,8 @@
 
 const HOP = '/api/v3/browser/page/hop';
 const SOCKET = '/api/v3/browser/page/socket';
+/** Requests at once; the server takes 48 from one person, so this leaves room for a second window. */
+const AT_ONCE = 24;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -47,6 +49,24 @@ export function createRelay({ agent, onVisit, onRefused, log }) {
   /** The browser name last sent to each website; its live connections use the same. */
   const names = new Map();
   let lastName = '';
+  let going = 0;
+  /** Requests waiting for their turn. */
+  const line = [];
+
+  /** Waits for a free place. The opening of a page goes before the files of others. */
+  async function turn(first, signal) {
+    if (going < AT_ONCE) { going++; return; }
+    await new Promise((done, fail) => {
+      if (first) line.unshift(done); else line.push(done);
+      signal?.addEventListener('abort', () => {
+        const place = line.indexOf(done);
+        if (place < 0) return;
+        line.splice(place, 1);
+        fail(signal.reason);
+      }, { once: true });
+    });
+  }
+  const leave = () => { const next = line.shift(); if (next) next(); else going--; };
 
   /** Reads the sign-in's CSRF token; not again for 10 seconds after a read that found nothing new. */
   function readToken() {
@@ -100,9 +120,15 @@ export function createRelay({ agent, onVisit, onRefused, log }) {
       if (visit) note(visits, bare(url), { method, status: 0, problem });
       throw new TypeError(problem);
     };
-    const answer = await send(HOP, 'application/octet-stream', packet, init.signal);
+    init.signal?.throwIfAborted();
+    await turn(visit, init.signal);
+    let answer;
+    let bytes;
+    try {
+      answer = await send(HOP, 'application/octet-stream', packet, init.signal);
+      bytes = new Uint8Array(await answer.arrayBuffer());
+    } finally { leave(); }
     if (!answer.ok) fail(answer.status === 429 ? 'limit' : 'refused');
-    const bytes = new Uint8Array(await answer.arrayBuffer());
     const start = 4 + new DataView(bytes.buffer).getUint32(0);
     const meta = JSON.parse(decoder.decode(bytes.subarray(4, start)));
     if (meta.error) fail(meta.error);

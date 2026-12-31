@@ -80,7 +80,7 @@ async function start(message) {
   });
   addTab(context.createTab());
   post('ready');
-  void loop();
+  loop().catch((error) => post('broken', { text: error?.message || String(error) }));
 }
 
 // ── Tabs ──

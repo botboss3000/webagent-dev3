@@ -90,3 +90,32 @@ test('a page hands over at most five files in ten seconds', () => {
   assert.equal(got.length, 4);
   assert.equal(Buffer.from(got[0].bytes).toString(), 'made here');
 });
+
+test('a page with many files asks for a few at a time, and an opened page goes first', async () => {
+  const { relay } = made();
+  await relay.fetch('https://site.example/');
+  const waiting = [];
+  const asked = [];
+  globalThis.fetch = (path, { body }) => new Promise((done) => {
+    const length = Buffer.from(body).readUInt32BE(0);
+    asked.push(JSON.parse(Buffer.from(body).subarray(4, 4 + length)).url);
+    waiting.push(() => done(new Response(frame({ status: 200, headers: [] }))));
+  });
+  const settled = () => new Promise((done) => { setTimeout(done, 20); });
+  const files = Array.from({ length: 60 }, (_, at) => relay.fetch('https://site.example/' + at));
+  await settled();
+  assert.equal(asked.length, 24);
+  const stop = new AbortController();
+  const dropped = relay.fetch('https://site.example/dropped', { signal: stop.signal });
+  const page = relay.fetch('https://site.example/page', { headers: VISIT });
+  await settled();
+  stop.abort();
+  await assert.rejects(dropped);
+  waiting.shift()();
+  await settled();
+  assert.equal(asked[24], 'https://site.example/page');
+  while (waiting.length) { waiting.shift()(); await settled(); }
+  await Promise.all([...files, page]);
+  assert.equal(asked.length, 61);
+  assert.ok(!asked.includes('https://site.example/dropped'));
+});

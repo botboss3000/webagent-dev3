@@ -42,6 +42,7 @@ export class BrowserClient extends EventTarget {
       if (data.type === 'done') return this.#answered(data);
       if (data.type === 'ready') { this.#ready = true; this.#guard(); }
       if (data.type === 'state' && !data.state.loading) this.#keepSoon();
+      if (data.type === 'broken') return this.#crashed();
       if (data.type === 'failed') this.#end('failed');
       this.#say(data.type, data);
     };

@@ -11,7 +11,7 @@ extension is needed, and no browser runs on the server for it. The engine is
 [tinybrowser](https://www.npmjs.com/package/@tinybrowser/wasm) (WebAssembly, MIT licence).
 
 Everybody who has Browser Control with the agent sees the page. Visitors do not. At present only the person uses
-this browser: the agent's Browser Control tools work in the server browser or the person's own Chrome or Firefox
+this browser, and the page says so: the agent's Browser Control tools work in the server browser or the person's own Chrome or Firefox
 ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)). **Planned:** letting the agent work in it.
 
 ## Who does what
@@ -55,8 +55,8 @@ A connection that is already open is not checked again; it ends with the page, o
 `page` in `config/browser/browser-limits.json` (read live) holds, for one person: requests at once and per second, the
 same for each website, live connections, and megabytes a day. A little over the pace waits up to 8 seconds, further over
 is refused, so a heavy page loads slower and no website sees a flood from the server's address. Fixed in the code: 48
-requests at once for one person and 384 for everybody, 256 live connections for everybody. The counts are kept in
-memory, so a restart starts them afresh.
+requests at once for one person and 384 for everybody, 256 live connections for everybody. The page itself sends at most
+24 at once and lets the rest wait their turn. The counts are kept in memory, so a restart starts them afresh.
 
 These requests have their own count per client address, ten times the API's, so opening a website does not use up what
 the rest of the app needs (`address_lane` in `crates/modules/access/app/src/request_limits.rs`).
@@ -67,12 +67,15 @@ The browser gives its real name. When a website does not open under it (it answe
 stays empty), the browser tries once more as Chrome and remembers that for the website. It does not try again after "too many requests" or
 a robot check: another name must not be a way around those.
 
+Words typed in the address bar go to Brave Search, which answers the browser under its real name; some other search sites
+ask for a robot check first.
+
 ## While the page is not open
 
 The browser goes on while the person is in the chat or on another page of the app, and is there again on return. One
 runs at a time: opening the page of another agent closes the first and keeps its cookies. When the tab is hidden or the
 phone is locked, the device may slow it down or stop it; it goes on, or starts again, when the person returns.
-A website that blocks the worker for 20 seconds is ended and the browser starts again.
+A website that blocks the worker for 20 seconds is ended and the browser starts again, as it does when the engine breaks.
 
 ## What is kept, and where
 
