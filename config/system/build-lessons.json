@@ -761,6 +761,28 @@
       "approved_by": "Shelf repairs",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "count-sessions-by-id",
+      "hint": "Counting or comparing sessions or users in the broker? Use session_identity (chat id), not the title: titles change. Store the id with the record, because the broker forgets finished tasks after about a week.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "build-service/lessons.py",
+        "build-service/audit.py",
+        "build-service/scheduler.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "audit:hint-answers sent back twice, 2026-12-31",
+        "job:2adbf892-db1e-4f50-b754-c04adddd8ac7"
+      ],
+      "state": "active",
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
