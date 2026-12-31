@@ -216,6 +216,7 @@ pub(super) async fn answer_through(
             "client_message_id",
             "attachment_ids",
             "time_zone",
+            "secret_override",
         ],
     )?;
     let request_id = required(&body, "client_message_id", 128)?.to_owned();
@@ -253,6 +254,10 @@ pub(super) async fn answer_through(
     }
     if let Some(ids) = body.get("attachment_ids") {
         message["attachment_ids"] = ids.clone();
+    }
+    // The person's Send anyway on a secret guard warning (docs/secret-guard.md).
+    if let Some(choice) = body.get("secret_override") {
+        message["secret_override"] = choice.clone();
     }
     let sent = super::chat::send_message(app.clone(), sid.clone(), message).await?;
     let _ = app

@@ -666,6 +666,15 @@ impl LiveAccess {
             .map(|(rungs, _)| rungs.clone())
             .unwrap_or_else(|| vec![self.capability_level.id.clone()])
     }
+    /// The built-in level the caller counts as: the first of `operator`, `member` and
+    /// `visitor` among its level's rungs, else `visitor` (the secret guard's Send anyway).
+    pub fn built_in_level(&self) -> &'static str {
+        let rungs = self.rungs();
+        crate::secret_guard::LEVELS
+            .into_iter()
+            .find(|level| rungs.iter().any(|rung| rung == level))
+            .unwrap_or("visitor")
+    }
     /// Whether the caller's level may ever have the ability, by its `role_access`.
     pub fn ability_role_allowed(&self, ability_id: &str) -> bool {
         access::ability_role_allowed(ability_id, &self.rungs())

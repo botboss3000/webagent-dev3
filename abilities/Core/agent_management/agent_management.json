@@ -143,6 +143,11 @@
     ]
   },
   "migration_note": "Native V3 implementation. Current schemas, live policy and configured model/module availability determine callable behavior.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "off",
+    "visitor": "off"
+  },
   "owner_tier": [
     "free",
     "administrator"

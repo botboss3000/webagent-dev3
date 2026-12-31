@@ -102,11 +102,11 @@ by a narrower account. `issue_read` and `issue_manage` also each carry a tool sk
 manifest's fields; skill-level enforcement of those declarations is planned with the
 tool-gating build (the fields are declarations until then).
 
-Like Main Notes, the ability is off until an agent turns it on
-(`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
-never files or reads reports; once on, its tools follow their own modes.
+Its manifest's `default_policy` turns it on for the Operator level only (Member and Visitor
+start off), so its tool schemas are absent from guests' prompts until the owner turns it on
+for them; once on, its tools follow their own modes.
 
-**Who may file is the agent owner's choice per level.** The owner turns Issue Reporting on for
+**Who may file is the agent owner's choice per level.** The owner turns Issue Reporting on or off for
 Operator, Member and Visitor on the agent's Abilities page (each level's `ability_exposure`, capped
 by the levels above it, `docs/drop-in-abilities.md`); `issue_write`'s `default_policy` in its
 tool.json allows all three once the ability is on. That saved level is the only switch: dispatch

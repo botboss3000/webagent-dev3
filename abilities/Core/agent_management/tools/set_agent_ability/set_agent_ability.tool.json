@@ -39,5 +39,5 @@
       "ability off"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

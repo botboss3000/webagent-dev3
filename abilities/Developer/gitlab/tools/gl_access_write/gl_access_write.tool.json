@@ -86,7 +86,7 @@
       "revoke": "revoke proposes removal; the user confirms."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to change which GitLab projects or branches the agent may use",
     "show": [

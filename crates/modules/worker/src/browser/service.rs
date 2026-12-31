@@ -1083,7 +1083,7 @@ impl Service {
     ) -> Result<String, Fault> {
         let entry = secrets.get(name).ok_or_else(|| {
             Fault::rejected(
-                "That vault entry is unavailable; ask the user to save it with request_credential first",
+                "That vault entry is unavailable. If available, use a tool for the user to provide this credential securely; never ask for it in the chat.",
             )
         })?;
         if origin_of(&wd::current_url(state.driver()).await?) != entry.origin {

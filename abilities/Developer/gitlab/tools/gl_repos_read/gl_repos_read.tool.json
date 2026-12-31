@@ -61,9 +61,7 @@
     ],
     "additionalProperties": false
   },
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "usage_hint": "Send action plus its arguments.",
   "hints": {
     "arguments": {

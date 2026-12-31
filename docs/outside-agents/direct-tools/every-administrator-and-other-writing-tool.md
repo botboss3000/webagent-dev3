@@ -166,7 +166,7 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | remind_me | automation | asks / asks / asks | asks | no (ability off) |
 | remove_own_skill | self_editing | asks / asks / asks | asks | no (tool off) |
 | remove_peer | p2p | asks / asks / asks | asks | no (ability off) |
-| request_credential | credentials | asks / asks / asks | asks | no (ability off) |
+| request_credential | credentials | runs / off / off (ledger rung, task widget-r1) | runs | no (off for members and visitors) |
 | request_human | human_escalation | runs / runs / asks | asks | no (ability off) |
 | resume_automation | automation | asks / asks / asks | asks | no (ability off) |
 | run_automation_now | automation | asks / asks / asks | asks | no (ability off) |
@@ -205,5 +205,5 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | ssh_request_connection | ssh_control | asks / asks / asks | asks | no (ability off) |
 
 What the table does not show: a tool can lead to another. `shell` and `python` can do almost anything the worker account can, so "source_publish asks" is weaker than it sounds. Outside agents have no second list of their own (C1);
-a tool that should ask gets `critical` in its `tool.json`, for the app's own agent too (question 2 of the overview). `ssh_run_command` and `ssh_start_job` are not implemented yet, and `host_admin` changes wait for an administrator **unless an allow-all window is open** for the chat or for everyone (`build-service/host_helper.py:326, 1849`); then they run at once (risk 11 and question 2 of the overview). Those with the widest reach outside the app: `run_on_device`, `browser_input`,
+a tool that should ask gets `record` `ledger_guarded` in its `tool.json`, for the app's own agent too (question 2 of the overview). `ssh_run_command` and `ssh_start_job` are not implemented yet, and `host_admin` changes wait for an administrator **unless an allow-all window is open** for the chat or for everyone (`build-service/host_helper.py:326, 1849`); then they run at once (risk 11 and question 2 of the overview). Those with the widest reach outside the app: `run_on_device`, `browser_input`,
 `mcp_call_tool`, `sql_query`, `cf_workers_write`, `cf_pages_write`, `cf_d1_write`, `cf_r2_write`, `cf_kv_write`, `gh_pr_write`, `gl_pipeline_write`.

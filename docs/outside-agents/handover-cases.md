@@ -45,7 +45,7 @@ Sections 10, 12, 13 and 15 to 17 of the handover part. The words used here are e
 1. **The visitor link breaks two rules of MCP URL elicitation** (no address that already carries access; the opener must be identified). The decision stands, so visitors get the link as
    plain text and people with an account get URL elicitation. A narrower use than the four forms for everybody.
 2. **"Answered in the same transaction" cannot fully hold for website and Git grants**: section 4 gives the order and why a crash is harmless.
-3. **`request_credential` and `request_site` are marked critical**, so with the Tool guard on they ask twice. Kept: one rule (C1).
+3. **`request_site` is on the `ledger_guarded` record rung**, so with the Tool guard on it asks twice. Kept: one rule (C1). `request_credential` is on the `ledger` rung (task widget-r1): it is recorded and asks only through its credential box.
 4. **Parking breaks "task = run"**: switched off for outside runs, otherwise the caller waits for a run that already ended.
 5. **An ask run waiting for approval keeps its person's slot** (`requester_quota.rs`, set-aside statuses; a Free owner has 2 for everybody). Settled: it gives the slot back while it waits and its `run_index` status stays `waiting_approval`, so no second run starts in the same chat (section 5). Direct calls are parked and give the slot back already.
 6. **An outside message must not slip into the person's own active run**: settled, it is never queued; a busy chat answers "busy" (`protocols.md` 10.1).

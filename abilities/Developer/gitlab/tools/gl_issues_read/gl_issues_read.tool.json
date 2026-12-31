@@ -57,9 +57,7 @@
     ],
     "additionalProperties": false
   },
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "usage_hint": "Send action and repo; number for get.",
   "hints": {
     "arguments": {

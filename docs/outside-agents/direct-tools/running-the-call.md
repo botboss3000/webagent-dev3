@@ -72,7 +72,7 @@ The app's existing rule and nothing beside it. `guard_mode(tool, agent settings,
 - Change: in the step (RUN ~2897) and in the batch path, `if run["outside"].is_object()` use that fixed record instead of `guard_unlocked`. Everything after it is unchanged: `needs_specific_approval`
   (retry_guard.rs:340) forces the card in every mode, the scheduler never turns it into an automatic yes, the dispatcher refuses without `human_approved` (dispatch.rs:387, 417).
 - The exemption for broker coordination messages (`coordination_message`, RUN ~2925, batch.rs ~608) does not apply to an outside run.
-- No exemption for `request_credential` and `request_site`: they are critical in their `tool.json`, so with the guard on the person approves the request and then answers it on the same page.
+- No exemption for `request_site`: it is on the `ledger_guarded` rung in its `tool.json`, so with the guard on the person approves the request and then answers it on the same page. `request_credential` is on the `ledger` rung (task widget-r1): no approval, the person answers the credential box.
 - **Scripts need no extra check.** `step_kind_allowed` (`crates/modules/abilities/src/scripts.rs:94`) allows only reading tools and `browser_input` as script steps, when saving and again when running
   (`scripts_adapter.rs` `refusal`, `run_script`); no critical tool can be a step. The earlier second computation in the dispatcher is dropped; a test keeps this true for all definitions.
 - **Work the outside agent causes elsewhere** is a normal run of the person's agent and carries `run.outside` with `kind: "child"` and the same connection, whether a direct call, an ask or another child caused it. So its critical calls wait for the person, and it ends with the connection:

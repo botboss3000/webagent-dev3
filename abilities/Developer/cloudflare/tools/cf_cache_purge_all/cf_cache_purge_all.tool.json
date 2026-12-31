@@ -33,7 +33,7 @@
     ],
     "additionalProperties": false
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to clear the entire Cloudflare cache for this zone",
     "show": [

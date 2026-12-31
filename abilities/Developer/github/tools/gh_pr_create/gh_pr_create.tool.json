@@ -56,7 +56,7 @@
       "draft": "draft true opens it as a draft."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to open a pull request for these branches",
     "show": [

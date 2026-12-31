@@ -2,9 +2,9 @@
   "name": "browser_input",
   "description": "Click, type or press a key in the chat's browser (server, the person's own or the one inside the app; browser_status says which); on the server browser also scroll with the wheel, pinch or hover. Signing in from the vault is browser_sign_in.",
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "keep_fields": [
+        "keep_fields": [
       "target",
       "artifacts"
     ]

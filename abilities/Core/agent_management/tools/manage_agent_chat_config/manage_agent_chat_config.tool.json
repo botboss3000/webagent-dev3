@@ -82,5 +82,5 @@
       "chat config"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

@@ -2,9 +2,9 @@
   "name": "browser_read",
   "description": "Look at web pages in the chat's browser (the private server browser, or by the agent's Browser setting the person's own browser or the one inside the app; browser_status says which): allowed_sites, navigate, read text, wait_for, delay, scroll, screenshot, close. Page testing (sizes, measuring, colours, previews) is browser_test.",
   "effect": "read",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "keep_fields": [
+        "keep_fields": [
       "url",
       "artifacts",
       "checks"

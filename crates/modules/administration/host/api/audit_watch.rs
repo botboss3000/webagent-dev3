@@ -1976,6 +1976,36 @@ mod mode_tests {
         assert_eq!(usable, reading.map(|name| (name, "allow")));
     }
 
+    /// A build agent made before the new manifest defaults has levels with no saved choice for its
+    /// switched-off abilities; the next start saves them off, and keeps a choice already saved.
+    #[tokio::test]
+    async fn an_existing_build_agent_gets_its_switched_off_abilities_saved_off() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_access::capabilities::Exposure;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = &webagent_agents::build_agents::ALL[1];
+        app.store.ensure_build_agent(agent).await.unwrap();
+        use webagent_access_host_storage::CapabilityStore as _;
+        // As the published app left it: the operator level names only what the agent works with.
+        let levels = app.store.capability_levels(agent.id).await.unwrap();
+        let mut operator = levels.levels["operator"].clone();
+        operator
+            .ability_exposure
+            .retain(|_, exposure| *exposure != Exposure::Off);
+        operator
+            .ability_exposure
+            .insert("web_search".into(), Exposure::Loaded);
+        app.store
+            .save_capability_level(agent.id, operator, levels.revision)
+            .await
+            .unwrap();
+        app.store.ensure_build_agent(agent).await.unwrap();
+        let operator =
+            app.store.capability_levels(agent.id).await.unwrap().levels["operator"].clone();
+        assert_eq!(operator.ability_exposure["credentials"], Exposure::Off);
+        assert_eq!(operator.ability_exposure["web_search"], Exposure::Loaded);
+    }
+
     #[tokio::test]
     async fn a_steward_chat_still_enters_auto_once() {
         let (_root, app) = crate::runtime_tests::fixture().await;

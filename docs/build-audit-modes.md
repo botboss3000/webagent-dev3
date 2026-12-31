@@ -44,6 +44,10 @@ records the model of the mode the chat really ran in. First candidate: `dispute`
 `build_auditor` and `broker_steward` ([broker-steward.md](broker-steward.md)) are made by the app at start when absent
 (`start_build_agents`, `crates/modules/agents/src/build_agents.rs`), each only when the app ships its ability. A start never writes over
 one that is there: models, texts and tools are the administrator's to change. They start without a model.
+The one exception: every start saves `off` on each level for the abilities the agent keeps switched off
+(`abilities_off` in `crates/modules/agents/src/build_agents.json`) where that level has no saved choice, so an
+ability whose manifest now loads by default (`default_policy`) never reaches an existing build agent
+(`keep_build_abilities_off` in `crates/modules/agents/host-storage/src/lib.rs`). A choice already saved is kept.
 
 - Neither can be renamed, archived, deleted or left (`crates/modules/configuration/src/built_in.rs`; pages:
   `web/shell/built-in-agents.js`).

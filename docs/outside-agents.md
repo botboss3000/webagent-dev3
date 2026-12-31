@@ -44,7 +44,7 @@ calls from, and the same browser gets the same guest back after a reconnect.
 **When a person is needed**, the outside agent gets a link to hand over. It opens a small page with the approval, credential or form ready, and from there the whole chat. A form or choice is shown inside the outside agent itself where it can do that. The person can read, answer, type and stop; Stop ends this outside agent's open work for that person with this agent, in all its chats, and refuses new work from it until the person lets it continue. The link works once, for an hour. A member's or operator's link asks for their own
 sign-in; a visitor's link is enough by itself. The outside agent can never approve through its connection, and never sees a credential.
 
-**What asks you first** is the app's one existing rule: the execution mode, plus tools marked `critical` in their `tool.json` while the Tool guard (Abilities page, Tool settings and runtime card) is on for the level.
+**What asks you first** is the app's one existing rule: the execution mode, plus tools on the `ledger_guarded` record rung in their `tool.json` while the Tool guard (Abilities page, Tool settings and runtime card) is on for the level.
 **Stated plainly: the Tool guard is off today for the Operator level of the default agent. Your own outside agent in Auto mode would be asked nothing, not even for a source publish** (question 1).
 
 Chats of outside agents are in your normal chat list with the agent's name on them. Use counts against the same allowance as the person's own chats, with a speed cap on top.
@@ -71,7 +71,7 @@ Chats of outside agents are in your normal chat list with the agent's name on th
 
 Corrections by the user (they win over everything else):
 
-- **C1. Critical tools** are the ones marked `critical` in their `tool.json`, governed by the Tool guard switch (Abilities page, Tool settings and runtime card) of the caller's level. Guard on: a critical call from outside always waits for the person. Guard off: it follows the mode like any other tool. No second list for outside agents.
+- **C1. Critical tools** are the ones on the `ledger_guarded` record rung in their `tool.json`, governed by the Tool guard switch (Abilities page, Tool settings and runtime card) of the caller's level. Guard on: a critical call from outside always waits for the person. Guard off: it follows the mode like any other tool. No second list for outside agents.
 - **C2. A credential or other request to the person finishes like a background task**: saving or refusing it completes the waiting action and the agent carries on by itself, in the app's own chats too.
 - **C3. Tools and their guidance are open** to whoever the level allows. A tool is left out only when it cannot work outside the app. The agent's own instructions are not sent unasked.
 - **C4. One anonymous user per outside-agent connection**, whatever addresses it calls from. Never one for everybody who uses the same product.
@@ -81,7 +81,7 @@ Corrections by the user (they win over everything else):
 | # | Point | Settled | Why |
 | --- | --- | --- | --- |
 | 1 | When a critical tool asks | `guard_mode` and `apply_guard` as they are (`ENG/runtime/critical_guard.rs:74, 102`). An outside call never counts as asked for by the person, and no model judges it. Guard off or "record": the mode decides, the call is recorded | C1 |
-| 2 | Exempting `request_credential` and `request_site`, which are critical | No exemption. With the guard on the person approves and then answers, on the same open page | one rule |
+| 2 | Exempting `request_credential` and `request_site`, which were critical | No exemption for `request_site` (`ledger_guarded`): with the guard on the person approves and then answers, on the same open page. `request_credential` moved to the `ledger` rung (task widget-r1): no approval | one rule |
 | 3 | Tools left out | Nine that cannot work outside: `background_calls_read`, `background_calls_cancel`, `recall_compacted`, `context_assets`, `set_app_view`, `remember_automation_state`, `prebuild_audit_task_view`, `prebuild_audit_verdict`, `prebuild_audit_dispute_result`. Reasons: `direct-tools.md` 11 | C3 |
 | 4 | Guidance | The ordinary `load_skill` and `list_skills`. `load_skill` returns the full text to an outside run; today it may answer only "already supplied" | C3 |
 | 5 | Switching to Auto from outside | Needs nothing new: the engine always asks for it (`ENG/runtime/run.rs:2724`) | read in code |
@@ -141,7 +141,7 @@ Each is a test in the build unless stated. Full lists: `access-data.md` 12.1, `d
 | --- | --- |
 | The connection opens nothing else in the app | its credential kind against every route row: refused everywhere but at the address it was made at |
 | It can never approve or enter a credential, and it answers a form only with what its person filled in inside it, marked as such (`protocols.md` 6.2) | the handlers refuse the kind; such an answer is not the person's own request for the Tool guard; after `check_request`, elicitation "accept", a task update and a chat message saying "approved", the row still waits and the tool did not run |
-| Critical tools follow the one rule | every tool with `critical: true`: guard enforcing gives a card in Ask, Auto and custom modes, single and parallel; guard off or record follows the mode, is recorded, 0 model calls. The same for a watch made with `watch_sessions` from an ask chat and from a chat the ask opened |
+| Critical tools follow the one rule | every tool with `record` `ledger_guarded`: guard enforcing gives a card in Ask, Auto and custom modes, single and parallel; guard off or record follows the mode, is recorded, 0 model calls. The same for a watch made with `watch_sessions` from an ask chat and from a chat the ask opened |
 | A direct call never uses the app's model | the test provider counts 0 calls over success, refusal, card, restart and cancel; reading a model key for such a run is an error |
 | Rights are live | switch off each of app switch, level switch, connection, account, membership, ability, tool: before start, while a card waits, between approval and execution, for each kind (`ask`, `call`, `child`) and way. Nothing runs; streams close within 3 s |
 | Work caused earlier ends with the connection | an automation, a watched chat, and one notice of each source in an ask chat, with the connection cancelled first: no run starts. With the 30 days over: no run until the person connected again |

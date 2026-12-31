@@ -420,15 +420,24 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     dictation.cancel();
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
+    return attempt(typed, ids);
+  }
+
+  // One send of `typed` with files `ids`, and with the secret guard's `override` after Send anyway.
+  async function attempt(typed, ids, override) {
+    const field = composer.querySelector('.composer-input');
     try {
-      const sent = await deliver(toStorageBullets(typed), ids);
+      const sent = await deliver(toStorageBullets(typed), ids, undefined, override);
       attachments.committed(ids);
+      if (field?.value === typed) { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); }
       return sent;
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost, and the reason stays on screen.
-      showRefused(error, send);
-      field.value = typed;
-      field.dispatchEvent(new Event('input', { bubbles: true }));
+      const next = error?.data?.secret_guard?.next_override;
+      // The secret guard (docs/secret-guard.md): Send anyway goes through its two warnings.
+      if (next) panels.sendError(error.message, () => attempt(typed, ids, next).catch(() => {}), false, 'Send anyway');
+      else showRefused(error, send);
+      if (field) { field.value = typed; field.dispatchEvent(new Event('input', { bubbles: true })); }
       console.warn('chat: send failed', error);
       if (transport.request) throw Object.assign(error, { shown: true });
     }
@@ -446,7 +455,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // again reuses its id, so the server recognises it instead of posting it twice.
   let unanswered = null;
   // Sends one message to the session and shows it is on its way; throws when it was not sent.
-  async function deliver(typed, ids, context = surface.elementContext || '') {
+  async function deliver(typed, ids, context = surface.elementContext || '', override) {
     // Page context the embedding website passed (setElementContext), or what the person pointed at in
     // the Browser page (pages/agent/browser/point.js), rides along, marked untrusted.
     const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
@@ -458,7 +467,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const clientMessageId = unanswered?.same === same ? unanswered.id : crypto.randomUUID();
     unanswered = null;
     let sent;
-    try { sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note); }
+    const body = { text, attachment_ids: ids, client_message_id: clientMessageId };
+    if (override) body.secret_override = override;
+    try { sent = await sendWithRetry(() => post(body), note); }
     catch (error) {
       if (transient(error)) unanswered = { same, id: clientMessageId };
       throw error;

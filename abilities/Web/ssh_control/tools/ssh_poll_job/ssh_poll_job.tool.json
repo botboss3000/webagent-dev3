@@ -8,8 +8,8 @@
     "additionalProperties": false
   },
   "effect": "read",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   }
 }

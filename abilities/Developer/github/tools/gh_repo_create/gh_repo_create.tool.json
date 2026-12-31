@@ -44,7 +44,7 @@
       "org": "org creates the repository in that organisation instead of the user account."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to create this GitHub repository",
     "show": [

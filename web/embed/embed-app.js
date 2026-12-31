@@ -169,6 +169,8 @@ async function request(path, method = 'GET', body) {
     error.status = response.status;
     // A refusal the page answers in its own words names itself.
     error.code = value.code;
+    // The whole answer, such as the secret guard's `secret_guard` (its Send anyway).
+    error.data = value;
     throw error;
   }
   return value;

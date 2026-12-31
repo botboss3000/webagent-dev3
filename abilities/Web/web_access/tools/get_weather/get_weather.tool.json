@@ -2,9 +2,7 @@
   "name": "get_weather",
   "description": "Current Open-Meteo weather by city or lat,lon; no API key required",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

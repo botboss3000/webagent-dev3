@@ -33,5 +33,5 @@
       "update agent"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

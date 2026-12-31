@@ -16,11 +16,11 @@ pub fn actions_default_on(name: &str) -> bool {
 }
 
 /// Whether the actions ledger handles `name`: its `tool.json` declares repeat protection or
-/// marks it critical (or it is the owner-purchase fixture). The root's actions host re-exports it.
+/// is on the `ledger` record rung or above (or it is the owner-purchase fixture). The root's actions host re-exports it.
 pub fn actions_supported(name: &str) -> bool {
     webagent_actions::supported(name)
         || webagent_abilities::tool_definitions::get(name)
-            .is_some_and(|d| d.duplicate_protection.is_some() || d.critical)
+            .is_some_and(|d| d.duplicate_protection.is_some() || d.ledgered)
 }
 
 /// Compiled handlers whose schemas, effect and role defaults live in tool folders.

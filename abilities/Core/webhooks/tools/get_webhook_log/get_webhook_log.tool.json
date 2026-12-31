@@ -24,9 +24,7 @@
     "additionalProperties": false
   },
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "require_approval",

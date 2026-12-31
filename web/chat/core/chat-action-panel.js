@@ -110,8 +110,9 @@ export function mountChatActionPanel({root,guard,request,note}) {
   const runSlot=document.createElement('div');host.append(runSlot);
   // A send that was refused or exhausted its automatic retries (no `retry`: sending the same again cannot work); kept apart from run cards, which refresh constantly.
   const sendSlot=document.createElement('div');host.append(sendSlot);
-  function showSendError({message,retry,addCredit}){
-    const node=card({title:'Message not sent',message,actions:[...(addCredit?[ADD_CREDIT]:[]),...(retry?[{label:'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
+  // `retryLabel` names the retry button when it does something else than try again (the secret guard's Send anyway).
+  function showSendError({message,retry,addCredit,retryLabel}){
+    const node=card({title:'Message not sent',message,actions:[...(addCredit?[ADD_CREDIT]:[]),...(retry?[{label:retryLabel||'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
     node.setAttribute('role','alert');sendSlot.replaceChildren(node);
   }
   function clearSendError(){sendSlot.replaceChildren();}

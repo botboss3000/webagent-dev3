@@ -2,9 +2,7 @@
   "name": "get_agent",
   "description": "Read one accessible agent's identity, current revision and models: its text model and backups (entry ids and upstream models).",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

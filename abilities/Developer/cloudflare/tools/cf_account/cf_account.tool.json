@@ -1,7 +1,9 @@
 {
   "name": "cf_account",
-  "description": "Verify the Cloudflare token or summarize the account's Pages, Workers, zones and storage counts.",
-  "effect": "read",
+  "description": "Verify the Cloudflare token (connect opens a box in the chat for the user to save one when it is missing) or summarize the account's Pages, Workers, zones and storage counts.",
+  "effect": "write",
+  "task": "exempt",
+  "record": "ledger",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

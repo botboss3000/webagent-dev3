@@ -10,6 +10,11 @@
   "config": {},
   "migration_note": "Compiled Rust adapter over the webagent-issue-reporting module crate. Features, entries, occurrences and comments live in one SQLite database at <state root>/db/issues.db, shared by every session and agent, so an entry outlives the session that filed it. Deployment requires rebuilding both API and loop.",
   "skill_summary": "Record bugs, improvements and frictions in the shared issue tracker; administrators search, resolve and merge them.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "off",
+    "visitor": "off"
+  },
   "owner_tier": [
     "free",
     "administrator"

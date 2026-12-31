@@ -310,7 +310,7 @@ Lookup: by the line that owns the chat; otherwise "No such request." for unknown
 
 **Saved approvals.** The app's present rule for a run that another agent's message started: saved approvals do not count and "remember" is not offered (`policy.rs` ~:294 `onward`). `run.outside` joins that condition. Auto mode is followed as decided.
 
-**The request tools have no exemption** (C1). `request_credential` and `request_site` are marked critical in their `tool.json`. With the Tool guard on, the person approves the request and then answers it, on the same open page. With it off they are asked once.
+**The request tools have no exemption** (C1). `request_site` is on the `ledger_guarded` record rung in its `tool.json`: with the Tool guard on, the person approves the request and then answers it, on the same open page; with it off they are asked once. `request_credential` is on the `ledger` rung since task widget-r1 (recorded, no guard and no approval): the person only answers the credential box.
 Whoever finds that too much removes the flag in `tool.json`, for the app's own agent as well (the overview, question 2).
 
 ## Where the other sections are

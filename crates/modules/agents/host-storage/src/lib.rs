@@ -682,7 +682,8 @@ impl AgentStorageStoreExt for Store {
     ) -> Result<()> {
         let name = webagent_agents::built_in::fixed_name(agent.id)
             .ok_or_else(|| anyhow!("Not a build agent"))?;
-        ensure_built_in(self, agent.id, name, agent.description, agent.setup).await
+        ensure_built_in(self, agent.id, name, agent.description, agent.setup).await?;
+        keep_build_abilities_off(self, agent.id).await
     }
 
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()> {
@@ -781,6 +782,37 @@ async fn ensure_built_in(
     inserted?;
     register_checked_impl(store, id, &owner).await?;
     owner_membership(store, id, &owner).await
+}
+
+/// A build agent made before a manifest default (`default_policy`) loaded one of its switched-off
+/// abilities would take that default on a level with no saved choice. Save `off` there for each
+/// such ability; a choice already saved, also one an administrator made, is left as it is.
+async fn keep_build_abilities_off(store: &Store, id: &str) -> Result<()> {
+    use webagent_access::capabilities::Exposure;
+    use webagent_access_host_storage::CapabilityStore as _;
+    let off = webagent_agents::build_agents::abilities_off(id);
+    let levels = store.capability_levels(id).await?;
+    for level_id in levels.order.clone() {
+        let levels = store.capability_levels(id).await?;
+        let Some(mut level) = levels.levels.get(&level_id).cloned() else {
+            continue;
+        };
+        let mut changed = false;
+        for ability in &off {
+            if !level.ability_exposure.contains_key(ability) {
+                level
+                    .ability_exposure
+                    .insert(ability.clone(), Exposure::Off);
+                changed = true;
+            }
+        }
+        if changed {
+            store
+                .save_capability_level(id, level, levels.revision)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// A built-in agent's owner membership, made when missing (an earlier start may have stopped

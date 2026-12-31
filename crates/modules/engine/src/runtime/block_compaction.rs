@@ -137,7 +137,7 @@ impl BlockFold<'_> {
         Ok(self.budget(selection)?.saturating_sub(framing).max(1_024))
     }
 
-    /// Call ids of critical tool calls in the items, and of unsettled improvement reports'
+    /// Call ids of ledgered tool calls (`record` `ledger` or above) in the items, and of unsettled improvement reports'
     /// evidence: their steps are never trimmed.
     fn critical_calls(&self) -> HashSet<String> {
         let retained = self.retained.iter().cloned();
@@ -148,7 +148,7 @@ impl BlockFold<'_> {
                 item["name"]
                     .as_str()
                     .and_then(webagent_abilities::tool_definitions::get)
-                    .is_some_and(|tool| tool.critical)
+                    .is_some_and(|tool| tool.ledgered)
             })
             .filter_map(|item| item["call_id"].as_str().map(str::to_owned))
             .chain(retained)

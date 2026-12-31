@@ -13,8 +13,13 @@ mod list_vault_keys;
 #[path = "../request_credential/request_credential.rs"]
 mod request_credential;
 
-pub use request_credential::{create_url, origin};
+pub use request_credential::{create_url, open_form, origin};
 pub use webagent_abilities_host::valid_credential_name as valid_name;
+
+/// What a tool says about a missing credential: never a tool name, since the tools offered
+/// differ by agent and level.
+pub const MISSING_HINT: &str = "If available, use a tool for the user to provide this \
+     credential securely; never ask for it in the chat.";
 
 #[must_use]
 pub fn owns(name: &str) -> bool {

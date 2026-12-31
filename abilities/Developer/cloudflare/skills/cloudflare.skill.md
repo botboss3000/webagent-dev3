@@ -8,10 +8,10 @@ never see the token: the app adds it to requests and the account data below is a
 Call `cf_account` action `connect` first in every Cloudflare task. It verifies the token and
 lists the accounts it reaches.
 
-- An error with `next: "request_credential"` means the token is missing or was saved for
-  another origin. Call `request_credential` with name `cloudflare`, origin
-  `https://api.cloudflare.com`, label "Cloudflare API token" and create_url
-  `https://dash.cloudflare.com/profile/api-tokens`, then tell the user which permissions to
+- When the token is missing or was saved for another origin, `connect` opens the
+  credential box itself (`requested: true`, name `cloudflare`, origin
+  `https://api.cloudflare.com`, link to `https://dash.cloudflare.com/profile/api-tokens`);
+  other tools answer `next: "cf_account connect"`. Tell the user which permissions to
   grant. Ask for only what the task needs:
   - Account: Cloudflare Pages Edit, Workers Scripts Edit, Workers KV Storage Edit,
     Workers R2 Storage Edit, D1 Edit, Account Settings Read.

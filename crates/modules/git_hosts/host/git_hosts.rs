@@ -179,8 +179,8 @@ async fn execute_body(
         && !token_in_reach(host.store(), &reach, &token).await?
     {
         let detail = format!(
-            "No credential named \"{token}\" is available to this agent. If request_credential \
-             refuses that name, request the key under another name and pass that name."
+            "No credential named \"{token}\" is available to this agent. If that name is refused, \
+             use another name and pass that name."
         );
         return Ok(if name.starts_with("gl_") {
             let origin = gl_origin(args["origin"].as_str())
@@ -576,13 +576,13 @@ fn gl_credential_refusal(kind: &str, name: &str, origin: &str, detail: &str) -> 
         "status": "error",
         "error_kind": kind,
         "output": format!(
-            "{detail} Store a GitLab token as credential \"{name}\": call request_credential \
-             with name \"{name}\", origin \"{origin}\", label \"GitLab token\" and create_url \
-             \"{origin}/-/user_settings/personal_access_tokens\". Grant it the api scope, or \
-             read_api with read_repository and write_repository."
+            "{detail} The user saves a GitLab token as credential \"{name}\" for origin \
+             \"{origin}\" (label \"GitLab token\"), created at \
+             \"{origin}/-/user_settings/personal_access_tokens\" with the api scope, or \
+             read_api with read_repository and write_repository. {}",
+            webagent_native_tools::vault::MISSING_HINT
         ),
         "credential": name,
-        "next": "request_credential",
         // Answered before any request to the Git host.
         "no_effect": true
     })
@@ -594,16 +594,16 @@ pub(crate) fn credential_refusal(kind: &str, name: &str, detail: &str) -> Value 
         "status": "error",
         "error_kind": kind,
         "output": format!(
-            "{detail} Store a GitHub token as credential \"{name}\": call request_credential \
-             with name \"{name}\", origin \"{}\", label \"GitHub token\" and create_url \
-             \"https://github.com/settings/personal-access-tokens/new\". A fine-grained token \
-             limited to the repositories the user will grant is preferred.",
+            "{detail} The user saves a GitHub token as credential \"{name}\" for origin \
+             \"{}\" (label \"GitHub token\"), created at \
+             \"https://github.com/settings/personal-access-tokens/new\"; a fine-grained token \
+             limited to the repositories the user will grant is preferred. {}",
             rules::GITHUB_ORIGIN,
+            webagent_native_tools::vault::MISSING_HINT,
             name = name,
             detail = detail
         ),
         "credential": name,
-        "next": "request_credential",
         // Answered before any request to the Git host.
         "no_effect": true
     })

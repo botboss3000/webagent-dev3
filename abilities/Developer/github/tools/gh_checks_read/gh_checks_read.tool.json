@@ -46,9 +46,7 @@
     ],
     "additionalProperties": false
   },
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "usage_hint": "Send action, repo and either ref (status) or run_id (jobs).",
   "hints": {
     "arguments": {

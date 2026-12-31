@@ -7,7 +7,7 @@
     "member": "require_approval",
     "visitor": "off"
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to change which GitHub repositories or branches the agent may use",
     "show": [

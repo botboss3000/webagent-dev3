@@ -2,9 +2,9 @@
   "name": "browser_test",
   "description": "Test pages in the private server browser (a development tool): phone, tablet and desktop sizes, on-screen keyboard, dark mode and reduced motion, element sizes and positions, painted colours, load timing, DOM changes, animations, and previews of this conversation's pages.",
   "effect": "read",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "keep_fields": [
+        "keep_fields": [
       "url",
       "artifacts",
       "checks"

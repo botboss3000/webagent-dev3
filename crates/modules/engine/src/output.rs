@@ -98,6 +98,41 @@ pub fn canonical_build_calls(output: &mut [Value]) {
     }
 }
 
+/// Mask secrets in a model reply's message text (`output[].content[].text`) and in the `text`
+/// argument of a `publish_main_message` call, which is published to the chat as an assistant
+/// message, with the secret guard's `[hidden secret]`. Every other tool call's arguments, and
+/// arguments that do not parse, are left as they are.
+pub fn mask_secrets(reply: &mut Value) {
+    use std::borrow::Cow;
+    use webagent_access::secret_guard::mask;
+    let Some(output) = reply["output"].as_array_mut() else {
+        return;
+    };
+    for item in output.iter_mut() {
+        if item["type"] == "message" {
+            for part in item["content"].as_array_mut().into_iter().flatten() {
+                if let Some(text) = part["text"].as_str() {
+                    if let Cow::Owned(masked) = mask(text) {
+                        part["text"] = json!(masked);
+                    }
+                }
+            }
+        } else if item["type"] == "function_call" && item["name"] == "publish_main_message" {
+            let Some(mut arguments) = item["arguments"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            else {
+                continue;
+            };
+            let Some(Cow::Owned(masked)) = arguments["text"].as_str().map(mask) else {
+                continue;
+            };
+            arguments["text"] = json!(masked);
+            item["arguments"] = json!(arguments.to_string());
+        }
+    }
+}
+
 pub fn text(output: &[Value]) -> String {
     output
         .iter()
@@ -642,5 +677,30 @@ pub fn public_run_model(run: &Value) -> Value {
     match candidate {
         Some(value) => json!({"entry_id":value["entry_id"],"model":value["upstream_model"]}),
         None => json!({"entry_id":null,"model":run["provider_selection"]["model"]}),
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::*;
+
+    /// A secret the model writes into the text of a main-chat update is masked like a reply;
+    /// another tool's arguments are left alone.
+    #[test]
+    fn a_published_update_text_is_masked() {
+        let key = format!("{}{}", "sk-proj-", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6");
+        let publish = json!({"text": format!("the key is {key}")}).to_string();
+        let other = json!({"query": format!("{key}")}).to_string();
+        let mut reply = json!({"output": [
+            {"type": "function_call", "name": "publish_main_message", "arguments": publish},
+            {"type": "function_call", "name": "web_search", "arguments": other},
+            {"type": "function_call", "name": "publish_main_message", "arguments": "not json"},
+        ]});
+        mask_secrets(&mut reply);
+        let published = reply["output"][0]["arguments"].as_str().unwrap();
+        assert!(!published.contains(&key), "{published}");
+        assert!(published.contains("[hidden secret]"));
+        assert_eq!(reply["output"][1]["arguments"], json!(other));
+        assert_eq!(reply["output"][2]["arguments"], json!("not json"));
     }
 }

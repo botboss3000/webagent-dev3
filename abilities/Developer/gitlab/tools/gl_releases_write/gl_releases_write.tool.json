@@ -57,7 +57,7 @@
       "draft": "draft and prerelease are accepted but GitLab releases have no draft or prerelease flag."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to publish this release tag",
     "show": [

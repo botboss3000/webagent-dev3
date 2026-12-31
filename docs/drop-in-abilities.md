@@ -67,20 +67,27 @@ it, naming exactly its tool folders. `<tool>.tool.json` holds:
   the one that failed; `actions` maps a value of the `action` argument to text added to any
   argument error on a call with that action. Each text is 1 to 1000 characters and each key
   must name a real argument or `action` value. Added most specific first, before `usage_hint`.
-- `retention` (optional): what stored calls keep once the conversation has moved past them
-  (behind the compaction fold, or in a session idle for the storage policy's
-  `trim_idle_days`). `output` is `disposable` (re-runnable lookups: only the outcome
-  fields stay), `log` (outcome, short fields, `keep_fields`, and long text cut to its last
-  `tail_lines` lines) or `record` (kept whole; the default). `drop_input_fields` names
-  arguments replaced by their size, such as a written file's content. A read whose `path` a
-  later call in the same pass wrote is trimmed as disposable whatever its level. A trimmed
-  output records `original_sha256` and `original_bytes` of what it replaced.
-- `critical` (optional, default false): the action ledger records every call with the user
-  requests it answers, and the record outlives its session; stored calls are never trimmed,
-  so a critical tool takes no `retention` level or `drop_input_fields`. Only writes may set
-  it. Before each call the critical tool guard checks the user asked for it. See
-  [tool-policy.md](tool-policy.md) sections 7 and 8.
-- `guard` (optional, critical tools only): `{"check": "...", "show": [...], "hide": [...],
+- `record` (optional, default `kept`): the tool's rung on the record ladder, lowest first.
+  How much of a stored call is kept once the conversation has moved past it (behind the
+  compaction fold, or in a session idle for the storage policy's `trim_idle_days`), and what
+  else is recorded:
+  - `disposable`: re-runnable lookups; only the outcome fields stay.
+  - `summary`: the outcome, short fields, `retention.keep_fields`, and long text cut to its
+    last `retention.tail_lines` lines.
+  - `kept`: kept whole.
+  - `ledger`: kept whole and never trimmed, also by compaction; the action ledger records
+    every call with the user requests it answers, and the record outlives its session. No
+    guard and no approval of its own. Only writes may use it.
+  - `ledger_guarded`: `ledger`, plus the critical tool guard checks the user asked for each
+    call, "Remember this approval" is never offered, and outside agents' calls follow the
+    Tool guard (what `critical: true` used to mean; that field is gone). See
+    [tool-policy.md](tool-policy.md) sections 7 and 8.
+- `retention` (optional): trimming details. `keep_fields` and `tail_lines` need `record`
+  `summary`; `drop_input_fields` names arguments replaced by their size, such as a written
+  file's content (not on the `ledger` rungs). A read whose `path` a later call in the same
+  pass wrote is trimmed as disposable whatever its rung. A trimmed output records
+  `original_sha256` and `original_bytes` of what it replaced.
+- `guard` (optional, `ledger_guarded` tools only): `{"check": "...", "show": [...], "hide": [...],
   "moves_no_money": false}` adds details the critical tool guard must match (`check`, up to
   300 characters) and names parameters it always sees in full (`show`) or never sees
   (`hide`). It can only add to the guard's rule. `moves_no_money: true` says the tool moves no
@@ -117,7 +124,10 @@ each built-in role (`operator`, `member`, `visitor`). The only values are `loade
 A capability level with no saved choice for an ability (and no `*`) uses the default for the
 first rung it names (the level, then the levels below it); an ability or role without a
 declared default is off, so a new ability stays off for existing agents until an owner
-enables it on a level. A connected service that is only listed (`readiness` pending or
+enables it on a level. Every new agent therefore starts with: Credentials & Vault, Reply
+Buttons, Utilities, User Files, Task Progress and Decision on for every level; Issue Reporting,
+Agent Management, Web Search and Web Access on for the Operator level only (members are
+treated like visitors); Main Notes off (`controls::DEFAULT_OFF`). A connected service that is only listed (`readiness` pending or
 placeholder, no tool the app can run) can be switched off but not on: the save is refused with
 "not available yet". Base is always loaded. A level's saved choice lives in its
 `ability_exposure` and is capped by the saved choices of the levels above it, so an upper

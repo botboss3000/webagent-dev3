@@ -142,16 +142,24 @@ pub struct ToolDefinition {
     /// Example requests and exact keywords that list_skills ranking uses for this tool.
     #[serde(default, rename = "match")]
     pub match_data: Option<ToolMatch>,
-    /// What stored calls keep once the conversation has moved past them; absent keeps all.
+    /// The record ladder rung: how much of each call is kept, and whether it is ledgered
+    /// or guarded. Absent is `kept`.
+    #[serde(default)]
+    pub record: crate::tool_retention::Record,
+    /// Trimming details for the `disposable` and `summary` rungs; absent keeps all.
     #[serde(default)]
     pub retention: crate::tool_retention::Retention,
     /// Ledger repeat protection, on unless the agent owner switches it off.
     #[serde(default)]
     pub duplicate_protection: Option<DuplicateProtection>,
-    /// The ledger records every call and reports uncertain outcomes, whatever the
-    /// repeat protection setting says; stored calls are never trimmed.
-    #[serde(default)]
+    /// `record` is `ledger_guarded`: the critical tool guard, no saved approvals, the
+    /// outside-agent rules. Set from `record`, never written in tool.json.
+    #[serde(skip)]
     pub critical: bool,
+    /// `record` is `ledger` or above: the ledger records every call and reports uncertain
+    /// outcomes, whatever the repeat protection setting says; stored calls are never trimmed.
+    #[serde(skip)]
+    pub ledgered: bool,
     /// The task gate: `required` calls run only once every user request is cited or set
     /// aside in the session task list and a step is in progress. Absent: a core tool is
     /// exempt, otherwise a write is required and a read exempt.
@@ -210,10 +218,20 @@ pub struct ToolMatch {
 impl ToolDefinition {
     /// Parse and validate one `<tool>.tool.json`; `folder` is the tool folder's name.
     pub fn parse(bytes: &[u8], folder: &str) -> Result<Self> {
-        let definition: Self =
+        let mut definition: Self =
             serde_json::from_slice(bytes).with_context(|| format!("Invalid {folder}.tool.json"))?;
+        definition.apply_record();
         definition.validate(folder)?;
         Ok(definition)
+    }
+
+    /// Derive the record ladder's effects from `record`.
+    /// Sets the fields derived from `record`; `parse` calls it.
+    pub fn apply_record(&mut self) {
+        use crate::tool_retention::Record;
+        self.retention.output = self.record.output();
+        self.ledgered = self.record >= Record::Ledger;
+        self.critical = self.record == Record::LedgerGuarded;
     }
 
     fn validate(&self, folder: &str) -> Result<()> {
@@ -281,11 +299,11 @@ impl ToolDefinition {
         }
         self.retention.validate(&self.parameters, folder)?;
         self.hints.validate(&self.parameters, folder)?;
-        if (self.duplicate_protection.is_some() || self.critical) && self.is_read() {
+        if (self.duplicate_protection.is_some() || self.ledgered) && self.is_read() {
             bail!("A read tool cannot use the action ledger: {folder}");
         }
-        if self.critical && !self.retention.keeps_everything() {
-            bail!("A critical tool keeps its calls whole: no retention level or drop_input_fields: {folder}");
+        if self.ledgered && !self.retention.keeps_everything() {
+            bail!("A ledger tool keeps its calls whole: no drop_input_fields: {folder}");
         }
         if let Some(guard) = &self.guard {
             let properties = self.parameters["properties"].as_object();
@@ -299,7 +317,7 @@ impl ToolDefinition {
                 || !guard.show.iter().chain(&guard.hide).all(named)
                 || guard.show.iter().any(|field| guard.hide.contains(field))
             {
-                bail!("guard needs a critical tool, a check of 1 to 300 characters and show/hide naming distinct tool parameters: {folder}");
+                bail!("guard needs record \"ledger_guarded\", a check of 1 to 300 characters and show/hide naming distinct tool parameters: {folder}");
             }
         }
         if let Some(protection) = &self.duplicate_protection {
@@ -713,22 +731,23 @@ mod tests {
                 .extend(extra.as_object().unwrap().clone());
             ToolDefinition::parse(&serde_json::to_vec(&tool).unwrap(), "push")
         };
-        let ok = parse(json!({"critical":true,
+        let ok = parse(json!({"record":"ledger_guarded",
             "guard":{"check":"The query must be what the user asked.","show":["q"]}}))
         .unwrap();
         let guard = ok.guard.unwrap();
         assert_eq!(guard.show, ["q"]);
         assert!(!guard.moves_no_money);
-        let declared = parse(json!({"critical":true,"guard":{"moves_no_money":true}})).unwrap();
+        let declared =
+            parse(json!({"record":"ledger_guarded","guard":{"moves_no_money":true}})).unwrap();
         assert!(declared.guard.unwrap().moves_no_money);
         assert!(parse(json!({"guard":{"moves_no_money":true}})).is_err());
-        assert!(parse(json!({"critical":true,"guard":{}})).is_ok());
+        assert!(parse(json!({"record":"ledger_guarded","guard":{}})).is_ok());
         for bad in [
             json!({"guard":{"show":["q"]}}),
-            json!({"critical":true,"guard":{"show":["missing"]}}),
-            json!({"critical":true,"guard":{"show":["q"],"hide":["q"]}}),
-            json!({"critical":true,"guard":{"check":" "}}),
-            json!({"critical":true,"guard":{"loosen":true}}),
+            json!({"record":"ledger_guarded","guard":{"show":["missing"]}}),
+            json!({"record":"ledger_guarded","guard":{"show":["q"],"hide":["q"]}}),
+            json!({"record":"ledger_guarded","guard":{"check":" "}}),
+            json!({"record":"ledger_guarded","guard":{"loosen":true}}),
         ] {
             assert!(parse(bad.clone()).is_err(), "{bad}");
         }
@@ -744,7 +763,7 @@ mod tests {
                 .extend(extra.as_object().unwrap().clone());
             ToolDefinition::parse(&serde_json::to_vec(&tool).unwrap(), "push")
         };
-        let ok = parse(json!({"critical":true,
+        let ok = parse(json!({"record":"ledger_guarded",
             "duplicate_protection":{"key":["q"],"window":{"seconds":60}}}))
         .unwrap();
         assert!(ok.critical);
@@ -757,14 +776,14 @@ mod tests {
             json!({"duplicate_protection":{"key":[],"window":"forever"}}),
             json!({"duplicate_protection":{"key":["q"],"window":{"seconds":0}}}),
             json!({"duplicate_protection":{"key":["q"],"window":"daily"}}),
-            json!({"critical":true,"retention":{"output":"log"}}),
-            json!({"critical":true,"retention":{"drop_input_fields":["q"]}}),
+            json!({"record":"ledger_guarded","retention":{"tail_lines":5}}),
+            json!({"record":"ledger_guarded","retention":{"drop_input_fields":["q"]}}),
         ] {
             assert!(parse(bad).is_err());
         }
         let read = ToolDefinition::parse(
             &serde_json::to_vec(
-                &json!({"critical":true})
+                &json!({"record":"ledger_guarded"})
                     .as_object()
                     .unwrap()
                     .clone()

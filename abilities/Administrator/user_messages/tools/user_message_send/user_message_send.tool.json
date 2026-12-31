@@ -2,7 +2,7 @@
   "name": "user_message_send",
   "description": "Send one message from the administrators to an app user, in an existing conversation or as a new one; administrators only. The user is notified and it cannot be taken back.",
   "effect": "write",
-  "critical": true,
+  "record": "ledger_guarded",
   "task": "exempt",
   "owner_tier": ["administrator"],
   "default_policy": {

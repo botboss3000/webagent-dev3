@@ -8,8 +8,8 @@ token: the app adds it to requests, and the data below is all you get.
 Call `gh_access` action `connect` first in every GitHub task. It verifies the token and
 returns the account, token kind and the grants the user has given.
 
-- An error with `next: "request_credential"` means no token is saved. Call
-  `request_credential` with name `github`, origin `https://api.github.com`, label
+- A `credential_missing` error means no token is saved. If a credential tool is
+  available, use it with name `github`, origin `https://api.github.com`, label
   "GitHub token" and create_url `https://github.com/settings/personal-access-tokens/new`.
   Tell the user a fine-grained token is preferred and should be limited to the
   repositories they will grant. Never ask for the token in chat.

@@ -57,9 +57,9 @@
     "additionalProperties": false
   },
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 20,
+        "tail_lines": 20,
     "drop_input_fields": [
       "content"
     ]

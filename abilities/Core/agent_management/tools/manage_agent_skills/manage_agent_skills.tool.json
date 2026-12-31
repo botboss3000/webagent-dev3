@@ -55,5 +55,5 @@
       "agent skills"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

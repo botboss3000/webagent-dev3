@@ -2,9 +2,9 @@
   "name": "build_release",
   "description": "Check and release broker work: run checks, finish (release), reopen, abandon, and control jobs.",
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   },
   "default_policy": {
     "operator": "require_approval",

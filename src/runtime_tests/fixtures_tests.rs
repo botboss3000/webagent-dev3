@@ -210,6 +210,12 @@ pub(crate) async fn grant_fixture_levels(store: &Store, agent: &str) {
                 "web_access".into(),
                 crate::access::capabilities::Exposure::Loaded,
             ),
+            // Issue Reporting loads for operators by default; its friction reminders would add
+            // model steps that most runtime tests count exactly.
+            (
+                "issue_reporting".into(),
+                crate::access::capabilities::Exposure::Off,
+            ),
         ]
         .into();
         levels = store

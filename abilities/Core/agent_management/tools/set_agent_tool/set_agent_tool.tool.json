@@ -43,5 +43,5 @@
       "tool visibility"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

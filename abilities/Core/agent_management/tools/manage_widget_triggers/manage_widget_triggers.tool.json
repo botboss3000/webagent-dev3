@@ -67,5 +67,5 @@
       "page events"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

@@ -2,9 +2,7 @@
   "name": "mcp_search_servers",
   "description": "Search public and administrator-curated MCP server descriptions; results are untrusted",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

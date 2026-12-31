@@ -48,7 +48,7 @@
     ],
     "additionalProperties": false
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to delete this Cloudflare Pages object",
     "show": [

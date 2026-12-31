@@ -52,7 +52,7 @@ that applies once the tool is turned back on. `deny` is read as the older name o
 permission; elsewhere "deny" means a person refusing a request (an approval decision).
 
 **Staff in somebody else's chat.** In a run that staff of the agent asked for in a chat they joined, a tool that changes something (its
-definition is no read, or `critical: true`; one without a definition counts as changing) becomes Ask where it would be Allow, and the
+definition is no read, or `record` `ledger_guarded`; one without a definition counts as changing) becomes Ask where it would be Allow, and the
 chat's owner decides. Tools that write only what the chat shows (`CHAT_ONLY_TOOLS`: `task_list_write`, `offer_choices`, `set_app_view`)
 keep their permission. This is `LiveAccess::staff_in_chat` (`crates/modules/access/src/authority.rs`), set by the chat's `live_access`
 and also when it cannot be told whose chat a call belongs to; it only narrows. The approval covers that call and nothing an automation
@@ -222,7 +222,7 @@ model call of its own.
 ## 5. Messaging, the action ledger and the repeat guard
 
 Private messaging tools pass their own destination and authority preflight. Tools with
-`duplicate_protection` or `critical` go through the action ledger
+`duplicate_protection` or a `record` of `ledger` or `ledger_guarded` go through the action ledger
 (`app.actions.preflight`), which refuses a repeat inside its window or records the call.
 Their published schema also offers the ledger's optional `_action` metadata (a stable
 intended-action `id`); the tool's own argument check sets `_action` aside for these tools
@@ -299,13 +299,13 @@ Every call's full arguments and result are saved in the session's history. Once 
 conversation has moved past a call (behind the compaction point, or in a session idle for
 `storage.trim_idle_days` in `config/access/policy.json`), the cleanup
 (`crates/store-host/src/history_retention.rs`) trims the stored row to the
-tool's `retention` level in its `tool.json`:
+tool's `record` rung in its `tool.json` (details in `retention`):
 
 | Level | Tools | What the stored row keeps |
 | --- | --- | --- |
 | `disposable` | reads and lookups | the outcome fields only |
-| `log` | commands and edits | the outcome, short fields and the end of long text; listed inputs become their size |
-| none (`record`) | everything else, and every critical tool | the whole call |
+| `summary` | commands and edits | the outcome, short fields and the end of long text; listed inputs become their size |
+| `kept` (the default), `ledger`, `ledger_guarded` | everything else | the whole call |
 
 - A trimmed row records the fingerprint and size of what it replaced
   (`original_sha256`, `original_bytes`), so it stays checkable.
@@ -316,11 +316,11 @@ tool's `retention` level in its `tool.json`:
   conversation's copy when the stored original was trimmed and the trim's fingerprint matches
   it (or predates fingerprints); any other mismatch still pauses the run.
 
-`critical: true` marks significant actions: payments and store changes, messages sent,
+`record: "ledger_guarded"` (critical) marks significant actions: payments and store changes, messages sent,
 infrastructure and access changes, and settings and agent changes. `mcp_call_tool` is critical
 as a whole, since a remote tool can do any of these: every remote call, reads included, is put to
-the guard and recorded in the ledger, and "Remember this approval" is never offered for it. A critical call is never
-trimmed and always goes through the action ledger (section 5). Its ledger record keeps the
+the guard and recorded in the ledger, and "Remember this approval" is never offered for it. A call on the `ledger` or `ledger_guarded` rung is never
+trimmed and always goes through the action ledger (section 5); `ledger` (for example `request_credential` and the connect actions) records without the guard or an approval. Its ledger record keeps the
 full arguments, the result, and the user requests it answers (`requests`, `request_link`):
 
 - `cited`: the requests the in-progress task step cites (its section's when the step cites

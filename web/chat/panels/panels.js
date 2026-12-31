@@ -148,10 +148,21 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
             : { values: Object.fromEntries(answers.map((item) => [item.name, item.value])), comments: Object.fromEntries(answers.filter((item) => item.comment).map((item) => [item.name, item.comment])) };
           // Files wait until their uploads finish; a failed one blocks the answer and says why.
           const ids = surface.chatAttachments?.ids() || [];
-          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: ids, ...browserZone() });
-          surface.chatAttachments?.committed(ids);
-          settle(submitted);
-          await refresh();
+          // The secret guard (docs/secret-guard.md): a refused answer offers Send anyway, through its two warnings.
+          const answer = async (override) => {
+            const body = { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: ids, ...browserZone() };
+            if (override) body.secret_override = override;
+            try { await client.answerComponent(sessionId, spec.id, body); }
+            catch (error) {
+              const next = error?.data?.secret_guard?.next_override;
+              if (next) sendError(error.message, () => answer(next).catch(() => {}), false, 'Send anyway');
+              throw error;
+            }
+            surface.chatAttachments?.committed(ids);
+            settle(submitted);
+            await refresh();
+          };
+          await answer();
         },
       }));
     } else {
@@ -287,7 +298,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function reports(detail, session) { actions.showReports(detail, session, refresh); }
   /* Why a message was not sent, until the next send or Dismiss; `retry`, when given, adds a Retry
      button; `addCredit` one that opens the Plan row of Settings. */
-  function sendError(message, retry, addCredit) { actions.showSendError({ message, retry, addCredit }); }
+  function sendError(message, retry, addCredit, retryLabel) { actions.showSendError({ message, retry, addCredit, retryLabel }); }
   return { runs, components, credential, access, site, reports, sendError, clearSendError: actions.clearSendError, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
 }
 

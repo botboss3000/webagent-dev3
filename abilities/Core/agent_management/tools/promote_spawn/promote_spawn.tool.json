@@ -46,5 +46,5 @@
       "promote"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

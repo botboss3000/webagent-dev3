@@ -36,6 +36,12 @@ const TEXTS: &str = include_str!("build_auditor_setup.md");
 /// a Steward run may have only the tools of `webagent_administration::steward::RUN_TOOLS`.
 const OFF: &str = include_str!("build_agents.json");
 
+/// The abilities build agent `agent` keeps switched off on every level.
+#[must_use]
+pub fn abilities_off(agent: &str) -> Vec<String> {
+    off(agent, "abilities_off").keys().cloned().collect()
+}
+
 fn off(agent: &str, what: &str) -> Map<String, Value> {
     let all: Value = serde_json::from_str(OFF).unwrap_or_default();
     all[agent][what]
@@ -64,15 +70,24 @@ pub fn postbuild_guidance() -> &'static str {
     part("Mode: postbuild")
 }
 
-fn levels(operator: Value, tools: &Map<String, Value>) -> Value {
-    let level = |id: &str, name: &str, exposure: Value| {
+/// Every level starts with the agent's switched-off abilities saved off, so no manifest default
+/// (`default_policy`) loads one of them; `operator` then names what the agent works with.
+fn levels(agent: &str, operator: Value, tools: &Map<String, Value>) -> Value {
+    let level = |id: &str, name: &str, own: &Value| {
+        let mut exposure = off(agent, "abilities_off");
+        exposure.extend(
+            own.as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
         json!({"id": id, "name": name, "revision": 1, "ability_exposure": exposure,
             "ability_permissions": {}, "tool_permissions": tools})
     };
     json!({"revision": 1, "order": ["operator", "member", "visitor"], "levels": {
-        "operator": level("operator", "Operator", operator),
-        "member": level("member", "Member", json!({})),
-        "visitor": level("visitor", "Visitor", json!({})),
+        "operator": level("operator", "Operator", &operator),
+        "member": level("member", "Member", &json!({})),
+        "visitor": level("visitor", "Visitor", &json!({})),
     }})
 }
 
@@ -97,6 +112,7 @@ fn auditor(owner: &str) -> Value {
         owner,
         BUILD_AUDITOR,
         levels(
+            BUILD_AUDITOR,
             json!({"prebuild_audit": "loaded", "codebase_admin": "loaded", "issue_reporting": "loaded",
                 "task_progress": "off"}),
             &off(BUILD_AUDITOR, "tools_off"),
@@ -129,6 +145,7 @@ fn steward(owner: &str) -> Value {
         owner,
         BROKER_STEWARD,
         levels(
+            BROKER_STEWARD,
             json!({"broker_steward": "loaded", "agent_management": "loaded", "codebase_admin": "loaded",
                 "host_admin": "loaded", "task_progress": "off"}),
             &Map::new(),

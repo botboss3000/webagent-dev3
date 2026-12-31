@@ -35,14 +35,14 @@ This document lists every known issue in three groups: **weak** (the plan is not
 
 ### S1. Most powerful tools never ask in Auto mode
 
-**Issue.** Only tools marked `critical` ask in Auto mode, and only while the Tool guard is on for the level. 84 writing tools are not marked, among them `shell`, `file_edit`, `file_write`, `build_work`, `build_edit`, `build_release` and `host_admin` (table in [direct-tools.md](direct-tools.md), section 14).
+**Issue.** Only tools on the `ledger_guarded` record rung ask in Auto mode, and only while the Tool guard is on for the level. 84 writing tools are not marked, among them `shell`, `file_edit`, `file_write`, `build_work`, `build_edit`, `build_release` and `host_admin` (table in [direct-tools.md](direct-tools.md), section 14).
 The Tool guard is off for the Operator level of the default agent, by the user's decision. There an outside agent in Auto mode is asked nothing at all, not even for a source publish.
 
 **Plan.** One rule for in-app and outside agents (C1). The consent page states the mode, whether the guard is on, and warns an administrator.
 
 **Stronger, best first.**
 1. Give each level a ceiling that a mode cannot loosen: "no Auto for outside agents", and "always ask" per tool. This is TOOL-9, still a target today, and it is the real answer.
-2. Mark the tools that change the server or its code as `critical`. This also makes the app's own agents ask, which is why the user left it out for now.
+2. Mark the tools that change the server or its code as `ledger_guarded`. This also makes the app's own agents ask, which is why the user left it out for now.
 3. Without either: connect outside agents to a **separate agent** that has only the abilities needed and the Tool guard on, never to the default agent as administrator.
 
 ### S2. An approval does not prove that a person gave it

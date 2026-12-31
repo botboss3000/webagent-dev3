@@ -1051,6 +1051,7 @@ pub mod repository;
 pub mod run_limits;
 pub mod runtime;
 pub mod saved_approvals;
+pub mod secret_guard;
 pub mod storage;
 pub mod widget_trial;
 pub fn require_administrator(account: &serde_json::Value) -> anyhow::Result<()> {

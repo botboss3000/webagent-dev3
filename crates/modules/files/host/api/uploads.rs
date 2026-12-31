@@ -580,13 +580,7 @@ pub(crate) async fn prepare_uploads(
         .unwrap_or(&empty)
         .as_array()
         .ok_or_else(|| bad("Attachment IDs must be an array"))?;
-    files::check_message_limits(limits, ids.len(), prepared).map_err(|message| bad(&message))?;
-    let mut seen = std::collections::HashSet::new();
-    for id in ids {
-        let id = id
-            .as_str()
-            .filter(|id| seen.insert(*id))
-            .ok_or_else(|| bad("Invalid or duplicate attachment identifier"))?;
+    for id in listed_ids(limits, ids, prepared)? {
         let record = lookup(app, sid, id).await?;
         files::check_record_size(limits, &record).map_err(|message| bad(&message))?;
         if !record["run_id"].is_null() {
@@ -597,6 +591,62 @@ pub(crate) async fn prepare_uploads(
         prepared.claim_upload(id, record, rid);
     }
     Ok(())
+}
+/// The ids a message names, under the agent's per-message limit and without repeats: the rules
+/// shared by `prepare_uploads` and `upload_texts`.
+fn listed_ids<'a>(
+    limits: AttachmentLimits,
+    ids: &'a [Value],
+    prepared: &attachments::Prepared,
+) -> Result<Vec<&'a str>, ApiError> {
+    files::check_message_limits(limits, ids.len(), prepared).map_err(|message| bad(&message))?;
+    let mut seen = std::collections::HashSet::new();
+    ids.iter()
+        .map(|id| {
+            id.as_str()
+                .filter(|id| seen.insert(*id))
+                .ok_or_else(|| bad("Invalid or duplicate attachment identifier"))
+        })
+        .collect()
+}
+
+/// The text of the person's own unsent uploads that the message names, read without claiming
+/// them, so the message can be checked before anything else happens. The ids pass the same
+/// count and repeat rules as `prepare_uploads`; a file that fails its other checks is skipped
+/// here and refused there with its own error.
+pub(crate) async fn upload_texts(
+    app: &App,
+    sid: &str,
+    agent: &str,
+    body: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let Some(ids) = body.get("attachment_ids") else {
+        return Ok(Vec::new());
+    };
+    let ids = ids
+        .as_array()
+        .ok_or_else(|| bad("Attachment IDs must be an array"))?;
+    let limits = limits_for(app, agent).await?;
+    let inline = attachments::prepare(body.get("attachments"), sid, "")
+        .map_err(|_| bad("Invalid attachments"))?;
+    let mut texts = Vec::new();
+    for id in listed_ids(limits, ids, &inline)? {
+        let Ok(record) = lookup(app, sid, id).await else {
+            continue;
+        };
+        if !record["run_id"].is_null()
+            || require_draft_owner(app, &record).is_err()
+            || files::check_record_size(limits, &record).is_err()
+        {
+            continue;
+        }
+        if let Ok(record) = with_file_text(app, record).await {
+            if let Some(text) = record["text"].as_str().filter(|text| !text.is_empty()) {
+                texts.push(text.to_owned());
+            }
+        }
+    }
+    Ok(texts)
 }
 pub(crate) async fn message_files(app: &App, messages: &mut [Value]) -> Result<()> {
     for message in messages.iter_mut() {

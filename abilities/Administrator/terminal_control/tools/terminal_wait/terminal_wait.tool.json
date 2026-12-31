@@ -2,9 +2,9 @@
   "name": "terminal_wait",
   "description": "Wait for bounded PTY output",
   "effect": "read",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   },
   "default_policy": {
     "operator": "allow",

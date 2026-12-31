@@ -9,6 +9,11 @@
   "readiness": "ready",
   "config": {},
   "migration_note": "Native V3 implementation. Current schemas, live policy and configured model/module availability determine callable behavior.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "loaded",
+    "visitor": "loaded"
+  },
   "owner_tier": [
     "free",
     "administrator"
