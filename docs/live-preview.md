@@ -1,7 +1,7 @@
 ---
-status: wip
-summary: Live preview - an administrator sees the unreleased page edits of every open task combined in the real app; how the copy is merged, conflicts and versions, a task's own view, and what is released so far
-covers: build-service/live_preview.py, crates/modules/webapp/src/live_preview.rs, crates/modules/administration/host/api/live_preview.rs, web/live-preview/*, crates/modules/webapp/src/web_stamps.rs
+status: current
+summary: Live preview - an administrator sees the unreleased page edits of every open task combined in the real app; how the copy is merged, conflicts and versions, a task's own view, and the panel on the Builds page
+covers: build-service/live_preview.py, crates/modules/webapp/src/live_preview.rs, crates/modules/administration/host/api/live_preview.rs, web/live-preview/*, crates/modules/webapp/src/web_stamps.rs, web/admin/pages/builds/live-preview.js
 ---
 
 # Live preview
@@ -10,8 +10,7 @@ Live preview shows an administrator the page edits (`web/` and `config/web/`) of
 served release, in the app itself. It is a view: it never moves the queue, takes a claim, starts an audit or releases
 anything. Everybody else always gets the release.
 
-**In progress.** The broker's and the app's parts are live. The panel on the Builds page (broker task
-`live-preview-builds`) is not released, so the switch has only its address so far.
+The switch is on the Builds page; a new account starts with it off.
 
 ## Which tasks, in which order
 
@@ -48,6 +47,15 @@ empty `preview_task`. It needs an administrator's chat and the page opened signe
 browser that uses it sees that task (with the task it is stacked on) for 4 hours or until it closes the view. The broker
 knows the browser only by the SHA-256 of its sign-in, so signing out ends the view too.
 
+## On the Builds page
+
+The **Live preview** lane has a chip for the state ("On · 4 tasks" or "Off"), one for each clash and one for each task
+shown. Its name or a chip opens the panel, which is hidden otherwise; a task's chip opens it at that task. The panel has
+the switch, a plain **Turn preview off**, when the copy was made and why it is behind or could not be made, a choice for
+each clash and each group of versions, and every open task with a check mark. A task that needs back-end work that is not
+live starts unchecked and says so. Switching on or off loads the page again; another choice is in the copy within
+seconds, and the panel follows it.
+
 ## The helper process
 
 While an administrator has the preview on, or a task's view is open, the broker runs one helper process at the lowest
@@ -73,9 +81,12 @@ the way out. The bar at the bottom of the page shows only when there is somethin
 
 1. The page has not started after 20 seconds: "This page did not start with the preview on", with **Turn preview off**
    (in a task's own view it closes that view).
-2. The copy misses an edit for over a minute: "Preview out of date (N min)", with a link to Builds.
-3. A task is left out of a clash: "Conflict with <task>" and how many more, with a link to Builds.
-4. Versions: "Showing version A of <name>"; picking another waits for its copy and loads the page again.
+2. An edit broke Builds: it shows no Live preview lane for 20 seconds, no panel 2 seconds after a press in the lane, or
+   the preview is still on 8 seconds after its own switch was pressed. "Builds did not load fully with the preview on",
+   with the same button.
+3. The copy misses an edit for over a minute: "Preview out of date (N min)", with a link to Builds.
+4. A task is left out of a clash: "Conflict with <task>" and how many more, with a link to Builds.
+5. Versions: "Showing version A of <name>"; picking another waits for its copy and loads the page again.
 
 It asks every 15 seconds while the page is in view, and is answered from `state.json` without asking the broker.
 

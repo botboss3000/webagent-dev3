@@ -1,7 +1,7 @@
 // What the live preview's bar says (bar.js): nothing without a conflict, versions or a late copy.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { message, offRequest } from './bar.js';
+import { message, missingControls, offRequest } from './bar.js';
 
 const member = (task_id, shown, version) => ({ key: 'k-' + task_id, task_id, shown, version });
 const clash = (...members) => ({ id: 'g', kind: 'conflict', members });
@@ -34,4 +34,16 @@ test('turning off closes a task view of this browser, else switches the account 
   assert.deepEqual(offRequest({ on: true, own: true }), { action: 'close' });
   assert.deepEqual(offRequest({ on: true, own: false }), { action: 'switch', on: false });
   assert.deepEqual(offRequest(null), { action: 'switch', on: false });
+});
+
+test('Builds without its preview controls offers the way out after 20 seconds, no other page does', () => {
+  let since = null, missing;
+  [missing, since] = missingControls(true, null, since, 1000);
+  assert.deepEqual([missing, since], [false, 1000]);
+  assert.equal(missingControls(true, null, since, 20999)[0], false);
+  assert.equal(missingControls(true, null, since, 21000)[0], true);
+  assert.deepEqual(missingControls(true, {}, since, 21000), [false, null]);
+  assert.deepEqual(missingControls(false, null, since, 21000), [false, null]);
+  assert.equal(message({ on: true }, true, false).broken, true);
+  assert.equal(message({ on: false }, true, false), null);
 });

@@ -3,16 +3,22 @@
 // unreleased page edit that breaks the page must not take the way out along.
 //
 // The bar shows only when there is something to say: the page did not start, the copy is out of
-// date, tasks clash, or one of several versions is shown.
+// date, tasks clash, or one of several versions is shown. On Builds it also stands in for the page's own switch
+// when that is missing (web/admin/pages/builds/live-preview.js).
 
 const POLL_MS = 15000;
 const START_MS = 20000; // a page that has not started by then counts as broken
 const BUILDS = '#/admin/builds';
+const PRESS_MS = 2000; // the panel opens at once; the switch answers within seconds
+const OFF_MS = 8000;
+const PANEL = '.lp-panel .lp-switch';
+const CONTROLS = '.qstrip[data-lane="live-preview"]'; // the Live preview lane on Builds
 
 /** What the bar says for a state: `{text, link}`, `{versions}` or `{broken}`; null hides it. */
-export function message(state, started = true) {
+export function message(state, started = true, controls = true) {
   if (!started) return { broken: true, text: 'This page did not start with the preview on.' };
   if (!state || !state.on) return null;
+  if (!controls) return { broken: true, text: 'Builds did not load fully with the preview on.' };
   if (state.outdated_minutes) {
     return { text: `Preview out of date (${state.outdated_minutes} min)`, link: true };
   }
@@ -26,6 +32,13 @@ export function message(state, started = true) {
   }
   const versions = groups.filter((group) => group.kind === 'versions');
   return versions.length ? { versions } : null;
+}
+
+/** Whether Builds has stood without its Live preview lane since `since` for too long; `[missing, since]`. */
+export function missingControls(onBuilds, found, since, now) {
+  if (!onBuilds || found) return [false, null];
+  const from = since === null ? now : since;
+  return [now - from >= START_MS, from];
 }
 
 /** What "Turn preview off" asks for: a browser with one task's own view closes that view; the switch is the account's. */
@@ -56,6 +69,10 @@ function install() {
   let state = null;
   let shown = '';
   let started = true;
+  let controls = true;
+  let since = null;
+  let stuck = null; // which of the page's own controls did nothing: 'panel' or 'off'
+  let pressed = 0;
   let busy = false;
 
   const fit = () => {
@@ -92,7 +109,7 @@ function install() {
   }
 
   function draw() {
-    const say = message(state, started);
+    const say = message(state, started, controls);
     const key = JSON.stringify(say);
     if (busy || key === shown) return;
     shown = key;
@@ -140,6 +157,31 @@ function install() {
       draw();
     }, 1000);
   }, START_MS);
+  setInterval(() => {
+    if (document.hidden || booting()) return;
+    let missing;
+    const onBuilds = location.hash.startsWith(BUILDS);
+    [missing, since] = missingControls(onBuilds, document.querySelector(CONTROLS), since, Date.now());
+    if (!onBuilds || (stuck === 'panel' && document.querySelector(PANEL))) stuck = null;
+    if (controls === !(missing || stuck)) return;
+    controls = !controls;
+    draw();
+  }, 1000);
+  // A broken edit may leave the lane but no panel behind it, or a switch that does nothing.
+  document.addEventListener('click', (event) => {
+    const target = event.target.closest ? event.target : null;
+    if (!target) return;
+    if (target.closest(CONTROLS + ' button')) {
+      clearTimeout(pressed);
+      if (document.querySelector(PANEL)) return;
+      pressed = setTimeout(() => { if (!document.querySelector(PANEL)) stuck = 'panel'; }, PRESS_MS);
+    } else if (target.closest('.lp-panel .lp-switch, .lp-panel .lp-off')) {
+      setTimeout(async () => {
+        await look();
+        if (state && state.on) stuck = 'off';
+      }, OFF_MS);
+    }
+  }, true);
   window.addEventListener('resize', fit);
   document.addEventListener('visibilitychange', look);
   setInterval(look, POLL_MS);

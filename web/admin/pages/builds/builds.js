@@ -27,6 +27,7 @@ import { createChoiceRow, createConfigForm, createConfigList } from '../../../co
 import {limitsSection} from './limits.js';
 import {AUDIT_MODES, readAuditSetting, writeAuditor} from './auditor-setting.js';
 import {lessonsSection} from './lessons.js';
+import {livePreview, LANE as PREVIEW} from './live-preview.js';
 
 // The broker reports local operators as "t480" or "t480/<harness>"; local owners also show their session name.
 const owner = (origin, session) => String(origin || '').startsWith('t480')
@@ -363,6 +364,8 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   }});
   const production = productionReleases(news);
   const lessons = lessonsSection();
+  // The Live preview lane (live-preview.js); its panel stands under the lanes while its name or a chip of it is open.
+  const preview = livePreview({redraw: news.redraw, open: at => { show(at && {lane: PREVIEW, ids: new Set(), closed: new Set(), at}); preview.reveal(at); }, named: id => Boolean(links.owner(id).name)});
   // The secondary sections share one bordered list of identical disclosure rows.
   const more = document.createElement('div');
   more.className = 'bq-more';
@@ -519,7 +522,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       name.textContent = lane.name + ' (' + items.length + ')';
       name.title = lane.about;
       name.setAttribute('aria-expanded', String(isOpen));
-      name.setAttribute('aria-label', lane.name + ', ' + items.length + '. ' + (isOpen ? 'Close all cards' : 'Open all cards'));
+      name.setAttribute('aria-label', lane.name + ', ' + items.length + '. ' + (lane.panel ? (isOpen ? 'Close' : 'Open') + ' its panel' : isOpen ? 'Close all cards' : 'Open all cards'));
       name.addEventListener('click', event => { requestTouchVibration(event); show(isOpen ? null : {lane: lane.id, ids: new Set(), closed: new Set()}); });
     }
     strip.append(name, ...(chips || items.map(item => item.row ? idleChip(item.row) : queueChip({...item.group, main: item.job}, item.index, total))));
@@ -1295,7 +1298,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (chip) chip.focus({preventScroll: true});
     if (!card?.lane && card?.from !== 'lane') return;
     // Low on the screen, or above it when a link further down was pressed, the card would open out of sight: bring the lanes up so it shows under them.
-    const node = list.querySelector('.task-panel');
+    const node = list.querySelector('.task-panel,.lp-panel');
     const top = node?.getBoundingClientRect().top;
     if (node && (top < 0 || top > window.innerHeight - 200)) {
       list.querySelector('.qlanes')?.scrollIntoView({block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth'});
@@ -1790,6 +1793,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     lanes.append(hostLane(laneScroll.get('host') || 0));
     for (const row of rows) lanes.append(laneCarousel(row, now.length - settle - audits, laneScroll.get(row.lane.id) || 0));
     if (stuck.length) lanes.append(laneCarousel({lane: {id: 'steward', name: 'Steward', unit: 'problem', about: 'What the build steward found stuck' + (steward.runs() ? '; it is working on it now' : '')}, items: stuck, chips: stuck.map(stuckChip)}, stuck.length, laneScroll.get('steward') || 0));
+    if (preview.ready()) lanes.append(laneCarousel({lane: {id: PREVIEW, name: 'Live preview', unit: 'task', panel: true, about: "Shows open tasks' page edits to you only"}, items: Array(preview.count()).fill(null), chips: preview.chips(all === PREVIEW ? openCard.at : null)}, 0, laneScroll.get(PREVIEW) || 0));
     if (idle.length) lanes.append(laneCarousel({lane: {id: 'idle', name: 'Open tasks', unit: 'task', about: 'Tasks being written, ready to release or stopped; nothing of them runs or waits'}, items: idle, chips: idle.map(idleChip)}, idle.length, laneScroll.get('idle') || 0));
     if (recent.length) {
       const older = finished.length > recentShown || unlistedOlder().length;
@@ -1797,6 +1801,10 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
         chips: [...recent.map(item => (item.row ? idleChip(item.row) : recentChip(item))), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length, laneScroll.get('recent') || 0));
     }
     list.append(lanes);
+    if (all === PREVIEW && preview.ready()) {
+      list.append(preview.panel());
+      preview.refocus();
+    }
     for (const item of cards) list.append(taskPanel(item.group, openKeys, linkedId));
     if (openRelease) list.append(productionCard(openRelease, openKeys));
     else if (openRequest) list.append(hostCard(openRequest));
@@ -1891,6 +1899,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   async function load() {
     if (loading || stopped || document.hidden) return;
     loading = true;
+    void preview.load();
     const abort = reading = new AbortController();
     const limit = setTimeout(() => abort.abort(new DOMException('The read timed out', 'TimeoutError')), READ_LIMIT_MS);
     try {
@@ -1932,7 +1941,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     lanes: [...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft])
   });
   // Whether the reader is in the middle of something a new copy of the page would lose.
-  const busy = () => Boolean(controls || lastResult || lessons.busy() || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
+  const busy = () => Boolean(controls || lastResult || preview.busy() || lessons.busy() || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
     || !auditorsUnsaved.hidden || chipMenu.isOpen() || chipDrag.busy() || moving
     || [...queueStates.values()].some(state => state.busy || state.asking)
     || panel.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,[contenteditable]'));
@@ -1977,6 +1986,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     host.destroy();
     production.destroy();
     lessons.destroy();
+    preview.destroy();
     clearInterval(timer);
     clearInterval(ticker);
     document.removeEventListener('visibilitychange', wake);
