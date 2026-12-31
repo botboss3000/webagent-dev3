@@ -1,7 +1,7 @@
 ---
 status: living
 summary: How an agent asks a person for a credential - request_credential and the connect actions that open the credential box themselves
-covers: abilities/Core/credentials/tools/request_credential/request_credential.rs, abilities/Core/credentials/tools/shared/vault.rs, crates/modules/abilities/host/vault.rs
+covers: abilities/Core/credentials/tools/request_credential/request_credential.rs, crates/modules/git_hosts/host/git_hosts.rs, abilities/Core/credentials/tools/shared/vault.rs, crates/modules/abilities/host/vault.rs
 ---
 
 # Credential requests
@@ -17,7 +17,10 @@ chat; its value is never shown to a model. The box is opened in two ways.
 - **An ability's own connect action** opens the box with the name, origin, label and link the
   ability fixes itself, so the agent cannot ask for another site's key with it. Today:
   `cf_account` `connect` (name `cloudflare` or the given `credential`, origin
-  `https://api.cloudflare.com`, label "Cloudflare API token", link to the token page). It
+  `https://api.cloudflare.com`, label "Cloudflare API token", link to the token page) and
+  `gh_access` `connect` (name `github` or the given `credential`, origin
+  `https://api.github.com`, label "GitHub token", link to the fine-grained token page with
+  Contents and Pull requests set to read and write; task widget-r2). Each
   answers `requested: true` with the reason; the agent calls `connect` again once the person
   saved it. Such a tool is on the `ledger` rung too. Code: `vault::open_form`.
 

@@ -1,0 +1,22 @@
+{
+  "display_name": "Widget Control",
+  "kind": "ability",
+  "description": "Set up and check this agent's website chat widget: whether it is on, which websites may show it, its install code, look, member-level rules and page triggers, and whether a website shows it correctly.",
+  "icon": "message-square",
+  "color": "#7aa2f7",
+  "order": 6,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "skill_summary": "This agent's own website chat widget: status and install code, settings changes, and a check of the live or preview website.",
+  "migration_note": "Native V3 plugin over the widget settings routes; acts only on the agent of the current chat.",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ],
+  "default_policy": {
+    "operator": "loaded",
+    "member": "off",
+    "visitor": "off"
+  }
+}

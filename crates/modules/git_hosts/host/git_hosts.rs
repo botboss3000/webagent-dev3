@@ -182,6 +182,10 @@ async fn execute_body(
             "No credential named \"{token}\" is available to this agent. If that name is refused, \
              use another name and pass that name."
         );
+        if name == "gh_access" && args["action"] == "connect" {
+            let refusal = credential_refusal("credential_missing", &token, &detail);
+            return open_token_box(host, call, &run, &token, refusal).await;
+        }
         return Ok(if name.starts_with("gl_") {
             let origin = gl_origin(args["origin"].as_str())
                 .unwrap_or_else(|_| rules::GITLAB_ORIGIN.to_owned());
@@ -191,7 +195,7 @@ async fn execute_body(
         });
     }
     let result = match name {
-        "gh_access" => access_tool(host, &run, args, &reach).await,
+        "gh_access" => access_tool(host, call, &run, args, &reach).await,
         "gh_access_write" => access_write_tool(host, call, &run, args, &reach, cancel).await,
         "gh_repos_read" => repos_read_tool(host, &run, args).await,
         "gh_checks_read" => checks_read_tool(host, &run, args).await,
@@ -285,6 +289,7 @@ async fn grants_in_reach(
 
 async fn access_tool(
     host: &dyn NativeHost,
+    call: Call<'_>,
     run: &Value,
     args: &Value,
     reach: &PersonalReach,
@@ -293,7 +298,7 @@ async fn access_tool(
     let store = host.store();
     let agent = run["agent_id"].as_str().unwrap_or_default();
     match q.action.as_str() {
-        "connect" => connect(host, q.credential.as_deref(), reach, agent).await,
+        "connect" => connect(host, call, run, q.credential.as_deref(), reach, agent).await,
         "list" => list_access(store, agent, reach).await,
         other => bail!("action must be connect or list, not {other}"),
     }
@@ -837,15 +842,53 @@ async fn api(
 }
 
 /// Verify the token, store its metadata and report what the token reaches.
+/// The fine-grained token page with repository contents and pull requests (read and write)
+/// already ticked; the user still picks the repositories and the expiry there.
+const TOKEN_PAGE: &str = "https://github.com/settings/personal-access-tokens/new\
+    ?contents=write&pull_requests=write";
+
+/// Open the credential box for the GitHub token `name`, keeping `refusal`'s reason.
+async fn open_token_box(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    name: &str,
+    refusal: Value,
+) -> Result<Value> {
+    let mut opened = webagent_native_tools::vault::open_form(
+        host,
+        call,
+        run,
+        "gh_access",
+        name,
+        rules::GITHUB_ORIGIN,
+        "GitHub token",
+        Some(TOKEN_PAGE),
+    )
+    .await?;
+    opened["output"]["reason"] = refusal["output"].clone();
+    opened["output"]["next"] = json!(
+        "The user creates a fine-grained token on the linked page (pick the repositories; \
+         Contents and Pull requests are already ticked) and saves it in the box shown in this \
+         chat; then call gh_access connect again."
+    );
+    Ok(opened)
+}
+
 async fn connect(
     host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
     requested: Option<&str>,
     reach: &PersonalReach,
     agent: &str,
 ) -> Result<Value> {
     let credential = match credential(host, requested).await? {
         Ok(credential) => credential,
-        Err(refusal) => return Ok(refusal),
+        Err(refusal) => {
+            let name = credential_name(requested);
+            return open_token_box(host, call, run, &name, refusal).await;
+        }
     };
     let meta = verify(&credential).await?;
     save_meta(host.store(), &credential.name, &meta).await?;

@@ -35,3 +35,5 @@ pub const CONFIG_CONTROLLER: &[&str] = &[
 ];
 /// Web search and read (crates/modules/abilities/host/web_search.rs).
 pub const WEB_SEARCH: &[&str] = &["web_search", "web_read"];
+/// Widget Control (crates/modules/abilities/host/widget_control.rs).
+pub const WIDGET_CONTROL: &[&str] = &["widget_status", "widget_settings_write", "widget_verify"];

@@ -329,6 +329,7 @@ const REVIEWED: &str = "
     get_weather maps_geocode
     web_scrape_search web_scrape_url
     web_read web_search
+    widget_settings_write widget_status widget_verify
 ";
 
 /// The answer of `user_messages_read` in the administrator's chat `sid`, asked for by `person`;

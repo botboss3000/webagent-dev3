@@ -246,6 +246,7 @@ pub const AGENT_CHANGE_TOOLS: &[&str] = &[
     "set_agent_ability",
     "set_agent_tool",
     "update_agent",
+    "widget_settings_write",
 ];
 
 /// Tools that write only what the chat itself shows: its task list, reply buttons and the page the

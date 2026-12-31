@@ -28,6 +28,7 @@ pub fn folder_handlers() -> impl Iterator<Item = &'static str> {
     [
         native::web_access::TOOLS,
         tool_lists::WEB_SEARCH,
+        tool_lists::WIDGET_CONTROL,
         native::human_escalation::TOOLS,
         native::reply_buttons::TOOLS,
         native::sandbox::TOOLS,
@@ -252,6 +253,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(&CODEBASE_TOOLS));
     schemas.extend(native::schemas(native::web_access::TOOLS));
     schemas.extend(folder_schemas(tool_lists::WEB_SEARCH));
+    schemas.extend(folder_schemas(tool_lists::WIDGET_CONTROL));
     schemas.extend(native::schemas(native::human_escalation::TOOLS));
     schemas.extend(native::schemas(native::reply_buttons::TOOLS));
     schemas.extend(native::schemas(native::sandbox::TOOLS));

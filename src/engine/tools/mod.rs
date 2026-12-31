@@ -40,6 +40,8 @@ pub(crate) use webagent_native_tools as native;
 pub(crate) mod failure;
 #[path = "../../../crates/modules/abilities/host/web_search.rs"]
 pub(crate) mod web_search;
+#[path = "../../../crates/modules/abilities/host/widget_control.rs"]
+pub(crate) mod widget_control;
 #[cfg(test)]
 pub(crate) use dispatch::call;
 pub(crate) use dispatch::call_foreground;
@@ -218,6 +220,9 @@ mod definition_tests {
         "watch_sessions",
         "web_read",
         "web_search",
+        "widget_settings_write",
+        "widget_status",
+        "widget_verify",
         "workspace_seed", // Broker passthrough.
     ];
 

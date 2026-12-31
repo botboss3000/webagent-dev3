@@ -419,7 +419,17 @@ pub(super) async fn config_get(
     let mut value = settings(&app, &id).await?;
     let caller = identity["_user_id"].as_str().unwrap_or("");
     value["widget_plan"] = owner_widget_state(&app, caller, &id).await?.2.view();
+    value["install"] = install(&webagent_webapp::pages::public_origin(), &id);
     Ok(Json(value))
+}
+/// The loader address and the script tag a website adds for agent `id`, from the app's own
+/// public address, so nobody has to copy them from a page.
+fn install(origin: &str, id: &str) -> Value {
+    let loader = format!("{}/web/embed/loader.js", origin.trim_end_matches('/'));
+    json!({
+        "loader": loader,
+        "embed_code": format!("<script src=\"{loader}\" data-agent=\"{id}\" async></script>"),
+    })
 }
 /// The agent's owner, their tier's limits and their widget state, read through `caller`'s
 /// access to the agent.
@@ -1682,6 +1692,16 @@ pub(crate) async fn bearer(app: &App, request: &mut Request) -> std::result::Res
 mod tests {
     use super::*;
     use crate::api::router;
+
+    #[test]
+    fn install_code_names_the_loader_and_the_agent() {
+        let install = install("https://app.example/", "agent-1");
+        assert_eq!(install["loader"], "https://app.example/web/embed/loader.js");
+        assert_eq!(
+            install["embed_code"],
+            "<script src=\"https://app.example/web/embed/loader.js\" data-agent=\"agent-1\" async></script>"
+        );
+    }
 
     #[test]
     fn only_the_apps_own_origin_skips_the_widget_allow_list() {

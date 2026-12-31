@@ -488,6 +488,18 @@ impl
             } else if tools::native::utilities::owns(&name) {
                 // Native utilities remain behind the same live Rust authorization as worker calls.
                 tools::native::utilities::execute(&name, &args, cancel).await
+            } else if tools::widget_control::owns(&name) {
+                tools::widget_control::execute(
+                    &app,
+                    &sid,
+                    &run_id,
+                    &generation,
+                    &pending_id,
+                    &name,
+                    &args,
+                    cancel,
+                )
+                .await
             } else if tools::web_search::owns(&name) {
                 tools::web_search::execute(
                     &app,

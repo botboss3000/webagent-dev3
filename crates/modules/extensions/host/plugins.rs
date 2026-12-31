@@ -193,6 +193,17 @@ async fn run(plugin: &RequestsPlugin, id: &str, host: &Host<'_>, context: &Value
                 .await
                 .map_err(|error| anyhow!(error))
         }
+        "widget_control" => {
+            let call = webagent_widget_control::Call {
+                tool: host.call.name,
+                arguments: host.call.args,
+                request_id: host.request_id,
+                now_ms,
+            };
+            webagent_widget_control::call(&Linked(host), call)
+                .await
+                .map_err(|error| anyhow!(error))
+        }
         _ => spawn(plugin, host, context).await,
     }
 }
@@ -202,6 +213,22 @@ struct Linked<'a, 'b>(&'a Host<'b>);
 
 #[cfg(feature = "stable-abilities")]
 impl webagent_agent_management::Host for Linked<'_, '_> {
+    fn request(
+        &self,
+        name: &str,
+        params: Value,
+        body: Value,
+    ) -> impl std::future::Future<Output = Result<Value, String>> + Send {
+        self.0.answer(Request {
+            name: name.to_owned(),
+            params,
+            body,
+        })
+    }
+}
+
+#[cfg(feature = "stable-abilities")]
+impl webagent_widget_control::Host for Linked<'_, '_> {
     fn request(
         &self,
         name: &str,
@@ -260,6 +287,47 @@ async fn bounded_text(mut response: reqwest::Response) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The ability whose host requests are bound to the current chat's agent.
+const WIDGET_CONTROL: &str = "widget_control";
+/// Most of a checked page's HTML given back to Widget Control.
+const MAX_SITE_BODY: usize = 512 * 1024;
+
+/// Widget Control `widget_verify`: one GET of a public https page (`body.url`) through the
+/// public-address guard, no redirect followed. Gives back the status, the redirect target, the
+/// Content-Security-Policy headers and the start of the HTML; never sends a cookie or a key.
+async fn site_check(body: &Value) -> Result<Value> {
+    let url = body["url"].as_str().unwrap_or("");
+    let url = reqwest::Url::parse(url)
+        .map_err(|_| anyhow!("invalid_arguments: url must be an https address"))?;
+    if url.scheme() != "https" || url.username() != "" || url.password().is_some() {
+        bail!("invalid_arguments: url must be a plain https address");
+    }
+    let (answer, headers) = webagent_web_egress::send_keeping_headers(
+        &url,
+        webagent_web_egress::HeaderMap::new(),
+        None,
+        std::time::Duration::from_secs(15),
+        MAX_SITE_BODY,
+    )
+    .await
+    .map_err(|failure| anyhow!("site_unreachable: {failure}"))?;
+    let header = |name: &str| -> Vec<String> {
+        headers
+            .get_all(name)
+            .iter()
+            .filter_map(|value| value.to_str().ok().map(str::to_owned))
+            .collect()
+    };
+    Ok(json!({
+        "status": answer.status,
+        "location": header("location").into_iter().next(),
+        "content_security_policy": header("content-security-policy"),
+        "content_security_policy_report_only": header("content-security-policy-report-only"),
+        "html": String::from_utf8_lossy(&answer.body),
+        "truncated": answer.body.len() >= MAX_SITE_BODY,
+    }))
+}
+
 /// Answers one call's host requests.
 struct Host<'a> {
     call: &'a Call<'a>,
@@ -271,11 +339,24 @@ struct Host<'a> {
 }
 
 impl Host<'_> {
-    async fn answer(&self, request: Request) -> Result<Value, String> {
+    async fn answer(&self, mut request: Request) -> Result<Value, String> {
         let kind = self
             .declared
             .kind(&request.name)
             .map_err(|error| error.to_string())?;
+        // Widget Control acts only on the agent of the current chat: whatever agent the plugin
+        // names, the app puts this session's agent in its place.
+        if self.ability == WIDGET_CONTROL {
+            let agent = crate::session_agent_id(self.call.app, self.call.sid)
+                .await
+                .map_err(|error| format!("{error:#}"))?;
+            match &mut request.params {
+                Value::Object(params) if params.contains_key("agent_id") => {
+                    params.insert("agent_id".into(), json!(agent));
+                }
+                _ => {}
+            }
+        }
         let result = match kind {
             Kind::Route(method, template) => {
                 // manage_session reaches only sessions in the agent's session scope.
@@ -312,6 +393,7 @@ impl Host<'_> {
             Kind::ProviderRequest => self.provider_request(&request.params, &request.body).await,
             Kind::Review(action) => Ok(self.review(action, &request.params, &request.body).await),
             Kind::TestLogin => Ok(self.test_login(&request.body).await),
+            Kind::SiteCheck => site_check(&request.body).await,
         };
         result.map_err(|error| format!("{error:#}"))
     }

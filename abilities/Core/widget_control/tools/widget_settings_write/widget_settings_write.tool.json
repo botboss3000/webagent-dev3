@@ -1,0 +1,79 @@
+{
+  "name": "widget_settings_write",
+  "description": "Change this agent's website chat widget: turn it on or off, add or remove an allowed website (https, apex and www together) or a temporary preview address, patch its look or member-level rules, or replace its page trigger rules.",
+  "effect": "write",
+  "record": "ledger_guarded",
+  "default_policy": {
+    "operator": "allow",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "enable",
+          "disable",
+          "add_site",
+          "remove_site",
+          "add_preview",
+          "remove_preview",
+          "look",
+          "levels",
+          "triggers"
+        ]
+      },
+      "expected_revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "site": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "patch": {
+        "type": "object"
+      },
+      "rules": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "object"
+        }
+      }
+    },
+    "required": [
+      "action",
+      "expected_revision"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Read widget_status first and pass the revision of the record you change.",
+  "hints": {
+    "arguments": {
+      "expected_revision": "The revision widget_status gave for that record: revision for enable/disable/sites, look.revision for look, levels.revision for levels, triggers.revision for triggers.",
+      "site": "For add_site/remove_site an https website (apex and www are added or removed together); for add_preview/remove_preview one exact preview host such as abc.my-site.pages.dev.",
+      "patch": "look: a merge patch on the web overlay, {widget.layout|widget.window|widget.launcher: {common|widget: {...}}, theme: {widget: {...}}}; levels: {who: {control_id: level}}.",
+      "rules": "triggers: the whole new rule list, which replaces every rule: start from triggers.rules in widget_status and keep the ones not being changed."
+    },
+    "actions": {
+      "add_preview": "Allow a preview address only while the user checks the preview; remove_preview it once the site is published.",
+      "enable": "Saving the switch or the sites signs current widget visitors out of their open credentials; their chats stay."
+    }
+  },
+  "match": {
+    "examples": [
+      "turn on the chat widget",
+      "allow my website to show the widget",
+      "put the widget on the left"
+    ],
+    "keywords": [
+      "widget",
+      "allowed sites",
+      "launcher",
+      "trigger"
+    ]
+  }
+}

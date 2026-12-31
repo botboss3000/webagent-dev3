@@ -1121,6 +1121,11 @@ pub(crate) fn core_tools_router() -> Router<App> {
             "/agents/{id}/embed/triggers",
             get(embed::triggers_get).put(embed::triggers_put),
         )
+        // Widget Control: the same settings handlers (and manager check) as the settings page.
+        .route(
+            "/agents/{id}/embed",
+            get(embed::config_get).put(embed::config_put),
+        )
         .merge(user_api::router())
 }
 

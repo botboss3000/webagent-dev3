@@ -1,0 +1,41 @@
+{
+  "name": "widget_verify",
+  "description": "Read a live or preview page of a website and check that the widget can show there: the loader script tag, this agent's id in it, the site allowed and the widget on, and a Content-Security-Policy that permits the app's script, style, connection and frame.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send the https page address; read checks and csp_changes in the result.",
+  "hints": {
+    "arguments": {
+      "url": "An https page on the public internet: the live site or its preview address. Redirects are not followed; verify the address the result names instead."
+    }
+  },
+  "match": {
+    "examples": [
+      "check the widget on my site",
+      "why does the chat not show on my website"
+    ],
+    "keywords": [
+      "widget",
+      "verify",
+      "csp",
+      "website"
+    ]
+  }
+}
