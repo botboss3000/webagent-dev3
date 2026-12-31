@@ -96,15 +96,38 @@ impl Door<'_> {
             return Ok(None);
         }
         let days = RequestLimits::from_policy(&policy)?.default_guest_retention_days;
-        let Some(target) = guest_target_of(self.store, days, agent, true).await? else {
-            return Ok(None);
-        };
-        let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
-            .bind(agent)
-            .fetch_one(&self.store.app_pool)
-            .await?;
-        let blocked = self.store.access_repository().owner_block(&owner).await?;
-        Ok(blocked.is_none().then_some(target))
+        // The owner and their account are read before and after what the agent allows, so an
+        // older permission never meets a newer account (`Repository::accounts_unchanged`).
+        let access = self.store.access_repository();
+        let mut looks = webagent_access::account_looks::Looks::default();
+        loop {
+            let Some(owner) = self.directory_owner(agent).await? else {
+                return Ok(None);
+            };
+            let stored = access.look_at_accounts(&owner, None, &mut looks).await?;
+            let target = guest_target_of(self.store, days, agent, true).await?;
+            if !access
+                .accounts_unchanged(&stored, &owner, None, &mut looks)
+                .await?
+            {
+                continue;
+            }
+            if self.directory_owner(agent).await?.as_deref() != Some(owner.as_str()) {
+                anyhow::bail!("Agent owner conflict");
+            }
+            let blocked = access.stored_owner_block(stored.caller.as_deref())?;
+            return Ok(target.filter(|_| blocked.is_none()));
+        }
+    }
+
+    /// The owner the agent directory names, `None` for an unknown agent.
+    async fn directory_owner(&self, agent: &str) -> Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(agent)
+                .fetch_optional(&self.store.app_pool)
+                .await?,
+        )
     }
 
     /// Whether somebody without an account may connect to `agent` this way: its guests are let

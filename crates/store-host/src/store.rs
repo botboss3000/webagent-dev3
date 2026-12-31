@@ -304,6 +304,7 @@ impl StoreExt for Store {
         .await?;
         let mut store = Store(StorageStore {
             core: StoreCore {
+                accounts_pool: app_pool.clone(),
                 app_pool,
                 models_pool,
                 models_cipher,
@@ -1356,6 +1357,7 @@ impl StoreExt for Store {
         webagent_access::storage::Repository::new(
             &self.root,
             &self.app_pool,
+            &self.accounts_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,
@@ -1366,6 +1368,7 @@ impl StoreExt for Store {
         webagent_models::storage::Repository::new(
             &self.root,
             &self.app_pool,
+            &self.accounts_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,

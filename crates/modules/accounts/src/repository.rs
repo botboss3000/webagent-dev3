@@ -65,7 +65,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn has_admin_account(&self) -> Result<bool> {
         let found: Option<i64> = sqlx::query_scalar("SELECT 1 FROM user_accounts WHERE user_id=?")
             .bind(ADMIN_ID)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         Ok(found.is_some())
     }
@@ -73,7 +73,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub(crate) async fn account_by_id(&self, id: &str) -> Result<Option<Value>> {
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(id)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         row.map(|r| self.unseal(&r.get::<Vec<u8>, _>("value")))
             .transpose()
@@ -82,7 +82,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub(crate) async fn account_by_username(&self, username: &str) -> Result<Option<Value>> {
         let row = sqlx::query("SELECT value FROM user_accounts WHERE username=?")
             .bind(username)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         row.map(|r| self.unseal(&r.get::<Vec<u8>, _>("value")))
             .transpose()
@@ -91,7 +91,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn user_profile(&self, id: &str) -> Result<Option<Value>> {
         let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
             .bind(id)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         row.map(|r| self.unseal(&r.get::<Vec<u8>, _>("value")))
             .transpose()
@@ -100,7 +100,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn record_user_login(&self, id: &str, timestamp: u64) -> Result<()> {
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -136,7 +136,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(user_id)
             .fetch_one(&mut *tx)
@@ -208,7 +208,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         if !crate::valid_id(user_id) || !crate::valid_time_zone(zone) {
             bail!("Invalid time zone input");
         }
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
             .bind(user_id)
             .fetch_one(&mut *tx)
@@ -248,7 +248,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         );
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -271,7 +271,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         current_time: u64,
     ) -> Result<Vec<Value>> {
         let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'auth:%' ORDER BY key")
-            .fetch_all(self.app_pool)
+            .fetch_all(self.accounts)
             .await?;
         let mut sessions = Vec::new();
         for row in rows {
@@ -306,7 +306,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         self.replace_password_in(
             &mut tx,
             user_id,
@@ -433,7 +433,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             account["outside_visitor"] = json!(true);
             profile["source_channel"] = json!("outside_agent");
         }
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.accounts.begin().await?;
         if test {
             crate::account_rows::insert_test(&mut tx, &id, &id, &self.seal(&account)?).await?;
         } else {
@@ -459,7 +459,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// any other role. A guest from before `created_at` was recorded gets `now` stored, so its
     /// clock starts at its first visit.
     pub async fn guest_created_at(&self, id: &str, now: u64) -> Result<Option<u64>> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let Some(mut account) = plain_guest(&mut tx, self, id).await? else {
             return Ok(None);
         };
@@ -478,7 +478,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// (counts and ids). Its sign-in records, widget tokens, memberships, chats and database
     /// are the caller's, removed before (memberships, chats) or after (the rest).
     pub async fn delete_guest(&self, id: &str, details: &Value) -> Result<GuestDeletion> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         if plain_guest(&mut tx, self, id).await?.is_none() {
             return Ok(GuestDeletion::NotGuest);
         }
@@ -503,7 +503,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// Records a guest retention event (`guest_chats_expired`, `guest_expiry_dry_run`) in the
     /// account audit log; `payload` holds only counts and ids.
     pub async fn audit_guest_retention(&self, kind: &str, payload: &Value) -> Result<()> {
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.accounts.begin().await?;
         audit(&mut tx, self, kind, payload).await?;
         tx.commit().await?;
         Ok(())
@@ -529,7 +529,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         {
             bail!("Invalid account input");
         }
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(guest_id)
             .fetch_one(&mut *tx)
@@ -594,7 +594,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             "access_revision":1});
         let profile = json!({"user_id":id,"display_name":username,"is_admin":initial.profile_is_admin,
             "default_agent_id":null,"last_login_at":null});
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.accounts.begin().await?;
         crate::account_rows::insert(&mut tx, &id, username, &self.seal(&account)?, false).await?;
         sqlx::query("INSERT INTO user_profiles(user_id,value) VALUES(?,?)")
             .bind(&id)

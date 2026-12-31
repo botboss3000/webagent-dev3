@@ -42,6 +42,7 @@ async fn agent_authority(view: &StoreCore, user: &str, agent: &str) -> Result<Va
     Repository::new(
         &view.root,
         &view.app_pool,
+        &view.accounts_pool,
         &view.agent_pool,
         &view.agent_id,
         &view.user_id,

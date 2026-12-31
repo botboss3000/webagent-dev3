@@ -27,7 +27,7 @@ mod tests {
                 .bind(name)
                 .bind(format!("alias_{name}"))
                 .bind(store.seal(&account).unwrap())
-                .execute(&store.app_pool)
+                .execute(&store.accounts_pool)
                 .await
                 .unwrap();
             store.for_user(name).await.unwrap();

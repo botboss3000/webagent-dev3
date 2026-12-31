@@ -19,7 +19,9 @@ statements and 199 decryptions to about 459, 139, 65 and 171. What was built:
 - the mode revision without the agent's modes and Main Chat;
 - deduplication settings without the mode;
 - Main Chat state in one statement;
-- `live_access` in one statement per database;
+- `live_access` in one statement per database (since the accounts are read on their own, one more:
+  both accounts after the agent's record. The reading before it is the last one of an earlier check, or one more
+  statement when none is kept or an account changed: `crates/modules/access/src/account_looks.rs`);
 - one access read per check;
 - no re-read of a run's stored input rows when its counter proves them;
 - the notice delete only when a notice can exist.

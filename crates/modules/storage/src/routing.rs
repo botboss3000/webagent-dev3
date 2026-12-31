@@ -162,6 +162,30 @@ pub fn always_sealed(key: &str) -> bool {
         || key.starts_with("core_webhook_setup:")
 }
 
+/// Whether `key` names a sign-in record or the first administrator's old record. Only the
+/// accounts crate reads and writes those. The old registration policy (`auth:registration_policy`)
+/// is not one of them: it is read once, when the policy file is made.
+pub fn is_account_key(key: &str) -> bool {
+    key == "admin" || (key.starts_with("auth:") && key != "auth:registration_policy")
+}
+
+/// The general record functions refuse the accounts' own records, so no code can go on using
+/// rows the accounts no longer use.
+pub fn refuse_account_key(key: &str) -> Result<()> {
+    if is_account_key(key) {
+        return Err(anyhow!("Sign-in records are kept by Accounts only"));
+    }
+    Ok(())
+}
+
+/// [`refuse_account_key`] for a list: also a beginning that would include such records.
+pub fn refuse_account_prefix(prefix: &str) -> Result<()> {
+    if "auth:".starts_with(prefix) || "admin".starts_with(prefix) {
+        return Err(anyhow!("Sign-in records are kept by Accounts only"));
+    }
+    refuse_account_key(prefix)
+}
+
 /// Reject document access naming an agent other than the handle's bound agent.
 pub fn validate_agent_doc_key(agent_id: &str, key: &str) -> Result<()> {
     if let Some(rest) = key.strip_prefix("agent:") {

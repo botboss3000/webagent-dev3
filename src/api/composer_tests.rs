@@ -83,7 +83,7 @@ async fn upload_composer_auth_ownership_retry_and_persistence() {
     let body = json!({"client_upload_id":id,"name":"notes.md","media_type":"text/markdown","data":STANDARD.encode(&bytes)});
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )

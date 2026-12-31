@@ -153,7 +153,7 @@ mod administrator_pages_tests {
         let generation =
             app.store.account_by_id(user).await.unwrap().unwrap()["generation"].clone();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", webagent_configuration::digest(&json!(token))),
                 &json!({"user_id":user,"csrf":"fixture","expires":webagent_host_core::now()+3600,
                     "generation":generation,"user_agent":user_agent}),

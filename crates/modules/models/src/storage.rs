@@ -113,6 +113,7 @@ pub trait RuntimeStorage: RecordCodec + Clone + Send + Sync + 'static {
 pub struct Repository<'a, C: RuntimeStorage> {
     pub(crate) root: &'a Path,
     pub(crate) app_pool: &'a SqlitePool,
+    pub(crate) accounts_pool: &'a SqlitePool,
     pub(crate) agent_pool: &'a SqlitePool,
     pub(crate) agent_id: &'a str,
     pub(crate) actor: &'a str,
@@ -122,6 +123,7 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
     pub fn new(
         root: &'a Path,
         app_pool: &'a SqlitePool,
+        accounts_pool: &'a SqlitePool,
         agent_pool: &'a SqlitePool,
         agent_id: &'a str,
         actor: &'a str,
@@ -130,6 +132,7 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
         Self {
             root,
             app_pool,
+            accounts_pool,
             agent_pool,
             agent_id,
             actor,
@@ -150,6 +153,7 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
         AccessRepository::new(
             self.root,
             self.app_pool,
+            self.accounts_pool,
             self.agent_pool,
             self.agent_id,
             self.actor,
@@ -162,6 +166,7 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
         AccessRepository::new(
             self.root,
             self.app_pool,
+            self.accounts_pool,
             &pool,
             agent,
             self.actor,
@@ -214,6 +219,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         AccessRepository::new(
             self.root,
             self.app_pool,
+            self.accounts_pool,
             &pool,
             agent,
             self.actor,

@@ -387,6 +387,9 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     fn application_pool(&self) -> &SqlitePool {
         &self.app_pool
     }
+    fn accounts_pool(&self) -> &SqlitePool {
+        &self.accounts_pool
+    }
     fn models_pool(&self) -> &SqlitePool {
         &self.models_pool
     }
@@ -525,6 +528,9 @@ impl webagent_engine::runtime::ports::RunPresentation for Store {
 impl webagent_engine::runtime::models::ModelRecords for Store {
     fn application_pool(&self) -> &sqlx::SqlitePool {
         &self.app_pool
+    }
+    fn accounts_pool(&self) -> &sqlx::SqlitePool {
+        &self.accounts_pool
     }
     fn agent_id(&self) -> &str {
         self.current_agent_id()

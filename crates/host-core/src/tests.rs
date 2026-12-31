@@ -152,3 +152,35 @@ async fn a_counted_miss_reads_counter_and_document_in_one_statement() {
         .unwrap();
     assert_eq!(store.get(key).await.unwrap(), Some(changed));
 }
+
+#[tokio::test]
+async fn the_general_record_functions_refuse_sign_in_records() {
+    let root = tempfile::tempdir().unwrap();
+    let store = core(root.path(), "admin").await;
+    let value = json!({"user_id":"admin"});
+    for key in ["auth:0123", "auth:", "admin"] {
+        assert!(store.get(key).await.is_err(), "{key}");
+        assert!(store.get_shared(key).await.is_err(), "{key}");
+        assert!(store.put(key, &value).await.is_err(), "{key}");
+        assert!(store.delete(key).await.is_err(), "{key}");
+        assert!(store.update(key, |_| (None, ())).await.is_err(), "{key}");
+        let mut tx = store.app_pool.begin().await.unwrap();
+        assert!(store.write_document(&mut tx, key, &value).await.is_err());
+        tx.rollback().await.unwrap();
+    }
+    // A list that would include them is refused as well.
+    for prefix in ["", "a", "auth", "auth:", "auth:01", "admin"] {
+        assert!(store.list(prefix).await.is_err(), "{prefix}");
+        assert!(store.count(prefix).await.is_err(), "{prefix}");
+    }
+    // Neighbouring names stay ordinary records; the old registration policy can be read.
+    for key in [
+        "attachment:1",
+        "administrator_choice:1",
+        "embed:credential:1",
+    ] {
+        store.put(key, &value).await.unwrap();
+        assert_eq!(store.get(key).await.unwrap(), Some(value.clone()), "{key}");
+    }
+    assert_eq!(store.get("auth:registration_policy").await.unwrap(), None);
+}

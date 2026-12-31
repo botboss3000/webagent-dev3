@@ -59,7 +59,7 @@ other writer of these tables or a `DROP TRIGGER rev_*`):
 | candidate | the run's `failover_state.candidate_index` | the run | failover to another model candidate (counts as moved, never as a disagreement) |
 
 **The vector and where it is read.** `RevisionVector::read` (`engine/src/runtime/revision_shadow.rs`)
-reads all parts: one statement on `app.db` (`application_parts`), the session counters and header on
+reads all parts: one statement on `app.db` and one for both accounts (`application_parts`), the session counters and header on
 the account database (a read transaction), the agent epoch on the agent database, and the policy
 file's digest. It is read at the top of every run step (before that step's `CallContext`) and again
 at each check (after the check's own reads), so a write in between always shows as a moved vector.
@@ -88,7 +88,7 @@ revision check (shadow)" (`web/admin/pages/dashboard/advanced.js`).
 
 **Cost per model call** (measured 12-02 on the tester, one user, 10 model calls; trace scripts in
 `work/unified-plan/shadow-sampling/`): 9 vector reads per model call (step top, P1, tool check,
-fence x1-3, P3), each one statement on `app.db`, one read transaction on the account database and
+fence x1-3, P3), each then one statement on `app.db` (since the accounts are read on their own: two), one read transaction on the account database and
 one statement on the agent database. Every check compared: 602.4 statements per model call (account
 391.0, agent 146.4, `app.db` 65.0) and 173.0 decryptions; sampling forced on (1 in 10): 566.8 and
 170.2. The shadow costs about **36 statements per model call (5.9 %)** and about 3 decryptions; a

@@ -33,7 +33,7 @@ async fn accounts_round_trip_through_the_core_handle() {
     // Records are sealed with the handle's codec, never stored as plain JSON.
     let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
         .bind(id)
-        .fetch_one(&store.app_pool)
+        .fetch_one(&store.accounts_pool)
         .await
         .unwrap();
     assert!(serde_json::from_slice::<Value>(&raw).is_err());

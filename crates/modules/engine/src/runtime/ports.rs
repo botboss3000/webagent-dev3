@@ -9,6 +9,8 @@ pub trait ScopedStorage:
 {
     fn user_pool(&self) -> &SqlitePool;
     fn application_pool(&self) -> &SqlitePool;
+    /// The account records, only for the revision counters of [`super::revision_shadow`].
+    fn accounts_pool(&self) -> &SqlitePool;
     /// The Model Catalog database (`db/models.db`).
     fn models_pool(&self) -> &SqlitePool;
     /// `owner`'s own model database (`user_data/<uid>/models.db`), for its revision counter;

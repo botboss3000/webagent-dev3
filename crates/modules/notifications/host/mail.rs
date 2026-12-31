@@ -234,7 +234,7 @@ mod tests {
         let account = app.store.account_by_id(&id).await.unwrap().unwrap();
         let token = crate::uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),
                 &json!({"user_id":id,"csrf":"fixture","expires":now()+3600,
                     "generation":account["generation"]}),

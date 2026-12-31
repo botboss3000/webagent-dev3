@@ -47,7 +47,7 @@ pub async fn team() -> Team {
     }
     sqlx::query("INSERT INTO user_profiles(user_id,value) VALUES('ana',?)")
         .bind(store.seal(&json!({"display_name":"Ana"})).unwrap())
-        .execute(&store.app_pool)
+        .execute(&store.accounts_pool)
         .await
         .unwrap();
     team.agent("shared_default", "admin").await;
@@ -82,7 +82,7 @@ impl Team {
         .bind(user)
         .bind(self.store.seal(&account).unwrap())
         .bind(test)
-        .execute(&self.store.app_pool)
+        .execute(&self.store.accounts_pool)
         .await
         .unwrap();
     }

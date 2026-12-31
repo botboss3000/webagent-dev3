@@ -97,7 +97,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         loop {
             // The write lock first: a sender woken just before an account change is committed
             // waits here for it, instead of finding nothing.
-            let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+            let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
             sqlx::query(
                 "DELETE FROM mail_stage WHERE id IN (SELECT id FROM mail_stage
                 WHERE created_at<=? AND status='done' LIMIT ?)",
@@ -136,7 +136,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 };
                 sqlx::query(done)
                     .bind(row.try_get::<i64, _>("id")?)
-                    .execute(self.app_pool)
+                    .execute(self.accounts)
                     .await?;
                 handed += 1;
             }
@@ -154,7 +154,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let to_lookup = self.address_lookup(to).await?;
         let message: Value = mail::test_message(to).to_value();
         let content = self.seal(&message)?;
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let queued = store(
             &mut tx,
             limits,

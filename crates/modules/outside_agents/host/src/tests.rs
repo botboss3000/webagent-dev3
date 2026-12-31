@@ -107,7 +107,7 @@ impl Fixture {
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
             .bind(self.store.seal(&account).unwrap())
             .bind(&self.user)
-            .execute(&self.store.app_pool)
+            .execute(&self.store.accounts_pool)
             .await
             .unwrap();
     }

@@ -341,9 +341,12 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
         // The agent reads titles in chat lists, searches and notices.
         let agent = body["agent_id"].as_str().unwrap_or("shared_default");
         let actor = app.store.current_user_id();
-        if app.store.live_access(actor, agent).await.is_ok() {
-            crate::manager::admit_agent_text(&app, agent, actor, title).await?;
-        }
+        // A failed access check refuses: the title must never go on without its own check.
+        app.store
+            .live_access(actor, agent)
+            .await
+            .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
+        crate::manager::admit_agent_text(&app, agent, actor, title).await?;
     }
     let _guard = app.gate.lock().await;
     let receipt_key = format!("receipt:session:{request_id}");
@@ -1736,6 +1739,7 @@ async fn delete_one(app: App, id: String, body: crate::store::session::SessionLi
         expected_revision: body.expected_revision,
         title: None,
         pinned: Some(false),
+        settled: None,
         flag_dismissed: None,
         flag_run_id: None,
     };
@@ -2482,7 +2486,7 @@ mod notice_detail_tests {
                 .bind(id)
                 .bind(id)
                 .bind(app.store.seal(&account).unwrap())
-                .execute(&app.store.app_pool)
+                .execute(&app.store.accounts_pool)
                 .await
                 .unwrap();
         }

@@ -2185,7 +2185,7 @@ mod tests {
         // Exercise the actual authenticated ability route without exposing its private module.
         use tower::ServiceExt;
         let token = crate::uuid();
-        app.store.put(&format!("auth:{}",crate::digest(&json!(token))),
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),
             &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let request = axum::http::Request::builder()
             .method("PUT")

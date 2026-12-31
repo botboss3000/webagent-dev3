@@ -12,13 +12,13 @@ async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
     let (_root, app) = fixture_uninitialized().await;
     let old_token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(old_token))),
             &json!({"user":"admin","csrf":"old","generation":null,"expires":now()+3600}),
         )
         .await
         .unwrap();
-    app.store.delete("admin").await.unwrap();
+    app.store.delete_account_doc("admin").await.unwrap();
     assert_eq!(
         setup_status(State(app.clone())).await.unwrap().0["initialized"],
         false
@@ -58,7 +58,7 @@ async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
         .unwrap();
     assert_eq!(old.status(), StatusCode::UNAUTHORIZED);
     // The account table remains authoritative after the rollback-only document is gone.
-    app.store.delete("admin").await.unwrap();
+    app.store.delete_account_doc("admin").await.unwrap();
     assert_eq!(
         setup_status(State(app.clone())).await.unwrap().0["initialized"],
         true
@@ -116,7 +116,7 @@ async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
 #[tokio::test]
 async fn account_panel_updates_profile_and_rotates_password_generation() {
     let (_root, app) = fixture_uninitialized().await;
-    app.store.delete("admin").await.unwrap();
+    app.store.delete_account_doc("admin").await.unwrap();
     setup_admin(
         State(app.clone()),
         None,
@@ -221,7 +221,7 @@ async fn account_panel_updates_profile_and_rotates_password_generation() {
     let new_account = app.store.account_by_id("admin").await.unwrap().unwrap();
     assert_ne!(new_account["generation"], old_generation);
     assert_eq!(
-        app.store.get("admin").await.unwrap().unwrap()["generation"],
+        app.store.account_doc("admin").await.unwrap().unwrap()["generation"],
         new_account["generation"]
     );
     let revoked = router(app.clone())
@@ -263,7 +263,7 @@ async fn account_panel_updates_profile_and_rotates_password_generation() {
 #[tokio::test]
 async fn sign_in_duration_and_session_revocation_use_the_app_store() {
     let (_root, app) = fixture_uninitialized().await;
-    app.store.delete("admin").await.unwrap();
+    app.store.delete_account_doc("admin").await.unwrap();
     setup_admin(
         State(app.clone()),
         None,
@@ -404,7 +404,7 @@ async fn sign_in_as(app: &App, user: &str) -> String {
     let token = uuid();
     let account = app.store.account_by_id(user).await.unwrap().unwrap();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"id":uuid(),"user_id":user,"csrf":"fixture-csrf",
                 "generation":account["generation"],"expires":now()+3600}),
@@ -560,7 +560,7 @@ async fn each_identity_change_ends_a_remembered_identity_on_the_next_request() {
     assert_eq!(me_status(&app, &first).await, StatusCode::OK);
     let first_id = app
         .store
-        .get(&format!("auth:{}", digest(&json!(first))))
+        .account_doc(&format!("auth:{}", digest(&json!(first))))
         .await
         .unwrap()
         .unwrap()["id"]
@@ -723,7 +723,7 @@ async fn each_credential_kind_has_its_refused_and_allowed_side() {
     // A sign-in made before records had a kind is recognised by its label.
     let legacy = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(legacy))),
             &json!({"id":uuid(),"user_id":"admin","csrf":"fixture-csrf","generation":generation,
                 "user_agent":"Browser Control signed-in browser","expires":now()+3600}),
@@ -1042,7 +1042,7 @@ async fn verified_address_keeps_other_sign_ins_and_links_refuse_with_one_text() 
     for _ in 0..2 {
         let token = uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"user_id":id,"csrf":"fixture","expires":now()+3600,"generation":generation}),
             )
@@ -1155,7 +1155,7 @@ async fn recovery_command_replaces_the_administrator_password_and_ends_sign_ins(
     let (_root, app) = fixture_uninitialized().await;
     let first = concat!("first", "-secret");
     let next = concat!("recovered", "-words");
-    app.store.delete("admin").await.unwrap();
+    app.store.delete_account_doc("admin").await.unwrap();
     setup_admin(
         State(app.clone()),
         None,

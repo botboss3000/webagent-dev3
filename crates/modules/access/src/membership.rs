@@ -50,18 +50,31 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     /// The membership `user` has of `agent` now, given or automatic; none for a removed account.
     pub async fn resolved_membership(&self, user: &str, agent: &str) -> Result<Option<Value>> {
-        let owner = self.agent_owner(agent).await?;
-        let raw = self.agent_membership(user, agent).await?;
+        let owner = self.directory_owner(agent).await?;
+        let (_, raw) = self.agent_and_membership(user, agent, &owner).await?;
         if user == owner || given_above_visitor(raw.as_ref())? {
             return membership_from(user, agent, &owner, raw, || {
                 unreachable!("owners and people given a level need no account read")
             });
         }
-        let Some(account) = self.account_by_id(user).await? else {
+        // The account decides too: it is read before and after the agent's records, as
+        // `live_access` does, so the answer was true at one moment.
+        let mut looks = crate::account_looks::Looks::default();
+        let (stored, metadata, raw) = loop {
+            let stored = self.look_at_accounts(user, None, &mut looks).await?;
+            let (metadata, raw) = self.agent_and_membership(user, agent, &owner).await?;
+            if self
+                .accounts_unchanged(&stored, user, None, &mut looks)
+                .await?
+            {
+                break (stored, metadata, raw);
+            }
+        };
+        let Some(account) = self.accounts().stored_state(stored.caller.as_deref())? else {
             return Ok(None);
         };
         let principal = Principal::from_account(&account)?;
-        let policy = self.member_access(agent).await?;
+        let policy = MemberAccess::from_metadata(agent, &metadata)?;
         membership_from(user, agent, &owner, raw, || Ok((principal, policy, true)))
     }
 }

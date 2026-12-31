@@ -159,7 +159,7 @@ impl Context {
     }
     /// The database that holds the account records and, with them, the tier changes.
     pub(crate) fn accounts(&self) -> &sqlx::SqlitePool {
-        &self.app.store.app_pool
+        &self.app.store.accounts_pool
     }
     pub(crate) fn now(&self) -> i64 {
         self.hub.now()

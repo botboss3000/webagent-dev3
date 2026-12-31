@@ -489,7 +489,7 @@ async fn only_hand_added_members_skip_review() {
             let stored = app.store.account_by_id(&user).await.unwrap().unwrap();
             let token = crate::uuid();
             app.store
-                .put(
+                .put_account_doc(
                     &format!("auth:{}", crate::digest(&json!(token))),
                     &json!({"user_id":user,"csrf":"fixture","expires":crate::now()+3600,
                         "generation":stored["generation"]}),

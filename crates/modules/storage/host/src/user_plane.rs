@@ -143,6 +143,7 @@ impl StorageStore {
         let handle = Self {
             core: StoreCore {
                 app_pool: self.app_pool.clone(),
+                accounts_pool: self.accounts_pool.clone(),
                 models_pool: self.models_pool.clone(),
                 models_cipher: self.models_cipher.clone(),
                 user_models: self.user_models.clone(),

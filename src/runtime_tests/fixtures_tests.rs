@@ -43,7 +43,7 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
         .await
         .unwrap();
     store
-        .put(
+        .put_account_doc(
             "admin",
             &json!({"username":"admin","generation":null,"password_hash":"fixture"}),
         )
@@ -613,7 +613,7 @@ pub(crate) async fn ability_request(
 pub(crate) async fn ability_auth(app: &App) -> String {
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"ability-fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )

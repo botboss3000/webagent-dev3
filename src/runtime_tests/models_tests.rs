@@ -832,7 +832,7 @@ async fn model_catalog_api_uses_profile_admin_role_and_enforces_csrf_and_retries
     let (_root, app) = fixture().await;
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"catalog-csrf","expires":now()+3600,
         "generation":"fixture-generation","user_id":"admin"}),
@@ -971,7 +971,7 @@ async fn model_catalog_api_uses_profile_admin_role_and_enforces_csrf_and_retries
     profile["is_admin"] = json!(false);
     sqlx::query("UPDATE user_profiles SET value=? WHERE user_id='admin'")
         .bind(app.store.seal(&profile).unwrap())
-        .execute(&app.store.app_pool)
+        .execute(&app.store.accounts_pool)
         .await
         .unwrap();
     let response = router(app.clone())

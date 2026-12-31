@@ -243,7 +243,7 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     /// How many passkeys `user_id` holds.
     pub(crate) async fn passkey_count(&self, user_id: &str) -> anyhow::Result<i64> {
-        let mut conn = self.app_pool.acquire().await?;
+        let mut conn = self.accounts.acquire().await?;
         passkeys::count(&mut conn, user_id).await
     }
 }
@@ -264,7 +264,7 @@ async fn begin<C: RecordCodec>(
     repo: &Repository<'_, C>,
 ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, Error> {
     Ok(repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?)
@@ -532,7 +532,7 @@ pub async fn login_finish<C: RecordCodec, H: Host>(
     let rp = Rp::of(headers, secure)?;
     let assertion = Assertion::read(&body["credential"], &rp).ok_or_else(unauthorized)?;
     let owner = {
-        let mut conn = repo.app_pool.acquire().await.map_err(anyhow::Error::from)?;
+        let mut conn = repo.accounts.acquire().await.map_err(anyhow::Error::from)?;
         passkeys::by_credential(&mut conn, &assertion.id).await?
     };
     let Some(owner) = owner.map(|stored| stored.user_id) else {
@@ -633,7 +633,7 @@ pub async fn step_options<C: RecordCodec, H: Host>(
     let rp = Rp::of(headers, secure)?;
     let step = body["step"].as_str().unwrap_or_default();
     let at = seconds(now);
-    let Some(user_id) = crate::account_tokens::step_owner(repo.app_pool, step, at).await? else {
+    let Some(user_id) = crate::account_tokens::step_owner(repo.accounts, step, at).await? else {
         return Err(unauthorized());
     };
     if repo.passkey_count(&user_id).await? == 0 {
@@ -733,7 +733,7 @@ pub async fn reauth<C: RecordCodec, H: Host>(
 /// `GET /auth/passkeys`: the account's passkeys (name, added, last used, flags); no key.
 pub async fn list<C: RecordCodec>(repo: &Repository<'_, C>, doc: &Value) -> Api {
     let id = crate::email::person(doc)?;
-    let mut conn = repo.app_pool.acquire().await.map_err(anyhow::Error::from)?;
+    let mut conn = repo.accounts.acquire().await.map_err(anyhow::Error::from)?;
     let mut out = Vec::new();
     for stored in passkeys::of_user(&mut conn, id).await? {
         let value = repo.unseal(&stored.value)?;

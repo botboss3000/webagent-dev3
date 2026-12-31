@@ -248,7 +248,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         now: i64,
     ) -> anyhow::Result<&'static str> {
         if let Some(account) = self.account_by_id(user).await? {
-            let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+            let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
             let message = mail::outside_agent_connected_message;
             self.queue_warning(&mut tx, &account, "sign_in_changed", message, now)
                 .await?;
@@ -276,7 +276,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             return Ok(true);
         }
         let now = i64::try_from(now)?;
-        crate::account_tokens::reauth_fresh(self.app_pool, user, auth_key, now).await
+        crate::account_tokens::reauth_fresh(self.accounts, user, auth_key, now).await
     }
 }
 

@@ -118,6 +118,7 @@ pub struct Runtime<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: 
     pub root: PathBuf,
     pub user_pool: SqlitePool,
     pub app_pool: SqlitePool,
+    pub accounts_pool: SqlitePool,
     pub agent_pool: SqlitePool,
     pub owner: String,
     pub agent: String,
@@ -144,6 +145,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         ModelRepository::new(
             &self.root,
             &self.app_pool,
+            &self.accounts_pool,
             &self.agent_pool,
             &self.agent,
             &self.owner,
@@ -226,6 +228,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             root: self.root.clone(),
             user_pool: access.user_pool,
             app_pool: self.app_pool.clone(),
+            accounts_pool: self.accounts_pool.clone(),
             agent_pool: access.agent_pool,
             owner: access.owner_id,
             agent: access.agent_id,

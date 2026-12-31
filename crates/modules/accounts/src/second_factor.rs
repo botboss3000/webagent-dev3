@@ -203,7 +203,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         user_id: &str,
         by: Option<&str>,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let has_any = factors::enabled(&self.factors_in(&mut tx, user_id).await?)
             || crate::account_passkeys::count(&mut tx, user_id).await? > 0;
         if !has_any {
@@ -241,7 +241,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// What the Account page shows: whether the authenticator is on, how many recovery codes
     /// are left and how many passkeys the account has. Nothing secret.
     pub async fn second_factor_summary(&self, user_id: &str) -> anyhow::Result<Value> {
-        let mut conn = self.app_pool.acquire().await?;
+        let mut conn = self.accounts.acquire().await?;
         let value = match factors::read(&mut conn, user_id).await? {
             Some(sealed) => self.unseal(&sealed)?,
             None => json!({}),
@@ -261,7 +261,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         generation: &str,
         now: i64,
     ) -> anyhow::Result<String> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let bound = self.seal(&json!({"generation": generation}))?;
         let token = account_tokens::issue(
             &mut tx,
@@ -386,7 +386,7 @@ pub async fn second_step<C: RecordCodec, H: Host>(
     let at = seconds(now);
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -411,7 +411,7 @@ pub async fn second_step<C: RecordCodec, H: Host>(
     }
     let bound = repo.unseal(&bound)?;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -507,7 +507,7 @@ pub(crate) async fn recheck_open<C: RecordCodec>(
         return Ok(());
     };
     let at = seconds(now);
-    let mut conn = repo.app_pool.acquire().await.map_err(anyhow::Error::from)?;
+    let mut conn = repo.accounts.acquire().await.map_err(anyhow::Error::from)?;
     match account_tokens::paused_until(&mut conn, user_id, key, at).await? {
         Some(until) => Err(paused(until - at)),
         None => Ok(()),
@@ -564,7 +564,7 @@ pub(crate) async fn wrong_try<C: RecordCodec, H: Host>(
     let way_back = has_way_back(repo, account).await?;
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -680,10 +680,10 @@ pub async fn reauth<C: RecordCodec, H: Host>(
     recheck_password(repo, host, attempts, doc, &account, typed, WRONG, now).await?;
     let refused = || public(StatusCode::FORBIDDEN, WRONG);
     let at = seconds(now);
-    let has_factor = crate::account_rows::has_second_factor(repo.app_pool, id).await?;
+    let has_factor = crate::account_rows::has_second_factor(repo.accounts, id).await?;
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -739,7 +739,7 @@ pub(crate) async fn fresh<C: RecordCodec>(
     now: u64,
 ) -> Result<(), Error> {
     let key = doc["_auth_key"].as_str().unwrap_or_default();
-    if account_tokens::reauth_fresh(repo.app_pool, id, key, seconds(now)).await? {
+    if account_tokens::reauth_fresh(repo.accounts, id, key, seconds(now)).await? {
         Ok(())
     } else {
         Err(public(StatusCode::FORBIDDEN, REAUTH_REQUIRED))
@@ -766,7 +766,7 @@ pub async fn totp_setup<C: RecordCodec, H: Host>(
     let (text, link) = factors::presentation(&secret)?;
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -800,7 +800,7 @@ pub async fn totp_enable<C: RecordCodec, H: Host>(
     let at = seconds(now);
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -863,7 +863,7 @@ pub async fn totp_disable<C: RecordCodec, H: Host>(
     fresh(repo, doc, id, now).await?;
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;
@@ -903,7 +903,7 @@ pub async fn new_recovery_codes<C: RecordCodec, H: Host>(
     fresh(repo, doc, id, now).await?;
     let _guard = host.gate().lock().await;
     let mut tx = repo
-        .app_pool
+        .accounts
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(anyhow::Error::from)?;

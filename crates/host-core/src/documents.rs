@@ -174,6 +174,7 @@ impl StoreCore {
         prior_input: Option<Option<&Value>>,
         kept: Option<&Value>,
     ) -> Result<()> {
+        webagent_storage::routing::refuse_account_key(key)?;
         // LONG-RUN S2: a run read without its history (`run_fields`) must never replace the
         // stored run: it would drop the history. Every writer of a run document ends here.
         if key.starts_with("run:") && value.get(WITHOUT_HISTORY).is_some() {
@@ -463,6 +464,7 @@ impl StoreCore {
     /// run inputs.
     pub async fn list(&self, prefix: &str) -> Result<Vec<Value>> {
         self.validate_agent_doc_key(prefix)?;
+        webagent_storage::routing::refuse_account_prefix(prefix)?;
         let mut tx = self.pool_for(prefix).begin().await?;
         let rows = docs::scan(&mut tx, prefix).await?;
         let mut values = Vec::with_capacity(rows.len());
@@ -476,6 +478,7 @@ impl StoreCore {
     /// How many documents [`Self::list`] would return for `prefix`, without decoding them.
     pub async fn count(&self, prefix: &str) -> Result<usize> {
         self.validate_agent_doc_key(prefix)?;
+        webagent_storage::routing::refuse_account_prefix(prefix)?;
         Ok(usize::try_from(
             docs::count(self.pool_for(prefix), prefix).await?,
         )?)

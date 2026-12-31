@@ -1,4 +1,6 @@
-//! Statement reduction S2 item 2: one `live_access` reads each database with one statement.
+//! Statement reduction S2 item 2: one `live_access` reads the application and the agent database
+//! with one statement each, and the accounts with one after the agent's record. The look before it
+//! is the last one of an earlier check (`webagent_access::account_looks`), here the warm one.
 use super::*;
 use std::sync::atomic::Ordering;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
@@ -30,12 +32,13 @@ async fn live_access_reads_each_database_with_one_statement() {
         .await
         .unwrap();
     assert!(access.admitted());
-    // The account, the directory owner and billing's rows; the agent row and the membership.
-    assert_eq!(application.load(Ordering::Relaxed), 1);
+    // The directory owner with billing's rows, and the accounts once (here all in app.db); the
+    // agent row and the membership.
+    assert_eq!(application.load(Ordering::Relaxed), 2);
     assert_eq!(agent.load(Ordering::Relaxed), 1);
 
     // An ordinary owner's agent: opening it first asks whether it was stopped (never for the
-    // default agent), and somebody else's access also reads the owner's account. Billing that
+    // default agent). Somebody else's access needs no more: both accounts come together. Billing that
     // charges adds one read, of the oldest call it has not confirmed, and only where a catalog
     // call could start: the owner's models are allowed.
     let owner = crate::plus_tier_moved_tests::member(&app, "statement-owner", "free").await;
@@ -67,7 +70,7 @@ async fn live_access_reads_each_database_with_one_statement() {
             .execute(&app.store.app_pool)
             .await
             .unwrap();
-        for (user, statements) in [(&owner, 2), (&visitor, 3)] {
+        for (user, statements) in [(&owner, 3), (&visitor, 3)] {
             let _warm = app.store.live_access(user, &theirs).await.unwrap();
             application.store(0, Ordering::Relaxed);
             let _access = app.store.live_access(user, &theirs).await.unwrap();

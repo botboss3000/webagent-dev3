@@ -17,7 +17,8 @@ use webagent_configuration::designer::AGENT as DESIGNER;
 ///
 /// `newest_change` is the number an earlier release counted with; only the counter beside the
 /// accounts goes on from there.
-pub async fn schema(pool: &SqlitePool) -> Result<()> {
+/// `accounts`: the pool that holds the account records, for the tier changes kept beside them.
+pub async fn schema(pool: &SqlitePool, accounts: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS billing_link(
             id INTEGER PRIMARY KEY CHECK(id=1),
@@ -50,7 +51,7 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     )
     .fetch_one(pool)
     .await?;
-    webagent_accounts::ensure_tier_tables(pool, newest, connected).await
+    webagent_accounts::ensure_tier_tables(accounts, newest, connected).await
 }
 
 /// Why a payer's agents may not start a catalog call.

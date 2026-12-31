@@ -123,7 +123,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             bail!("Invalid test account tier");
         }
         let username = test_username(tier_id);
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(&id)
             .fetch_optional(&mut *tx)
@@ -181,7 +181,7 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     /// Every test account's id (plain column, no decryption).
     pub async fn test_account_ids(&self) -> Result<Vec<String>> {
-        crate::account_rows::test_account_ids(self.app_pool).await
+        crate::account_rows::test_account_ids(self.accounts).await
     }
 
     /// Whether `user_id` is a test account, from the plain column (no decryption); a missing
@@ -191,7 +191,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             "SELECT is_test_account FROM user_accounts WHERE user_id=?",
         )
         .bind(user_id)
-        .fetch_optional(self.app_pool)
+        .fetch_optional(self.accounts)
         .await?
             == Some(1))
     }

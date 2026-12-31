@@ -74,7 +74,7 @@ mod tests {
             .to_owned();
         let token = cookie.strip_prefix("v3_session=").unwrap();
         let old_key = format!("auth:{}", digest(&json!(token)));
-        let doc = app.store.get(&old_key).await.unwrap().unwrap();
+        let doc = app.store.account_doc(&old_key).await.unwrap().unwrap();
         let id = doc["user_id"].as_str().unwrap();
         let account = app.store.account_by_id(id).await.unwrap().unwrap();
         assert_eq!(account["role"], "guest");
@@ -109,10 +109,10 @@ mod tests {
             .next()
             .unwrap();
         assert_ne!(next, cookie);
-        assert!(app.store.get(&old_key).await.unwrap().is_none());
+        assert!(app.store.account_doc(&old_key).await.unwrap().is_none());
         let next_doc = app
             .store
-            .get(&format!(
+            .account_doc(&format!(
                 "auth:{}",
                 digest(&json!(next.strip_prefix("v3_session=").unwrap()))
             ))
@@ -126,7 +126,7 @@ mod tests {
     /// Accounts stored, guests included.
     async fn accounts(app: &App) -> i64 {
         sqlx::query_scalar("SELECT COUNT(*) FROM user_accounts")
-            .fetch_one(&app.store.app_pool)
+            .fetch_one(&app.store.accounts_pool)
             .await
             .unwrap()
     }
@@ -218,7 +218,7 @@ mod tests {
         // Registered: no guest for that agent, and one admitted earlier is refused there.
         let earlier: String =
             sqlx::query_scalar("SELECT user_id FROM user_accounts WHERE user_id<>'admin' LIMIT 1")
-                .fetch_one(&app.store.app_pool)
+                .fetch_one(&app.store.accounts_pool)
                 .await
                 .unwrap();
         let admitted = || async {

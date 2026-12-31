@@ -68,6 +68,7 @@ async fn a_policy_save_keeps_the_level_limits_it_did_not_change() {
         state.path(),
         &pool,
         &pool,
+        &pool,
         "shared_default",
         "admin",
         &Plain,

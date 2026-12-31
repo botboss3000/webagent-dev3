@@ -349,12 +349,6 @@ mod tests {
     /// any number) and why it may.
     const OUTSIDE: &[(&str, &str, Option<usize>, &str)] = &[
         (
-            "crates/modules/access/src/authority.rs",
-            "user_accounts",
-            Some(1),
-            "the access decision reads account and directory owner in one snapshot",
-        ),
-        (
             "crates/modules/access/src/repository.rs",
             "'account_created'",
             Some(1),
@@ -367,15 +361,21 @@ mod tests {
             "the legacy registration policy document, not a sign-in record",
         ),
         (
+            "crates/modules/storage/src/routing.rs",
+            "\"auth:",
+            Some(3),
+            "the general record functions' refusal of sign-in records",
+        ),
+        (
             "crates/modules/storage/src/revisions.rs",
             "user_accounts",
-            Some(8),
-            "revision vector: one statement and one snapshot per model step",
+            Some(6),
+            "revision vector: caller and owner in one statement per model step",
         ),
         (
             "crates/modules/storage/src/revisions.rs",
             "account_instance",
-            Some(12),
+            Some(10),
             "Storage owns this table and its triggers",
         ),
         (
@@ -564,6 +564,31 @@ mod tests {
             "account tables written outside their one writer (user_accounts: auth_epoch would \
              not move): {offenders:?}"
         );
+    }
+
+    /// The access check takes equal stored bytes for an unchanged account
+    /// (`webagent_access::account_looks`): a record is only ever replaced by a bound, freshly
+    /// sealed one, never by a copy of an earlier one or a value made in the statement.
+    #[test]
+    fn a_record_is_only_replaced_by_a_newly_sealed_one() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/account_rows.rs");
+        let code = production_part(&path, include_str!("account_rows.rs")).unwrap();
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut replaced = 0;
+        for (at, start) in code.match_indices("UPDATE user_accounts SET ") {
+            let rest = &code[at + start.len()..];
+            let set = &rest[..rest.find("WHERE").unwrap()];
+            if let Some(value) = set.trim_start().strip_prefix("value=") {
+                // `value=value` only takes the write lock; the bytes stay as they are.
+                assert!(
+                    value.starts_with('?') || value.starts_with("value "),
+                    "{set}"
+                );
+                replaced += usize::from(value.starts_with('?'));
+            }
+            assert!(!set.contains(",value="), "{set}");
+        }
+        assert!(replaced >= 3, "the statements were not found");
     }
 
     #[test]

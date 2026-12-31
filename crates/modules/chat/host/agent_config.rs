@@ -694,7 +694,7 @@ mod tests {
     async fn browser_cookie(app: &App) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),
                 &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"}),
             )

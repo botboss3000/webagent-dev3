@@ -108,7 +108,7 @@ async fn new_guests_count_per_agent_address_browser_and_app_and_refusals_count_n
         .is_ok());
     // The counts are the stored log: a fresh repository over the same database (a restarted
     // API) still finds the agent busy.
-    let restarted = Repository::new(&f.pool, &f.codec);
+    let restarted = Repository::new(&f.pool, &f.app, &f.codec);
     let busy = admit(&restarted, &limits, &small, elsewhere(30), None, 20).await;
     assert_eq!(busy, Err(GuestRefusal::AgentBusy));
     // A day later every count is fresh.
@@ -207,7 +207,7 @@ async fn refusals_are_recorded_and_repeats_within_an_hour_share_one_entry() {
     // No row holds the address or browser id in the clear.
     let plain: Vec<(Vec<u8>, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT address_key,browser_key FROM guest_creations")
-            .fetch_all(&f.pool)
+            .fetch_all(&f.app)
             .await
             .unwrap();
     for (address, browser) in plain {
@@ -318,13 +318,13 @@ async fn detail_older_than_the_log_days_becomes_daily_counts_in_bounded_batches(
     assert_eq!(second, 4);
     assert_eq!(repo.prune_guest_log(2, 730, now).await.unwrap(), 0);
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM guest_creations")
-        .fetch_one(&f.pool)
+        .fetch_one(&f.app)
         .await
         .unwrap();
     assert_eq!(left, 1);
     let days: Vec<(i64, String, String, i64)> =
         sqlx::query_as("SELECT day,agent,outcome,attempts FROM guest_creation_days ORDER BY agent")
-            .fetch_all(&f.pool)
+            .fetch_all(&f.app)
             .await
             .unwrap();
     assert_eq!(
@@ -407,7 +407,7 @@ async fn entries_are_listed_without_detail_and_with_detail_of_their_own() {
     }
     let sealed: Vec<u8> = sqlx::query_scalar("SELECT value FROM guest_creations WHERE id=?")
         .bind(entries[0])
-        .fetch_one(&f.pool)
+        .fetch_one(&f.app)
         .await
         .unwrap();
     assert_eq!(
@@ -423,7 +423,7 @@ async fn entries_are_listed_without_detail_and_with_detail_of_their_own() {
     sqlx::query("UPDATE guest_creations SET value=? WHERE id=?")
         .bind(f.codec.seal(&json!({"address": "earlier"})).unwrap())
         .bind(entries[1])
-        .execute(&f.pool)
+        .execute(&f.app)
         .await
         .unwrap();
     let view = repo.guest_creations(1, 50, false, 10).await.unwrap();
@@ -438,7 +438,7 @@ async fn entries_are_listed_without_detail_and_with_detail_of_their_own() {
     assert_eq!(refused, Err(GuestRefusal::AgentBusy));
     // Detail goes by its own time, also when its entry is gone already.
     sqlx::query("DELETE FROM guest_creations")
-        .execute(&f.pool)
+        .execute(&f.app)
         .await
         .unwrap();
     repo.prune_guest_log(2, 730, 10 * 86_400).await.unwrap();

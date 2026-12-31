@@ -121,6 +121,8 @@ pub async fn save_boot_orphan_resume(
     .await?;
     // Accounts may be in another database, outside this transaction: read again as the last thing
     // before the commit, so waiting for the write lock never saves for somebody demoted meanwhile.
+    // A demotion committed between this look and the commit overlaps the save: the save counts as
+    // the earlier of the two, and its audit names the actor.
     let account = accounts.read_account_in(&mut last_look, actor).await?;
     require_administrator(account, actor)?;
     tx.commit().await?;
@@ -220,6 +222,8 @@ mod tests {
     async fn an_administrator_demoted_during_the_save_saves_nothing() {
         let root = tempfile::tempdir().unwrap();
         let (store, _) = store(root.path()).await;
+        // Another write in the application database makes the save wait there.
+        let other = store.app_pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
         let accounts = store.accounts_repository();
         let mut demotion = accounts.begin_immediate().await.unwrap();
         let state = accounts
@@ -247,6 +251,7 @@ mod tests {
             // The save has passed its first look and waits for the lock held here.
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             demotion.commit().await.unwrap();
+            other.commit().await.unwrap();
         });
         assert_eq!(
             saved.unwrap_err().to_string(),

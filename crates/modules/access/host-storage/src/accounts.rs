@@ -21,7 +21,7 @@ impl AccountsInit for StorageStore {
         self.accounts_repository().initialize().await?;
         // Each account row's never-reused instance (revision vector), once `user_accounts`
         // exists.
-        webagent_storage::revisions::install_accounts(&self.app_pool).await?;
+        webagent_storage::revisions::install_accounts(&self.accounts_pool).await?;
         self.access_repository()
             .initialize_authorization_tables()
             .await?;

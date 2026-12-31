@@ -100,7 +100,7 @@ pub(crate) async fn sign_in_as(app: &App, user: &str) -> String {
     let token = crate::uuid();
     let record = account(app, user).await;
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"id":crate::uuid(),"user_id":user,"csrf":"fixture-csrf",
                 "generation":record["generation"],"expires":crate::now()+3600}),

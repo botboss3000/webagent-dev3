@@ -15,6 +15,7 @@ use webagent_models::{
 /// Borrow the existing application/agent resources; keys, routing and codec stay with Storage.
 pub trait ModelRecords: Records + AgentMetadata + RuntimeStorage {
     fn application_pool(&self) -> &sqlx::SqlitePool;
+    fn accounts_pool(&self) -> &sqlx::SqlitePool;
     fn agent_id(&self) -> &str;
 }
 /// Original Modules admission binding, rechecked at the same call points as root orchestration.
@@ -60,6 +61,7 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
         Repository::new(
             AgentMetadata::root(self.store),
             ModelRecords::application_pool(self.store),
+            ModelRecords::accounts_pool(self.store),
             AgentMetadata::agent_pool(self.store),
             ModelRecords::agent_id(self.store),
             Records::current_user_id(self.store),

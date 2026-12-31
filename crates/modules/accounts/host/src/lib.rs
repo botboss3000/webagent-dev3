@@ -1,6 +1,6 @@
 //! Accounts storage for the shared storage handle. Accounts owns the record SQL
 //! (`webagent_accounts::Repository`); this crate binds it to `StoreCore`'s
-//! application pool and codec. Root calls these methods on its `Store` through
+//! account and application pools and codec. Root calls these methods on its `Store` through
 //! `Deref` with this trait imported.
 use anyhow::Result;
 use serde_json::Value;
@@ -63,7 +63,7 @@ pub trait AccountsStore {
 
 impl AccountsStore for StoreCore {
     fn accounts_repository(&self) -> Repository<'_, AccountsCodec<'_>> {
-        Repository::new(&self.app_pool, AccountsCodec(self))
+        Repository::new(&self.accounts_pool, &self.app_pool, AccountsCodec(self))
     }
     async fn all_user_ids(&self) -> Result<Vec<String>> {
         self.accounts_repository().all_user_ids().await

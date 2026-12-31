@@ -305,7 +305,7 @@ mod tests {
         let account = app.store.account_by_id(&user_id).await.unwrap().unwrap();
         let session = crate::uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(session))),
                 &json!({"csrf":"fixture-csrf","expires":now()+3600,
                     "generation":account["generation"],"user_id":user_id}),

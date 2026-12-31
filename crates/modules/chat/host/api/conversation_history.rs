@@ -1,6 +1,6 @@
 //! Caller-scoped undo/fork; source history never grants runtime authority.
-use crate::store::conversation_history::ConversationHistoryStoreExt;
 use super::*;
+use crate::store::conversation_history::ConversationHistoryStoreExt;
 #[cfg(test)]
 use crate::store::StoreRootExt;
 use crate::store::{conversation_history::HistoryRequest, session::SessionPatchOutcome};
@@ -106,7 +106,7 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let token = crate::uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),
                 &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
             )

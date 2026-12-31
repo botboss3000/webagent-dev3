@@ -7,7 +7,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// When the account's widget trial started (Unix seconds); `None`: never, or no account.
     pub async fn widget_trial_started(&self, user_id: &str) -> Result<Option<u64>> {
         Ok(
-            crate::account_rows::widget_trial_started(self.app_pool, user_id)
+            crate::account_rows::widget_trial_started(self.accounts, user_id)
                 .await?
                 .and_then(|at| u64::try_from(at).ok()),
         )
@@ -17,7 +17,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// stored start: the first start stays for good. Raises `auth_epoch` when it writes.
     pub async fn start_widget_trial(&self, user_id: &str, at: u64) -> Result<u64> {
         let at = i64::try_from(at).map_err(|_| anyhow!("Invalid trial start"))?;
-        crate::account_rows::start_widget_trial(self.app_pool, user_id, at)
+        crate::account_rows::start_widget_trial(self.accounts, user_id, at)
             .await?
             .and_then(|at| u64::try_from(at).ok())
             .ok_or_else(|| anyhow!("Account not found"))

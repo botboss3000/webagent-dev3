@@ -67,14 +67,20 @@ impl<T: RecordCodec + ?Sized> RecordCodec for &T {
     }
 }
 pub struct Repository<'a, C: RecordCodec> {
+    /// The account records (`account_rows.rs` lists their tables).
+    accounts: &'a SqlitePool,
+    /// The application database: what stays there although accounts use it (the mail outbox,
+    /// notification devices, the counted guest log, the key for address lookups).
     app_pool: &'a SqlitePool,
     codec: C,
     /// Mail settings used instead of the live file (tests); `None` reads the live settings.
     mail: Option<webagent_notifications::mail::Settings>,
 }
 impl<'a, C: RecordCodec> Repository<'a, C> {
-    pub fn new(app_pool: &'a SqlitePool, codec: C) -> Self {
+    /// Until the accounts have a file of their own, `accounts` and `app_pool` are the same pool.
+    pub fn new(accounts: &'a SqlitePool, app_pool: &'a SqlitePool, codec: C) -> Self {
         Self {
+            accounts,
             app_pool,
             codec,
             mail: None,
@@ -104,23 +110,24 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     pub async fn initialize(&self) -> Result<()> {
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,value BLOB NOT NULL);
    CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
-   .execute(self.app_pool).await?;
+   .execute(self.accounts).await?;
         webagent_notifications::mail::outbox::schema(self.app_pool).await?;
         // Notification devices end with the sign-in they were opened under (sessions.rs).
         webagent_notifications::push::schema(self.app_pool).await?;
-        account_tokens::schema(self.app_pool).await?;
-        account_factors::schema(self.app_pool).await?;
-        account_passkeys::schema(self.app_pool).await?;
-        auth_ceremonies::schema(self.app_pool).await?;
+        account_tokens::schema(self.accounts).await?;
+        account_factors::schema(self.accounts).await?;
+        account_passkeys::schema(self.accounts).await?;
+        auth_ceremonies::schema(self.accounts).await?;
         guest_log::schema(self.app_pool).await?;
-        password_reset::schema(self.app_pool).await?;
-        mail_stage::schema(self.app_pool).await?;
-        account_rows::ensure_auth_epoch_column(self.app_pool).await
+        guest_log::detail_schema(self.accounts).await?;
+        password_reset::schema(self.accounts).await?;
+        mail_stage::schema(self.accounts).await?;
+        account_rows::ensure_auth_epoch_column(self.accounts).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or
     /// no value) means the caller must treat any remembered identity as changed.
     pub async fn auth_epoch(&self, id: &str) -> Result<Option<i64>> {
-        account_rows::auth_epoch(self.app_pool, id).await
+        account_rows::auth_epoch(self.accounts, id).await
     }
 }
 fn identity(v: &Value) -> Result<Identity> {
@@ -199,7 +206,7 @@ mod bootstrap;
 mod access_records;
 mod mail_stage;
 pub use access_records::{
-    AccessMutation, AccountTransaction, InitialAccess, PaidGrant, TierSources,
+    AccessMutation, AccountTransaction, InitialAccess, PaidGrant, StoredAccounts, TierSources,
 };
 pub use account_tiers::{
     ensure_tier_tables, forget_tier_change, keep_tier_changes, newest_tier_change,

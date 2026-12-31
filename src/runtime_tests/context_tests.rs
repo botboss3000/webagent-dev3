@@ -464,7 +464,7 @@ async fn completed_run_memory_is_scoped_and_frozen_for_next_message() {
     assert_eq!(list["memories"].as_array().unwrap().len(), 1);
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,
             "generation":"fixture-generation"}),

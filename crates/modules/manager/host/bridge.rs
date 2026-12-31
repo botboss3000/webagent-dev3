@@ -91,6 +91,7 @@ pub(super) fn runtime(app: &App) -> ManagerRuntime {
         root: app.store.root.clone(),
         user_pool: app.store.pool.clone(),
         app_pool: app.store.app_pool.clone(),
+        accounts_pool: app.store.accounts_pool.clone(),
         agent_pool: app.store.agent_pool.clone(),
         owner: app.store.current_user_id().to_owned(),
         agent: app.store.current_agent_id().to_owned(),

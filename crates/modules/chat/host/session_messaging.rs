@@ -2488,7 +2488,7 @@ mod tests {
             .unwrap();
         let token = uuid();
         let account = app.store.account_by_id("admin").await.unwrap().unwrap();
-        app.store.put(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":"admin","generation":account["generation"],"expires":now()+3600,"csrf":"messaging-fixture"})).await.unwrap();
+        app.store.put_account_doc(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":"admin","generation":account["generation"],"expires":now()+3600,"csrf":"messaging-fixture"})).await.unwrap();
         let router = crate::api::router(app.clone());
         for (cookie, csrf, want) in [
             (false, false, StatusCode::UNAUTHORIZED),

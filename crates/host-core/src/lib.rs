@@ -38,6 +38,10 @@ pub fn key(prefix: &str, id: &str) -> String {
     format!("{prefix}:{id}")
 }
 
+// `test_support` reads and writes records the general functions refuse. An optimized build with
+// it on can only be a mistake, so it fails here (as in the store-host crate).
+#[cfg(all(feature = "test-support", not(debug_assertions)))]
+compile_error!("webagent-host-core: test-support must not be enabled in an optimized build");
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]

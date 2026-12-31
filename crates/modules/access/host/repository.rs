@@ -1,8 +1,8 @@
 //! Application-wide records for who people are, what their tier permits, and
 //! which agents they may use. Conversations themselves belong to user storage.
+use crate::access::{AccountStatus, Relationship, Tier};
 #[cfg(test)]
 use crate::agent_storage::AgentStorageStoreExt;
-use crate::access::{AccountStatus, Relationship, Tier};
 #[cfg(test)]
 use crate::store::Store;
 #[cfg(test)]
@@ -20,8 +20,8 @@ use webagent_accounts_host::AccountsStore;
 
 #[cfg(test)]
 mod tests {
-    use crate::agent_storage::AgentStorageStoreExt;
     use super::*;
+    use crate::agent_storage::AgentStorageStoreExt;
     // TENANT-FIXTURE: isolated temporary agent files exercise real storage ownership.
     async fn tenant_fixture(store: &Store, id: &str, owner: &str) {
         let pool = crate::agent_storage::open_agent_pool(&store.root, id)
@@ -48,6 +48,32 @@ mod tests {
             .await
             .unwrap();
         id.to_owned()
+    }
+    /// `account_looks` takes equal stored bytes for an unchanged account.
+    #[tokio::test]
+    async fn every_save_of_an_account_stores_other_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let user = active_user(&store, "same-values").await;
+        let accounts = store.accounts_repository();
+        let look = || accounts.stored_accounts(&user, None);
+        let value = || accounts.account_state(&user);
+        let (before, record) = (look().await.unwrap(), value().await.unwrap());
+        // Taking the write lock changes nothing.
+        let mut tx = accounts.begin().await.unwrap();
+        accounts.lock_account_in(&mut tx, &user).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(look().await.unwrap() == before);
+        assert_eq!(value().await.unwrap(), record);
+        // The same status and tier again: a save, so other bytes.
+        store
+            .update_account_access(&user, 2, AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        assert!(look().await.unwrap() != before);
+        // And the very same content is never sealed to the same bytes twice.
+        let content = json!({"user_id":user});
+        assert_ne!(store.seal(&content).unwrap(), store.seal(&content).unwrap());
     }
     /// A test account (created at start-up) manages only agents it owns itself.
     #[tokio::test]

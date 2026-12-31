@@ -275,7 +275,7 @@ mod tests {
         account["username"] = json!("other");
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('other','other',?)")
             .bind(app.store.seal(&account).unwrap())
-            .execute(&app.store.app_pool)
+            .execute(&app.store.accounts_pool)
             .await
             .unwrap();
         let foreign_store = app.store.for_user("other").await.unwrap();

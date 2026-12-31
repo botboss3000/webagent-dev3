@@ -37,7 +37,9 @@ a conversation (`open_labelled` in `crates/modules/chat/host/api/outside_port.rs
 
 ## Persistence and function connections
 
-create_session locks the host gate and checks the owner-scoped receipt.
+For a chat with a title, create_session first checks access to the agent and then the title. When that
+access check fails with an error the request is refused, also a repeated one that already has a receipt.
+It then locks the host gate and checks the owner-scoped receipt.
 prepare_session/prepare_session_id validate agent access, title, limits and
 the initial execution mode. Store::atomic_docs_event/atomic_admission
 commit session, session-mode, request receipt and session_created event together

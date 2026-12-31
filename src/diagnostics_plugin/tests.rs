@@ -259,7 +259,7 @@ async fn the_issues_route_returns_agent_notes_and_issues() {
         .unwrap();
     let token = crate::uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"user_id":"admin","expires":crate::now()+3600,
                 "generation":"fixture-generation","csrf":"fixture"}),
@@ -330,7 +330,7 @@ async fn read_routes_reject_public_and_other_admin_accounts() {
         ),
     ] {
         let token = crate::uuid();
-        app.store.put(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":user,"expires":crate::now()+3600,"generation":generation,"csrf":"fixture"})).await.unwrap();
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":user,"expires":crate::now()+3600,"generation":generation,"csrf":"fixture"})).await.unwrap();
         for route in [
             "/api/v3/admin/diagnostics",
             "/api/v3/admin/diagnostics/status",
@@ -680,7 +680,7 @@ async fn recorder_end_to_end_live_reload_and_private_capture() {
     committed(&public, &run, "tool_result", false);
     committed(&public, &run, "run_status", true);
     let token = crate::uuid();
-    app.store.put(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":"admin","expires":crate::now()+3600,"generation":"fixture-generation","csrf":"fixture"})).await.unwrap();
+    app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":"admin","expires":crate::now()+3600,"generation":"fixture-generation","csrf":"fixture"})).await.unwrap();
     let uri = format!("/api/v3/sessions/{sid}/runs/{rid}/diagnostics/context/{attempt}");
     let response = crate::api::router(app.clone())
         .oneshot(

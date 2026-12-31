@@ -2,6 +2,7 @@
 //! tier, agent relationship, and permission all matter. Visibility only decides
 //! what the model sees; it never grants execution. A fresh access snapshot is
 //! required at each checkpoint because an earlier approval can become stale.
+use crate::account_looks::{self, Looks};
 use crate::billing_link::{self, OwnerCatalog};
 use crate::storage::{RecordCodec, Repository};
 use crate::{
@@ -921,17 +922,93 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(access)
     }
 
+    /// What `user_id` may do with `agent_id` now. The accounts and the agent's records may be in
+    /// different databases, so no single read shows both. The answer is one that was true at one
+    /// moment, never a mix of older and newer records: the accounts are read before and again
+    /// after the agent's record, and when they differ everything is read once more. After three
+    /// such rounds the check fails, which grants nothing. The first reading may be the last one of
+    /// an earlier check ([`crate::account_looks`]).
+    /// The billing record is as of its own read, at the start of the same round.
     pub async fn live_access(&self, user_id: &str, agent_id: &str) -> Result<LiveAccess> {
         validate_live_access(user_id, agent_id)?;
+        let mut looks = Looks::default();
+        loop {
+            if let Some(access) = self.live_access_once(user_id, agent_id, &mut looks).await? {
+                return Ok(access);
+            }
+        }
+    }
+
+    /// The stored accounts of a caller and an agent's owner, before the agent's records are read.
+    /// Every decision that joins accounts with an agent's records reads the accounts here, then
+    /// the agent's records, and then asks [`Self::accounts_unchanged`]. The look may be the last
+    /// one of an earlier check: it was taken before the agent's records too, and it counts only
+    /// if the accounts are still the same after them. So never decide from it
+    /// alone, not even to refuse.
+    pub async fn look_at_accounts(
+        &self,
+        caller: &str,
+        owner: Option<&str>,
+        looks: &mut Looks,
+    ) -> Result<webagent_accounts::StoredAccounts> {
+        let stored = match looks.start(self.accounts_pool, caller, owner) {
+            Some(kept) => kept,
+            None => self.accounts().stored_accounts(caller, owner).await?,
+        };
+        #[cfg(test)]
+        between_reads::after(between_reads::Read::Accounts).await;
+        Ok(stored)
+    }
+
+    /// The second look: whether the accounts are still the ones `stored` holds. Then everything
+    /// read between the two looks was true together with them. Otherwise the caller reads all of
+    /// it again; the third such round is an error, which grants nothing.
+    pub async fn accounts_unchanged(
+        &self,
+        stored: &webagent_accounts::StoredAccounts,
+        caller: &str,
+        owner: Option<&str>,
+        looks: &mut Looks,
+    ) -> Result<bool> {
+        #[cfg(test)]
+        between_reads::after(between_reads::Read::Agent).await;
+        let now = self.accounts().stored_accounts(caller, owner).await?;
+        looks.end(self.accounts_pool, caller, owner, &now);
+        if now == *stored {
+            return Ok(true);
+        }
+        if !looks.may_repeat() {
+            return Err(anyhow!(
+                "The accounts kept changing during the access check"
+            ));
+        }
+        Ok(false)
+    }
+
+    /// [`owner_block`] of an account read by [`Self::look_at_accounts`].
+    pub fn stored_owner_block(&self, stored: Option<&[u8]>) -> Result<Option<AccessBlock>> {
+        let owner = self
+            .accounts()
+            .stored_state(stored)?
+            .map(|account| Principal::from_account(&account))
+            .transpose()?;
+        Ok(owner_block(owner.as_ref()))
+    }
+
+    /// One round of [`Self::live_access`]; `None` when an account changed during it.
+    async fn live_access_once(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+        looks: &mut Looks,
+    ) -> Result<Option<LiveAccess>> {
         let agent_view = self.for_agent(agent_id).await?;
-        // Statement reduction S2 item 2: one statement per database (one committed snapshot
-        // each) instead of two. Both are primary-key lookups in scalar subqueries, so a missing
-        // row is NULL, never a different row, and each is checked exactly where its separate
-        // read was: the account first, the owner, agent row and membership below. The billing
-        // row and the payer's switch come with them; `payer` below names the same payer.
+        // One statement per database (statement reduction S2 item 2). The owner is a scalar
+        // subquery, so a missing row is NULL, never a different row, and is refused below, after
+        // the account. The billing row and the payer's switch come with it; `payer` below names
+        // the same payer. The owner read here is compared with the agent's own record below.
         let first = sqlx::query(&format!(
-            "SELECT (SELECT value FROM user_accounts WHERE user_id=?1) AS account,
-                (SELECT owner_id FROM agent_directory WHERE id=?2) AS owner,{}
+            "SELECT (SELECT owner_id FROM agent_directory WHERE id=?2) AS owner,{}
             FROM billing_link l LEFT JOIN billing_catalog_access b ON b.user_id=
                 CASE WHEN ?2=?3 THEN ?1 ELSE (SELECT owner_id FROM agent_directory WHERE id=?2) END
             WHERE l.id=1",
@@ -943,10 +1020,33 @@ impl<C: RecordCodec> Repository<'_, C> {
         .fetch_one(self.app_pool)
         .await?;
         let owner: Option<String> = first.try_get("owner")?;
-        let account = first
-            .try_get::<Option<Vec<u8>>, _>("account")?
-            .map(|blob| self.account_state_of(&blob))
-            .transpose()?
+        #[cfg(test)]
+        between_reads::after(between_reads::Read::Application).await;
+        let stored = self
+            .look_at_accounts(user_id, owner.as_deref(), looks)
+            .await?;
+        // The agent row and the caller's membership (decrypted only where it was read before).
+        let agent = sqlx::query(
+            "SELECT status,metadata,revision,
+                (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2)
+                    AS membership
+            FROM agents WHERE id=?2",
+        )
+        .bind(user_id)
+        .bind(agent_id)
+        .fetch_optional(agent_view.agent_pool)
+        .await?;
+        // Nothing about the accounts is judged above this line, a refusal included: `stored` may
+        // be a look of an earlier check, and leaving here would keep that look for the next one.
+        if !self
+            .accounts_unchanged(&stored, user_id, owner.as_deref(), looks)
+            .await?
+        {
+            return Ok(None);
+        }
+        let account = self
+            .accounts()
+            .stored_state(stored.caller.as_deref())?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let principal = Principal::from_account(&account)?;
         if principal.user_id != user_id {
@@ -969,19 +1069,9 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Each record is read once here (the owner, the agent record, the membership and
         // the account); the checks are those of `resolved_membership`, `agent_owner`,
         // `agent_authority` and `capability_levels`, which used to read them again.
-        // A missing directory row fails as its own `fetch_one` did.
+        // A missing directory row, then a missing agent row, fails as its own `fetch_one` did.
         let owner: String = owner.ok_or(sqlx::Error::RowNotFound)?;
-        // The agent row and the caller's membership (decrypted only where it was read before).
-        let agent = sqlx::query(
-            "SELECT status,metadata,revision,
-                (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2)
-                    AS membership
-            FROM agents WHERE id=?2",
-        )
-        .bind(user_id)
-        .bind(agent_id)
-        .fetch_one(agent_view.agent_pool)
-        .await?;
+        let agent = agent.ok_or(sqlx::Error::RowNotFound)?;
         let metadata = self.unseal_agent(&agent.get::<Vec<u8>, _>("metadata"))?;
         if metadata["owner_id"].as_str() != Some(owner.as_str())
             && !(agent_id == "shared_default" && owner == "admin" && metadata["owner_id"].is_null())
@@ -998,7 +1088,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let (owner_tier_id, owner_values) = if owner == principal.user_id {
             (principal.tier_id.clone(), own_values)
         } else {
-            match self.account_by_id(&owner).await? {
+            match self.accounts().stored_state(stored.owner.as_deref())? {
                 Some(account) => {
                     let owner_principal = Principal::from_account(&account)?;
                     owner_block = self::owner_block(Some(&owner_principal));
@@ -1253,17 +1343,49 @@ impl<C: RecordCodec> Repository<'_, C> {
             ability_permissions,
             tool_callers,
         };
-        Ok(match owner_block {
+        Ok(Some(match owner_block {
             Some(block) => access.refused(block),
             None => access,
-        })
+        }))
+    }
+}
+
+/// Lets a test change records between two reads of one access check.
+#[cfg(test)]
+pub(crate) mod between_reads {
+    use std::{cell::RefCell, future::Future, pin::Pin};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Read {
+        Application,
+        Accounts,
+        Agent,
+    }
+    pub(crate) type Change = Pin<Box<dyn Future<Output = ()> + Send>>;
+    tokio::task_local! {
+        /// The changes still to make; each is made once, the first time its read is done.
+        pub(crate) static CHANGES: RefCell<Vec<(Read, Change)>>;
+    }
+
+    pub(crate) async fn after(read: Read) {
+        let next = CHANGES
+            .try_with(|changes| {
+                let mut changes = changes.borrow_mut();
+                let at = changes.iter().position(|(when, _)| *when == read)?;
+                Some(changes.remove(at).1)
+            })
+            .ok()
+            .flatten();
+        if let Some(change) = next {
+            change.await;
+        }
     }
 }
 
 /// The one rule for whether an agent whose owner account is `owner` (None: gone) serves
 /// anybody else (#432; Roadmap 5's owner scope adds its own block beside it): a suspended,
 /// disabled or missing owner blocks; an active or new (pending) one does not. Callers read the
-/// owner account themselves (`live_access` already has it; `Repository::owner_block` reads it),
+/// owner account themselves (`live_access` already has it; `Repository::stored_owner_block`),
 /// and a read error stays an error, never a block.
 pub fn owner_block(owner: Option<&Principal>) -> Option<AccessBlock> {
     match owner {

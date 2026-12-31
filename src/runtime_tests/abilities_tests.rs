@@ -589,7 +589,7 @@ async fn prompt_slot_api_requires_auth_csrf_and_current_revision() {
 
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -1070,7 +1070,7 @@ async fn web_access_api_support_auth_csrf_revision_and_persistence() {
     let (root, app) = fixture().await;
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -1243,7 +1243,7 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
         let generation =
             app.store.account_by_id(user).await.unwrap().unwrap()["generation"].clone();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"user_id":user,"generation":generation,"csrf":csrf,"expires":now()+3600}),
             )

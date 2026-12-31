@@ -83,6 +83,7 @@ impl RevisionVector {
     #[allow(clippy::too_many_arguments)]
     pub async fn read<F, Fut>(
         app: &sqlx::SqlitePool,
+        accounts: &sqlx::SqlitePool,
         models: &sqlx::SqlitePool,
         owner_models: F,
         user: &sqlx::SqlitePool,
@@ -100,8 +101,16 @@ impl RevisionVector {
         // One statement per database where the parts share one (statement reduction S2 item
         // 1): the same parts, each still `None` when unreadable. `owner_models` opens the agent
         // owner's model database, whose counter moves with the partition the run uses.
-        let application =
-            revisions::application_parts(app, models, owner_models, requester, agent_id, sid).await;
+        let application = revisions::application_parts(
+            app,
+            accounts,
+            models,
+            owner_models,
+            requester,
+            agent_id,
+            sid,
+        )
+        .await;
         let (session, header) = revisions::session_parts(user, sid, unseal).await;
         Self {
             principals: application.principals,

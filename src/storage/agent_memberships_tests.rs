@@ -23,7 +23,7 @@ mod security_tests {
                 .bind(id)
                 .bind(id)
                 .bind(store.seal(&account).unwrap())
-                .execute(&store.app_pool)
+                .execute(&store.accounts_pool)
                 .await
                 .unwrap();
         }

@@ -151,6 +151,7 @@ impl StorageStore {
         StorageStore {
             core: StoreCore {
                 app_pool: self.app_pool.clone(),
+                accounts_pool: self.accounts_pool.clone(),
                 models_pool: self.models_pool.clone(),
                 models_cipher: self.models_cipher.clone(),
                 user_models: self.user_models.clone(),
@@ -355,6 +356,7 @@ impl StorageStore {
         webagent_access::storage::Repository::new(
             &self.root,
             &self.app_pool,
+            &self.accounts_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,

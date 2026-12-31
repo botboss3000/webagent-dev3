@@ -164,7 +164,7 @@ struct Caller {
 async fn sign_in(app: &App, id: &str, generation: Value) -> Caller {
     let (token, csrf) = (uuid(), uuid());
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"user_id":id,"generation":generation,"csrf":csrf,"expires":crate::now()+3600}),
         )

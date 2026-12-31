@@ -935,8 +935,7 @@ pub async fn platform_catalog(app: &SqlitePool) -> Option<i64> {
         .ok()?
 }
 
-/// The agent's owner and both accounts' (`account_instance`, `auth_epoch`), in one
-/// application-database read.
+/// The agent's owner and both accounts' (`account_instance`, `auth_epoch`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Principals {
     pub owner_id: String,
@@ -947,27 +946,36 @@ pub struct Principals {
 }
 
 /// `None` (read as changed) when the directory row, either account, either epoch or either
-/// instance (`install_accounts` not run) is missing.
-pub async fn principals(app: &SqlitePool, caller: &str, agent: &str) -> Option<Principals> {
+/// instance (`install_accounts` not run) is missing. The owner comes from the application
+/// database, then both accounts in one read of the account database.
+pub async fn principals(
+    app: &SqlitePool,
+    accounts: &SqlitePool,
+    caller: &str,
+    agent: &str,
+) -> Option<Principals> {
+    principals_of(accounts, caller, agent_owner(app, agent).await?).await
+}
+
+async fn principals_of(accounts: &SqlitePool, caller: &str, owner: String) -> Option<Principals> {
     let row = sqlx::query(
-        "SELECT d.owner_id AS owner_id,
-            (SELECT auth_epoch FROM user_accounts WHERE user_id=?1) AS caller_epoch,
-            (SELECT auth_epoch FROM user_accounts WHERE user_id=d.owner_id) AS owner_epoch,
+        "SELECT (SELECT auth_epoch FROM user_accounts WHERE user_id=?1) AS caller_epoch,
+            (SELECT auth_epoch FROM user_accounts WHERE user_id=?2) AS owner_epoch,
             (SELECT instance FROM account_instance WHERE user_id=?1) AS caller_instance,
-            (SELECT instance FROM account_instance WHERE user_id=d.owner_id) AS owner_instance
-        FROM agent_directory d WHERE d.id=?2",
+            (SELECT instance FROM account_instance WHERE user_id=?2) AS owner_instance",
     )
     .bind(caller)
-    .bind(agent)
-    .fetch_optional(app)
+    .bind(&owner)
+    .fetch_one(accounts)
     .await
-    .ok()??;
+    .ok()?;
+    let number = |name: &str| row.try_get::<Option<i64>, _>(name).ok().flatten();
     Some(Principals {
-        owner_id: row.try_get("owner_id").ok()?,
-        caller_epoch: row.try_get::<Option<i64>, _>("caller_epoch").ok()??,
-        owner_epoch: row.try_get::<Option<i64>, _>("owner_epoch").ok()??,
-        caller_instance: row.try_get::<Option<i64>, _>("caller_instance").ok()??,
-        owner_instance: row.try_get::<Option<i64>, _>("owner_instance").ok()??,
+        caller_epoch: number("caller_epoch")?,
+        owner_epoch: number("owner_epoch")?,
+        caller_instance: number("caller_instance")?,
+        owner_instance: number("owner_instance")?,
+        owner_id: owner,
     })
 }
 
@@ -989,8 +997,8 @@ pub async fn agent_owner(app: &SqlitePool, agent: &str) -> Option<String> {
         .ok()?
 }
 
-/// [`principals`] and [`shared_participant`] in one application-database statement (one
-/// committed snapshot) instead of two, then [`model_catalog`] from the agent owner's own model
+/// The owner of [`principals`] and [`shared_participant`] in one application-database statement
+/// instead of two, both accounts in one of the account database, then [`model_catalog`] from the agent owner's own model
 /// database (`owner_models` opens it; the run's models live in the agent owner's partition) and
 /// [`platform_catalog`] from the Model Catalog database: one statement per database. Each part
 /// keeps its own answer: a missing directory row, account, epoch or instance leaves
@@ -999,6 +1007,7 @@ pub async fn agent_owner(app: &SqlitePool, agent: &str) -> Option<String> {
 /// yet) every part is read on its own as before, with its own handling.
 pub async fn application_parts<F, Fut>(
     app: &SqlitePool,
+    accounts: &SqlitePool,
     models: &SqlitePool,
     owner_models: F,
     caller: &str,
@@ -1011,10 +1020,6 @@ where
 {
     let read = sqlx::query(
         "SELECT d.owner_id AS owner_id,
-            (SELECT auth_epoch FROM user_accounts WHERE user_id=?1) AS caller_epoch,
-            (SELECT auth_epoch FROM user_accounts WHERE user_id=d.owner_id) AS owner_epoch,
-            (SELECT instance FROM account_instance WHERE user_id=?1) AS caller_instance,
-            (SELECT instance FROM account_instance WHERE user_id=d.owner_id) AS owner_instance,
             EXISTS(SELECT 1 FROM shared_participants WHERE session_id=?3 AND user_id=?1)
                 AS participant
         FROM (SELECT 1) LEFT JOIN agent_directory d ON d.id=?2",
@@ -1034,7 +1039,7 @@ where
             None => None,
         };
         return ApplicationParts {
-            principals: principals(app, caller, agent).await,
+            principals: principals(app, accounts, caller, agent).await,
             participant: shared_participant(app, sid, caller).await,
             model_catalog,
             platform: platform_catalog(models).await,
@@ -1048,15 +1053,10 @@ where
         },
         None => None,
     };
-    let principals = (|| {
-        Some(Principals {
-            owner_id: owner?,
-            caller_epoch: row.try_get::<Option<i64>, _>("caller_epoch").ok()??,
-            owner_epoch: row.try_get::<Option<i64>, _>("owner_epoch").ok()??,
-            caller_instance: row.try_get::<Option<i64>, _>("caller_instance").ok()??,
-            owner_instance: row.try_get::<Option<i64>, _>("owner_instance").ok()??,
-        })
-    })();
+    let principals = match owner {
+        Some(owner) => principals_of(accounts, caller, owner).await,
+        None => None,
+    };
     ApplicationParts {
         principals,
         participant: row

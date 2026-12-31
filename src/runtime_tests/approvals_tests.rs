@@ -882,9 +882,9 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
         app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
     let user_generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
-    app.store.put(&format!("auth:{}",digest(&json!(admin_token))),
+    app.store.put_account_doc(&format!("auth:{}",digest(&json!(admin_token))),
         &json!({"user_id":"admin","generation":admin_generation,"csrf":"admin-csrf","expires":now()+3600})).await.unwrap();
-    app.store.put(&format!("auth:{}",digest(&json!(user_token))),
+    app.store.put_account_doc(&format!("auth:{}",digest(&json!(user_token))),
         &json!({"user_id":user_id,"generation":user_generation,"csrf":"user-csrf","expires":now()+3600})).await.unwrap();
     let request = |token: &str, csrf: &str, method: &str, path: &str, body: Value| {
         Request::builder()
@@ -955,7 +955,7 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
     let user_generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(user_token))),
             &json!({"user_id":user_id,"generation":user_generation,
             "csrf":"user-csrf","expires":now()+3600}),
@@ -3075,7 +3075,7 @@ async fn signed_member(app: &App, name: &str, agent_administrator: bool) -> (Str
 async fn sign_in(app: &App, id: &str, generation: Value) -> Signed {
     let (token, csrf) = (uuid(), uuid());
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"user_id":id,"generation":generation,"csrf":csrf,"expires":crate::now()+3600}),
         )

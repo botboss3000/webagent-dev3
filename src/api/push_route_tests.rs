@@ -34,7 +34,7 @@ async fn push_starts_off_and_the_stop_route_needs_no_sign_in() {
     let (_root, app) = crate::runtime_tests::fixture().await;
     let (token, csrf) = (crate::uuid(), "push-fixture");
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"csrf":csrf,"expires":crate::now()+3600,"generation":"fixture-generation"}),
         )

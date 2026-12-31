@@ -31,35 +31,52 @@ impl RecordCodec for Codec {
 }
 struct Fixture {
     _root: tempfile::TempDir,
+    /// The accounts' file.
     pool: SqlitePool,
+    app: SqlitePool,
     codec: Codec,
 }
 impl Fixture {
+    /// The accounts in a file of their own, as they will be.
     async fn new() -> Self {
+        Self::in_files("accounts.db").await
+    }
+    /// The accounts beside everything else in the application database.
+    async fn in_one_file() -> Self {
+        Self::in_files("app.db").await
+    }
+    async fn in_files(accounts: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(
+        let open = |name: &str| {
+            SqlitePoolOptions::new().max_connections(1).connect_with(
                 SqliteConnectOptions::new()
-                    .filename(root.path().join("app.db"))
+                    .filename(root.path().join(name))
                     .create_if_missing(true),
             )
-            .await
-            .unwrap();
+        };
+        let app = open("app.db").await.unwrap();
+        let pool = if accounts == "app.db" {
+            app.clone()
+        } else {
+            open(accounts).await.unwrap()
+        };
         let f = Self {
             _root: root,
             pool,
+            app,
             codec: Codec {
                 cipher: Aes256Gcm::new_from_slice(&[19; 32]).unwrap(),
                 nonce: AtomicU64::new(1),
             },
         };
-        sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);").execute(&f.pool).await.unwrap();
+        for file in [&f.pool, &f.app] {
+            sqlx::raw_sql("CREATE TABLE IF NOT EXISTS docs(key TEXT PRIMARY KEY,value BLOB);CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);").execute(file).await.unwrap();
+        }
         f.repo().initialize().await.unwrap();
         f
     }
     fn repo(&self) -> Repository<'_, &Codec> {
-        Repository::new(&self.pool, &self.codec)
+        Repository::new(&self.pool, &self.app, &self.codec)
     }
     async fn active(&self, name: &str) -> String {
         let account = self
@@ -223,7 +240,7 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
     let id = f.active("member").await;
     let r = f.repo();
     let turn_on = |device: &'static str, key: String| {
-        let (pool, user) = (f.pool.clone(), id.clone());
+        let (pool, user) = (f.app.clone(), id.clone());
         async move {
             let mut tx = pool.begin().await.unwrap();
             let address = Address {
@@ -247,7 +264,7 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
         }
     };
     let state = |device: &'static str| {
-        let pool = f.pool.clone();
+        let pool = f.app.clone();
         async move {
             sqlx::query_as::<_, (String, Option<String>)>(
                 "SELECT status,end_reason FROM push_device WHERE id=?",
@@ -277,7 +294,7 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
     // Another sign-in's device stays on, and a device is never written for a deleted sign-in.
     assert_eq!(state("kept").await, ("on".to_owned(), None));
     let exists = r.sign_in_exists(&key).await.unwrap();
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = f.app.begin().await.unwrap();
     let late = store::turn_on(
         &mut tx,
         &id,
@@ -315,14 +332,14 @@ async fn sign_out_and_revoke_hold_when_a_device_write_fails() {
         ),
         ("1", "on"),
     ] {
-        let f = Fixture::new().await;
+        let f = Fixture::in_one_file().await; // the trigger reads both
         let id = f.active("member").await;
         let r = f.repo();
         sqlx::raw_sql(&format!(
             "CREATE TRIGGER device_write_fails BEFORE UPDATE ON push_device WHEN {fails} \
              BEGIN SELECT RAISE(ABORT,'test device write'); END"
         ))
-        .execute(&f.pool)
+        .execute(&f.app)
         .await
         .unwrap();
         for path in ["sign out", "revoke", "by key"] {
@@ -337,7 +354,7 @@ async fn sign_out_and_revoke_hold_when_a_device_write_fails() {
             .bind(&id)
             .bind(path)
             .bind(&key)
-            .execute(&f.pool)
+            .execute(&f.app)
             .await
             .unwrap();
             match path {
@@ -348,7 +365,7 @@ async fn sign_out_and_revoke_hold_when_a_device_write_fails() {
             assert!(!r.sign_in_exists(&key).await.unwrap(), "{path}");
             let status: String = sqlx::query_scalar("SELECT status FROM push_device WHERE id=?")
                 .bind(path)
-                .fetch_one(&f.pool)
+                .fetch_one(&f.app)
                 .await
                 .unwrap();
             assert_eq!(status, left, "{path}, failing when {fails}");
@@ -2610,7 +2627,7 @@ async fn admin_assignment_raises_auth_epoch_and_old_databases_gain_the_column() 
         .execute(&old)
         .await
         .unwrap();
-    let repo = Repository::new(&old, &f.codec);
+    let repo = Repository::new(&old, &old, &f.codec);
     repo.initialize().await.unwrap();
     repo.initialize().await.unwrap();
     assert_eq!(repo.auth_epoch("x").await.unwrap(), Some(0));
@@ -2961,7 +2978,7 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
     // The key is stored once (sealed, not the plain value) and reused.
     let stored: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT value FROM docs WHERE key='address_lookup_key'")
-            .fetch_all(&f.pool)
+            .fetch_all(&f.app)
             .await
             .unwrap();
     assert_eq!(stored.len(), 1);
@@ -2974,7 +2991,7 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
     );
     // The mail outbox is created beside the account tables.
     sqlx::query("SELECT COUNT(*) FROM mail_outbox")
-        .fetch_one(&f.pool)
+        .fetch_one(&f.app)
         .await
         .unwrap();
 }
@@ -3012,7 +3029,7 @@ mod email_verification {
         let row: Option<(String, Vec<u8>)> = sqlx::query_as(
             "SELECT kind,content FROM mail_outbox WHERE status='queued' ORDER BY id DESC LIMIT 1",
         )
-        .fetch_optional(&f.pool)
+        .fetch_optional(&f.app)
         .await
         .unwrap();
         row.map(|(kind, content)| {
@@ -3025,7 +3042,7 @@ mod email_verification {
     async fn mails(f: &Fixture) -> i64 {
         f.repo().hand_over_mail(0).await.unwrap();
         sqlx::query_scalar("SELECT COUNT(*) FROM mail_outbox")
-            .fetch_one(&f.pool)
+            .fetch_one(&f.app)
             .await
             .unwrap()
     }
@@ -4101,7 +4118,7 @@ mod email_verification {
             "SELECT content FROM mail_outbox WHERE kind=? AND status='queued' ORDER BY id DESC",
         )
         .bind(kind)
-        .fetch_all(&f.pool)
+        .fetch_all(&f.app)
         .await
         .unwrap();
         rows.iter()
@@ -4141,15 +4158,20 @@ mod email_verification {
     /// The rows a reset request can write: queue entries, reset tokens and reset mails.
     async fn reset_rows(f: &Fixture) -> (i64, i64, i64) {
         f.repo().hand_over_mail(0).await.unwrap();
-        sqlx::query_as(
+        let (requests, links): (i64, i64) = sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM password_reset_requests),
-                (SELECT COUNT(*) FROM account_tokens WHERE purpose=?),
-                (SELECT COUNT(*) FROM mail_outbox WHERE kind='password_reset')",
+                (SELECT COUNT(*) FROM account_tokens WHERE purpose=?)",
         )
         .bind(crate::account_tokens::PASSWORD_RESET)
         .fetch_one(&f.pool)
         .await
-        .unwrap()
+        .unwrap();
+        let mails =
+            sqlx::query_scalar("SELECT COUNT(*) FROM mail_outbox WHERE kind='password_reset'")
+                .fetch_one(&f.app)
+                .await
+                .unwrap();
+        (requests, links, mails)
     }
 
     #[tokio::test]
@@ -4199,7 +4221,11 @@ mod email_verification {
             }
         };
         let stop = |on: &'static str| {
-            let pool = &f.pool;
+            let pool = if on.contains("outbox") {
+                &f.app
+            } else {
+                &f.pool
+            };
             async move {
                 sqlx::query(&format!(
                     "CREATE TRIGGER stop BEFORE {on} BEGIN SELECT RAISE(ABORT,'stopped'); END"
@@ -4210,10 +4236,12 @@ mod email_verification {
             }
         };
         let go_on = || async {
-            sqlx::query("DROP TRIGGER stop")
-                .execute(&f.pool)
-                .await
-                .unwrap();
+            for file in [&f.app, &f.pool] {
+                sqlx::query("DROP TRIGGER IF EXISTS stop")
+                    .execute(file)
+                    .await
+                    .unwrap();
+            }
         };
         // Stopped before the outbox has it, then after it but before the row is marked.
         ask(100).await.unwrap();
@@ -4266,7 +4294,7 @@ mod email_verification {
         let held: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM mail_outbox WHERE kind='password_reset' AND status='held'",
         )
-        .fetch_one(&f.pool)
+        .fetch_one(&f.app)
         .await
         .unwrap();
         assert_eq!(held, 1);
@@ -5769,7 +5797,7 @@ async fn a_sign_in_shows_who_it_is_for_ten_minutes() {
 async fn sign_in_record(repo: &Repository<'_, &Codec>, key: &str) -> (Vec<u8>, Value) {
     let blob: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
         .bind(key)
-        .fetch_one(repo.app_pool)
+        .fetch_one(repo.accounts)
         .await
         .unwrap();
     let doc = repo.unseal(&blob).unwrap();
@@ -5901,7 +5929,7 @@ async fn only_plain_guests_can_be_deleted_and_upgraded_or_test_accounts_never() 
     assert!(!repo.account_exists(&guest).await.unwrap());
     let profiles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_profiles WHERE user_id=?")
         .bind(&guest)
-        .fetch_one(repo.app_pool)
+        .fetch_one(repo.accounts)
         .await
         .unwrap();
     assert_eq!(profiles, 0);

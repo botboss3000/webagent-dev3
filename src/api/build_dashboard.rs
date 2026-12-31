@@ -158,7 +158,7 @@ mod tests {
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -225,7 +225,7 @@ mod tests {
             .await
             .unwrap();
         let generation = app.store.account_by_id(uid).await.unwrap().unwrap()["generation"].clone();
-        app.store.put(&auth_key, &json!({"user_id":uid,"csrf":"expected","expires":now()+3600,"generation":generation})).await.unwrap();
+        app.store.put_account_doc(&auth_key, &json!({"user_id":uid,"csrf":"expected","expires":now()+3600,"generation":generation})).await.unwrap();
         assert_eq!(
             crate::api::router(app)
                 .oneshot(request(true, "expected"))
@@ -244,7 +244,7 @@ mod tests {
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -291,7 +291,7 @@ mod tests {
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -330,7 +330,7 @@ mod tests {
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({
                     "csrf":"expected","expires":now()+3600,"generation":"fixture-generation"
@@ -398,7 +398,7 @@ mod tests {
             .unwrap();
         let generation = app.store.account_by_id(uid).await.unwrap().unwrap()["generation"].clone();
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({
                     "user_id":uid,"csrf":"expected","expires":now()+3600,"generation":generation
@@ -422,7 +422,7 @@ mod tests {
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -478,7 +478,7 @@ mod tests {
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
-            .put(
+            .put_account_doc(
                 &auth_key,
                 &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -552,7 +552,7 @@ mod tests {
         let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
         let token = uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"user_id":id,"generation":generation,"csrf":"fixture-csrf",
                     "expires":now()+3600}),

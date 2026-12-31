@@ -36,6 +36,7 @@ impl StorageStore {
         let policy = webagent_access::storage::Repository::new(
             &self.root,
             &self.app_pool,
+            &self.accounts_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,

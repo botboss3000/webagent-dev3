@@ -2532,7 +2532,7 @@ mod tests {
     async fn sign_in(app: &App) -> (String, Value) {
         let key = format!("auth:{}", digest(&json!(Uuid::new_v4().to_string())));
         app.store
-            .put(
+            .put_account_doc(
                 &key,
                 &json!({"generation":"fixture-generation","expires":now() + 3600}),
             )
@@ -2854,7 +2854,7 @@ mod tests {
             let generation =
                 app.store.account_by_id(user).await.unwrap().unwrap()["generation"].clone();
             app.store
-                .put(
+                .put_account_doc(
                     &format!("auth:{}", digest(&json!(token))),
                     &json!({"user_id":user,"generation":generation,"csrf":csrf,"expires":now()+3600}),
                 )
@@ -2990,7 +2990,7 @@ mod tests {
         assert!(admit(&app, &device).await.is_ok());
         assert_eq!(device_list(&app.store, "admin").await.unwrap().len(), 1);
         // Signing out deletes the sign-in: the device is refused and forgotten.
-        app.store.delete(&key).await.unwrap();
+        app.store.delete_account_doc(&key).await.unwrap();
         let refused = admit(&app, &device).await.err().unwrap();
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
         assert!(device_list(&app.store, "admin").await.unwrap().is_empty());
@@ -2999,7 +2999,7 @@ mod tests {
         let device = linked_device(&app, &identity).await;
         assert!(admit(&app, &device).await.is_ok());
         app.store
-            .put(
+            .put_account_doc(
                 &key,
                 &json!({"generation":"before-password-change","expires":now() + 3600}),
             )
@@ -3066,7 +3066,7 @@ mod tests {
         queue_read(&app, 3).await;
         next(State(app.clone()), device.clone()).await.unwrap();
         assert!(own_extension(&app.store, "admin", own).await.unwrap());
-        app.store.delete(&key).await.unwrap();
+        app.store.delete_account_doc(&key).await.unwrap();
         assert!(!own_extension(&app.store, "admin", own).await.unwrap());
     }
 

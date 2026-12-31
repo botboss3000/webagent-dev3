@@ -29,7 +29,7 @@ async fn setup() -> Setup {
     let (token, csrf) = (crate::uuid(), crate::uuid());
     let account = app.store.account_by_id("admin").await.unwrap().unwrap();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"user_id":"admin","generation":account["generation"],"csrf":csrf,
                 "expires":crate::now()+3600}),

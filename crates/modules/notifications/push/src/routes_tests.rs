@@ -128,7 +128,7 @@ impl World {
     async fn signed_in(&self, who: &Identity) {
         sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,x'00')")
             .bind(&who.credential_key)
-            .execute(&self.core().app_pool)
+            .execute(&self.core().accounts_pool)
             .await
             .unwrap();
     }
@@ -141,7 +141,7 @@ impl World {
             .bind(user)
             .bind(user)
             .bind(self.core().seal(&record).unwrap())
-            .execute(&self.core().app_pool)
+            .execute(&self.core().accounts_pool)
             .await
             .unwrap();
     }
@@ -532,7 +532,7 @@ async fn a_revoke_while_the_first_notification_is_on_its_way_keeps_nothing() {
     w.signed_in(&alice).await;
     w.verified("alice", "alice@example.com").await;
     *w.fake.revoke.lock().unwrap() =
-        Some((w.core().app_pool.clone(), alice.credential_key.clone()));
+        Some((w.core().accounts_pool.clone(), alice.credential_key.clone()));
     assert_eq!(
         turn_on_as(&w, &push, &alice, &browser(1)).await,
         refusal(StatusCode::UNAUTHORIZED, SIGN_IN)
@@ -540,22 +540,35 @@ async fn a_revoke_while_the_first_notification_is_on_its_way_keeps_nothing() {
     assert_eq!((w.devices().await, w.mails().await), (0, 0));
 }
 
-/// Deletes the sign-in of a device in the very write that turns it on or opens it, so the look
-/// before the write still found it and only the look after it can tell.
-async fn revoke_during(w: &World, write: &str) {
-    sqlx::raw_sql(&format!(
-        "CREATE TRIGGER revoke_during AFTER {write} ON push_device WHEN NEW.status='on' \
-         BEGIN DELETE FROM docs WHERE key=NEW.auth_key; END"
-    ))
-    .execute(&w.core().app_pool)
-    .await
-    .unwrap();
+thread_local! {
+    /// The sign-in that ends between the two looks for it (each test has a thread of its own).
+    static ENDS: std::cell::RefCell<Option<(SqlitePool, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Called right before the second look, when the device is written.
+pub(super) async fn between_the_looks() {
+    let Some((accounts, key)) = ENDS.with(|ends| ends.borrow_mut().take()) else {
+        return;
+    };
+    sqlx::query("DELETE FROM docs WHERE key=?")
+        .bind(key)
+        .execute(&accounts)
+        .await
+        .unwrap();
+}
+
+/// Ends the sign-in of `who` after the next device is written, so the look before the write
+/// still found it and only the look after it can tell.
+fn revoke_during(w: &World, who: &Identity) {
+    let sign_in = (w.core().accounts_pool.clone(), who.credential_key.clone());
+    ENDS.with(|ends| *ends.borrow_mut() = Some(sign_in));
 }
 
 async fn sign_in_gone(w: &World, who: &Identity) {
     sqlx::query("DELETE FROM docs WHERE key=?")
         .bind(&who.credential_key)
-        .execute(&w.core().app_pool)
+        .execute(&w.core().accounts_pool)
         .await
         .unwrap();
 }
@@ -579,12 +592,12 @@ async fn a_revoke_during_the_turn_on_or_the_opening_ends_the_device() {
         let alice = member("alice");
         w.signed_in(&alice).await;
         let answered = if write == "INSERT" {
-            revoke_during(&w, write).await;
+            revoke_during(&w, &alice);
             turn_on_as(&w, &push, &alice, &browser(1)).await
         } else {
             let here = browser(1);
             let (id, proof) = turned_on(&w, &push, &alice, &here).await;
-            revoke_during(&w, write).await;
+            revoke_during(&w, &alice);
             let key = w.key().await;
             let body = json!({"id": id, "subscription": here, "key_id": key.id(), "proof": proof});
             open_as(&push, &alice, body).await
@@ -661,7 +674,7 @@ async fn the_clean_up_ends_no_device_when_sign_ins_cannot_be_read() {
             .await
             .unwrap();
         sqlx::query(statement)
-            .execute(&w.core().app_pool)
+            .execute(&w.core().accounts_pool)
             .await
             .unwrap();
         crate::sender::clean_up_now(&w.store, at).await.unwrap();
@@ -738,7 +751,7 @@ async fn opening_answers_on_resubscribe_stopped_or_other() {
     // The sign-in record is gone: refused, nothing written.
     sqlx::query("DELETE FROM docs WHERE key=?")
         .bind(&alice.credential_key)
-        .execute(&w.core().app_pool)
+        .execute(&w.core().accounts_pool)
         .await
         .unwrap();
     let body = json!({"id": second, "subscription": shared, "key_id": key.id()});

@@ -3116,7 +3116,7 @@ mod authenticated_caller_namespace_tests {
             .unwrap();
         let refreshed = app.store.account_by_id(&uid).await.unwrap().unwrap();
         let token = uuid();
-        app.store.put(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":uid,"generation":refreshed["generation"],"expires":now()+3600,"csrf":"module-csrf"})).await.unwrap();
+        app.store.put_account_doc(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":uid,"generation":refreshed["generation"],"expires":now()+3600,"csrf":"module-csrf"})).await.unwrap();
         let router = crate::api::router(app.clone());
         let (status, body) =
             request(&router, &token, "/api/v3/modules/automation/status", None).await;

@@ -166,7 +166,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         lookup: &[u8],
         now: i64,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let queued = self
             .queue_reset_link(&mut tx, settings, lookup, now)
             .await?;
@@ -192,12 +192,12 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(lookup.as_slice())
         .bind(now)
         .bind(REQUEST_QUEUE_LIMIT)
-        .execute(self.app_pool)
+        .execute(self.accounts)
         .await?
         .rows_affected();
         if added == 0 {
             let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM password_reset_requests")
-                .fetch_one(self.app_pool)
+                .fetch_one(self.accounts)
                 .await?;
             if waiting >= REQUEST_QUEUE_LIMIT {
                 DROPPED.fetch_add(1, Ordering::Relaxed);
@@ -219,7 +219,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     ) -> anyhow::Result<usize> {
         sqlx::query("DELETE FROM password_reset_requests WHERE created_at<=?")
             .bind(now.saturating_sub(REQUEST_LIFE_SECONDS))
-            .execute(self.app_pool)
+            .execute(self.accounts)
             .await?;
         let Some(settings) = settings else {
             return Ok(0);
@@ -229,7 +229,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             let Some((id, lookup)) = sqlx::query_as::<_, (i64, Vec<u8>)>(
                 "SELECT id,lookup FROM password_reset_requests ORDER BY id LIMIT 1",
             )
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?
             else {
                 break;
@@ -239,7 +239,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 Err(error) => {
                     sqlx::query("DELETE FROM password_reset_requests WHERE id=?")
                         .bind(id)
-                        .execute(self.app_pool)
+                        .execute(self.accounts)
                         .await?;
                     failed.get_or_insert(error);
                 }
@@ -258,7 +258,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         lookup: &[u8],
         now: i64,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let taken = sqlx::query("DELETE FROM password_reset_requests WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
@@ -307,7 +307,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// could not be used.
     pub async fn reset_link_view(&self, token: &str, now: i64) -> anyhow::Result<Option<Value>> {
         let key = self.address_lookup_key().await?;
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.accounts.begin().await?;
         let Some((user_id, bound)) =
             account_tokens::peek(&mut tx, token, PASSWORD_RESET, now).await?
         else {
@@ -367,7 +367,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         now: i64,
     ) -> anyhow::Result<Option<ResetDone>> {
         let key = self.address_lookup_key().await?;
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let Some((user_id, bound)) =
             account_tokens::consume(&mut tx, token, PASSWORD_RESET, now).await?
         else {

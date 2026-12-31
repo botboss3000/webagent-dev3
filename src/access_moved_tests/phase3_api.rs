@@ -94,7 +94,7 @@ mod tests {
                 .await
                 .unwrap();
             app.store
-                .put(
+                .put_account_doc(
                     &format!("auth:{}", crate::digest(&json!(token))),
                     &json!({"user_id":"admin"}),
                 )
@@ -102,7 +102,7 @@ mod tests {
                 .unwrap();
         }
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(cookie))),
                 &json!({"user_id":"admin"}),
             )
@@ -138,7 +138,7 @@ mod tests {
             .is_none());
         assert!(app
             .store
-            .get(&format!("auth:{}", crate::digest(&json!(cookie))))
+            .account_doc(&format!("auth:{}", crate::digest(&json!(cookie))))
             .await
             .unwrap()
             .is_none());
@@ -150,7 +150,7 @@ mod tests {
             .is_some());
         assert!(app
             .store
-            .get(&format!("auth:{}", crate::digest(&json!(other_cookie))))
+            .account_doc(&format!("auth:{}", crate::digest(&json!(other_cookie))))
             .await
             .unwrap()
             .is_some());
@@ -223,7 +223,7 @@ mod tests {
             .unwrap();
         let auth = format!("auth:{}", crate::digest(&json!(cookie)));
         app.store
-            .put(&auth, &json!({"user_id":"admin"}))
+            .put_account_doc(&auth, &json!({"user_id":"admin"}))
             .await
             .unwrap();
         let result = crate::api::session_mode_set(
@@ -244,7 +244,7 @@ mod tests {
             crate::session_mode(&app, &sid).await.unwrap()["execution_mode"],
             "plan"
         );
-        assert!(app.store.get(&auth).await.unwrap().is_none());
+        assert!(app.store.account_doc(&auth).await.unwrap().is_none());
         assert!(app
             .store
             .get(&format!("administrator_browser:{sid}"))

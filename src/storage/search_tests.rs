@@ -61,7 +61,7 @@ mod tests {
             .await
             .is_err());
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('searchother','searchother',?)")
-            .bind(store.seal(&json!({"user_id":"searchother","username":"searchother"})).unwrap()).execute(&store.app_pool).await.unwrap();
+            .bind(store.seal(&json!({"user_id":"searchother","username":"searchother"})).unwrap()).execute(&store.accounts_pool).await.unwrap();
         let other = store.for_user("searchother").await.unwrap();
         assert!(other
             .search_private_sessions("needle", "active", 50, Some(token))

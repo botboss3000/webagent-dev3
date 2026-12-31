@@ -225,12 +225,21 @@ pub(crate) async fn schema(pool: &sqlx::SqlitePool) -> Result<()> {
          CREATE INDEX IF NOT EXISTS guest_creations_app ON guest_creations(at)
            WHERE app_wide=1 AND outcome='admitted';
          CREATE TABLE IF NOT EXISTS guest_creation_days(day INTEGER NOT NULL,agent TEXT NOT NULL,
-           outcome TEXT NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(day,agent,outcome));
-         CREATE TABLE IF NOT EXISTS guest_details(entry INTEGER PRIMARY KEY,at INTEGER NOT NULL,
+           outcome TEXT NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(day,agent,outcome));",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The sealed details, which are account records.
+pub(crate) async fn detail_schema(accounts: &sqlx::SqlitePool) -> Result<()> {
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS guest_details(entry INTEGER PRIMARY KEY,at INTEGER NOT NULL,
            value BLOB NOT NULL);
          CREATE INDEX IF NOT EXISTS guest_details_at ON guest_details(at);",
     )
-    .execute(pool)
+    .execute(accounts)
     .await?;
     Ok(())
 }
@@ -358,7 +367,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             .bind(entry)
             .bind(at)
             .bind(sealed)
-            .execute(self.app_pool)
+            .execute(self.accounts)
             .await?;
         Ok(())
     }
@@ -369,7 +378,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let sealed: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM guest_details WHERE entry=?")
                 .bind(entry)
-                .fetch_optional(self.app_pool)
+                .fetch_optional(self.accounts)
                 .await?;
         self.unseal(sealed.as_deref().unwrap_or(kept))
     }
@@ -451,7 +460,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .bind(cutoff)
         .bind(PRUNE_BATCH)
-        .execute(self.app_pool)
+        .execute(self.accounts)
         .await?;
         Ok(rows.len() as u64 + days)
     }

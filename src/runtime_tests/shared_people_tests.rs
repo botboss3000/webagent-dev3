@@ -545,7 +545,7 @@ async fn guest(app: &App, token: &str, name: &str) -> std::result::Result<String
 }
 async fn accounts(app: &App) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM user_accounts")
-        .fetch_one(&app.store.app_pool)
+        .fetch_one(&app.store.accounts_pool)
         .await
         .unwrap()
 }

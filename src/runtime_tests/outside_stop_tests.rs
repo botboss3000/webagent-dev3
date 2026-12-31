@@ -273,7 +273,7 @@ async fn a_new_chat_after_a_stop_is_held_until_the_person_lets_it_continue() {
 
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -405,7 +405,7 @@ async fn signed_in(app: &App, user: &str) -> String {
     let account = app.store.account_by_id(user).await.unwrap().unwrap();
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"user_id":user,"csrf":"fixture","expires":now()+3600,
                 "generation":account["generation"]}),

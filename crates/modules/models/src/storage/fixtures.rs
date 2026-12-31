@@ -10,6 +10,7 @@ use std::sync::{
 pub(crate) struct Storage {
     // One user database stands in for every account's own; records carry their owner.
     pub app: SqlitePool,
+    pub accounts: SqlitePool,
     pub agent: SqlitePool,
     pub user: SqlitePool,
     cipher: Aes256Gcm,
@@ -164,6 +165,7 @@ impl Fixture {
         Repository::new(
             self.root.path(),
             &self.storage.app,
+            &self.storage.accounts,
             &self.storage.agent,
             "shared_default",
             actor,
@@ -209,6 +211,7 @@ impl Fixture {
                 .unwrap()
         }
         let app = pool(root.path().join("app.db")).await;
+        let accounts = pool(root.path().join("accounts.db")).await;
         let agent = pool(root.path().join("agent.db")).await;
         let user = pool(root.path().join("user.db")).await;
         sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);")
@@ -218,17 +221,22 @@ impl Fixture {
         sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);
             CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
             CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY,username TEXT,value BLOB,auth_epoch INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);
+            CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);").execute(&accounts).await.unwrap();
+        sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);
+            CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
             CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT);
             CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
             CREATE TABLE entitlement_tiers(tier_id TEXT PRIMARY KEY,revision INTEGER,value BLOB);").execute(&app).await.unwrap();
-        webagent_access::billing_link::schema(&app).await.unwrap();
+        webagent_access::billing_link::schema(&app, &accounts)
+            .await
+            .unwrap();
         webagent_usage::catalog_calls::schema(&app).await.unwrap();
         sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
             CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
             CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent).await.unwrap();
         let storage = Storage {
             app,
+            accounts,
             agent,
             user,
             cipher: Aes256Gcm::new_from_slice(&[27; 32]).unwrap(),
@@ -254,13 +262,13 @@ impl Fixture {
                 .bind(id)
                 .bind(id)
                 .bind(f.storage.seal(&value).unwrap())
-                .execute(&f.storage.app)
+                .execute(&f.storage.accounts)
                 .await
                 .unwrap();
             sqlx::query("INSERT INTO user_profiles VALUES(?,?)")
                 .bind(id)
                 .bind(f.storage.seal(&json!({"is_admin":id=="admin"})).unwrap())
-                .execute(&f.storage.app)
+                .execute(&f.storage.accounts)
                 .await
                 .unwrap();
         }

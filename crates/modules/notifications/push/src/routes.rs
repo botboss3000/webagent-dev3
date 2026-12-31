@@ -164,6 +164,8 @@ async fn sign_in_exists(core: &StoreCore, key: &str) -> Result<bool, ApiError> {
 /// revoked in between, the revoke may have looked for devices before this one was written, so the
 /// device ends here.
 async fn still_signed_in(core: &StoreCore, id: &str, key: &str, at: i64) -> Result<bool, ApiError> {
+    #[cfg(test)]
+    tests::between_the_looks().await;
     if sign_in_exists(core, key).await? {
         return Ok(true);
     }

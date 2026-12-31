@@ -161,7 +161,7 @@ async fn arrive(desk: &Desk, secret: Option<&str>, now: i64) -> (Connection, Opt
 
 async fn accounts(desk: &Desk) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM user_accounts")
-        .fetch_one(&desk.fixture.store.app_pool)
+        .fetch_one(&desk.fixture.store.accounts_pool)
         .await
         .unwrap()
 }

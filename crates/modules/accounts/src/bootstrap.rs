@@ -62,7 +62,7 @@ impl<C: RecordCodec> Repository<'_, C> {
 impl<C: RecordCodec> Repository<'_, C> {
     async fn legacy_admin_record(&self) -> Result<Option<serde_json::Value>> {
         let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key='admin'")
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         blob.as_ref().map(|blob| self.unseal(blob)).transpose()
     }
@@ -79,7 +79,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             .is_some_and(|legacy| legacy["generation"].is_null())
         {
             sqlx::query("DELETE FROM docs WHERE key='admin'")
-                .execute(self.app_pool)
+                .execute(self.accounts)
                 .await?;
         }
         Ok(())
@@ -97,7 +97,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             .ok_or_else(|| anyhow!("Legacy admin has no username"))?;
         let account = json!({"user_id":"admin","username":username,"password_hash":legacy["password_hash"],"generation":legacy["generation"],"is_approved":true});
         let profile = json!({"user_id":"admin","display_name":username,"is_admin":true,"default_agent_id":"shared_default","last_login_at":null});
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.accounts.begin().await?;
         crate::account_rows::insert(&mut tx, "admin", username, &self.seal(&account)?, true)
             .await?;
         sqlx::query("INSERT OR IGNORE INTO user_profiles(user_id,value) VALUES(?,?)")

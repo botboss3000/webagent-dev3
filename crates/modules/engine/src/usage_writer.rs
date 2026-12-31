@@ -736,7 +736,9 @@ mod tests {
             .await
             .unwrap();
         usage_ledger::schema(&pool).await.unwrap();
-        webagent_access::billing_link::schema(&pool).await.unwrap();
+        webagent_access::billing_link::schema(&pool, &pool)
+            .await
+            .unwrap();
         pool
     }
 

@@ -73,7 +73,7 @@ async fn member(app: &crate::App) -> (String, String) {
     let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
     let (token, csrf) = (crate::uuid(), crate::uuid());
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
             &json!({"user_id":id,"generation":generation,"csrf":csrf,"expires":crate::now()+3600}),
         )

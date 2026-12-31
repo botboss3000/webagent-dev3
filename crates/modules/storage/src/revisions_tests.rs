@@ -120,7 +120,7 @@ async fn missing_revisions_read_as_unknown() {
     assert_eq!(model_catalog(&bare).await, None);
     assert_eq!(platform_catalog(&bare).await, None);
     assert_eq!(agent_revision(&bare).await, None);
-    assert_eq!(principals(&bare, "u", "a").await, None);
+    assert_eq!(principals(&bare, &bare, "u", "a").await, None);
     install_user(&bare).await.unwrap();
     assert_eq!(session(&bare, "never-written").await, None);
 }
@@ -203,14 +203,14 @@ async fn principals_read_owner_and_both_epochs_or_nothing() {
         INSERT INTO agent_directory VALUES('a','owner'); INSERT INTO user_accounts VALUES('caller',3);
         INSERT INTO user_accounts VALUES('owner',7);").await;
     // No account instances yet (`install_accounts` not run): unknown.
-    assert_eq!(principals(&app, "caller", "a").await, None);
+    assert_eq!(principals(&app, &app, "caller", "a").await, None);
     run(&app, "DELETE FROM user_accounts WHERE user_id='owner'").await;
     install_accounts(&app).await.unwrap();
     // The owner's account is missing: unknown.
-    assert_eq!(principals(&app, "caller", "a").await, None);
+    assert_eq!(principals(&app, &app, "caller", "a").await, None);
     run(&app, "INSERT INTO user_accounts VALUES('owner',7)").await;
     assert_eq!(
-        principals(&app, "caller", "a").await,
+        principals(&app, &app, "caller", "a").await,
         Some(Principals {
             owner_id: "owner".into(),
             caller_epoch: 3,
@@ -219,8 +219,8 @@ async fn principals_read_owner_and_both_epochs_or_nothing() {
             owner_instance: 2,
         })
     );
-    assert_eq!(principals(&app, "nobody", "a").await, None);
-    assert_eq!(principals(&app, "caller", "missing").await, None);
+    assert_eq!(principals(&app, &app, "nobody", "a").await, None);
+    assert_eq!(principals(&app, &app, "caller", "missing").await, None);
 }
 
 /// Statements that would write a revision outside its triggers, or remove the triggers or the
@@ -424,10 +424,7 @@ fn the_guard_catches_a_write_that_skips_the_triggers() {
         (format!("{rebuild}sqlx::query(\"DROP TABLE agents\");"), 1),
     ] {
         std::fs::write(&allowed, format!("fn f() {{ {code} }}")).unwrap();
-        let found = offenders(
-            std::slice::from_ref(&allowed),
-            &own.canonicalize().unwrap(),
-        );
+        let found = offenders(std::slice::from_ref(&allowed), &own.canonicalize().unwrap());
         assert_eq!(found.len(), reported, "{code}");
     }
     let elsewhere = root.path().join("repository.rs");
@@ -875,7 +872,7 @@ async fn agent_instance_differs_for_a_re_created_database() {
 }
 
 async fn caller_principals(app: &SqlitePool) -> Principals {
-    principals(app, "caller", "a").await.unwrap()
+    principals(app, app, "caller", "a").await.unwrap()
 }
 
 #[tokio::test]
@@ -909,7 +906,7 @@ async fn account_instance_never_repeats_for_a_re_created_account() {
     // Deleted and re-created with the same id from another handle: the epoch starts again
     // at the old value, the instance is new, so the pair never matches the old one.
     run(&other, "DELETE FROM user_accounts WHERE user_id='caller'").await;
-    assert_eq!(principals(&app, "caller", "a").await, None);
+    assert_eq!(principals(&app, &app, "caller", "a").await, None);
     run(
         &other,
         "INSERT INTO user_accounts VALUES('caller','caller',x'01',1)",
@@ -941,7 +938,7 @@ async fn account_instance_never_repeats_for_a_re_created_account() {
         "UPDATE user_accounts SET user_id='owner2' WHERE user_id='owner'",
     )
     .await;
-    assert_eq!(principals(&app, "caller", "a").await, None);
+    assert_eq!(principals(&app, &app, "caller", "a").await, None);
     run(
         &other,
         "UPDATE user_accounts SET user_id='owner' WHERE user_id='owner2'",
@@ -984,7 +981,7 @@ async fn separate_application_parts(
     sid: &str,
 ) -> ApplicationParts {
     ApplicationParts {
-        principals: principals(app, caller, agent).await,
+        principals: principals(app, app, caller, agent).await,
         participant: shared_participant(app, sid, caller).await,
         model_catalog: match agent_owner(app, agent).await {
             Some(_) => model_catalog(app).await,
@@ -1008,7 +1005,7 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     // No tables yet: the one statement fails and every part is read on its own, as before.
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, &app, owner(&app), caller, agent, sid).await,
+            application_parts(&app, &app, &app, owner(&app), caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
@@ -1021,7 +1018,7 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     // Owner account missing, then instances installed, then complete.
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, &app, owner(&app), caller, agent, sid).await,
+            application_parts(&app, &app, &app, owner(&app), caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
@@ -1029,25 +1026,80 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     run(&app, "INSERT INTO user_accounts VALUES('owner',7)").await;
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, &app, owner(&app), caller, agent, sid).await,
+            application_parts(&app, &app, &app, owner(&app), caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
-    let complete = application_parts(&app, &app, owner(&app), "caller", "a", "s").await;
+    let complete = application_parts(&app, &app, &app, owner(&app), "caller", "a", "s").await;
     assert!(complete.principals.is_some());
     assert_eq!(complete.participant, Some(true));
     assert!(complete.model_catalog.is_some() && complete.platform.is_some());
-    // One statement per database (app.db, the agent owner's models.db, the Model Catalog's
-    // models.db; here one file) where the separate reads take five.
+    // One statement per database (app.db, the accounts, the agent owner's models.db, the Model
+    // Catalog's models.db; here one file) where the separate reads take six.
     let (counted, counter) = counted_pool(root.path(), "app.db").await;
     taken(counter);
     assert_eq!(
-        application_parts(&counted, &counted, owner(&counted), "caller", "a", "s").await,
+        application_parts(
+            &counted,
+            &counted,
+            &counted,
+            owner(&counted),
+            "caller",
+            "a",
+            "s"
+        )
+        .await,
         complete
     );
-    assert_eq!(taken(counter), 3);
+    assert_eq!(taken(counter), 4);
     separate_application_parts(&counted, "caller", "a", "s").await;
-    assert_eq!(taken(counter), 5);
+    assert_eq!(taken(counter), 6);
+}
+
+/// With the accounts in a file of their own, the answer is complete, moves with either account
+/// and is unknown (read as changed) when that file cannot be read.
+#[tokio::test]
+async fn the_principals_come_from_two_files() {
+    let root = tempfile::tempdir().unwrap();
+    let app = pool(root.path(), "app.db").await;
+    let accounts = pool(root.path(), "accounts.db").await;
+    run(
+        &app,
+        "CREATE TABLE agent_directory(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL);
+        CREATE TABLE shared_participants(session_id TEXT, user_id TEXT);
+        INSERT INTO agent_directory VALUES('a','owner');",
+    )
+    .await;
+    install_app(&app).await.unwrap();
+    run(&accounts, "CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY, auth_epoch INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO user_accounts VALUES('caller',3); INSERT INTO user_accounts VALUES('owner',7);").await;
+    install_accounts(&accounts).await.unwrap();
+    let read = || async {
+        application_parts(&app, &accounts, &app, owner(&app), "caller", "a", "s").await
+    };
+    let before = read().await;
+    assert_eq!(before.participant, Some(false));
+    assert!(before.principals.is_some());
+    assert_eq!(read().await, before);
+    let mut last = before.principals;
+    for change in [
+        "UPDATE user_accounts SET auth_epoch=8 WHERE user_id='owner'",
+        "UPDATE user_accounts SET auth_epoch=4 WHERE user_id='caller'",
+        "DELETE FROM user_accounts WHERE user_id='caller'; INSERT INTO user_accounts VALUES('caller',4)",
+    ] {
+        run(&accounts, change).await;
+        let now = read().await.principals;
+        assert!(now.is_some() && now != last, "{change}");
+        last = now;
+    }
+    run(
+        &accounts,
+        "ALTER TABLE user_accounts RENAME TO out_of_reach",
+    )
+    .await;
+    let unknown = read().await;
+    assert_eq!(unknown.principals, None);
+    assert_eq!(unknown.participant, Some(false));
 }
 
 #[tokio::test]

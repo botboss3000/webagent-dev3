@@ -668,6 +668,7 @@ fn finish_login(login: &mut Value, status: &str) {
 struct OwnedDeviceFlow<C: RuntimeStorage> {
     root: PathBuf,
     app_pool: sqlx::SqlitePool,
+    accounts_pool: sqlx::SqlitePool,
     agent_pool: sqlx::SqlitePool,
     agent_id: String,
     actor: String,
@@ -683,6 +684,7 @@ impl<C: RuntimeStorage> OwnedDeviceFlow<C> {
         Self {
             root: app.store.root.to_owned(),
             app_pool: app.store.app_pool.clone(),
+            accounts_pool: app.store.accounts_pool.clone(),
             agent_pool: app.store.agent_pool.clone(),
             agent_id: app.store.agent_id.to_owned(),
             actor: app.store.actor.to_owned(),
@@ -698,6 +700,7 @@ impl<C: RuntimeStorage> OwnedDeviceFlow<C> {
         Repository::new(
             &self.root,
             &self.app_pool,
+            &self.accounts_pool,
             &self.agent_pool,
             &self.agent_id,
             &self.actor,

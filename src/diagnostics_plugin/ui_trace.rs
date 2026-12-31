@@ -45,7 +45,7 @@ mod tests {
         use tower::ServiceExt;
         let (_root, app) = crate::runtime_tests::fixture().await;
         let token = uuid::Uuid::new_v4().to_string();
-        app.store.put(&format!("auth:{}",crate::digest(&json!(token))),
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),
             &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let cookie = format!("v3_session={token}");
         let send = |csrf: Option<&str>, body: Value| {
@@ -88,7 +88,7 @@ mod tests {
             .unwrap();
         let foreign = app.store.account_by_id(uid).await.unwrap().unwrap();
         let other = uuid::Uuid::new_v4().to_string();
-        app.store.put(&format!("auth:{}",crate::digest(&json!(other))),
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(other))),
             &json!({"user_id":uid,"csrf":"fixture","expires":crate::now()+3600,"generation":foreign["generation"]})).await.unwrap();
         for (cookie, status) in [
             (None, StatusCode::UNAUTHORIZED),

@@ -1457,6 +1457,7 @@ async fn website_action(
 ) -> std::result::Result<(), ApiError> {
     let actions = match (request.method().as_str(), &parts[2..]) {
         ("POST", ["archive"]) => vec![Action::Archive],
+        ("POST", ["unarchive"]) => vec![Action::Archive],
         ("POST", ["undo"]) => vec![Action::Undo],
         ("POST", ["fork"]) => vec![Action::Fork],
         ("POST", ["compact"]) => vec![Action::Context],
@@ -1476,6 +1477,7 @@ async fn website_action(
             [
                 ("title", Action::Rename),
                 ("pinned", Action::Pin),
+                ("settled", Action::Dismiss),
                 ("flag_dismissed", Action::Dismiss),
             ]
             .into_iter()
@@ -1538,7 +1540,37 @@ async fn scope_request(
         return Err(denied());
     }
     if let Some(id) = session {
-        let access = match crate::shared_chat::resolve(app, &id, actor).await {
+        // Archive, un-archive and a settled-only mark act on an owned chat, including an archived one.
+        let settled_only = if request.method() == axum::http::Method::PATCH
+            && matches!(parts.as_slice(), ["sessions", _])
+        {
+            let body = std::mem::take(request.body_mut());
+            let bytes = axum::body::to_bytes(body, 64 * 1024)
+                .await
+                .map_err(|_| bad("Invalid session change"))?;
+            let change: Value =
+                serde_json::from_slice(&bytes).map_err(|_| bad("Invalid session change"))?;
+            *request.body_mut() = axum::body::Body::from(bytes);
+            change.is_object()
+                && change.get("settled").is_some_and(|value| !value.is_null())
+                && ["title", "pinned", "flag_dismissed", "flag_run_id"]
+                    .iter()
+                    .all(|field| change.get(*field).is_none_or(Value::is_null))
+        } else {
+            false
+        };
+        let lifecycle = settled_only
+            || (request.method() == axum::http::Method::POST
+                && matches!(
+                    parts.as_slice(),
+                    ["sessions", _, "archive"] | ["sessions", _, "unarchive"]
+                ));
+        let resolved = if lifecycle {
+            crate::shared_chat::resolve_lifecycle(app, &id, actor).await
+        } else {
+            crate::shared_chat::resolve(app, &id, actor).await
+        };
+        let access = match resolved {
             Ok(access) if access.agent_id == agent => access,
             Ok(_) => return Err(denied()),
             Err(error) => {
@@ -1719,7 +1751,10 @@ mod tests {
             app.store.account_by_id(&member).await.unwrap().unwrap()["generation"].clone();
         let source_key = format!("auth:{}", digest(&json!(uuid())));
         let source = json!({"user_id":member,"generation":generation,"expires":now()+3600});
-        app.store.put(&source_key, &source).await.unwrap();
+        app.store
+            .put_account_doc(&source_key, &source)
+            .await
+            .unwrap();
         let identity = json!({"_user_id":member,"generation":generation,"_auth_key":source_key,"expires":now()+3600});
         let config = json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}});
         config_put(
@@ -1787,7 +1822,10 @@ mod tests {
             app.store.account_by_id(&member).await.unwrap().unwrap()["generation"].clone();
         let source_key = format!("auth:{}", digest(&json!(uuid())));
         let source = json!({"user_id":member,"generation":generation,"expires":now()+3600});
-        app.store.put(&source_key, &source).await.unwrap();
+        app.store
+            .put_account_doc(&source_key, &source)
+            .await
+            .unwrap();
         let identity = json!({"_user_id":member,"generation":generation,"_auth_key":source_key,"expires":now()+3600});
         let admin = json!({"_user_id":"admin"});
         let config = json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}});
@@ -2061,7 +2099,7 @@ mod tests {
             .unwrap()
             .iter()
             .all(|s| s["agent_id"] == "shared_default"));
-        app.store.delete(&source_key).await.unwrap();
+        app.store.delete_account_doc(&source_key).await.unwrap();
         assert_eq!(
             router(app.clone())
                 .oneshot(request(
@@ -2074,7 +2112,10 @@ mod tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        app.store.put(&source_key, &source).await.unwrap();
+        app.store
+            .put_account_doc(&source_key, &source)
+            .await
+            .unwrap();
         // A widget credential reaches no admin route.
         assert_eq!(
             router(app.clone())
@@ -2185,7 +2226,7 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let source_key = format!("auth:{}", digest(&json!(uuid())));
         app.store
-            .put(
+            .put_account_doc(
                 &source_key,
                 &json!({"generation":"fixture-generation","expires":now()+3600}),
             )
@@ -2471,7 +2512,7 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let source_key = format!("auth:{}", digest(&json!(uuid())));
         app.store
-            .put(
+            .put_account_doc(
                 &source_key,
                 &json!({"generation":"fixture-generation","expires":now()+3600}),
             )
@@ -2860,7 +2901,7 @@ mod tests {
         // visitors alike, and a refused visitor gets no account.
         let accounts = || async {
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_accounts")
-                .fetch_one(&app.store.app_pool)
+                .fetch_one(&app.store.accounts_pool)
                 .await
                 .unwrap()
         };
@@ -3055,7 +3096,7 @@ mod tests {
         };
         let accounts = || async {
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_accounts")
-                .fetch_one(&app.store.app_pool)
+                .fetch_one(&app.store.accounts_pool)
                 .await
                 .unwrap()
         };
@@ -3169,7 +3210,7 @@ mod tests {
         };
         let accounts = || async {
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_accounts")
-                .fetch_one(&app.store.app_pool)
+                .fetch_one(&app.store.accounts_pool)
                 .await
                 .unwrap()
         };
@@ -3508,7 +3549,7 @@ mod tests {
         let token = uuid();
         let record = app.store.account_by_id(user).await.unwrap().unwrap();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"id":uuid(),"user_id":user,"csrf":"fixture-csrf",
                     "generation":record["generation"],"expires":now()+3600}),
@@ -3565,7 +3606,7 @@ mod tests {
         sqlx::query("UPDATE user_accounts SET widget_trial_started=? WHERE user_id=?")
             .bind(i64::try_from(at).unwrap())
             .bind(owner)
-            .execute(&app.store.app_pool)
+            .execute(&app.store.accounts_pool)
             .await
             .unwrap();
     }
@@ -4254,6 +4295,80 @@ mod shared_scope_tests {
         );
         let (status, body) = call(&first, "PATCH", path.clone(), rename).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        // Archive and un-archive are both allowed when the level holds Archive.
+        let revision = body["session"]["metadata_revision"].clone();
+        let (status, archived) = call(
+            &first,
+            "POST",
+            format!("{path}/archive"),
+            json!({"client_request_id":"archive","expected_revision":revision}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{archived}");
+        assert_eq!(archived["session"]["status"], "archived");
+        let revision = archived["session"]["metadata_revision"].clone();
+        // A visitor does not hold the flag control (Dismiss is member-level), so a settle
+        // mark is refused here, as is another guest's. Renaming an archived chat is refused.
+        let (status, refused) = call(
+            &first,
+            "PATCH",
+            path.clone(),
+            json!({"client_request_id":"settle-archived","expected_revision":revision,"settled":true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        let (status, refused) = call(
+            &second,
+            "PATCH",
+            path.clone(),
+            json!({"client_request_id":"other-settle","expected_revision":revision,"settled":false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        let (status, refused) = call(
+            &first,
+            "PATCH",
+            path.clone(),
+            json!({"client_request_id":"rename-archived","expected_revision":revision,"title":"Nope"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        let (status, restored) = call(
+            &first,
+            "POST",
+            format!("{path}/unarchive"),
+            json!({"client_request_id":"unarchive","expected_revision":revision}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{restored}");
+        assert_eq!(restored["session"]["status"], "active");
+        assert_eq!(restored["session"]["settled"], false);
+        // A level without Archive may do neither: the Simple setup gives Archive to Operators only.
+        let agent = app.store.for_agent("shared_default").await.unwrap();
+        webagent_chat::agent_config::save(
+            &agent.agent_pool,
+            &agent,
+            "shared_default",
+            webagent_chat::controls::DOCUMENT,
+            webagent_chat::agent_config::Change::Patch(&json!({"setup":"simple"})),
+            0,
+            &webagent_chat::controls::live_value().unwrap(),
+            "admin",
+            1,
+        )
+        .await
+        .unwrap();
+        let revision = restored["session"]["metadata_revision"].clone();
+        for tail in ["/archive", "/unarchive"] {
+            let (status, body) = call(
+                &first,
+                "POST",
+                format!("{path}{tail}"),
+                json!({"client_request_id":"refused","expected_revision":revision}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{tail} {body}");
+        }
         // Visitors have no Fork, sub-agents or Main Notes here; deleting is on no website.
         for (method, tail, body) in [
             ("POST", "/fork", json!({})),
@@ -4362,12 +4477,13 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        // 56: links, people and the answer to the agent's request for help. Before them 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
+        // 57: unarchive follows archive for widget visitors (Action::Archive). Before it 56: links,
+        // people and the answer to the agent's request for help. Before them 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
         // level in `website_action`. Before them 38: a signed-in person answers their own issue
         // report card in the widget; the handler refuses guests.
         assert_eq!(
             listed.len(),
-            56,
+            57,
             "the routes a website chat may call changed: confirm that with the user, then set this count and \
              `allowed.len()` in src/api/credential_routes_tests.rs"
         );

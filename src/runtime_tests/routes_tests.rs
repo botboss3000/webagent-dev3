@@ -24,7 +24,7 @@ async fn ui_config_serves_app_ui_without_chat_ui_and_requires_auth() {
     );
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -73,7 +73,7 @@ async fn source_review_route_requires_auth_policy_and_existing_session() {
 
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -165,7 +165,7 @@ async fn authentication_and_csrf_protect_control_routes() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"expected","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -252,7 +252,7 @@ async fn sse_last_event_id_replays_only_chat_after_reconnect_cursor() {
     assert_eq!(expected.len(), 1);
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -295,7 +295,7 @@ async fn an_open_event_stream_ends_with_its_sign_in() {
     let token = uuid();
     let auth_key = format!("auth:{}", digest(&json!(token)));
     app.store
-        .put(
+        .put_account_doc(
             &auth_key,
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -318,6 +318,7 @@ async fn an_open_event_stream_ends_with_its_sign_in() {
                 expected_revision: session["metadata_revision"].as_u64().unwrap_or(0),
                 title: Some(title.into()),
                 pinned: None,
+                settled: None,
                 flag_dismissed: None,
                 flag_run_id: None,
             };
@@ -335,7 +336,7 @@ async fn an_open_event_stream_ends_with_its_sign_in() {
         .await
         .unwrap();
     }
-    app.store.delete(&auth_key).await.unwrap();
+    app.store.delete_account_doc(&auth_key).await.unwrap();
     tokio::time::timeout(TEST_TIMEOUT, async {
         while let Some(chunk) = stream.next().await {
             chunk.unwrap();
@@ -351,7 +352,7 @@ async fn expired_and_revoked_sessions_cannot_open_authenticated_routes() {
     let token = uuid();
     let auth_key = format!("auth:{}", digest(&json!(token)));
     app.store
-        .put(
+        .put_account_doc(
             &auth_key,
             &json!({"csrf":"fixture","expires":now()-1,
             "generation":"fixture-generation","user_id":"admin"}),
@@ -374,7 +375,7 @@ async fn expired_and_revoked_sessions_cannot_open_authenticated_routes() {
         StatusCode::UNAUTHORIZED
     );
     app.store
-        .put(
+        .put_account_doc(
             &auth_key,
             &json!({"csrf":"fixture","expires":now()+3600,
             "generation":"fixture-generation","user_id":"admin"}),
@@ -389,7 +390,7 @@ async fn expired_and_revoked_sessions_cannot_open_authenticated_routes() {
             .status(),
         StatusCode::OK
     );
-    app.store.delete(&auth_key).await.unwrap();
+    app.store.delete_account_doc(&auth_key).await.unwrap();
     assert_eq!(
         router(app.clone())
             .oneshot(request())
@@ -695,7 +696,7 @@ async fn session_tree_gives_the_owner_their_family_and_nobody_else_anything() {
             .seal(&json!({"user_id":"treeforeign","username":"treeforeign"}))
             .unwrap(),
     )
-    .execute(&app.store.app_pool)
+    .execute(&app.store.accounts_pool)
     .await
     .unwrap();
     let other = app.store.for_user("treeforeign").await.unwrap();
@@ -774,7 +775,7 @@ async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards
     );
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -831,7 +832,7 @@ async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all()
     let sid = conversation(&app).await;
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -1208,7 +1209,7 @@ async fn state_inspection_is_authenticated_policy_controlled_and_session_bounded
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -1376,7 +1377,7 @@ async fn session_metadata_routes_enforce_auth_csrf_ownership_and_retries() {
                 .seal(&json!({"user_id":"other","username":"other"}))
                 .unwrap(),
         )
-        .execute(&app.store.app_pool)
+        .execute(&app.store.accounts_pool)
         .await
         .unwrap();
     let other = app.store.for_user("other").await.unwrap();
@@ -1460,7 +1461,7 @@ async fn session_mode_api_requires_auth_and_csrf_and_is_session_scoped() {
 
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
         )
@@ -2014,7 +2015,7 @@ async fn phase3_http_isolation_and_membership_revocation() {
     let admin_key = format!("auth:{}", digest(&json!(admin_token)));
     let user_key = format!("auth:{}", digest(&json!(user_token)));
     app.store
-        .put(
+        .put_account_doc(
             &admin_key,
             &json!({"user_id":"admin","generation":"fixture-generation",
         "csrf":"admin-csrf","expires":now()+3600}),
@@ -2034,7 +2035,7 @@ async fn phase3_http_isolation_and_membership_revocation() {
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &user_key,
             &json!({"user_id":user_id,"generation":generation,
         "csrf":"user-csrf","expires":now()+3600}),
@@ -2071,7 +2072,7 @@ async fn phase3_http_isolation_and_membership_revocation() {
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &user_key,
             &json!({"user_id":user_id,"generation":generation,
         "csrf":"user-csrf","expires":now()+3600}),
@@ -2224,7 +2225,7 @@ async fn phase3_http_isolation_and_membership_revocation() {
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &user_key,
             &json!({"user_id":user_id,"generation":generation,
         "csrf":"user-csrf","expires":now()+3600}),
@@ -2254,7 +2255,7 @@ async fn phase3_nondefault_agent_admin_routes_use_its_store_and_filter_denied_ab
     let auth_key = format!("auth:{}", digest(&json!(token)));
     let generation = app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &auth_key,
             &json!({"user_id":"admin","generation":generation,
         "csrf":"agent-csrf","expires":now()+3600}),
@@ -2435,7 +2436,7 @@ async fn session_search_routes_are_private_authenticated_and_access_filtered() {
         )
         .await
         .unwrap();
-    sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('searchforeign','searchforeign',?)").bind(app.store.seal(&json!({"user_id":"searchforeign","username":"searchforeign"})).unwrap()).execute(&app.store.app_pool).await.unwrap();
+    sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('searchforeign','searchforeign',?)").bind(app.store.seal(&json!({"user_id":"searchforeign","username":"searchforeign"})).unwrap()).execute(&app.store.accounts_pool).await.unwrap();
     let other = app.store.for_user("searchforeign").await.unwrap();
     other
         .put(
@@ -2660,7 +2661,7 @@ async fn session_lifecycle_routes_enforce_auth_csrf_history_and_conflicts() {
     // Lifecycle cannot cross the user authority or an inaccessible agent binding.
     sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('lifecycleother','lifecycleother',?)")
         .bind(app.store.seal(&json!({"user_id":"lifecycleother","username":"lifecycleother"})).unwrap())
-        .execute(&app.store.app_pool).await.unwrap();
+        .execute(&app.store.accounts_pool).await.unwrap();
     let other = app.store.for_user("lifecycleother").await.unwrap();
     other
         .put(
@@ -2788,6 +2789,76 @@ async fn session_lifecycle_routes_enforce_auth_csrf_history_and_conflicts() {
             Method::POST,
             &format!("{uri}/unarchive"),
             Some(json!({"client_request_id":"after-delete","expected_revision":0})),
+            Some(&cookie),
+            Some("ability-fixture")
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn archived_session_patch_allows_only_the_settled_mark() {
+    use axum::http::Method;
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let uri = format!("/api/v3/sessions/{sid}");
+    let cookie = ability_auth(&app).await;
+    let (status, archived) = ability_request(
+        &app,
+        Method::POST,
+        &format!("{uri}/archive"),
+        Some(json!({"client_request_id":"archive","expected_revision":0})),
+        Some(&cookie),
+        Some("ability-fixture"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archived["session"]["status"], "archived");
+    let revision = archived["session"]["metadata_revision"].clone();
+    let (status, marked) = ability_request(
+        &app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"client_request_id":"settle-archived","expected_revision":revision,"settled":true})),
+        Some(&cookie),
+        Some("ability-fixture"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    assert_eq!(marked["session"]["status"], "archived");
+    assert_eq!(marked["session"]["settled"], true);
+    let revision = marked["session"]["metadata_revision"].clone();
+    let (status, refused) = ability_request(
+        &app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"client_request_id":"rename-archived","expected_revision":revision,"title":"Nope"})),
+        Some(&cookie),
+        Some("ability-fixture"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(refused["error"], "Session not found");
+    let (status, restored) = ability_request(
+        &app,
+        Method::POST,
+        &format!("{uri}/unarchive"),
+        Some(json!({"client_request_id":"unarchive","expected_revision":revision})),
+        Some(&cookie),
+        Some("ability-fixture"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["session"]["status"], "active");
+    assert_eq!(restored["session"]["settled"], true);
+    assert_eq!(
+        ability_request(
+            &app,
+            Method::PATCH,
+            "/api/v3/sessions/missing",
+            Some(json!({"client_request_id":"missing","expected_revision":0,"settled":true})),
             Some(&cookie),
             Some("ability-fixture")
         )
@@ -2937,7 +3008,7 @@ async fn a_member_uses_a_designer_chat_for_their_own_agent_through_the_router() 
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"user_id": user_id, "generation": generation, "csrf": "member-csrf", "expires": now() + 3600}),
         )
@@ -3061,7 +3132,7 @@ async fn a_member_saves_their_own_agents_chat_look_through_the_settings_rows() {
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"user_id": user_id, "generation": generation, "csrf": "member-csrf", "expires": now() + 3600}),
         )
@@ -3111,7 +3182,7 @@ async fn designer_sign_in(app: &App, user_id: &str) -> String {
     let token = uuid();
     let generation = app.store.account_by_id(user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"user_id": user_id, "generation": generation, "csrf": "designer-csrf", "expires": now() + 3600}),
         )

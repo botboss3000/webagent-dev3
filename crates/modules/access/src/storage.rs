@@ -50,6 +50,8 @@ impl<C: RecordCodec> webagent_accounts::RecordCodec for AccountsCodec<'_, C> {
 pub struct Repository<'a, C: RecordCodec> {
     pub(crate) root: &'a Path,
     pub(crate) app_pool: &'a SqlitePool,
+    /// The account records; reached through [`Self::accounts`].
+    pub(crate) accounts_pool: &'a SqlitePool,
     pub(crate) agent_pool: &'a SqlitePool,
     agent_id: &'a str,
     actor_id: &'a str,
@@ -61,6 +63,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     pub fn new(
         root: &'a Path,
         app_pool: &'a SqlitePool,
+        accounts_pool: &'a SqlitePool,
         agent_pool: &'a SqlitePool,
         agent_id: &'a str,
         actor_id: &'a str,
@@ -69,6 +72,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         Self {
             root,
             app_pool,
+            accounts_pool,
             agent_pool,
             agent_id,
             actor_id,
@@ -98,11 +102,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         self.codec.unseal_agent_for(self.agent_id, value)
     }
     pub(crate) fn accounts(&self) -> webagent_accounts::Repository<'_, &AccountsCodec<'a, C>> {
-        webagent_accounts::Repository::new(self.app_pool, &self.accounts_codec)
-    }
-    /// [`Self::account_by_id`] of a record read by the caller (see `live_access`).
-    pub(crate) fn account_state_of(&self, blob: &[u8]) -> Result<Value> {
-        self.accounts().account_state_of(blob)
+        webagent_accounts::Repository::new(self.accounts_pool, self.app_pool, &self.accounts_codec)
     }
     pub async fn account_by_id(&self, id: &str) -> Result<Option<Value>> {
         self.accounts().account_state(id).await
@@ -136,6 +136,8 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
 #[cfg(test)]
 pub(crate) mod integration_tests {
     use super::*;
+    use crate::account_looks;
+    use crate::authority::between_reads::{Change, Read, CHANGES};
     use crate::{AccountStatus, Permission, Relationship};
     use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
     use serde_json::json;
@@ -183,6 +185,7 @@ pub(crate) mod integration_tests {
     pub(crate) struct Fixture {
         pub(crate) root: tempfile::TempDir,
         pub(crate) app: SqlitePool,
+        pub(crate) accounts: SqlitePool,
         pub(crate) agent: SqlitePool,
         pub(crate) codec: Codec,
     }
@@ -200,6 +203,7 @@ pub(crate) mod integration_tests {
             Repository::new(
                 self.root.path(),
                 &self.app,
+                &self.accounts,
                 &self.agent,
                 "shared_default",
                 "admin",
@@ -220,14 +224,17 @@ pub(crate) mod integration_tests {
                     .unwrap()
             }
             let app = pool(root.path().join("app.db")).await;
+            let accounts = pool(root.path().join("accounts.db")).await;
             let agent = pool(root.path().join("agent.db")).await;
             sqlx::raw_sql("CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY,username TEXT,value BLOB,auth_epoch INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);
-                CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT);
+                CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
+                CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&accounts).await.unwrap();
+            sqlx::raw_sql("CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT);
                 CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&app).await.unwrap();
-            crate::billing_link::schema(&app).await.unwrap();
+            crate::billing_link::schema(&app, &accounts).await.unwrap();
             webagent_usage::catalog_calls::schema(&app).await.unwrap();
             sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
                 CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
@@ -235,10 +242,12 @@ pub(crate) mod integration_tests {
             let f = Self {
                 root,
                 app,
+                accounts,
                 agent,
                 codec: Codec::new(),
             };
             let repo = f.repo();
+            repo.keep_audit_times().await.unwrap();
             repo.init_access_policy(None).unwrap();
             let basic = json!({"id":"free","revision":1,"max_sessions":10,"max_active_runs":10});
             let mut operator = basic.clone();
@@ -254,13 +263,13 @@ pub(crate) mod integration_tests {
                     .bind(id)
                     .bind(id)
                     .bind(f.codec.seal(&value).unwrap())
-                    .execute(&f.app)
+                    .execute(&f.accounts)
                     .await
                     .unwrap();
                 sqlx::query("INSERT INTO user_profiles VALUES(?,?)")
                     .bind(id)
                     .bind(f.codec.seal(&json!({"is_admin":id=="admin"})).unwrap())
-                    .execute(&f.app)
+                    .execute(&f.accounts)
                     .await
                     .unwrap();
             }
@@ -301,10 +310,19 @@ pub(crate) mod integration_tests {
             let barrier = barrier.clone();
             let root = f.root.path().to_owned();
             let app = f.app.clone();
+            let accounts = f.accounts.clone();
             let agent = f.agent.clone();
             handles.push(std::thread::spawn(move || {
                 let codec = Codec::new();
-                let repo = Repository::new(&root, &app, &agent, "shared_default", "admin", &codec);
+                let repo = Repository::new(
+                    &root,
+                    &app,
+                    &accounts,
+                    &agent,
+                    "shared_default",
+                    "admin",
+                    &codec,
+                );
                 barrier.wait();
                 repo.set_registration_policy_revision(mode, Some(1)).is_ok()
             }));
@@ -368,7 +386,7 @@ pub(crate) mod integration_tests {
         let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"guest","tier_id":"anonymous","access_revision":1,"generation":"initial","is_approved":true});
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('bob','bob',?)")
             .bind(f.codec.seal(&bob).unwrap())
-            .execute(&f.app)
+            .execute(&f.accounts)
             .await
             .unwrap();
         let other =
@@ -454,13 +472,13 @@ pub(crate) mod integration_tests {
         let alice = json!({"user_id":"alice","username":"alice","status":"active","role":"guest","tier_id":"anonymous","access_revision":1,"generation":"initial","is_approved":true});
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='alice'")
             .bind(f.codec.seal(&alice).unwrap())
-            .execute(&f.app)
+            .execute(&f.accounts)
             .await
             .unwrap();
         let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"guest","tier_id":"anonymous","access_revision":1,"generation":"initial","is_approved":true});
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('bob','bob',?)")
             .bind(f.codec.seal(&bob).unwrap())
-            .execute(&f.app)
+            .execute(&f.accounts)
             .await
             .unwrap();
         // bob is a member of agent_b only; alice of shared_default only (fixture).
@@ -475,6 +493,7 @@ pub(crate) mod integration_tests {
         let b = Repository::new(
             f.root.path(),
             &f.app,
+            &f.accounts,
             &agent_b,
             "agent_b",
             "admin",
@@ -543,7 +562,7 @@ pub(crate) mod integration_tests {
         };
         let put = |id: &'static str, status: &'static str| {
             let value = f.codec.seal(&account(id, status)).unwrap();
-            let app = f.app.clone();
+            let accounts = f.accounts.clone();
             async move {
                 sqlx::query(
                     "INSERT OR REPLACE INTO user_accounts(user_id,username,value) VALUES(?,?,?)",
@@ -551,7 +570,7 @@ pub(crate) mod integration_tests {
                 .bind(id)
                 .bind(id)
                 .bind(value)
-                .execute(&app)
+                .execute(&accounts)
                 .await
                 .unwrap();
             }
@@ -575,6 +594,7 @@ pub(crate) mod integration_tests {
         let repo = Repository::new(
             f.root.path(),
             &f.app,
+            &f.accounts,
             &agent_c,
             "agent_c",
             "admin",
@@ -690,7 +710,7 @@ pub(crate) mod integration_tests {
         assert_eq!(count, 1);
         let bytes: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id='alice'")
-                .fetch_one(&f.app)
+                .fetch_one(&f.accounts)
                 .await
                 .unwrap();
         assert!(serde_json::from_slice::<Value>(&bytes).is_err());
@@ -844,6 +864,587 @@ pub(crate) mod integration_tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_audit_list_mixes_both_databases_by_time() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        let written = |pool: SqlitePool, kind: &'static str, at: Option<i64>| {
+            let sealed = f.codec.seal(&json!({"at":at})).unwrap();
+            async move {
+                let seq: i64 = sqlx::query_scalar(
+                    "INSERT INTO events(session_id,kind,payload) VALUES('',?,?) RETURNING seq",
+                )
+                .bind(kind)
+                .bind(sealed)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                // The trigger gave it a time of its own; the test sets a known one.
+                let own: Option<i64> = sqlx::query_scalar("SELECT at FROM events WHERE seq=?")
+                    .bind(seq)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                assert!(own.is_some_and(|own| own > 1_700_000_000_000), "{kind}");
+                sqlx::query("UPDATE events SET at=? WHERE seq=?")
+                    .bind(at)
+                    .bind(seq)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        written(f.accounts.clone(), "account_created", None).await;
+        for at in [10, 40] {
+            written(f.accounts.clone(), "tier_changed", Some(at)).await;
+        }
+        for at in [20, 30, 50] {
+            written(f.app.clone(), "agent_status_changed", Some(at)).await;
+        }
+        let times = |list: Vec<Value>| -> Vec<Value> {
+            list.iter()
+                .map(|event| event["detail"]["at"].clone())
+                .collect()
+        };
+        let all = times(repo.access_audit(20).await.unwrap());
+        assert_eq!(json!(all), json!([50, 40, 30, 20, 10, null]));
+        let newest = times(repo.access_audit(2).await.unwrap());
+        assert_eq!(json!(newest), json!([50, 40]));
+        // Equal times, and even equal numbers in the two databases: always the same order.
+        written(f.accounts.clone(), "tier_changed", Some(60)).await;
+        written(f.app.clone(), "agent_status_changed", Some(60)).await;
+        for _ in 0..3 {
+            let list = repo.access_audit(3).await.unwrap();
+            let kinds: Vec<&str> = list.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+            assert_eq!(list[0]["seq"], list[1]["seq"]);
+            assert_eq!(
+                kinds,
+                [
+                    "tier_changed",
+                    "agent_status_changed",
+                    "agent_status_changed"
+                ]
+            );
+        }
+    }
+
+    /// Not found and could not look are different answers: an account database that cannot be
+    /// read refuses with an error, also where a missing owner would only close the agent.
+    #[tokio::test]
+    async fn unreadable_accounts_are_an_error_and_never_a_missing_account() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        assert_eq!(repo.account_by_id("nobody").await.unwrap(), None);
+        sqlx::query("ALTER TABLE user_accounts RENAME TO out_of_reach")
+            .execute(&f.accounts)
+            .await
+            .unwrap();
+        assert!(repo.account_by_id("alice").await.is_err());
+        assert!(repo.owner_catalog("alice").await.is_err());
+        assert!(repo.tier_user_ids("free").await.is_err());
+        let refused = repo.live_access("alice", "shared_default").await;
+        let text = refused.err().unwrap().to_string();
+        assert!(!text.contains("Account not found"), "{text}");
+    }
+
+    fn account(id: &str, status: &str, role: &str, tier: &str) -> Value {
+        json!({"user_id":id,"username":id,"status":status,"role":role,"tier_id":tier,
+            "access_revision":2,"generation":"changed","is_approved":true})
+    }
+    /// Saves an account's record as another process would, during an access check.
+    fn save(f: &Fixture, account: Value) -> Change {
+        let (pool, sealed) = (f.accounts.clone(), f.codec.seal(&account).unwrap());
+        Box::pin(async move {
+            sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
+                .bind(sealed)
+                .bind(account["user_id"].as_str().unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+        })
+    }
+    /// Deletes an account and makes it again under the same id.
+    fn make_again(f: &Fixture, account: Value) -> Change {
+        let (pool, sealed) = (f.accounts.clone(), f.codec.seal(&account).unwrap());
+        Box::pin(async move {
+            let id = account["user_id"].as_str().unwrap();
+            sqlx::query("DELETE FROM user_accounts WHERE user_id=?")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?1,?1,?2)")
+                .bind(id)
+                .bind(sealed)
+                .execute(&pool)
+                .await
+                .unwrap();
+        })
+    }
+    /// Saves Alice's membership of the agent.
+    fn membership(f: &Fixture, relationship: &str, origin: &str, revision: u64) -> Change {
+        let value = json!({"user_id":"alice","agent_id":"shared_default",
+            "relationship":relationship,"origin":origin,"revision":revision});
+        let (pool, sealed) = (f.agent.clone(), f.codec.seal(&value).unwrap());
+        Box::pin(async move {
+            sqlx::query("UPDATE agent_memberships SET value=? WHERE user_id='alice'")
+                .bind(sealed)
+                .execute(&pool)
+                .await
+                .unwrap();
+        })
+    }
+    /// Saves what the default agent's own record says.
+    fn agent_record(f: &Fixture, metadata: Value) -> Change {
+        let (pool, sealed) = (f.agent.clone(), f.codec.seal(&metadata).unwrap());
+        Box::pin(async move {
+            sqlx::query("UPDATE agents SET metadata=?,revision=revision+1")
+                .bind(sealed)
+                .execute(&pool)
+                .await
+                .unwrap();
+        })
+    }
+    fn one_after_the_other(first: Change, second: Change) -> Change {
+        Box::pin(async move {
+            first.await;
+            second.await;
+        })
+    }
+    /// Runs `check` while the changes are made, each after its read; every one must be made.
+    async fn during<T>(
+        changes: Vec<(Read, Change)>,
+        check: impl std::future::Future<Output = T>,
+    ) -> T {
+        CHANGES
+            .scope(std::cell::RefCell::new(changes), async {
+                let answer = check.await;
+                CHANGES.with(|left| assert!(left.borrow().is_empty(), "a change was not made"));
+                answer
+            })
+            .await
+    }
+    /// With `kept`, the next check starts from the last look of an earlier one, else from none.
+    /// A look kept by an even earlier check stays as it is, older than what was saved since.
+    async fn before_check(f: &Fixture, user: &str, kept: bool) {
+        if !kept {
+            account_looks::forget(&f.accounts);
+        } else if !account_looks::is_kept(&f.accounts, user, Some("admin")) {
+            f.repo().live_access(user, "shared_default").await.unwrap();
+            assert!(account_looks::is_kept(&f.accounts, user, Some("admin")));
+        }
+    }
+    async fn alice_with(
+        f: &Fixture,
+        kept: bool,
+        changes: Vec<(Read, Change)>,
+    ) -> Result<crate::authority::LiveAccess> {
+        before_check(f, "alice", kept).await;
+        let repo = f.repo();
+        during(changes, repo.live_access("alice", "shared_default")).await
+    }
+
+    #[tokio::test]
+    async fn a_change_during_one_access_check_never_leaves_an_older_right() {
+        for kept in [false, true] {
+            a_change_during_one_access_check_never_leaves_an_older_right_with(kept).await;
+        }
+    }
+    async fn a_change_during_one_access_check_never_leaves_an_older_right_with(kept: bool) {
+        for read in [Read::Application, Read::Accounts, Read::Agent] {
+            // Without a change Alice is let in; then each change is made after `read`.
+            let f = Fixture::new().await;
+            assert!(alice_with(&f, kept, vec![]).await.unwrap().admitted());
+            let suspended = save(&f, account("alice", "suspended", "user", "free"));
+            let access = alice_with(&f, kept, vec![(read, suspended)]).await.unwrap();
+            assert!(!access.admitted(), "suspended after {read:?}");
+
+            let f = Fixture::new().await;
+            let owner = save(
+                &f,
+                account("admin", "suspended", "administrator", "administrator"),
+            );
+            let access = alice_with(&f, kept, vec![(read, owner)]).await.unwrap();
+            assert!(!access.admitted(), "owner suspended after {read:?}");
+
+            let f = Fixture::new().await;
+            save(
+                &f,
+                account("alice", "active", "administrator", "administrator"),
+            )
+            .await;
+            let before = alice_with(&f, kept, vec![]).await.unwrap();
+            assert!(before.principal.administrator());
+            let lower = save(&f, account("alice", "active", "user", "free"));
+            let access = alice_with(&f, kept, vec![(read, lower)]).await.unwrap();
+            assert!(!access.principal.administrator(), "lowered after {read:?}");
+            assert_eq!(access.tier.id, "free", "lowered after {read:?}");
+
+            // The same id, made again: the new account's rights, not the deleted one's.
+            let f = Fixture::new().await;
+            save(
+                &f,
+                account("alice", "active", "administrator", "administrator"),
+            )
+            .await;
+            let again = make_again(&f, account("alice", "active", "user", "free"));
+            let access = alice_with(&f, kept, vec![(read, again)]).await.unwrap();
+            assert!(!access.principal.administrator(), "made again: {read:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn access_is_never_granted_from_an_older_account_and_a_newer_membership() {
+        for kept in [false, true] {
+            access_is_never_granted_from_an_older_account_and_a_newer_membership_with(kept).await;
+        }
+    }
+    async fn access_is_never_granted_from_an_older_account_and_a_newer_membership_with(kept: bool) {
+        // Alice is blocked from the agent. She is suspended first and only then added again:
+        // at no moment could she use the agent. The older account (active) with the newer
+        // membership (member) would let her in.
+        let f = Fixture::new().await;
+        membership(&f, "revoked", "blocked", 2).await;
+        assert!(!alice_with(&f, kept, vec![]).await.unwrap().admitted());
+        let suspended = save(&f, account("alice", "suspended", "user", "free"));
+        let added = membership(&f, "member", "explicit", 3);
+        let both = one_after_the_other(suspended, added);
+        let access = alice_with(&f, kept, vec![(Read::Accounts, both)])
+            .await
+            .unwrap();
+        assert!(!access.admitted());
+
+        // The other way round: she is a member and suspended, is blocked, and only then made
+        // active. The older membership with the newer account would let her in.
+        let f = Fixture::new().await;
+        save(&f, account("alice", "suspended", "user", "free")).await;
+        let removed = membership(&f, "revoked", "blocked", 2);
+        let active = save(&f, account("alice", "active", "user", "free"));
+        let both = one_after_the_other(removed, active);
+        let access = alice_with(&f, kept, vec![(Read::Agent, both)])
+            .await
+            .unwrap();
+        assert!(!access.admitted());
+    }
+
+    #[tokio::test]
+    async fn managing_an_agent_is_never_granted_from_a_mix() {
+        for kept in [false, true] {
+            managing_an_agent_is_never_granted_from_a_mix_with(kept).await;
+        }
+    }
+    async fn managing_an_agent_is_never_granted_from_a_mix_with(kept: bool) {
+        let manager = |f: &Fixture, administrator: bool, revision: u64| {
+            let value = json!({"user_id":"alice","agent_id":"shared_default","revision":revision,
+                "relationship":"member","origin":"explicit","agent_administrator":administrator});
+            let (pool, sealed) = (f.agent.clone(), f.codec.seal(&value).unwrap());
+            let change: Change = Box::pin(async move {
+                sqlx::query("UPDATE agent_memberships SET value=? WHERE user_id='alice'")
+                    .bind(sealed)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            });
+            change
+        };
+        // Suspended first, only then made agent administrator.
+        let f = Fixture::new().await;
+        let both = one_after_the_other(
+            save(&f, account("alice", "suspended", "user", "free")),
+            manager(&f, true, 2),
+        );
+        before_check(&f, "alice", kept).await;
+        let repo = f.repo();
+        let check = repo.agent_authority("alice", "shared_default");
+        let answer = during(vec![(Read::Accounts, both)], check).await.unwrap();
+        assert_eq!(answer["agent_administrator"], true, "the newer membership");
+        assert_eq!(answer["can_manage"], false);
+        assert_eq!(answer["can_use"], false);
+
+        // No longer agent administrator first, only then active again.
+        let f = Fixture::new().await;
+        manager(&f, true, 2).await;
+        save(&f, account("alice", "suspended", "user", "free")).await;
+        let both = one_after_the_other(
+            manager(&f, false, 3),
+            save(&f, account("alice", "active", "user", "free")),
+        );
+        before_check(&f, "alice", kept).await;
+        let repo = f.repo();
+        let check = repo.agent_authority("alice", "shared_default");
+        let answer = during(vec![(Read::Agent, both)], check).await.unwrap();
+        assert_eq!(answer["can_manage"], false);
+        assert_eq!(answer["can_use"], true, "an active member again");
+
+        // The owner's account counts in the same way, after every read.
+        for read in [Read::Application, Read::Accounts, Read::Agent] {
+            let f = Fixture::new().await;
+            manager(&f, true, 2).await;
+            let owner = save(
+                &f,
+                account("admin", "suspended", "administrator", "administrator"),
+            );
+            let repo = f.repo();
+            before_check(&f, "alice", kept).await;
+            let check = repo.agent_authority("alice", "shared_default");
+            let answer = during(vec![(read, owner)], check).await.unwrap();
+            assert_eq!(answer["blocked"], true, "after {read:?}");
+            assert_eq!(answer["can_manage"], false, "after {read:?}");
+        }
+
+        // And it ends after three disturbed rounds.
+        let f = Fixture::new().await;
+        let changes = (0..3 + u8::from(kept))
+            .map(|_| {
+                let again = save(&f, account("alice", "active", "user", "free"));
+                (Read::Agent, again)
+            })
+            .collect();
+        before_check(&f, "alice", kept).await;
+        let repo = f.repo();
+        let check = repo.agent_authority("alice", "shared_default");
+        assert!(during(changes, check).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_membership_is_never_resolved_from_a_removed_account() {
+        for kept in [false, true] {
+            a_membership_is_never_resolved_from_a_removed_account_with(kept).await;
+        }
+    }
+    async fn a_membership_is_never_resolved_from_a_removed_account_with(kept: bool) {
+        // Alice is a visitor of an agent that takes none. Her account is removed first, only
+        // then does the agent take visitors: the older account would make her one.
+        let f = Fixture::new().await;
+        f.add_guest_tier();
+        save(
+            &f,
+            account("alice", "active", "guest", crate::ANONYMOUS_TIER),
+        )
+        .await;
+        sqlx::query("DELETE FROM agent_memberships WHERE user_id='alice'")
+            .execute(&f.agent)
+            .await
+            .unwrap();
+        let repo = f.repo();
+        let resolve = || repo.resolved_membership("alice", "shared_default");
+        assert_eq!(resolve().await.unwrap(), None);
+        assert!(account_looks::is_kept(&f.accounts, "alice", None));
+        if !kept {
+            account_looks::forget(&f.accounts);
+        }
+        let open = json!({"owner_id":"admin","member_access":{"visitor_access":true}});
+        let accounts = f.accounts.clone();
+        let removed: Change = Box::pin(async move {
+            sqlx::query("DELETE FROM user_accounts WHERE user_id='alice'")
+                .execute(&accounts)
+                .await
+                .unwrap();
+        });
+        let both = one_after_the_other(removed, agent_record(&f, open));
+        let answer = during(vec![(Read::Accounts, both)], resolve()).await;
+        assert_eq!(answer.unwrap(), None);
+        // With her account she is one now, so the change above was the deciding one.
+        let guest = account("alice", "active", "guest", crate::ANONYMOUS_TIER);
+        make_again(&f, guest).await;
+        assert_eq!(resolve().await.unwrap().unwrap()["origin"], "visitor");
+    }
+
+    #[tokio::test]
+    async fn an_owner_change_during_a_check_leaves_the_old_owner_nothing() {
+        for kept in [false, true] {
+            an_owner_change_during_a_check_leaves_the_old_owner_nothing_with(kept).await;
+        }
+    }
+    async fn an_owner_change_during_a_check_leaves_the_old_owner_nothing_with(kept: bool) {
+        // The agent goes from the administrator to Alice while the administrator's access is
+        // checked: the directory's older owner and the agent's newer one never agree.
+        for read in [Read::Application, Read::Accounts] {
+            for managing in [false, true] {
+                let f = Fixture::new().await;
+                let app = f.app.clone();
+                let directory: Change = Box::pin(async move {
+                    sqlx::query("UPDATE agent_directory SET owner_id='alice'")
+                        .execute(&app)
+                        .await
+                        .unwrap();
+                });
+                let moved =
+                    one_after_the_other(directory, agent_record(&f, json!({"owner_id":"alice"})));
+                before_check(&f, "admin", kept).await;
+                let repo = f.repo();
+                let refused = if managing {
+                    let check = repo.agent_authority("admin", "shared_default");
+                    during(vec![(read, moved)], check).await.err()
+                } else {
+                    let check = repo.live_access("admin", "shared_default");
+                    during(vec![(read, moved)], check).await.err()
+                };
+                let refused = refused.unwrap().to_string();
+                assert!(refused.contains("owner conflict"), "{read:?}: {refused}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_that_keeps_changing_grants_nothing() {
+        for kept in [false, true] {
+            an_account_that_keeps_changing_grants_nothing_with(kept).await;
+        }
+    }
+    async fn an_account_that_keeps_changing_grants_nothing_with(kept: bool) {
+        let f = Fixture::new().await;
+        let change = |_| {
+            (
+                Read::Agent,
+                save(&f, account("alice", "active", "user", "free")),
+            )
+        };
+        // Two changed rounds are repeated; a third is refused with an error. A difference to a
+        // look of an earlier check comes on top, once.
+        let more = u8::from(kept);
+        let two = (0..2 + more).map(change).collect();
+        assert!(alice_with(&f, kept, two).await.unwrap().admitted());
+        let three = (0..3 + more).map(change).collect();
+        let error = alice_with(&f, kept, three).await.err().unwrap().to_string();
+        assert!(error.contains("kept changing"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_kept_look_never_hides_a_change_between_two_checks() {
+        // The change comes long after the look was kept and before the next check begins.
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        let check = || repo.live_access("alice", "shared_default");
+        assert!(check().await.unwrap().admitted());
+        assert!(account_looks::is_kept(&f.accounts, "alice", Some("admin")));
+        save(&f, account("alice", "suspended", "user", "free")).await;
+        assert!(!check().await.unwrap().admitted());
+        save(&f, account("alice", "active", "user", "free")).await;
+        assert!(check().await.unwrap().admitted());
+        save(
+            &f,
+            account("admin", "disabled", "administrator", "administrator"),
+        )
+        .await;
+        assert!(!check().await.unwrap().admitted());
+        // Removed: refused, and no look is kept of an account that is not there.
+        sqlx::query("DELETE FROM user_accounts WHERE user_id='alice'")
+            .execute(&f.accounts)
+            .await
+            .unwrap();
+        assert!(check().await.is_err());
+        assert!(!account_looks::is_kept(&f.accounts, "alice", Some("admin")));
+        // Made again with the same id and the same values: other bytes, and its own rights.
+        make_again(&f, account("alice", "active", "user", "free")).await;
+        assert!(!check().await.unwrap().admitted(), "the owner is disabled");
+    }
+
+    #[tokio::test]
+    async fn a_kept_look_never_refuses_what_is_right_now() {
+        // A visitor becomes a registered user under the same id, then registration closes.
+        let f = Fixture::new().await;
+        f.add_guest_tier();
+        let repo = f.repo();
+        let check = || repo.live_access("alice", "shared_default");
+        save(
+            &f,
+            account("alice", "active", "guest", crate::ANONYMOUS_TIER),
+        )
+        .await;
+        assert_eq!(check().await.unwrap().principal.role, crate::Role::Guest);
+        assert!(account_looks::is_kept(&f.accounts, "alice", Some("admin")));
+        save(&f, account("alice", "active", "user", "free")).await;
+        let mut policy = repo.read_access_policy().unwrap();
+        policy["registration"] = json!("restricted");
+        repo.write_access_policy(&policy).unwrap();
+        assert!(check().await.unwrap().admitted());
+
+        // A record nobody can use, kept and then repaired: its tier does not exist, or it cannot
+        // be opened.
+        let pair = ("alice", Some("admin"));
+        let tier = f.codec.seal(&account("alice", "active", "user", "none"));
+        for damaged in [tier.unwrap(), vec![7; 64]] {
+            sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='alice'")
+                .bind(&damaged)
+                .execute(&f.accounts)
+                .await
+                .unwrap();
+            assert!(check().await.is_err());
+            assert!(account_looks::is_kept(&f.accounts, pair.0, pair.1));
+            save(&f, account("alice", "active", "user", "free")).await;
+            assert!(check().await.unwrap().admitted());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_later_round_starts_from_its_own_reading() {
+        // Two changes disturb two rounds. Before each next round a slower check stores the look
+        // it took before both changes; that must not count as a third change.
+        let f = Fixture::new().await;
+        account_looks::forget(&f.accounts);
+        let old = f
+            .repo()
+            .accounts()
+            .stored_accounts("alice", Some("admin"))
+            .await
+            .unwrap();
+        let slower = || -> Change {
+            let (accounts, old) = (f.accounts.clone(), old.clone());
+            Box::pin(async move {
+                account_looks::keep(&accounts, "alice", Some("admin"), &old);
+            })
+        };
+        let changed = || save(&f, account("alice", "active", "user", "free"));
+        let nothing: Change = Box::pin(async {});
+        let changes = vec![
+            (Read::Application, nothing),
+            (Read::Agent, changed()),
+            (Read::Application, slower()),
+            (Read::Agent, changed()),
+            (Read::Application, slower()),
+        ];
+        assert!(alice_with(&f, false, changes).await.unwrap().admitted());
+    }
+
+    #[tokio::test]
+    async fn a_kept_look_is_no_answer_when_the_accounts_cannot_be_read() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        assert!(repo.live_access("alice", "shared_default").await.is_ok());
+        sqlx::query("ALTER TABLE user_accounts RENAME TO out_of_reach")
+            .execute(&f.accounts)
+            .await
+            .unwrap();
+        assert!(repo.live_access("alice", "shared_default").await.is_err());
+        assert!(repo
+            .agent_authority("alice", "shared_default")
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn only_sealed_records_of_accounts_that_exist_are_kept() {
+        let f = Fixture::new().await;
+        let sealed = || Some(f.codec.seal(&json!({"user_id":"alice"})).unwrap());
+        let look = |caller, owner| webagent_accounts::StoredAccounts { caller, owner };
+        for (caller, owner) in [
+            (None, sealed()),
+            (sealed(), None),
+            (Some(b"{}".to_vec()), sealed()),
+            (sealed(), Some(Vec::new())),
+        ] {
+            account_looks::keep(&f.accounts, "alice", Some("bob"), &look(sealed(), sealed()));
+            assert!(account_looks::is_kept(&f.accounts, "alice", Some("bob")));
+            account_looks::keep(&f.accounts, "alice", Some("bob"), &look(caller, owner));
+            assert!(!account_looks::is_kept(&f.accounts, "alice", Some("bob")));
+        }
+        // A pair with an owner and one without are different pairs.
+        account_looks::keep(&f.accounts, "alice", None, &look(sealed(), None));
+        assert!(account_looks::is_kept(&f.accounts, "alice", None));
+        assert!(!account_looks::is_kept(&f.accounts, "alice", Some("bob")));
+    }
+
     #[test]
     fn credential_binding_rejects_foreign_revoked_and_changed_credentials() {
         let requirement = json!({"kind":"credential_owner","credential_kind":"search"});
@@ -905,13 +1506,13 @@ pub(crate) mod integration_tests {
                 .bind(id)
                 .bind(id)
                 .bind(f.codec.seal(&value).unwrap())
-                .execute(&f.app)
+                .execute(&f.accounts)
                 .await
                 .unwrap();
             sqlx::query("INSERT INTO user_profiles VALUES(?,?)")
                 .bind(id)
                 .bind(f.codec.seal(&json!({"is_admin":false})).unwrap())
-                .execute(&f.app)
+                .execute(&f.accounts)
                 .await
                 .unwrap();
         }
@@ -1005,7 +1606,7 @@ pub(crate) mod integration_tests {
         let bytes = f.codec.seal(&legacy).unwrap();
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='admin'")
             .bind(&bytes)
-            .execute(&f.app)
+            .execute(&f.accounts)
             .await
             .unwrap();
         sqlx::query("DELETE FROM agent_memberships WHERE user_id='admin'")
@@ -1050,13 +1651,13 @@ pub(crate) mod integration_tests {
             .is_none());
         let stable: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id='admin'")
-                .fetch_one(&f.app)
+                .fetch_one(&f.accounts)
                 .await
                 .unwrap();
         repo.migrate_access_v1().await.unwrap();
         let after: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id='admin'")
-                .fetch_one(&f.app)
+                .fetch_one(&f.accounts)
                 .await
                 .unwrap();
         assert_eq!(stable, after);
@@ -1093,7 +1694,10 @@ pub(crate) mod integration_tests {
     async fn legacy_memberships_lose_their_reference_to_the_account_table() {
         let f = Fixture::new().await;
         let repo = f.repo();
+        // The old layout: the accounts beside the memberships, in the application database.
         sqlx::raw_sql("PRAGMA foreign_keys=ON; DROP TABLE agent_memberships;
+            CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY);
+            INSERT INTO user_accounts VALUES('admin'),('alice');
             CREATE TABLE agent_memberships(user_id TEXT NOT NULL REFERENCES user_accounts(user_id),agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));
             INSERT INTO agent_memberships VALUES('admin','shared_default',x'01'),('alice','agent_b',x'02');")
             .execute(&f.app).await.unwrap();

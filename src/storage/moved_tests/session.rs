@@ -21,6 +21,7 @@ mod tests {
             expected_revision: revision,
             title: title.map(str::to_owned),
             pinned,
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         }
@@ -1449,6 +1450,160 @@ mod tests {
         assert_eq!(active["session"]["metadata_revision"], 2);
     }
 
+    /// Settling is a normal metadata patch with expected-revision checks; Main Chat refuses it.
+    #[tokio::test]
+    async fn session_settled_mark_patches_and_main_chat_refuses() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","title":"T","created_at":100}),
+            )
+            .await
+            .unwrap();
+        let settled = |request: &str, revision: u64, value: bool| SessionPatch {
+            settled: Some(value),
+            ..patch(request, revision, None, None)
+        };
+        assert!(settled("v", 0, true).validate().is_ok());
+        assert!(SessionPatch {
+            settled: None,
+            ..patch("empty", 0, None, None)
+        }
+        .validate()
+        .is_err());
+        assert_eq!(
+            store.session_read_summary("s").await.unwrap()["settled"],
+            false
+        );
+        let SessionPatchOutcome::Saved(marked) = store
+            .patch_session("s", &settled("settle", 0, true))
+            .await
+            .unwrap()
+        else {
+            panic!("settle failed")
+        };
+        assert_eq!(marked["session"]["settled"], true);
+        assert_eq!(marked["session"]["metadata_revision"], 1);
+        assert!(matches!(
+            store
+                .patch_session("s", &settled("stale", 0, false))
+                .await
+                .unwrap(),
+            SessionPatchOutcome::Conflict("Session metadata revision changed")
+        ));
+        let SessionPatchOutcome::Saved(open) = store
+            .patch_session("s", &settled("unsettle", 1, false))
+            .await
+            .unwrap()
+        else {
+            panic!("un-settle failed")
+        };
+        assert_eq!(open["session"]["settled"], false);
+        assert_eq!(open["session"]["metadata_revision"], 2);
+        store
+            .put(
+                "session:main",
+                &json!({"id":"main","agent_id":"shared_default","title":"Main Chat",
+                    "created_at":100,"main_chat":true,"main_chat_agent_id":"shared_default"}),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .patch_session("main", &settled("main", 0, true))
+                .await
+                .unwrap(),
+            SessionPatchOutcome::Conflict("Main Chat cannot be settled")
+        ));
+        assert_eq!(
+            store.session_read_summary("main").await.unwrap()["settled"],
+            false
+        );
+    }
+
+    /// Archived sessions accept only the settled mark; un-archiving keeps the mark.
+    #[tokio::test]
+    async fn archived_session_accepts_only_the_settled_patch() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","title":"T","created_at":100}),
+            )
+            .await
+            .unwrap();
+        let SessionPatchOutcome::Saved(archived) = store
+            .lifecycle_session("s", &lifecycle("archive", 0), false)
+            .await
+            .unwrap()
+        else {
+            panic!("archive failed")
+        };
+        assert_eq!(archived["session"]["status"], "archived");
+        assert_eq!(archived["session"]["settled"], false);
+        let settled = |request: &str, revision: u64, value: bool| SessionPatch {
+            settled: Some(value),
+            ..patch(request, revision, None, None)
+        };
+        assert!(settled("settled-only", 1, true).settled_only());
+        assert!(!patch("title", 1, Some("Renamed"), None).settled_only());
+        let dismissed = SessionPatch {
+            flag_dismissed: Some(true),
+            flag_run_id: Some("run-1".into()),
+            ..patch("flag", 1, None, None)
+        };
+        assert!(!dismissed.settled_only());
+        for request in [
+            patch("archived-title", 1, Some("Renamed"), None),
+            patch("archived-pin", 1, None, Some(true)),
+            dismissed,
+        ] {
+            assert!(matches!(
+                store.patch_session("s", &request).await.unwrap(),
+                SessionPatchOutcome::Conflict("Session is archived")
+            ));
+        }
+        let SessionPatchOutcome::Saved(marked) = store
+            .patch_session("s", &settled("settle", 1, true))
+            .await
+            .unwrap()
+        else {
+            panic!("settling an archived session failed")
+        };
+        assert_eq!(marked["session"]["status"], "archived");
+        assert_eq!(marked["session"]["settled"], true);
+        assert_eq!(marked["session"]["metadata_revision"], 2);
+        let SessionPatchOutcome::Saved(unsettled) = store
+            .patch_session("s", &settled("unsettle", 2, false))
+            .await
+            .unwrap()
+        else {
+            panic!("un-settling an archived session failed")
+        };
+        assert_eq!(unsettled["session"]["status"], "archived");
+        assert_eq!(unsettled["session"]["settled"], false);
+        let SessionPatchOutcome::Saved(_) = store
+            .patch_session("s", &settled("settle-again", 3, true))
+            .await
+            .unwrap()
+        else {
+            panic!("settling an archived session failed")
+        };
+        let SessionPatchOutcome::Saved(restored) = store
+            .lifecycle_session("s", &lifecycle("unarchive", 4), true)
+            .await
+            .unwrap()
+        else {
+            panic!("unarchive failed")
+        };
+        assert_eq!(restored["session"]["status"], "active");
+        assert_eq!(restored["session"]["settled"], true);
+        assert_eq!(restored["session"]["metadata_revision"], 5);
+    }
+
     #[tokio::test]
     async fn an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag() {
         let root = tempfile::tempdir().unwrap();
@@ -1624,7 +1779,7 @@ mod tests {
                     .seal(&json!({"user_id":"other","username":"other"}))
                     .unwrap(),
             )
-            .execute(&store.app_pool)
+            .execute(&store.accounts_pool)
             .await
             .unwrap();
         let other = store.for_user("other").await.unwrap();
@@ -1771,7 +1926,7 @@ mod tests {
                     .seal(&json!({"user_id":"other", "username":"other"}))
                     .unwrap(),
             )
-            .execute(&store.app_pool)
+            .execute(&store.accounts_pool)
             .await
             .unwrap();
         let other = store.for_user("other").await.unwrap();

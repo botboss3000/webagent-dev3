@@ -127,6 +127,7 @@ impl<
         let agent = AgentMetadata::for_agent(records, agent_id).await.ok();
         let mut vector = super::revision_shadow::RevisionVector::read(
             records.application_pool(),
+            records.accounts_pool(),
             records.models_pool(),
             |owner: String| async move { records.owner_models_pool(&owner).await },
             records.user_pool(),

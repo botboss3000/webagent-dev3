@@ -430,7 +430,7 @@ mod tests {
         let key = format!("auth:{}", digest(&json!(token)));
         let account = app.store.account_by_id("admin").await.unwrap().unwrap();
         let doc = json!({"user_id":"admin","generation":account["generation"],"expires":now()+3600,"csrf":"fixture"});
-        app.store.put(&key, &doc).await.unwrap();
+        app.store.put_account_doc(&key, &doc).await.unwrap();
         let mut identity = doc;
         identity["_auth_key"] = json!(key);
         identity["_user_id"] = json!("admin");
@@ -599,7 +599,7 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::GONE);
         app.store
-            .delete(identity["_auth_key"].as_str().unwrap())
+            .delete_account_doc(identity["_auth_key"].as_str().unwrap())
             .await
             .unwrap();
         assert!(!valid(&app, &identity).await);
@@ -624,7 +624,7 @@ mod tests {
         account["tier_id"] = json!("free");
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='admin'")
             .bind(app.store.seal(&account).unwrap())
-            .execute(&app.store.app_pool)
+            .execute(&app.store.accounts_pool)
             .await
             .unwrap();
         assert!(!valid(&app, &identity).await);

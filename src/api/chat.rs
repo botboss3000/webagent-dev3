@@ -475,6 +475,7 @@ pub(crate) async fn events(
                         summary["flag"],
                         summary["flag_run_id"],
                         summary["flag_dismissed"],
+                        summary["settled"],
                         summary["notification"],
                         people,
                         help,
@@ -1097,7 +1098,7 @@ mod stream_notice_detail_tests {
             .bind("member")
             .bind("member")
             .bind(app.store.seal(&account).unwrap())
-            .execute(&app.store.app_pool)
+            .execute(&app.store.accounts_pool)
             .await
             .unwrap();
         app.store

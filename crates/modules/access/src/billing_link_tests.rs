@@ -381,7 +381,7 @@ async fn store(tier: &str) -> Fixture {
     guest["tier_id"] = json!(crate::ANONYMOUS_TIER);
     sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='guest_test'")
         .bind(f.codec.seal(&guest).unwrap())
-        .execute(&f.app)
+        .execute(&f.accounts)
         .await
         .unwrap();
     if tier != FREE_TIER {
@@ -429,8 +429,15 @@ async fn agent(f: &Fixture, id: &str, owner: &str) {
 }
 
 async fn access(f: &Fixture, user: &str, agent: &str) -> crate::authority::LiveAccess {
-    let repo: Repository<'_, Codec> =
-        Repository::new(f.root.path(), &f.app, &f.agent, agent, user, &f.codec);
+    let repo: Repository<'_, Codec> = Repository::new(
+        f.root.path(),
+        &f.app,
+        &f.accounts,
+        &f.agent,
+        agent,
+        user,
+        &f.codec,
+    );
     repo.live_access(user, agent).await.unwrap()
 }
 
@@ -599,7 +606,7 @@ async fn changes(f: &Fixture) -> Vec<Change> {
     sqlx::query_as(
         "SELECT change,user_id,tier,source,grant_until,paid_until,since FROM tier_changes ORDER BY change",
     )
-    .fetch_all(&f.app)
+    .fetch_all(&f.accounts)
     .await
     .unwrap()
 }
@@ -614,7 +621,9 @@ fn plus(until: u64, reference: &str) -> PaidSource {
 }
 
 async fn newest_change(f: &Fixture) -> i64 {
-    webagent_accounts::newest_tier_change(&f.app).await.unwrap()
+    webagent_accounts::newest_tier_change(&f.accounts)
+        .await
+        .unwrap()
 }
 
 async fn written(f: &Fixture) -> (i64, i64, Value) {
@@ -629,7 +638,7 @@ async fn written(f: &Fixture) -> (i64, i64, Value) {
 #[tokio::test]
 async fn ended_grants_are_changes_of_their_own_with_their_own_ends_and_only_once() {
     let f = store("free").await;
-    webagent_accounts::keep_tier_changes(&f.app, 0)
+    webagent_accounts::keep_tier_changes(&f.accounts, 0)
         .await
         .unwrap();
     let start = unix_now();
@@ -676,7 +685,7 @@ async fn ended_grants_are_changes_of_their_own_with_their_own_ends_and_only_once
 #[tokio::test]
 async fn a_change_over_an_ended_grant_notes_the_end_first() {
     let f = store("free").await;
-    webagent_accounts::keep_tier_changes(&f.app, 0)
+    webagent_accounts::keep_tier_changes(&f.accounts, 0)
         .await
         .unwrap();
     let repo = f.repo();
@@ -696,7 +705,7 @@ async fn a_change_over_an_ended_grant_notes_the_end_first() {
     stale["paid"]["until"] = json!(passed);
     sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='alice'")
         .bind(repo.seal(&stale).unwrap())
-        .execute(&f.app)
+        .execute(&f.accounts)
         .await
         .unwrap();
     repo.update_account_access("alice", revision().await, AccountStatus::Active, "max")
@@ -796,7 +805,7 @@ async fn the_tier_index_is_brought_in_line_or_left_alone() {
         "UPDATE account_tiers SET paid_tier=NULL WHERE user_id='alice';
         INSERT INTO account_tiers(user_id,tier_id,admin_tier) VALUES('gone','plus','plus'),('guest_test','plus','plus');",
     )
-    .execute(&f.app)
+    .execute(&f.accounts)
     .await
     .unwrap();
     repo.reconcile_account_tiers().await.unwrap();
@@ -806,7 +815,7 @@ async fn the_tier_index_is_brought_in_line_or_left_alone() {
     assert_eq!(rows[1].since, None);
     // Empty: filled again. No change is noted by any of it.
     sqlx::query("DELETE FROM account_tiers")
-        .execute(&f.app)
+        .execute(&f.accounts)
         .await
         .unwrap();
     repo.reconcile_account_tiers().await.unwrap();
@@ -817,7 +826,7 @@ async fn the_tier_index_is_brought_in_line_or_left_alone() {
         "DELETE FROM account_tiers WHERE user_id='admin';
         UPDATE user_accounts SET value=x'00' WHERE user_id='guest_test';",
     )
-    .execute(&f.app)
+    .execute(&f.accounts)
     .await
     .unwrap();
     assert!(repo.reconcile_account_tiers().await.is_err());
@@ -828,7 +837,7 @@ async fn the_tier_index_is_brought_in_line_or_left_alone() {
 async fn starting_again_keeps_what_billing_left() {
     let f = store("free").await;
     set_link(&f, "newest_change=7,first_connected_at=3").await;
-    schema(&f.app).await.unwrap();
+    schema(&f.app, &f.accounts).await.unwrap();
     assert_eq!(newest_change(&f).await, 7);
     assert!(!f.repo().can_buy("alice").await.unwrap());
     let offers = json!({"test_mode":true,"offers":[{"code":"plus"}],"buyers":["alice"]});
@@ -882,4 +891,84 @@ fn some_models_are_for_administrators_only() {
         let administrator = rule("administrator", None, None, &link, None);
         assert!(!administrator.closes(true, true));
     }
+}
+
+#[tokio::test]
+async fn a_kept_look_never_gives_old_facts_about_bridges_or_administrators() {
+    use crate::account_looks::is_kept;
+    use crate::authority::between_reads::{Change, Read, CHANGES};
+    let f = store("free").await;
+    agent(&f, "hers", "alice").await;
+    let free = f.repo().account_by_id("alice").await.unwrap().unwrap();
+    f.repo()
+        .update_account_access("alice", 1, AccountStatus::Active, ADMINISTRATOR_TIER)
+        .await
+        .unwrap();
+    let administrator = f.repo().account_by_id("alice").await.unwrap().unwrap();
+    // Saves the payer's account and whether billing is on, as another process would.
+    let save = |account: &Value, billing: bool| -> Change {
+        let (accounts, app) = (f.accounts.clone(), f.app.clone());
+        let sealed = f.codec.seal(account).unwrap();
+        Box::pin(async move {
+            sqlx::query("UPDATE billing_link SET switched_on=? WHERE id=1")
+                .bind(billing)
+                .execute(&app)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='alice'")
+                .bind(sealed)
+                .execute(&accounts)
+                .await
+                .unwrap();
+        })
+    };
+    let charge = || -> Change {
+        let app = f.app.clone();
+        Box::pin(async move {
+            sqlx::query("UPDATE billing_link SET switched_on=1 WHERE id=1")
+                .execute(&app)
+                .await
+                .unwrap();
+        })
+    };
+    // Whether the payer is an administrator, and whether bridge models are closed.
+    let facts = || async {
+        let catalog = access(&f, "admin", "hers").await.owner_catalog;
+        // The next check starts from this one's last look.
+        assert!(is_kept(&f.accounts, "admin", Some("alice")));
+        (catalog.administrator, catalog.bridges_closed)
+    };
+    let during = |read: Read, change: Change| {
+        let changes = std::cell::RefCell::new(vec![(read, change)]);
+        CHANGES.scope(changes, async {
+            let facts = facts().await;
+            CHANGES.with(|left| assert!(left.borrow().is_empty(), "the change was not made"));
+            facts
+        })
+    };
+    set_link(&f, CHARGING).await;
+    set_link(&f, "switched_on=0").await;
+    assert_eq!(facts().await, (true, false));
+
+    // Both between two checks.
+    save(&free, true).await;
+    assert_eq!(facts().await, (false, true));
+
+    // No administrator any more after the first look: a second round.
+    save(&administrator, false).await;
+    assert_eq!(facts().await, (true, false));
+    let change = save(&free, false);
+    assert_eq!(during(Read::Agent, change).await, (false, false));
+
+    // Charging starts just after billing was read: true at that read, and the next check knows.
+    save(&administrator, false).await;
+    assert_eq!(facts().await, (true, false));
+    assert_eq!(during(Read::Application, charge()).await, (true, false));
+    assert_eq!(facts().await, (true, true));
+
+    // Both just after billing was read: the second round reads both again.
+    save(&administrator, false).await;
+    assert_eq!(facts().await, (true, false));
+    let change = save(&free, true);
+    assert_eq!(during(Read::Application, change).await, (false, true));
 }

@@ -967,7 +967,7 @@ mod tests {
     async fn cookie(app: &App, user: &str) -> String {
         let account = app.store.account_by_id(user).await.unwrap().unwrap();
         let token = crate::uuid();
-        app.store.put(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":user,"csrf":"fixture","expires":crate::now()+3600,"generation":account["generation"]})).await.unwrap();
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":user,"csrf":"fixture","expires":crate::now()+3600,"generation":account["generation"]})).await.unwrap();
         format!("v3_session={token}")
     }
     fn request(

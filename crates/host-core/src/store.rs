@@ -22,6 +22,9 @@ use webagent_storage::routing::Planes;
 #[derive(Clone)]
 pub struct StoreCore {
     pub app_pool: SqlitePool,
+    /// The account records (`webagent_accounts::Repository`). The same pool as `app_pool` until
+    /// the accounts have a file of their own; never use it for anything else.
+    pub accounts_pool: SqlitePool,
     pub pool: SqlitePool,
     pub agent_pool: SqlitePool,
     /// The Model Catalog's own database (`db/models.db`) and its data key.
@@ -169,9 +172,11 @@ impl StoreCore {
         format!("{}:{sid}", self.user_id)
     }
 
-    /// Reject document access naming an agent other than this handle owns.
+    /// Reject document access naming an agent other than this handle owns, or a record that
+    /// only Accounts may read and write.
     #[inline]
     pub fn validate_agent_doc_key(&self, key: &str) -> Result<()> {
+        webagent_storage::routing::refuse_account_key(key)?;
         webagent_storage::routing::validate_agent_doc_key(&self.agent_id, key)
     }
 

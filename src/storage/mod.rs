@@ -2103,7 +2103,7 @@ mod tests {
                     .seal(&json!({"user_id":"other","username":"other"}))
                     .unwrap(),
             )
-            .execute(&store.app_pool)
+            .execute(&store.accounts_pool)
             .await
             .unwrap();
         let other = store.for_user("other").await.unwrap();

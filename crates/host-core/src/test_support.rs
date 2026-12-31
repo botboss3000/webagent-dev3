@@ -41,6 +41,7 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
             .expect("fixture models database");
     StoreCore {
         app_pool,
+        accounts_pool: open("accounts.db", true, false).await,
         models_pool,
         models_cipher,
         user_models: Arc::default(),
@@ -59,5 +60,35 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
         context_cache: Arc::new(Mutex::new(ContextCache::new(16))),
         context_gate: Arc::default(),
         plane_use: None,
+    }
+}
+
+/// Tests make and look at sign-in records directly; the general record functions refuse them.
+impl StoreCore {
+    /// Saves the accounts' record `key` as Accounts stores it.
+    pub async fn put_account_doc(
+        &self,
+        key: &str,
+        value: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        assert!(webagent_storage::routing::is_account_key(key), "{key}");
+        let sealed = self.seal(value)?;
+        let mut connection = self.accounts_pool.acquire().await?;
+        webagent_storage::docs::upsert(&mut connection, key, &sealed).await
+    }
+
+    /// The accounts' record `key`, `None` when there is none.
+    pub async fn account_doc(&self, key: &str) -> anyhow::Result<Option<serde_json::Value>> {
+        assert!(webagent_storage::routing::is_account_key(key), "{key}");
+        let mut connection = self.accounts_pool.acquire().await?;
+        let sealed = webagent_storage::docs::read(&mut connection, key).await?;
+        sealed.map(|sealed| self.unseal(&sealed)).transpose()
+    }
+
+    /// Removes the accounts' record `key`.
+    pub async fn delete_account_doc(&self, key: &str) -> anyhow::Result<()> {
+        assert!(webagent_storage::routing::is_account_key(key), "{key}");
+        let mut connection = self.accounts_pool.acquire().await?;
+        webagent_storage::docs::remove(&mut connection, key).await
     }
 }

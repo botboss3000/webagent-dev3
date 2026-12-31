@@ -26,9 +26,15 @@ fn state(state: State) -> Heard {
 async fn connected() -> Fixture {
     let f = Fixture::new().await;
     follow(&f.app, &settings(true), NOW - DAY).await.unwrap();
-    greeted(&f.app, &f.app, "b_1", &state(State::Charging), NOW - DAY)
-        .await
-        .unwrap();
+    greeted(
+        &f.app,
+        &f.accounts,
+        "b_1",
+        &state(State::Charging),
+        NOW - DAY,
+    )
+    .await
+    .unwrap();
     f
 }
 
@@ -75,9 +81,15 @@ async fn an_outage_keeps_its_beginning_until_a_greeting() {
     lost(&f.app, NOW + 500).await.unwrap();
     follow(&f.app, &settings(true), NOW + 500).await.unwrap();
     assert_eq!(clock(&f).await, Some(NOW));
-    greeted(&f.app, &f.app, "b_1", &state(State::Charging), NOW + 900)
-        .await
-        .unwrap();
+    greeted(
+        &f.app,
+        &f.accounts,
+        "b_1",
+        &state(State::Charging),
+        NOW + 900,
+    )
+    .await
+    .unwrap();
     assert_eq!(clock(&f).await, None);
     assert_eq!(confirmed(&f.app)().await.unwrap(), Some(0));
 }
@@ -114,7 +126,7 @@ async fn switching_off_and_on_starts_every_clock_now() {
     // Reached: the call from before counts from the moment of switching on.
     greeted(
         &f.app,
-        &f.app,
+        &f.accounts,
         "b_1",
         &state(State::Charging),
         NOW + DAY + 60,
@@ -145,14 +157,20 @@ async fn a_position_moves_with_its_call_and_a_restore_starts_over_without_an_old
     // With everything read, it counts from now, also after more greetings.
     assert!(confirm(&f.app, 3, Some("c_3"), NOW).await.unwrap());
     assert_eq!(clock(&f).await, None);
-    greeted(&f.app, &f.app, "b_2", &state(State::Charging), NOW + 5)
+    greeted(&f.app, &f.accounts, "b_2", &state(State::Charging), NOW + 5)
         .await
         .unwrap();
     assert_eq!(clock(&f).await, Some(NOW + 5));
     lost(&f.app, NOW + 100).await.unwrap();
-    greeted(&f.app, &f.app, "b_3", &state(State::Charging), NOW + 200)
-        .await
-        .unwrap();
+    greeted(
+        &f.app,
+        &f.accounts,
+        "b_3",
+        &state(State::Charging),
+        NOW + 200,
+    )
+    .await
+    .unwrap();
     assert_eq!(clock(&f).await, Some(NOW + 5));
 }
 
@@ -197,7 +215,9 @@ async fn answers_are_remembered_and_the_revision_only_rises() {
         charging_since: Some(None),
         ..state(State::Waiting)
     };
-    greeted(&f.app, &f.app, "b_9", &new, NOW).await.unwrap();
+    greeted(&f.app, &f.accounts, "b_9", &new, NOW)
+        .await
+        .unwrap();
     let other = standing(&f.app).await.unwrap();
     assert_eq!((other.prices_revision, other.charging_since), (1, None));
 }
@@ -229,7 +249,7 @@ async fn changes_are_kept_before_the_first_connection_is_stored() {
     follow(&f.app, &settings(true), NOW).await.unwrap();
     let kept = || async {
         sqlx::query_scalar::<_, bool>("SELECT kept FROM tier_change_counter")
-            .fetch_one(&f.app)
+            .fetch_one(&f.accounts)
             .await
             .unwrap()
     };
@@ -242,7 +262,9 @@ async fn changes_are_kept_before_the_first_connection_is_stored() {
     .await
     .unwrap();
     let heard = state(State::Waiting);
-    assert!(greeted(&f.app, &f.app, "b_1", &heard, NOW).await.is_err());
+    assert!(greeted(&f.app, &f.accounts, "b_1", &heard, NOW)
+        .await
+        .is_err());
     let link = standing(&f.app).await.unwrap().link;
     assert_eq!(link.first_connected_at, None);
     assert!(kept().await);
@@ -250,7 +272,7 @@ async fn changes_are_kept_before_the_first_connection_is_stored() {
         .execute(&f.app)
         .await
         .unwrap();
-    greeted(&f.app, &f.app, "b_1", &heard, NOW + 1)
+    greeted(&f.app, &f.accounts, "b_1", &heard, NOW + 1)
         .await
         .unwrap();
     let link = standing(&f.app).await.unwrap().link;

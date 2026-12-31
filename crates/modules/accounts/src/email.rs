@@ -122,7 +122,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     ) -> anyhow::Result<()> {
         let key = self.address_lookup_key().await?;
         let lookup = crate::address_lookup::lookup_with(&key, address);
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(user_id)
             .fetch_one(&mut *tx)
@@ -215,7 +215,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         now: i64,
     ) -> anyhow::Result<Option<(String, Change)>> {
         let key = self.address_lookup_key().await?;
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let Some((user_id, bound)) =
             account_tokens::consume(&mut tx, token, VERIFY_EMAIL, now).await?
         else {
@@ -317,7 +317,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// Remove the verified address and any waiting link (`auth_epoch` +1). The removed
     /// address is warned first, in the same transaction. True when there was one.
     pub async fn remove_email(&self, user_id: &str, now: i64) -> anyhow::Result<bool> {
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(user_id)
             .fetch_one(&mut *tx)
@@ -410,7 +410,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
 
     async fn waiting(&self, user_id: &str, now: i64) -> anyhow::Result<Option<Waiting>> {
-        let mut conn = self.app_pool.acquire().await?;
+        let mut conn = self.accounts.acquire().await?;
         self.waiting_link(&mut conn, user_id, now).await
     }
 }
@@ -547,7 +547,7 @@ async fn confirmed_strictly<C: RecordCodec, H: Host>(
     user: &str,
     now: u64,
 ) -> Result<(), Error> {
-    if crate::account_rows::has_second_factor(repo.app_pool, user).await? {
+    if crate::account_rows::has_second_factor(repo.accounts, user).await? {
         match crate::second_factor::fresh(repo, doc, user, now).await {
             Err(Error::Public(status, _)) if status == StatusCode::FORBIDDEN => {
                 return Err(public(StatusCode::FORBIDDEN, CONFIRM_BOTH));
@@ -767,7 +767,7 @@ pub async fn admin_show<C: RecordCodec, H: Host>(
         .is_i64()
         .then(|| account["email"].clone())
         .unwrap_or(Value::Null);
-    let mut tx = repo.app_pool.begin().await.map_err(anyhow::Error::from)?;
+    let mut tx = repo.accounts.begin().await.map_err(anyhow::Error::from)?;
     crate::repository::audit(
         &mut tx,
         repo,

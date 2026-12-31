@@ -1047,6 +1047,7 @@ mod acceptance_tests {
             expected_revision: claimed["metadata_revision"].as_u64().unwrap(),
             title: Some("My Garden".into()),
             pinned: None,
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };
@@ -1260,7 +1261,7 @@ mod route_tests {
         app.message_api_token_hash = crate::api::message_api_token_hash(machine_token).unwrap();
         let token = uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -1324,6 +1325,7 @@ mod route_tests {
             expected_revision: 0,
             title: None,
             pinned: Some(true),
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };
@@ -1341,6 +1343,7 @@ mod route_tests {
             expected_revision: 1,
             title: Some("New chat".into()),
             pinned: None,
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };
@@ -1377,7 +1380,7 @@ mod metadata_event_tests {
         let sid = created["id"].as_str().unwrap();
         let token = uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
             )
@@ -1408,6 +1411,7 @@ mod metadata_event_tests {
             expected_revision: 0,
             title: Some("Saved Name".into()),
             pinned: None,
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };

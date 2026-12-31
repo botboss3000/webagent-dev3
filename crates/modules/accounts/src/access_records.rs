@@ -4,6 +4,14 @@ use anyhow::{anyhow, ensure, Result};
 use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
 
+/// Two accounts as they are stored. Every save encrypts a record afresh, so two equal readings
+/// mean that neither record was saved, removed or made again between them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredAccounts {
+    pub caller: Option<Vec<u8>>,
+    pub owner: Option<Vec<u8>>,
+}
+
 /// A write transaction on the database that holds the accounts. Its connection is private to this
 /// crate, so nothing but account records can be written in it. No `Deref` and no public field:
 /// either would let a caller put app.db statements here. Dropping it undoes its writes.
@@ -73,12 +81,12 @@ pub(crate) fn state(value: &Value) -> Value {
 }
 impl<C: RecordCodec> Repository<'_, C> {
     pub async fn begin(&self) -> Result<AccountTransaction> {
-        Ok(AccountTransaction(self.app_pool.begin().await?))
+        Ok(AccountTransaction(self.accounts.begin().await?))
     }
     /// Takes the write lock first: for a transaction that reads before it writes (#743).
     pub async fn begin_immediate(&self) -> Result<AccountTransaction> {
         Ok(AccountTransaction(
-            self.app_pool.begin_with("BEGIN IMMEDIATE").await?,
+            self.accounts.begin_with("BEGIN IMMEDIATE").await?,
         ))
     }
     /// One account audit row in the caller's account transaction.
@@ -90,10 +98,28 @@ impl<C: RecordCodec> Repository<'_, C> {
     ) -> Result<()> {
         crate::repository::audit(&mut tx.0, self, kind, payload).await
     }
-    /// [`Self::account_state`] of a record the caller read itself (the `value` column of
-    /// `user_accounts`), so that read can share one statement with other reads.
-    pub fn account_state_of(&self, blob: &[u8]) -> Result<Value> {
-        Ok(state(&self.unseal(blob)?))
+    /// The stored accounts of a caller and an agent's owner, as one moment of the database
+    /// (one statement, nothing decrypted). An unreadable database is an error.
+    pub async fn stored_accounts(
+        &self,
+        caller: &str,
+        owner: Option<&str>,
+    ) -> Result<StoredAccounts> {
+        let (caller, owner) = sqlx::query_as(
+            "SELECT (SELECT value FROM user_accounts WHERE user_id=?1),
+                (SELECT value FROM user_accounts WHERE user_id=?2)",
+        )
+        .bind(caller)
+        .bind(owner)
+        .fetch_one(self.accounts)
+        .await?;
+        Ok(StoredAccounts { caller, owner })
+    }
+    /// [`Self::account_state`] of an account read by [`Self::stored_accounts`].
+    pub fn stored_state(&self, stored: Option<&[u8]>) -> Result<Option<Value>> {
+        stored
+            .map(|stored| Ok(state(&self.unseal(stored)?)))
+            .transpose()
     }
     pub async fn account_state(&self, id: &str) -> Result<Option<Value>> {
         Ok(self.account_by_id(id).await?.as_ref().map(state))
@@ -103,14 +129,14 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_accounts WHERE user_id=?)")
                 .bind(id)
-                .fetch_one(self.app_pool)
+                .fetch_one(self.accounts)
                 .await?,
         )
     }
     pub async fn all_user_ids(&self) -> Result<Vec<String>> {
         Ok(
             sqlx::query_scalar("SELECT user_id FROM user_accounts ORDER BY user_id")
-                .fetch_all(self.app_pool)
+                .fetch_all(self.accounts)
                 .await?,
         )
     }
@@ -119,7 +145,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn account_list_version(&self) -> Result<(i64, i64)> {
         Ok(
             sqlx::query_as("SELECT count(*),coalesce(max(rowid),0) FROM user_accounts")
-                .fetch_one(self.app_pool)
+                .fetch_one(self.accounts)
                 .await?,
         )
     }
@@ -130,7 +156,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             "SELECT user_id FROM user_accounts \
              WHERE username=user_id AND is_test_account=0 AND user_id<>'admin'",
         )
-        .fetch_all(self.app_pool)
+        .fetch_all(self.accounts)
         .await?)
     }
     pub async fn list_account_states(&self) -> Result<Vec<Value>> {
@@ -146,7 +172,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub(crate) async fn list_account_records(&self) -> Result<Vec<Value>> {
         let blobs: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM user_accounts ORDER BY username LIMIT 1000")
-                .fetch_all(self.app_pool)
+                .fetch_all(self.accounts)
                 .await?;
         blobs.iter().map(|blob| self.unseal(blob)).collect()
     }

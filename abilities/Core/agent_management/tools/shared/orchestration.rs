@@ -105,6 +105,7 @@ fn access(store: &StoreCore) -> Repository<'_, StoreCore> {
     Repository::new(
         &store.root,
         &store.app_pool,
+        &store.accounts_pool,
         &store.agent_pool,
         &store.agent_id,
         &store.user_id,

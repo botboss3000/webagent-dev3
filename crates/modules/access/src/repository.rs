@@ -204,24 +204,56 @@ pub fn source_of(admin_tier: &str, paid_active: bool) -> &'static str {
     }
 }
 
+/// The events of [`Repository::access_audit`] that account changes write, in the accounts' database.
+const ACCOUNT_EVENTS: &str = "'account_created','account_access_changed','tier_changed',\
+    'profile_updated','password_changed'";
+/// The others, in the application database.
+const OTHER_EVENTS: &str = "'agent_membership_changed','agent_status_changed',\
+    'agent_tool_permissions_changed','agent_tool_callers_changed',\
+    'agent_ability_permissions_changed','outside_connection_created','outside_connection_ended'";
+
+/// The agent's own record names the same owner as the directory.
+fn owner_agrees(agent: &str, owner: &str, metadata: &Value) -> Result<()> {
+    if metadata["owner_id"].as_str() != Some(owner)
+        && !(agent == "shared_default" && owner == "admin" && metadata["owner_id"].is_null())
+    {
+        bail!("Agent owner conflict");
+    }
+    Ok(())
+}
+
 impl<C: RecordCodec> Repository<'_, C> {
+    /// The newest changes of accounts and access, at most `limit` (1 to 200), newest first.
+    ///
+    /// Each database gives its newest entries by their number; time then orders both together
+    /// (equal times: by number, account changes first). So after the clock was set back, a
+    /// recent entry can be missing from the list or stand too low. `seq` numbers the entries of
+    /// one database only: two entries of this list can have the same one, never use it as a key.
     pub async fn access_audit(&self, limit: u32) -> Result<Vec<Value>> {
         if limit == 0 || limit > 200 {
             bail!("Invalid audit limit");
         }
-        let rows = sqlx::query(
-            "SELECT seq,kind,payload FROM events
-            WHERE session_id='' AND kind IN ('account_created',
-                'account_access_changed','tier_changed','agent_membership_changed',
-                'profile_updated','password_changed',
-                'agent_status_changed','agent_tool_permissions_changed',
-                'agent_tool_callers_changed','agent_ability_permissions_changed',
-                'outside_connection_created','outside_connection_ended')
-            ORDER BY seq DESC LIMIT ?",
-        )
-        .bind(limit as i64)
-        .fetch_all(self.app_pool)
-        .await?;
+        let mut rows = Vec::new();
+        for (pool, kinds) in [
+            (self.accounts_pool, ACCOUNT_EVENTS),
+            (self.app_pool, OTHER_EVENTS),
+        ] {
+            rows.extend(
+                sqlx::query(&format!(
+                    "SELECT at,seq,kind,payload FROM events
+                    WHERE session_id='' AND kind IN ({kinds}) ORDER BY seq DESC LIMIT ?"
+                ))
+                .bind(i64::from(limit))
+                .fetch_all(pool)
+                .await?,
+            );
+        }
+        // Two databases number their events apart, so time decides. Events from before the times
+        // were kept come last, by their numbers, which one database gave.
+        rows.sort_by_key(|row| {
+            std::cmp::Reverse((row.get::<Option<i64>, _>("at"), row.get::<i64, _>("seq")))
+        });
+        rows.truncate(limit as usize);
         rows.iter()
             .map(|row| {
                 Ok(
@@ -230,6 +262,42 @@ impl<C: RecordCodec> Repository<'_, C> {
                 )
             })
             .collect()
+    }
+    /// Gives the events of [`Self::access_audit`] their time (`events.at`, Unix milliseconds) in
+    /// both databases. A trigger sets it, so no writer has to know the column.
+    pub(crate) async fn keep_audit_times(&self) -> Result<()> {
+        for (pool, kinds) in [
+            (self.accounts_pool, ACCOUNT_EVENTS),
+            (self.app_pool, OTHER_EVENTS),
+        ] {
+            // The web program and the loop start together: one transaction for look and change.
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+            let there: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name='at')",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if !there {
+                sqlx::query("ALTER TABLE events ADD COLUMN at INTEGER")
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            let name = if kinds == ACCOUNT_EVENTS {
+                "events_time_accounts"
+            } else {
+                "events_time_other"
+            };
+            sqlx::raw_sql(&format!(
+                "CREATE TRIGGER IF NOT EXISTS {name} AFTER INSERT ON events
+                WHEN NEW.session_id='' AND NEW.kind IN ({kinds}) BEGIN
+                UPDATE events SET at=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
+                WHERE seq=NEW.seq; END;"
+            ))
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+        }
+        Ok(())
     }
     /// Set an account's status and tier with no end date (see [`Self::update_account_tier`]).
     pub async fn update_account_access(
@@ -673,33 +741,80 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     pub async fn agent_owner(&self, agent: &str) -> Result<String> {
         self.for_agent(agent).await?;
-        let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
-            .bind(agent)
-            .fetch_one(self.app_pool)
-            .await?;
+        let owner = self.directory_owner(agent).await?;
         let blob: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
             .bind(agent)
             .fetch_one(self.agent_pool)
             .await?;
-        let metadata = self.unseal_agent(&blob)?;
-        if metadata["owner_id"].as_str() != Some(owner.as_str())
-            && !(agent == "shared_default" && owner == "admin" && metadata["owner_id"].is_null())
-        {
-            bail!("Agent owner conflict");
-        }
+        owner_agrees(agent, &owner, &self.unseal_agent(&blob)?)?;
         Ok(owner)
+    }
+    /// The owner the directory names. The agent's own record must name the same one
+    /// ([`Self::agent_and_membership`], [`Self::agent_owner`]) before anything rests on it.
+    pub(crate) async fn directory_owner(&self, agent: &str) -> Result<String> {
+        let owner = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(agent)
+            .fetch_one(self.app_pool)
+            .await?;
+        #[cfg(test)]
+        crate::authority::between_reads::after(crate::authority::between_reads::Read::Application)
+            .await;
+        Ok(owner)
+    }
+    /// The agent's metadata and `user`'s stored membership, read in one statement; refused when
+    /// the agent's record does not name `owner`.
+    pub(crate) async fn agent_and_membership(
+        &self,
+        user: &str,
+        agent: &str,
+        owner: &str,
+    ) -> Result<(Value, Option<Value>)> {
+        if !access::valid_id(user) {
+            bail!("Invalid membership identity");
+        }
+        self.for_agent(agent).await?;
+        let (metadata, membership): (Vec<u8>, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT metadata,
+                (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2)
+            FROM agents WHERE id=?2",
+        )
+        .bind(user)
+        .bind(agent)
+        .fetch_one(self.agent_pool)
+        .await?;
+        let metadata = self.unseal_agent(&metadata)?;
+        owner_agrees(agent, owner, &metadata)?;
+        let membership = membership
+            .map(|membership| self.unseal_agent(&membership))
+            .transpose()?;
+        Ok((metadata, membership))
     }
     pub async fn agent_authority(&self, user: &str, agent: &str) -> Result<Value> {
         if !access::valid_id(user) {
             bail!("Invalid membership identity");
         }
-        let owner = self.agent_owner(agent).await?;
+        self.for_agent(agent).await?;
+        let owner = self.directory_owner(agent).await?;
+        // The accounts before and after the agent's records, as `live_access` reads them, so the
+        // answer was true at one moment.
+        let mut looks = crate::account_looks::Looks::default();
+        let (stored, membership) = loop {
+            let stored = self
+                .look_at_accounts(user, Some(&owner), &mut looks)
+                .await?;
+            let (_, membership) = self.agent_and_membership(user, agent, &owner).await?;
+            if self
+                .accounts_unchanged(&stored, user, Some(&owner), &mut looks)
+                .await?
+            {
+                break (stored, membership);
+            }
+        };
         let account = self
-            .account_by_id(user)
-            .await?
+            .accounts()
+            .stored_state(stored.caller.as_deref())?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let principal = Principal::from_account(&account)?;
-        let membership = self.agent_membership(user, agent).await?;
         if membership.as_ref().is_some_and(|v| {
             v["user_id"] != user
                 || v["agent_id"] != agent
@@ -717,9 +832,9 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .as_ref()
                 .is_some_and(|v| v["agent_administrator"] == true && v["relationship"] == "member");
         // #432: a restricted or missing owner takes the agent from everybody else, appointed
-        // agent administrators included (one owner account read, only for a caller who is not
-        // the owner; the owner's own status already decides through `principal`).
-        let blocked = owner != user && self.owner_block(&owner).await?.is_some();
+        // agent administrators included (asked only for a caller who is not the owner; the
+        // owner's own status already decides through `principal`).
+        let blocked = owner != user && self.stored_owner_block(stored.owner.as_deref())?.is_some();
         Ok(
             json!({"agent_id":agent,"owner_id":owner,"relationship":relationship,
             "revision":membership.as_ref().and_then(|v|v["revision"].as_u64()).unwrap_or(0),
@@ -729,16 +844,6 @@ impl<C: RecordCodec> Repository<'_, C> {
             "can_manage":principal.active() && operator && !blocked,
             "can_use":principal.active() && relationship!=Relationship::Revoked && !blocked}),
         )
-    }
-    /// Whether `owner`'s agents are refused to everyone else ([`crate::authority::owner_block`]),
-    /// reading the owner account; a read error stays an error.
-    pub async fn owner_block(&self, owner: &str) -> Result<Option<crate::authority::AccessBlock>> {
-        let principal = self
-            .account_by_id(owner)
-            .await?
-            .map(|account| Principal::from_account(&account))
-            .transpose()?;
-        Ok(crate::authority::owner_block(principal.as_ref()))
     }
     pub async fn agent_memberships(&self, agent: &str) -> Result<Vec<Value>> {
         self.for_agent(agent).await?;
@@ -1138,7 +1243,8 @@ impl<C: RecordCodec> Repository<'_, C> {
    CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));")
    .execute(self.app_pool).await?;
         self.release_memberships_from_accounts().await?;
-        crate::billing_link::schema(self.app_pool).await
+        self.keep_audit_times().await?;
+        crate::billing_link::schema(self.app_pool, self.accounts_pool).await
     }
     /// Earlier releases tied the legacy memberships to the account table beside them, which a
     /// table in another database cannot be. SQLite drops a reference only with its table, so the

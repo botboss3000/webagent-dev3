@@ -429,6 +429,36 @@ path_arg!(first_message => first_message, String);
 path_arg!(background_task_metadata => background_task_metadata_api, (String,String));
 path_json!(session_undo => undo_session_api, String, crate::store::conversation_history::HistoryRequest);
 path_json!(session_fork => fork_session_api, String, crate::store::conversation_history::HistoryRequest);
+async fn session_patch(
+    Extension(app): Extension<App>,
+    Path(id): Path<String>,
+    Json(body): Json<crate::store::session::SessionPatch>,
+) -> Response {
+    let app = if body.settled_only() {
+        match session_app(app.clone(), &id).await {
+            Ok(app) => Ok(app),
+            Err(error) if error.0 == axum::http::StatusCode::NOT_FOUND => {
+                session_app_lifecycle(app, &id, true).await
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        session_app(app, &id).await
+    };
+    let app = match app {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = guard_owner(&app) {
+        return error.into_response();
+    }
+    if let Err(error) = guard_control(&app, "patch_session_api").await {
+        return error.into_response();
+    }
+    crate::patch_session_api(State(app), Path(id), Json(body))
+        .await
+        .into_response()
+}
 async fn session_lifecycle(
     app: App,
     id: String,
@@ -786,7 +816,6 @@ async fn build_job_stop(
         Err(error) => error.into_response(),
     }
 }
-path_json!(session_patch => patch_session_api, String, crate::store::session::SessionPatch);
 path_arg!(diagnostics => run_diagnostics_api, (String, String));
 path_arg!(progress => run_progress_api, (String, String));
 path_arg!(issues => session_issues_api, String);
@@ -1781,7 +1810,7 @@ mod session_statistics_tests {
             StatusCode::UNAUTHORIZED
         );
         let token = crate::uuid();
-        app.store.put(&format!("auth:{}",crate::digest(&serde_json::json!(token))),
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&serde_json::json!(token))),
             &serde_json::json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let cookie = format!("v3_session={token}");
         for uri in [
@@ -1968,7 +1997,7 @@ mod staff_outside_tests {
             .await
             .unwrap();
         let token = crate::uuid();
-        app.store.put(&format!("auth:{}",crate::digest(&json!(token))),&json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
+        app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let router = crate::router(app);
         for (method, suffix) in [
             ("DELETE", "memories/missing"),
@@ -2006,7 +2035,7 @@ mod followup_route_tests {
         let sid = crate::runtime_tests::conversation(&app).await;
         crate::runtime_tests::queued(&app, &sid).await;
         let token = crate::uuid();
-        app.store.put(&format!("auth:{}", crate::digest(&json!(token))),
+        app.store.put_account_doc(&format!("auth:{}", crate::digest(&json!(token))),
             &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let uri = format!("/api/v3/sessions/{sid}/messages");
         let body = json!({"text":"pending followup must remain outside model history","client_message_id":crate::uuid()});
@@ -2099,7 +2128,7 @@ mod followup_route_tests {
         account["user_id"] = json!("foreign_fixture");
         account["username"] = json!("foreign_fixture");
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('foreign_fixture','foreign_fixture',?)")
-            .bind(app.store.seal(&account).unwrap()).execute(&app.store.app_pool).await.unwrap();
+            .bind(app.store.seal(&account).unwrap()).execute(&app.store.accounts_pool).await.unwrap();
         foreign.store = app.store.for_user("foreign_fixture").await.unwrap();
         assert_eq!(
             followup_delivery(Extension(foreign), Path((sid.clone(), mid)), Json(body))

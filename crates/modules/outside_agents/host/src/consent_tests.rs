@@ -292,7 +292,7 @@ async fn an_administrator_confirms_it_is_them_first() {
         .bind(digest(sign_in))
         .bind(T0)
         .bind(T0 + 600)
-        .execute(&store.app_pool)
+        .execute(&store.accounts_pool)
         .await
         .unwrap();
     };

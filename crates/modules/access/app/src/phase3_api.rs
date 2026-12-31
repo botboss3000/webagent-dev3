@@ -196,20 +196,37 @@ pub async fn deliver_owner_alerts(app: &App, now: u64) -> anyhow::Result<usize> 
     let pool = &app.store.app_pool;
     let mut delivered = 0;
     for owner in webagent_engine::due::passed(pool, webagent_engine::due::OWNER_ALERT, now).await? {
+        // The owner's store is opened before the notices are taken: taken ones are not given
+        // again. An error keeps the due time, so the next round tries again.
+        let store = match app.store.account_by_id(&owner).await {
+            Ok(Some(_)) => app.store.for_user(&owner).await,
+            // The account is gone; nobody is left to tell.
+            Ok(None) => {
+                webagent_engine::due::set(pool, &owner, webagent_engine::due::OWNER_ALERT, None)
+                    .await?;
+                continue;
+            }
+            Err(error) => Err(error),
+        };
+        let store = match store {
+            Ok(store) => store,
+            Err(error) => {
+                tracing::warn!(%error, "Plan notices not written; trying again later");
+                continue;
+            }
+        };
         let notices = webagent_engine::usage_ledger::take_owner_alerts(pool, &owner).await?;
-        if let Ok(store) = app.store.for_user(&owner).await {
-            for (kind, level, limit) in notices {
-                let (base, agent) = kind.split_once('@').unwrap_or((kind.as_str(), ""));
-                let name = agent_name(app, agent).await;
-                if let Some(text) =
-                    webagent_engine::usage_ledger::alert_text(&kind, level, limit, name.as_deref())
-                {
-                    let severity = if level >= 100 { "warning" } else { "info" };
-                    store
-                        .add_notice(&format!("plan_{base}_{level}"), severity, &text)
-                        .await?;
-                    delivered += 1;
-                }
+        for (kind, level, limit) in notices {
+            let (base, agent) = kind.split_once('@').unwrap_or((kind.as_str(), ""));
+            let name = agent_name(app, agent).await;
+            if let Some(text) =
+                webagent_engine::usage_ledger::alert_text(&kind, level, limit, name.as_deref())
+            {
+                let severity = if level >= 100 { "warning" } else { "info" };
+                store
+                    .add_notice(&format!("plan_{base}_{level}"), severity, &text)
+                    .await?;
+                delivered += 1;
             }
         }
         webagent_engine::due::set(pool, &owner, webagent_engine::due::OWNER_ALERT, None).await?;

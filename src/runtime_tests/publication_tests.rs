@@ -247,7 +247,7 @@ async fn text_attachment_is_saved_once_and_scoped_to_its_session() {
     assert_eq!(saved["text"], "Source fact 42");
     let token = uuid();
     app.store
-        .put(
+        .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
             &json!({"csrf":"fixture","expires":now()+3600,
             "generation":"fixture-generation"}),

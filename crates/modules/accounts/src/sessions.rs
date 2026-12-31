@@ -40,7 +40,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn revoke_session(&self, user: &str, id: &str) -> Result<bool> {
         let rows: Vec<(String, Vec<u8>)> =
             sqlx::query_as("SELECT key,value FROM docs WHERE key LIKE 'auth:%'")
-                .fetch_all(self.app_pool)
+                .fetch_all(self.accounts)
                 .await?;
         for (key, blob) in rows {
             if self.is_sign_in_of(&blob, user, id)? {
@@ -60,7 +60,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     async fn delete_owned_sign_in(&self, key: &str, user: &str, id: &str) -> Result<bool> {
         // Takes the writer before checking ownership, to fence a concurrent replacement.
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(key)
             .fetch_optional(&mut *tx)
@@ -172,7 +172,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
             .bind(auth_key(&token))
             .bind(self.seal(&doc)?)
-            .execute(self.app_pool)
+            .execute(self.accounts)
             .await?;
         Ok(IssuedSession {
             token,
@@ -206,7 +206,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             .bind(self.seal(&doc)?)
             .bind(key)
             .bind(record)
-            .execute(self.app_pool)
+            .execute(self.accounts)
             .await?
             .rows_affected();
         Ok((changed == 1).then_some(length))
@@ -219,7 +219,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let rows: Vec<(String, Vec<u8>)> =
             sqlx::query_as("SELECT key,value FROM docs WHERE key>='auth:' AND key<'auth;'")
-                .fetch_all(self.app_pool)
+                .fetch_all(self.accounts)
                 .await?;
         let mut deleted = 0;
         for (key, blob) in rows {
@@ -228,7 +228,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 deleted += sqlx::query("DELETE FROM docs WHERE key=? AND value=?")
                     .bind(&key)
                     .bind(&blob)
-                    .execute(self.app_pool)
+                    .execute(self.accounts)
                     .await?
                     .rows_affected();
             }
@@ -250,7 +250,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .bind(after.max("auth:"))
         .bind(i64::from(batch.max(1)))
-        .fetch_all(self.app_pool)
+        .fetch_all(self.accounts)
         .await?;
         let next = (rows.len() == batch.max(1) as usize)
             .then(|| rows.last().map(|(key, _)| key.clone()))
@@ -271,7 +271,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 deleted += sqlx::query("DELETE FROM docs WHERE key=? AND value=?")
                     .bind(&key)
                     .bind(&blob)
-                    .execute(self.app_pool)
+                    .execute(self.accounts)
                     .await?
                     .rows_affected();
             }
@@ -283,7 +283,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         if token.len() == 36 {
             let key = auth_key(token);
             self.end_devices(&key, End::SignedOut).await;
-            let mut tx = self.app_pool.begin().await?;
+            let mut tx = self.accounts.begin().await?;
             sqlx::query("DELETE FROM docs WHERE key=?")
                 .bind(&key)
                 .execute(&mut *tx)
@@ -300,7 +300,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub(crate) async fn delete_auth_key(&self, key: &str) -> Result<()> {
         anyhow::ensure!(key.starts_with("auth:"), "Invalid authentication key");
         self.end_devices(key, End::Revoked).await;
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.accounts.begin().await?;
         sqlx::query("DELETE FROM docs WHERE key=?")
             .bind(key)
             .execute(&mut *tx)
@@ -385,7 +385,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// `record` (one indexed read, no decryption); `None` means the remembered identity is
     /// stale or the sign-in ended.
     pub async fn sign_in_epoch(&self, user: &str, key: &str, record: &[u8]) -> Result<Option<i64>> {
-        crate::account_rows::sign_in_epoch(self.app_pool, user, key, record).await
+        crate::account_rows::sign_in_epoch(self.accounts, user, key, record).await
     }
     /// Access page authorization deliberately precedes generation validation in browser middleware.
     pub async fn inspect_session(&self, token: &str, now: u64) -> Result<Option<SessionCandidate>> {
@@ -400,7 +400,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(key)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         let Some(record) = blob else {
             return Ok(None);
@@ -411,7 +411,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let user = document["user_id"].as_str().unwrap_or("admin");
         let Some((blob, auth_epoch)) =
-            crate::account_rows::record_with_epoch(self.app_pool, user).await?
+            crate::account_rows::record_with_epoch(self.accounts, user).await?
         else {
             return Ok(None);
         };
@@ -476,7 +476,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(auth_key(token))
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         blob.as_ref().map(|blob| self.unseal(blob)).transpose()
     }
@@ -488,7 +488,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(key)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.accounts)
             .await?;
         blob.as_ref().map(|blob| self.unseal(blob)).transpose()
     }
@@ -500,7 +500,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
                 .bind(key)
-                .fetch_one(self.app_pool)
+                .fetch_one(self.accounts)
                 .await?,
         )
     }

@@ -417,6 +417,7 @@ mod independent_runtime_io {
             webagent_access::storage::Repository::new(
                 &self.root,
                 &self.app,
+                &self.app,
                 &self.agent,
                 &self.agent_scope,
                 actor,
@@ -424,7 +425,15 @@ mod independent_runtime_io {
             )
         }
         fn models(&self) -> ModelRepository<'_, Self> {
-            ModelRepository::new(&self.root, &self.app, &self.agent, AGENT, OWNER, self)
+            ModelRepository::new(
+                &self.root,
+                &self.app,
+                &self.app,
+                &self.agent,
+                AGENT,
+                OWNER,
+                self,
+            )
         }
     }
     impl RuntimeStorage for Storage {
@@ -870,7 +879,9 @@ mod independent_runtime_io {
                 CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY,username TEXT,value BLOB,auth_epoch INTEGER NOT NULL DEFAULT 0); CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);
                 CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE entitlement_tiers(tier_id TEXT PRIMARY KEY,revision INTEGER,value BLOB);").execute(&app).await.unwrap();
-            webagent_access::billing_link::schema(&app).await.unwrap();
+            webagent_access::billing_link::schema(&app, &app)
+                .await
+                .unwrap();
             sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE owner_admissions(id TEXT PRIMARY KEY); CREATE TABLE loop_commands(command_id TEXT PRIMARY KEY);").execute(&user).await.unwrap();
             sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));").execute(&agent).await.unwrap();
@@ -1002,6 +1013,7 @@ mod independent_runtime_io {
                 root: root.path().to_owned(),
                 user_pool: storage.user.clone(),
                 app_pool: storage.app.clone(),
+                accounts_pool: storage.app.clone(),
                 agent_pool: storage.agent.clone(),
                 owner: OWNER.into(),
                 agent: AGENT.into(),
