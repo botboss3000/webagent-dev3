@@ -1224,6 +1224,29 @@
       "approved_by": "Widget plan R2 widget control+journeys",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-page-address-shown-page",
+      "hint": "Changing app addresses? One without # doesn't say which page shows: at computer width a chat's address shows All sessions, which an agent's signed-in browser may not read. Test it at both widths, also with shared_default's own chats.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/shell/agent-address.js",
+        "web/shell/legacy-url.js",
+        "web/chat/session/address.js",
+        "crates/modules/worker/src/browser/rules.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:c8877e35",
+        "job:a4d5420d"
+      ],
+      "state": "active",
+      "approved_by": "API messaging callback",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
