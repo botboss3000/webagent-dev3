@@ -116,6 +116,22 @@ pub(crate) async fn unread(store: &Store, sid: &str, user: &str, first: i64) -> 
         .await?)
 }
 
+/// The newest message of somebody else that `user` has not read, with `first` from
+/// [`first_shown`]: its seq and who wrote it. No text.
+pub(crate) async fn newest_unread(
+    store: &Store,
+    sid: &str,
+    user: &str,
+    first: i64,
+) -> Result<Option<(i64, String)>> {
+    Ok(sqlx::query_as("SELECT seq,author_id FROM people_messages WHERE session_id=?1 AND kind='message' AND author_id<>?2 AND seq>=?3 AND seq>COALESCE((SELECT read_seq FROM people_reads WHERE session_id=?1 AND user_id=?2),0) ORDER BY seq DESC LIMIT 1")
+        .bind(sid)
+        .bind(user)
+        .bind(first)
+        .fetch_optional(&store.pool)
+        .await?)
+}
+
 /// The seq of the chat's last People row (0: none), for the live updates.
 pub(crate) async fn last_seq(store: &Store, sid: &str) -> Result<i64> {
     Ok(

@@ -18,6 +18,7 @@ import { withPanelClose } from '../chat/widget/window.js';
 import { announceLook } from '../components/appearance/appearance.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
 import { createSuggestionStore } from './triggers.js';
+import { createClosedChat } from './closed-chat.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
 import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
 import { carouselHost, makeCarousel } from '../components/carousel/carousel.js';
@@ -257,39 +258,24 @@ window.lucide?.createIcons();
 // owner's rules. They wait here (and as bubbles by the closed launcher) until the visitor taps
 // one, which sends its text as their message; nothing reaches the server before that.
 const triggerRules = Array.isArray(descriptor.triggers?.rules) ? descriptor.triggers.rules : [];
-// A run that finishes while the widget is closed leaves its flag and note on the launcher (the
-// host draws a coloured ring and a bubble; docs/widget-triggers.md). Runs of the chat on screen
-// come with its updates while the widget is open; once it closes during a run, the session itself is
-// asked. `noted` is the chat the newest note is about: the launcher opens it without naming it.
+// What happens behind the closed window shows on the launcher (the host draws a coloured ring and a
+// bubble; docs/widget-triggers.md, "The closed launcher"). `noted` is the chat the newest note is
+// about: the launcher opens it without naming it.
 let noted = '';
 const ENDED = ['completed', 'failed', 'cancelled', 'stopped'];
-async function reportAttention(sessionId, since) {
-  const data = await request('/sessions/' + encodeURIComponent(sessionId) + '?view=summary').catch(() => null);
-  const session = data?.session || data;
-  if (!session?.flag || (since && (session.flag_set_at || 0) < since)) return false;
-  // The website is not told what the agent says of a run in a chat with others: it may be about their request.
-  noted = sessionId;
-  emit('attention', { session_id: sessionId, flag: String(session.flag).slice(0, 32),
-    note: data.others === false && typeof session.notification === 'string' ? session.notification.slice(0, 200) : '' });
-  return true;
-}
+const closedChat = createClosedChat({
+  key: 'webagent.widget.closed:' + agentId + ':' + hostOrigin,
+  read: (id) => request('/sessions/' + encodeURIComponent(id) + '?view=news'),
+  tell: (id, { flag, note: text }) => { noted = id; emit('attention', { session_id: id, flag, note: text }); },
+});
+const windowOpen = () => root.dataset.embedVisible === 'true';
+/** The chat on screen as its window closes, or as the visitor leaves the page with it open. */
+const asItCloses = () => [root.dataset.session, { live: runs.some((run) => isLiveRunStatus(run.status)), sharing: root.chatPeople?.data || null }];
 function noteFinishedRuns(items) {
-  if (root.dataset.embedVisible === 'true' || !root.dataset.session) return;
+  if (windowOpen() || !root.dataset.session) return;
   const finished = items.some((run) => ENDED.includes(run.status)
     && runs.some((before) => before.id === run.id && isLiveRunStatus(before.status)));
-  if (finished) void reportAttention(root.dataset.session, 0);
-}
-/** Asks `sessionId` every 10 s, for up to 10 minutes, whether a run sent at `since` (Unix
- * seconds) has finished with a flag. One watch per session at a time. */
-const watches = new Map();
-function watchOffscreen(sessionId, since) {
-  clearInterval(watches.get(sessionId));
-  let tries = 0;
-  const timer = setInterval(async () => {
-    tries += 1;
-    if (tries > 60 || await reportAttention(sessionId, since)) { clearInterval(timer); watches.delete(sessionId); }
-  }, 10_000);
-  watches.set(sessionId, timer);
+  if (finished) closedChat.ran(root.dataset.session);
 }
 const suggestions = createSuggestionStore(agentId);
 const strip = document.createElement('div');
@@ -374,7 +360,7 @@ function renderSuggestions() {
 async function useSuggestion(id) {
   const item = suggestions.list().find((entry) => entry.id === id);
   if (!item) throw Error('That suggestion is no longer available');
-  await ensureAuthenticated();
+  await ensureAuthenticated().catch((error) => { if (error.signIn) login(); throw error; });
   const sent = await control().suggest(item.text);
   suggestions.take(id);
   renderSuggestions();
@@ -454,6 +440,8 @@ async function connected(value) {
   const items = await activeChats();
   const wanted = params.get('session_id');
   await root.attachChat(items.find((item) => item.id === wanted) || await visitedSession(items) || await landingChat(items));
+  // Closed on the page before this one: it goes on where it was.
+  if (!windowOpen()) closedChat.resume(root.dataset.session || '');
   note('');
   emit('authentication', { connected: true, is_guest: !!identity.is_guest });
 }
@@ -577,11 +565,10 @@ const VISITOR_ONLY = ['send', 'setDraft', 'approve', 'recover', 'stop', 'continu
 async function action(command, args) {
   if (command === 'visibility') {
     if (typeof args.visible !== 'boolean') throw Error('Visibility must be boolean');
+    const wasOpen = windowOpen();
     root.dataset.embedVisible = String(args.visible);
-    // Closed mid-run: the launcher still learns how the run ended.
-    if (!args.visible && root.dataset.session && runs.some((run) => isLiveRunStatus(run.status))) {
-      watchOffscreen(root.dataset.session, Math.floor(Date.now() / 1000));
-    }
+    if (args.visible) closedChat.opened();
+    else if (wasOpen && root.dataset.session) closedChat.closed(...asItCloses());
     document.dispatchEvent(new Event('v3:chat-visibility'));
     return { visible: args.visible };
   }
@@ -629,8 +616,10 @@ async function action(command, args) {
     if (typeof args.id !== 'string') throw Error('Suggestion ID required');
     // The bubble stands on the website's page, whose code can press it too: page text never goes along unseen.
     setPageContext('');
-    return useSuggestion(args.id);
+    // The visitor pressed a bubble: they read in the chat why nothing was sent.
+    return useSuggestion(args.id).catch((error) => { noteError(error); throw error; });
   }
+  if (command === 'dismissNoted') { closedChat.dismissed(); return { dismissed: true }; }
   if (command === 'dismissSuggestion') {
     if (typeof args.id !== 'string') throw Error('Suggestion ID required');
     suggestions.take(args.id);
@@ -706,6 +695,8 @@ window.addEventListener('message', (event) => {
 });
 
 window.addEventListener('pagehide', () => {
+  if (windowOpen() && root.dataset.session) closedChat.closed(...asItCloses());
+  closedChat.stop();
   wikiReader.destroy();
   authWatch?.cancel();
   root.disconnectChat?.();

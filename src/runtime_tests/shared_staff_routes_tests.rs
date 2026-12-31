@@ -1,7 +1,7 @@
 //! Asking for staff, staff coming in and going, and the lists that find them, through the routes
 //! (docs/shared-conversations.md). The administrator owns the chats and the agent; Sam and Eve are
 //! Operators of it, Bob joined by a link.
-use super::shared_choices_tests::{call, join, person, request, sign_in};
+use super::shared_choices_tests::{call, join, person, request, sign_in, waiting_run};
 use super::shared_staff_tests::{operator, reviewable_chat, set_operator, AGENT};
 use super::*;
 use crate::api::shared_staff::{agent_asks, end_ran_out};
@@ -205,6 +205,112 @@ async fn joining_and_its_line_commit_together() {
     // Whoever leaves by themselves may come back, with a line of its own.
     assert_eq!(sam.join(&app, &sid).await.0, StatusCode::OK);
     assert_eq!(lines(&app, &sid, line).await, 2);
+}
+
+/// What a closed website chat asks: that something happened, to each reader what they may know,
+/// and never a name or a text.
+#[tokio::test]
+async fn the_closed_chat_learns_that_something_happened_and_not_what() {
+    let (_root, app) = fixture().await;
+    let (admin, sam, bob) = people(&app).await;
+    let sid = private_chat(&app).await;
+    let news = |who: &Who| {
+        let (app, sid, cookie) = (app.clone(), sid.clone(), who.cookie.clone());
+        async move {
+            let url = format!("{sid}?view=news");
+            let (status, answer) = call(&app, &cookie, "GET", &url, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let said = answer["news"].to_string();
+            assert!(!said.contains("sam") && !said.contains("blue"), "{said}");
+            assert_eq!(answer["working"], false);
+            answer["news"].clone()
+        }
+    };
+    let quiet = json!({"open":false,"help":null,"staff":0,"wrote":null});
+    assert_eq!(news(&admin).await, quiet);
+    // What the agent asks of the owner is no request yet.
+    let asked = agent_asks(&app, &sid, "admin", "call", "run", "a refund").await;
+    assert_eq!(asked.unwrap()["status"], "asking");
+    assert_eq!(news(&admin).await, quiet);
+    let help = admin.sharing(&app, &sid).await["help"]["id"].clone();
+    let (status, _) = admin.answer(&app, &sid, &help, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let waits = json!({"open":true,"help":help,"staff":0,"wrote":null});
+    assert_eq!(news(&admin).await, waits);
+
+    assert_eq!(sam.join(&app, &sid).await.0, StatusCode::OK);
+    let came = news(&admin).await;
+    assert_eq!((&came["staff"], &came["wrote"]), (&json!(1), &Value::Null));
+    // Staff do not count themselves.
+    assert_eq!(news(&sam).await["staff"], 0);
+    let says = |text: &'static str| json!({"client_message_id":uuid(),"text":text});
+    let messages = format!("{sid}/people-messages");
+    let (status, row) = sam
+        .call(&app, "POST", &messages, says("The blue one"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{row}");
+    let wrote = json!({"seq":row["seq"],"staff":true});
+    assert_eq!(news(&admin).await["wrote"], wrote);
+    assert!(news(&sam).await["wrote"].is_null(), "their own message");
+    let read = format!("{messages}/read");
+    let (status, _) = admin
+        .call(&app, "POST", &read, json!({"seq":row["seq"]}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(news(&admin).await["wrote"].is_null(), "read already");
+
+    // A request that ran out counts as ended, and asking changes nothing.
+    age(&app, &sid).await;
+    assert!(news(&admin).await["help"].is_null());
+    let stored = app.store.get(&format!("shared_help:{sid}")).await.unwrap();
+    assert_eq!(stored.unwrap()["status"], "taken");
+    end_ran_out(&app, "admin", &sid, help.as_str().unwrap())
+        .await
+        .unwrap();
+    let ended = news(&admin).await;
+    assert_eq!(
+        (&ended["open"], &ended["staff"]),
+        (&json!(false), &json!(0))
+    );
+
+    join(&app, &sid, &bob.id).await;
+    let (status, row) = bob.call(&app, "POST", &messages, says("A blue one?")).await;
+    assert_eq!(status, StatusCode::OK, "{row}");
+    let joined = news(&admin).await;
+    let wrote = json!({"seq":row["seq"],"staff":false});
+    assert_eq!((&joined["open"], &joined["wrote"]), (&json!(true), &wrote));
+    assert_eq!(news(&bob).await["open"], true);
+}
+
+/// While the agent waits, the row has the flag of the run before: the closed chat is told that the
+/// agent is still at work, so it does not take that flag for news.
+#[tokio::test]
+async fn the_closed_chat_counts_a_waiting_run_as_work() {
+    let (_root, app) = fixture().await;
+    let admin = Who::new(&app, "admin".into()).await;
+    let sid = conversation(&app).await;
+    let first = queued(&app, &sid).await;
+    let run = waiting_run(&app, &first, "admin").await;
+    let key = format!("run:{first}");
+    let mut before = app.store.get(&key).await.unwrap().unwrap();
+    before["status"] = json!("completed");
+    app.store.put(&key, &before).await.unwrap();
+    set(&app, &sid, json!({"flag":"complete","flag_set_at":7})).await;
+    let key = format!("run:{run}");
+    for (status, working) in [
+        ("waiting_approval", true),
+        ("waiting_gate", true),
+        ("recovery", true),
+        ("completed", false),
+    ] {
+        let mut waiting = app.store.get(&key).await.unwrap().unwrap();
+        waiting["status"] = json!(status);
+        app.store.put(&key, &waiting).await.unwrap();
+        let url = format!("{sid}?view=news");
+        let (code, answer) = admin.call(&app, "GET", &url, Value::Null).await;
+        assert_eq!(code, StatusCode::OK, "{answer}");
+        assert_eq!(answer["working"], working, "{status}: {answer}");
+    }
 }
 
 #[tokio::test]

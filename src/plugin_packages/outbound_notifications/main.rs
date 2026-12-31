@@ -16,6 +16,7 @@ const EVENTS: &[&str] = &[
     "run.stopped",
     "run.waiting_approval",
     "session.help_requested",
+    "session.help_taken",
     "session.help_cancelled",
     "session.help_resolved",
 ];
@@ -839,10 +840,11 @@ mod tests {
     }
     #[tokio::test]
     async fn mixed_canonical_and_future_events_do_not_block_subscribed_terminal_delivery() {
-        assert_eq!(EVENTS.len(), 11);
+        assert_eq!(EVENTS.len(), 12);
         for kind in [
             "run.stopped",
             "session.help_requested",
+            "session.help_taken",
             "session.help_cancelled",
             "session.help_resolved",
         ] {
@@ -860,6 +862,7 @@ mod tests {
         for (index, kind) in [
             "run.stopped",
             "session.help_requested",
+            "session.help_taken",
             "session.help_cancelled",
             "session.help_resolved",
         ]
@@ -870,8 +873,8 @@ mod tests {
         }
         // Intentionally lacks event_id and has a future payload schema: no known
         // envelope validation or payload forwarding is appropriate for this type.
-        events.push(json!({"seq":5,"type":"future.changed","session_id":{"new_schema":true},"payload":{"private":"not forwarded"}}));
-        events.push(json!({"seq":6,"event_id":"terminal-6","type":"run.completed","session_id":"s","run_id":"r","agent_id":"a","created_at":1000}));
+        events.push(json!({"seq":6,"type":"future.changed","session_id":{"new_schema":true},"payload":{"private":"not forwarded"}}));
+        events.push(json!({"seq":7,"event_id":"terminal-7","type":"run.completed","session_id":"s","run_id":"r","agent_id":"a","created_at":1000}));
         let tick = call(
             "tick",
             json!({"events":events,"pruned_through":0}),
@@ -879,11 +882,11 @@ mod tests {
             "g1",
         )
         .await;
-        assert_eq!(tick["state"]["cursor"], 6);
+        assert_eq!(tick["state"]["cursor"], 7);
         let deliveries = tick["state"]["deliveries"].as_object().unwrap();
         assert_eq!(deliveries.len(), 1);
         let (id, delivery) = deliveries.iter().next().unwrap();
-        assert_eq!(*id, hex::encode(Sha256::digest("terminal:terminal-6")));
+        assert_eq!(*id, hex::encode(Sha256::digest("terminal:terminal-7")));
         let body = delivery["body"].as_str().unwrap();
         let envelope: Value = serde_json::from_str(body).unwrap();
         assert_eq!(envelope["event"]["type"], "run.completed");

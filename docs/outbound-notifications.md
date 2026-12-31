@@ -32,6 +32,10 @@ Supported events:
 - run.completed: committed final publication, once per run.
 - run.failed: committed terminal failure, once per run.
 - run.waiting_approval: committed wait, once per distinct approval checkpoint.
+- session.help_requested, session.help_taken, session.help_cancelled and session.help_resolved: somebody asks for a
+  person in a chat, staff take the request, it is withdrawn before anybody took it, it ends or its time runs out
+  ([shared-conversations/staff-in-a-chat.md](shared-conversations/staff-in-a-chat.md)). A subscription of the Outbound Notifications package gets
+  only the events it names, so none of them is forwarded until somebody adds it there.
 
 Source transactions add notification_stage metadata and a notification_emitted
 deduplication marker. A failed transaction emits nothing. The API-owned relay

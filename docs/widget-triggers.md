@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Widget page triggers: events, rules, suggestions, the app's corner chat
-covers: src/api/embed.rs, web/pages/agent/embedding/page.js, web/embed/triggers.js, web/embed/loader.js, web/embed/embed-app.js, web/chat/widget/window.js, web/chat/messages/row-kinds.js, web/shell/site-chat.js, abilities/Core/agent_management/tools/manage_widget_triggers/*
+covers: src/api/embed.rs, web/pages/agent/embedding/page.js, web/embed/triggers.js, web/embed/closed-chat.js, web/embed/loader.js, web/embed/embed-app.js, web/chat/widget/window.js, web/chat/messages/row-kinds.js, web/shell/site-chat.js, abilities/Core/agent_management/tools/manage_widget_triggers/*
 ---
 
 # Widget page triggers
@@ -86,7 +86,8 @@ The widget page shows them as a scrolling row of chips above the composer, each 
 cross. It reports the newest three to the host page (`suggestions` event), and the loader shows
 them as bubbles above or beside the closed launcher (`launcher.bubble.place`; `.wa-suggest-bubbles` in `web/chat/widget/window.css`);
 tapping a bubble opens the chat and sends it. Bubble and chip text is set as text, never markup.
-Bridge commands: `trigger {event, data}`, `useSuggestion {id}`, `dismissSuggestion {id}`.
+Bridge commands: `trigger {event, data}`, `useSuggestion {id}`, `dismissSuggestion {id}`. A visitor who has to sign in
+before sending gets the sign-in panel, and the suggestion stays.
 
 No rule sends a message by itself: the visitor's tap does. **Known limit:** the bubbles by the closed launcher stand on
 the website's own page, so the website's code can press one too, or use the same suggestion by command, also while the chat
@@ -94,18 +95,32 @@ is open. What it can send that way is the text of a rule, with the values it giv
 never what waits in the message box, typed text or files, and never page text the visitor picked
 ([chat-widget.md](chat-widget.md), "What the website's code can do").
 
-## The closed launcher after a run
+## The closed launcher
 
-When a run finishes while the widget is closed, the widget page reads the session's flag and
-notification note (the run's closing status, `config/engine/gates/closing_status.json`) and sends
-an `attention` event to the host page (without the note once somebody else is or was in the chat:
-[shared-conversations.md](shared-conversations.md)). A closed widget's chat does not follow live updates, so
-when the widget closes while a run is going, it asks that session
-every 10 seconds for up to 10 minutes. The loader then rings
-the launcher in the flag's colour (`data-flag`: green complete, yellow needs input or waiting,
-orange unverified or incomplete, red failed or error) and shows the note as the top bubble, above
-at most two suggestions. Tapping the bubble opens the chat on that session; opening the chat or
-the bubble's cross clears both.
+What happens in the visitor's chat while its window is closed shows by the launcher: a ring in the colour of a flag
+(`data-flag`) and a bubble on top, above at most two suggestions. The widget page sends it to the host page as an `attention`
+event (`flag`, `note`). `web/embed/closed-chat.js` decides what is new.
+
+| What happened | Bubble |
+| --- | --- |
+| A run ended and nobody else is or was in the chat | the run's notification note (its closing status, `config/engine/gates/closing_status.json`) |
+| A run ended in a chat with others, whoever asked | "The agent answered in the chat"; only the ring after a failure, an error or a stop |
+| Staff joined | "Someone from the team joined" |
+| A new People message from staff, or from somebody else | "Someone from the team replied", "New message from someone in the chat" |
+| A request for a person ended | "The request for a person has ended" |
+
+The ring is green for complete, yellow for needs input or waiting, orange for unverified or incomplete, red for failed or error
+and blue for the rest. One bubble stands at a time, the newest. Tapping it opens the chat; opening the chat or the bubble's cross
+clears it.
+
+**When the closed chat asks.** Only while the agent is at work (also while it waits, for an approval too, which itself shows nothing), a person is asked for (from the moment staff are told) or
+others are in the chat, as the chat knew when its window closed. Then it reads `GET /sessions/{sid}?view=news` every 10
+seconds, every 30 after ten quiet minutes, and not in a hidden tab, until none of the three is left. Otherwise it sends no such
+request, so staff who join a chat nobody asked them into, or somebody who comes in by a link made earlier, show only once the
+window opens. `view=news` holds the session row, whether the agent works, and `news`: ids and counts, no name and no text.
+
+**On the website's next page** it goes on where it was, and what stood by the launcher stands there again until the visitor
+answers it. That is kept for the visit, in the tab's `sessionStorage` of the widget's own page, which the website cannot read.
 
 ## In the app
 
@@ -127,7 +142,8 @@ screen-wake control. Its closed launcher stands 120 px above the bottom edge (a 
 Send and microphone buttons, and higher while what a page's save pill opens is taller than that (`--save-pill-room`);
 a launcher the user dragged keeps its place. While a chat composer
 outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it.
-At phone width (900 px and narrower) it also hides while a sheet or a dialog is open (`web/shell/shell.css`). A run that ends while the window is closed rings the launcher as above.
+At phone width (900 px and narrower) it also hides while a sheet or a dialog is open (`web/shell/shell.css`). A run that ends while the window is closed rings the launcher
+and shows its note; the other bubbles above are for websites only.
 
 Two chats on one page keep their own state: the composer's mounted profile and controls live on
 its host (`host._composerMount`), the mode label and the context ring keep one entry per session,

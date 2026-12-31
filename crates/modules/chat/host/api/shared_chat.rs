@@ -105,6 +105,18 @@ fn may_invite(rights: &shared_chat::SessionAccess, session: &Value) -> bool {
     rights.is_owner()
         || (rights.kind == shared_chat::AccessKind::Participant && chat_people::may_invite(session))
 }
+/// What the closed window of a website's chat asks now and then (`view=news`), for the reader:
+/// `open`, whether others are in the chat or a person is asked for (then it goes on asking);
+/// `help`, the id of a request that stands; `staff`, how many of the team are in it; and `wrote`,
+/// the newest unread People message as [`super::people_messages::newest_unread`] tells it. No name
+/// and no text.
+pub(super) async fn news(app: &App, sid: &str) -> Result<Value, ApiError> {
+    let rights = access(app, sid).await?;
+    let store = app.store.for_user(&rights.owner_id).await?;
+    let (session, help, staff, open) = shared_staff::news(&store, &rights).await?;
+    let wrote = super::people_messages::newest_unread(&store, &session, &rights).await?;
+    Ok(json!({"open":open,"help":help,"staff":staff,"wrote":wrote}))
+}
 async fn sharing(Extension(app): Extension<App>, Path(sid): Path<String>) -> Api {
     let rights = access(&app, &sid).await?;
     let store = app.store.for_user(&rights.owner_id).await?;

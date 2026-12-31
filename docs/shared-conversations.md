@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/connections/shared-chat.js, web/pages/agent/connections/page.js
+covers: web/embed/closed-chat.js, crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/connections/shared-chat.js, web/pages/agent/connections/page.js
 summary: Chats with several people - links and joining, staff of the agent joining and asking them for help, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits
 ---
 
@@ -114,11 +114,12 @@ chats with that agent, and the same rules hold. A panel covers the chat inside t
   chat as staff or list the chats staff may join; staff answer in the app.
 - **The line about staff** waits until the chat window is open, and shows once per visit and chat. The Request help and People
   panels say the same at any time; while neither button shows, the line comes back each time the chat is loaded.
-- **A window that was never opened reads nothing.** Who is in the chat, the request and unread People messages are read when it opens. One closed
-  again reads them only when the server says that something changed.
-- **The website's own scripts** get no command and no event for sharing, people or help, and cannot write, send, decide or stop
+- **A closed window** shows by its button that staff joined, that somebody wrote in the People panel, that a request for a person ended and that the
+  agent answered, in general words. It asks the server only while a person is asked for, others are in the chat or the agent works
+  ([widget-triggers.md](widget-triggers.md), "The closed launcher"). Who is in the chat is read once it opens.
+- **The website's own scripts** get no command for sharing, people or help, and learn only what those bubbles say, no name and no text. They cannot write, send, decide or stop
   anything ([chat-widget.md](chat-widget.md), "What the website's code can do"). In a chat with others the
-  `attention` event tells only how a run ended, without the agent's note.
+  `attention` event tells how a run ended, without the agent's note.
 - **Leaving** somebody else's chat is in the People panel only; the visitor's own chat opens next.
 
 ## Seeing only from joining
@@ -267,7 +268,8 @@ only, staff only).
 - With Request help off, an owner alone in a chat staff may join has no lasting place that says so, only the line when the chat opens.
 - Once sharing is switched off, or when leaving was cut off halfway, the website widget cannot leave the chat any more; the person has no
   access there and can finish leaving in the app.
-- On a website, a closed chat window does not show that staff joined or wrote; the visitor sees it on opening the chat.
+- On a website, a closed chat window does not show that staff joined a chat nobody had asked them into, or that somebody came in by a link
+  made earlier; the visitor sees it on opening the chat.
 - A website controls the page around the chat and can cover or hide it, the line about staff included. The line that somebody
   joined stays in the chat.
 - A picture attached by somebody who joined gets no text description; the file itself still goes with their message.
@@ -275,5 +277,5 @@ only, staff only).
 ## Planned
 
 - Refund requests and email for staff: [roadmap/staff-request-notices.md](roadmap/staff-request-notices.md).
-- What the closed website button does not show, links that open on the website, and other known gaps:
+- Links that open on the website:
   [roadmap/shared-conversations-gaps.md](roadmap/shared-conversations-gaps.md).

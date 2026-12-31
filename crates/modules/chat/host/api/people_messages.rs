@@ -78,6 +78,26 @@ pub(super) async fn state(
     }
 }
 
+/// The newest message the reader has not read: `{seq, staff}` (`staff`: somebody from the team
+/// wrote it), null when there is none. Neither its text nor who wrote it.
+pub(super) async fn newest_unread(
+    store: &Store,
+    session: &Value,
+    rights: &SessionAccess,
+) -> Result<Value> {
+    let Some(first) = first_shown(store, session, rights).await? else {
+        return Ok(Value::Null);
+    };
+    let (sid, reader) = (&rights.session_id, &rights.actor_id);
+    let newest = people_messages::newest_unread(store, sid, reader, first).await?;
+    Ok(newest.map_or(Value::Null, |(seq, author)| {
+        // Staff who left since keep their role; staff who also came in by a link have the mark.
+        let role = chat_people::speaker(session, &author).map(|(_, role)| role);
+        let staff = role == Some(chat_people::STAFF) || session["operator_joined"][&author] == true;
+        json!({"seq":seq,"staff":staff})
+    }))
+}
+
 /// Rows of the panel, oldest first: the newest ones, or those before or after a seq. `first_seq`
 /// and `last_seq` are the ends of what this person sees, so the page knows when it has it all.
 async fn list(

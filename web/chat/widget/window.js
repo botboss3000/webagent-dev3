@@ -293,8 +293,9 @@ const urlMatches=match=>!match.url||here().includes(match.url);
 
 /** The bubbles by a closed launcher: up to three suggestions ({id, text}), and a finished run's
  * note on top, with the launcher ringed in its flag's colour (data-flag). Text only, never markup.
- * onUse(item) and onDismiss(item) answer a suggestion; onNote(sessionId) answers the note. */
-export function createLauncherBubbles(launcher,{onUse=()=>{},onDismiss=()=>{},onNote=()=>{}}={}){
+ * onUse(item) and onDismiss(item) answer a suggestion; onNote(sessionId) answers the note, and
+ * onNoteDismiss() its cross. */
+export function createLauncherBubbles(launcher,{onUse=()=>{},onDismiss=()=>{},onNote=()=>{},onNoteDismiss=()=>{}}={}){
  const bubbles=document.createElement('div');bubbles.className='wa-suggest-bubbles';bubbles.hidden=true;launcher.element.append(bubbles);
  let items=[],attention=null;
  const bubble=(text,onText,onClose,closeLabel,flag)=>{
@@ -306,7 +307,7 @@ export function createLauncherBubbles(launcher,{onUse=()=>{},onDismiss=()=>{},on
  };
  function paint(){
   if(attention)launcher.element.dataset.flag=attention.flag;else delete launcher.element.dataset.flag;
-  const note=attention?.note?bubble(attention.note,()=>onNote(attention?.session||''),()=>api.clearAttention(),'Dismiss',attention.flag):null;
+  const note=attention?.note?bubble(attention.note,()=>onNote(attention?.session||''),()=>{api.clearAttention();onNoteDismiss()},'Dismiss',attention.flag):null;
   bubbles.replaceChildren(...(note?[note]:[]),...items.slice(0,note?2:3).map(item=>bubble(item.text,()=>onUse(item),()=>onDismiss(item),'Dismiss suggestion')));
   bubbles.hidden=!bubbles.children.length;launcher.setCount?.(bubbles.children.length);
  }

@@ -27,7 +27,9 @@ async function onWebsite({ width, state = {} }, body) {
   let site = null;
   const files = [];
   const api = ({ method, at, body: sent, server, url }) => {
-    if (url.searchParams.get('view') === 'summary') return [200, { session: { id: 's1', agent_id: 'a', flag: 'complete', flag_set_at: Date.now() / 1000 + 60, notification: 'Refund approved for Bo' }, others: server.others }];
+    const row = { id: at.split('/')[2], agent_id: 'a', flag: 'complete', flag_set_at: 1766740200, notification: 'Refund approved for Bo' };
+    if (url.searchParams.get('view') === 'summary') return [200, { session: row, others: server.others }];
+    if (url.searchParams.get('view') === 'news') return [200, { session: { ...row, ...server.row }, others: server.others !== false, working: server.working === true, news: { open: false, help: null, staff: 0, wrote: null, ...server.news } }];
     if (at.endsWith('/descriptor')) return [200, { ...DESCRIPTOR, ...server.descriptor }];
     if (at.endsWith('/access-mode')) return [200, { guest_access: true }];
     if (at.endsWith('/resume')) return [200, { token: 'fixture', resume_token: 'returning', expires_at: Date.now() / 1000 + 3600, user: { user_id: server.user, is_guest: true } }];
@@ -324,14 +326,14 @@ test('a pill on a website opens the chat and takes no text on the website\'s pag
 });
 
 for (const others of [true, false]) {
-  test(`a run that ends behind the closed window: the website is ${others ? 'not ' : ''}told what the agent says of it`, async () => {
+  test(`a run that ends behind the closed window: the website is ${others ? 'only told that it answered' : 'told what the agent says of it'}`, async () => {
     const runs = [{ id: 'r1', session_id: 's1', status: 'running', created_at: 1766740000 }];
     await onWebsite({ width: 1280, state: { runs, others } }, async ({ page, launch }) => {
       await page.evaluate(() => { window.told = []; window.WebAgentWidget.on('attention', (data) => window.told.push(data)); });
       await launch();
       await page.evaluate(() => window.WebAgentWidget.close());
       await page.waitForFunction(() => window.told.length > 0, null, { timeout: 20_000 });
-      assert.deepEqual(await page.evaluate(() => window.told[0]), { session_id: 's1', flag: 'complete', note: others ? '' : 'Refund approved for Bo' });
+      assert.deepEqual(await page.evaluate(() => window.told[0]), { session_id: 's1', flag: 'complete', note: others ? 'The agent answered in the chat' : 'Refund approved for Bo' });
     });
   });
 }
@@ -345,5 +347,126 @@ test('without a button that leads to its lasting copy, the line comes back on th
     await attached();
     await launch();
     await frame.getByText(LINE).waitFor();
+  });
+});
+
+const TEAM = { open: true, help: 'h1', staff: 1, wrote: null };
+/** Showing the tab makes the closed chat ask at once, so a test does not wait for its turn. */
+const askNow = (frame) => frame.locator('#chat-panel').evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+const asks = (calls) => calls.filter((call) => call.query.includes('view=news')).length;
+for (const width of [360, 1280]) {
+  test(`${width}px: the closed button shows that staff joined, wrote and that the request ended, also on the next page`, async () => {
+    const sharing = { ...withEve(), participants: [visitor], help: { id: 'h1', status: 'pending', requested_by: 'gus', requested_at: 1766745000 } };
+    await onWebsite({ width, state: { sharing, news: { ...TEAM, staff: 0 } } }, async ({ page, server, calls, launch, attached, press, shot, frame, reads }) => {
+      const bubble = page.locator('.wa-attention-bubble .wa-suggest-text');
+      const says = (text) => page.locator('.wa-attention-bubble', { hasText: text }).waitFor({ timeout: 15_000 });
+      await launch();
+      for (let i = 0; i < 50 && !reads(); i += 1) await page.waitForTimeout(100);
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.WebAgentWidget.close());
+      await page.waitForTimeout(500);
+      assert.equal(await bubble.count(), 0, 'nothing new yet');
+      server.news = TEAM;
+      await askNow(frame);
+      await says('Someone from the team joined');
+      await shot('staff-joined');
+      // The next page of the website: what stood there still stands, and it goes on.
+      server.news = { ...TEAM, wrote: { seq: 3, staff: true } };
+      await page.reload();
+      await says('Someone from the team replied');
+      const box = await page.locator('.wa-attention-bubble').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
+      // Dismissed is dismissed, on the next page too.
+      await press(page.locator('.wa-attention-bubble .wa-suggest-dismiss'));
+      await page.waitForTimeout(300);
+      await page.reload();
+      await attached();
+      await page.waitForTimeout(500);
+      assert.equal(await bubble.count(), 0);
+      server.news = { open: false, wrote: { seq: 3, staff: true } };
+      await askNow(frame);
+      await says('The request for a person has ended');
+      const asked = asks(calls);
+      await askNow(frame);
+      await page.waitForTimeout(500);
+      assert.equal(asks(calls), asked, 'nothing left to wait for');
+      const heard = (await page.evaluate(() => window.heard)).join();
+      assert.ok(!/Eve|Refund approved/.test(heard), 'the website hears no name and no text');
+      await press(bubble);
+      await frame.locator('.composer-input').waitFor();
+      assert.equal(await bubble.count(), 0);
+    });
+  });
+}
+
+test('a closed chat with nobody else in it asks nothing, on the next page either', async () => {
+  const sharing = { ...withEve(), participants: [visitor], people: { revision: 1, last_seq: 0, unread: 0, shown: false } };
+  await onWebsite({ width: 1280, state: { sharing, runs: [] } }, async ({ page, calls, launch, attached, frame }) => {
+    await launch();
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.WebAgentWidget.close());
+    await page.waitForTimeout(11_000);
+    await page.reload();
+    await attached();
+    await askNow(frame);
+    await page.waitForTimeout(500);
+    assert.equal(asks(calls), 0);
+  });
+});
+
+test('closed while the agent waits for an approval: the answer before it is not news, its own end is', async () => {
+  const runs = [{ id: 'r1', session_id: 's1', status: 'waiting_approval', created_at: 1766740000, pending: { id: 'p1', name: 'cancel_order', arguments: {} } }];
+  await onWebsite({ width: 1280, state: { runs, others: false, working: true } }, async ({ page, server, calls, frame, launch }) => {
+    await launch();
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.WebAgentWidget.close());
+    for (let i = 0; i < 50 && !asks(calls); i += 1) await page.waitForTimeout(100);
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.wa-attention-bubble').count(), 0);
+    assert.equal(await page.locator('.wa-chat-launcher[data-flag]').count(), 0);
+    Object.assign(server, { working: false, row: { flag_set_at: 1766740300, notification: 'Order cancelled' } });
+    await askNow(frame);
+    await page.locator('.wa-attention-bubble', { hasText: 'Order cancelled' }).waitFor();
+  });
+});
+
+test('a line that staff wrote stays when a run then fails', async () => {
+  await onWebsite({ width: 1280, state: { news: TEAM } }, async ({ page, server, frame, launch }) => {
+    await launch();
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.WebAgentWidget.close());
+    await page.waitForTimeout(500);
+    server.news = { ...TEAM, wrote: { seq: 3, staff: true } };
+    await askNow(frame);
+    const bubble = page.locator('.wa-attention-bubble', { hasText: 'Someone from the team replied' });
+    await bubble.waitFor();
+    server.row = { flag: 'error', flag_set_at: 1766740300 };
+    await askNow(frame);
+    await page.waitForTimeout(500);
+    assert.equal(await bubble.count(), 1);
+  });
+});
+
+test('left with the window open, the next page goes on for a chat with others', async () => {
+  await onWebsite({ width: 1280, state: { news: { ...TEAM, help: null } } }, async ({ page, server, launch, attached, frame }) => {
+    await launch();
+    await page.waitForTimeout(500);
+    await page.reload();
+    await attached();
+    await page.waitForTimeout(500);
+    server.row = { flag: 'complete', flag_set_at: 1766740300 };
+    await askNow(frame);
+    await page.locator('.wa-attention-bubble', { hasText: 'The agent answered in the chat' }).waitFor({ timeout: 15_000 });
+  });
+});
+
+test('a bubble that needs a sign-in opens it', async () => {
+  const descriptor = { visitors: false, triggers: { rules: [{ id: 'one', event: 'one', suggest: { text: 'Suggestion one' } }] } };
+  await onWebsite({ width: 1280, state: { descriptor } }, async ({ page, frame }) => {
+    await page.context().addInitScript(() => { if (location.pathname.startsWith('/embed/')) localStorage.clear(); });
+    await page.reload();
+    await page.evaluate(() => window.WebAgentWidget.trigger('one', {}));
+    await page.locator('.wa-suggest-text').click();
+    await frame.getByText(/Sign in on /).first().waitFor();
   });
 });

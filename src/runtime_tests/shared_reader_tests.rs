@@ -223,6 +223,7 @@ async fn no_route_shows_the_earlier_part() {
     assert!(urls.contains(&snapshot));
     for query in [
         "view=summary",
+        "view=news",
         "view=work",
         "view=panels",
         "tail=1",

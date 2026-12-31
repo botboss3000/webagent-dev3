@@ -97,6 +97,7 @@ async fn staff_who_did_not_join_get_nothing() {
         for (method, page, body) in [
             ("GET", "", Value::Null),
             ("GET", "?view=summary", Value::Null),
+            ("GET", "?view=news", Value::Null),
             ("GET", "/events", Value::Null),
             ("GET", "/first-message", Value::Null),
             ("GET", "/attachments/fixture/content", Value::Null),

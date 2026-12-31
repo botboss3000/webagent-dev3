@@ -162,6 +162,7 @@
    onUse:async item=>{await api.open();command('useSuggestion',{id:item.id}).catch(error=>notify('error',{message:error.message}))},
    onDismiss:item=>{command('dismissSuggestion',{id:item.id}).catch(()=>{})},
    onNote:async()=>{await api.open();command('openNoted').catch(()=>{})},
+   onNoteDismiss:()=>{attention=null;command('dismissNoted').catch(()=>{})},
   });
   bubbles.setItems(bubbleItems);if(attention)bubbles.setAttention(attention);
   }

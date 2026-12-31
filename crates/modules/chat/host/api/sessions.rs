@@ -615,7 +615,8 @@ async fn prepare_session_for(
 /// asks only for what is new; any other revision gets the full transcript.
 /// `view=summary` asks only for the session row (title, agent, counts), which is all a client
 /// needs to attach to a chat; `view=work` adds the open runs and waiting messages; `view=panels`
-/// is what waits for the person; any other value is refused.
+/// is what waits for the person; `view=news` is what a closed website chat asks; any other value
+/// is refused.
 #[derive(Deserialize, Default)]
 pub(crate) struct SnapshotArgs {
     pub since: Option<i64>,
@@ -725,6 +726,9 @@ pub(crate) enum SnapshotView {
     /// The session row and what waits for the person: approvals, unanswered cards, the private
     /// panel and, in an outside agent's chat, who asks and its hold after a Stop. No message is read.
     Panels,
+    /// The summary, whether the agent is at work, and what happened between the people: what the
+    /// closed window of a website's chat asks. No message is read.
+    News,
 }
 /// Run statuses a stop request cancels.
 const STOPPABLE_RUNS: [&str; 5] = [
@@ -772,6 +776,21 @@ async fn open_work(app: &App, id: &str) -> Api {
     Ok(Json(
         json!({"session":crate::shared_chat::session_row(app, id).await?,
         "runs":runs,"queue":waiting}),
+    ))
+}
+/// The answer for [`SnapshotView::News`]. The runs are read before the row, so a run that is no
+/// longer among them already has its flag in the row. A run that waits, for an approval too, is
+/// still at work: until it ends the row has the flag of the run before it.
+async fn open_news(app: &App, id: &str, session: &Value) -> Api {
+    let mut runs = app
+        .store
+        .session_runs_with_status(id, &webagent_engine::repository::STATUS_VIEW_RUNS)
+        .await?;
+    crate::shared_chat::retain_seen(app, &mut runs, "id").await?;
+    let news = super::shared_chat::news(app, id).await?;
+    Ok(Json(
+        json!({"session":crate::shared_chat::session_row(app, id).await?,
+        "others":chat_people::others_involved(session),"working":!runs.is_empty(),"news":news}),
     ))
 }
 /// The answer for [`SnapshotView::Panels`], each part as the full snapshot has it.
@@ -841,6 +860,9 @@ pub(crate) async fn snapshot_query(
     }
     if args.view == SnapshotView::Work {
         return open_work(&app, &id).await;
+    }
+    if args.view == SnapshotView::News {
+        return open_news(&app, &id, &_session).await;
     }
     if args.view == SnapshotView::Panels {
         return open_panels(&app, &id, &_session).await;

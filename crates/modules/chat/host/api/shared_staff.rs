@@ -142,10 +142,8 @@ fn is_over(session: &Value, request: &HelpRequest, former: &[String]) -> bool {
                 .all(|user| former.contains(user)))
 }
 
-/// The chat's record, its request and those marked as staff who are staff no more, for a reader:
-/// a request that should have ended is ended first.
-pub(super) async fn settled_chat(
-    app: &App,
+/// The chat's record, its request and those marked as staff who are staff no more.
+async fn standing(
     store: &Store,
     sid: &str,
 ) -> Result<(Value, Option<HelpRequest>, Vec<String>), ApiError> {
@@ -156,6 +154,49 @@ pub(super) async fn settled_chat(
     } else {
         staff::former(store, sid).await?
     };
+    Ok((session, request, former))
+}
+
+/// The part of `view=news` about help and staff in chat `sid` of `store`, for the reader with
+/// `rights`: the chat's record, the id of a request that stands, how many of the team are in the
+/// chat, and whether others are in it or a person is asked for. It only reads: a request whose
+/// time ran out counts as ended and is ended elsewhere.
+pub(super) async fn news(
+    store: &Store,
+    rights: &SessionAccess,
+) -> Result<(Value, Option<String>, usize, bool), ApiError> {
+    let (session, request, former) = standing(store, &rights.session_id).await?;
+    let help = request
+        .filter(|request| {
+            matches!(request.status, HelpStatus::Pending | HelpStatus::Taken)
+                && !is_over(&session, request, &former)
+        })
+        .map(|request| request.id);
+    let staff = staff::marked(&session)
+        .iter()
+        .filter(|user| **user != rights.actor_id && !former.contains(user))
+        .count();
+    let joined = session["people"]["members"]
+        .as_object()
+        .is_some_and(|members| {
+            members.keys().any(|user| {
+                *user != rights.owner_id
+                    && !former.contains(user)
+                    && chat_people::is_joined(&session, user)
+            })
+        });
+    let open = help.is_some() || staff > 0 || joined || !rights.is_owner();
+    Ok((session, help, staff, open))
+}
+
+/// The chat's record, its request and those marked as staff who are staff no more, for a reader:
+/// a request that should have ended is ended first.
+pub(super) async fn settled_chat(
+    app: &App,
+    store: &Store,
+    sid: &str,
+) -> Result<(Value, Option<HelpRequest>, Vec<String>), ApiError> {
+    let (session, request, former) = standing(store, sid).await?;
     let Some(over) = request
         .as_ref()
         .filter(|request| is_over(&session, request, &former))
