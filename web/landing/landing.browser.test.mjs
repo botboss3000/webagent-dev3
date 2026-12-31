@@ -535,7 +535,8 @@ test('The shop demo passes a refund request on only after Ask for help, and Not 
 test('The FAQ ask box opens the matching answer, on the right', { timeout: 60000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  for (const [q, want] of [['how does it check I really asked for it?', /How does it know I actually asked/], ['does a repeating job ask every week?', /Do repeating jobs ask every time/], ['can it spend money?', /Can it spend money/], ['do I need to code?', /know how to code/], ['can I invite a friend?', /share a chat with someone else/], ['can my team step in?', /Can my team step into/]]) {
+  for (const [q, want] of [['how does it check I really asked for it?', /How does it know I actually asked/], ['does a repeating job ask every week?', /Do repeating jobs ask every time/], ['can it spend money?', /Can it spend money/], ['do I need to code?', /know how to code/], ['can I invite a friend?', /share a chat with someone else/], ['can my team step in?', /Can my team step into/],
+    ['how do customers pay?', /How do customers pay/], ['can I get a discount?', /How do customers pay/], ['how do refunds work?', /How do refunds work/], ['can they get their money back?', /How do refunds work/], ['is mcp safe?', /through MCP/], ['is my data safe?', /Who can see my customers/], ['will it spend my money?', /Can it spend money/], ['does it connect to shopify?', /Which software/]]) {
     await page.evaluate((q) => { const f = document.querySelector('#fq-ask'); f.querySelector('input').value = q; f.requestSubmit(); }, q);
     await page.waitForTimeout(700);
     const open = await page.$$eval('#faq .fq-ans article:not([hidden]) h3', (s) => s.map((x) => x.textContent));

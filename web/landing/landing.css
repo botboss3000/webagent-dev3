@@ -1001,7 +1001,7 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
 @media (prefers-color-scheme:dark) and (prefers-reduced-motion:reduce){body.rm .slide{box-shadow:0 30px 70px -40px rgba(0,0,0,.8)}}
 
 /* ===== v13: six more demos ===== */
-.s-trail .card .sm,.s-lofts .card .sm,.s-print .card .sm,.s-books .card .sm,.s-lib .card .sm,.s-dev .card .sm{font-size:12.5px;opacity:.72;margin-top:8px}
+.s-trail .card .sm,.s-shop .card .sm,.s-lofts .card .sm,.s-print .card .sm,.s-books .card .sm,.s-lib .card .sm,.s-dev .card .sm{font-size:12.5px;opacity:.72;margin-top:8px}
 .s-trail .card p+p,.s-lofts .card p+p{margin-top:6px}
 .s-trail .idt .mk svg,.s-trail .ch-h .av svg{width:22px;height:22px}
 .s-lofts .idt .mk svg.i{width:22px;height:22px}
