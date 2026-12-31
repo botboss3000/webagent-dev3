@@ -194,6 +194,18 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         false,
     ),
     (
+        "crates/modules/notifications/messages/host/src/routes.rs",
+        "pub fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
+        "crates/modules/notifications/messages/host/src/routes.rs",
+        "pub fn admin_router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "crates/modules/notifications/push/src/routes.rs",
         "pub fn router()",
         Some("/api/v3"),
@@ -511,12 +523,13 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
-    // 50: links, people and the answer to the agent's request for help, as in the app. Before them
+    // 51: unarchive follows archive for widget visitors (Action::Archive). Before it 50: links,
+    // people and the answer to the agent's request for help, as in the app. Before them
     // 42: Report an issue follows the member level too (the same decision). Before it 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
     // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        50,
+        51,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -539,7 +552,6 @@ fn the_widget_allowlist_stays_inside_the_chat() {
             "administrator",
             "settings",
             "abilities",
-            "unarchive",
             "build-tasks",
             "builds",
             "background-tasks",
@@ -583,6 +595,8 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         "/api/v3/sessions/{sid}/join",
         "/api/v3/staff-requests",
         "/api/v3/notifications/counts",
+        "/api/v3/team-messages",
+        "/api/v3/team-messages/{id}",
         "/api/v3/agents/{id}/shared-sessions",
         "/api/v3/sessions/{sid}/queued/{message_id}",
     ] {
@@ -591,6 +605,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
     }
     assert!(widget_may(&Method::HEAD, Some("/api/v3/sessions")));
     assert!(widget_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
+    assert!(widget_may(&Method::POST, Some("/api/v3/sessions/{id}/unarchive")));
     assert!(!widget_may(&Method::DELETE, Some("/api/v3/sessions/{id}")));
     assert!(!widget_may(
         &Method::POST,

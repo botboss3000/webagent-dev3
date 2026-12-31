@@ -1060,6 +1060,9 @@ async fn serve_api(
     // Browser notifications: one sender per push service and the hourly clean-up.
     webagent_push::start(&app);
     tokio::spawn(webagent_issue_reporting::system::system_task(
+        webagent_app_messages_host::service(app.clone()),
+    ));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
         api::loop_stall::service(app.clone()),
     ));
     tokio::spawn(crate::access_jobs::tier_end_service(app.clone()));

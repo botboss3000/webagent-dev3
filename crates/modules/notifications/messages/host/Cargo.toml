@@ -1,0 +1,26 @@
+[package]
+name = "webagent-app-messages-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The routes of the messages between app users and the administrators, and the clean-up of old ones
+# (docs/app-messages.md).
+[dependencies]
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+tracing = "0.1"
+webagent-access = { path = "../../../access" }
+webagent-accounts-host = { path = "../../../accounts/host" }
+webagent-app-messages = { path = ".." }
+webagent-app-state = { path = "../../../../app-state" }
+webagent-host-core = { path = "../../../../host-core" }
+
+[dev-dependencies]
+webagent-accounts = { path = "../../../accounts" }
+webagent-app-messages = { path = "..", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -94,6 +94,8 @@ GET /api/v3/admin/issues/{id}
 GET /api/v3/admin/lessons
 GET /api/v3/admin/loop-runtime
 GET /api/v3/admin/mail
+GET /api/v3/admin/messages
+GET /api/v3/admin/messages/{id}
 GET /api/v3/admin/models/catalog
 GET /api/v3/admin/models/catalog/history
 GET /api/v3/admin/models/catalog/local-models
@@ -241,6 +243,8 @@ GET /api/v3/status
 GET /api/v3/storage
 GET /api/v3/storage/cleanup-policy
 GET /api/v3/storage/sessions
+GET /api/v3/team-messages
+GET /api/v3/team-messages/{id}
 GET /api/v3/usage/models/analytics
 GET /api/v3/usage/models/totals
 GET /api/v3/user/agent-page-favorites
@@ -296,6 +300,10 @@ POST /api/v3/admin/issues/write
 POST /api/v3/admin/lessons/candidates
 POST /api/v3/admin/lessons/flags/{id}/decide
 POST /api/v3/admin/mail/test
+POST /api/v3/admin/messages
+POST /api/v3/admin/messages/{id}
+POST /api/v3/admin/messages/{id}/close
+POST /api/v3/admin/messages/{id}/read
 POST /api/v3/admin/models/catalog/preview
 POST /api/v3/admin/models/catalog/publish
 POST /api/v3/admin/models/catalog/rollback
@@ -425,6 +433,9 @@ POST /api/v3/sessions/{sid}/runs/{rid}/report
 POST /api/v3/sessions/{sid}/tasks
 POST /api/v3/storage/cleanup
 POST /api/v3/storage/compact
+POST /api/v3/team-messages
+POST /api/v3/team-messages/{id}
+POST /api/v3/team-messages/{id}/read
 POST /api/v3/usage/models/reset
 POST /api/v3/usage/models/undo
 POST /api/v3/wiki/articles

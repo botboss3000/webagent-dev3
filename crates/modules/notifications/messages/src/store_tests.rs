@@ -1,0 +1,363 @@
+// The workspace has no clippy.toml with `allow-unwrap-in-tests` yet.
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+
+const AT: u64 = 1_800_000_000;
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    store: StoreCore,
+}
+
+async fn fixture() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let store = webagent_host_core::test_support::store_core(root.path(), "admin").await;
+    Fixture { _root: root, store }
+}
+
+fn from_user<'a>(user: &'a str, text: &'a str, reference: &'a str) -> Post<'a> {
+    Post {
+        side: Side::User,
+        author: Some(user),
+        text,
+        answer_needed: false,
+        reference,
+    }
+}
+
+fn from_team<'a>(text: &'a str, answer_needed: bool, reference: &'a str) -> Post<'a> {
+    Post {
+        side: Side::Administrators,
+        author: Some("admin"),
+        text,
+        answer_needed,
+        reference,
+    }
+}
+
+fn about<'a>(user: &'a str, source_type: &'a str, subject: &'a str) -> Opening<'a> {
+    Opening {
+        user,
+        source_type,
+        source_id: "s1",
+        subject,
+    }
+}
+
+impl Fixture {
+    async fn open(
+        &self,
+        opening: &Opening<'_>,
+        first: &Post<'_>,
+        at: u64,
+    ) -> std::result::Result<Posted, Refusal> {
+        open(&self.store, opening, first, &Settings::default(), at)
+            .await
+            .unwrap()
+    }
+    async fn post(
+        &self,
+        id: &str,
+        message: &Post<'_>,
+        at: u64,
+    ) -> std::result::Result<Posted, Refusal> {
+        post(&self.store, id, message, &Settings::default(), at)
+            .await
+            .unwrap()
+    }
+    async fn state(&self, id: &str) -> String {
+        read(&self.store, id, None).await.unwrap().unwrap().0.state
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_goes_back_and_forth_and_says_whose_turn_it_is() {
+    let f = fixture().await;
+    let first = from_team("Which plan?", true, "r1");
+    let opened = f
+        .open(&about("ann", "requests", " Plan "), &first, AT)
+        .await
+        .unwrap();
+    let id = opened.conversation.as_str();
+    assert_eq!(f.state(id).await, "waiting_for_user");
+    let (count, newest) = unread(&f.store, "ann").await.unwrap();
+    let newest = newest.unwrap();
+    assert_eq!((count, newest.number), (1, opened.number));
+    assert_eq!(newest.subject, "Plan");
+    assert_eq!(waiting(&f.store).await.unwrap(), (0, None));
+
+    // Reading never goes past what is there, so a message that arrives now still counts.
+    assert!(mark_read(&f.store.app_pool, id, Some("ann"), i64::MAX)
+        .await
+        .unwrap());
+    assert_eq!(unread(&f.store, "ann").await.unwrap(), (0, None));
+    let answer = f
+        .post(id, &from_user("ann", "Pro", "r2"), AT + 1)
+        .await
+        .unwrap();
+    assert_eq!(f.state(id).await, "waiting_for_us");
+    let (count, newest) = waiting(&f.store).await.unwrap();
+    assert_eq!((count, newest.unwrap().number), (1, answer.number));
+    f.post(id, &from_team("Done", false, "r3"), AT + 2)
+        .await
+        .unwrap();
+    assert_eq!(f.state(id).await, "open");
+    assert_eq!(unread(&f.store, "ann").await.unwrap().0, 1);
+
+    let (_, messages) = read(&f.store, id, Some("ann")).await.unwrap().unwrap();
+    let told: Vec<_> = messages
+        .iter()
+        .map(|m| (m.side.as_str(), m.text.as_str(), m.answer_needed))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("administrators", "Which plan?", true),
+            ("user", "Pro", false),
+            ("administrators", "Done", false)
+        ]
+    );
+    // Another part of the app finds the answer after the last number it handled, once.
+    let found = user_messages_after(&f.store, "requests", opened.number)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].text.as_str(), found[0].source_id.as_str()),
+        ("Pro", "s1")
+    );
+    for (source, after) in [("requests", answer.number), ("contact", 0)] {
+        assert!(user_messages_after(&f.store, source, after)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn nobody_reaches_somebody_elses_conversation() {
+    let f = fixture().await;
+    let id = f
+        .open(
+            &about("ann", "contact", "Help"),
+            &from_user("ann", "Hi", "r1"),
+            AT,
+        )
+        .await
+        .unwrap()
+        .conversation;
+    assert!(read(&f.store, &id, Some("bob")).await.unwrap().is_none());
+    assert!(!mark_read(&f.store.app_pool, &id, Some("bob"), 1)
+        .await
+        .unwrap());
+    for (user, id) in [("bob", id.as_str()), ("ann", "missing")] {
+        assert_eq!(
+            f.post(id, &from_user(user, "Hi", "r2"), AT).await,
+            Err(Refusal::NotFound)
+        );
+    }
+    assert!(of_user(&f.store, "bob").await.unwrap().is_empty());
+    assert_eq!(of_user(&f.store, "ann").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_repeated_reference_adds_nothing_and_other_content_is_refused() {
+    let f = fixture().await;
+    let opening = about("ann", "contact", "Help");
+    let first = f
+        .open(&opening, &from_user("ann", "Hi", "r1"), AT)
+        .await
+        .unwrap();
+    let again = f
+        .open(&opening, &from_user("ann", "Hi", "r1"), AT + 5)
+        .await
+        .unwrap();
+    assert_eq!(
+        again,
+        Posted {
+            new: false,
+            ..first.clone()
+        }
+    );
+    let id = first.conversation.as_str();
+    let answer = from_user("ann", "More", "r2");
+    // Two sends of the same message at the same moment leave one.
+    let (one, two) = tokio::join!(f.post(id, &answer, AT), f.post(id, &answer, AT));
+    assert_eq!(one.unwrap().number, two.unwrap().number);
+    assert_eq!(read(&f.store, id, None).await.unwrap().unwrap().1.len(), 2);
+    for refused in [
+        f.open(&opening, &from_user("ann", "Other", "r1"), AT).await,
+        f.open(
+            &about("ann", "contact", "Else"),
+            &from_user("ann", "Hi", "r1"),
+            AT,
+        )
+        .await,
+        f.post(id, &from_user("ann", "Other", "r2"), AT).await,
+    ] {
+        assert_eq!(refused, Err(Refusal::ReferenceUsed));
+    }
+}
+
+#[tokio::test]
+async fn an_answer_opens_a_closed_conversation_unless_answers_are_off() {
+    let f = fixture().await;
+    let id = f
+        .open(
+            &about("ann", "contact", "Help"),
+            &from_user("ann", "Hi", "r1"),
+            AT,
+        )
+        .await
+        .unwrap()
+        .conversation;
+    assert!(close(&f.store.app_pool, &id, true, AT + 1).await.unwrap());
+    f.post(&id, &from_user("ann", "Still there?", "r2"), AT + 2)
+        .await
+        .unwrap();
+    assert_eq!(f.state(&id).await, "waiting_for_us");
+    assert!(close(&f.store.app_pool, &id, false, AT + 3).await.unwrap());
+    assert_eq!(
+        f.post(&id, &from_user("ann", "Hello?", "r3"), AT + 4).await,
+        Err(Refusal::RepliesOff)
+    );
+    assert_eq!(f.state(&id).await, "closed");
+    // The team writes again: answers are on again.
+    f.post(&id, &from_team("One more thing", true, "r4"), AT + 5)
+        .await
+        .unwrap();
+    f.post(&id, &from_user("ann", "Yes", "r5"), AT + 6)
+        .await
+        .unwrap();
+    assert!(!close(&f.store.app_pool, "missing", true, AT).await.unwrap());
+}
+
+#[tokio::test]
+async fn users_have_daily_limits_and_the_team_has_none() {
+    let f = fixture().await;
+    let mut id = String::new();
+    for n in 0..3 {
+        let reference = format!("c{n}");
+        id = f
+            .open(
+                &about("ann", "contact", "Help"),
+                &from_user("ann", "Hi", &reference),
+                AT,
+            )
+            .await
+            .unwrap()
+            .conversation;
+    }
+    let more = from_user("ann", "Hi", "c3");
+    let opening = about("ann", "contact", "Help");
+    assert_eq!(
+        f.open(&opening, &more, AT + 1).await,
+        Err(Refusal::ConversationsPerDay)
+    );
+    for n in 3..20 {
+        f.post(&id, &from_user("ann", "Hi", &format!("m{n}")), AT + 1)
+            .await
+            .unwrap();
+    }
+    let last = from_user("ann", "Hi", "m20");
+    assert_eq!(
+        f.post(&id, &last, AT + 2).await,
+        Err(Refusal::MessagesPerDay)
+    );
+    // Somebody else, the team, and the next day are not held back.
+    f.open(
+        &about("bob", "contact", "Help"),
+        &from_user("bob", "Hi", "b1"),
+        AT + 2,
+    )
+    .await
+    .unwrap();
+    f.post(&id, &from_team("Hello", false, "t1"), AT + 2)
+        .await
+        .unwrap();
+    f.open(&opening, &more, AT + 2 + DAY).await.unwrap();
+    f.post(&id, &last, AT + 2 + DAY).await.unwrap();
+}
+
+#[tokio::test]
+async fn texts_and_subjects_have_a_length() {
+    let f = fixture().await;
+    let long = "é".repeat(MAX_TEXT + 1);
+    let fits = "é".repeat(MAX_TEXT);
+    let subject = "s".repeat(MAX_SUBJECT + 1);
+    for (subject, text) in [
+        ("Help", "  "),
+        ("Help", &*long),
+        ("", "Hi"),
+        (&*subject, "Hi"),
+    ] {
+        let refused = f
+            .open(
+                &about("ann", "contact", subject),
+                &from_user("ann", text, "r1"),
+                AT,
+            )
+            .await;
+        assert_eq!(refused, Err(Refusal::Invalid));
+    }
+    f.open(
+        &about("ann", "contact", "Help"),
+        &from_user("ann", &fits, "r1"),
+        AT,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn only_old_closed_conversations_and_deleted_people_are_cleaned_up() {
+    let f = fixture().await;
+    let mut ids = Vec::new();
+    for (user, reference) in [("ann", "a"), ("ann", "b"), ("ann", "c"), ("bob", "d")] {
+        ids.push(
+            f.open(
+                &about(user, "contact", "Help"),
+                &from_user(user, "Hi", reference),
+                AT,
+            )
+            .await
+            .unwrap()
+            .conversation,
+        );
+    }
+    let pool = &f.store.app_pool;
+    close(pool, &ids[0], true, AT).await.unwrap();
+    close(pool, &ids[1], true, AT + 20 * DAY).await.unwrap();
+    assert_eq!(prune(pool, 30, AT + 31 * DAY).await.unwrap(), 1);
+    assert!(read(&f.store, &ids[0], None).await.unwrap().is_none());
+    // Open since longer than that, and closed more recently: kept.
+    assert_eq!(of_user(&f.store, "ann").await.unwrap().len(), 2);
+    forget_person(pool, "ann").await.unwrap();
+    assert!(of_user(&f.store, "ann").await.unwrap().is_empty());
+    let left: Vec<String> = sqlx::query_scalar("SELECT conversation_id FROM app_message")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    assert_eq!(left, [ids[3].clone()]);
+}
+
+#[tokio::test]
+async fn subjects_and_texts_are_stored_sealed() {
+    let f = fixture().await;
+    f.open(
+        &about("ann", "contact", "Private subject"),
+        &from_user("ann", "Private text", "r1"),
+        AT,
+    )
+    .await
+    .unwrap();
+    let (subject, body): (Vec<u8>, Vec<u8>) =
+        sqlx::query_as("SELECT c.subject,m.body FROM app_conversation c,app_message m")
+            .fetch_one(&f.store.app_pool)
+            .await
+            .unwrap();
+    for bytes in [subject, body] {
+        assert!(!String::from_utf8_lossy(&bytes).contains("Private"));
+    }
+}

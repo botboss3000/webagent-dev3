@@ -369,6 +369,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/admin/guard/probe", post(guard_probe))
         .merge(host_admin_routes())
         .merge(webagent_push::admin_router())
+        .merge(webagent_app_messages_host::admin_router())
         .route_layer(middleware::from_fn_with_state(app.clone(), admin_auth));
     // Model handlers enforce tenant authority themselves; all retain browser auth and CSRF.
     let api = Router::new()
@@ -716,6 +717,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/auth/logout", post(logout))
         .merge(user_api::router())
         .merge(webagent_push::router())
+        .merge(webagent_app_messages_host::router())
         .merge(webagent_outside_agents_host::signed_in_router())
         // The Shop ability's connection page (docs/shop.md).
         .merge(webagent_shop_host::router())

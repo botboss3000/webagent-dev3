@@ -2902,6 +2902,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-app-messages"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "webagent-access",
+ "webagent-accounts",
+ "webagent-accounts-host",
+ "webagent-configuration",
+ "webagent-host-core",
+]
+
+[[package]]
+name = "webagent-app-messages-host"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "webagent-access",
+ "webagent-accounts",
+ "webagent-accounts-host",
+ "webagent-app-messages",
+ "webagent-app-state",
+ "webagent-host-core",
+]
+
+[[package]]
 name = "webagent-app-models"
 version = "0.1.0"
 dependencies = [
@@ -3931,6 +3965,7 @@ dependencies = [
  "webagent-accounts",
  "webagent-accounts-host",
  "webagent-app-chat-access",
+ "webagent-app-messages",
  "webagent-app-state",
  "webagent-chat",
  "webagent-chat-host-storage",
@@ -4191,6 +4226,8 @@ dependencies = [
  "webagent-agents-host-storage",
  "webagent-app-access",
  "webagent-app-chat-access",
+ "webagent-app-messages",
+ "webagent-app-messages-host",
  "webagent-app-models",
  "webagent-app-runs",
  "webagent-app-state",

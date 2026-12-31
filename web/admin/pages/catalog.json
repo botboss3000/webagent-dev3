@@ -63,6 +63,15 @@
       "type": "app_configuration"
     },
     {
+      "id": "messages",
+      "title": "Messages",
+      "description": "Answer users and write to them.",
+      "panelId": "app-messages-page",
+      "order": 21,
+      "admin": true,
+      "type": "app_configuration"
+    },
+    {
       "id": "issues",
       "title": "Issues",
       "description": "Search, filter and resolve the shared issue tracker.",

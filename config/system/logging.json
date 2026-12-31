@@ -5,6 +5,7 @@
     "feedback": "info",
     "webagent_abilities": "warn",
     "webagent_access": "warn",
+    "webagent_app_messages": "info",
     "webagent_administration": "warn",
     "webagent_administration_host": "warn",
     "webagent_chat": "warn",

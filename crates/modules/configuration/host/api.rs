@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 28] = [
+const IDS: [&str; 29] = [
     "app_settings",
     "build_audit",
     "build_lessons",
@@ -26,6 +26,7 @@ const IDS: [&str; 28] = [
     "voice",
     "browser_limits",
     "admin_alerts",
+    "app_messages",
     "find_ranking",
     "models_runtime",
     "model_backup",
@@ -50,6 +51,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "voice" => webagent_media::settings::LIVE_VOICE,
         "browser_limits" => webagent_browser::limits::LIVE_LIMITS,
         "admin_alerts" => webagent_notifications::alerts::LIVE_CONFIG,
+        "app_messages" => webagent_app_messages::Settings::LIVE,
         "models_runtime" => webagent_models::settings::LIVE,
         "model_backup" => webagent_models::backup_policy::LIVE,
         "model_health" => webagent_models::health_settings::LIVE,
@@ -202,6 +204,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "mail" => {
             webagent_notifications::mail::Settings::parse(&serde_json::to_vec(value)?)?;
+        }
+        "app_messages" => {
+            webagent_app_messages::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "push" => {
             webagent_notifications::push::Settings::parse(&serde_json::to_vec(value)?)?;
@@ -536,6 +541,13 @@ mod tests {
             id_for_live(&app, "config/chat/message-review.json"),
             Some("message_review")
         );
+        assert_eq!(
+            id_for_live(&app, "config/notifications/app-messages.json"),
+            Some("app_messages")
+        );
+        let messages = |days: u32| json!({"user_messages_per_day": 20, "user_conversations_per_day": 3, "keep_closed_days": days});
+        validate("app_messages", &messages(365)).unwrap();
+        validate("app_messages", &messages(3)).unwrap_err();
         let root = webagent_configuration::paths::checkout();
         if !root.join("live-files.json").is_file() {
             eprintln!("skipped: no checkout live-files.json beside this build");
@@ -632,7 +644,7 @@ mod tests {
         let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
         let token = uuid::Uuid::new_v4().to_string();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),
                 &json!({"user_id":id,"generation":generation,"csrf":"fixture-csrf",
                     "expires":crate::now()+3600}),

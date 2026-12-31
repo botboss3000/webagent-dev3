@@ -6,6 +6,7 @@ use crate::staff_requests::tests::{fixture::team, someone};
 use axum::http::StatusCode;
 use webagent_access::identity::CredentialKind;
 use webagent_access::Role;
+use webagent_app_messages::{open, post, Opening, Post, Settings, Side};
 use webagent_host_core::{now, ApiError};
 use webagent_notifications::alerts::{record, Raised};
 
@@ -34,6 +35,29 @@ async fn counts_say_what_waits_and_only_administrators_hear_of_alerts() {
         .await
         .unwrap();
     record(&team.store.app_pool, &raised, 1).await.unwrap();
+    let opening = Opening {
+        user: "olga",
+        source_type: "contact",
+        source_id: "",
+        subject: "Invoice",
+    };
+    let asked = Post {
+        side: Side::User,
+        author: Some("olga"),
+        text: "Where is it?",
+        answer_needed: false,
+        reference: "r1",
+    };
+    let limits = Settings::live();
+    let opened = open(&team.store, &opening, &asked, &limits, now())
+        .await
+        .unwrap()
+        .unwrap();
+    let news = |number| {
+        json!({"count": 1, "newest":
+            {"conversation": opened.conversation, "number": number, "subject": "Invoice"}})
+    };
+    let none = json!({"count": 0, "newest": null});
 
     for (user, role, help, alerts) in [
         ("olga", Role::User, 1, false),
@@ -46,9 +70,39 @@ async fn counts_say_what_waits_and_only_administrators_hear_of_alerts() {
         };
         assert_eq!(
             value,
-            json!({"notices": unread, "help": help, "alerts": alerts}),
+            json!({"notices": unread, "help": help, "alerts": alerts, "messages": none,
+                "team": if alerts { news(opened.number) } else { Value::Null }}),
             "{user}"
         );
+        // The number is the one the Notifications page lists.
+        let Ok(Json(page)) = crate::staff_requests::list_in(&team.store, Some(&who)).await else {
+            panic!("{user} was refused the list");
+        };
+        assert_eq!(page["count"], help, "{user}");
+    }
+
+    // The answer is news for the one who asked, and waits for nobody else.
+    let answer = Post {
+        side: Side::Administrators,
+        author: Some("admin"),
+        reference: "r2",
+        ..asked
+    };
+    let answered = post(&team.store, &opened.conversation, &answer, &limits, now())
+        .await
+        .unwrap()
+        .unwrap();
+    for (user, role, messages, waiting) in [
+        ("olga", Role::User, news(answered.number), Value::Null),
+        ("ana", Role::User, none.clone(), Value::Null),
+        ("admin", Role::Administrator, none.clone(), none.clone()),
+    ] {
+        let who = someone(user, role, CredentialKind::Person);
+        let Ok(Json(value)) = counts_in(&team.store, Some(&who)).await else {
+            panic!("{user} was refused");
+        };
+        assert_eq!(value["messages"], messages, "{user}");
+        assert_eq!(value["team"], waiting, "{user}");
     }
 }
 

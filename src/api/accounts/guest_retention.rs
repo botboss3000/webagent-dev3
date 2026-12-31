@@ -395,6 +395,7 @@ async fn visit(
     let widget_tokens = crate::api::embed::forget_visitor(app, guest).await?;
     webagent_outside_agents_host::forget_guest(&app.store, guest, now).await?;
     app.store.shared_forget_person(guest).await?;
+    webagent_app_messages::forget_person(&app.store.app_pool, guest).await?;
     let details = json!({"chats":deleted.len(),"session_ids":deleted,
         "memberships":memberships,"widget_tokens":widget_tokens});
     if repo.delete_guest(guest, &details).await? == webagent_accounts::GuestDeletion::Deleted {
@@ -428,7 +429,7 @@ mod tests {
         let token = cookie.split(';').next().unwrap()["v3_session=".len()..].to_owned();
         let doc = app
             .store
-            .get(&format!("auth:{}", digest(&json!(token))))
+            .account_doc(&format!("auth:{}", digest(&json!(token))))
             .await
             .unwrap()
             .unwrap();
@@ -793,7 +794,7 @@ mod tests {
         let account = app.store.account_by_id(user).await.unwrap().unwrap();
         let token = uuid();
         app.store
-            .put(
+            .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
                 &json!({"user_id":user,"expires":now()+3600,
                     "generation":account["generation"],"csrf":"fixture"}),

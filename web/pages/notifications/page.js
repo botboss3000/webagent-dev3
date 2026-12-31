@@ -7,6 +7,6 @@ import { start as startNotifications } from './notifications-page.js';
 export const meta = { title: 'Notifications', legacyIds: ['tab-notifications'], wide: true };
 
 export async function start(mount) {
-  await mountPageAssets(mount, import.meta.url, { css: ['notifications.css'] });
+  await mountPageAssets(mount, import.meta.url, { css: ['notifications.css', 'conversation.css'] });
   return startNotifications(mount);
 }

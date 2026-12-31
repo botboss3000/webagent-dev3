@@ -341,6 +341,7 @@ function renderNav() {
       navGroup('Administrator', [
         { iconName: 'grid', label: 'Dashboard', href: '#/admin/dashboard' },
         { iconName: 'users', label: 'Users', href: '#/admin/users' },
+        { iconName: 'message', label: 'Messages', href: '#/admin/messages' },
         { iconName: 'shield', label: 'User policies', href: '#/admin/user-policies' },
         { iconName: 'lock', label: 'Page access', href: '#/admin/page-access' },
         { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/model-catalog' },
@@ -398,9 +399,11 @@ function renderNav() {
 }
 
 function markActive() {
+  // An open conversation belongs to its page's link.
+  const route = state.route.replace(/^(\/notifications|\/admin\/messages)\/.*/, '$1');
   for (const item of document.querySelectorAll('.nav-item')) {
     const href = item.dataset.href || '';
-    const active = href.startsWith('#') && href.slice(1) === state.route;
+    const active = href.startsWith('#') && href.slice(1) === route;
     item.classList.toggle('active', active);
     if (active) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
@@ -471,7 +474,7 @@ async function resolvePage(route) {
     moduleStyles('/api/v3/modules/automation/assets/page.css');
     return loadPage('/api/v3/modules/automation/assets/page.js', 'automation');
   }
-  const admin = route.match(/^\/admin\/([a-z-]+)$/);
+  const admin = route.match(/^\/admin\/([a-z-]+)(?:\/.*)?$/);
   if (admin) {
     const name = admin[1];
     if (!state.me?.is_admin) return missingPage('Administrator pages');

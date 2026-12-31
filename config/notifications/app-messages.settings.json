@@ -1,0 +1,45 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults. The messages are described in docs/app-messages.md.",
+  "settings": [
+    {
+      "id": "notifications.app_messages.user_messages_per_day",
+      "description": "How many messages one app user may write to the administrators within 24 hours.",
+      "type": "integer",
+      "pointer": "/user_messages_per_day",
+      "layers": ["app"],
+      "examples": ["let users write us 50 messages a day", "limit messages to the team to 10 a day"],
+      "areas": ["notifications", "messages", "limits"],
+      "unit": "messages",
+      "min": 1,
+      "max": 500,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.app_messages.user_conversations_per_day",
+      "description": "How many new conversations one app user may start with the administrators within 24 hours. 0 turns Contact us off: users can then only answer.",
+      "type": "integer",
+      "pointer": "/user_conversations_per_day",
+      "layers": ["app"],
+      "examples": ["turn off contact us", "users may start 5 conversations a day"],
+      "areas": ["notifications", "messages", "limits"],
+      "unit": "conversations",
+      "min": 0,
+      "max": 50,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.app_messages.keep_closed_days",
+      "description": "How many days a closed conversation between a user and the administrators is kept before it is deleted for good.",
+      "type": "integer",
+      "pointer": "/keep_closed_days",
+      "layers": ["app"],
+      "examples": ["keep closed conversations for 2 years", "delete closed messages after 90 days"],
+      "areas": ["notifications", "messages", "retention"],
+      "unit": "days",
+      "min": 7,
+      "max": 3650,
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {}
+}

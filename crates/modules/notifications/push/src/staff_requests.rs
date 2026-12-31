@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use webagent_access::identity::{CredentialKind, Identity};
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
-use webagent_chat_host_storage::help_alerts::{agent_name, is_staff, waiting};
+use webagent_chat_host_storage::help_alerts::{agent_name, is_staff, waiting, Waiting};
 use webagent_host_core::{now, Api, ApiError};
 use webagent_notifications::help_alerts::{count_for_user, for_user, HelpAlert};
 use webagent_storage_host::StorageStore;
@@ -21,14 +21,7 @@ pub(crate) async fn list(Extension(app): Extension<App>) -> Api {
 }
 
 pub(crate) async fn list_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
-    let refused = |status, text: &str| Err(ApiError(status, text.into()));
-    let Some(identity) = identity else {
-        return refused(StatusCode::UNAUTHORIZED, "Sign in required");
-    };
-    if identity.kind != CredentialKind::Person {
-        return refused(StatusCode::FORBIDDEN, "This needs your own sign-in");
-    }
-    let user = identity.user_id();
+    let user = own_sign_in(identity)?;
     let alerts = for_user(&store.app_pool, user, ROWS).await?;
     let mut hidden = 0;
     let mut requests = Vec::new();
@@ -36,9 +29,8 @@ pub(crate) async fn list_in(store: &StorageStore, identity: Option<&Identity>) -
         match row(store, user, alert).await {
             Ok(Some(row)) => requests.push(row),
             Ok(None) => hidden += 1,
-            // Not shown while it cannot be read, and the others are.
             Err(error) => {
-                tracing::warn!(%error, chat = %alert.session_id, "A help request could not be read");
+                unreadable(&error, alert);
                 hidden += 1;
             }
         }
@@ -47,9 +39,49 @@ pub(crate) async fn list_in(store: &StorageStore, identity: Option<&Identity>) -
     Ok(Json(json!({"requests": requests, "count": count})))
 }
 
-/// One request as staff see it before joining: who waits, since when and why, no title or text.
-/// `None` when it no longer waits for them.
-async fn row(store: &StorageStore, user: &str, alert: &HelpAlert) -> anyhow::Result<Option<Value>> {
+/// The count of [`list_in`] alone, for the side menu, which asks each minute: the same check of
+/// each request, without reading who waits or the agent's name.
+pub(crate) async fn count_in(
+    store: &StorageStore,
+    identity: Option<&Identity>,
+) -> Result<i64, ApiError> {
+    let user = own_sign_in(identity)?;
+    let mut hidden = 0;
+    for alert in &for_user(&store.app_pool, user, ROWS).await? {
+        match waits_for(store, user, alert).await {
+            Ok(Some(_)) => {}
+            Ok(None) => hidden += 1,
+            Err(error) => {
+                unreadable(&error, alert);
+                hidden += 1;
+            }
+        }
+    }
+    Ok((count_for_user(&store.app_pool, user).await? - hidden).max(0))
+}
+
+fn own_sign_in(identity: Option<&Identity>) -> Result<&str, ApiError> {
+    let refused = |status, text: &str| Err(ApiError(status, text.into()));
+    let Some(identity) = identity else {
+        return refused(StatusCode::UNAUTHORIZED, "Sign in required");
+    };
+    if identity.kind != CredentialKind::Person {
+        return refused(StatusCode::FORBIDDEN, "This needs your own sign-in");
+    }
+    Ok(identity.user_id())
+}
+
+/// A request is not shown while it cannot be read, and the others are.
+fn unreadable(error: &anyhow::Error, alert: &HelpAlert) {
+    tracing::warn!(%error, chat = %alert.session_id, "A help request could not be read");
+}
+
+/// The request behind `alert` while it still waits for `user`.
+async fn waits_for(
+    store: &StorageStore,
+    user: &str,
+    alert: &HelpAlert,
+) -> anyhow::Result<Option<Waiting>> {
     let request = waiting(
         store,
         &alert.owner_id,
@@ -61,9 +93,15 @@ async fn row(store: &StorageStore, user: &str, alert: &HelpAlert) -> anyhow::Res
     let Some(open) = request.filter(|open| open.may_join && !open.ran_out) else {
         return Ok(None);
     };
-    if !is_staff(store, user, &open.agent_id).await? {
+    Ok(is_staff(store, user, &open.agent_id).await?.then_some(open))
+}
+
+/// One request as staff see it before joining: who waits, since when and why, no title or text.
+/// `None` when it no longer waits for them.
+async fn row(store: &StorageStore, user: &str, alert: &HelpAlert) -> anyhow::Result<Option<Value>> {
+    let Some(open) = waits_for(store, user, alert).await? else {
         return Ok(None);
-    }
+    };
     let profile = store.user_profile(&alert.owner_id).await?;
     let person = profile
         .as_ref()

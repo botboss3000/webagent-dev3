@@ -55,6 +55,13 @@ function startServer(admin, missing = [], delays = {}) {
     if (url.pathname === '/api/v3/auth/me') {
       return send(200, JSON.stringify({ is_admin: admin, user_id: 'fixture', csrf_token: 'fixture' }));
     }
+    // Two unread notifications and one person asking for help: 3 beside the Notifications link.
+    if (url.pathname === '/api/v3/notifications/counts') {
+      return send(200, JSON.stringify({
+        notices: ['one', 'two'], help: 1, alerts: false,
+        messages: { count: 0, newest: null }, team: null,
+      }));
+    }
     if (url.pathname === '/api/v3/models/agents') {
       return send(200, JSON.stringify({ agents: [{ id: 'fixture-agent', name: 'Fixture Agent', avatar_color: '#4338CA', owned: true }] }));
     }
@@ -837,6 +844,42 @@ test('signed-out visitors get no Administrator group and no admin page', async (
     assert.equal(await page.locator('.main-foot').count(), 0, 'no footer strip signed out either');
     assert.equal(await page.locator('.content-head-left .sidebar-button').count(), 1, 'the header still carries the sidebar button');
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+test('the Notifications link shows what waits, also after the sidebar is drawn again', async () => {
+  await withPage(true, async ({ browser, origin }) => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    const link = '#sidebar-nav .nav-item[data-href="#/notifications"]';
+    await page.waitForSelector(`${link} .nav-unread`, { state: 'attached' });
+    assert.equal(await page.textContent(`${link} .nav-unread`), '3');
+
+    // No new answer from here on: the drawn-again link has to carry the known number.
+    await page.route('**/api/v3/notifications/counts', (route) => route.abort());
+    await page.$eval(link, (node) => { node.dataset.before = 'yes'; });
+    await page.evaluate(() => window.dispatchEvent(new Event('v3-guest-signed-in')));
+    await page.waitForSelector(`${link}:not([data-before])`, { state: 'attached' });
+    assert.equal(await page.textContent(`${link} .nav-unread`), '3');
+    assert.equal(await page.locator(`${link} .nav-unread`).count(), 1);
+    await page.close();
+  });
+});
+
+test('a signed-out visitor is never counted for', async () => {
+  await withPage(false, async ({ browser, origin }) => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    let asked = 0;
+    page.on('request', (request) => { if (request.url().endsWith('/notifications/counts')) asked += 1; });
+    await page.addInitScript(() => { window.__webagentSignedOut = { agent: 'fixture-agent' }; });
+    await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+    await page.waitForSelector('#sidebar-nav .nav-item[data-href="#/notifications"]', { state: 'attached' });
+    assert.equal(asked, 0);
+    assert.equal(await page.locator('.nav-unread').count(), 0);
     await page.close();
   });
 });

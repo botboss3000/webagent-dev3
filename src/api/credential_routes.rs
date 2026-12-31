@@ -103,6 +103,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // Session and message actions, by the person's member level (`embed::website_action`, user
     // decision 2026-12-23): the agent's design decides, on a website as in the app.
     widget("/api/v3/sessions/{id}/archive", "POST"),
+    widget("/api/v3/sessions/{id}/unarchive", "POST"),
     widget("/api/v3/sessions/{id}/undo", "POST"),
     widget("/api/v3/sessions/{id}/fork", "POST"),
     widget("/api/v3/sessions/{id}/compact", "POST"),
@@ -175,6 +176,10 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/ability-drift/dismiss"),
     none("/api/v3/admin/ability-drift"),
     none("/api/v3/admin/ability-drift/rebuild"),
+    none("/api/v3/admin/messages"),
+    none("/api/v3/admin/messages/{id}"),
+    none("/api/v3/admin/messages/{id}/close"),
+    none("/api/v3/admin/messages/{id}/read"),
     none("/api/v3/admin/access/accounts"),
     none("/api/v3/admin/access/accounts/{id}/profile"),
     none("/api/v3/admin/access/accounts/{id}"),
@@ -535,6 +540,10 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/push/stop"),
     // The side menu's unread counts and who waits for the caller as staff: their own sign-in only.
     none("/api/v3/notifications/counts"),
+    // Messages between a user and the administrators (webagent-app-messages).
+    none("/api/v3/team-messages"),
+    none("/api/v3/team-messages/{id}"),
+    none("/api/v3/team-messages/{id}/read"),
     none("/api/v3/staff-requests"),
     none("/api/v3/sessions/{id}/abilities/{ability_id}"),
     // The person's browser choice for the chat (Browser Control's `both`); signed-in people only.
@@ -549,7 +558,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{id}/runs/{run}/context-remedy"),
     none("/api/v3/sessions/{id}/source-review"),
     none("/api/v3/sessions/{id}/state-inspect"),
-    none("/api/v3/sessions/{id}/unarchive"),
     none("/api/v3/sessions/{id}/voice/reply"),
     none("/api/v3/sessions/{id}/audit-launches"),
     none("/api/v3/sessions/{sid}/administrator/artifacts/{id}"),

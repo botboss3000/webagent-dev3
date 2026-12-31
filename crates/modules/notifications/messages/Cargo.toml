@@ -1,0 +1,33 @@
+[package]
+name = "webagent-app-messages"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Messages between app users and the administrators (docs/app-messages.md): what is stored, its
+# rules and limits and the live settings. The routes and the clean-up are in host/. Its tables are
+# created by webagent-notifications, with the other application tables.
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tempfile = { version = "3", optional = true }
+webagent-access = { path = "../../access" }
+webagent-accounts = { path = "../../accounts", optional = true }
+webagent-accounts-host = { path = "../../accounts/host" }
+webagent-configuration = { path = "../../configuration" }
+webagent-host-core = { path = "../../../host-core" }
+
+[features]
+# Accounts for the tests of the crates that use this one.
+test-support = ["dep:tempfile", "dep:webagent-accounts", "webagent-host-core/test-support"]
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
+webagent-accounts = { path = "../../accounts" }
+webagent-host-core = { path = "../../../host-core", features = ["test-support"] }
+
+[lints]
+workspace = true

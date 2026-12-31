@@ -65,6 +65,7 @@ pub async fn schema(pool: &SqlitePool, plane: Plane) -> Result<()> {
             INSERT OR IGNORE INTO notification_retention VALUES(1,0);")
             .execute(pool).await?;
         crate::alerts::schema(pool).await?;
+        crate::app_messages::schema(pool).await?;
         crate::callback_storage::schema(pool).await?;
         crate::help_alerts::schema(pool).await?;
         crate::staff_chats::schema(pool).await?;

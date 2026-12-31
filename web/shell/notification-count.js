@@ -1,9 +1,11 @@
 // What waits on the Notifications page, shown beside its sidebar link on every page: a number for
-// what concerns this person (their unread notifications and the people asking them for help) and,
-// for administrators, a dot for unread security alerts. A phone hides the sidebar, so a number
+// what concerns this person (their unread notifications, messages from the team, the people asking
+// them for help and, for administrators, conversations waiting for the team) and, for
+// administrators, a dot for unread security alerts. A phone hides the sidebar, so a number
 // also puts a dot on the button that opens it. Read again each minute while the app is on screen,
 // and at once after the page marked something read.
 import { causedHere } from '../push/caused.js';
+import { newMessage } from './message-popup.js';
 
 const EVERY_MS = 60000;
 const LINK = '#sidebar-nav .nav-item[data-href="#/notifications"]';
@@ -51,9 +53,11 @@ async function read() {
     if (mine !== turn) return;
     // An entry this browser caused is not news here (web/push/caused.js).
     const caused = causedHere(person);
-    number = counts.notices.filter((id) => !caused.has(id)).length + counts.help;
+    number = counts.notices.filter((id) => !caused.has(id)).length + counts.help
+      + counts.messages.count + (counts.team?.count || 0);
     alerts = counts.alerts;
     paintNotificationCount();
+    newMessage(person, counts);
   } catch {
     // The last known counts stay until the next read.
   }

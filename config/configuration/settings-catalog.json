@@ -114,6 +114,10 @@
       "descriptors": "config/notifications/admin-alerts.settings.json"
     },
     {
+      "config": "config/notifications/app-messages.json",
+      "descriptors": "config/notifications/app-messages.settings.json"
+    },
+    {
       "config": "config/notifications/mail.json",
       "descriptors": "config/notifications/mail.settings.json"
     },

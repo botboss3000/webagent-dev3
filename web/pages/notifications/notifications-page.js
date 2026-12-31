@@ -1,5 +1,5 @@
 'use strict';
-// Notifications: every signed-in user's own notifications (changes to how the account signs
+// Notifications: the person's messages with the team (messages.js), then their own notifications (changes to how the account signs
 // in, storage nearly full, what an automatic cleanup removed, a device turned on for
 // notifications), above them the people asking for help in chats of an agent this person works
 // for, then, for administrators, the security alerts section from
@@ -11,6 +11,7 @@ import { brand } from '../../shared-assets/brand/brand.js';
 import { causedHere } from '../../push/caused.js';
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { openInChat } from '../../shell/open-chat.js';
+import { createMessages } from './messages.js';
 
 const NOTICE_LABELS = {
   storage_level: 'Storage',
@@ -37,6 +38,11 @@ function when(seconds) {
 }
 
 export function start(mount) {
+  // The lists, and beside them the open conversation; one of the two shows (messages.js).
+  const lists = el('div', 'alerts-lists');
+  const talk = el('div', 'alerts-wrap msg-talk');
+  mount.replaceChildren(lists, talk);
+  const messages = createMessages({ list: lists, talk });
   let me = null;
   let timer = null;
   let keySection = null;
@@ -191,6 +197,15 @@ export function start(mount) {
     return section;
   }
 
+  /** Administrators: conversations that wait for an answer from the team. */
+  function teamWaits(count) {
+    const line = el('p', 'alerts-chat-news', count === 1 ? '1 conversation waits for the team. ' : count + ' conversations wait for the team. ');
+    const open = el('a', '', 'Open Messages');
+    open.href = '#/admin/messages';
+    line.append(open);
+    return line;
+  }
+
   function renderNotices(page) {
     const section = el('section');
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
@@ -220,7 +235,9 @@ export function start(mount) {
   }
 
   async function load() {
-    const [all, waiting, alerts, section] = await Promise.all([
+    const [conversations, team, all, waiting, alerts, section] = await Promise.all([
+      messages.sections(),
+      me.is_admin ? read('/api/v3/admin/messages').catch(() => null) : null,
       read('/api/v3/notices'),
       // The last known list stays when this read fails, so the notifications below still show.
       read('/api/v3/staff-requests').catch(() => help),
@@ -233,6 +250,8 @@ export function start(mount) {
     help = waiting;
     const wrap = el('div', 'alerts-wrap');
     if (help.count) wrap.append(renderHelp());
+    if (team?.counts.waiting_for_us) wrap.append(teamWaits(team.counts.waiting_for_us));
+    wrap.append(...conversations);
     wrap.append(renderNotices(notices));
     if (shown) wrap.append(...section.renderAlerts(shown, {el, header, list}));
     // Kept across the minute's refresh, so a confirmation on screen is not lost.
@@ -240,7 +259,7 @@ export function start(mount) {
       keySection ||= newKey();
       wrap.append(keySection);
     }
-    mount.replaceChildren(wrap);
+    lists.replaceChildren(wrap);
   }
 
   async function syncIdentity() {
@@ -248,21 +267,34 @@ export function start(mount) {
     timer = null;
     keySection = null;
     help = { requests: [], count: 0 };
-    mount.replaceChildren();
+    lists.replaceChildren();
     const response = await fetch('/api/v3/auth/me', {credentials: 'same-origin'});
     me = response.ok ? await response.json() : null;
     if (!me?.csrf_token) return;
-    const refresh = () => load().catch(error => { mount.textContent = error.message; });
+    const refresh = () => load().catch(error => { lists.textContent = error.message; });
+    messages.show();
     await refresh();
-    timer = setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
+    timer = setInterval(() => {
+      if (document.hidden) return;
+      void refresh();
+      messages.refresh().catch(() => {});
+    }, 60000);
   }
   window.addEventListener('v3-identity-changed', () => { void syncIdentity(); });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && timer) load().catch(() => {});
+    if (document.hidden || !timer) return;
+    load().catch(() => {});
+    messages.refresh().catch(() => {});
   });
   // web/push/caused.js found the entry this browser just caused.
   window.addEventListener('v3-notices-changed', () => {
     if (me?.csrf_token) load().catch(() => {});
+  });
+  // A message arrived (web/shell/message-popup.js), or a conversation was left for the list (messages.js).
+  window.addEventListener('v3-messages-changed', () => {
+    if (!me?.csrf_token) return;
+    load().catch(() => {});
+    messages.refresh().catch(() => {});
   });
   void syncIdentity();
 }
