@@ -626,6 +626,26 @@
       "approved_by": "Config-driven providers",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "new-broker-module-guard",
+      "hint": "New build-service/*.py file? List it in install.py INSTALLED_MODULES and load it with try: m = sibling(\"x\") / except FileNotFoundError; the install trial refuses other guards. Try lifecycle.startup_check with the old install.py first.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "build-service/install.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "task:live-preview-broker",
+        "commit:29dc99993"
+      ],
+      "state": "active",
+      "approved_by": "Live preview build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
