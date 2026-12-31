@@ -363,6 +363,57 @@
       "approved_by": "user",
       "approved_at": "2026-12-30",
       "review_after": "2027-01-29"
+    },
+    {
+      "id": "preflight-after-first-apply",
+      "hint": "Changing tool.json or ability file rules? Run broker-cycle preflight right after your first apply, before any long check: preflight mirrors the app's loaders and may refuse a new key that needs its own broker change first.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "abilities/**/*.tool.json",
+        "abilities/**/*.skill.json",
+        "crates/modules/abilities/src/tool_definitions.rs",
+        "crates/modules/abilities/src/catalog.rs"
+      ],
+      "tests": [],
+      "errors": [
+        "is not allowed (allowed:"
+      ],
+      "evidence": [
+        "job:b133a416",
+        "job:6c1338ff"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "default-change-search-tests",
+      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Before any check, search tests and the build agents' setup for what they assume is on or off: tool lists and counted model steps break.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "abilities/*/*/*.json",
+        "crates/modules/abilities/src/controls.rs",
+        "crates/modules/abilities/src/ability_access.rs"
+      ],
+      "tests": [
+        "the_build_agents_start_with_only_the_tools_their_runs_may_have",
+        "new_ability_stays_off_without_a_manifest_default_or_level_grant"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:fa55ace7",
+        "job:6c1338ff"
+      ],
+      "state": "active",
+      "approved_by": "user",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
