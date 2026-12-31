@@ -1,4 +1,5 @@
 """Independent cache assertions: actual compiled inputs and complete artifact bytes govern reuse."""
+import shlex
 import contextlib,hashlib,importlib.util,json,subprocess,tempfile,time,types,unittest,unittest.mock,uuid
 from unittest.mock import patch
 from pathlib import Path
@@ -524,9 +525,14 @@ class FeatureProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"only to compile"):module.check_argv("test","live")
         # #264: the release's core-features check (no administrator) is checkable before finish.
         self.assertIn("linked-context,stable-abilities",module.check_argv("check","core"))
+        # light builds the deployed dev features (live_recipe), unoptimised; it is no combined part.
+        light=module.check_argv("check","light")
+        self.assertEqual(light[:2],["cargo","build"]);self.assertNotIn("--release",light)
+        self.assertIn(shlex.join(light[light.index("--no-default-features"):]),module.Executor.live_recipe(False,True,boundaries=True)[2])
+        self.assertNotIn("compile:light",module.COMPILE_PARTS)
     def test_executor_passes_fixed_profile_to_admitted_compiler_phase(self):
         from unittest.mock import patch
-        for profile in [None,"default","live","core"]:
+        for profile in [None,"default","live","core","light"]:
             with tempfile.TemporaryDirectory()as directory:
                 runner=types.SimpleNamespace(execution_application_blob=lambda b:b,execution_source_digest=lambda p:"fixed")
                 worker=module.Executor(runner,None,{"state_root":directory});job={"job_id":str(uuid.uuid4()),"feature_profile":profile}
@@ -535,9 +541,9 @@ class FeatureProfileTests(unittest.TestCase):
                     worker.check(job,b"snapshot","check",30,extract)
                 compile_call=phase.call_args_list[0].args
                 self.assertEqual(compile_call[5],module.check_argv("check",profile))
-                self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else""))
+                self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else":light-v1"if profile=="light"else""))
                 self.assertEqual(compile_call[1:3],("compile_test","engine"))
-                self.assertEqual(profile!="core",job.get("tests_compiled",False))
+                self.assertEqual(profile not in("core","light"),job.get("tests_compiled",False))
 
 class RealFeatureProfileTests(unittest.TestCase):
     @unittest.skipUnless(__import__("os").environ.get("WEBAGENT_TEST_REAL_RUST_PROFILE")=="1","Explicit pinned-toolchain fixture")

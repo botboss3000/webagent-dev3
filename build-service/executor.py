@@ -11,7 +11,11 @@ FEATURE_PROFILES={"default":(),"live":("--no-default-features","--features","liv
                   "core":("-p","webagent-v3","--bin","webagent-v3","--no-default-features","--features","linked-context,stable-abilities"),
                   # stable: what `rebuild --mode stable` compiles (live_recipe(stable=True): ability crates linked, no
                   # dev-boundaries), type-checked in the dev profile, so without its optimization and thin LTO.
-                  "stable":("--workspace","--no-default-features","--features","webagent-v3/live-context,webagent-v3/stable-abilities")}
+                  "stable":("--workspace","--no-default-features","--features","webagent-v3/live-context,webagent-v3/stable-abilities"),
+                  # light: the live development app really built (cargo build), its own code unoptimised: Cargo's dev profile
+                  # with the features live_recipe(boundaries=True) uses. It times that build; it is no release evidence.
+                  "light":("--workspace","--no-default-features","--features","webagent-v3/live-context,webagent-v3/dev-boundaries")}
+BUILD_PROFILES=("light",)  # profiles that generate the programs; the others only type-check
 def check_profile(value=None):
     """Only fixed feature sets may select a compiler recipe; arbitrary Cargo arguments are forbidden."""
     if value is None:return "default"
@@ -82,11 +86,12 @@ def check_argv(task,profile=None):
     if task not in {"check","test"}or(selected!="default"and task!="check"):
         raise ValueError("Feature profiles apply only to compile checks")
     if task=="test":return["cargo","test","--locked","--offline","--no-run"]
+    if selected in BUILD_PROFILES:return["cargo","build","--locked","--offline",*FEATURE_PROFILES[selected]]
     return["cargo","check","--locked","--offline",*(["--tests"]if selected in CHECK_TESTS_PROFILES else[]),*FEATURE_PROFILES[selected]]
 CHECK_TESTS_PROFILES=("default","live")  # compile checks that build test targets; their checks record tests_compiled
 
 COMBINED_PARTS_LIMIT=16
-COMPILE_PARTS=tuple("compile:"+profile for profile in FEATURE_PROFILES)
+COMPILE_PARTS=tuple("compile:"+profile for profile in FEATURE_PROFILES if profile not in BUILD_PROFILES)
 PARTS_TEXT=", ".join(("dependencies",*COMPILE_PARTS))+" or test:<filter>"
 COMBINED_COVERED="compile:default covered by the combined check's whole-workspace test build"
 def check_parts(value):
@@ -2646,7 +2651,7 @@ class Executor:
         remaining=max(1,left())
         # The authority lease was sized at queue time; extend it past any admission wait.
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
-        recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
+        recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else":light-v1"if profile=="light"else"")
         there=None
         if filtered:
             selected=test_filter(job.get("test_filter"))

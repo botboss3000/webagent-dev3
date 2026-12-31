@@ -13525,9 +13525,11 @@ class Broker:
     @staticmethod
     def _check_group_parts(job):
         """What a check asks for as parts of a combined check, or None when it must run on its own: full suites (also a
-        filter as broad as one), lints and every kind that compiles no Rust."""
+        filter as broad as one), a build that only times itself (executor BUILD_PROFILES), lints and every kind that
+        compiles no Rust."""
         kind, name = job.get("check_task"), job.get("test_filter")
-        if job.get("operation") != "check" or job.get("check_source") == "published":
+        if (job.get("operation") != "check" or job.get("check_source") == "published"
+                or kind == "check" and job.get("feature_profile") in executor_module.BUILD_PROFILES):
             return None
         parts = (["test:" + name] if kind == "test" and name else ["compile:" + (job.get("feature_profile") or "default")]
                  if kind == "check" else list(job.get("check_parts") or ()) if kind == "combined" else [])

@@ -2950,7 +2950,7 @@ so a machine needs only SSH access:
    "One release, step by step"), then `heartbeat TASK start`.
 2. `inputs --task TASK` for the digest; `apply TASK --patch FILE --expected DIGEST --request-id ID` (a unified diff).
 3. `check TASK --check check|test|fmt|clippy|crate|ui_test|python_test|dependencies|combined|plugin
-   [--test-filter NAME] [--feature-profile default|live|core|stable] --expected DIGEST --request-id ID`.
+   [--test-filter NAME] [--feature-profile default|live|core|stable|light] --expected DIGEST --request-id ID`.
 4. `preflight TASK`. A broker change is installed first, normally with the Host Admin `broker_install`
    (`broker-cycle.py install TASK`), which orders its own release: then skip step 5. By hand, while idle:
    `install-broker TASK`, without a health test or a release order. It drains, stops the
@@ -3794,12 +3794,14 @@ full optimized build. The canonical decision rule and agent workflow are in
 | live | cargo check --locked --offline --tests --no-default-features --features live-context |
 | core | cargo check --locked --offline -p webagent-v3 --bin webagent-v3 --no-default-features --features linked-context,stable-abilities |
 | stable | cargo check --locked --offline --workspace --no-default-features --features webagent-v3/live-context,webagent-v3/stable-abilities |
+| light | cargo build --locked --offline --workspace --no-default-features --features webagent-v3/live-context,webagent-v3/dev-boundaries |
 
 The default profile preserves existing workspace defaults. Nondefault profiles
 apply only to check=check. core is the release's core-features compile (no
 administrator or local worker): run it when a change uses an optional crate, so an
 unguarded import fails here instead of in the release. stable type-checks what `rebuild --mode stable`
-compiles. Other profile names and arbitrary Cargo flags are unsupported. Every nondefault profile
+compiles. light really builds the live development app with its own code unoptimised (Cargo's dev profile; libraries keep
+level 2), to time that build: it is no part of a combined check and never release evidence. Other profile names and arbitrary Cargo flags are unsupported. Every nondefault profile
 requires enforced resource admission.
 
 From the v3 checkout on the server, replace the uppercase placeholders with the
@@ -3815,7 +3817,7 @@ python3 -B /home/ar/webagent-dev3/code/build-service/buildctl.py check TASK_ID \
 Run the companion check with --feature-profile default and a different request
 ID against the same unchanged inputs. The operator broker API accepts the same
 selection as feature_profile on build_work action=check. The in-app tools take
-default, live and core; stable is for operators.
+default, live and core; stable and light are for operators.
 
 The selected profile is recorded in job status and check results and binds the
 durable request signature. Reusing a request ID for another profile is rejected.
@@ -3937,7 +3939,7 @@ current source one after another (`_merge_candidate`, as merged releases do), bu
 test filters and compile parts on that build (`Executor.combined_check`). Nobody waits for a group to form.
 
 - **Who joins**: filtered `check=test`, `check=check` and `check=combined`, one per task, in queue order, 16 parts in all,
-  with the same compiler memory cap. Never: a full suite or a filter as broad as one, lints, page and Python checks, a
+  with the same compiler memory cap. Never: a full suite or a filter as broad as one, a `light` build, lints, page and Python checks, a
   published-source check, a check held by a pause or an install, one that already failed in a group. A draft that
   does not fit onto the others is left out for its own turn. A filtered test check that finds the sidekick free runs
   there alone at once.
