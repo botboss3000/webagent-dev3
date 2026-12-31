@@ -52,7 +52,7 @@
     },
     {
       "id": "route-needs-row",
-      "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it; the error lists routes without a row.",
+      "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it. Routes in a new file? Also list that file under MOUNTS in credential_routes_tests.rs. The error names what is missing.",
       "moments": [
         "failure"
       ],
@@ -65,7 +65,8 @@
         "job:d2c7d45c",
         "job:57695a27",
         "job:511f8af1",
-        "job:b3177b1a"
+        "job:b3177b1a",
+        "job:c95256f5"
       ],
       "state": "active",
       "approved_by": "user",
@@ -455,6 +456,28 @@
       ],
       "state": "active",
       "approved_by": "webagent-server-94",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "builds-older-rows",
+      "hint": "New field on a Builds page job row? Only the 3 newest finished releases are full rows. Older ones pass dashboard_index_row in build-service/host.py, which copies named fields: add yours there, and test the page with an older row.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/admin/pages/builds/task-links.js",
+        "web/admin/pages/builds/builds.js",
+        "web/admin/pages/builds/chip-menu.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:7314f05a",
+        "job:6059f3e6"
+      ],
+      "state": "active",
+      "approved_by": "Build auditors setup verification",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
     }
