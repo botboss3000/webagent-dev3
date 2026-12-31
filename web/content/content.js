@@ -28,7 +28,7 @@ function slot(className, ...children) {
 }
 
 /* Names the open page in the header; of a page that belongs to something, both: "Garden planner > Abilities".
-   Where they don't fit, `owner` gives way first (content.css). */
+   Where they don't fit, `owner` shortens and then goes; the page's name stays (content.css). */
 export function showPageName(page, owner = '') {
   const title = document.getElementById('page-title');
   if (!title) return;
@@ -39,7 +39,9 @@ export function showPageName(page, owner = '') {
     element.textContent = text;
     return element;
   };
-  title.replaceChildren(part('content-head-owner', owner), part('content-head-into', ' > '), part('content-head-page', page));
+  const from = part('content-head-from', '');
+  from.append(part('content-head-owner', owner), part('content-head-into', ' > '));
+  title.replaceChildren(from, part('content-head-page', page));
 }
 
 /* Renders the content header once and returns it; re-calls reuse the existing element. */
