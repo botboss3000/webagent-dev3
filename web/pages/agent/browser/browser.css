@@ -86,3 +86,23 @@ button.agent-browser-place > svg { flex: none; }
   .agent-browser-groups { max-width: 36%; }
   .agent-browser-tab > .btn:first-child { max-width: 88px; }
 }
+/* Pointing at something (point.js): a cover takes the presses, an outline shows what is meant, and the
+   agent's own message box, a chat with its messages hidden, stands beside it. */
+.agent-browser-pointing { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; }
+.agent-browser-outline { position: absolute; z-index: 1; box-sizing: border-box; border: 2px solid #1a73e8; border-radius: 4px; background: rgb(26 115 232 / 14%); pointer-events: none; } /* one blue in both themes: it lies on the website */
+.agent-browser-outline[hidden] { display: none; }
+.agent-browser-outline-name { position: absolute; bottom: 100%; left: -2px; max-width: 260px; padding: 2px 8px; overflow: hidden; border-radius: 4px; background: #1f1f1f; color: #fff; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.agent-browser-outline.is-low .agent-browser-outline-name { top: 100%; bottom: auto; }
+.agent-browser-comment { position: absolute; right: 0; bottom: 0; left: 0; z-index: 3; display: flex; flex-direction: column; height: 100%; background: none !important; pointer-events: none; }
+.agent-browser-comment:not(.is-shown) { opacity: 0; }
+.agent-browser-comment:not(.is-shown) * { pointer-events: none !important; }
+.agent-browser-comment > .chat-surface.chat-surface { flex: 1; height: auto; margin: 0; overflow: visible; border: 0 !important; outline: 0; background: none !important; box-shadow: none !important; backdrop-filter: none !important; pointer-events: none; }
+.agent-browser-comment :is(.chat-panel-head, .chat-messages, .composer-run-activity, .composer-progress-slot) { display: none !important; }
+/* Only why a message was not sent; approvals and notices stay in the chat. */
+.agent-browser-comment .chat-footer-notices > :not(:has([role="alert"])) { display: none; }
+.agent-browser-comment #composer { inset: auto 0 0; max-width: none; }
+.agent-browser-comment .composer-surface { background-color: var(--comment-ground, var(--bg-0)); box-shadow: 0 6px 24px rgb(0 0 0 / 28%); }
+.agent-browser-comment-about { display: flex; align-items: center; gap: 8px; margin: 0 8px 4px; padding: 2px 4px 2px 12px; border: var(--border-width) solid var(--border); border-radius: 12px; background: var(--bg-0); color: var(--fg-1); font-size: 13px; box-shadow: 0 2px 10px rgb(0 0 0 / 18%); }
+.agent-browser-comment-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-browser-comment-where { flex: none; max-width: 45%; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 500px) { .agent-browser-foot:has(> .agent-browser-see:not([hidden])) > .btn-quiet { display: none; } } /* one line, so the website keeps its size */

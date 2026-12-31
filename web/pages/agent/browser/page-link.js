@@ -20,7 +20,7 @@ export const want = (link) => { globalThis[KEY] = link; };
 export function takeWanted(agentId) {
   const wanted = globalThis[KEY];
   globalThis[KEY] = null;
-  return wanted?.agentId === agentId ? { url: wanted.url, chat: wanted.chat, tab: wanted.tab } : null;
+  return wanted?.agentId === agentId ? { url: wanted.url, chat: wanted.chat, tab: wanted.tab, ...(wanted.element ? { element: wanted.element } : {}) } : null;
 }
 
 /** The chat the person has open with each agent, kept the same way. */

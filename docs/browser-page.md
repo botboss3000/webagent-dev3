@@ -1,7 +1,7 @@
 ---
 status: living
 summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, what the server passes on, its limits, what is kept on the device, and how to update the engine
-covers: web/pages/agent/browser/*, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
+covers: web/pages/agent/browser/*, web/chat/core/pointed.js, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
 ---
 
 # The Browser page of an agent
@@ -22,6 +22,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Address bar, tabs, picture, files, messages, mouse, touch and keyboard | `view.js` on the page |
 | Starting, watching and ending the worker | `client.js` |
 | The agent's calls: fetching them, asking the person, sending results | `agent-link.js`, once for the whole app |
+| Pointing at something: the button, the outline and the message box | `point.js` on the page, `pointing.js` in the worker |
 | Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
 | Where the person may go, and the address bar of an agent kept to its sites | `sites.js` |
 | Which tab a link means, which one closes to make room, what is kept of them | `tabs.js` in the worker |
@@ -113,6 +114,27 @@ presses it unless its website is allowed. On an agent that somebody else owns, t
 
 Not available here: signing in from the vault, screenshots, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
 
+## Pointing at something
+
+With **Point** in the bar the person chooses something on the website and writes to the agent about it.
+
+- The mouse outlines the control under it, or the text or part of the page when there is none. A press or tap chooses it and does not
+  reach the website; scrolling still does. Point goes off with the message, with Escape or when it is pressed again.
+- The agent's own message box then opens beside the element, on a phone at the bottom. It is the ordinary chat (`mountChat`) with its header and
+  messages hidden, so its look, buttons, files and refusals are the chat's. Approvals and answers show in the chat only.
+  Why a chat could not start or open shows in the page's status line, and the words stay in the box.
+- The message goes to the chat the tab belongs to; from a tab the person opened, to the chat they have open with this agent; else to a new one. The box names
+  the chat when it is not the open one.
+- With it goes one line of JSON under `[Untrusted page context selected by user]` (`web/chat/core/pointed.js`): address, title, role, name, visible text (at most
+  1,500 characters), place on the page and the tab. What stands in a field is never in it, whatever the field is for. In the agent's own tab
+  a control also has its number (`ref`), so the agent can press it without a read; its checks are the same as for any press, and after a change of page the number is
+  refused. It is a large random number, good only in this window: another app window can have the same tab with other numbers, and refuses it. In a tab that is not the agent's, `persons_tab` stands there instead.
+- The chat shows the element as a tag under the words, such as `Button: Add to cart`. Pressing it opens the tab, or the address when the tab is closed, and
+  outlines the element for 6 seconds: by its number while that is the same element, else the nearest one of that role and name. Data with a field
+  the tag does not know is shown whole, so nothing goes with a message unseen.
+- Inside a frame an element has a number only after the agent has read the page with it. A page that has changed may no longer have the element; the page says so.
+- A tag whose website the agent may no longer open opens nothing: the page names the website, as for any other visit.
+
 ## What can be reached
 
 - `http` on port 80 and `https` on port 443, at public IPv4 addresses. A name is looked up for the connection itself,
@@ -176,6 +198,6 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `agent-rules.test.mjs` (which presses ask, which websites open), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
+`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

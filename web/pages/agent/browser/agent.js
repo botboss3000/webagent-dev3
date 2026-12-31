@@ -27,6 +27,8 @@ export const sameNode = (a, b) => a.node === b.node && a.frame === b.frame && a.
 const idOf = (handle) => `${handle.frame}:${handle.documentGeneration}:${handle.node}`;
 
 const refuse = (text) => new Error(text);
+/** From here on the numbers of what the person points at begin. */
+const POINTED = 100_000;
 /** How long a tab whose agent asked the person something is kept for the answer. */
 const ASKED_MS = 120_000;
 
@@ -495,6 +497,21 @@ export function createAgent(host) {
     return turn;
   }
 
+  /**
+   * A number for a control the person points at, for the agent of its chat; undefined where that agent cannot
+   * use one. Not the small one of a read: another app window has the same tabs with other numbers, and may
+   * take the agent's call. There this one means nothing and is refused.
+   */
+  function numberOf(entry, handle) {
+    if (!entry.chat || !CONTROLS.has(entry.tab.getPartialAXTree(handle).role) || !frameAllowed(entry, handle.frame)) return undefined;
+    let known = handle.frame === entry.main; // where another frame is, only a read tells
+    for (const [ref, item] of entry.refs) if (sameNode(item, handle)) { if (ref >= POINTED) return ref; known = true; }
+    if (!known) return undefined;
+    const ref = POINTED + crypto.getRandomValues(new Uint32Array(1))[0] % (9 * POINTED);
+    entry.refs.set(ref, handle);
+    return ref;
+  }
+
   /** Notes a file a website offered to `entry`, or to the tab the agent acts in. */
   function offered({ name, size }, entry = acting) {
     if (entry?.driver === 'agent') entry.files.push({ name, size });
@@ -503,5 +520,8 @@ export function createAgent(host) {
   /** Whether a call runs in `entry` now, or waits for the person's answer. */
   const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
 
-  return { run, began, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []) };
+  return {
+    run, began, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
+    about, numberOf, isControl: (role) => CONTROLS.has(role), isEditor: (role) => EDITORS.has(role),
+  };
 }

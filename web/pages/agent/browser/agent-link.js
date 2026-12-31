@@ -101,11 +101,18 @@ function followLinks(userId) {
     const link = readLink(event.target.closest?.('a[href]')?.href || '');
     if (!link) return;
     event.preventDefault();
+    show(link);
+  });
+  // The tag of something the person pointed at (chat/core/pointed.js).
+  document.addEventListener('agent-browser:point', ({ detail: { agentId, chat, element } }) => {
+    show({ agentId, url: element.url, chat: element.persons_tab ? '' : chat, tab: element.tab, element });
+  });
+  function show(link) {
     want(link);
     const hash = `#/agents/${encodeURIComponent(link.agentId)}/browser`;
     if (window.location.hash !== hash) window.location.hash = hash;
     else void import('./page.js').then((page) => page.arriveAt(link.agentId, userId)).catch((error) => console.warn('browser:', error?.message));
-  });
+  }
 }
 
 /** Starts it for the signed-in person; `agents()` lists their agents as the shell knows them. */

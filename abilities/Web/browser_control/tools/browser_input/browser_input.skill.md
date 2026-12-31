@@ -4,7 +4,10 @@ Act on the private server browser: click, type, press one key, touch, wheel, pin
 hover. Typing vault entries and saving a sign-in are `browser_sign_in`. In the person's own browser (when the agent's
 Browser setting chooses it, see `browser_status`) only click, type and press work, by `ref` from the last read
 instead of `selector`, and no vault entry is typed. The browser inside the app (setting Browser page) takes the same calls;
-there the person may be asked first: `The person did not allow this` means nothing was pressed, so do not try it again. Read the target first with `browser_read`; input is
+there the person may be asked first: `The person did not allow this` means nothing was pressed, so do not try it again.
+There a message can carry what the person pointed at, as `browser_page` data: with `ref`, that number works at once in its `tab`,
+without a read; when it is refused, read again. With `persons_tab` it is in a tab you can't use: open `url` in your own if you need it.
+Read the target first with `browser_read`; input is
 `browser_read`'s write counterpart.
 
 ## First call

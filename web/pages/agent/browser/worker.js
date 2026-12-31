@@ -4,6 +4,7 @@
 import { createTinyBrowser, instantiate } from '../../../vendor/tinybrowser/engine.js';
 import { createRelay, hostOf } from './relay.js';
 import { createAgent, sameNode } from './agent.js';
+import { createPointing } from './pointing.js';
 import { addressOf, blank, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
 import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
@@ -488,6 +489,9 @@ const agent = createAgent({
   stopped,
 });
 
+// The person points at something: the agent does not take the picture away meanwhile.
+const pointing = createPointing({ agent, active: () => active, touched: () => { personAt = performance.now(); } });
+
 /** Opens the tab that shows when it only waited for that; one that broke the browser waits for the person. */
 function wakeActive() {
   if (active.kept?.ok && !problemOf(active.kept.url, active)) void wake(active).catch((error) => log('open again: ' + error.message));
@@ -505,6 +509,11 @@ const emptyTab = () => {
 
 const commands = {
   agent: agent.run,
+  point: pointing.point,
+  pick: pointing.pick,
+  picked: pointing.picked,
+  unpick: pointing.drop,
+  find: pointing.find,
   open: ({ url }) => openFor(url, () => active),
   // A link: shows its tab, or opens the address.
   visit: ({ url, chat, tab }) => {

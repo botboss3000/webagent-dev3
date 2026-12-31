@@ -30,6 +30,7 @@ self.onmessage = ({ data }) => {
   if (data.name === 'newTab' && data.args?.url) { state = { ...state, url: data.args.url, title: 'A page' }; post('state', { state }); return post('done', { id: data.id, value: { ok: true } }); }
   const { id, name, args } = data;
   if (args?.url?.includes('/slow')) { state = { ...state, url: args.url, loading: true }; post('state', { state }); keep(false); state = { ...state, loading: false }; return post('done', { id, value: { ok: true } }); }
+  if (name === 'visit' && args.url.includes('taken-away')) return post('done', { id, value: { ok: false, problem: { reason: 'not_allowed', site: 'taken-away.example' } } });
   if (name === 'open' || name === 'visit') {
     const say = new URL(args.url).searchParams.get('say');
     if (say && name === 'open') for (const message of JSON.parse(say)) if (message.later) setTimeout(() => post(message.type, message), 300); else post(message.type, message);
@@ -528,6 +529,16 @@ try {
     // A visit the worker stopped is told.
     await visit(saying({ type: 'stopped', later: true, problem: { reason: 'not_allowed', site: 'other.example' } }));
     await says('other.example is not one of this agent’s allowed sites');
+    // The same for what a message was about: nothing is looked for on the page that stays.
+    const about = (url) => page.evaluate((url) => document.dispatchEvent(new CustomEvent('agent-browser:point', { detail: { agentId: 'one', chat: 's', element: { url, tab: 1, role: 'button', name: 'Buy', persons_tab: true } } })), url);
+    await page.evaluate(() => { location.hash = '#/agents/one/browser'; });
+    await about('https://site.example/shop');
+    await told(() => window.told.some((item) => item.name === 'find'));
+    await page.evaluate(() => { window.told.length = 0; });
+    await about('https://taken-away.example/shop');
+    await says('taken-away.example is not one of this agent’s allowed sites');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.told.some((item) => item.name === 'find')), false);
 
     // A browser that cannot start says why and can be tried again.
     await page.evaluate(() => window.go('broken'));

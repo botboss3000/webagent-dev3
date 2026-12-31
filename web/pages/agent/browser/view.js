@@ -8,6 +8,7 @@ import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
 import { chatNames } from './chat-names.js';
+import { createPoint } from './point.js';
 import { forget } from './store.js';
 import { createSiteBar, problemText, readRules } from './sites.js';
 import { csrf } from '../../../shell/api.js';
@@ -113,6 +114,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (result.problem?.reason) say(problemText(result.problem), true);
     else if (result.ok === false) say(PROBLEMS[result.problem] || REASONS[result.reason] || REASONS['navigation-failed'], result.reason !== 'aborted');
     else say('');
+    return result.ok !== false;
   }
 
   // ── Address bar and tabs ──
@@ -278,7 +280,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (!due || !element.dataset.ready) return;
     const what = due;
     due = null;
-    void go('visit', what);
+    void go('visit', what).then((opened) => opened && what.element && point.again(what.element));
   }
   /** The person comes to the page, with the link that led here or null. */
   function arrive(link) {
@@ -455,6 +457,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     } finally { if (!--working) delete element.dataset.agent; }
   }
 
+  const point = createPoint({ agent, element, stage, client, say });
+  add.before(point.button);
+
   start();
   return {
     element,
@@ -467,6 +472,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
       document.removeEventListener('browser-sites-changed', readAgain);
       watcher.disconnect();
       stopStrip();
+      point.close();
       await client.close();
     },
   };

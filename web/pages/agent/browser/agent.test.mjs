@@ -177,3 +177,21 @@ test('a visit that was stopped before anything came does not pass for the page t
   entry.files = [{ name: 'a.pdf', size: 2 }];
   assert.equal((await act({ action: 'navigate', url: 'https://shop.example/a.pdf' })).output.files.length, 1, 'a download');
 });
+
+test('a control the person points at gets a number of its own, only for the chat of the tab and in this window', async () => {
+  const { act, agent, entry } = made([{ role: 'button', name: 'Next' }, { role: 'paragraph', name: 'Text', tag: 'p' }, { role: 'link', name: 'More', tag: 'a' }]);
+  const ref = agent.numberOf(entry, handle(12));
+  assert.ok(ref >= 100_000);
+  assert.equal(agent.numberOf(entry, handle(12)), ref);
+  assert.equal(agent.numberOf(entry, handle(11)), undefined, 'no control');
+  assert.ok((await act({ action: 'click', ref })).output);
+  await act({ action: 'read' });
+  assert.ok((await act({ action: 'click', ref })).output, 'still good after a read');
+  assert.ok(agent.numberOf(entry, handle(10)) >= 100_000, 'also when a read gave it a small one');
+  // Another window has the same tab, with its own numbers.
+  const other = made([{ role: 'button', name: 'Pay' }]);
+  await other.act({ action: 'read' });
+  assert.match((await other.act({ action: 'click', ref })).error, /read again|not on the page/);
+  assert.equal(other.pressed(), 0);
+  assert.equal(agent.numberOf({ ...entry, chat: '' }, handle(10)), undefined, 'the person’s tab');
+});

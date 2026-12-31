@@ -7,6 +7,7 @@ import { applyUserClamp } from './user-clamp.js';
 import { createGutter } from '../gutter/gutter.js';
 import { colour } from '../../components/appearance/appearance.js';
 import { fontStack } from '../../components/appearance/fonts.js';
+import { pointedIn, pointedTag } from '../core/pointed.js';
 
 // The bubbles when chat-messages.json is absent or names no surface: no fill, no border, and
 // the theme's text colour (black in light, white in dark).
@@ -75,8 +76,11 @@ export function createBubbleRow(message, { spec, how, paintSurface, host, people
   if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
   if (paintSurface) void Promise.resolve(paintSurface(bubble, side.surface || BUBBLE_DEFAULT)).then(() => shapeBubble(bubble, theirs ? 'agent' : role, side));
   else shapeBubble(bubble, theirs ? 'agent' : role, side);
-  fillBubble(bubble, role, text);
+  // What the person pointed at on a website shows as a tag under their words.
+  const pointed = role === 'user' ? pointedIn(text) : null;
+  fillBubble(bubble, role, pointed ? pointed.text : text);
   const surface = host.closest('[data-session]');
+  if (pointed) bubble.append(pointedTag(pointed.element, () => host.closest('[data-session]')));
   appendAttachments(bubble, message.attachments, surface?.dataset.session, surface?.resolveAsset);
   if (how.label !== false && kind === 'agent_message') {
     const name = message.author_name || 'Message from another agent';
@@ -109,7 +113,7 @@ export function createBubbleRow(message, { spec, how, paintSurface, host, people
   const gutter = createGutter({
     message, role, bubble, config: spec.gutters || {},
     ctx: {
-      getText: () => (typeof text === 'string' ? text : JSON.stringify(text)),
+      getText: () => pointed?.text ?? (typeof text === 'string' ? text : JSON.stringify(text)),
       history: surface?.chatHistory || null,
       // Undo acts on one's own message: it is not drawn on another person's.
       own: !others,
