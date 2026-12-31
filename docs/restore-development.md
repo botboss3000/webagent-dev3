@@ -26,12 +26,32 @@ release history, package logs and temporary diagnostic capture sessions are
 excluded. Restoring existing application data requires a consistent separate
 backup together with its original encryption key. For a genuinely new app,
 provision new users and connections through supported administration.
-When such a backup is restored, run on its `db/app.db` before the restored server
-starts: `DELETE FROM push_device; DELETE FROM push_job; DELETE FROM docs WHERE key='push_server_key';`.
+When such a backup is restored, keep this order. Until step 6 every program of the app stays stopped:
+
+1. Move away everything the backup will replace: `db/app.db`, `encryption.key`, the whole `user_accounts/` folder
+   and every other database the backup holds, each with the logs beside it (`-wal`, `-shm`). Move
+   `user_accounts/` also when the backup is from before the accounts had a file of their own: a present
+   `user_accounts/app_accounts/` left there stops the start.
+2. Put back all of it, from the same backup. A `-wal` in the backup is normal: it belongs to its database, often
+   holds the newest changes and goes back with it (docs/account-databases.md, "Every later start"). If other databases stay as they are, the
+   backup's `encryption.key` must be the same as the present one, or nobody can read them any more.
+3. Run the app's program with `--end-all-sign-ins` on the restored state folder, as the user who owns
+   `db/app.db`. It ends every sign-in, one-time link and widget credential the backup brought back.
+4. As the same user, run the two groups of statements below on `db/app.db`, after `PRAGMA foreign_keys=ON;` in the
+   same connection: only then do waiting deliveries go together with the connections they belong to.
+5. If the host has the protected copy of account events, run its program once (docs/audit-copy.md). Otherwise
+   new events could get numbers it has already passed, and would be missing from the copy. After an older
+   `db/app.db` this run ends with an error that says an older database was put back, and administrators get
+   that warning after the start. Both are expected; once is enough.
+6. Start the app, but not reachable from outside: the public tunnel stays stopped. Block the people again who
+   were blocked since the backup, give new passwords, and look through the webhooks and the paired bridge computers
+   (docs/account-databases.md, "Copies"). Only then make it reachable.
+
+The first group: `DELETE FROM push_device; DELETE FROM push_job; DELETE FROM docs WHERE key='push_server_key';`.
 A backup brings back notification devices people had removed, together with their
 sign-ins and the key; this ends them all, and people turn notifications on again
 (docs/push-notifications.md).
-On the same database, also before the start, run:
+The second group:
 `DELETE FROM outside_tokens; UPDATE outside_connections SET ended_at=strftime('%s','now'),end_reason='person' WHERE ended_at IS NULL; UPDATE handover_links SET ended_at=strftime('%s','now') WHERE ended_at IS NULL; UPDATE handover_pages SET ended_at=strftime('%s','now') WHERE ended_at IS NULL;`.
 A backup brings back connections of outside agents that people had cancelled, their tokens, and links
 and pages that were used; this ends them all, and the app stops their work within a few minutes of its

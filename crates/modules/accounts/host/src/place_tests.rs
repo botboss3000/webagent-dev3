@@ -660,7 +660,16 @@ async fn a_start_refuses_a_missing_damaged_or_foreign_accounts_file() {
             for move_now in [false, true] {
                 let error = f.find(move_now).await.err().unwrap();
                 assert!(
-                    format!("{error:#}").contains("app_accounts.db"),
+                    // What to do, with the files that would spoil a copy from a backup.
+                    [
+                        "app_accounts.db",
+                        "Stop the app",
+                        "same backup",
+                        "-wal",
+                        "-shm"
+                    ]
+                    .iter()
+                    .all(|part| format!("{error:#}").contains(part)),
                     "{what}: {error:#}"
                 );
                 assert!(std::fs::read(f.path()).ok() == before, "{what}: changed");

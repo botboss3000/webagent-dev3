@@ -95,7 +95,11 @@ end of a guest entry's detail.
 | No marker, but a file in use (an older `app.db` was put back) | Refuses. Put back the `app.db` that belongs to the file, or move the file away to go on with the older accounts |
 
 Not noticed: an older copy of the accounts file alone. It has the same ID, so blocked people and old
-passwords would count again. Always put back both files of one backup.
+passwords would count again. Always put back both files of one backup. Before
+that, with every program stopped, move away what lies beside the old files: `app_accounts.db-wal` and `-shm`, `app.db-wal`
+and `-shm`. A log that a crash left belongs to the old file, but SQLite would write it into the copy. Only when the
+very same file returns to its place do its `-wal` and `-shm` stay: the log holds its newest changes. A log that the backup itself
+holds goes back with its file.
 
 `/health/ready` also reads the accounts' file. Afterwards an unreadable file is an error to every function that looks for an account, never "no such
 account": some callers delete a person's files when an account is gone.
@@ -150,7 +154,13 @@ passwords, passkeys and sign-ins that were ended since then count again. So befo
 every program of it stopped, run the app's program with `--end-all-sign-ins` on the state folder: it ends
 every sign-in, one-time link, widget credential, event reader and notification device, in both places, and
 withdraws every invitation link to a shared chat. Website visitors without an account can't get back to
-their earlier chats after it: they have no password to sign in with. Two things it leaves to a person: outside
-agents have a step of their own (docs/restore-development.md), and webhooks that were removed or changed since
-the backup are there again, so look through every agent's webhooks once the app runs. Then block those people again
-and give new passwords before the app is reachable: the command changes no account, password or passkey.
+their earlier chats after it: they have no password to sign in with. Three things it leaves to a person:
+
+- Outside agents have a step of their own (docs/restore-development.md).
+- Webhooks that were removed or changed since the backup are there again: look through every agent's webhooks once the app runs.
+- Computers paired for bridge models are in `db/bridge.db`. If the backup holds that file, one that was revoked since is paired
+  again. Once the app runs, revoke those that should be gone: an administrator those of the shared models before the app is
+  reachable from outside, everybody else their own afterwards.
+
+Block those people again and give new passwords while the app runs but is not reachable from outside yet: the command
+changes no account, password or passkey. docs/restore-development.md has the whole order.

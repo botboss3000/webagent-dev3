@@ -190,8 +190,9 @@ async fn connect_moving(path: &Path) -> Result<SqliteConnection> {
         .connect()
         .await?)
 }
-/// What the file at `path` says about itself. Changes nothing in it, whatever it is, and leaves
-/// no file beside it, also when it is refused.
+/// What the file at `path` says about itself. Changes nothing in a file with no log beside it,
+/// whatever it is, and leaves no file beside it, also when it is refused. A log that is there is
+/// written into the file, as every last connection does.
 async fn described(path: &Path) -> Result<database::Description> {
     let mut file = options(path).connect().await?;
     let found = database::description(&mut file).await;
@@ -402,7 +403,10 @@ pub(crate) async fn own_file(
     };
     opened.await.with_context(|| {
         format!(
-            "The accounts in {} cannot be used. Nothing was changed; put the file back",
+            "The accounts in {} cannot be used. No account was changed. Stop the app and put this \
+             very file back. A copy from a backup goes back only together with the db/app.db of the \
+             same backup, after moving away the -wal and -shm of both old files: \
+             docs/account-databases.md, \"Every later start\"",
             path.display()
         )
     })

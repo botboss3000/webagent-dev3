@@ -3,8 +3,10 @@
 //!
 //! A program of the host's root user copies account events every 15 minutes into files that the
 //! app cannot change. It leaves a small status (`runtime/host/audit-copy.json`: times and fixed
-//! words) in a folder that the app can only read. Whoever controls the app can hide the alert,
-//! never the status. An installation without that program has no status and gets no alert.
+//! words) in a folder that the app's containers can only read. Whoever controls the app can hide
+//! the alert, but not change the status from there. The app's account on the host could put
+//! another folder in its place, so only the program's own `status.json` in its state folder is
+//! proof. An installation without the program has no status and gets no alert.
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -19,6 +21,8 @@ const STALE_SECONDS: u64 = 3600;
 /// Good runs must be missing for this long under the watch's eyes: after the host was off or
 /// asleep, the program needs its next run first (10 minutes after a start, then every 15).
 const STALE_WAIT_SECONDS: u64 = 1200;
+/// The watch looks every 5 minutes; after a longer pause the host was off or asleep.
+const PAUSE_SECONDS: u64 = 900;
 /// A problem is over after this long without it.
 const OVER_SECONDS: u64 = 3600;
 /// A problem that lasts is told again after this long.
@@ -107,8 +111,10 @@ pub struct Memory {
     words: Vec<String>,
     /// When they were last told.
     told: u64,
-    /// When the watch first found good runs missing; 0 while they are not.
+    /// When the watch first found good runs missing, without a pause since; 0 while they are not.
     stale_since: u64,
+    /// The newest pass that found good runs missing; 0 while they are not.
+    stale_seen: u64,
     /// When it was told that good runs are missing; 0 while they are not.
     stale_told: u64,
 }
@@ -130,6 +136,7 @@ impl Memory {
                 .collect(),
             told: number("told"),
             stale_since: number("stale_since"),
+            stale_seen: number("stale_seen"),
             stale_told: number("stale_told"),
         }
     }
@@ -137,7 +144,7 @@ impl Memory {
     #[must_use]
     pub fn to_value(&self) -> Value {
         json!({"known":self.known,"seen":self.seen,"words":self.words,"told":self.told,
-            "stale_since":self.stale_since,"stale_told":self.stale_told})
+            "stale_since":self.stale_since,"stale_seen":self.stale_seen,"stale_told":self.stale_told})
     }
 }
 
@@ -153,7 +160,8 @@ pub struct Decision {
 /// - A run with a problem alerts once, also when the next one is good again; a problem that
 ///   lasts, or comes and goes, is told again once a day until it is over.
 /// - An hour without a good run alerts once and then once a day, but only when the watch has
-///   found it for longer than the program needs until its next run.
+///   found it for longer than the program needs until its next run. A pause of the watch
+///   starts that time again: the host may have been off twice before the program ran.
 /// - A status that was never there is an installation without the program: nothing.
 #[must_use]
 pub fn decide(found: &Found, memory: &Memory, now: u64) -> Decision {
@@ -198,12 +206,14 @@ pub fn decide(found: &Found, memory: &Memory, now: u64) -> Decision {
     memory.known = true;
     let Some(said) = stale else {
         memory.stale_since = 0;
+        memory.stale_seen = 0;
         memory.stale_told = 0;
         return Decision { alerts, memory };
     };
-    if memory.stale_since == 0 {
+    if memory.stale_since == 0 || now.saturating_sub(memory.stale_seen) > PAUSE_SECONDS {
         memory.stale_since = now;
     }
+    memory.stale_seen = now;
     if now.saturating_sub(memory.stale_since) >= STALE_WAIT_SECONDS
         && now.saturating_sub(memory.stale_told) >= REPEAT_SECONDS
     {
@@ -232,6 +242,19 @@ mod tests {
         assert_eq!(Memory::from_value(Some(&stored)), decision.memory);
         let kinds = decision.alerts.iter().map(|(kind, _)| *kind).collect();
         (kinds, decision.memory)
+    }
+
+    /// Passes every 5 minutes after `from`, up to `to`: how many alerts, and the memory.
+    fn watched(found: &Found, memory: &Memory, from: u64, to: u64) -> (usize, Memory) {
+        let mut memory = memory.clone();
+        let mut told = 0;
+        for now in (from + 300..=to).step_by(300) {
+            let (kinds, next) = pass(found, &memory, now);
+            assert!(kinds.iter().all(|kind| *kind == "audit_copy_stale"));
+            told += kinds.len();
+            memory = next;
+        }
+        (told, memory)
     }
 
     #[test]
@@ -324,19 +347,36 @@ mod tests {
             assert_eq!(after, known);
 
             let told = late + STALE_WAIT_SECONDS;
-            let (kinds, memory) = pass(&found, &memory, told);
-            assert_eq!(kinds, ["audit_copy_stale"], "{found:?}");
-            let (kinds, memory) = pass(&found, &memory, told + 300);
-            assert!(kinds.is_empty(), "{found:?}");
-            assert_eq!(
-                pass(&found, &memory, told + REPEAT_SECONDS).0,
-                ["audit_copy_stale"]
-            );
-            let well = told + 600;
+            let (count, memory) = watched(&found, &memory, late, told - 300);
+            assert_eq!(count, 0, "{found:?}");
+            let (count, memory) = watched(&found, &memory, told - 300, told);
+            assert_eq!(count, 1, "{found:?}");
+            let day = told + REPEAT_SECONDS;
+            let (count, memory) = watched(&found, &memory, told, day - 300);
+            assert_eq!(count, 0, "{found:?}");
+            let (count, memory) = watched(&found, &memory, day - 300, day);
+            assert_eq!(count, 1, "{found:?}");
+            let well = day + 600;
             let (kinds, memory) = pass(&status(Some(well), None, well), &memory, well);
             assert!(kinds.is_empty());
             assert_eq!(memory, known);
         }
+    }
+
+    /// The host is on for ten minutes, off again before the program ran, and on once more.
+    #[test]
+    fn a_host_that_was_off_twice_is_no_missing_run() {
+        let known = pass(&status(Some(NOW), None, NOW), &Memory::default(), NOW).1;
+        let first = NOW + 8 * 3600;
+        let found = status(Some(NOW), None, first);
+        let (count, memory) = watched(&found, &known, first, first + 600);
+        assert_eq!(count, 0);
+        let second = first + 8 * 3600;
+        let (count, memory) = watched(&found, &memory, second, second + 900);
+        assert_eq!(count, 0);
+        // Still no run after the wait: told.
+        let (count, _) = watched(&found, &memory, second + 900, second + 1500);
+        assert_eq!(count, 1);
     }
 
     #[test]
