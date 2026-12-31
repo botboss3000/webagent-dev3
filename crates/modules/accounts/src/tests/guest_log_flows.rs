@@ -411,7 +411,7 @@ async fn entries_are_listed_without_detail_and_with_detail_of_their_own() {
         .await
         .unwrap();
     assert_eq!(
-        f.codec.unseal(&sealed).unwrap(),
+        f.codec.unseal_app(&sealed).unwrap(),
         json!({}),
         "no detail here"
     );
@@ -421,7 +421,7 @@ async fn entries_are_listed_without_detail_and_with_detail_of_their_own() {
         .await
         .unwrap();
     sqlx::query("UPDATE guest_creations SET value=? WHERE id=?")
-        .bind(f.codec.seal(&json!({"address": "earlier"})).unwrap())
+        .bind(f.codec.seal_app(&json!({"address": "earlier"})).unwrap())
         .bind(entries[1])
         .execute(&f.app)
         .await

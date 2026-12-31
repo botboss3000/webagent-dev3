@@ -7,6 +7,10 @@ use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 /// Moves the fixture's accounts to `accounts.db`; app.db loses them and the other file loses the
 /// application's own records.
 async fn separate_accounts(app: &mut App) {
+    // Once a start moves the accounts, the fixture's have their real file already.
+    if app.store.accounts_place.cipher.is_some() {
+        return;
+    }
     let path = app.store.root.join("accounts-fixture.db");
     sqlx::query("VACUUM INTO ?")
         .bind(path.to_str().unwrap())

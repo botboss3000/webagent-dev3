@@ -26,7 +26,7 @@ mod tests {
             sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?,?,?)")
                 .bind(name)
                 .bind(format!("alias_{name}"))
-                .bind(store.seal(&account).unwrap())
+                .bind(store.seal_account(&account).unwrap())
                 .execute(&store.accounts_pool)
                 .await
                 .unwrap();

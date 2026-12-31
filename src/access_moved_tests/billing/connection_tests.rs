@@ -173,10 +173,10 @@ async fn an_unreadable_account_keeps_the_app_from_connecting() {
     let billing = Pretend::bind(&world.socket());
     let stored: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
         .bind(&world.gift)
-        .fetch_one(world.pool())
+        .fetch_one(&world.app.store.accounts_pool)
         .await
         .unwrap();
-    let (pool, gift) = (world.pool().clone(), world.gift.clone());
+    let (pool, gift) = (world.app.store.accounts_pool.clone(), world.gift.clone());
     let write = |value: Vec<u8>| {
         let write = sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?");
         write.bind(value).bind(&gift).execute(&pool)

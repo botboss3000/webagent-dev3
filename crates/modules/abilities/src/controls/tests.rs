@@ -39,6 +39,12 @@ impl RecordCodec for Codec {
             .map_err(|_| anyhow!("Fixture authentication failed"))?;
         Ok(serde_json::from_slice(&bytes)?)
     }
+    fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+        self.seal(value)
+    }
+    fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+        self.unseal(value)
+    }
     fn encode_application(&self, value: &Value) -> Result<Vec<u8>> {
         self.seal(value)
     }

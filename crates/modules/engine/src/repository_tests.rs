@@ -147,6 +147,12 @@ impl RecordCodec for Fixture {
             .map_err(|_| anyhow!("Storage authentication failed"))?;
         Ok(serde_json::from_slice(&raw)?)
     }
+    fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+        self.seal(value)
+    }
+    fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+        self.unseal(value)
+    }
     fn encode_application(&self, value: &Value) -> Result<Vec<u8>> {
         self.seal(value)
     }
@@ -1200,18 +1206,19 @@ async fn a_new_run_clears_the_manual_settled_mark() {
     let read_session = || {
         let f = &f;
         async move {
-            let raw: Vec<u8> =
-                sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
-                    .fetch_one(&f.pool)
-                    .await
-                    .unwrap();
+            let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
             f.unseal(&raw).unwrap()
         }
     };
     // The person settled the session while this run was live: its own saves keep the mark.
-    write_session(json!({"id":"s","agent_id":"shared_default","status":"active",
-        "settled":true,"settled_run_id":"r"}))
-        .await;
+    write_session(
+        json!({"id":"s","agent_id":"shared_default","status":"active",
+        "settled":true,"settled_run_id":"r"}),
+    )
+    .await;
     run["turns"] = json!(1);
     f.repo()
         .save_run(&mut run, "run_status", &json!({}))
@@ -1229,9 +1236,11 @@ async fn a_new_run_clears_the_manual_settled_mark() {
     assert_eq!(read_session().await["settled"], false);
     assert!(read_session().await["settled_run_id"].is_null());
     // Settling a live run and finishing it: the run's written flag clears the mark too.
-    write_session(json!({"id":"s","agent_id":"shared_default","status":"active",
-        "settled":true,"settled_run_id":"r2"}))
-        .await;
+    write_session(
+        json!({"id":"s","agent_id":"shared_default","status":"active",
+        "settled":true,"settled_run_id":"r2"}),
+    )
+    .await;
     next["status"] = json!("completed");
     next["closing"] = json!({"flag":"complete","notification":"Done"});
     next["turns"] = json!(1);
@@ -1262,11 +1271,10 @@ async fn a_late_closing_status_keeps_a_mark_settled_after_the_run_finished() {
     let read_session = || {
         let f = &f;
         async move {
-            let raw: Vec<u8> =
-                sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
-                    .fetch_one(&f.pool)
-                    .await
-                    .unwrap();
+            let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
             f.unseal(&raw).unwrap()
         }
     };
@@ -1321,11 +1329,10 @@ async fn a_live_settled_mark_clears_when_its_run_finishes_and_stays_cleared_on_l
     let read_session = || {
         let f = &f;
         async move {
-            let raw: Vec<u8> =
-                sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
-                    .fetch_one(&f.pool)
-                    .await
-                    .unwrap();
+            let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
             f.unseal(&raw).unwrap()
         }
     };

@@ -272,7 +272,7 @@ async fn an_account_re_created_with_the_same_id_and_epoch_reads_as_moved() {
     let baseline = step(&app, &sid, "admin").await;
     // No code path deletes an account row; a restore or a hand edit can. The row comes back
     // byte for byte, `auth_epoch` included, inside one transaction (other rows refer to it).
-    let pool = &app.store.app_pool;
+    let pool = &app.store.accounts_pool;
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("PRAGMA defer_foreign_keys=ON")
         .execute(&mut *tx)

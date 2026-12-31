@@ -9,10 +9,21 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
+use webagent_storage::accounts_cipher::AccountsCipher;
 use webagent_storage::cache::ContextCache;
 use webagent_storage::codec::{AgentCipher, AgentKeys, Codec, ModelCipher};
 use webagent_storage::pool::UserPlane;
 use webagent_storage::routing::Planes;
+
+/// How this process uses the accounts (`webagent_accounts_host::place`).
+#[derive(Clone, Default)]
+pub struct AccountsPlace {
+    /// The key of the accounts' own file; `None` while they are in app.db, under the
+    /// installation key.
+    pub cipher: Option<AccountsCipher>,
+    /// Tells other programs that the accounts are in use, as long as any handle lives.
+    pub in_use: Option<Arc<std::fs::File>>,
+}
 
 /// One storage view: the three authority pools bound to a user and an agent, the
 /// codec and agent keys, and the shared disposable caches. Cloning shares everything.
@@ -25,6 +36,7 @@ pub struct StoreCore {
     /// The account records (`webagent_accounts::Repository`). The same pool as `app_pool` until
     /// the accounts have a file of their own; never use it for anything else.
     pub accounts_pool: SqlitePool,
+    pub accounts_place: AccountsPlace,
     pub pool: SqlitePool,
     pub agent_pool: SqlitePool,
     /// The Model Catalog's own database (`db/models.db`) and its data key.
@@ -195,6 +207,22 @@ impl StoreCore {
     #[inline]
     pub fn pool_for(&self, key: &str) -> &SqlitePool {
         self.planes().for_key(key)
+    }
+
+    /// Seal an account record with the key of the file it is stored in.
+    pub fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+        match &self.accounts_place.cipher {
+            Some(cipher) => cipher.seal(value),
+            None => self.seal(value),
+        }
+    }
+
+    /// Open a record sealed by [`Self::seal_account`].
+    pub fn unseal_account(&self, data: &[u8]) -> Result<Value> {
+        match &self.accounts_place.cipher {
+            Some(cipher) => cipher.unseal(data),
+            None => self.unseal(data),
+        }
     }
 
     // Each agent has a random data key; only the trusted storage boundary unwraps it.

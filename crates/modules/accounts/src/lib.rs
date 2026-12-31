@@ -52,8 +52,13 @@ pub fn hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
 }
 
 pub trait RecordCodec: Sync {
+    /// Account records, wherever they are stored.
     fn seal(&self, value: &Value) -> Result<Vec<u8>>;
     fn unseal(&self, value: &[u8]) -> Result<Value>;
+    /// What stays in the application database although accounts write it. No default: with the
+    /// accounts' own key the record would be unreadable to everything else that uses it.
+    fn seal_app(&self, value: &Value) -> Result<Vec<u8>>;
+    fn unseal_app(&self, value: &[u8]) -> Result<Value>;
 }
 // Repositories hold their codec by value so a host crate can pass a borrowed
 // handle wrapper (the orphan rule keeps it from implementing this trait on a
@@ -64,6 +69,12 @@ impl<T: RecordCodec + ?Sized> RecordCodec for &T {
     }
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         (**self).unseal(value)
+    }
+    fn seal_app(&self, value: &Value) -> Result<Vec<u8>> {
+        (**self).seal_app(value)
+    }
+    fn unseal_app(&self, value: &[u8]) -> Result<Value> {
+        (**self).unseal_app(value)
     }
 }
 pub struct Repository<'a, C: RecordCodec> {
@@ -99,6 +110,12 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         self.codec.unseal(value)
     }
+    fn seal_app(&self, value: &Value) -> Result<Vec<u8>> {
+        self.codec.seal_app(value)
+    }
+    fn unseal_app(&self, value: &[u8]) -> Result<Value> {
+        self.codec.unseal_app(value)
+    }
     pub async fn identity(&self, id: &str) -> Result<Option<Identity>> {
         self.account_by_id(id)
             .await?
@@ -108,6 +125,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     /// Only Accounts tables, plus the mail outbox and the notification devices, which are the
     /// application database's own; Access and Storage retain their own schema initialization.
     pub async fn initialize(&self) -> Result<()> {
+        account_database::app_schema(self.app_pool).await?;
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,value BLOB NOT NULL);
    CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
    .execute(self.accounts).await?;
@@ -204,6 +222,7 @@ pub use protection::{
 mod bootstrap;
 
 mod access_records;
+pub mod account_database;
 mod mail_stage;
 pub use access_records::{
     AccessMutation, AccountTransaction, InitialAccess, PaidGrant, StoredAccounts, TierSources,

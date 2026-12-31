@@ -176,6 +176,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await?;
         tx.commit().await?;
+        self.index_account(&id).await;
         Ok(Some(crate::access_records::state(&account)))
     }
 

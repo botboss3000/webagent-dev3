@@ -205,10 +205,11 @@ pub fn source_of(admin_tier: &str, paid_active: bool) -> &'static str {
 }
 
 /// The events of [`Repository::access_audit`] that account changes write, in the accounts' database.
-const ACCOUNT_EVENTS: &str = "'account_created','account_access_changed','tier_changed',\
+pub(crate) const ACCOUNT_EVENTS: &str =
+    "'account_created','account_access_changed','tier_changed',\
     'profile_updated','password_changed'";
 /// The others, in the application database.
-const OTHER_EVENTS: &str = "'agent_membership_changed','agent_status_changed',\
+pub(crate) const OTHER_EVENTS: &str = "'agent_membership_changed','agent_status_changed',\
     'agent_tool_permissions_changed','agent_tool_callers_changed',\
     'agent_ability_permissions_changed','outside_connection_created','outside_connection_ended'";
 
@@ -234,31 +235,36 @@ impl<C: RecordCodec> Repository<'_, C> {
             bail!("Invalid audit limit");
         }
         let mut rows = Vec::new();
-        for (pool, kinds) in [
-            (self.accounts_pool, ACCOUNT_EVENTS),
-            (self.app_pool, OTHER_EVENTS),
+        for (pool, kinds, of_accounts) in [
+            (self.accounts_pool, ACCOUNT_EVENTS, true),
+            (self.app_pool, OTHER_EVENTS, false),
         ] {
-            rows.extend(
-                sqlx::query(&format!(
-                    "SELECT at,seq,kind,payload FROM events
-                    WHERE session_id='' AND kind IN ({kinds}) ORDER BY seq DESC LIMIT ?"
-                ))
-                .bind(i64::from(limit))
-                .fetch_all(pool)
-                .await?,
-            );
+            let found = sqlx::query(&format!(
+                "SELECT at,seq,kind,payload FROM events
+                WHERE session_id='' AND kind IN ({kinds}) ORDER BY seq DESC LIMIT ?"
+            ))
+            .bind(i64::from(limit))
+            .fetch_all(pool)
+            .await?;
+            rows.extend(found.into_iter().map(|row| (row, of_accounts)));
         }
         // Two databases number their events apart, so time decides. Events from before the times
         // were kept come last, by their numbers, which one database gave.
-        rows.sort_by_key(|row| {
+        rows.sort_by_key(|(row, _)| {
             std::cmp::Reverse((row.get::<Option<i64>, _>("at"), row.get::<i64, _>("seq")))
         });
         rows.truncate(limit as usize);
         rows.iter()
-            .map(|row| {
+            .map(|(row, of_accounts)| {
+                let payload = row.get::<Vec<u8>, _>("payload");
+                let detail = if *of_accounts {
+                    self.codec.unseal_account(&payload)?
+                } else {
+                    self.unseal(&payload)?
+                };
                 Ok(
                     json!({"seq":row.get::<i64,_>("seq"),"kind":row.get::<String,_>("kind"),
-                "detail":self.unseal(&row.get::<Vec<u8>,_>("payload"))?}),
+                "detail":detail}),
                 )
             })
             .collect()

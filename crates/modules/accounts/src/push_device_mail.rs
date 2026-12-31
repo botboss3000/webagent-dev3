@@ -58,7 +58,9 @@ impl<C: RecordCodec> Repository<'_, C> {
         };
         let to_lookup =
             crate::address_lookup::lookup_with(&self.address_lookup_key().await?, address);
-        let content = self.seal(&mail::push_device_added_message(address, device).to_value())?;
+        // This mail goes straight to the outbox, not through `mail_stage`.
+        let content =
+            self.seal_app(&mail::push_device_added_message(address, device).to_value())?;
         Ok(Some(DeviceMail {
             limits: settings.limits,
             to_lookup,

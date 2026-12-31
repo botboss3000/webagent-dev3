@@ -115,13 +115,23 @@ impl World {
         &self.app.store.app_pool
     }
 
+    /// The database that holds the tables `sql` names: the accounts' or the application's.
+    fn pool_of(&self, sql: &str) -> &SqlitePool {
+        let accounts = ["user_accounts", "account_tiers", "tier_change"];
+        if accounts.iter().any(|table| sql.contains(table)) {
+            &self.app.store.accounts_pool
+        } else {
+            self.pool()
+        }
+    }
+
     async fn sql(&self, sql: &str) {
-        sqlx::raw_sql(sql).execute(self.pool()).await.unwrap();
+        sqlx::raw_sql(sql).execute(self.pool_of(sql)).await.unwrap();
     }
 
     async fn number(&self, sql: &str) -> i64 {
         sqlx::query_scalar::<_, Option<i64>>(sql)
-            .fetch_one(self.pool())
+            .fetch_one(self.pool_of(sql))
             .await
             .unwrap()
             .unwrap_or(-1)

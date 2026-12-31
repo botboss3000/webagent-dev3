@@ -27,7 +27,8 @@ impl AccountsInit for StorageStore {
             .await?;
         self.accounts_repository().import_original_admin().await?;
         self.access_repository().migrate_access_v1().await?;
-        self.access_repository().migrate_tiers_v2().await
+        self.access_repository().migrate_tiers_v2().await?;
+        self.accounts_repository().repair_index().await
     }
     async fn create_admin_account(&self, name: &str, hash: &str, generation: &str) -> Result<()> {
         let accounts = self.accounts_repository();
@@ -42,6 +43,7 @@ impl AccountsInit for StorageStore {
             )
             .await?;
         tx.commit().await?;
+        accounts.index_account("admin").await;
         // Adds the membership, now and, after a crash here, at the next start.
         self.access_repository().migrate_access_v1().await
     }

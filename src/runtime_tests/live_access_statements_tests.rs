@@ -21,6 +21,13 @@ async fn live_access_reads_each_database_with_one_statement() {
     statement_trace::attach_pool(&app.store.app_pool, application)
         .await
         .unwrap();
+    // In a file of their own the accounts have their own connections: counted together, so a
+    // read added in either file is noticed.
+    if app.store.accounts_place.cipher.is_some() {
+        statement_trace::attach_pool(&app.store.accounts_pool, application)
+            .await
+            .unwrap();
+    }
     statement_trace::attach_pool(&app.store.agent_pool, agent)
         .await
         .unwrap();
@@ -32,7 +39,7 @@ async fn live_access_reads_each_database_with_one_statement() {
         .await
         .unwrap();
     assert!(access.admitted());
-    // The directory owner with billing's rows, and the accounts once (here all in app.db); the
+    // The directory owner with billing's rows, and the accounts once (in either file); the
     // agent row and the membership.
     assert_eq!(application.load(Ordering::Relaxed), 2);
     assert_eq!(agent.load(Ordering::Relaxed), 1);

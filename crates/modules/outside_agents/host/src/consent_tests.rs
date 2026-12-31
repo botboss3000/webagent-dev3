@@ -256,8 +256,8 @@ async fn an_administrator_who_just_signed_in_only_presses_allow() {
         let record = json!({"user_id": "admin", "authenticated_at": at});
         sqlx::query("INSERT OR REPLACE INTO docs(key,value) VALUES(?,?)")
             .bind(SIGN_IN)
-            .bind(store.codec.seal(&record).unwrap())
-            .execute(&store.app_pool)
+            .bind(store.seal_account(&record).unwrap())
+            .execute(&store.accounts_pool)
             .await
             .unwrap();
     };

@@ -7,6 +7,10 @@ use std::path::Path;
 pub trait RecordCodec: Sync {
     fn seal(&self, value: &Value) -> Result<Vec<u8>>;
     fn unseal(&self, value: &[u8]) -> Result<Value>;
+    /// Account records, which have a key of their own once they have a file of their own. No
+    /// default: an implementation that forgot it would write records nobody can read.
+    fn seal_account(&self, value: &Value) -> Result<Vec<u8>>;
+    fn unseal_account(&self, value: &[u8]) -> Result<Value>;
     fn encode_application(&self, value: &Value) -> Result<Vec<u8>>;
     fn seal_agent(&self, value: &Value) -> Result<Vec<u8>> {
         self.seal(value)
@@ -41,9 +45,15 @@ pub trait RecordCodec: Sync {
 pub(crate) struct AccountsCodec<'a, C: RecordCodec>(&'a C);
 impl<C: RecordCodec> webagent_accounts::RecordCodec for AccountsCodec<'_, C> {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
-        self.0.seal(value)
+        self.0.seal_account(value)
     }
     fn unseal(&self, value: &[u8]) -> Result<Value> {
+        self.0.unseal_account(value)
+    }
+    fn seal_app(&self, value: &Value) -> Result<Vec<u8>> {
+        self.0.seal(value)
+    }
+    fn unseal_app(&self, value: &[u8]) -> Result<Value> {
         self.0.unseal(value)
     }
 }
@@ -55,7 +65,7 @@ pub struct Repository<'a, C: RecordCodec> {
     pub(crate) agent_pool: &'a SqlitePool,
     agent_id: &'a str,
     actor_id: &'a str,
-    codec: &'a C,
+    pub(crate) codec: &'a C,
     accounts_codec: AccountsCodec<'a, C>,
 }
 impl<'a, C: RecordCodec> Repository<'a, C> {
@@ -177,6 +187,12 @@ pub(crate) mod integration_tests {
                 .decrypt(Nonce::from_slice(&v[..12]), &v[12..])
                 .map_err(|_| anyhow!("Storage authentication failed"))?;
             Ok(serde_json::from_slice(&bytes)?)
+        }
+        fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+            self.seal(value)
+        }
+        fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+            self.unseal(value)
         }
         fn encode_application(&self, v: &Value) -> Result<Vec<u8>> {
             self.seal(v)
@@ -925,6 +941,20 @@ pub(crate) mod integration_tests {
                     "agent_status_changed"
                 ]
             );
+        }
+    }
+
+    /// The audit list reads each kind from the database that holds it.
+    #[test]
+    fn the_audit_list_agrees_with_the_one_list_of_account_events() {
+        let known = webagent_accounts::account_database::EVENT_KINDS;
+        for (list, of_accounts) in [
+            (crate::repository::ACCOUNT_EVENTS, true),
+            (crate::repository::OTHER_EVENTS, false),
+        ] {
+            for kind in list.split(',').map(|kind| kind.trim_matches('\'')) {
+                assert_eq!(known.contains(&kind), of_accounts, "{kind}");
+            }
         }
     }
 

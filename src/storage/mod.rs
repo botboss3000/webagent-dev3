@@ -653,11 +653,18 @@ mod tests {
         }
     }
 
+    /// A start that leaves the accounts in app.db: the import always comes before their move.
+    async fn unmoved(root: &std::path::Path) -> Store {
+        let store = Store::open_moving(root, false).await.unwrap();
+        store.open_agents().await.unwrap();
+        store
+    }
+
     /// Verify version-one migration preserves newer authorities while importing legacy history and stable event mappings.
     #[tokio::test]
     async fn split_storage_preserves_legacy_history_and_retries_version_one_marker() {
         let root = tempfile::tempdir().unwrap();
-        let first = Store::open(root.path()).await.unwrap();
+        let first = unmoved(root.path()).await;
         first
             .put("settings", &json!({"model":"new"}))
             .await
@@ -774,7 +781,7 @@ mod tests {
         first.pool.close().await;
         first.agent_pool.close().await;
 
-        let migrated = Store::open(root.path()).await.unwrap();
+        let migrated = unmoved(root.path()).await;
         assert_eq!(migrated.get("").await.unwrap().unwrap()["empty"], "key");
         assert_eq!(
             migrated.get("extra:129").await.unwrap().unwrap()["ordinal"],
@@ -847,7 +854,7 @@ mod tests {
         migrated.app_pool.close().await;
         migrated.pool.close().await;
         migrated.agent_pool.close().await;
-        let reopened = Store::open(root.path()).await.unwrap();
+        let reopened = unmoved(root.path()).await;
         assert_eq!(reopened.chat_snapshot("old").await.unwrap().1, cursor);
         assert_eq!(reopened.events("old", 0).await.unwrap().len(), 6);
         assert!(legacy_path.exists());
@@ -856,7 +863,7 @@ mod tests {
     #[tokio::test]
     async fn split_storage_rejects_conflicting_destination_without_completion_marker() {
         let root = tempfile::tempdir().unwrap();
-        let first = Store::open(root.path()).await.unwrap();
+        let first = unmoved(root.path()).await;
         first
             .put("settings", &json!({"model":"new"}))
             .await
@@ -879,8 +886,11 @@ mod tests {
         first.app_pool.close().await;
         first.pool.close().await;
         first.agent_pool.close().await;
-        let err = Store::open(root.path()).await.err().unwrap();
-        assert!(err.to_string().contains("Conflicting migrated document"));
+        let err = Store::open_moving(root.path(), false).await.err().unwrap();
+        assert!(
+            err.to_string().contains("Conflicting migrated document"),
+            "{err:#}"
+        );
         let app = open_pool(&root.path().join("db/app.db"), true, false)
             .await
             .unwrap();
@@ -896,7 +906,7 @@ mod tests {
     #[tokio::test]
     async fn version_one_migration_rejects_conflicting_run_index() {
         let root = tempfile::tempdir().unwrap();
-        let first = Store::open(root.path()).await.unwrap();
+        let first = unmoved(root.path()).await;
         first
             .put("storage:split_migrated", &json!({"version":1}))
             .await
@@ -917,10 +927,12 @@ mod tests {
         first.app_pool.close().await;
         first.pool.close().await;
         first.agent_pool.close().await;
-        let err = Store::open(root.path()).await.err().unwrap();
-        assert!(err
-            .to_string()
-            .contains("Conflicting migrated run index: r1"));
+        let err = Store::open_moving(root.path(), false).await.err().unwrap();
+        assert!(
+            err.to_string()
+                .contains("Conflicting migrated run index: r1"),
+            "{err:#}"
+        );
         let user = open_pool(&root.path().join("user_data/admin/admin.db"), true, true)
             .await
             .unwrap();
@@ -943,7 +955,7 @@ mod tests {
     #[tokio::test]
     async fn version_one_retry_does_not_reuse_an_already_mapped_event_sequence() {
         let root = tempfile::tempdir().unwrap();
-        let first = Store::open(root.path()).await.unwrap();
+        let first = unmoved(root.path()).await;
         first
             .put("storage:split_migrated", &json!({"version":1}))
             .await
@@ -1006,7 +1018,7 @@ mod tests {
         first.app_pool.close().await;
         first.pool.close().await;
         first.agent_pool.close().await;
-        let migrated = Store::open(root.path()).await.unwrap();
+        let migrated = unmoved(root.path()).await;
         let user_map: i64 =
             sqlx::query_scalar("SELECT new_seq FROM legacy_event_map WHERE legacy_seq=5")
                 .fetch_one(&migrated.pool)
@@ -1022,7 +1034,7 @@ mod tests {
         migrated.app_pool.close().await;
         migrated.pool.close().await;
         migrated.agent_pool.close().await;
-        let reopened = Store::open(root.path()).await.unwrap();
+        let reopened = unmoved(root.path()).await;
         assert_eq!(reopened.events("old", 0).await.unwrap().len(), 6);
         // Start-up's own audit events (the test accounts it creates) are not migrated ones.
         let app_count: i64 =
@@ -2100,7 +2112,7 @@ mod tests {
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('other','other',?)")
             .bind(
                 store
-                    .seal(&json!({"user_id":"other","username":"other"}))
+                    .seal_account(&json!({"user_id":"other","username":"other"}))
                     .unwrap(),
             )
             .execute(&store.accounts_pool)

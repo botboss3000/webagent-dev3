@@ -877,6 +877,7 @@ pub(super) fn router(app: App) -> Router {
             get(|State(app): State<App>| async move {
                 let healthy = app.ready.load(Ordering::Acquire)
                 && sqlx::query("SELECT 1").execute(&app.store.app_pool).await.is_ok()
+                && sqlx::query("SELECT 1").execute(&app.store.accounts_pool).await.is_ok()
                 && sqlx::query("SELECT 1").execute(&app.store.pool).await.is_ok()
                 && sqlx::query("SELECT 1").execute(&app.store.agent_pool).await.is_ok()
                 // Every loop is live; their count also routes this process's wake hints.

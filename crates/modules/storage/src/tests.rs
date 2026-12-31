@@ -741,7 +741,7 @@ async fn legacy_runtime_database_splits_into_planes_once() {
         agent: &agent,
         models: &app,
     };
-    migration::migrate_legacy_split(root.path(), planes, &handle)
+    migration::migrate_legacy_split(root.path(), planes, &handle, false)
         .await
         .unwrap();
     let get = |pool: &sqlx::SqlitePool, key: &'static str| {
@@ -790,7 +790,7 @@ async fn legacy_runtime_database_splits_into_planes_once() {
         .execute(&user)
         .await
         .unwrap();
-    migration::migrate_legacy_split(root.path(), planes, &handle)
+    migration::migrate_legacy_split(root.path(), planes, &handle, false)
         .await
         .unwrap();
     // Without the marker the conflicting destination is rejected rather than overwritten.
@@ -799,7 +799,7 @@ async fn legacy_runtime_database_splits_into_planes_once() {
         .await
         .unwrap();
     assert!(
-        migration::migrate_legacy_split(root.path(), planes, &handle)
+        migration::migrate_legacy_split(root.path(), planes, &handle, false)
             .await
             .is_err()
     );

@@ -465,6 +465,34 @@ pub(crate) async fn run_process() -> Result<()> {
         // Host recovery for a locked-out administrator (run by the user, never a route).
         return crate::accounts::recover_admin().await;
     }
+    if std::env::args().nth(1).as_deref() == Some("--accounts-back") {
+        // Host step before an older version starts (docs/account-databases.md, "Going back").
+        let state = webagent_configuration::paths::state();
+        match webagent_accounts_host::place::run_copy_back(&state).await? {
+            Some(rows) => println!("The accounts are back in app.db; rows copied: {rows}"),
+            None => println!("The accounts are in app.db already; nothing to do"),
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--end-all-sign-ins") {
+        // Host step after a backup was put back (docs/account-databases.md, "Copies").
+        let state = webagent_configuration::paths::state();
+        let ended = webagent_accounts_host::place::end_all_sign_ins(&state).await?;
+        println!(
+            "Every sign-in ended; records ended: {ended}. Still to do by hand: outside agents \
+             (docs/restore-development.md) and webhooks (docs/account-databases.md, \"Copies\")"
+        );
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--accounts-check") {
+        // What would stop the move of the accounts, counted on a backup.
+        let state = webagent_configuration::paths::state();
+        println!(
+            "{}",
+            webagent_accounts_host::place::run_check(&state).await?
+        );
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--config-match-eval") {
         // Score the matcher against request sets (crates/modules/inference/eval/*-set.jsonl).
         return webagent_inference::evaluate(&std::env::args().skip(2).collect::<Vec<_>>());
@@ -705,6 +733,15 @@ pub(crate) async fn run_process() -> Result<()> {
         store.app_pool.clone(),
         root.join("db/app.db-wal"),
     ));
+    if store.accounts_place.cipher.is_some() {
+        tokio::spawn(webagent_storage::pool::checkpoint_when_idle(
+            store.accounts_pool.clone(),
+            root.join(format!(
+                "{}-wal",
+                webagent_storage::pool::APP_ACCOUNTS_DATABASE
+            )),
+        ));
+    }
     // Plugin packages follow the API's role in a desktop process.
     let service_role = if desktop { "api" } else { role.as_str() };
     diagnostics::init(&root, &store, service_role).await;

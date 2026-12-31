@@ -250,6 +250,12 @@ mod tests {
         fn unseal(&self, b: &[u8]) -> Result<Value> {
             Ok(serde_json::from_slice(b)?)
         }
+        fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+            self.seal(value)
+        }
+        fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+            self.unseal(value)
+        }
         fn encode_application(&self, v: &Value) -> Result<Vec<u8>> {
             self.seal(v)
         }

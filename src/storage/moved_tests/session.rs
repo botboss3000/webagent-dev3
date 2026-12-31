@@ -1776,7 +1776,7 @@ mod tests {
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('other','other',?)")
             .bind(
                 store
-                    .seal(&json!({"user_id":"other","username":"other"}))
+                    .seal_account(&json!({"user_id":"other","username":"other"}))
                     .unwrap(),
             )
             .execute(&store.accounts_pool)
@@ -1923,7 +1923,7 @@ mod tests {
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('other','other',?)")
             .bind(
                 store
-                    .seal(&json!({"user_id":"other", "username":"other"}))
+                    .seal_account(&json!({"user_id":"other", "username":"other"}))
                     .unwrap(),
             )
             .execute(&store.accounts_pool)

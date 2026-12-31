@@ -33,6 +33,7 @@ pub fn load_or_create_key(root: &Path) -> Result<SecretBytes> {
                 "db/app.db",
                 "user_data/admin/admin.db",
                 "agent_data/shared_default/shared_default.db",
+                crate::pool::APP_ACCOUNTS_DATABASE,
             ]
             .iter()
             .any(|name| root.join(name).exists())
@@ -305,7 +306,7 @@ impl AgentCipher {
 
 /// A wrapped data key (a JSON array of byte values) read straight into a wiping holder,
 /// without the intermediate `Value` clone `serde_json::from_value` would need.
-fn key_from(value: &Value) -> Result<SecretBytes> {
+pub(crate) fn key_from(value: &Value) -> Result<SecretBytes> {
     Ok(SecretBytes::new(serde::Deserialize::deserialize(value)?))
 }
 

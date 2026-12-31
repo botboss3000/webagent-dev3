@@ -623,7 +623,7 @@ mod tests {
         account["role"] = json!("user");
         account["tier_id"] = json!("free");
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='admin'")
-            .bind(app.store.seal(&account).unwrap())
+            .bind(app.store.seal_account(&account).unwrap())
             .execute(&app.store.accounts_pool)
             .await
             .unwrap();

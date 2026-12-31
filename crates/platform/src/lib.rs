@@ -161,6 +161,44 @@ pub fn sync_dir(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+/// The user this program acts as; `None` where the system has no such number.
+#[must_use]
+pub fn user_id() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        Some(unsafe { libc::geteuid() })
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// Bytes this program may still write to the disk that holds `path`; `None` where the system does
+/// not tell.
+pub fn free_space(path: &std::path::Path) -> std::io::Result<Option<u64>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        // SAFETY: an all-zero `statvfs` is a valid value of this plain C struct.
+        let mut found: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `path` ends with a NUL byte and `found` is writable for the whole call.
+        if unsafe { libc::statvfs(path.as_ptr(), &mut found) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        #[allow(clippy::unnecessary_cast)] // The field types differ between systems.
+        let bytes = (found.f_bavail as u64).saturating_mul(found.f_frsize as u64);
+        Ok(Some(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
 /// Give `original` a second name `link`, failing like `hard_link` (for example
 /// `AlreadyExists`). Where links are forbidden (the Android app sandbox) the file is
 /// copied instead; callers only use this for files that are not changed afterwards.

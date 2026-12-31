@@ -34,6 +34,7 @@ mod abilities_tests;
 mod access_once_tests;
 mod account_lock_tests;
 mod accounts_file_tests;
+mod accounts_move_tests;
 mod approvals_tests;
 pub(crate) mod catalog_calls_tests;
 mod catalog_switch_tests;

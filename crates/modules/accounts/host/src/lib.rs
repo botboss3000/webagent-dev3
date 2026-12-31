@@ -2,6 +2,8 @@
 //! (`webagent_accounts::Repository`); this crate binds it to `StoreCore`'s
 //! account and application pools and codec. Root calls these methods on its `Store` through
 //! `Deref` with this trait imported.
+pub mod place;
+
 use anyhow::Result;
 use serde_json::Value;
 use std::future::Future;
@@ -15,9 +17,15 @@ pub struct AccountsCodec<'a>(&'a StoreCore);
 
 impl RecordCodec for AccountsCodec<'_> {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
-        self.0.seal(value)
+        self.0.seal_account(value)
     }
     fn unseal(&self, value: &[u8]) -> Result<Value> {
+        self.0.unseal_account(value)
+    }
+    fn seal_app(&self, value: &Value) -> Result<Vec<u8>> {
+        self.0.seal(value)
+    }
+    fn unseal_app(&self, value: &[u8]) -> Result<Value> {
         self.0.unseal(value)
     }
 }
@@ -105,5 +113,7 @@ impl AccountsStore for StoreCore {
     }
 }
 
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 mod tests;

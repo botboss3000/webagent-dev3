@@ -161,7 +161,7 @@ async fn change(world: &World, line: &Value) {
         .bind(line["grant_until"].as_i64())
         .bind(line["paid_until"].as_i64())
         .bind(line["since"].as_i64())
-        .execute(world.pool())
+        .execute(&world.app.store.accounts_pool)
         .await
         .unwrap();
 }
@@ -206,13 +206,14 @@ impl World {
                     .bind(account["since"].as_i64())
                     .bind(account["grant_until"].as_i64())
                     .bind(user)
-                    .execute(self.pool())
+                    .execute(&self.app.store.accounts_pool)
                     .await
                     .unwrap();
             }
         }
+        self.sql("DELETE FROM tier_changes").await;
         self.sql(
-            "DELETE FROM catalog_calls; DELETE FROM tier_changes; DELETE FROM billing_applied;
+            "DELETE FROM catalog_calls; DELETE FROM billing_applied;
             DELETE FROM billing_catalog_access; DELETE FROM admin_alerts;",
         )
         .await;
@@ -253,7 +254,7 @@ impl World {
         sqlx::query("UPDATE tier_change_counter SET newest=?,kept=?")
             .bind(hello["newest_change"].as_i64())
             .bind(confirmed["billing_id"].is_string())
-            .execute(self.pool())
+            .execute(&self.app.store.accounts_pool)
             .await
             .unwrap();
     }
@@ -819,7 +820,11 @@ async fn every_error_is_given_and_taken_as_the_contract_shows_it() {
             if error == "unavailable" {
                 let (table, own) = table_of(kind);
                 let store = world.app.store.for_user(&world.owner).await.unwrap();
-                let pool = if own { &store.pool } else { world.pool() };
+                let pool = if own {
+                    &store.pool
+                } else {
+                    world.pool_of(table)
+                };
                 let move_table = |from: &str, to: &str| {
                     let sql = format!("ALTER TABLE {from} RENAME TO {to}");
                     async move { sqlx::raw_sql(&sql).execute(pool).await.unwrap() }

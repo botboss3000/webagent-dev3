@@ -47,7 +47,7 @@ on, the same command raised the worker container from 4 to 211 MiB while the API
 119–157 MiB.
 
 Measured on the development server, 2026-11-24 (12 threads; one loop process; the probe was
-`/health/ready`, which runs four database queries in the API, timed 40 times 0.2 s apart; the load
+`/health/ready`, which ran four database queries then in the API, timed 40 times 0.2 s apart; the load
 was 12 shell loops spinning inside the loop container for 15 s; other build work was running on the
 server at the same time, so the numbers are noisy):
 

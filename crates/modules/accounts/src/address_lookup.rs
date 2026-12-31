@@ -3,7 +3,8 @@
 //! address) hold this value instead of the address, so a lookup decrypts nothing and the
 //! value alone reveals nothing without the key.
 //!
-//! The key is made once, sealed with the store's codec in `docs` and never leaves the app.
+//! The key is made once, sealed with the installation key in the
+//! application database's `docs` and never leaves the app.
 use anyhow::{anyhow, Result};
 use rand::RngCore;
 use ring::hmac;
@@ -55,7 +56,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 rand::rngs::OsRng.fill_bytes(key.expose_mut());
                 sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
                     .bind(KEY_DOC)
-                    .bind(self.seal(&json!({"key": hex(key.expose())}))?)
+                    .bind(self.seal_app(&json!({"key": hex(key.expose())}))?)
                     .execute(self.app_pool)
                     .await?;
                 read()
@@ -64,7 +65,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             }
         };
         // The decoded key is wiped when dropped; ring's `hmac::Key` keeps its own derived pads.
-        let key = self.unseal(&sealed)?["key"]
+        let key = self.unseal_app(&sealed)?["key"]
             .as_str()
             .and_then(unhex)
             .map(SecretBytes::new)

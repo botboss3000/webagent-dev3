@@ -35,6 +35,12 @@ impl webagent_access::storage::RecordCodec for AgentsPort<'_> {
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         webagent_access::storage::RecordCodec::unseal(self.0, value)
     }
+    fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+        webagent_access::storage::RecordCodec::seal_account(self.0, value)
+    }
+    fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+        webagent_access::storage::RecordCodec::unseal_account(self.0, value)
+    }
     fn encode_application(&self, value: &Value) -> Result<Vec<u8>> {
         webagent_access::storage::RecordCodec::encode_application(self.0, value)
     }

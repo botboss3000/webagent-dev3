@@ -1,6 +1,6 @@
 //! Existing account/profile SQL over a borrowed application pool.
 use crate::{RecordCodec, Repository};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, ensure, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 const ADMIN_ID: &str = "admin";
@@ -14,6 +14,11 @@ pub(crate) async fn audit(
     kind: &str,
     payload: &Value,
 ) -> Result<()> {
+    // One kind that the list lacks would stay behind when the accounts move or come back.
+    ensure!(
+        crate::account_database::EVENT_KINDS.contains(&kind),
+        "{kind} is not in the list of account events"
+    );
     sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('',?,?)")
         .bind(kind)
         .bind(store.seal(payload)?)
@@ -191,10 +196,13 @@ impl<C: RecordCodec> Repository<'_, C> {
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','profile_updated',?)")
-            .bind(self.seal(&json!({"user_id":user_id}))?)
-            .execute(&mut *tx)
-            .await?;
+        audit(
+            &mut tx,
+            self,
+            "profile_updated",
+            &json!({"user_id":user_id}),
+        )
+        .await?;
         tx.commit().await?;
         Ok(
             json!({"user":username,"user_id":user_id,"display_name":display_name,
@@ -356,10 +364,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             .execute(&mut **tx)
             .await?;
         }
-        sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','password_changed',?)")
-            .bind(self.seal(&json!({"user_id":user_id}))?)
-            .execute(&mut **tx)
-            .await?;
+        audit(tx, self, "password_changed", &json!({"user_id":user_id})).await?;
         let now = i64::try_from(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
@@ -452,6 +457,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await?;
         tx.commit().await?;
+        self.index_account(&id).await;
         Ok(crate::access_records::state(&account))
     }
     /// When a plain guest was created (`created_at`), for its retention visit; `None` when `id` is
@@ -497,6 +503,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         payload["user_id"] = json!(id);
         audit(&mut tx, self, "guest_expired", &payload).await?;
         tx.commit().await?;
+        self.forget_account(id).await;
         Ok(GuestDeletion::Deleted)
     }
 
@@ -609,6 +616,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await?;
         tx.commit().await?;
+        self.index_account(&id).await;
         Ok(
             json!({"user_id":account["user_id"],"username":account["username"],"status":account["status"],"role":account["role"],"tier_id":account["tier_id"],"access_revision":account["access_revision"]}),
         )

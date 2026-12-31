@@ -693,7 +693,7 @@ async fn session_tree_gives_the_owner_their_family_and_nobody_else_anything() {
     )
     .bind(
         app.store
-            .seal(&json!({"user_id":"treeforeign","username":"treeforeign"}))
+            .seal_account(&json!({"user_id":"treeforeign","username":"treeforeign"}))
             .unwrap(),
     )
     .execute(&app.store.accounts_pool)
@@ -1374,7 +1374,7 @@ async fn session_metadata_routes_enforce_auth_csrf_ownership_and_retries() {
     sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('other','other',?)")
         .bind(
             app.store
-                .seal(&json!({"user_id":"other","username":"other"}))
+                .seal_account(&json!({"user_id":"other","username":"other"}))
                 .unwrap(),
         )
         .execute(&app.store.accounts_pool)
@@ -2436,7 +2436,7 @@ async fn session_search_routes_are_private_authenticated_and_access_filtered() {
         )
         .await
         .unwrap();
-    sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('searchforeign','searchforeign',?)").bind(app.store.seal(&json!({"user_id":"searchforeign","username":"searchforeign"})).unwrap()).execute(&app.store.accounts_pool).await.unwrap();
+    sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('searchforeign','searchforeign',?)").bind(app.store.seal_account(&json!({"user_id":"searchforeign","username":"searchforeign"})).unwrap()).execute(&app.store.accounts_pool).await.unwrap();
     let other = app.store.for_user("searchforeign").await.unwrap();
     other
         .put(
@@ -2660,7 +2660,7 @@ async fn session_lifecycle_routes_enforce_auth_csrf_history_and_conflicts() {
     );
     // Lifecycle cannot cross the user authority or an inaccessible agent binding.
     sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('lifecycleother','lifecycleother',?)")
-        .bind(app.store.seal(&json!({"user_id":"lifecycleother","username":"lifecycleother"})).unwrap())
+        .bind(app.store.seal_account(&json!({"user_id":"lifecycleother","username":"lifecycleother"})).unwrap())
         .execute(&app.store.accounts_pool).await.unwrap();
     let other = app.store.for_user("lifecycleother").await.unwrap();
     other

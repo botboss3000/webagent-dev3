@@ -47,6 +47,12 @@ impl webagent_access::storage::RecordCodec for StoreCore {
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         StoreCore::unseal(self, value)
     }
+    fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+        StoreCore::seal_account(self, value)
+    }
+    fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+        StoreCore::unseal_account(self, value)
+    }
     fn encode_application(&self, value: &Value) -> Result<Vec<u8>> {
         self.encode_for_pool(&self.app_pool, value)
     }

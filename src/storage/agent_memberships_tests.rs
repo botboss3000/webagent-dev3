@@ -22,7 +22,7 @@ mod security_tests {
             sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?,?,?)")
                 .bind(id)
                 .bind(id)
-                .bind(store.seal(&account).unwrap())
+                .bind(store.seal_account(&account).unwrap())
                 .execute(&store.accounts_pool)
                 .await
                 .unwrap();

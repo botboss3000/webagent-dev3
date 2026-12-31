@@ -45,6 +45,12 @@ impl RecordCodec for Fixture {
         }
         Ok(record["value"].clone())
     }
+    fn seal_account(&self, value: &Value) -> Result<Vec<u8>> {
+        self.seal(value)
+    }
+    fn unseal_account(&self, value: &[u8]) -> Result<Value> {
+        self.unseal(value)
+    }
     fn encode_application(&self, v: &Value) -> Result<Vec<u8>> {
         self.seal(v)
     }

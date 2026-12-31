@@ -25,7 +25,8 @@ const ROWS: i64 = 100;
 /// A test mail not sent within a day is dropped.
 const TEST_LIFE_SECONDS: i64 = 86_400;
 
-/// `status`: `queued` and `held` wait to be handed over, `done` is handed over.
+/// `status`: `queued` and `held` wait to be handed over, `done` is handed over, `failed` can never
+/// be: its content does not open.
 pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS mail_stage(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,23 +101,42 @@ impl<C: RecordCodec> Repository<'_, C> {
             let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
             sqlx::query(
                 "DELETE FROM mail_stage WHERE id IN (SELECT id FROM mail_stage
-                WHERE created_at<=? AND status='done' LIMIT ?)",
+                WHERE created_at<=? AND status IN ('done','failed') LIMIT ?)",
             )
             .bind(now - COUNTED_SECONDS)
             .bind(ROWS)
             .execute(&mut *tx)
             .await?;
-            let rows =
-                sqlx::query("SELECT * FROM mail_stage WHERE status!='done' ORDER BY id LIMIT ?")
-                    .bind(ROWS)
-                    .fetch_all(&mut *tx)
-                    .await?;
+            let rows = sqlx::query(
+                "SELECT * FROM mail_stage WHERE status!='done' AND status!='failed'
+                ORDER BY id LIMIT ?",
+            )
+            .bind(ROWS)
+            .fetch_all(&mut *tx)
+            .await?;
             tx.commit().await?;
             if rows.is_empty() {
                 return Ok(handed);
             }
             for row in rows {
+                let id: i64 = row.try_get("id")?;
                 let held = row.try_get::<&str, _>("status")? == "held";
+                // Stored with the accounts' key; the outbox is read with the installation's.
+                let content = match row.try_get::<Option<Vec<u8>>, _>("content")? {
+                    Some(stored) => match self.unseal(&stored) {
+                        Ok(message) => Some(self.seal_app(&message)?),
+                        Err(error) => {
+                            tracing::error!(%error, mail = id, "A stored mail cannot be opened");
+                            // Its content stays for its day: the fault may be ours.
+                            sqlx::query("UPDATE mail_stage SET status='failed' WHERE id=?")
+                                .bind(id)
+                                .execute(self.accounts)
+                                .await?;
+                            continue;
+                        }
+                    },
+                    None => None,
+                };
                 let mail = Staged {
                     stage: row.try_get("stage")?,
                     user_id: row.try_get("user_id")?,
@@ -125,7 +145,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                     created_at: row.try_get("created_at")?,
                     expires_at: row.try_get("expires_at")?,
                     held,
-                    content: row.try_get("content")?,
+                    content,
                 };
                 outbox::take_over(self.app_pool, &mail).await?;
                 // A held mail counts toward nothing, so its row has no more use.
@@ -134,10 +154,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 } else {
                     "UPDATE mail_stage SET status='done',content=NULL WHERE id=?"
                 };
-                sqlx::query(done)
-                    .bind(row.try_get::<i64, _>("id")?)
-                    .execute(self.accounts)
-                    .await?;
+                sqlx::query(done).bind(id).execute(self.accounts).await?;
                 handed += 1;
             }
         }

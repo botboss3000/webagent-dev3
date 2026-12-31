@@ -46,6 +46,8 @@ context, capability and assets services in the loop container) do not use `traci
 | `webagent_engine::runtime::dispatch_timing` | info | One line per account per scheduler pass with each dispatch step's duration (below) | development: set to `warn` |
 | `webagent_chat` | warn | Session storage, message admission, follow-up queue, main chat, session naming and messaging | keep |
 | `webagent_access` | warn | Access API problems | keep |
+| `webagent_accounts` | warn | Index entries without an account, old rows or notification devices whose removal waits, and a guest creation whose detail could not be kept | keep |
+| `webagent_accounts_host` | info | The move of the accounts to their own file (rows and seconds), accounts files that were set aside, and unknown records that would stop the move (`docs/account-databases.md`) | keep |
 | `webagent_administration`, `webagent_administration_host` | warn | Host approval and production-release notices, administrator watch, dependency and test checks (debug) | keep |
 | `webagent_notifications` | warn | Mail outbox, notification relay and retention problems | keep |
 | `webagent_outside_agents_host` | warn | Outside agents: why an app's registration was refused (the kind of fault and a number of addresses, never the addresses or a name), sign-in requests that failed here, and work of an ended connection that is not stopped yet | keep |

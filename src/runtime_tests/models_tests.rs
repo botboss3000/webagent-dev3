@@ -970,7 +970,7 @@ async fn model_catalog_api_uses_profile_admin_role_and_enforces_csrf_and_retries
     let mut profile = app.store.user_profile("admin").await.unwrap().unwrap();
     profile["is_admin"] = json!(false);
     sqlx::query("UPDATE user_profiles SET value=? WHERE user_id='admin'")
-        .bind(app.store.seal(&profile).unwrap())
+        .bind(app.store.seal_account(&profile).unwrap())
         .execute(&app.store.accounts_pool)
         .await
         .unwrap();

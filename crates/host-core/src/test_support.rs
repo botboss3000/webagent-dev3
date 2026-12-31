@@ -42,6 +42,7 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
     StoreCore {
         app_pool,
         accounts_pool: open("accounts.db", true, false).await,
+        accounts_place: crate::AccountsPlace::default(),
         models_pool,
         models_cipher,
         user_models: Arc::default(),
@@ -72,7 +73,7 @@ impl StoreCore {
         value: &serde_json::Value,
     ) -> anyhow::Result<()> {
         assert!(webagent_storage::routing::is_account_key(key), "{key}");
-        let sealed = self.seal(value)?;
+        let sealed = self.seal_account(value)?;
         let mut connection = self.accounts_pool.acquire().await?;
         webagent_storage::docs::upsert(&mut connection, key, &sealed).await
     }
@@ -82,7 +83,9 @@ impl StoreCore {
         assert!(webagent_storage::routing::is_account_key(key), "{key}");
         let mut connection = self.accounts_pool.acquire().await?;
         let sealed = webagent_storage::docs::read(&mut connection, key).await?;
-        sealed.map(|sealed| self.unseal(&sealed)).transpose()
+        sealed
+            .map(|sealed| self.unseal_account(&sealed))
+            .transpose()
     }
 
     /// Removes the accounts' record `key`.

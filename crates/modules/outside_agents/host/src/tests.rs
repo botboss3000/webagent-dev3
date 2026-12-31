@@ -105,7 +105,7 @@ impl Fixture {
         let mut account = self.account().await;
         change(&mut account);
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
-            .bind(self.store.seal(&account).unwrap())
+            .bind(self.store.seal_account(&account).unwrap())
             .bind(&self.user)
             .execute(&self.store.accounts_pool)
             .await

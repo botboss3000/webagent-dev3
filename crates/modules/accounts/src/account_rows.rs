@@ -289,7 +289,7 @@ pub(crate) async fn auth_epoch(pool: &SqlitePool, user_id: &str) -> Result<Optio
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
     /// Statement prefixes that write a table (followed by the table name).
@@ -421,6 +421,40 @@ mod tests {
             "test module behind a combined cfg, which production_part keeps",
         ),
     ];
+
+    /// The folder of the accounts' own file is named like the table. Exactly these texts, once each,
+    /// are the folder: any other `user_accounts` in the file still counts as the table.
+    const FOLDER_NAMES: &[(&str, &str)] = &[
+        (
+            "crates/modules/storage/src/pool.rs",
+            "const APP_ACCOUNTS_DATABASE: &str = \"user_accounts/app_accounts/app_accounts.db\";",
+        ),
+        (
+            "crates/modules/storage/src/pool.rs",
+            "let accounts = family == Some(std::ffi::OsStr::new(\"user_accounts\"));",
+        ),
+    ];
+
+    /// `code` of `file` without its [`FOLDER_NAMES`]; an entry not found exactly once is an error.
+    fn without_folder_names(file: &str, mut code: String) -> Result<String, String> {
+        for (_, text) in FOLDER_NAMES.iter().filter(|(of, _)| *of == file) {
+            let count = code.matches(text).count();
+            if count != 1 {
+                return Err(format!("{file}: {text}: found {count} times, not once"));
+            }
+            code = code.replacen(text, "", 1);
+        }
+        Ok(code)
+    }
+
+    /// `code` without comment lines, on one line: statements may be split over lines.
+    fn on_one_line(code: &str) -> String {
+        code.lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(str::split_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -617,6 +651,111 @@ mod tests {
         assert!(uses("SELECT 1 FROM docs WHERE key=?").is_empty());
     }
 
+    /// Only the two folder names in `pool.rs` are let through: a statement on the table is still
+    /// found there, beside them or in the place of one, and so is the folder's name elsewhere.
+    #[test]
+    fn the_folder_name_hides_no_use_of_the_table() {
+        let file = "crates/modules/storage/src/pool.rs";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let code = on_one_line(&production_part(&path, &text).unwrap());
+        assert!(uses(&without_folder_names(file, code.clone()).unwrap()).is_empty());
+        let table = "sqlx::query(\"SELECT value FROM user_accounts\")";
+        let beside = without_folder_names(file, format!("{code} {table}")).unwrap();
+        assert_eq!(uses(&beside), [("user_accounts", 1)]);
+        let (_, folder) = FOLDER_NAMES[1];
+        for changed in [code.replace(folder, table), format!("{code} {folder}")] {
+            assert!(without_folder_names(file, changed).is_err());
+        }
+        let elsewhere = without_folder_names("src/app.rs", folder.to_owned()).unwrap();
+        assert_eq!(uses(&elsewhere), [("user_accounts", 1)]);
+    }
+
+    /// The arguments of the call whose text after its opening bracket is `code`.
+    fn arguments(code: &str) -> Vec<&str> {
+        let (mut depth, mut start, mut quoted, mut escaped) = (0, 0, false, false);
+        let mut all = Vec::new();
+        for (at, letter) in code.char_indices() {
+            if quoted {
+                quoted = escaped || letter != '"';
+                escaped = !escaped && letter == '\\';
+                continue;
+            }
+            match letter {
+                '"' => quoted = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth > 0 => depth -= 1,
+                ',' | ')' if depth == 0 => {
+                    all.push(code[start..at].trim());
+                    start = at + 1;
+                    if letter == ')' {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        all
+    }
+
+    /// The one list of account events holds exactly the kinds that the code writes. A kind it
+    /// lacks fails here, before the writer refuses it in the running app.
+    #[test]
+    fn every_kind_of_account_event_is_in_the_one_list() {
+        // The functions that write an event, and which argument names its kind.
+        let writers = [
+            ("audit(", 2),
+            ("audit_in(", 1),
+            ("new_generation_in(", 2),
+            ("audit_guest_retention(", 0),
+        ];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut files = Vec::new();
+        for dir in ["src", "crates", "abilities"] {
+            rust_files(&root.join(dir), &mut files);
+        }
+        let (mut written, mut wrong, mut statements) = (BTreeSet::new(), Vec::new(), 0);
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let Some(code) = production_part(&path, &text) else {
+                continue;
+            };
+            let code = on_one_line(&code);
+            let own = path.starts_with(root.join("crates/modules/accounts"));
+            if own {
+                statements += code.matches("INTO events(").count();
+            }
+            // Other crates have an `audit` of their own.
+            for (writer, place) in writers.iter().skip(usize::from(!own)) {
+                for (at, _) in code.match_indices(writer) {
+                    let before = &code[..at];
+                    if before.ends_with("fn ")
+                        || before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    {
+                        continue;
+                    }
+                    let given = arguments(&code[at + writer.len()..]);
+                    let given = given.get(*place).copied().unwrap_or_default();
+                    match given.strip_prefix('"').and_then(|k| k.strip_suffix('"')) {
+                        Some(kind) => {
+                            written.insert(kind.to_owned());
+                        }
+                        // A writer that hands its own argument on.
+                        None if own && matches!(given, "kind" | "event") => {}
+                        None => wrong.push(format!("{}: {writer}{given}", path.display())),
+                    }
+                }
+            }
+        }
+        assert_eq!(wrong, Vec::<String>::new(), "name the kind in the call");
+        assert_eq!(statements, 1, "only `audit` writes events");
+        let listed = crate::account_database::EVENT_KINDS;
+        let listed: BTreeSet<String> = listed.iter().map(|&kind| kind.to_owned()).collect();
+        assert_eq!(written, listed);
+    }
+
     /// Account records are reached through [`crate::Repository`], so they can move to their own
     /// database without a search through the app. This search compares every other use with
     /// [`OUTSIDE`] in both directions: a new use, one more use and an entry no longer needed all
@@ -635,6 +774,7 @@ mod tests {
         }
         assert!(files.len() > 100, "workspace sources not found");
         let mut found: BTreeMap<(String, &str), usize> = BTreeMap::new();
+        let mut wrong = Vec::new();
         for path in files {
             let name = path
                 .strip_prefix(&root)
@@ -649,17 +789,17 @@ mod tests {
             let Some(code) = production_part(&path, &text) else {
                 continue;
             };
-            let code = code
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .flat_map(str::split_whitespace)
-                .collect::<Vec<_>>()
-                .join(" ");
+            let code = match without_folder_names(&name, on_one_line(&code)) {
+                Ok(code) => code,
+                Err(error) => {
+                    wrong.push(error);
+                    continue;
+                }
+            };
             for (needle, count) in uses(&code) {
                 found.insert((name.clone(), needle), count);
             }
         }
-        let mut wrong = Vec::new();
         for (file, needle, allowed, reason) in OUTSIDE {
             let count = found.remove(&((*file).to_owned(), *needle)).unwrap_or(0);
             if count == 0 || allowed.is_some_and(|allowed| allowed != count) {

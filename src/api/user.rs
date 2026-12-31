@@ -2128,7 +2128,7 @@ mod followup_route_tests {
         account["user_id"] = json!("foreign_fixture");
         account["username"] = json!("foreign_fixture");
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('foreign_fixture','foreign_fixture',?)")
-            .bind(app.store.seal(&account).unwrap()).execute(&app.store.accounts_pool).await.unwrap();
+            .bind(app.store.seal_account(&account).unwrap()).execute(&app.store.accounts_pool).await.unwrap();
         foreign.store = app.store.for_user("foreign_fixture").await.unwrap();
         assert_eq!(
             followup_delivery(Extension(foreign), Path((sid.clone(), mid)), Json(body))

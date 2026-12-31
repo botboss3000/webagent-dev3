@@ -2507,7 +2507,7 @@ mod notice_detail_tests {
             sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?,?,?)")
                 .bind(id)
                 .bind(id)
-                .bind(app.store.seal(&account).unwrap())
+                .bind(app.store.seal_account(&account).unwrap())
                 .execute(&app.store.accounts_pool)
                 .await
                 .unwrap();

@@ -7,6 +7,7 @@
 use anyhow::Result;
 use serde_json::Value;
 
+pub mod accounts_cipher;
 pub mod agent_short_names;
 pub mod agent_start;
 pub mod agent_stop;

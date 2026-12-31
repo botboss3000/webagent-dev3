@@ -295,7 +295,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let keys = self.guest_keys(attempt).await?;
         let sealed = self.seal(&attempt.detail())?;
         // The entry itself holds no detail: that is an account record ([`Self::keep_detail`]).
-        let empty = self.seal(&json!({}))?;
+        let empty = self.seal_app(&json!({}))?;
         let (now, since) = (seconds(now), seconds(now.saturating_sub(DAY)));
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         let (refusal, admitted) = match caps {
@@ -380,7 +380,10 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .bind(entry)
                 .fetch_optional(self.accounts)
                 .await?;
-        self.unseal(sealed.as_deref().unwrap_or(kept))
+        match sealed {
+            Some(sealed) => self.unseal(&sealed),
+            None => self.unseal_app(kept),
+        }
     }
 
     /// Names the guest an admitted entry created.
@@ -462,6 +465,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(PRUNE_BATCH)
         .execute(self.accounts)
         .await?;
+        self.end_old_details(cutoff).await?;
         Ok(rows.len() as u64 + days)
     }
 

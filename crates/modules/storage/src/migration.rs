@@ -14,6 +14,7 @@ pub async fn migrate_legacy_split<C: ScopedCodec>(
     root: &Path,
     planes: Planes<'_>,
     codec: &C,
+    accounts_moved: bool,
 ) -> Result<()> {
     let legacy_path = root.join("runtime.sqlite");
     let marker = {
@@ -28,6 +29,16 @@ pub async fn migrate_legacy_split<C: ScopedCodec>(
         .unwrap_or(0);
     if !legacy_path.exists() || marker_version >= 2 {
         return Ok(());
+    }
+    // An ordinary start imports first and marks that before the accounts move, so this file was
+    // put here later. Its accounts are older than the ones in use.
+    if accounts_moved {
+        return Err(anyhow!(
+            "{} holds data from an old version that was never imported, and the accounts have a \
+             file of their own since. Nothing was imported. Move that file out of the folder, then \
+             start again",
+            legacy_path.display()
+        ));
     }
     let upgrading_v1 = marker_version == 1;
     let legacy = sqlx::sqlite::SqlitePoolOptions::new()

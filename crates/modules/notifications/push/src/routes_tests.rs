@@ -140,7 +140,7 @@ impl World {
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?,?,?)")
             .bind(user)
             .bind(user)
-            .bind(self.core().seal(&record).unwrap())
+            .bind(self.core().seal_account(&record).unwrap())
             .execute(&self.core().accounts_pool)
             .await
             .unwrap();

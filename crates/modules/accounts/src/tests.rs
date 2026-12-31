@@ -4,29 +4,45 @@ use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use serde_json::json;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::sync::atomic::{AtomicU64, Ordering};
+/// Two keys, as with the accounts in a file of their own: a value sealed for the wrong side does
+/// not open.
 struct Codec {
     cipher: Aes256Gcm,
+    app: Aes256Gcm,
     nonce: AtomicU64,
 }
-impl RecordCodec for Codec {
-    fn seal(&self, v: &Value) -> Result<Vec<u8>> {
+impl Codec {
+    fn seal_with(&self, cipher: &Aes256Gcm, v: &Value) -> Result<Vec<u8>> {
         let mut nonce = [0; 12];
         nonce[4..].copy_from_slice(&self.nonce.fetch_add(1, Ordering::Relaxed).to_be_bytes());
         let mut out = nonce.to_vec();
         out.extend(
-            self.cipher
+            cipher
                 .encrypt(Nonce::from_slice(&nonce), serde_json::to_vec(v)?.as_ref())
                 .map_err(|_| anyhow::anyhow!("Encryption failed"))?,
         );
         Ok(out)
     }
+}
+fn unseal_with(cipher: &Aes256Gcm, v: &[u8]) -> Result<Value> {
+    anyhow::ensure!(v.len() >= 28, "Invalid encrypted record");
+    let bytes = cipher
+        .decrypt(Nonce::from_slice(&v[..12]), &v[12..])
+        .map_err(|_| anyhow::anyhow!("Authentication failed"))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+impl RecordCodec for Codec {
+    fn seal(&self, v: &Value) -> Result<Vec<u8>> {
+        self.seal_with(&self.cipher, v)
+    }
     fn unseal(&self, v: &[u8]) -> Result<Value> {
-        anyhow::ensure!(v.len() >= 28, "Invalid encrypted record");
-        let bytes = self
-            .cipher
-            .decrypt(Nonce::from_slice(&v[..12]), &v[12..])
-            .map_err(|_| anyhow::anyhow!("Authentication failed"))?;
-        Ok(serde_json::from_slice(&bytes)?)
+        unseal_with(&self.cipher, v)
+    }
+    fn seal_app(&self, v: &Value) -> Result<Vec<u8>> {
+        self.seal_with(&self.app, v)
+    }
+    fn unseal_app(&self, v: &[u8]) -> Result<Value> {
+        unseal_with(&self.app, v)
     }
 }
 struct Fixture {
@@ -66,6 +82,7 @@ impl Fixture {
             app,
             codec: Codec {
                 cipher: Aes256Gcm::new_from_slice(&[19; 32]).unwrap(),
+                app: Aes256Gcm::new_from_slice(&[20; 32]).unwrap(),
                 nonce: AtomicU64::new(1),
             },
         };
@@ -2983,7 +3000,7 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
             .unwrap();
     assert_eq!(stored.len(), 1);
     assert!(
-        f.codec.unseal(&stored[0]).unwrap()["key"]
+        f.codec.unseal_app(&stored[0]).unwrap()["key"]
             .as_str()
             .unwrap()
             .len()
@@ -3035,7 +3052,7 @@ mod email_verification {
         row.map(|(kind, content)| {
             (
                 kind,
-                Message::from_value(&f.codec.unseal(&content).unwrap()).unwrap(),
+                Message::from_value(&f.codec.unseal_app(&content).unwrap()).unwrap(),
             )
         })
     }
@@ -3481,7 +3498,9 @@ mod email_verification {
         crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
             .await
             .unwrap();
-        r.new_generation_in(&mut tx, &id, "fixture").await.unwrap();
+        r.new_generation_in(&mut tx, &id, "passkey_added")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let account = r.account_by_id(&id).await.unwrap().unwrap();
         let h = host();
@@ -3520,7 +3539,9 @@ mod email_verification {
         crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
             .await
             .unwrap();
-        r.new_generation_in(&mut tx, &id, "fixture").await.unwrap();
+        r.new_generation_in(&mut tx, &id, "passkey_added")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let h = host();
         let attempts = LoginAttempts::default();
@@ -3929,7 +3950,9 @@ mod email_verification {
         crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
             .await
             .unwrap();
-        r.new_generation_in(&mut tx, &id, "fixture").await.unwrap();
+        r.new_generation_in(&mut tx, &id, "passkey_added")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let h = host();
         let attempts = LoginAttempts::default();
@@ -4122,7 +4145,7 @@ mod email_verification {
         .await
         .unwrap();
         rows.iter()
-            .map(|content| Message::from_value(&f.codec.unseal(content).unwrap()).unwrap())
+            .map(|content| Message::from_value(&f.codec.unseal_app(content).unwrap()).unwrap())
             .collect()
     }
     fn reset_token(message: &Message) -> String {

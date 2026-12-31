@@ -2726,9 +2726,13 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
+ "uuid",
  "webagent-access",
  "webagent-accounts",
  "webagent-host-core",
+ "webagent-platform",
+ "webagent-storage",
 ]
 
 [[package]]

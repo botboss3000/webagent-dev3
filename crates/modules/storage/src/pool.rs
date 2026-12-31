@@ -50,6 +50,9 @@ pub async fn checkpoint_when_idle(pool: SqlitePool, wal: std::path::PathBuf) {
     }
 }
 
+/// The file of the app's own accounts, once they have one, below the data root.
+pub const APP_ACCOUNTS_DATABASE: &str = "user_accounts/app_accounts/app_accounts.db";
+
 /// Open a durable WAL authority with bounded connections, profile permissions and the tables its owner needs.
 /// `events` adds the event log (user and application planes); `runs` adds the user-plane run schema.
 /// Notification staging tables are added by their owner after this returns.
@@ -107,7 +110,7 @@ pub fn mark_set_up(key: SetUpKey) {
 }
 
 /// Connect to a database without its schema set-up: only for a file [`is_set_up`] says this
-/// process already set up. Same options, permissions and pool bounds as [`open_pool`].
+/// process already set up, or one whose owner sets it up (the accounts' own file). Same options, permissions and pool bounds as [`open_pool`].
 pub fn connect_pool(
     path: &Path,
     events: bool,
@@ -213,17 +216,20 @@ async fn connect_pool_body(
     // user/agent profiles keep private modes; fixed admin profiles are exceptions.
     let family = parent.parent().and_then(Path::file_name);
     let profile = parent.file_name();
+    let accounts = family == Some(std::ffi::OsStr::new("user_accounts"));
     let private_profile = (family == Some(std::ffi::OsStr::new("user_data"))
         && profile != Some(std::ffi::OsStr::new("admin")))
         || (family == Some(std::ffi::OsStr::new("agent_data"))
-            && profile != Some(std::ffi::OsStr::new("shared_default")));
+            && profile != Some(std::ffi::OsStr::new("shared_default")))
+        || accounts;
     std::fs::set_permissions(
         parent,
         std::fs::Permissions::from_mode(if private_profile { 0o700 } else { 0o770 }),
     )?;
     // An agent's own database has a gate; without one it is the full check, on an existing file.
     let agent = gated || (private_profile && family == Some(std::ffi::OsStr::new("agent_data")));
-    let create = gated || !agent;
+    // A group's accounts are never replaced by an empty file: only the move makes one.
+    let create = gated || !(agent || accounts);
     let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?
         .create_if_missing(create)
         .foreign_keys(true)
@@ -333,6 +339,19 @@ async fn connect_pool_body(
         std::fs::Permissions::from_mode(if private_profile { 0o600 } else { 0o660 }),
     )?;
     Ok(pool)
+}
+
+/// Closes every connection of `pool`. `Pool::close` alone can leave one open: one that is just
+/// being given back passes the pool's check, and reaches its idle queue after `close` looked there
+/// for the last time. For callers that need the file closed, not only the pool.
+pub async fn close_pool(pool: &SqlitePool) {
+    loop {
+        pool.close().await;
+        if pool.size() == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
 }
 
 /// The tables, indexes and column upgrades `open_pool` guarantees.
@@ -1206,6 +1225,26 @@ mod registry_tests {
         assert_ne!(replaced, key);
         assert!(!is_set_up(&replaced));
         fresh.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_connection_on_its_way_back_is_closed_too() {
+        let mut tested = 0;
+        for _ in 0..20 {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("db/app.db");
+            let pool = connect_pool(&path, true, false).await.unwrap();
+            let mut connection = pool.acquire().await.unwrap();
+            // Past the pool's check, before it is idle again: `Pool::close` alone leaves it open.
+            let mut back = Box::pin(connection.return_to_pool());
+            tokio::select! { biased; () = &mut back => continue, () = std::future::ready(()) => {} }
+            let back = tokio::spawn(back);
+            close_pool(&pool).await;
+            back.await.unwrap();
+            assert_eq!(pool.size(), 0);
+            tested += 1;
+        }
+        assert!(tested > 0, "every connection was back at once");
     }
 
     #[test]
