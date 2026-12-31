@@ -17867,9 +17867,11 @@ class Broker:
         compiled=any(j.get("operation")=="check"and j.get("task_id")==item.get("task_id")and j.get("check_task")in{"check","crate","clippy","test","combined"}
                      and j.get("status")in{"completed","failed"}for j in self.jobs.values())
         if"compile"not in shown and task in{"test","combined"}and not compiled and any(p.endswith(".rs")for p in changed):
-            hints.append(COMPILE_FIRST_HINT);shown.append("compile")
+            hints.append(COMPILE_FIRST_HINT)
         if"split"not in shown and len(change_areas(changed))>=settings["split_areas"]:
-            hints.append(SPLIT_CHANGE_HINT);shown.append("split")
+            hints.append(SPLIT_CHANGE_HINT)
+        # Only a hint that is really returned counts as shown; one cut by the limit comes with the next check.
+        shown+=[key for key,hint in(("compile",COMPILE_FIRST_HINT),("split",SPLIT_CHANGE_HINT))if hint in hints[:2]]
         return hints[:2]
 
     def cargo_request(self,args,trusted,workspace):
@@ -17981,6 +17983,8 @@ class Broker:
         # compiles; a shorter limit stays as asked. After the signature, so a retry matches when the setting changed.
         if args.get("timeout_seconds",600)==600 and(task in{"check","clippy","crate","combined"}or task=="test"and selected is not None):
             timeout=min(3600,build_limit_seconds("check_compile_minutes")*max(1,sum(1 for part in parts or()if part!="dependencies")))
+            # A filter that matches most of the suite takes as long as the suite, so it gets a suite step's limit.
+            if any(broad_test_filter(name)for name in([selected]if selected else[])+[part[5:]for part in parts or()if part.startswith("test:")]):timeout=3600
         with self.lock:
             self._incoming_lease(trusted)
             if request_key:
@@ -18007,7 +18011,8 @@ class Broker:
             if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}and source=="draft"and not then_release and not fmt_write:
                 same=self._same_check(task_id,request_signature,trusted,workspace)
                 if same and settings["reuse_passed"]and same["status"]=="completed"and same.get("check_result"):
-                    return {**same["check_result"],"reused":True,"note":SAME_CHECK_HINT+" It passed as job "+same["job_id"]+"; nothing ran again."}
+                    return {**same["check_result"],"reused":True,"note":SAME_CHECK_HINT+" It passed as job "+same["job_id"]+"; nothing ran again."
+                            +(" "+", ".join(sorted(finish_args))+" sent with it were not kept: send them with finish."if finish_args else"")}
             changed_paths=None
             if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}:
                 # UI fixtures are selected by the task's changed paths, as a release selects them.

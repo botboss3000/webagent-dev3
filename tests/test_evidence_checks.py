@@ -131,6 +131,17 @@ class EvidenceTestTests(unittest.TestCase):
         worker.sidekick_for_check=lambda job:({"host":"h"},{"held":True});worker.sidekick_outcome=Mock();worker.sidekick_release=Mock()
         worker.sidekick_test_half=broken
         with self.assertRaisesRegex(RuntimeError,"live build broken"):self.run_test(worker)
+    def test_a_compile_error_on_the_sidekick_ends_the_check_and_a_killed_compile_does_not(self):
+        """12-30: 826ffd7e and 15aa50c2 compiled the same error a second time on the server."""
+        for text,ends in (("error[E0308]: mismatched types\nerror: could not compile `webagent-v3`",True),
+                          ("error: could not compile `webagent-v3` (signal: 9, SIGKILL: kill)",False)):
+            worker,_=self.worker(sidekick=True);error=RuntimeError(text)
+            worker.sidekick_for_check=lambda job:({"host":"h"},{});worker.sidekick_release=Mock();worker.sidekick_outcome=Mock()
+            worker.sidekick_test_half=Mock(side_effect=error);worker.check_rest_here=Mock(return_value=PASSED)
+            if ends:
+                with self.assertRaises(RuntimeError)as raised:self.run_test(worker)
+                self.assertIs(raised.exception,error);worker.check_rest_here.assert_not_called()
+            else:self.run_test(worker);worker.check_rest_here.assert_called_once()
     def test_only_a_full_test_check_takes_the_evidence_path(self):
         worker,calls=self.worker()
         worker.dependencies=Mock(return_value="deps\n");worker.cached_check_result=Mock(return_value=("k",None))

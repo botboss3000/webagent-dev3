@@ -2284,6 +2284,11 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             end(first,"completed")
             again=self.call("build_work",{**args,"request_id":"second-request"})
             self.assertEqual((again["job_id"],again["reused"]),(first["job_id"],True))
+            self.assertNotIn("not kept",again["note"])
+            # Finish arguments sent with it are not kept, and the reply says so.
+            with patch.object(fixtures.host,"audit_check",return_value=True):
+                told=self.call("build_work",{**args,"request_id":"with-intent","intent":"what the user asked for"})
+            self.assertIn("intent sent with it were not kept: send them with finish",told["note"])
             # Off, it runs again; a failed check always does, and says so.
             with patch.dict(fixtures.host.CONFIG["scheduler"],{"check_reactions":{"reuse_passed":False}}):
                 third=self.call("build_work",{**args,"request_id":"third-request"})
@@ -2302,6 +2307,10 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         self.assertEqual(hints("crate",changed=rust),[])
         self.assertEqual(hints("test","billing",changed=rust),[host.COMPILE_FIRST_HINT])
         self.assertEqual(hints("test","billing",changed=rust),[])  # once per task
+        # A hint cut by the limit of two was not shown: the next check brings it.
+        item={"task_id":"hint-task-2"};three=rust+["v3/crates/modules/files/src/b.rs","v3/web/admin/pages/x.js"]
+        self.assertEqual(hints("test","tests::",changed=three),[host.BROAD_FILTER_HINT,host.COMPILE_FIRST_HINT])
+        self.assertEqual(hints("test","billing",changed=three),[host.SPLIT_CHANGE_HINT]);item={"task_id":"hint-task"}
         wide=rust+["v3/crates/modules/files/src/b.rs","v3/web/admin/pages/x.js","v3/docs/a.md","v3/tests/test_a.py"]
         self.assertEqual(len(host.change_areas(wide)),3)
         self.assertEqual(hints("test","tests::",changed=wide,settings={**on,"hints":False}),[])

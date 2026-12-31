@@ -223,6 +223,26 @@ class CombinedCheckTests(unittest.TestCase):
         self.assertEqual("the filter matched no Rust test", self.rows(job)["test:nothing_here"]["reason"])
         self.assertIsNotNone(error)
 
+    def test_tests_decided_on_the_sidekick_are_not_run_or_built_again_here(self):
+        good = {"log": "test tests::one ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored\n", "error": None, "rerun": None, "seconds": 2}
+        for results, here in (({"one": good, "two": good}, 0), ({"one": good}, 1)):
+            with patch.object(self.worker, "tests_for_sidekick", return_value=True), \
+                    patch.object(self.worker, "sidekick_filtered", return_value={"build": "built\n", "results": results}):
+                job, phases, log, error = self.run_parts(["compile:default", "test:one", "test:two"])
+            self.assertIsNone(error)
+            rows = self.rows(job)
+            self.assertEqual({"passed"}, {row["status"] for row in rows.values()})
+            self.assertEqual(("sidekick", "sidekick"), (rows["compile:default"]["where"], rows["test:one"]["where"]))
+            self.assertEqual((here, here), tuple(sum(c[0] == name for c in phases.calls) for name in ("compile_test", "test")))
+
+    def test_a_compile_error_on_the_sidekick_fails_the_check_without_a_build_here(self):
+        with patch.object(self.worker, "tests_for_sidekick", return_value=True), \
+                patch.object(self.worker, "sidekick_filtered", side_effect=RuntimeError("error[E0425]: no value")):
+            job, phases, log, error = self.run_parts(["compile:default", "test:one"])
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(("failed", "not_run"), tuple(self.rows(job)[p]["status"] for p in ("compile:default", "test:one")))
+        self.assertEqual([], phases.calls)
+
     def test_live_on_the_sidekick_is_recorded_there(self):
         self.sidekick = "remote live log\n"
         job, phases, _, error = self.run_parts(["compile:live", "test:storage"])
@@ -359,7 +379,7 @@ class CombinedRequestTests(unittest.TestCase):
         self.assertEqual(job["job_id"], item["last_check_job_id"])
 
     def test_a_compiling_check_gets_the_compile_limit_and_a_shorter_one_is_kept(self):
-        cases = [("clippy", {}, 1200), ("test", {"test_filter": "storage"}, 1200), ("check", {"timeout_seconds": 90}, 90),
+        cases = [("clippy", {}, 1200), ("test", {"test_filter": "storage"}, 1200), ("test", {"test_filter": "tests::"}, 3600), ("check", {"timeout_seconds": 90}, 90),
                  ("fmt", {}, 600), ("test", {}, 3600), ("combined", {"parts": ["compile:default"]}, 1200),
                  ("combined", {"parts": ["compile:default", "test:a"], "timeout_seconds": 300}, 600)]
         for index, (task, extra, expected) in enumerate(cases):

@@ -151,8 +151,77 @@ class RunTests(Base):
         bare=RuntimeError("error: could not compile `x`\n")
         self.assertEqual([executor.Executor.compiler_failure(e)for e in (killed,verdict,code,bare,ValueError("error[E0425]"))],
                          [False,True,True,False,False])
+        # The short format of crate and clippy checks; a killed linker or a full disk is not the code's fault.
+        end="\nerror: could not compile `x` (lib) due to 1 previous error\n"
+        self.assertEqual([executor.Executor.compiler_failure(RuntimeError(text+end))for text in("src/a.rs:3:5: error: expected `;`",
+            "src/a.rs:3:5: warning: unused","error: linking with `cc` failed: exit status: 1\n  ld terminated with signal 9","error: No space left on device")],
+                         [True,False,False,False])
         self.remote_error=killed;self.remote_error.exit_code=101
         self.assertIsNone(self.worker_.sidekick_compile_check({"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path(tempfile.mkdtemp()),["cargo","check"],"r"))
+    def filtered(self,outcomes,filters=("a",),budget=600,**settings):
+        """sidekick_filtered with one scripted outcome (text or error) per remote step."""
+        steps=iter(outcomes);self.argvs=[]
+        def phase(job,name,kind,source,output,argv,profile,timeout=3600,**kw):
+            self.assertTrue(kw["sidekick"]);self.argvs.append(argv);value=next(steps)
+            if isinstance(value,BaseException):raise value
+            return value
+        self.worker_.phase=phase;self.worker_.sidekick_settings=lambda:{**SETTINGS,**settings}
+        self.job={"job_id":str(uuid.uuid4()),"operation":"check"}
+        return self.worker_.sidekick_filtered(self.job,Path("/a"),Path("/o"),["cargo","test","--no-run"],list(filters),lambda:budget)
+    @staticmethod
+    def failed(name):
+        error=RuntimeError("running 1 test\ntest %s ... FAILED\ntest result: FAILED. 0 passed; 1 failed;\n"%name);error.exit_code=101;error.failed_tests=[name];return error
+    def result(self):return self.worker_.sidekick_release.call_args[0][2]
+    def test_filtered_tests_run_there_on_the_build_made_there(self):
+        found=self.filtered(["built\n","one\n","two\n"],("a","b"))
+        self.assertEqual([found["results"][n]["log"]for n in("a","b")],["one\n","two\n"])
+        self.assertEqual(self.argvs[1],executor.test_run_argv("a",8));self.assertEqual(self.result(),"passed")
+    def test_a_failure_there_counts_only_when_it_also_fails_alone(self):
+        row=self.filtered(["b\n",self.failed("t::a"),"alone ok\n"])["results"]["a"]
+        self.assertIsNone(row["error"]);self.assertEqual(row["rerun"],["t::a"])
+        row=self.filtered(["b\n",self.failed("t::a"),self.failed("t::a")])["results"]["a"]
+        self.assertIsNotNone(row["error"]);self.assertEqual(self.result(),"failed")
+        # Not trusted: left to this server.
+        self.assertEqual(self.filtered(["b\n",self.failed("t::a"),self.failed("t::a")],trust_test_failures=False)["results"],{})
+    def test_a_fault_there_keeps_what_was_decided_and_leaves_the_rest_to_this_server(self):
+        lost=RuntimeError("connection lost");lost.exit_code=255
+        self.assertIsNone(self.filtered([lost]));self.assertEqual(self.result(),"fallback")
+        self.assertEqual(list(self.filtered(["b\n","one\n",lost],("a","b"))["results"]),["a"])
+    def test_a_compile_error_there_is_the_result(self):
+        with self.assertRaises(RuntimeError):self.filtered([RuntimeError("error[E0425]: no value")])
+        self.assertEqual(self.result(),"failed")
+    def test_running_out_of_the_checks_own_time_is_not_a_sidekick_fault(self):
+        """A hanging test must not pause the sidekick for everyone, nor hang a second time here."""
+        ended=RuntimeError("phase stopped: deadline");ended.exit_code=124;self.worker_.sidekick_outcome=Mock()
+        ended.log="running 2 tests\ntest t::one ... ok\ntest t::hangs ... "
+        with self.assertRaises(executor.CheckTimeUsed)as raised:self.filtered(["b\n",ended],budget=1)
+        self.assertIn("last test reported: t::hangs",str(raised.exception));self.assertEqual(raised.exception.log,ended.log)
+        self.worker_.sidekick_outcome.assert_not_called();self.assertEqual(self.result(),"failed")
+    def test_a_compile_check_out_of_its_own_time_is_not_a_sidekick_fault_either(self):
+        self.worker_.sidekick_outcome=Mock();run=lambda limit:self.worker_.sidekick_compile_check(
+            {"job_id":str(uuid.uuid4()),"operation":"check"},Path("/a"),Path("/o"),["cargo","check"],"r",limit)
+        self.remote_error=RuntimeError("phase stopped: deadline");self.remote_error.exit_code=124
+        with self.assertRaisesRegex(executor.CheckTimeUsed,"still compiling"):run(1)
+        self.worker_.sidekick_outcome.assert_not_called();self.assertEqual(self.result(),"failed")
+        self.assertIsNone(run(600));self.worker_.sidekick_outcome.assert_called_once()  # ended early: a fault
+    def test_a_lint_check_for_the_sidekick_leaves_the_compile_slot_alone(self):
+        seen=[];self.worker_.dependencies=lambda job,*a,**k:seen.append(job["artifact_component"])or""
+        for there in(True,False):
+            self.worker_.tests_for_sidekick=lambda job:there
+            job={"job_id":"j","artifact_component":"engine-check"};self.worker_.lint_dependencies(job,Path("/a"),Path("/o"),60)
+            self.assertEqual(job["artifact_component"],"engine-check")
+        self.assertEqual(seen,["check-dependencies:j","engine-check"])
+    def test_a_release_taking_the_sidekick_sends_the_filtered_tests_here(self):
+        def phase(job,*a,**kw):self.worker_.preempted[job["job_id"]]="r";raise PermissionError("cancelled")
+        self.worker_.phase=phase;job={"job_id":str(uuid.uuid4()),"operation":"check"}
+        self.assertIsNone(self.worker_.sidekick_filtered(job,Path("/a"),Path("/o"),["cargo"],["a"],lambda:60))
+        self.assertTrue(job["sidekick"]["preempted"]);self.assertEqual(self.worker_.preempted,{})
+    def test_a_combined_check_goes_there_only_while_this_server_is_busy(self):
+        job={"job_id":str(uuid.uuid4()),"operation":"check"};busy=[False]
+        self.worker_.runner.release_compiling=lambda:busy[0]
+        self.assertTrue(self.worker_.tests_for_sidekick(job));self.assertFalse(self.worker_.tests_for_sidekick(job,combined=True))
+        busy[0]=True;self.assertTrue(self.worker_.tests_for_sidekick(job,combined=True))
+        self.worker_.config["scheduler"]["filtered_tests_on_sidekick"]=False;self.assertFalse(self.worker_.tests_for_sidekick(job))
     def test_a_pre_emption_mark_never_outlives_its_check(self):
         """K3: the mark goes when the check's sidekick part ends, whatever happened."""
         job={"job_id":str(uuid.uuid4()),"operation":"check"}

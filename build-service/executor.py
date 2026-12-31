@@ -460,6 +460,17 @@ def failure_log_excerpt(log,limit=8000):
     head=log[first.start():end if end!=-1 else len(log)][:FIRST_ERROR_CHARS]
     marker="\n[... first error above; end of the log below ...]\n"
     return _masking.mask_credentials(head)+marker+_masking.mask_credentials(log[-(limit-len(head)-len(marker)):])
+class CheckTimeUsed(TimeoutError):
+    """A check used up its own time on the sidekick; running it again on this server would only use it twice."""
+def check_time_used(error,began,allowed,compiling):
+    """CheckTimeUsed when a sidekick step ended because its time (allowed seconds from began) was up, else None. It
+    keeps the step's log and names the last test that began, as a time-out on this server does."""
+    if not Executor.sidekick_infrastructure(error)or time.monotonic()-began<allowed-2:return None
+    log=getattr(error,"log",None)or str(error);last=re.findall(r"(?m)^test (\S+) \.\.\. ",log)
+    used=CheckTimeUsed("fixed build task timeout after %ds on the broker sidekick; %s"%(allowed,
+        "still compiling, no test had started"if compiling else"last test reported: "+last[-1]if last else"no test reported yet"))
+    used.log=log
+    return used
 def rerun_alone_decides(error,failed):
     """Whether running these failed tests alone can clear a side-by-side run: every test executable that began also
     reported its result (none crashed) and no failure is missing from the list."""
@@ -2460,7 +2471,8 @@ class Executor:
         # component, not the server's single check slot (engine-check): check 582ebfb3 waited 145 s there for another
         # task's compile although its compiles went to the sidekick. A fallback to this server takes the slot again.
         evidence=task=="test"and not job.get("test_filter")
-        if evidence and self.sidekick_checks_on(job)and self.sidekick(job):job["artifact_component"]="check-dependencies:"+job["job_id"]
+        filtered=task=="test"and not evidence and self.tests_for_sidekick(job)
+        if filtered or evidence and self.sidekick_checks_on(job)and self.sidekick(job):job["artifact_component"]="check-dependencies:"+job["job_id"]
         try:log=self.dependencies(job,application,output,prepare=task=="dependencies"or fetch_allowed(job),timeout=min(timeout,600))
         finally:job["artifact_component"]="engine-check"
         if task=="dependencies":return log
@@ -2476,6 +2488,24 @@ class Executor:
         # The authority lease was sized at queue time; extend it past any admission wait.
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
         recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
+        there=None
+        if filtered:
+            selected=test_filter(job.get("test_filter"))
+            def budget():
+                # As below: a slow compile never leaves the tests a budget of seconds.
+                value=max(left(),max(1,timeout//2))
+                if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+value+120)
+                return value
+            there=self.sidekick_filtered(job,application,output,argv,[selected],budget)
+        if there is not None and selected in there["results"]:
+            result=there["results"][selected]
+            if result["error"]is not None:raise result["error"]
+            if result["rerun"]:job["rerun_passed_alone"]=result["rerun"]
+            log+=there["build"]+result["log"]
+            if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
+            self.record_check_result(job,binding,key,log)
+            return log
+        remaining=max(1,left())
         remote=self.sidekick_compile_check(job,application,output,argv,recipe,remaining)if task=="check"else None
         log+=remote if remote is not None else self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
         if task=="test":
@@ -2543,7 +2573,8 @@ class Executor:
             progress();return "Every part reused a completed verification; no compiler or tests executed for this receipt.\n"+self.parts_summary(job)
         logs=[]
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+left()+120)
-        started=time.monotonic()
+        started=time.monotonic();there=bool(tests)and self.tests_for_sidekick(job,combined=True)
+        if there:job["artifact_component"]="check-dependencies:"+job["job_id"]
         try:logs.append(self.dependencies(job,application,output,prepare="dependencies"in rows or fetch_allowed(job),timeout=min(timeout,600)))
         except PermissionError:raise
         except Exception as error:
@@ -2551,7 +2582,11 @@ class Executor:
                 if part=="dependencies":mark(part,"not_run"if self.no_turn(error)else"failed",started,reason=str(error)[:300])
                 elif pending(part):rows[part].update(status="not_run",reason="the dependency step failed")
             raise
+        finally:job["artifact_component"]="engine-check"
         if "dependencies"in rows:mark("dependencies","passed",started)
+        if there:
+            self.combined_tests_there(job,rows,tests,pending,mark,logs,part_logs,application,output,build_argv,left)
+            tests=[part for part in tests if pending(part)]
         # A kept check folder (scheduler.warm_check_targets) for this check's server compiles; off: none, as before.
         if tests or any(pending(part)for part in COMPILE_PARTS):self.warm_check_take(job,blob,source,output)
         try:return self.combined_compiles_and_tests(job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left)
@@ -2559,6 +2594,34 @@ class Executor:
             # Still held here only on an unexpected end: kept only after a compile error (warm_trusted_failure).
             self.warm_check_return(job,error);raise
         finally:self.warm_check_return(job,None)
+    def combined_tests_there(self,job,rows,tests,pending,mark,logs,part_logs,application,output,build_argv,left):
+        """A combined check's test build and filters on the sidekick (sidekick_filtered). Parts it decided get their
+        verdict here; the others stay pending and run on this server as if it had not been tried."""
+        started=time.monotonic();covers=test_build_covers_default(build_argv);error=None
+        try:found=self.sidekick_filtered(job,application,output,build_argv,[part[5:]for part in tests],left)
+        except CheckTimeUsed:raise
+        except RuntimeError as failure:
+            if not Executor.compiler_failure(failure):raise
+            found=None;error=failure
+        if found is None and error is None:return
+        build=str(error)if error is not None else found["build"];logs.append(build)
+        job["combined_test_build"]={"status":"passed"if error is None else"failed","seconds":round(time.monotonic()-started-sum(row["seconds"]for row in(found or{"results":{}})["results"].values()),1),"covers_default":covers,"where":"sidekick"}
+        if error is not None:
+            for part in tests:rows[part].update(status="not_run",reason="the test build failed")
+        if pending("compile:default")and covers:
+            mark("compile:default","passed"if error is None else"failed",started,covered_by="test build",tests_compiled=error is None,where="sidekick",**({}if error is None else{"reason":build[-300:]}))
+            part_logs["compile:default"]=COMBINED_COVERED+"\n"+build[-4000:]
+        for part in tests if error is None else[]:
+            row=found["results"].get(part[5:])
+            if row is None:continue
+            failure=row["error"];text=row["log"]
+            if failure is not None:
+                mark(part,"failed",started,failing_tests=list(getattr(failure,"failed_tests",None)or[])[:20],reason=str(failure)[-300:],where="sidekick");logs.append(str(failure))
+            else:
+                summary=test_summary(text);logs.append(text+summary)
+                if summary.startswith("Tests: 0 run"):mark(part,"failed",started,reason="the filter matched no Rust test",where="sidekick")
+                else:mark(part,"passed",started,where="sidekick",**({"rerun_passed_alone":row["rerun"]}if row["rerun"]else{}));part_logs[part]=text+summary
+            rows[part]["seconds"]=row["seconds"]
     def no_turn(self,error):
         """Whether a step never started because the build server had no room for it (#567): not a failed step."""
         return isinstance(error,getattr(self.resources,"AdmissionTimeout",()))
@@ -2582,7 +2645,7 @@ class Executor:
                 except Exception as error:done[part]=(None,error,started)
             return done
         side=self.background(beside,"combined-side")if side_parts else None
-        build_ok=None;unadmitted=None;code_failed=False
+        build_ok=None;unadmitted=None;code_failed=(job.get("combined_test_build")or{}).get("status")=="failed"  # on the sidekick
         def ended(part,error,started,**fields):
             """A step that failed, or never got its turn: then not_run, and the check is queued again if nothing else failed."""
             nonlocal unadmitted
@@ -2686,9 +2749,9 @@ class Executor:
         the compile's own). A compile error there fails the check as it would here."""
         claimed=self.sidekick_for_check(job)
         if not claimed:return None
-        settings,state=claimed
+        settings,state=claimed;began=None
         try:
-            remote=self.sidekick_remote(job,application,output,settings)
+            remote=self.sidekick_remote(job,application,output,settings);began=time.monotonic()
             log=self.phase(job,"compile_test","engine",application,output,argv,recipe,timeout=timeout,sidekick=remote)
         except PermissionError:
             if not self.preempted.get(job["job_id"]):
@@ -2697,6 +2760,9 @@ class Executor:
         except Exception as error:
             if self.preempted.get(job["job_id"]):
                 self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state);return None
+            # A limit the caller chose is no fault of the sidekick: no pause for everyone, no second compile here.
+            used=check_time_used(error,began,timeout,True)if began is not None else None
+            if used:self.sidekick_release(settings,job,"failed");job["sidekick"]["decision"]="failed";raise used from error
             # Only the compiler's own verdict fails the check there (K2); a kill for memory, a timeout or a lost
             # container is the sidekick's, so the check runs here and this server decides.
             if not Executor.compiler_failure(error):
@@ -2706,16 +2772,79 @@ class Executor:
         self.sidekick_outcome(settings);self.sidekick_release(settings,job,"passed")
         job["sidekick"].update(decision="passed",seconds=round(time.time()-job["sidekick"]["started_at"],3))
         return "Compile check run on the broker sidekick "+settings["host"]+".\n"+log
+    def tests_for_sidekick(self,job,combined=False):
+        """Whether this check's filtered tests should try the sidekick (scheduler.filtered_tests_on_sidekick, live).
+        A combined check goes there only while this server is busy (a release compiles, or another check has the check
+        compile slot): on a free server its test build runs here with the compile parts beside it on the sidekick."""
+        if self.tuning("filtered_tests_on_sidekick",True)is not True or not self.sidekick_checks_on(job)or not self.sidekick(job):return False
+        compiling=getattr(self.runner,"release_compiling",None)
+        return not combined or bool(compiling and compiling())or not self.server_check_slot_free(job)
+    def sidekick_filtered(self,job,application,output,build_argv,filters,budget):
+        """The test build and then each filter's `cargo test` on the sidekick, on the build it just made, as this server
+        runs them. Returns None when nothing was decided there (run here), else {"build": log, "results": {filter:
+        {"log","error","rerun","seconds"}}}; a filter missing from results was cut off and runs here. A compile error
+        raises: the compiler's own verdict. A failed test counts when it also fails alone there (rerun_alone_decides);
+        with trust_test_failures off it is left to this server. budget() is the seconds a step may take: using them up
+        is the check's own time-out, never a fault of the sidekick (which would pause it for everyone)."""
+        claimed=self.sidekick_for_check(job)
+        if not claimed:return None
+        settings,state=claimed;results={};build=None;step="compile"
+        def run(phase,argv,recipe):
+            allowed=budget();began=time.monotonic()
+            try:return self.phase(job,phase,"engine"if phase=="compile_test"else"test",application,output,argv,recipe,allowed,sidekick=remote)
+            except PermissionError:raise
+            except Exception as error:
+                used=check_time_used(error,began,allowed,phase=="compile_test")
+                if used:raise used from error
+                raise
+        try:
+            remote=self.sidekick_remote(job,application,output,settings)
+            build=run("compile_test",build_argv,"engine:rust1.90:compile_test");step="suite"
+            threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS)
+            for selected in filters:
+                began=time.monotonic();failed=None;error=None;text=""
+                try:text=run("test",test_run_argv(selected,threads),"engine:rust1.90:test")
+                except RuntimeError as first:
+                    if not Executor.suite_test_failure(first):raise
+                    names=[n for n in(getattr(first,"failed_tests",None)or[])if any(item in n for item in selected.split(","))]
+                    error=first
+                    if threads>1 and rerun_alone_decides(first,names):
+                        failed=names
+                        try:text=str(first)+run("test",test_run_argv(selected,1,names),"engine:rust1.90:test");error=None
+                        except RuntimeError as again:
+                            if not Executor.suite_test_failure(again):raise
+                            error=again
+                    if error is not None and settings.get("trust_test_failures",True)is False:continue
+                results[selected]={"log":text,"error":error,"rerun":failed if error is None else None,"seconds":round(time.monotonic()-began,1)}
+        except PermissionError:
+            if not self.preempted.get(job["job_id"]):self.sidekick_release(settings,job,"cancelled");raise
+            self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state)
+            return {"build":build,"results":results}if results else None
+        except CheckTimeUsed:self.sidekick_release(settings,job,"failed");job["sidekick"]["decision"]="failed";raise
+        except Exception as error:
+            if self.preempted.get(job["job_id"]):self.check_preempted(job,settings,SidekickDeclined("pre-empted by a release"),state)
+            elif step=="compile"and Executor.compiler_failure(error):
+                self.sidekick_release(settings,job,"failed");job["sidekick"]["decision"]="failed";raise
+            else:self.sidekick_note(job,settings,error,state,step,failed_step=step);self.sidekick_release(settings,job,"fallback")
+            return {"build":build,"results":results}if results else None
+        finally:self.preempted.pop(job["job_id"],None)
+        self.sidekick_outcome(settings)
+        bad=any(row["error"]is not None for row in results.values())
+        self.sidekick_release(settings,job,"failed"if bad else"passed")
+        job["sidekick"].update(decision="failed"if bad else"passed",seconds=round(time.time()-job["sidekick"]["started_at"],3))
+        return {"build":"Test build and filtered tests run on the broker sidekick "+settings["host"]+".\n"+build,"results":results}
     @staticmethod
     def compiler_failure(error):
         """Whether a failed compile phase failed on the compiler's own verdict. Cargo prints "error: could not
         compile" also when rustc was killed ("(signal: 9, SIGKILL: kill)", or 11, 6): that counts only with no
-        "(signal:" in the output and another error line besides it (K2b); an "error[E" code always counts."""
+        "(signal:" in the output and another error line besides it (K2b); an "error[E" code always counts. With
+        --message-format=short each error starts with its path. A killed linker, a full disk or no memory
+        (WARM_UNTRUSTED_COMPILE) is never the code's verdict."""
         if not isinstance(error,RuntimeError):return False
         text=getattr(error,"log",None)or str(error)
         if "error[E"in text:return True
-        if "error: could not compile"not in text or"(signal:"in text:return False
-        return any(line.startswith("error")and not line.startswith("error: could not compile")for line in text.splitlines())
+        if "error: could not compile"not in text or any(marker in text for marker in WARM_UNTRUSTED_COMPILE):return False
+        return any(re.match(r"(\S+:\d+:\d+: )?error(\[|:)",line)and not line.startswith("error: could not compile")for line in text.splitlines())
     def check_preempted(self,job,settings,error,state):
         """A release took the sidekick from this check: recorded as a decline (no sidekick failure counts)."""
         step="suite"if state.get("selection")else"compile"
@@ -2774,6 +2903,9 @@ class Executor:
                 else:
                     step="suite"if state.get("selection")else"compile"
                     final=self.sidekick_note(job,sidekick,error,state,step,failed_step=step);self.sidekick_release(sidekick,job,"fallback")
+                    # The compiler's own verdict on the test build (same image, source and command) stands, as in
+                    # sidekick_compile_check: this server would compile minutes to the same error (12-30: 826ffd7e).
+                    if step=="compile"and Executor.compiler_failure(error):job["sidekick"]["decision"]="failed";raise
                     if final and not self.sidekick_recheck(job,application,output,state):raise
                 suite=rest_here()
             else:
@@ -3163,6 +3295,16 @@ class Executor:
         if result["failed_runs"]:raise RuntimeError(summary)
         return log+summary
 
+    def lint_dependencies(self,job,application,output,timeout):
+        """The dependency step of a crate or clippy check; headed for the sidekick it does not wait for this server's
+        check compile slot, as in check() (K5)."""
+        if self.tests_for_sidekick(job):job["artifact_component"]="check-dependencies:"+job["job_id"]
+        try:return self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=min(timeout,600))
+        finally:job["artifact_component"]="engine-check"
+    def lint_compile(self,job,application,output,argv,recipe,timeout):
+        """A crate or clippy check's compile: on the sidekick's warm build folder when it is free, else here."""
+        there=self.sidekick_compile_check(job,application,output,argv,recipe,timeout)if self.tests_for_sidekick(job)else None
+        return there if there is not None else self.phase(job,"compile_test","engine",application,output,argv,recipe,timeout)
     def lint(self,job,application,output,task,timeout):
         """Run rustfmt --check or Clippy and report only findings in the task's own changed Rust files;
         crate compiles (with tests) only the packages those files belong to, a fast first check after edits."""
@@ -3185,20 +3327,20 @@ class Executor:
                         if written else"No formatting changes in this task's "+str(len(paths))+" changed Rust files")+".\n"
         if task=="fmt":argv=["rustfmt","--edition","2021","--check",*paths];phase="fmt";recipe="engine:rust1.90:fmt"
         elif task=="crate":
-            log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=min(timeout,600))
+            log=self.lint_dependencies(job,application,output,timeout)
             skipped=[];packages=crate_packages(application,paths,skipped)
             argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
             phase="compile_test";recipe="engine:rust1.90:crate"
             # A compile error raises from phase with the compiler's error lines; warnings never fail this check.
-            self.phase(job,phase,"engine",application,output,argv,recipe,left())
+            self.lint_compile(job,application,output,argv,recipe,left())
             return (log+"Compiled "+", ".join(packages)+" with tests: no errors."
                     +(" Not compiled (no owning package): "+", ".join(skipped)+"."if skipped else"")
                     +" Run check=test for behaviour and check=check before finishing.\n")
         else:
-            log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=min(timeout,600))
+            log=self.lint_dependencies(job,application,output,timeout)
             # --tests mirrors the release's test compile; --all-targets also checks the plain binary with dev-only features on.
             argv=["cargo","clippy","--locked","--offline","--tests","--message-format=short"];phase="compile_test";recipe="engine:rust1.90:clippy"
-        try:out=self.phase(job,phase,"engine",application,output,argv,recipe,left())
+        try:out=(self.phase(job,phase,"engine",application,output,argv,recipe,left())if task=="fmt"else self.lint_compile(job,application,output,argv,recipe,left()))
         except RuntimeError as error:
             # rustfmt exits 1 for differences, including in unedited files it reaches through `mod`; anything else is a failure.
             if task!="fmt"or getattr(error,"exit_code",None)!=1:raise

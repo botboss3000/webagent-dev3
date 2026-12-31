@@ -38,7 +38,7 @@ class GroupTests(unittest.TestCase):
         with patch.object(config.pwd,"getpwnam",side_effect=accounts()):
             value=config.defaults()
             self.assertEqual((value["scheduler"]["checks_wait_for_sidekick"],value["scheduler"]["checks_sidekick_wait_minutes"]),(True,20))
-            for bad in({"checks_wait_for_sidekick":1},{"checks_sidekick_wait_minutes":0},{"checks_sidekick_wait_minutes":61}):
+            for bad in({"filtered_tests_on_sidekick":1},{"checks_wait_for_sidekick":1},{"checks_sidekick_wait_minutes":0},{"checks_sidekick_wait_minutes":61}):
                 with self.assertRaises(ValueError):config.validate({**value,"scheduler":{**value["scheduler"],**bad}})
 
 

@@ -99,6 +99,7 @@
   "early_release_work": "off",
   "early_release_wait_seconds": 300,
   "checks_wait_for_sidekick": true,
+  "filtered_tests_on_sidekick": true,
   "checks_sidekick_wait_minutes": 20,
   "session_reconcile": "own",
   "uncertain_auto_resolve": "observe",

@@ -207,7 +207,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    Every check stops at `timeout_seconds` (default and at most 600) with `fixed build task
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
    test started, `still compiling, no test had started` when the compile used up the time).
-   Two kinds get longer at the default 600: an unfiltered `check=test` the release suite's 3600, and a
+   Two kinds get longer at the default 600: an unfiltered `check=test`, or one whose filter names nothing but "tests"
+   (`broad_test_filter`), the release suite's 3600, and a
    check that compiles Rust (`check`, a filtered `test`, `clippy`, `crate`, `combined`) the setting
    `check_compile_minutes` (20; see "Time limits"), because a cold compile alone takes up to about 750 s. A shorter `timeout_seconds` is kept as asked. NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
@@ -506,6 +507,7 @@ compare stage times. The build-speed keys:
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `filtered_test_threads` | 8 | 1–64 | Tests a filtered check (`test_filter`, `test:<filter>`) runs at once; a test that fails is run again alone before it counts. 1 runs them one by one, without that rerun. Live. |
+| `filtered_tests_on_sidekick` | true | true/false | Filtered tests, busy-time combined checks, and `clippy` and `crate` checks use the sidekick ("Filtered tests on the sidekick"). Live. |
 | `check_reactions` | see right | | Speed hints and reused check results (section of that name): `hints` (true), `reuse_passed` (true), `split_areas` (5, 2–100: from how many separate areas a change gets the split hint). Live. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
@@ -2100,9 +2102,18 @@ sidekick is free, when no release compiles any more (the rules above then decide
 or paused, or after `checks_sidekick_wait_minutes` in all for that check; then it runs here. A sidekick that is
 unreachable, or refuses for another reason than being busy, is never waited for. The wait
 costs the check none of its own time limit (`sidekick_wait_seconds` on the job, also counted in
-`admission_wait_seconds`). A waiting check keeps its place in the Rust check pool (`max_rust_checks`). Not covered,
-because the sidekick cannot run them: lint and format checks, filtered tests, and the test build of a combined
-check; they run here as before.
+`admission_wait_seconds`). A waiting check keeps its place in the Rust check pool (`max_rust_checks`). Format
+checks always run here.
+
+**Filtered tests on the sidekick** (`scheduler.filtered_tests_on_sidekick`, default on, live; needs `checks-on`).
+A filtered `check=test` makes its test build on the sidekick's warm build folder and runs the same `cargo test`
+command there (`Executor.sidekick_filtered`); `clippy` and `crate` checks compile there too. A combined check sends
+its test build and filters there only while a release compiles here or another check has the check compile slot;
+on a free server its test build stays here with the compile parts beside it on the sidekick. A failed test is run
+again alone there and counts when it fails again (with `trust_test_failures` off, this server decides instead). A
+compile error counts at once. When the sidekick is busy, pre-empted or faulty, whatever it had not decided runs
+here. A check that uses up its own time limit there (a compile check too) fails as timed out, naming the last test
+that began: that is not a sidekick fault, so it neither pauses the sidekick nor starts again here.
 
 **Page tests on the sidekick.** Off by default: `buildctl sidekick ui-on|ui-off` (live, in `state.json` as `ui`). On,
 each page test run (`Runner.index_command`, for a check or a release) is first offered to the sidekick
@@ -3743,7 +3754,8 @@ A check request is answered from what the broker already knows (`scheduler.check
 
 - **Reused result** (`reuse_passed`): when the task's newest finished check with the same source, kind, selection and options
   passed, its result is returned with `reused: true` and that job's id, and nothing runs. A check that carries `then_release`
-  or `fmt_write`, a published-source probe, a dependency step and a failed or cancelled check always run.
+  or `fmt_write`, a published-source probe, a dependency step and a failed or cancelled check always run. `intent`,
+  `requests`, `part` and `decisions` sent with a check answered this way are not kept; the `note` says to send them with finish.
 - **Speed hints** (`hints`): at most two sentences added to the reply's `note`: the same code already failed this check, a
   filter that names nothing but "tests" (`broad_test_filter`), Rust changed and the task has no finished compile yet, or the
   change touches `split_areas` or more separate module crates, page folders or abilities. The last two are shown once per
@@ -3770,7 +3782,8 @@ a filtered check; `compile:live`, then `compile:core`, then `compile:stable` bes
 (`sidekick_compile_check`), each else here after it. `compile:default` is passed by the test build only when that build covers every target a default
 compile check does (`test_build_covers_default`: the whole-workspace default-features build, never one narrowed by
 package, feature or target); then it records `covered_by: "test build"` and `tests_compiled: true`. Otherwise it runs
-its own `check_argv` command and `tests_compiled` says whether that command built test targets.
+its own `check_argv` command and `tests_compiled` says whether that command built test targets. While this server is busy the
+test build and the filters run on the sidekick instead ("Filtered tests on the sidekick").
 
 Each part keeps the certificate binding of the single check of its kind (task, profile, filter, executor hash), so a
 part already passed on these inputs, by a single or a combined check, is skipped as `reused` (`reused_from`), and a
@@ -3780,8 +3793,8 @@ reports everything wrong at once. A failed combined check's log excerpt (at most
 first `error[...]`/`error:` block (up to 2,000 characters) and a marker before the end of the log, each piece
 masked on its own (`failure_log_excerpt`, 12-22), so a first compiler error far from the end stays visible. The receipt (`check_parts_result`, and `parts` in `check_result`) is a list in the
 request's order of `{part, status: passed|failed|not_run|reused, seconds, reason?, failing_tests?, reused_from?,
-covered_by?, tests_compiled? (compile parts), where? (compile:live, compile:core, compile:stable: sidekick|server), rerun_passed_alone?}`, plus
-`combined_test_build {status, seconds, covers_default}`; the log ends with one `Part <part>: <status> in <s> s` line
+covered_by?, tests_compiled? (compile parts), where? (sidekick|server; compile:live, compile:core, compile:stable always, compile:default and test parts only when the sidekick ran them), rerun_passed_alone?}`, plus
+`combined_test_build {status, seconds, covers_default, where?}`; the log ends with one `Part <part>: <status> in <s> s` line
 per part. `finish --if-checked` takes a combined check as compile-route evidence when a `compile:default` or
 `compile:live` part passed (or was reused) with `tests_compiled: true`, and, for a combined check created since
 `compile:core` existed (`core_part_required` on the check job), a `compile:core` part passed or was reused (12-21: AA1's
