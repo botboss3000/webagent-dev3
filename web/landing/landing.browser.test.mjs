@@ -55,6 +55,20 @@ test('A second press during a jump goes on to the view after it', { timeout: 600
     await page.keyboard.press(key);
     await rest(view);
   }
+  // Between the demos and Safety the page jumps: it is at its new place at once, and the sections are moved to look like
+  // a scroll. The second press comes most of the way through: at the start they are off by just one view, which hides a mistake.
+  for (const [key, view] of [['ArrowUp', 'Admin, minimized'], ['ArrowDown', 'More demos'], ['ArrowDown', 'faq']]) {
+    await page.keyboard.press(key);
+    if (view !== 'More demos') {
+      await page.waitForFunction((again) => {
+        const moving = document.getAnimations().filter((animation) => animation.effect?.target?.matches?.('body > section'));
+        for (const animation of moving) animation.currentTime = 500;
+        if (moving.length) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: again, bubbles: true, cancelable: true }));
+        return moving.length > 0;
+      }, key, { polling: 'raf', timeout: 5000 });
+    }
+    await rest(view);
+  }
   assert.deepEqual(page.failed, []);
   await page.close();
 });
