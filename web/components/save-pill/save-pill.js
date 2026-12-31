@@ -26,7 +26,7 @@ const make = (tag, className, text) => {
 const press = (button, run) => button.addEventListener('click', (event) => { requestTouchVibration(event); run(event); });
 
 /** Asks `prompt` before leaving while `pending()` and `host` is on screen; stops itself once
- *  `host` is gone. The shell keeps a visited page mounted but hidden, and it asks nothing then. */
+ *  `host` is gone. A sidebar row marked [data-stays] opens no page, so it asks nothing. The shell keeps a visited page mounted but hidden, and it asks nothing then. */
 function guardLeaving(host, prompt, pending) {
   const asks = () => pending() && !host.closest('[hidden]');
   const onUnload = (event) => { if (!host.isConnected) { stop(); return; } if (asks()) { event.preventDefault(); event.returnValue = ''; } };
@@ -34,7 +34,7 @@ function guardLeaving(host, prompt, pending) {
   const onClick = async (event) => {
     if (approved) return;
     if (!host.isConnected) { stop(); return; }
-    const target = event.target.closest?.('a[href^="#"],[data-href]');
+    const target = event.target.closest?.('a[href^="#"],[data-href]:not([data-stays])');
     if (!target || !asks()) return;
     const next = target.getAttribute('href') || target.dataset.href || '';
     if (next === location.hash) return;

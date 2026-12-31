@@ -8,7 +8,7 @@ import { causedHere } from '../push/caused.js';
 import { newMessage } from './message-popup.js';
 
 const EVERY_MS = 60000;
-const LINK = '#sidebar-nav .nav-item[data-href="#/notifications"]';
+const LINK = '#sidebar-pins .nav-item[data-href="#/notifications"]';
 
 let person = null;
 let number = 0;

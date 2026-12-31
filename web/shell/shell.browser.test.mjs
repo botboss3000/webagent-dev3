@@ -262,7 +262,10 @@ for (const viewport of VIEWPORTS) {
         // Sidebar renders the signed-in groups and the agent list from the API.
         await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
         const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
-        assert.deepEqual(groups, ['Administrator', 'Session Management', 'Agent Management', 'Wiki', 'Account']);
+        assert.deepEqual(groups, ['Agent Management']);
+        const rows = (where) => page.$$eval(`${where} .nav-item .nav-label`, (nodes) => nodes.map((node) => node.textContent));
+        assert.deepEqual((await rows('#sidebar-nav')).slice(0, 2), ['Administrator', 'All sessions']);
+        assert.deepEqual(await rows('#sidebar-pins'), ['Wiki', 'Plans', 'Notifications']);
         const agentLabels = await page.$$eval('.nav-item .nav-label', (nodes) => nodes.map((node) => node.textContent));
         assert.ok(agentLabels.includes('Fixture Agent'), 'agent from /api/v3/models/agents is listed');
         assert.ok(agentLabels.includes('New agent'), 'New agent entry is listed');
@@ -836,8 +839,7 @@ test('signed-out visitors get no Administrator group and no admin page', async (
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
-    const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
-    assert.equal(groups.includes('Administrator'), false, 'Administrator group is hidden when not an admin');
+    assert.equal(await page.locator('#sidebar-nav [data-admin-row]').count(), 0, 'the Administrator row is hidden when not an admin');
 
     await page.waitForFunction(() => document.getElementById('page-body')?.textContent?.trim().length > 0);
     const body = await page.$eval('#page-body', (node) => node.textContent);
@@ -854,7 +856,7 @@ test('the Notifications link shows what waits, also after the sidebar is drawn a
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
-    const link = '#sidebar-nav .nav-item[data-href="#/notifications"]';
+    const link = '#sidebar-pins .nav-item[data-href="#/notifications"]';
     await page.waitForSelector(`${link} .nav-unread`, { state: 'attached' });
     assert.equal(await page.textContent(`${link} .nav-unread`), '3');
 
@@ -878,7 +880,7 @@ test('a signed-out visitor is never counted for', async () => {
     await page.addInitScript(() => { window.__webagentSignedOut = { agent: 'fixture-agent' }; });
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
-    await page.waitForSelector('#sidebar-nav .nav-item[data-href="#/notifications"]', { state: 'attached' });
+    await page.waitForSelector('#sidebar-pins .nav-item[data-href="#/notifications"]', { state: 'attached' });
     assert.equal(asked, 0);
     assert.equal(await page.locator('.nav-unread').count(), 0);
     await page.close();
@@ -911,10 +913,13 @@ test('Components opens the gallery inside the panel', async () => {
           await page.click('#sidebar-button');
           await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x >= 0);
         }
-        await page.locator('.nav-group-toggle', { hasText: 'Administrator' }).click();
         await page.evaluate(() => {
           window.__fixtureDocument = 'kept';
         });
+        // The row opens the first administrator page and swaps the list, in the drawer of a phone too.
+        await page.click('#sidebar-nav [data-admin-row]');
+        await page.waitForFunction(() => location.hash === '#/admin/dashboard');
+        assert.equal(await page.locator('#sidebar-nav .nav-agent-back .nav-label').textContent(), 'Administrator');
         await page
           .locator('#sidebar-nav .nav-item', { has: page.locator('.nav-label', { hasText: /^Components$/ }) })
           .click();

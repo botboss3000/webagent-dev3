@@ -29,6 +29,7 @@ import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
 import { paintNotificationCount, startNotificationCount } from './notification-count.js';
 import { createAgentNav } from './agent-nav.js';
+import { ADMIN_PAGES, PINNED_PAGES } from './nav-pages.js';
 import { linkAgentBrowser } from '../pages/agent/browser/agent-link.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
@@ -297,10 +298,15 @@ function groupChoices() {
 /* A group with `open` set is collapsible: its title is a button that shows or hides the items,
    starting from `open` until the viewer chooses (remembered in this browser). A group holding
    the current page opens. The icon rail shows every item whatever the choice. An item may be a
-   prebuilt `node`; `action` is a button at the end of a fixed group's title; `key` names the remembered choice. */
+   prebuilt `node`; `action` is a button at the end of a fixed group's title; `key` names the remembered choice.
+   Without a `title` the items stand alone. */
 function navGroup(title, items, { open, action, key = title } = {}) {
   const group = document.createElement('div');
   group.className = 'nav-group';
+  if (!title) {
+    for (const item of items) group.append(item.node || navItem(item));
+    return group;
+  }
   if (open === undefined) {
     const heading = document.createElement('div');
     heading.className = 'nav-group-title';
@@ -338,41 +344,14 @@ function navGroup(title, items, { open, action, key = title } = {}) {
   return group;
 }
 
-/* The main menu; agent-nav.js swaps it for an agent's own pages while one is picked. */
+/* The main menu; agent-nav.js swaps it for an agent's own pages, or the administrators', while they are picked. */
 function drawApp(host) {
-  if (state.me?.is_admin) {
-    host.append(
-      navGroup('Administrator', [
-        { iconName: 'grid', label: 'Dashboard', href: '#/admin/dashboard' },
-        { iconName: 'users', label: 'Users', href: '#/admin/users' },
-        { iconName: 'message', label: 'Messages', href: '#/admin/messages' },
-        { iconName: 'shield', label: 'User policies', href: '#/admin/user-policies' },
-        { iconName: 'lock', label: 'Page access', href: '#/admin/page-access' },
-        { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/model-catalog' },
-        { iconName: 'box', label: 'Modules', href: '#/admin/modules' },
-        { iconName: 'puzzle', label: 'Ability configuration', href: '#/admin/ability-configuration' },
-        { iconName: 'zap', label: 'Functions', href: '#/admin/functions' },
-        { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
-        { iconName: 'list', label: 'Actions', href: '#/admin/actions' },
-        { iconName: 'list', label: 'Issues', href: '#/admin/issues' },
-        { iconName: 'gauge', label: 'Performance tracker', href: '#/admin/performance' },
-        { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
-        { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
-        { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },
-        { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
-        { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
-        { iconName: 'layers', label: 'Components', href: '#/admin/components' },
-      ], { open: false }),
-    );
-  }
-
-  // Session Management and its All sessions row always show, for everyone, even with no sessions yet.
-  host.append(
-    navGroup('Session Management', [
-      { iconName: 'message', label: 'All sessions', href: '#/sessions' },
-      ...(state.automations ? [{ iconName: 'zap', label: 'Automations', href: '#/automations' }] : []),
-    ]),
-  );
+  // The first group has no heading. All sessions always shows, for everyone, even with no sessions yet.
+  host.append(navGroup('', [
+    ...(state.me?.is_admin ? [{ node: nav.adminRow(), href: '' }] : []),
+    { iconName: 'message', label: 'All sessions', href: '#/sessions' },
+    ...(state.automations ? [{ iconName: 'zap', label: 'Automations', href: '#/automations' }] : []),
+  ]));
 
   syncAgentSidebar(state.agents);
   const link = (agent) => navItem({
@@ -390,14 +369,6 @@ function drawApp(host) {
   if (rows.archived.length) {
     host.append(navGroup(`Archived (${rows.archived.length})`, rows.archived.map(asItem), { open: false, key: 'Archived agents' }));
   }
-
-  host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
-
-  host.append(navGroup('Account', [
-    { iconName: 'tag', label: 'Plans', href: '#/plans' },
-    { iconName: 'bell', label: 'Notifications', href: '#/notifications' },
-  ]));
-  paintNotificationCount();
 }
 
 // A sidebar link opens its page. With the phone sidebar open, the link replaces the sidebar's
@@ -418,6 +389,9 @@ const sidebarNavHost = document.getElementById('sidebar-nav');
 const nav = sidebarNavHost && createAgentNav(sidebarNavHost, {
   agents: () => state.agents,
   me: () => state.me,
+  adminPages: () => (state.me?.is_admin ? ADMIN_PAGES : []),
+  pinsHost: document.getElementById('sidebar-pins'),
+  pins: PINNED_PAGES,
   drawApp,
   navItem,
   goTo: openFromSidebar,
@@ -426,6 +400,7 @@ const nav = sidebarNavHost && createAgentNav(sidebarNavHost, {
 function renderNav() {
   if (!nav) return;
   nav.draw();
+  paintNotificationCount();
   nav.follow(state.route);
 }
 

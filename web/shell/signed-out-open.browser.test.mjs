@@ -1,6 +1,6 @@
 // Open registration: a signed-out visitor gets the same app as a member, not the sign-in screen.
 // The account section starts open with a sign-in form that signs in there (no full-page screen),
-// Session Management is not shown, no guest account is made on load, and on desktop the first send
+// the sidebar has no Administrator row, no guest account is made on load, and on desktop the first send
 // in the chat column signs in as a guest. Restricted mode is covered by signed-out.browser.test.mjs.
 
 import test from 'node:test';
@@ -186,9 +186,8 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'no sign-in screen');
     assert.notEqual(new URL(page.url()).hash, '#/chat', 'the visitor starts on the member start page');
-    assert.equal(await page.locator('#sidebar-nav').getByText('Session Management').count(), 1, 'Session Management shows with no sessions');
     assert.equal(await page.locator('#sidebar-nav').getByText('All sessions').count(), 1, 'All sessions shows with no sessions');
-    assert.equal(await page.locator('#sidebar-nav').getByText('Administrator', { exact: true }).count(), 0, 'no Administrator group for visitors');
+    assert.equal(await page.locator('#sidebar-nav').getByText('Administrator', { exact: true }).count(), 0, 'no Administrator row for visitors');
     assert.equal(await page.locator('#account-panel').isVisible(), true, 'the account section starts open');
     // At phone width the sidebar is a drawer, which starts open so the sign-in form is in view.
     assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), viewport.name === 'phone', 'the phone drawer starts open');
