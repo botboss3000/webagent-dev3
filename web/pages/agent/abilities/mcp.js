@@ -75,12 +75,15 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
       for (const connection of result.connections || []) {
         const content = node('div', 'ab-help');
         content.append(node('p', 'ac-hint', 'Allowed tools: ' + ((connection.allowed_tools || []).join(', ') || 'None')));
-        if (editable && available && connection.can_edit !== false) {
+        // Every manager may turn a connection off or remove it; the rest stays with the person who added it.
+        const own = connection.can_edit !== false;
+        if (editable && available) {
           const edit = button('Edit connection'); edit.onclick = () => openEditor(connection);
           const toggle = button(connection.enabled ? 'Disable connection' : 'Enable connection');
           toggle.onclick = async () => {
             const verb = connection.enabled ? 'Disable' : 'Enable';
-            if (!await confirmDialog({title: verb + ' the MCP connection “' + connection.name + '”?', approveLabel: verb})) return;
+            if (!await confirmDialog({title: verb + ' the MCP connection “' + connection.name + '”?', approveLabel: verb,
+              text: own ? undefined : 'Only the person who added it can enable it again.'})) return;
             mutate(connection.id, 'PUT', { connection: {
               name: connection.name, endpoint: connection.endpoint, enabled: !connection.enabled,
               allowed_tools: connection.allowed_tools || [],
@@ -90,9 +93,8 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
           remove.onclick = async () => {
             if (await confirmDialog({title: 'Remove the MCP connection “' + connection.name + '”?', text: 'Its stored credential is removed too.', approveLabel: 'Remove', danger: true})) mutate(connection.id, 'DELETE', {});
           };
-          content.append(buttons(edit, toggle, remove));
-        } else if (editable && available) {
-          content.append(node('p', 'ac-hint', 'Only the person who added this connection can change it.'));
+          if (!own) content.append(node('p', 'ac-hint', 'Someone else added this connection. You can disable or remove it; only they can change or enable it.'));
+          content.append(buttons(...(own ? [edit, toggle] : connection.enabled ? [toggle] : []), remove));
         }
         list.append(blockRow({ icon: PLUG_ICON, name: connection.name, content,
           desc: (connection.enabled ? 'On' : 'Off') + ' · ' + connection.endpoint }));

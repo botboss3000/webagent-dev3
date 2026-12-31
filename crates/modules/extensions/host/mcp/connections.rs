@@ -128,7 +128,7 @@ async fn load(app: &App, agent: &str) -> Result<Catalog, ApiError> {
         .map(|v| v.unwrap_or_default())
 }
 fn projection(agent: &str, catalog: &Catalog, caller: &str, manage: bool) -> Value {
-    json!({"agent_id":agent,"available":super::bridge::available(),"revision":catalog.revision,"connections":catalog.connections.values().map(|c|json!({"id":c.id,"name":c.name,"endpoint":c.endpoint,"enabled":c.enabled,"revision":c.revision,"allowed_tools":c.allowed_tools,"tools":c.tools,"authenticated":!c.credential_ref.is_empty(),"can_edit":manage&&c.owner_id==caller})).collect::<Vec<_>>()})
+    json!({"agent_id":agent,"available":super::bridge::available(),"revision":catalog.revision,"connections":catalog.connections.values().map(|c|json!({"id":c.id,"name":c.name,"endpoint":c.endpoint,"enabled":c.enabled,"revision":c.revision,"allowed_tools":c.allowed_tools,"tools":c.tools,"authenticated":!c.credential_ref.is_empty(),"can_edit":manage&&c.owner_id==caller,"can_remove":manage})).collect::<Vec<_>>()})
 }
 pub(crate) async fn read(
     State(app): State<App>,
@@ -275,6 +275,13 @@ async fn resource_lease(
     }).await.map_err(|_|anyhow::anyhow!("MCP connection is busy; reload before retrying"))??;
     Ok(file)
 }
+fn only_turns_off(saved: &Connection, body: &Body, url: &str) -> bool {
+    !body.connection.enabled
+        && body.bearer.is_none()
+        && body.connection.name == saved.name
+        && url == saved.endpoint
+        && body.connection.allowed_tools == saved.allowed_tools
+}
 async fn save(
     app: &App,
     identity: &Value,
@@ -302,7 +309,10 @@ async fn save(
         ));
     }
     let previous = before.connections.get(id);
-    if previous.is_some_and(|c| c.owner_id != caller) {
+    // The connection runs on the credential of the person who added it, so another manager
+    // may only turn it off.
+    let others = previous.filter(|c| c.owner_id != caller);
+    if others.is_some_and(|c| !only_turns_off(c, &body, &url)) {
         return Err(denied());
     }
     if previous.is_none() && before.connections.len() >= 32 {
@@ -314,6 +324,8 @@ async fn save(
         .unwrap_or_default();
     let bearer = if let Some(value) = body.bearer.as_ref() {
         Some(value.clone())
+    } else if others.is_some() {
+        None
     } else {
         credential(app, agent, id, &caller, &reference).await?
     };
@@ -388,7 +400,7 @@ async fn save(
             enabled: body.connection.enabled,
             allowed_tools: body.connection.allowed_tools,
             tools,
-            owner_id: caller.clone(),
+            owner_id: others.map_or_else(|| caller.clone(), |c| c.owner_id.clone()),
             credential_ref: reference.clone(),
             revision,
         },
@@ -527,13 +539,11 @@ pub(crate) async fn remove(
             "MCP connections changed; reload before saving",
         ));
     }
+    // Any manager of the agent may remove a connection, whoever added it.
     let record = next
         .connections
         .get(&id)
         .ok_or_else(|| crate::bad("MCP connection not found"))?;
-    if record.owner_id != caller {
-        return Err(denied());
-    }
     let reference = record.credential_ref.clone();
     next.connections.remove(&id);
     persist(&store, &agent, &id, &caller, &mut next, old).await?;
@@ -808,6 +818,139 @@ mod tests {
                     .is_ok(),
                 operator
             );
+        }
+    }
+    #[tokio::test]
+    async fn managers_turn_off_and_remove_each_others_connections_but_cannot_change_them() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = "shared_default";
+        let mut people = Vec::new();
+        for (name, operator) in [("mcp_operator", true), ("mcp_member", false)] {
+            let account = app
+                .store
+                .create_user_account(name, "fixture-password-hash")
+                .await
+                .unwrap();
+            let uid = account["user_id"].as_str().unwrap().to_owned();
+            app.store
+                .update_account_access(&uid, 1, crate::access::AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            app.store
+                .assign_agent_membership(
+                    "admin",
+                    &uid,
+                    agent,
+                    crate::access::Relationship::Member,
+                    operator,
+                    0,
+                )
+                .await
+                .unwrap();
+            people.push(uid);
+        }
+        let (operator, member) = (people[0].as_str(), people[1].as_str());
+        // Either side may have added the connection: the owner or an operator.
+        for (adder, other) in [("admin", operator), (operator, "admin")] {
+            let reference = format!("mcp_credential:{}", crate::uuid());
+            app.store
+                .put(
+                    &reference,
+                    &json!({"bearer":"fixture-private-token","agent_id":agent,"connection_id":"one","owner_id":adder,"endpoint":"https://example.com/mcp"}),
+                )
+                .await
+                .unwrap();
+            let mut catalog = load(&app, agent).await.unwrap();
+            catalog.connections.insert(
+                "one".into(),
+                Connection {
+                    id: "one".into(),
+                    name: "Fixture".into(),
+                    endpoint: "https://example.com/mcp".into(),
+                    enabled: true,
+                    allowed_tools: vec!["read".into()],
+                    tools: vec![
+                        json!({"name":"read","description":"","inputSchema":{"type":"object"}}),
+                        json!({"name":"write","description":"","inputSchema":{"type":"object"}}),
+                    ],
+                    owner_id: adder.into(),
+                    credential_ref: reference.clone(),
+                    revision: catalog.revision,
+                },
+            );
+            app.store
+                .for_agent(agent)
+                .await
+                .unwrap()
+                .put(&doc(agent), &serde_json::to_value(&catalog).unwrap())
+                .await
+                .unwrap();
+            let revision = catalog.revision;
+            let off = || Body {
+                expected_revision: revision,
+                connection: Configuration {
+                    name: "Fixture".into(),
+                    endpoint: "https://example.com/mcp".into(),
+                    enabled: false,
+                    allowed_tools: vec!["read".into()],
+                },
+                bearer: None,
+            };
+            let forbidden = |result: Api| matches!(result, Err(ApiError(StatusCode::FORBIDDEN, _)));
+            let put = |who: &str, body: Body| {
+                let (app, identity) = (app.clone(), json!({ "_user_id": who }));
+                async move {
+                    save(
+                        &app,
+                        &identity,
+                        agent,
+                        "one",
+                        body,
+                        CancellationToken::new(),
+                    )
+                    .await
+                }
+            };
+            let delete = |who: &str, revision: u64| {
+                remove(
+                    State(app.clone()),
+                    Extension(json!({ "_user_id": who })),
+                    Path((agent.into(), "one".into())),
+                    Json(RevisionBody {
+                        expected_revision: revision,
+                    }),
+                )
+            };
+            let mut changes: Vec<Body> = (0..5).map(|_| off()).collect();
+            changes[0].connection.enabled = true;
+            changes[1].connection.name = "Renamed".into();
+            changes[2].connection.endpoint = "https://other.example.com/mcp".into();
+            changes[3].connection.allowed_tools = vec!["read".into(), "write".into()];
+            changes[4].bearer = Some("fixture-other-token".into());
+            for (index, body) in changes.into_iter().enumerate() {
+                assert!(forbidden(put(other, body).await), "change {index}");
+            }
+            assert!(forbidden(put(member, off()).await));
+            assert!(forbidden(delete(member, revision).await));
+
+            let view = put(other, off()).await.unwrap().0;
+            assert_eq!(view["connections"][0]["enabled"], false);
+            assert_eq!(view["connections"][0]["can_edit"], false);
+            assert_eq!(view["connections"][0]["can_remove"], true);
+            let saved = load(&app, agent).await.unwrap();
+            assert_eq!(saved.connections["one"].owner_id, adder);
+            assert_eq!(saved.connections["one"].credential_ref, reference);
+            assert_eq!(saved.connections["one"].tools.len(), 2);
+            assert!(app.store.get(&reference).await.unwrap().is_some());
+            // Turning it on again stays with the person who added it.
+            let mut on = off();
+            on.expected_revision = saved.revision;
+            on.connection.enabled = true;
+            assert!(forbidden(put(other, on).await));
+
+            let removed = delete(other, saved.revision).await.unwrap().0;
+            assert_eq!(removed["connections"], json!([]));
+            assert!(app.store.get(&reference).await.unwrap().is_none());
         }
     }
     #[tokio::test]
