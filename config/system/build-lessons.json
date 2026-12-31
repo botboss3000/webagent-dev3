@@ -485,7 +485,7 @@
     },
     {
       "id": "browser-page-kept-state",
-      "hint": "Changing what the Browser page keeps or opens? Test: second window, leave and come back, then reload, leave mid-load, failed start then Try again or Clear, and Clear while starting.",
+      "hint": "Keeping something on the device for the Browser page? Test a return after leaving, a reload while it loads, a failed start, and two app windows open at once that both change it: neither may lose its own.",
       "moments": [
         "edit"
       ],
@@ -497,8 +497,9 @@
       "tests": [],
       "errors": [],
       "evidence": [
+        "job:59a0e399",
         "job:64debff9",
-        "job:59a0e399"
+        "job:d08b2573"
       ],
       "state": "active",
       "approved_by": "webagent-server-94",
@@ -686,6 +687,27 @@
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30",
       "state": "active"
+    },
+    {
+      "id": "app-link-own-address",
+      "hint": "Making a link to the app on the server? public_origin() is wrong in the installed desktop and Android app, which runs at its own address. Use the Origin of the page's request when it matches Host, else public_origin().",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/host/browser.rs",
+        "crates/modules/browser/src/page.rs",
+        "crates/modules/browser/relay/src/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:d0260bc6"
+      ],
+      "state": "active",
+      "approved_by": "webagent-server-94",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
