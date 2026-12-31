@@ -708,6 +708,26 @@
       "approved_by": "webagent-server-94",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "embed-sign-in-waits",
+      "hint": "Changing how the website chat signs a visitor in? connected() makes requests itself, so a wait inside request() can wait for itself. Test a saved sign-in that cannot be renewed, and Send pressed twice while the guest sign-in runs.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/embed/embed-app.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:cf17dc63",
+        "job:3e7b2877"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
