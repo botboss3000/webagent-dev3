@@ -1010,6 +1010,28 @@
       "approved_by": "Widget plan R1 ladder+credentials+guard",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "chat-inside-a-chat",
+      "hint": "One chat inside another chat's element? Its bubbling events reach the outer chat too: chat:* events, paste, dragover, drop. Stop them at the inner host, and test that a file attached in the inner box is not also attached outside.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/point.js",
+        "web/chat/browser/*",
+        "web/chat/session/attachments.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:39f345f5",
+        "job:f0cec0d3"
+      ],
+      "state": "active",
+      "approved_by": "Browser in chat card build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
