@@ -2,7 +2,6 @@
   "provider": "freebuff_bridge",
   "name": "Freebuff Bridge",
   "base_url": "bridge://freebuff",
-  "validated": true,
   "characters_per_token": 2.2,
   "models": [
     {

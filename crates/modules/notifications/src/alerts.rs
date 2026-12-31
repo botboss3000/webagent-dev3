@@ -22,7 +22,9 @@ const MAX_BYTES: u64 = 16 * 1024;
 /// ended uncertain has held every later release past the alert wait.
 /// The `audit_copy_*` kinds come from the same module's watch of the host's protected copy of
 /// account events: a run with a problem, and no good run for an hour.
-pub const KINDS: [&str; 12] = [
+/// `provider_test_failed` comes from the Test button of a model provider: a failure its settings
+/// file causes, once per provider and cause.
+pub const KINDS: [&str; 13] = [
     "login_failed",
     "login_blocked",
     "rate_limited",
@@ -35,6 +37,7 @@ pub const KINDS: [&str; 12] = [
     "broker_queue_held",
     "audit_copy_failed",
     "audit_copy_stale",
+    "provider_test_failed",
 ];
 /// Delivery channels; only `in_app` is implemented.
 pub const CHANNELS: [&str; 4] = ["in_app", "ntfy", "email", "twilio"];
@@ -297,6 +300,10 @@ impl Raised {
             ),
             "audit_copy_stale" => format!(
                 "The protected copy of account events is not being kept up to date{}",
+                self.detail()
+            ),
+            "provider_test_failed" => format!(
+                "A model provider's settings file does not work{}; see the Issues page",
                 self.detail()
             ),
             other => format!("{} {other} events within {minutes} min", self.count),

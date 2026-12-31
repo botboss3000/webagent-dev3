@@ -1,0 +1,9 @@
+{
+  "provider": "cerebras",
+  "name": "Cerebras",
+  "base_url": "https://api.cerebras.ai/v1",
+  "api_style": "openai",
+  "models_dev": "cerebras",
+  "effort_style": "reasoning_effort",
+  "models": []
+}

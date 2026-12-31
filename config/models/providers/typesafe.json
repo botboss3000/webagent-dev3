@@ -2,7 +2,6 @@
   "provider": "typesafe",
   "name": "TypeSafe AI",
   "base_url": "https://api.typesafe.ai",
-  "validated": true,
   "models": [
     {
       "id": "jev-latest",

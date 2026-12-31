@@ -2,7 +2,6 @@
   "provider": "copilot_bridge",
   "name": "Copilot Bridge",
   "base_url": "bridge://copilot",
-  "validated": true,
   "efforts": [
     "low",
     "medium",

@@ -6,7 +6,6 @@
   "models_dev": "openai",
   "effort_style": "reasoning_effort",
   "max_completion_tokens": true,
-  "validated": true,
   "models": [
     {
       "id": "gpt-6.3-astra",

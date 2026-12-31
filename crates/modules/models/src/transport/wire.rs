@@ -22,6 +22,8 @@ pub(super) struct Wire {
     pub(super) limit_field: &'static str,
     /// The provider wants its own reasoning back with the history.
     pub(super) reasoning_replay: bool,
+    /// Claude-style calls ask for adaptive thinking.
+    pub(super) adaptive_thinking: bool,
     /// Its name in models.dev; empty when the file gives none.
     pub(super) models_dev: String,
     /// What its listing puts before each model id.
@@ -63,6 +65,7 @@ impl Wire {
                 "max_tokens"
             },
             reasoning_replay: file.reasoning_replay,
+            adaptive_thinking: file.adaptive_thinking,
             models_dev: file.models_dev.clone().unwrap_or_default(),
             listing_prefix: file.listing_prefix.clone().unwrap_or_default(),
         })

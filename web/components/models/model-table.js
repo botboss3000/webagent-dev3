@@ -10,6 +10,8 @@ import { copyText } from './clipboard.js';
 import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
+import { createProviderTest } from './provider-test.js';
+import { optionText } from './provider-presets.js';
 import { mountBridgeComputers, createPairingPrompt, confirmRevoke, computerState, routeWarningBadge, routeLabel } from './bridge-computers.js';
 import { openPopover } from '../popover/popover.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
@@ -775,6 +777,20 @@ export function mountModelTable(host, opts = {}) {
   savedKeyCtrl.append(credentialSelect, credentialLabelInput, saveCredentialBtn, loadCredentialBtn, credentialSaveCheck);
   savedKeyRow.appendChild(savedKeyCtrl);
   table.appendChild(savedKeyRow);
+  // PROVIDER-TEST: a passed test lifts the provider's "Not tested" mark for everyone.
+  const providerTest = createProviderTest({
+    state: () => ({ preset: catalogReadOnly ? null : S.presets?.[S.currentProvider], provider: S.currentProvider,
+      api_key: keyInput.value.trim(), model: S.selectedModel }),
+    run: adapter.testProvider,
+    onTested: (provider, untested) => {
+      const preset = S.presets?.[provider];
+      if (!preset) return;
+      preset.untested = untested;
+      const option = [...provSel.options].find(item => item.value === provider);
+      if (option) option.textContent = optionText(preset);
+    },
+  });
+  table.appendChild(providerTest.row);
 
   // OpenCode Bridge note removed per request.
 
@@ -1220,6 +1236,7 @@ export function mountModelTable(host, opts = {}) {
   }
 
   function renderModelDropdown(filter) {
+    providerTest.refresh();
     modelDd.innerHTML = '';
     const manualRow = inlineCatalogAdd && opts.manualModelEntry && !listProvider()
       && !isSubscriptionProvider() && !!S.currentProvider && S.currentProvider !== '_custom';
@@ -3869,11 +3886,11 @@ export function mountModelTable(host, opts = {}) {
       S.presets = presets || {};
       provSel.innerHTML = '';
       const appendProviderOption = (key, preset) => {
+        if (preset.listed === false && key !== cfg.provider) return;
         const option = document.createElement('option');
         option.value = key;
-        option.textContent = preset.name;
-        // Provider files mark untested providers; they stay visible but cannot be chosen.
-        option.disabled = preset.validated === false;
+        option.textContent = optionText(preset);
+        option.disabled = preset.broken === true;
         provSel.appendChild(option);
       };
       if (userCatalog) {

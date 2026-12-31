@@ -1,0 +1,9 @@
+{
+  "provider": "moonshot",
+  "name": "Moonshot AI (Kimi)",
+  "base_url": "https://api.moonshot.ai/v1",
+  "api_style": "openai",
+  "models_dev": "moonshotai",
+  "effort_style": "reasoning_effort",
+  "models": []
+}

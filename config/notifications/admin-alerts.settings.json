@@ -55,7 +55,8 @@
           "memory_high",
           "broker_queue_held",
           "audit_copy_failed",
-          "audit_copy_stale"
+          "audit_copy_stale",
+          "provider_test_failed"
         ]
       }
     },
@@ -95,7 +96,8 @@
           "memory_high",
           "broker_queue_held",
           "audit_copy_failed",
-          "audit_copy_stale"
+          "audit_copy_stale",
+          "provider_test_failed"
         ]
       },
       "bounds": "validator"
@@ -272,6 +274,8 @@
     "/events/audit_copy_failed/threshold": "This alert is raised once per problem and once a day while it lasts; threshold does not apply.",
     "/events/audit_copy_failed/window_seconds": "This alert is raised once per problem and once a day while it lasts; window does not apply.",
     "/events/audit_copy_stale/threshold": "This alert is raised once per problem and once a day while it lasts; threshold does not apply.",
-    "/events/audit_copy_stale/window_seconds": "This alert is raised once per problem and once a day while it lasts; window does not apply."
+    "/events/audit_copy_stale/window_seconds": "This alert is raised once per problem and once a day while it lasts; window does not apply.",
+    "/events/provider_test_failed/threshold": "This alert is raised once per model provider and cause; threshold does not apply.",
+    "/events/provider_test_failed/window_seconds": "This alert is raised once per model provider and cause; window does not apply."
   }
 }

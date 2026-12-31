@@ -408,6 +408,7 @@ impl<'a> CallDraft<'a> {
                         tools,
                         cap,
                         self.reasoning_effort,
+                        wire.adaptive_thinking,
                     )
                     .map_err(|_| {
                         typed_failure(

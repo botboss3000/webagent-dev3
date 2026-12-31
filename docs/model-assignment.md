@@ -275,7 +275,8 @@ Applied at the next model call (`chat/host/api/chat_controls.rs`):
 The Claude API provider (`anthropic_api`), like every provider file with `"api_style": "anthropic"`,
 is called at its native Messages endpoint
 (`models/src/transport/anthropic.rs`), not Anthropic's OpenAI-compatible route, which ignores effort
-and caching. Each call sends adaptive thinking, the chosen effort as `output_config.effort`
+and caching. Each call sends adaptive thinking (unless the provider's file sets
+`"adaptive_thinking": false`, see [model-providers.md](model-providers.md)), the chosen effort as `output_config.effort`
 (levels from `config/models/providers/anthropic_api.json`, default `medium`), a cache
 breakpoint on the system prompt (caching the tool list and instructions), and an explicit
 breakpoint on the last block of the shared history, just before the per-step message that

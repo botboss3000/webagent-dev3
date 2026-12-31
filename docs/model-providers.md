@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/models/src/provider.rs, crates/modules/models/src/providers.rs, crates/modules/models/src/facts.rs, crates/modules/models/src/transport/wire.rs, crates/modules/models/src/transport/deepseek.rs, config/models/providers/*.json
-summary: Adding a model provider with one settings file, its fields, and which address a saved key belongs to
+covers: crates/modules/models/src/provider.rs, crates/modules/models/src/providers.rs, crates/modules/models/**/provider_test*.rs, crates/modules/models/src/facts.rs, crates/modules/models/src/transport/wire.rs, crates/modules/models/src/transport/deepseek.rs, config/models/providers/*.json, web/components/models/provider-*.js
+summary: Adding a model provider with one settings file, its fields, testing it, the "Not tested" mark, and which address a saved key belongs to
 ---
 
 # Model providers
@@ -26,7 +26,6 @@ other id is `ProviderId::Configured`.
   "api_style": "openai",
   "models_dev": "example",
   "effort_style": "reasoning_effort",
-  "validated": true,
   "models": []
 }
 ```
@@ -42,19 +41,54 @@ other id is `ProviderId::Configured`.
 | `max_completion_tokens` | `true` sends the reply limit under that name instead of `max_tokens` (OpenAI). |
 | `reasoning_replay` | `true` sends the model's own `reasoning_content` back with the history (DeepSeek). |
 | `listing_prefix` | Text the listing puts before each model id and calls leave out (Gemini's `models/`). |
-| `validated` | `false`: listed, but not offered for new models. |
+| `adaptive_thinking` | `false`, in the Claude format only: calls don't ask for adaptive thinking (MiniMax). |
+| `listed` | `false`: not offered for new models. Models already saved keep working. |
 | `models` | One row per model that needs a value of its own. Its name and effort levels win over the live ones. Its limits (`context`, `max_output`, `max_input`) only fill gaps, unless the row has `"corrects_limits": true`: then they replace wrong live ones. See "Model facts" in [model-assignment.md](model-assignment.md). |
 | `efforts`, `default_effort` | The effort levels for models no source gives any, and the level used when none is chosen. Without a known default none is sent, and the provider decides. |
 
-Every call in the Claude format asks for adaptive thinking and marks what the provider may cache, so a
-provider or model that refuses either can't be used with `"api_style": "anthropic"` yet. While billing
+Every call in the Claude format marks what the provider may cache, so a provider that refuses that can't
+be used with `"api_style": "anthropic"` yet. While billing
 charges, the Model Catalog can sell only models whose provider reports the input of a stopped reply
 (`counts_stopped_input` in `provider.rs`); of the providers described by a file that is only the
 Claude API.
 
-The listing may be `{"data": […]}` or a bare list. A file for a provider with its own code may not set
+The listing may be `{"data": […]}` or a bare list. A provider that answers 404 has no listing: its file's
+own `models` are offered, and any other name can be typed. A file for a provider with its own code may not set
 the format fields. Making pictures works only with the providers in
 `crates/modules/models/src/transport/images.rs`, at fixed addresses.
+
+## Testing a provider
+
+**Test** in the add-model form of every Models page makes real calls with the key typed there
+(`POST /api/v3/models/providers/test`, `provider_test.rs`): it lists the models, asks the chosen model for a
+short streamed reply, then for one tool call. It is optional and never blocks saving. It is open to
+administrators and to everyone whose plan allows own keys, one running test per person. The key is not kept.
+A missing list, or a key that may not read it, doesn't fail the test, because the model's name can be typed. A key
+the provider refuses outright ends it.
+
+A provider is marked **Not tested** until someone's test passes; it can be used all the same. Nobody sets
+the mark: the server records the first pass (address, format, model and time, not who) in
+`state/provider-tests/<provider>.json`, and it is gone for everyone. A failed test never brings it back. A
+changed `base_url` or `api_style` does, because the record is of another address or format. The six
+providers used before tests were recorded count as tested at their address of then (`TESTED_EARLIER`).
+
+**What administrators hear.** A failure the provider or its file causes opens one issue per provider and
+cause, with the failed step, the error, the model, the address, how many people met it and the likely fix
+([system failures](issue-reporting/system-failures.md)). The `provider_test_failed` alert goes out when that
+issue opens or comes back, at most once a day per provider and cause. The same person meeting the same cause
+again adds nothing until the file is edited or a test passes. How many people it takes
+(`Cause::worth_reporting`):
+
+| Cause | Never passed | Passed before |
+| --- | --- | --- |
+| Wrong address, unexpected answer format, request refused | 1 | 2 |
+| Key refused, no connection, tool call refused: usually the tester's | 2 | never |
+
+Never reported: a used-up balance, a rate limit, an outage (an error of the provider's own, or no answer after
+its list loaded), a reply past the test's token limit, a model the provider doesn't have or that takes no chat
+calls, and a model that answers without using the tool. A later passed test resolves the provider's issues. To
+take a provider that can't be repaired out of the choices, set `"listed": false`; deleting its file also stops
+its saved models.
 
 ## When a file is wrong or gone
 

@@ -1,0 +1,9 @@
+{
+  "provider": "minimax",
+  "name": "MiniMax",
+  "base_url": "https://api.minimax.io/anthropic/v1",
+  "api_style": "anthropic",
+  "models_dev": "minimax",
+  "adaptive_thinking": false,
+  "models": []
+}

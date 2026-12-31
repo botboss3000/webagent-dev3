@@ -52,4 +52,5 @@ pub mod account_catalog;
 pub mod credentials;
 pub mod health;
 pub mod platform_catalog;
+pub mod provider_test;
 pub mod selection;

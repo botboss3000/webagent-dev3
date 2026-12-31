@@ -2,7 +2,6 @@
   "provider": "claude_bridge",
   "name": "Claude Bridge",
   "base_url": "bridge://claude",
-  "validated": true,
   "efforts": ["low", "medium", "high", "xhigh", "max"],
   "default_effort": "medium",
   "characters_per_token": 2.2,

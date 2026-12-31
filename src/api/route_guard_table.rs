@@ -397,6 +397,7 @@ POST /api/v3/models/me/connections/{id}/authorization/reset
 POST /api/v3/models/me/connections/{id}/discover
 POST /api/v3/models/me/connections/{id}/key
 POST /api/v3/models/me/credentials/load
+POST /api/v3/models/providers/test
 POST /api/v3/modules/{id}/call
 POST /api/v3/notices/check
 POST /api/v3/notices/read

@@ -1,0 +1,9 @@
+{
+  "provider": "zai",
+  "name": "Z.AI (GLM)",
+  "base_url": "https://api.z.ai/api/paas/v4",
+  "api_style": "openai",
+  "models_dev": "zai",
+  "effort_style": "reasoning_effort",
+  "models": []
+}

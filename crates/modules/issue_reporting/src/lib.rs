@@ -1988,6 +1988,23 @@ impl Issues {
         }))
     }
 
+    /// Resolve the live entries the app itself filed ([`Self::file_detected`]) whose key starts with
+    /// `place`, because what it detected there works again; `note` says how it knows.
+    pub async fn settle_detected(&self, place: &str, note: &str) -> Result<()> {
+        let entries: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM entries WHERE substr(error_signature,1,length(?1))=?1
+             AND body LIKE 'Detected by the app in %'
+             AND status IN ('open','in_progress','unverified')",
+        )
+        .bind(place)
+        .fetch_all(&self.pool)
+        .await?;
+        if !entries.is_empty() {
+            self.resolve(&entries, "resolved", "", note).await?;
+        }
+        Ok(())
+    }
+
     /// Say why resolve left an entry unchanged: it does not exist or is already closed.
     async fn resolve_skip_reason(&self, entry: i64) -> Result<String> {
         let status: Option<String> = sqlx::query_scalar("SELECT status FROM entries WHERE id=?")
@@ -3191,6 +3208,31 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(signature, HIGH_OVERFLOW_KEY);
+    }
+
+    /// Settling closes only the detected entries of its place, and the same cause met later comes back.
+    #[tokio::test]
+    async fn settling_a_place_resolves_only_its_detected_entries() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let mine = detected("provider test one: wrong address", "", &none);
+        let other = detected("provider test two: wrong address", "", &none);
+        let first = issues.file_detected(&mine, "", "system").await.unwrap();
+        let second = issues.file_detected(&other, "", "system").await.unwrap();
+        issues
+            .settle_detected("provider test one: ", "A later test passed")
+            .await
+            .unwrap();
+        let status = |entry: i64| {
+            sqlx::query_scalar::<_, String>("SELECT status FROM entries WHERE id=?")
+                .bind(entry)
+                .fetch_one(&issues.pool)
+        };
+        assert_eq!(status(only_entry(&first)).await.unwrap(), "resolved");
+        assert_ne!(status(only_entry(&second)).await.unwrap(), "resolved");
+        let again = issues.file_detected(&mine, "", "system").await.unwrap();
+        assert_eq!(only_entry(&again), only_entry(&first));
+        assert_eq!(again["came_back"], true);
     }
 
     async fn tracker() -> (tempfile::TempDir, Issues) {

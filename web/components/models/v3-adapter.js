@@ -1,6 +1,7 @@
  'use strict';
 // V3 boundary for the actual reference renderer. No v2 network fallback is allowed.
 import { brand } from '../../shared-assets/brand/brand.js';
+import { providerPresets as presetsOf, requireUsable } from './provider-presets.js';
 export const MISSING = 'Unavailable in v3';
 const reject = detail => { throw Error(MISSING + ': ' + detail); };
 const response = (data,status=200) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
@@ -61,9 +62,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
   let providerPresets=null;
   async function presets(){
     if(!providerPresets){
-      const {providers}=await request('/models/providers');
-      providerPresets=Object.fromEntries(providers.map(p=>[p.provider,{name:p.name,base_url:p.base_url,validated:p.validated,
-        efforts:p.efforts||[],default_effort:p.default_effort||'',models:p.models||[]}]));
+      providerPresets=presetsOf((await request('/models/providers')).providers);
     }
     return providerPresets;
   }
@@ -163,7 +162,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       if(!Object.hasOwn(known,p.provider))reject('provider transport');
       let e=next.entries[p.entry_id];
       if(!e){
-        if(known[p.provider].validated===false)throw Error(known[p.provider].name+' is not yet validated');
+        requireUsable(known[p.provider]);
         const id=p.entry_id||'model-'+crypto.randomUUID(); const connectionId=p.connection_id||drafts.get(id)||'connection-'+crypto.randomUUID();
         if(p.connection_id){
           const connection=next.connections[connectionId];
@@ -281,6 +280,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       return m?{...(m.context?{context:m.context}:{}),...(m.max_output?{max_output:m.max_output}:{}),
         ...(m.characters_per_token?{characters_per_token:m.characters_per_token}:{})}:{};
     },
+    testProvider:input=>request('/models/providers/test','POST',input),
     // A catalog model's final price; its owner's plan or credit pays it.
     fetchCatalogRate:async id=>(await catalogRates())?.get(id)||null,
     fetchModelUsage:batchedUsage(query=>request('/usage/models/totals?'+query),{agent_id:agentId}),

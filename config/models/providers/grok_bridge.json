@@ -2,7 +2,6 @@
   "provider": "grok_bridge",
   "name": "Grok Bridge",
   "base_url": "bridge://grok",
-  "validated": true,
   "efforts": [
     "low",
     "medium",

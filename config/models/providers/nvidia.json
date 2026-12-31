@@ -1,0 +1,9 @@
+{
+  "provider": "nvidia",
+  "name": "NVIDIA",
+  "base_url": "https://integrate.api.nvidia.com/v1",
+  "api_style": "openai",
+  "models_dev": "nvidia",
+  "effort_style": "reasoning_effort",
+  "models": []
+}

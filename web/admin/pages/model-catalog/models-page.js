@@ -2,6 +2,7 @@
 import { mountModelTable } from '../../../components/models/model-table.js';
 import { initModelAnalytics } from '../../../components/models/model-analytics.js';
 import { batchedUsage, usageFetch } from '../../../components/models/v3-adapter.js';
+import { providerPresets, requireUsable } from '../../../components/models/provider-presets.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
@@ -138,15 +139,15 @@ export async function mountAppModels(host) {
     // Provider files on the server name the platform providers; the subscription is per-account only.
     loadPresets:async()=>{
       const {providers:files}=await request('/models/providers');
-      providers=Object.fromEntries(files.filter(f=>f.provider!=='openai_subscription').map(f=>[f.provider,{name:f.name,base_url:f.base_url,validated:f.validated,
-        efforts:f.efforts||[],default_effort:f.default_effort||'',models:f.models||[]}]));
+      providers=providerPresets(files.filter(f=>f.provider!=='openai_subscription'));
       return providers;
     },
+    testProvider:input=>request('/models/providers/test','POST',input),
     saveRoster:async({providers:next})=>{
       if(!live())throw Error('Catalog is not editable');
       for(const row of next){
         if(!providers[row.provider])throw Error('Unsupported platform provider');
-        if(!row.entry_id&&providers[row.provider].validated===false)throw Error(providers[row.provider].name+' is not yet validated');
+        if(!row.entry_id)requireUsable(providers[row.provider]);
         if(typeof row.model!=='string'||row.model.length<1||row.model.length>200||!/^[!-~]+$/.test(row.model))throw Error('Invalid upstream model ID');
         if(row.reference_cost_input!=null||row.reference_cost_output!=null)throw Error(MISSING+': pricing');
         row.entry_id||='model_'+crypto.randomUUID().replaceAll('-','');

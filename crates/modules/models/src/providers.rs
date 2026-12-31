@@ -104,8 +104,12 @@ pub struct Provider {
     /// Allow an address on the private network, also over plain HTTP.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private_network: bool,
-    /// Unvalidated providers are listed but cannot be selected.
-    pub validated: bool,
+    /// `false`: Claude-style calls leave out the request for adaptive thinking.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub adaptive_thinking: bool,
+    /// `false`: not offered for new models; models already saved keep working.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub listed: bool,
     /// Scale for models this file does not list (for example a newly released model).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
@@ -123,6 +127,13 @@ pub struct Provider {
     /// Why this provider's file can't be used; set only on the row that stands in for it.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// No test of it ever passed ([`crate::provider_test::untested`]); set only on `load_all` rows.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub untested: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Model {
@@ -295,13 +306,15 @@ impl Provider {
             reasoning_replay: false,
             listing_prefix: None,
             private_network: false,
-            validated: false,
+            adaptive_thinking: true,
+            listed: true,
             efforts: Vec::new(),
             default_effort: None,
             cache_timeout_minutes: None,
             characters_per_token: None,
             models: Vec::new(),
             error: Some(error),
+            untested: false,
         }
     }
     /// The address and request format of a provider described by its file alone.
@@ -314,6 +327,7 @@ impl Provider {
                 || self.reasoning_replay
                 || self.listing_prefix.is_some()
                 || self.private_network
+                || !self.adaptive_thinking
             {
                 bail!("The app's own code sets this provider's request format");
             }
@@ -339,6 +353,9 @@ impl Provider {
             (effort == EffortStyle::OutputConfig) != (style == ApiStyle::Anthropic)
         }) {
             bail!("This effort_style does not belong to this api_style");
+        }
+        if !self.adaptive_thinking && style != ApiStyle::Anthropic {
+            bail!("adaptive_thinking belongs to the anthropic api_style");
         }
         let name = |text: &String| {
             !text.is_empty() && text.len() <= 80 && text.bytes().all(|b| b.is_ascii_graphic())
@@ -535,6 +552,15 @@ pub(crate) fn file(provider: ProviderId) -> Result<Option<Provider>> {
     read(&name, id).map(Some)
 }
 
+/// Discovery rows for the models a provider's file names.
+pub(crate) fn file_models(provider: ProviderId) -> Vec<Value> {
+    file(provider)
+        .ok()
+        .flatten()
+        .map(|file| file.models.iter().map(Model::discovery_row).collect())
+        .unwrap_or_default()
+}
+
 /// One provider's file with live facts merged in, or `None` when the provider has none.
 pub fn load(provider: ProviderId) -> Result<Option<Provider>> {
     Ok(file(provider)?.map(Provider::enriched))
@@ -549,7 +575,7 @@ pub(crate) fn models_dev_names() -> Vec<String> {
         .collect()
 }
 
-/// Every provider file with live facts merged in, validated providers first, then by name. A
+/// Every provider file with live facts merged in, tested providers first, then by name. A
 /// file that can't be used gives a row with its `error`, never a failure of the whole list.
 pub fn load_all() -> Result<Vec<Provider>> {
     let names = webagent_configuration::live::list(FOLDER)?;
@@ -564,7 +590,10 @@ fn rows(names: &[String], read: impl Fn(&str, &str) -> Result<Provider>) -> Vec<
             continue;
         };
         match read(name, id) {
-            Ok(provider) => providers.push(provider.enriched()),
+            Ok(mut provider) => {
+                provider.untested = crate::provider_test::untested(&provider);
+                providers.push(provider.enriched());
+            }
             Err(error) => {
                 tracing::warn!("{error:#}");
                 if let Some(provider) = ProviderId::named(id) {
@@ -574,9 +603,8 @@ fn rows(names: &[String], read: impl Fn(&str, &str) -> Result<Provider>) -> Vec<
         }
     }
     providers.sort_by(|a, b| {
-        b.validated
-            .cmp(&a.validated)
-            .then_with(|| a.name.cmp(&b.name))
+        let last = |row: &Provider| (row.error.is_some(), row.untested);
+        last(a).cmp(&last(b)).then_with(|| a.name.cmp(&b.name))
     });
     providers
 }
@@ -699,7 +727,7 @@ mod tests {
     /// A provider file with fixed values: the shipped files are live, so no test depends on
     /// a value they hold.
     fn fixed(id: &str, efforts: &[&str], models: Value) -> Provider {
-        let mut file = json!({"provider":id,"name":"Fixed","base_url":"","validated":true,
+        let mut file = json!({"provider":id,"name":"Fixed","base_url":"",
             "efforts":efforts,"models":models});
         if ProviderId::named(id).unwrap().is_configured() {
             file["base_url"] = json!("https://api.example.com/v1");
@@ -711,8 +739,9 @@ mod tests {
     fn shipped_files_load_and_resolve_model_and_provider_scales() {
         let all = load_all().unwrap();
         assert!(!all.is_empty());
-        // Validated providers come first.
-        assert!(all.windows(2).all(|p| p[0].validated >= p[1].validated));
+        assert!(all.iter().all(|file| file.error.is_none()));
+        // Tested providers come first.
+        assert!(all.windows(2).all(|p| p[0].untested <= p[1].untested));
         let mut scaled = fixed(
             "openai_subscription",
             &["low", "medium"],
@@ -907,7 +936,7 @@ mod tests {
         };
         let base = |extra: &str| {
             format!(
-                r#"{{"provider":"deepseek","name":"DeepSeek","base_url":"https://api.example.com/v1","api_style":"openai","effort_style":"reasoning_effort","validated":true,"models":[{extra}]}}"#
+                r#"{{"provider":"deepseek","name":"DeepSeek","base_url":"https://api.example.com/v1","api_style":"openai","effort_style":"reasoning_effort","models":[{extra}]}}"#
             )
         };
         assert!(parse(&base(
@@ -931,7 +960,7 @@ mod tests {
     #[test]
     fn a_new_file_alone_describes_a_provider_within_the_rules() {
         let file = |id: &str, extra: Value| {
-            let mut file = json!({"provider":id,"name":"New","validated":false,
+            let mut file = json!({"provider":id,"name":"New",
                 "base_url":"https://api.example.com/v1","api_style":"openai"});
             file.as_object_mut()
                 .unwrap()
@@ -962,6 +991,8 @@ mod tests {
             json!({"base_url":"http://api.example.com/v1"}),
             json!({"base_url":"https://10.0.0.1/v1"}),
             json!({"error":"x"}),
+            json!({"untested":false}),
+            json!({"adaptive_thinking":false}),
         ] {
             assert!(file("added_later", bad.clone()).is_err(), "{bad}");
         }
@@ -978,8 +1009,8 @@ mod tests {
             Ok(fixed(id, &[], json!([])))
         });
         assert_eq!(all.len(), 2);
-        assert!(all[0].provider.as_str() == "good_one" && all[0].validated);
-        assert!(!all[1].validated && all[1].models.is_empty());
+        assert!(all[0].provider.as_str() == "good_one" && all[0].error.is_none());
+        assert!(all[1].models.is_empty());
         assert_eq!(serde_json::to_value(&all[1]).unwrap()["error"], "why");
         assert!(serde_json::to_value(fixed("deepseek", &[], json!([])))
             .unwrap()

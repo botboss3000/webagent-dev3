@@ -24,6 +24,7 @@ pub mod model_draft;
 #[path = "selection.rs"]
 pub mod model_selection;
 pub mod platform_catalog;
+pub mod provider_test;
 pub mod storage;
 pub mod transport;
 

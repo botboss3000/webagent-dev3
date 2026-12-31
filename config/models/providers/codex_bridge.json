@@ -2,7 +2,6 @@
   "provider": "codex_bridge",
   "name": "Codex Bridge",
   "base_url": "bridge://codex",
-  "validated": true,
   "efforts": [
     "low",
     "medium",

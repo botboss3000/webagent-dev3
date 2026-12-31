@@ -149,6 +149,9 @@
 /* Rows with several controls or help text (Runs on, Saved key) wrap them inside the slot. */
 .ac-model-cfg-several > .ac-model-cfg-control { flex-wrap: wrap; }
 .ac-model-cfg-several > .ac-model-cfg-control > .ac-hint { overflow-wrap: anywhere; }
+.ac-provider-test .ac-hint { flex: 1 1 100%; margin: 0; }
+.ac-provider-test-step[data-result="passed"] { color: var(--success); }
+.ac-provider-test-step[data-result="failed"] { color: var(--danger); }
 .ac-subscription-auth {
   display: flex;
   flex-direction: column;

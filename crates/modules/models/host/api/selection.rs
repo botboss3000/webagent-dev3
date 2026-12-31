@@ -23,6 +23,8 @@ use webagent_app_models::ModelsAppExt;
 pub use webagent_models::api::selection::{ApiKey, Discovery};
 #[path = "model_draft.rs"]
 mod model_draft;
+#[path = "provider_test.rs"]
+mod provider_test;
 
 // MODEL-IDENTITY: reload account status before trusting the authenticated identity.
 #[cfg(test)]
@@ -371,6 +373,10 @@ pub fn router() -> Router<App> {
         .route("/health/clear", axum::routing::post(health_clear))
         .route("/discovery", axum::routing::post(discover))
         .route("/providers", get(providers))
+        .route(
+            "/providers/test",
+            axum::routing::post(provider_test::provider_test),
+        )
         .route("/agents/{id}/members", get(members).put(member_set))
         .route(
             "/agents/{id}/model-draft",

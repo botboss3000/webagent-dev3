@@ -2,7 +2,6 @@
   "provider": "openai_subscription",
   "name": "ChatGPT Subscription",
   "base_url": "codex://chatgpt",
-  "validated": true,
   "efforts": ["low", "medium", "high", "xhigh"],
   "default_effort": "medium",
   "models": [

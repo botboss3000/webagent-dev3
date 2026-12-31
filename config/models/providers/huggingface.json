@@ -1,0 +1,9 @@
+{
+  "provider": "huggingface",
+  "name": "Hugging Face",
+  "base_url": "https://router.huggingface.co/v1",
+  "api_style": "openai",
+  "models_dev": "huggingface",
+  "effort_style": "reasoning_effort",
+  "models": []
+}

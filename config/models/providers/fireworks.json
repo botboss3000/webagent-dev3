@@ -5,6 +5,5 @@
   "api_style": "openai",
   "models_dev": "fireworks-ai",
   "effort_style": "reasoning_effort",
-  "validated": false,
   "models": []
 }

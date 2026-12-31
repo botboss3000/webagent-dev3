@@ -9,7 +9,8 @@ async function adapter(request) {
   const dataUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
   const brand = dataUrl(fs.readFileSync(path.join(__dirname, '../../shared-assets/brand/brand.js')));
   const source = fs.readFileSync(path.join(__dirname, 'v3-adapter.js'), 'utf8')
-    .replace("'../../shared-assets/brand/brand.js'", `'${brand}'`);
+    .replace("'../../shared-assets/brand/brand.js'", `'${brand}'`)
+    .replace("'./provider-presets.js'", `'${dataUrl(fs.readFileSync(path.join(__dirname, 'provider-presets.js')))}'`);
   const module = await import(dataUrl(source));
   return module.createModelAdapter(request, 'shared_default').adapter;
 }
@@ -17,10 +18,10 @@ async function adapter(request) {
 test('DeepSeek preview lists the provider file models and modalities without a key', async () => {
   // Shape of GET /models/providers (the server's provider files; the Rust tests validate the real ones).
   const providers = [
-    {provider:'deepseek', name:'DeepSeek', base_url:'https://api.deepseek.com', validated:true, models:[
+    {provider:'deepseek', name:'DeepSeek', base_url:'https://api.deepseek.com', api_style:'openai', models:[
       {id:'deepseek-flash', name:'DeepSeek-V4.1-Flash', input:['text','image'], context:1048576, max_output:393216, efforts:['none','low','high','max'], default_effort:'high'},
       {id:'deepseek-v4-pro', name:'DeepSeek-V4-Pro', input:['text'], context:1048576, max_output:393216, efforts:['none','low','high','max'], default_effort:'high'}]},
-    {provider:'openrouter', name:'OpenRouter', base_url:'https://openrouter.ai/api/v1', validated:false, models:[]},
+    {provider:'openrouter', name:'OpenRouter', base_url:'https://openrouter.ai/api/v1', api_style:'openai', untested:true, listed:false, models:[]},
   ];
   const view = await adapter(async (url) => {
     if (url === '/models/providers') return {providers};
@@ -37,8 +38,9 @@ test('DeepSeek preview lists the provider file models and modalities without a k
     assert.equal(model.max_output, 393216);
   }
   const presets = await view.loadPresets();
-  assert.equal(presets.deepseek.validated, true);
-  assert.equal(presets.openrouter.validated, false);
+  const flags = ({untested,listed,broken,testable}) => ({untested,listed,broken,testable});
+  assert.deepEqual(flags(presets.deepseek), {untested:false,listed:true,broken:false,testable:true});
+  assert.deepEqual(flags(presets.openrouter), {untested:true,listed:false,broken:false,testable:true});
   assert.deepEqual(presets.deepseek.models[0].efforts, ['none','low','high','max']);
 });
 
@@ -65,7 +67,7 @@ test('A catalog model the server already offers is adopted when added and drafte
   const calls = [];
   const models = await adapter(async (url, method, body) => {
     calls.push([url, method || 'GET']);
-    if (url === '/models/providers') return {providers:[{provider:'local',name:'Local models',base_url:'relay://local-models',validated:true}]};
+    if (url === '/models/providers') return {providers:[{provider:'local',name:'Local models',base_url:'relay://local-models'}]};
     if (url === '/models/me/catalog') return {available_platform_models:[{id:'platform:local_kev',origin:'platform',display_name:'Kev 0.8B (sidekick)'}],entries:[]};
     if (url.endsWith('/adoptions')) {
       assert.deepEqual([body.source, body.alias], [{origin:'platform',entry_id:'platform:local_kev'}, 'Kev']);

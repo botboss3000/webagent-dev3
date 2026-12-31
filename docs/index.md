@@ -55,7 +55,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Message policy: sending, stopping, undoing and forking](message-policy.md) | How a tool or chat message is sent, stopped, undone or forked | living |
 | [Model assignment](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living |
 | [Model health](model-health.md) | Shared model health records, inactive model skipping, failure rules, the probe schedule, in-app notices and model-problem push | living |
-| [Model providers](model-providers.md) | Adding a model provider with one settings file, its fields, and which address a saved key belongs to | living |
+| [Model providers](model-providers.md) | Adding a model provider with one settings file, its fields, testing it, the "Not tested" mark, and which address a saved key belongs to | living |
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time, one record per Model catalog call | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |

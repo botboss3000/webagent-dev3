@@ -1,0 +1,9 @@
+{
+  "provider": "kilo",
+  "name": "Kilo Gateway",
+  "base_url": "https://api.kilo.ai/api/gateway",
+  "api_style": "openai",
+  "models_dev": "kilo",
+  "effort_style": "reasoning_effort",
+  "models": []
+}

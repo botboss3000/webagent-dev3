@@ -6,7 +6,6 @@
   "models_dev": "deepseek",
   "effort_style": "thinking_off",
   "reasoning_replay": true,
-  "validated": true,
   "models": [
     {
       "id": "deepseek-flash",

@@ -5,6 +5,10 @@
   "api_style": "openai",
   "models_dev": "perplexity",
   "effort_style": "reasoning_effort",
-  "validated": false,
-  "models": []
+  "models": [
+    { "id": "sonar", "name": "Sonar" },
+    { "id": "sonar-pro", "name": "Sonar Pro" },
+    { "id": "sonar-reasoning-pro", "name": "Sonar Reasoning Pro" },
+    { "id": "sonar-deep-research", "name": "Sonar Deep Research" }
+  ]
 }

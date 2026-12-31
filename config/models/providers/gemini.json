@@ -1,12 +1,11 @@
 {
   "provider": "gemini",
-  "name": "Gemini API",
+  "name": "Google AI Studio (Gemini)",
   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
   "api_style": "openai",
   "models_dev": "google",
   "effort_style": "reasoning_effort",
   "listing_prefix": "models/",
-  "validated": true,
   "models": [
     {
       "id": "gemini-4-neon",

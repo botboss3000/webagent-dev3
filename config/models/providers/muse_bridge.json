@@ -2,7 +2,6 @@
   "provider": "muse_bridge",
   "name": "Muse Bridge",
   "base_url": "bridge://muse",
-  "validated": true,
   "models": [
     {
       "id": "muse-spark-1.3",

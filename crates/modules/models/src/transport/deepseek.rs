@@ -248,6 +248,15 @@ impl Provider {
                     "Provider discovery connection failed",
                 )
             })?;
+            // A provider without a listing offers the models its settings file names.
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                let models = crate::providers::file_models(provider);
+                if !models.is_empty() {
+                    return Ok(
+                        json!({"models":models,"provider_acceptance_verified":false,"from_file":true}),
+                    );
+                }
+            }
             if !response.status().is_success() {
                 return Err(response_failure(response, &cancel).await);
             }

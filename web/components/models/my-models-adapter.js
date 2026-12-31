@@ -2,6 +2,7 @@
 // Account > My models: the signed-in user's own connections and model entries, saved whole
 // through /models/me/models. No agent is involved: roles and aliases belong to agent pages.
 import { catalogCapabilityFlags } from './v3-adapter.js';
+import { providerPresets as presetsOf, requireUsable } from './provider-presets.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 const CAPS = ['decision', 'text', 'vision', 'image', 'voice', 'video'];
@@ -21,11 +22,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
   const pending = new Map(); // unsaved row id → connection created for a sign-in
   async function read() { data = await request('/models/me/models'); return data; }
   async function providerPresets() {
-    if (!presets) {
-      const { providers } = await request('/models/providers');
-      presets = Object.fromEntries(providers.map(p => [p.provider, { name: p.name, base_url: p.base_url, validated: p.validated,
-        efforts: p.efforts || [], default_effort: p.default_effort || '', models: p.models || [] }]));
-    }
+    presets ||= presetsOf((await request('/models/providers')).providers);
     return presets;
   }
   const previewModels = async provider => ((await providerPresets())[provider]?.models || []).map(m => ({ id: m.id, name: m.name || m.id,
@@ -54,7 +51,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
       if (p.api_key && (isBridge(p.provider) || p.provider === 'openai_subscription' || !/^[!-~]{8,512}$/.test(p.api_key))) throw Error('Invalid API key');
       const old = data.entries[p.entry_id];
       if (!old && !known[p.provider]) throw Error('Unsupported provider');
-      if (!old && known[p.provider].validated === false) throw Error(known[p.provider].name + ' is not yet validated');
+      if (!old) requireUsable(known[p.provider]);
       const id = p.entry_id || 'model-' + crypto.randomUUID();
       const connectionId = old?.connection_id || p.connection_id || pending.get(id) || 'connection-' + crypto.randomUUID();
       connections[connectionId] = data.connections[connectionId] || { id: connectionId, owner_id: data.owner_id, transport: p.provider,
@@ -118,6 +115,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
       return m ? { ...(m.context ? { context: m.context } : {}), ...(m.max_output ? { max_output: m.max_output } : {}) } : {};
     },
     fetchModelUsage: async () => null,
+    testProvider: input => request('/models/providers/test', 'POST', input),
     // A connection's own stored key (the row's "Remove credential" button).
     canDeleteConnectionKey: p => !!p.connection_id && !isBridge(p.provider) && p.provider !== 'openai_subscription',
     deleteConnectionKey: async p => { await guarded(() => request(path(p.connection_id) + '/key', 'DELETE')); await read(); p.credential_configured = false; },

@@ -795,6 +795,10 @@ const ADDRESSES: &[(&str, &str)] = &[
         "crates/modules/models/src/transport/capabilities.rs",
         "reads a provider's public model list; no model answers",
     ),
+    (
+        "crates/modules/models/src/provider_test.rs",
+        "the addresses of providers tested earlier, and a hint; its calls go through Provider::dispatch",
+    ),
 ];
 
 /// The functions of `webagent-models` that send a request, and why each is covered.

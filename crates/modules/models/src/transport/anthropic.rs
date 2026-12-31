@@ -25,6 +25,7 @@ pub(super) fn messages_body(
     tools: Vec<Value>,
     cap: Option<usize>,
     effort: Option<&str>,
+    adaptive_thinking: bool,
 ) -> Result<Value> {
     let mut system = Vec::new();
     let mut turns: Vec<Value> = Vec::new();
@@ -108,7 +109,10 @@ pub(super) fn messages_body(
         }
     }
     let mut body = json!({"model":model,"max_tokens":cap.unwrap_or(DEFAULT_MAX_TOKENS),
-        "stream":true,"thinking":{"type":"adaptive"},"messages":turns});
+        "stream":true,"messages":turns});
+    if adaptive_thinking {
+        body["thinking"] = json!({"type":"adaptive"});
+    }
     if !system.is_empty() {
         body["system"] = json!(system);
     }
@@ -456,7 +460,8 @@ mod tests {
             json!({"type":"function","function":{"name":"read","description":"d",
             "parameters":{"type":"object"}}}),
         ];
-        let body = messages_body("claude-opus-5-5", messages, tools, None, Some("high")).unwrap();
+        let body =
+            messages_body("claude-opus-5-5", messages, tools, None, Some("high"), true).unwrap();
         assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
         assert!(body.get("cache_control").is_none());
         assert_eq!(body["output_config"]["effort"], "high");
@@ -496,7 +501,7 @@ mod tests {
         let step = |note: &str| {
             let mut messages = history.clone();
             messages.push(json!({"role":"system","content":note}));
-            messages_body("claude-opus-5-5", messages, vec![], None, None).unwrap()
+            messages_body("claude-opus-5-5", messages, vec![], None, None, true).unwrap()
         };
         let first = step("step one");
         let second = step("step two");
@@ -528,12 +533,16 @@ mod tests {
             json!({"role":"user","content":"go"}),
             json!({"role":"assistant","content":"done"}),
         ];
-        let body = messages_body("claude-opus-5-5", messages, vec![], None, None).unwrap();
+        let body = messages_body("claude-opus-5-5", messages, vec![], None, None, true).unwrap();
         assert!(body.get("cache_control").is_none());
         let blocks = flat_blocks(&body);
         let last = blocks.last().unwrap();
         assert_eq!(last["text"], "done");
         assert_eq!(last["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["thinking"]["type"], "adaptive");
+        let turns = vec![json!({"role":"user","content":"go"})];
+        let plain = messages_body("other-model", turns, vec![], None, None, false).unwrap();
+        assert!(plain.get("thinking").is_none());
         let marks = blocks
             .iter()
             .filter(|b| b.get("cache_control").is_some())
