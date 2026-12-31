@@ -436,6 +436,27 @@
       "approved_by": "Widget plan R1 ladder+credentials+guard",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-press-every-way",
+      "hint": "Changing what the agent may press or send without asking? List every way to do it (click, Enter in input, textarea and editable box, type with submit) and test each with a named, unnamed and risky button, and with a refusal.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/agent*.js",
+        "web/pages/agent/browser/agent*.test.mjs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:70b6922a",
+        "job:49d82dbc"
+      ],
+      "state": "active",
+      "approved_by": "webagent-server-94",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
