@@ -1113,6 +1113,30 @@
       "approved_by": "Browser merge A - extension",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "app-state-extractor",
+      "hint": "Writing a route handler? Take State from webagent_app_state, not axum::extract::State: a test over all sources refuses axum's. Filtered checks miss it; add handlers_use_the_app_state_request_extractor to the filter.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "crates/modules/*/relay/src/*.rs",
+        "crates/modules/*/host/*.rs",
+        "src/api/*.rs"
+      ],
+      "tests": [
+        "handlers_use_the_app_state_request_extractor"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:dcf660d6"
+      ],
+      "state": "active",
+      "approved_by": "Browser in widget build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
