@@ -271,12 +271,6 @@ def _unmet(item):
     return item["verdict"] not in ("met", "out of scope") and bool(item["required_change"])
 
 
-def _first_file(change):
-    """The first file a wanted change names, else the change itself."""
-    named = re.search(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*", change)
-    return named.group(0).removeprefix("v3/") if named else change
-
-
 def _harmless(item):
     """Whether a wanted change can wait: no real harm without it, only a suspicion of one, a docs page to correct, or a
     fault that was there before the change (user, 12-31: neither ever holds a release)."""
@@ -1151,7 +1145,8 @@ class AuditStore:
     def _keep_issue_updates(self, audit_id, stage="pre"):
         """What the live release's verdicts say about the tracker: an issue seen again or fixed by it, and each fault that
         was there before and has no entry yet. Only a live release changes the tracker. Every verdict counts, because a
-        repeat audit raises nothing twice; the newest one that names an issue, or an older fault in a file, decides."""
+        repeat audit raises nothing twice; the newest one that names an issue, or asks for the same change to an older
+        fault, decides."""
         known, older = {}, {}
         for verdict in self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage=? ORDER BY created_at,rowid",
                                        (audit_id, stage)).fetchall():
@@ -1159,7 +1154,7 @@ class AuditStore:
             known.update((row["entry"], row) for row in known_issues(findings))
             for item in findings:
                 if item.get("existing") and _unmet(item) and _docs_page(item["required_change"]) is None:
-                    older[_first_file(item["required_change"])] = item
+                    older[" ".join(item["required_change"].split())] = item
         rows = [(row["relation"], entry, row) for entry, row in known.items() if row["relation"] in ("seen again", "fixed")]
         rows += [("new", None, item) for item in older.values()
                  if not any(row["relation"] == "seen again" for row in item.get("known_issues") or ())]

@@ -282,7 +282,7 @@ the release is live does the tracker change (table `issue_updates`, `_keep_issue
 - An `existing` fault becomes a new issue, unless one of its known issues is `seen again`.
 
 Every pre-build verdict of the release counts, because a repeat audit does not raise a thing twice; the newest one that names
-an issue, or an older fault in the same file, decides. A late audit's verdict is kept the same way when it comes in.
+an issue, or asks for the same change to an older fault, decides. A late audit's verdict is kept the same way when it comes in.
 
 Each update has the occurrence id `AUDIT!N` and is settled with `feedback_filed`.
 

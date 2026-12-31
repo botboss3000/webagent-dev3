@@ -4913,9 +4913,8 @@ that describes a task's files (its `covers` front matter), or is one of them, ha
 - `advice`: don't rely on the part the issue names, and correct it only if the change touches that part.
 
 The app reports the open issues with the signature `docs-page:PAGE` through the `v3_build_audit` action `docs_issues`; each
-report replaces the last one (table `open_docs_issues` in the audit store). Until an app that sends them is live (In
-progress, broker task `known-issues-app`), the table is empty and the field is absent. The auditor's brief marks the same
-pages with `open issue #N`.
+report replaces the last one (table `open_docs_issues` in the audit store). Without a matching open issue the field is
+absent. The auditor's brief marks the same pages with `open issue #N`.
 
 ## Stacked tasks
 

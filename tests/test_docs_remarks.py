@@ -247,6 +247,12 @@ class KnownIssueTests(DocsRemarkTests):
         self.assertEqual(changes, ["In src/b.rs, close the file", "In src/c.rs, close the file"])
         self.assertEqual([row["entry"] for row in self.store.pending_resolutions()], [9])
 
+    def test_two_older_faults_in_one_file_are_both_filed_and_a_repeat_once(self):
+        faults = [dict(remark(change), existing=True) for change in
+                  ("In src/b.rs, close the file", "In src/b.rs,  close the\nfile", "In src/b.rs, check the length")]
+        self.released(faults)
+        self.assertEqual(len(self.filed()), 2)
+
     def test_a_late_verdict_reaches_the_tracker_too(self):
         aid = self.store.create_audit("task-8", "chat-1", None, ["src/a.rs"], "code")["id"]
         self.store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide"}], {"steps": []})
