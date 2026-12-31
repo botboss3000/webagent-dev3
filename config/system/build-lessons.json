@@ -888,6 +888,28 @@
       "approved_by": "Shelf repairs",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "hidden-transcript-errors",
+      "hint": "Showing a chat with its messages hidden? showStatus and showNotice then show nowhere. Say each failure elsewhere and keep the words: refused before the new chat exists, made but not opened, existing chat not opened, connection lost on Send.",
+      "paths": [
+        "web/pages/agent/browser/point.js",
+        "web/chat/browser/*",
+        "web/chat/session/new-session.js"
+      ],
+      "evidence": [
+        "job:4f95e385",
+        "job:39a5af22"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser point and comment build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
