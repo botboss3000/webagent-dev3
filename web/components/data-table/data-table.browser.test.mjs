@@ -152,6 +152,16 @@ test('a column is dragged by its header, the order stays, and the reset button p
     assert.deepEqual(await heads(), moved, 'kept in this browser');
     await cell('Took').focus(); await page.keyboard.press('Shift+ArrowRight');
     assert.ok((await heads()).indexOf('Took') > moved.indexOf('Took'), 'and with the keyboard');
+    // Dropped at the front while the table is partly scrolled, a column still shows whole.
+    await page.evaluate(() => { document.querySelector('#host').style.width = '360px'; });
+    await page.waitForFunction(() => document.querySelector('.datatable-list').scrollWidth > document.querySelector('.datatable-list').clientWidth + 1);
+    await page.evaluate(() => { document.querySelector('.datatable-list').scrollLeft = 1000; });
+    const last = await cell('Last Run').boundingBox();
+    const main = await page.locator('.datatable-head .datatable-main').boundingBox();
+    await page.mouse.move(last.x + last.width - 8, last.y + 12); await page.mouse.down();
+    await page.mouse.move(main.x + main.width + 40, last.y + 12, { steps: 6 }); await page.mouse.up();
+    const shown = await cell('Last Run').boundingBox(), frozen = await page.locator('.datatable-head .datatable-main').boundingBox();
+    assert.ok(shown.x >= frozen.x + frozen.width - 1, JSON.stringify({ shown, frozen }));
     await reset.click();
     assert.deepEqual(await heads(), usual);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('webagent.data-table')).length), 0);

@@ -96,6 +96,16 @@ export function moveColumns(list, order, changed) {
     return button;
   }
 
+  // A column dropped while the table was partly scrolled comes out whole from under the ones that stay in place.
+  function reveal(key) {
+    const box = name => list.querySelector('.datatable-head > ' + name)?.getBoundingClientRect();
+    const cell = box('[data-col="' + key + '"]'), main = box('.datatable-main'), end = box('.datatable-end');
+    if (!cell || !main) return;
+    const hidden = main.right + 2 - cell.left, past = cell.right + 2 - (end ? end.left : list.getBoundingClientRect().right);
+    if (hidden > 0) list.scrollLeft -= Math.ceil(hidden);
+    else if (past > 0) list.scrollLeft += Math.ceil(Math.min(past, -hidden));
+  }
+
   // The gap nearest to `x`: the index the column would have among the others, and where that is.
   function gapAt(x) {
     const others = headers().filter(cell => cell !== held.cell);
@@ -143,6 +153,7 @@ export function moveColumns(list, order, changed) {
     cell.classList.remove('is-moving');
     document.body.classList.remove('datatable-moving');
     if (keep && order.move(key, at)) apply();
+    if (keep) reveal(key);
   }
   const down = event => {
     const cell = event.target.closest?.('[data-move]');

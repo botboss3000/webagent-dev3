@@ -136,7 +136,7 @@ export function createModelCells(api) {
   const column = (key, label, width, title, paint) => { columns[key] = { key, label, width, title, paint: (cell, p, info) => paint(cell, p, info || {}, title) }; };
 
   // ── Changed from the table ──
-  column('effort', 'Effort', 66, 'Default reasoning effort for new chats', (cell, p, info, title) => {
+  column('effort', 'Effort', 72, 'Default reasoning effort for new chats', (cell, p, info, title) => {
     const { levels, providerDefault } = api.efforts(p);
     if (!levels.length) { plain(cell, '', 'This model has no reasoning effort to set'); return; }
     const usual = p.catalog_effort || providerDefault;
@@ -153,7 +153,7 @@ export function createModelCells(api) {
       open(button, content, 'Effort of ' + api.nameOf(p));
     }, { name: 'Effort' });
   });
-  column('backup', 'Backup', 66, 'How many models take over, in order, when a call on this one fails', (cell, p, info, title) => {
+  column('backup', 'Backup', 72, 'How many models take over, in order, when a call on this one fails', (cell, p, info, title) => {
     const count = String(api.backupsOf(p).length);
     if (!editable) { plain(cell, count, title); return; }
     press(cell, count, title, button => {
