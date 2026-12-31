@@ -1084,6 +1084,11 @@ def main():
     stack_alone = commands.add_parser("stack-alone", help="release a stacked task alone: its release stops waiting for the task "
                                       "it is stacked on and applies only its own changes")
     stack_alone.add_argument("task_id")
+    made_by = commands.add_parser("session-details", help="say or correct which session made this task (README \"Who made a build\"); "
+                                  "none where there is none")
+    made_by.add_argument("task_id")
+    for detail in ("computer", "harness", "name", "id", "link"):
+        made_by.add_argument("--" + detail)
     settings_for = commands.add_parser("build-settings", help="settings for this task's own build only, with a reason (README "
                                        "\"Settings for one build\"); 0 or no takes one back")
     settings_for.add_argument("task_id")
@@ -1369,6 +1374,9 @@ def main():
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="stack-alone":
         print(json.dumps(call("build_work",{"action":"stack_alone","task_id":args.task_id}),sort_keys=True));return 0
+    if args.command=="session-details":
+        given={k:getattr(args,k)for k in("computer","harness","name","id","link")if getattr(args,k)}
+        print(json.dumps(call("build_work",{"action":"session_details","task_id":args.task_id,**given}),sort_keys=True));return 0
     if args.command=="build-settings":
         chosen={k:v for k,v in((k,getattr(args,k))for k in("more_minutes","extra_tries","check_minutes","page_test_minutes","page_test_file_seconds",
             "step_minutes","quiet_seconds","more_time_percent","more_time_times"))if v is not None}

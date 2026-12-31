@@ -82,6 +82,13 @@ class BlockTests(unittest.TestCase):
         self.assertNotIn("log", row)
         self.assertEqual((row["job_id"], row["session_name"]), ("j", "Chat"))
 
+    def test_an_older_row_keeps_who_made_the_build_and_the_builds_inside_a_merged_one(self):
+        # The page reads the details only on a row whose origin says it is an operator's.
+        view = {"job_id": "j", "origin": "t480", "session_details": {"name": "Mine"}, "session_members": [{"task_id": "t"}]}
+        row = host.dashboard_index_row(view)
+        self.assertEqual(view, {key: row[key] for key in view})
+        self.assertNotIn("session_members", host.dashboard_index_row({"job_id": "j"}))
+
     def test_late_audit_is_in_the_row_the_index_and_the_mark(self):
         view = {"job_id": "j", "status": "completed", "late_audit": "faults"}
         self.assertEqual(host.dashboard_index_row(view)["late_audit"], "faults")

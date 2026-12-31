@@ -257,5 +257,53 @@ class PolicyTests(unittest.TestCase):
                     validated(name, **bad)
 
 
+
+
+class SessionDetailsTests(Base):
+    LINK = "https://claude.ai/code/session_7"
+
+    def tell(self, task, **given):
+        return self.call("build_work", {"action": "session_details", "task_id": task, **given})
+
+    def operator(self, label, summary="a fix [origin=claude-code; session=Mine; session_id=u-1]"):
+        item, job = self.release(label)
+        item.update(summary=summary, provenance={"origin": "operator", "session_id": None, "session_name": None})
+        return item, job
+
+    def test_missing_details_are_asked_for_and_refuse_nothing(self):
+        item, job = self.operator("told-build")
+        asked = host.session_notice(item)["session_missing"]
+        self.assertEqual(["computer", "link"], asked["missing"])
+        self.assertIn("session-details told-build --computer COMPUTER --link LINK", asked["note"])
+        reply = self.tell("told-build", computer="T480", link=self.LINK, name="Mine, renamed")
+        self.assertNotIn("session_missing", reply)
+        self.assertEqual({"computer": "T480", "harness": "claude-code", "name": "Mine, renamed", "id": "u-1", "link": self.LINK},
+                         reply["session_details"])
+        self.assertEqual(["Mine, renamed"] * 2, [host.task_session(item), self.broker.scheduler.session(item["key"])])
+        rows = self.broker._describe_task_rows({"tasks": [{"label": "told-build"}]})["tasks"]  # an open task without a job
+        self.assertEqual(self.LINK, rows[0]["session_details"]["link"])
+        row = self.broker._session_row(job)
+        self.assertEqual(("told-build", self.LINK), (row["task_id"], row["session_details"]["link"]))
+        self.assertEqual("", self.tell("told-build", link="none")["session_details"]["link"])
+        self.assertEqual({}, host.session_notice(item))  # it has none, and said so
+
+    def test_the_summary_still_serves_and_a_chat_of_the_app_is_never_asked(self):
+        item, _ = self.operator("old-build", "a fix [origin=claude-code; session=Mine; session_id=session_7]")
+        self.assertEqual(self.LINK, host.session_details(item)["link"])
+        item["provenance"] = {"origin": "webagent", "session_id": "s", "session_name": "Chat"}
+        self.assertEqual(({}, {}), (host.session_details(item), host.session_notice(item)))
+
+    def test_only_the_operator_and_only_plain_values(self):
+        self.operator("told-build")
+        for wrong in ({}, {"link": "http://claude.ai/x"}, {"link": "https://a@evil.test/x"}, {"name": "two\nlines"}, {"name": "x" * 81},
+                      {"computer": " "}, {"id": 5}, {"owner": "me"}):
+            with self.subTest(wrong), self.assertRaises(ValueError):
+                self.tell("told-build", **wrong)
+        with self.assertRaisesRegex(ValueError, "not registered"):
+            self.tell("another-build", name="x")
+        with self.assertRaisesRegex(ValueError, "fills in the session"):
+            self.broker.session_details({"task_id": "told-build", "name": "x"}, {**self.trusted, "local_caller": False}, str(uuid.uuid4()))
+
+
 if __name__ == "__main__":
     unittest.main()

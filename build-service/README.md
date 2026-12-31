@@ -72,7 +72,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    A Claude Code session adds `; chat=<claude.ai session>` before the closing bracket when
    it fits in the 200 characters: `session_` then letters, digits or underscores, as in the
    session's claude.ai/code address. Pressing the session's name on the Builds page shows
-   its harness and session ID (each job row carries the bracketed part as `provenance`), with a link when `chat` is there.
+   where it runs and its session ID, both links when its address is known. What does not fit in the summary goes in
+   `session-details` ("Who made a build").
    Then run `heartbeat TASK start`. Keep the heartbeat running until close.
 2. `workcopy TASK ~/scratch/TASK` copies the task's tree (its `v3/` sources) to a
    private folder. Edit there. Run quick checks there if useful (Python suites:
@@ -3190,6 +3191,17 @@ to five failing tests and how long the place is kept (a send-back's findings com
 while nobody has reopened the task; and one when the place is lost, after which the fix queues normally. The failed job
 carries `place_hold` (`until`, `tries_left`, `reminded_at`, `ended`), so a restart repeats nothing; the new job carries
 `kept_place` (`from`, `tries`).
+
+### Who made a build
+
+Every build should say which session made it: `computer`, `harness`, session `name`, `id` and `link` (its https address).
+For a chat of the app the broker knows them and asks nothing. An operator gives them, or corrects them at any time, also
+after the finish, with `buildctl session-details TASK [--computer C] [--harness H] [--name N] [--id I] [--link URL]`
+(`build_work action=session_details`); `none` says there is none. What was not given is read from the bracketed part of the
+summary. Nothing is refused or held for a missing detail: the replies to `begin`, `check` and `finish` then carry
+`session_missing` with the names and the command that adds them. A takeover forgets the earlier owner's details. The
+Builds page reads them as `session_details` on a job row; a merged build or a shared check has `session_members`, one row
+for each build in it.
 
 ### Settings for one build
 

@@ -20,7 +20,7 @@ import {stagesOf, stripOf, waitLine, expectedStart, middle, whole} from './card-
 import {filled, cardStrip, toneIcon, stagePart, queuePart, timeList, clock, asidePart} from './build-card.js';
 import {splitSections, checkName, isCheck, combinedParts, age as shortAge, receiptStages, RECENT_PAGE} from './sections.js';
 import {restState, closeoutOf, installState, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, installOf, isInstalling, updateOpen, newestChecks, lateAudit, ICONS} from './release-state.js';
-import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
+import {taskLinks, provenance, sessionOf, sessionNode, membersOf} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import { createChoiceRow, createConfigForm, createConfigList } from '../../../components/config-rows/config-rows.js';
@@ -1166,7 +1166,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const session = {...sessionOf(group.main)}, holder = links.owner(group.task_id);
     if (!session.href && (!session.name || session.name === holder.name)) Object.assign(session, holder);
     const actions = actionsOf(shape, task), controlled = isActive(shape.main) || Boolean(task) || actions.length > 0;
-    return {name: groupName(group), session, controls: controlled, disabled: frozen(), loading: isActive(shape.main) && !measured,
+    return {name: groupName(group), session, members: membersOf(group.main), controls: controlled, disabled: frozen(), loading: isActive(shape.main) && !measured,
       actions, group: shape, task};
   }
   const chipMenu = createChipMenu({list, resolve: chipTarget,

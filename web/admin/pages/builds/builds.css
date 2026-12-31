@@ -153,12 +153,15 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds :is(.tp-session-link,.tp-session){color:var(--fg-2);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer;-webkit-tap-highlight-color:transparent}
 /* The details of a session, in the shared popover (task-links.js); it lies outside the page's section. */
 .session-panel{display:grid;gap:10px;padding:4px;overflow-wrap:anywhere}
-.session-panel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:.85rem}
+.session-panel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:baseline;margin:0;font-size:.85rem}
 .session-panel dt{color:var(--fg-3)}
 .session-panel dd{margin:0}
 .session-panel .session-panel-id{font-family:var(--font-mono,monospace);user-select:text}
-.session-panel-actions{display:flex;flex-wrap:wrap;gap:8px}
-.session-panel-actions .btn{min-height:44px}
+.session-panel-link{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.session-panel-copy{display:inline-grid;place-items:center;width:28px;height:28px;margin-left:6px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--fg-3);cursor:pointer;vertical-align:middle}
+.session-panel-copy:hover{background:var(--bg-tint);color:inherit}
+.session-panel-copied{margin-left:6px;color:var(--fg-3);font-size:.8rem}
+@media (pointer:coarse){.session-panel-copy{width:44px;height:44px;margin-block:-8px}}
 /* A task ID anywhere in the page's text, which opens that task's card (task-links.js). */
 #tab-builds .task-link{color:inherit;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}
 #tab-builds .task-link:hover{text-decoration-thickness:2px}

@@ -187,10 +187,10 @@ try{
    // Pressing the name shows the session's details, inside the window, and Escape closes them.
    await page.locator('#tab-builds .build-card.task-panel .tp-session-link').first().click();
    await page.waitForFunction(()=>document.querySelector('.popover .session-panel'));
-   const panel=await page.evaluate(()=>{const p=document.querySelector('.popover'),r=p.getBoundingClientRect(),a=p.querySelector('a.btn');
-    return {text:p.innerText,href:a.getAttribute('href'),inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,tall:a.offsetHeight};});
-   assert.match(panel.text,/Owner chat[\s\S]*Runs in[\s\S]*This app[\s\S]*Session ID[\s\S]*sess-owner-1[\s\S]*Open chat[\s\S]*Copy ID/);
-   assert.equal(panel.href,'/app?session_id=sess-owner-1');assert.ok(panel.inside&&panel.tall>=44,JSON.stringify(panel));
+   const panel=await page.evaluate(()=>{const p=document.querySelector('.popover'),r=p.getBoundingClientRect(),a=p.querySelector('a.session-panel-id'),named=p.querySelector('a.session-panel-name'),copy=p.querySelector('.session-panel-copy');
+    return {text:p.innerText,href:a.getAttribute('href'),inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,same:named.href===a.href,copy:copy.getAttribute('aria-label'),tall:copy.offsetHeight};});
+   assert.match(panel.text,/Owner chat[\s\S]*Runs in[\s\S]*This app[\s\S]*Session ID[\s\S]*sess-owner-1/);
+   assert.equal(panel.href,'/app?session_id=sess-owner-1');assert.ok(panel.inside&&panel.same&&panel.copy==='Copy the session ID'&&panel.tall>=(mobile?44:24),JSON.stringify(panel));
    if(process.env.SHOTS){await page.waitForTimeout(400);await page.screenshot({path:process.env.SHOTS+'/session-'+(mobile?'phone':'desktop')+(light?'-light':'-dark')+'.png'});}
    await page.keyboard.press('Escape');
    await page.waitForFunction(()=>!document.querySelector('.popover'));

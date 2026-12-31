@@ -1042,10 +1042,36 @@ def task_session(item):
     provenance=item.get("provenance")or{}
     name=provenance.get("session_name")
     if name:return name
+    if(item.get("session_details")or{}).get("name"):return item["session_details"]["name"]
     found=re.search(r"session=([^;\]]{1,80})",(item.get("summary")or"")[:200])
     if found:return found.group(1).strip()
     session_id=provenance.get("session_id")
     return "session "+str(session_id)[:8] if session_id else None
+
+# Who made an operator task (README "Who made a build"): given with `buildctl session-details`, else read from the summary.
+SESSION_DETAILS={"computer":40,"harness":40,"name":80,"id":100,"link":300}
+SESSION_LINK=re.compile(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/?=&%-]+")
+
+def session_details(item):
+    """What is known of an operator task's session, or {} for a task of the app's own chats. "" says there is none."""
+    item=item or {}
+    if (item.get("provenance")or{}).get("origin")!="operator":return {}
+    said=re.search(r"\[([^\]]*\borigin=[^\]]*)\]",str(item.get("summary")or""))
+    told=dict(part.strip().split("=",1)for part in(said.group(1).split(";")if said else())if "=" in part)
+    found={"harness":told.get("origin"),"name":told.get("session"),"id":told.get("session_id")}
+    # Some sessions gave the last part of their address as their ID.
+    chat=next((value for value in(told.get("chat"),found["id"])if re.fullmatch(r"session_\w+",value or"")),None)
+    if chat and found["harness"]=="claude-code":found["link"]="https://claude.ai/code/"+chat
+    return {**{key:value for key,value in found.items()if value},**(item.get("session_details")or{})}
+
+def session_notice(item):
+    """Asks for the missing session details in a begin, check or finish reply. It never holds anything back."""
+    if(item.get("provenance")or{}).get("origin")!="operator":return {}
+    known=session_details(item);missing=[key for key in SESSION_DETAILS if key not in known]
+    if not missing:return {}
+    return {"session_missing":{"missing":missing,"note":"Required on every build, though nothing waits for it: say which session made this one, so "
+        "its card can name and open it. Add what is missing, also after the finish: buildctl.py session-details "+str(item.get("task_id"))+" "
+        +" ".join("--"+key+" "+key.upper()for key in missing)+' ("none" where there is none).'}}
 
 def refresh_session_names(work, session_id, name):
     """Copy a chat's current title onto every task it owns; a chat titled after begin stops showing as unknown."""
@@ -6506,7 +6532,7 @@ def dashboard_index_row(view):
     row = {key: view.get(key) for key in ("job_id", "task_id", "operation", "status", "created_at", "started_at",
                                           "finished_at", "summary", "session_name", "session_id")}
     row["reason"] = reason[:200]
-    for key in ("late_audit", "late_audit_asked", "provenance"):
+    for key in ("late_audit", "late_audit_asked", "origin", "provenance", "session_details", "session_members"):
         if view.get(key):
             row[key] = view[key]
     return row
@@ -11063,6 +11089,13 @@ class Broker:
                                   or self.work.get(job.get("ownership_id")) or {})
                     owner_provenance = owner_item.get("provenance") or {}
                     view["session_name"] = task_session(owner_item)
+                    if session_details(owner_item):
+                        view["session_details"] = session_details(owner_item)
+                    # A merged build or shared check has no task of its own: the sessions of the builds in it.
+                    inside = [] if view["task_id"] else [
+                        self.jobs.get(key) for key in (job.get("merge_members") or job.get("check_group_members") or ())[:16]]
+                    if any(inside):
+                        view["session_members"] = [self._session_row(other) for other in inside if other]
                     # A WebAgent task's workspace is its session ID; operator tasks have no chat to link.
                     view["session_id"] = owner_provenance.get("session_id") or (
                         owner_item.get("workspace") if owner_provenance.get("origin") == "webagent" else None)
@@ -11260,6 +11293,8 @@ class Broker:
             row["last_activity_at"] = item.get("last_activity_at")
             row["suspended"] = self._suspended(item)
             row["summary"] = str(item.get("summary") or "")[:200]
+            if session_details(item):
+                row["session_details"] = session_details(item)
             row["audit"] = audits.get(row.get("label"))
         return listing
 
@@ -18647,7 +18682,7 @@ class Broker:
             return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
                     **({"superseded_job_ids":superseded,"superseded_note":"Cancelled this task's older queued check of the same kind; this check took its queue place."}if superseded else{}),
                     "note":" ".join(["Edit nothing in this task until the check ends: an edit makes its result stale.",*hints]),
-                    **({"merge_note":merge_parts_note(parts)}if merge_parts_note(parts)else{})}
+                    **({"merge_note":merge_parts_note(parts)}if merge_parts_note(parts)else{}),**session_notice(item or {})}
         # Legacy synchronous callers wait outside the coordination lock.
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
@@ -20008,6 +20043,43 @@ class Broker:
             job["build_settings"] = {**values, "reason": chosen["reason"], "at": chosen["at"]}
             if values.get("build_alone") and job.get("operation") == "build_deploy":
                 job["build_alone"] = True
+
+    def _session_row(self, job):
+        """A member of a merged build or shared check, with its task's session, as the Builds page reads them."""
+        item = job_task(self, job) or {}
+        told = item.get("provenance") or {}
+        return {"task_id": item.get("task_id") or job.get("task_id"), "job_id": job["job_id"],
+                "origin": scheduler_module.operator_origin(job["user_id"], item.get("summary")), "session_name": task_session(item),
+                "session_id": told.get("session_id") or (item.get("workspace") if told.get("origin") == "webagent" else None),
+                "session_details": session_details(item)}
+
+    def session_details(self, args, trusted, workspace):
+        """The session behind an operator's own task, given or corrected at any time (README "Who made a build")."""
+        if set(args) - {"action", "task_id", "request_id", *SESSION_DETAILS}:
+            raise ValueError("session_details takes task_id and any of " + ", ".join(SESSION_DETAILS))
+        if not trusted.get("local_caller"):
+            raise ValueError("the app fills in the session of its own chats; nothing to add")
+        given = {}
+        for key in SESSION_DETAILS:
+            if key not in args:
+                continue
+            value = args[key]
+            if not isinstance(value, str) or not value.strip() or len(value) > SESSION_DETAILS[key] or not value.isprintable():
+                raise ValueError("%s takes 1 to %d characters on one line, or none" % (key, SESSION_DETAILS[key]))
+            value = scrub(value.strip(), self.runner.secrets)
+            given[key] = "" if value.lower() == "none" else value
+        if not given:
+            raise ValueError("name at least one of " + ", ".join(SESSION_DETAILS))
+        if given.get("link") and not SESSION_LINK.fullmatch(given["link"]):
+            raise ValueError("link takes the session's https address, or none")
+        with self.lock:
+            item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, args.get("task_id")])).hexdigest())
+            if not item or not self._owned(item, trusted, workspace):
+                raise ValueError("task_id not registered by a local operator")
+            item["session_details"] = {**(item.get("session_details") or {}), **given}
+            self._save_work()
+            self._dashboard_cache = None
+            return {"task_id": item["task_id"], "session_details": session_details(item), **session_notice(item)}
 
     def build_settings(self, args, trusted, workspace):
         """The owner's settings for its own build: its time limits, another try, an early audit, or building alone, with a
@@ -22584,6 +22656,8 @@ class Broker:
             return self.stack_alone(args.get("task_id"),trusted,workspace,args.get("task_key"),args.get("reason"))
         if name in("build_work","v3_build_work")and args.get("action")=="build_settings":
             return self.build_settings(args,trusted,workspace)
+        if name=="build_work"and args.get("action")=="session_details":
+            return self.session_details(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check_release_cancel":
             if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
             return self.then_release_cancel(args.get("task_id"),trusted,workspace)
@@ -22632,7 +22706,7 @@ class Broker:
                 if shown.get("pause")and time.time()>=shown["pause"]["until"]:shown.pop("pause")
                 return {**shown,"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
-            read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_build_audit","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
+            read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_build_audit","v3_build_audit_card","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
             # Isolated task work (edits, checks, finish) is admitted while drained; _start_next holds its jobs until resume.
             task_work=name in {"build_work","v3_build_work","v3_cargo_task","v3_source_prepare","v3_source_apply","v3_source_apply_prepared","file_edit","file_write"}and args.get("action")not in {"reconcile_release","reload_resource_policy","reload_memory_policy"}
             if name not in read_names and args.get("action") not in read_actions and not task_work and not self._maintenance_allowed(trusted,args):raise PermissionError(self._drained_refusal())
@@ -23603,7 +23677,7 @@ class Broker:
                                 **({"overlaps": overlaps} if overlaps else {}),
                                 "open_count": len(self._open_work()),
                                 "workspace_path": item.get("workspace_path"),
-                                "workspace_inputs_sha256": digest,
+                                "workspace_inputs_sha256": digest, **session_notice(item),
                                 **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                     if mode == "shared" and (self.active is not None or self.active_ui is not None):
                         raise ValueError("build or deployment active; wait before beginning new work")
@@ -23654,7 +23728,7 @@ class Broker:
                             **({"stacked_on": on} if on is not None else {}),
                             **({"overlaps": overlaps} if overlaps else {}),
                             "workspace_path": item.get("workspace_path"),
-                            "workspace_inputs_sha256": item.get("base_inputs_sha256"),
+                            "workspace_inputs_sha256": item.get("base_inputs_sha256"), **session_notice(item),
                             **({"audit": audit_view} if audit_view else {}),
                             **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                 reason = None
@@ -23748,6 +23822,7 @@ class Broker:
                     item["workspace"] = workspace
                     item["provenance"] = {"origin": "operator" if operator else "webagent",
                                           "session_id": None if operator else workspace, "session_name": session_name(trusted)}
+                    item.pop("session_details", None)  # the earlier owner's
                     if isinstance(self.work, WorkTable):
                         self.work.alias(item)
                     self._save_work()
@@ -24123,7 +24198,7 @@ class Broker:
                             "open_count": len(self._open_work()), "job_id": job_id,
                             "inputs_sha256": current, **({"advice": advice} if advice else {}),
                             **({"check_route": check_evidence["route"]} if check_evidence else {}),
-                            "evidence_choice": evidence_choice,
+                            "evidence_choice": evidence_choice, **session_notice(item),
                             **({"queued_patch": queued_notice} if queued_notice else {})}
                 if self.active is not None or self.active_ui is not None:
                     raise ValueError("build or deployment active; close after it finishes")

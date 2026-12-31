@@ -4,6 +4,8 @@
 // the page's section for new text, so whatever writes there only has to write the ID. The pure parts come first.
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {openPopover} from '../../../components/popover/popover.js';
+import {tipAnchor} from '../../../components/tooltip/tooltip.js';
+import {icon} from '../../../components/icon/icon.js';
 
 // Operator tasks carry their provenance in the summary, at its end or its start:
 // "[origin=claude-code; session=<session name>; session_id=<id>; chat=<claude.ai session>]"; the last one is optional.
@@ -28,10 +30,16 @@ const HARNESS = {'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCo
 export function sessionOf(row) {
   const said = provenance(row?.provenance || row?.summary), operator = OPERATOR.test(row?.origin || said.origin);
   const id = String((operator ? said.sessionId || row?.session_id : row?.session_id || said.sessionId) || '');
+  // What the task's session said of itself (`buildctl session-details`) comes before its summary.
+  const told = operator && row?.session_details || {}, program = told.harness || said.origin, address = told.link ?? (/^session_\w+$/.test(said.chat) ? 'https://claude.ai/code/' + said.chat : '');
+  const runs = HARNESS[program] || program || 'Outside the app';
   return {name: row?.session_name || row?.session || said.session || id.slice(0, 8),
-    href: operator ? (/^session_\w+$/.test(said.chat) ? 'https://claude.ai/code/' + said.chat : '') : id ? '/app?session_id=' + encodeURIComponent(id) : '', id,
-    harness: operator ? HARNESS[said.origin] || said.origin || 'Outside the app' : id ? 'This app' : ''};
+    href: operator ? (/^https:\/\/[\w.-]+\/[^\s@]+$/.test(address) ? address : '') : id ? '/app?session_id=' + encodeURIComponent(id) : '', id: told.id || id,
+    harness: operator ? (told.computer ? told.computer + ': ' : '') + runs : id ? 'This app' : ''};
 }
+// The builds inside a merged build or shared check, with the session of each: [{task, session}].
+export const membersOf = row => (Array.isArray(row?.session_members) ? row.session_members : []).filter(Boolean)
+  .map(member => ({task: member.task_id || String(member.job_id || '').slice(0, 8), session: sessionOf(member)}));
 
 // Every task the page has read about, by ID, with its session (sessionOf), each part '' while unknown. `data` is the broker's
 // list answer and `details` the step reads (builds.js).
@@ -111,28 +119,35 @@ function openLink(node, href) {
   node.href = href;
   if (/^https:/.test(href)) { node.target = '_blank'; node.rel = 'noopener'; }
 }
-// What is known of a session: its full name, which program it runs in, its full ID and the way to open it.
+// What is known of a session: its name and full ID, both opening it, a copy button beside the ID, and where it runs.
+// Without an address the name and the ID say so when pointed at or pressed.
+const NO_LINK = 'No link to this session was recorded.';
 export function sessionPanel({name, href, id, harness}) {
-  const root = make('div', 'session-panel'), facts = make('dl'), actions = make('div', 'session-panel-actions');
-  const fact = (term, text, className) => facts.append(make('dt', '', term), make('dd', className, text));
-  root.append(make('strong', '', name), facts);
+  const root = make('div', 'session-panel'), facts = make('dl');
+  const way = (text, className) => {
+    const node = make(href ? 'a' : 'span', className + (href ? ' session-panel-link' : ''), text);
+    if (!href) return tipAnchor(node, NO_LINK);
+    openLink(node, href);
+    node.title = harness === 'This app' ? 'Open this chat' : 'Open this session';
+    return node;
+  };
+  const fact = (term, ...parts) => { const said = make('dd'); said.append(...parts); facts.append(make('dt', '', term), said); };
+  const heading = make('strong');
+  heading.append(way(name, 'session-panel-name'));
+  root.append(heading, facts);
   fact('Runs in', harness || 'Not known');
-  fact('Session ID', id || 'Not known', id ? 'session-panel-id' : '');
-  if (href) {
-    const open = make('a', 'btn btn-primary', harness === 'This app' ? 'Open chat' : 'Open session');
-    openLink(open, href);
-    actions.append(open);
-  } else fact('Link', harness && harness !== 'This app' ? 'None was recorded. Open it in ' + (harness === 'Outside the app' ? 'the program it runs in' : harness) + '.' : 'Not known');
-  if (id) {
-    const copy = make('button', 'btn', 'Copy ID');
-    copy.type = 'button';
-    copy.addEventListener('click', async event => {
-      requestTouchVibration(event);
-      try { await navigator.clipboard.writeText(id); copy.textContent = 'Copied'; } catch { copy.textContent = 'Not copied: select the ID'; }
-    });
-    actions.append(copy);
-  }
-  if (actions.childNodes.length) root.append(actions);
+  if (!id) { fact('Session ID', 'Not known'); return root; }
+  const copy = make('button', 'session-panel-copy'), done = make('span', 'session-panel-copied');
+  copy.type = 'button';
+  copy.title = 'Copy the session ID';
+  copy.setAttribute('aria-label', copy.title);
+  copy.innerHTML = icon('copy');
+  done.setAttribute('role', 'status');
+  copy.addEventListener('click', async event => {
+    requestTouchVibration(event);
+    try { await navigator.clipboard.writeText(id); done.textContent = 'Copied'; } catch { done.textContent = 'Not copied: select the ID'; }
+  });
+  fact('Session ID', way(id, 'session-panel-id'), copy, done);
   return root;
 }
 // A session's name: pressing it shows its details. With an address it is also a link, which a new tab can open directly.

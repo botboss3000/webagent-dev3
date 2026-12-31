@@ -26,12 +26,15 @@ export const moved = (before, now) => Math.hypot(now.left - before.left, now.top
 
 const make = (tag, className, text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
 
-/** The panel's content. `target` is {name, session, actions, controls (false when the task has ended and no release is left to audit), disabled, loading};
+/** The panel's content. `target` is {name, session, members (of a merged build), actions, controls (false when the task has ended and no release is left to audit), disabled, loading};
     `state` is what is kept across redraws: {asking, reason, busy, message, failed}. */
 export function menuBody({target, state, onAsk, onRun}) {
   const root = make('div', 'bq-menu');
   root.append(make('h4', 'bq-menu-title', target.name));
   if (target.session?.name) root.append(sessionPanel(target.session));
+  else if (target.members?.length) for (const {task, session} of target.members) {
+    root.append(make('h5', 'bq-menu-heading', task), session.name ? sessionPanel(session) : make('p', 'bq-menu-none', 'No session is recorded for this task.'));
+  }
   else root.append(make('p', 'bq-menu-none', 'No session is recorded for this task.'));
   if (target.controls) {
     root.append(make('h5', 'bq-menu-heading', 'Controls'));

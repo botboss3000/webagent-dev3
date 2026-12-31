@@ -48,7 +48,7 @@ const server=http.createServer(async(req,res)=>{
   res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
    '<link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'+
    '<link rel="stylesheet" href="/web/boot/boot.css"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shell/shell.css">'+
-   '<link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css">'+
+   '<link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/popover/popover.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css">'+
    '<link rel="stylesheet" href="/web/admin/pages/builds/builds.css">'+
    '<style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0}</style>'+
    '<section id="tab-builds"></section>'+
@@ -102,7 +102,7 @@ try{
   await until(page,()=>Boolean(document.querySelector('.popover.is-open .bq-menu')),'the chip popover');
   let facts=await panelFacts(page);
   assert.match(facts.text,/^Queue task/);
-  assert.match(facts.text,/Queue chat[\s\S]*Runs in[\s\S]*This app[\s\S]*Session ID[\s\S]*sess-q[\s\S]*Open chat[\s\S]*Copy ID/);
+  assert.match(facts.text,/Queue chat[\s\S]*Runs in[\s\S]*This app[\s\S]*Session ID[\s\S]*sess-q/);
   assert.match(facts.text,/controls[\s\S]*Cancel[\s\S]*Release claims[\s\S]*Take over[\s\S]*Abandon/i);
   assert.equal(facts.inside,true,'the panel is inside the window: '+JSON.stringify(facts));
   assert.ok(facts.width<=facts.innerWidth-24+0.5,'the panel fits at '+facts.innerWidth+' px');
@@ -221,6 +221,28 @@ try{
    assert.equal(await page.locator('#tab-builds .task-panel').count(),0,'the release after a long press opens no card');
    assert.equal(await popoverOpen(page),true);
   }
+
+  // A merged build has no task of its own: its panel names the session of each build in it. The name and the ID open the
+  // session; without an address they say so when pressed, and open nothing.
+  await page.keyboard.press('Escape');
+  await popoverGone(page);
+  const said=(task,name,link)=>({task_id:task,job_id:'job-'+task,origin:'t480/claude-code',session_name:name,session_details:{computer:'T480',harness:'claude-code',name,id:'id-of-'+task,link}});
+  jobs=[job('job-both',null,'queued',{queue_place:1,summary:'Merged build of 2 releases',session_members:[said('first-task','Linked chat','https://claude.ai/code/session_7'),said('second-task','Unlinked chat','')]})];
+  await redraw(page);
+  await page.locator(chipSel('job-both')).first().click({button:'right'});
+  await until(page,()=>document.querySelectorAll('.popover.is-open .session-panel').length===2,'both sessions of the merged build');
+  facts=await panelFacts(page);
+  assert.match(facts.text,/first-task[\s\S]*Linked chat[\s\S]*T480: Claude Code[\s\S]*id-of-first-task[\s\S]*second-task[\s\S]*Unlinked chat/i);
+  assert.doesNotMatch(facts.text,/No session is recorded|Open session|Copy ID/);
+  assert.equal(facts.inside,true);
+  const panels=page.locator('.popover .session-panel');
+  assert.deepEqual(await panels.first().locator('a').evaluateAll(links=>links.map(a=>a.href+' '+a.target)),Array(2).fill('https://claude.ai/code/session_7 _blank'));
+  assert.equal(await panels.last().locator('a').count(),0);
+  await panels.last().locator('.session-panel-id').click();
+  await until(page,()=>/No link to this session was recorded/.test(document.querySelector('.ac-tip-pop:not([hidden])')?.textContent||''),'the words about the missing link');
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/chip-menu-merged-'+(mobile?'phone':'desktop')+'.png'});
+  await panels.first().locator('.session-panel-copy').click();
+  await until(page,()=>/Copied|Not copied/.test(document.querySelector('.popover .session-panel-copied')?.textContent||''),'the answer of the copy button');
 
   // Audit now: on a live release whose task has ended (no other control is left), and on one whose task is still open, where the
   // card stands in with a job of its own. Both the card and the panel offer it, and the request names the release.
