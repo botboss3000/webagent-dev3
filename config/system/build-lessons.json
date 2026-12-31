@@ -6,9 +6,12 @@
       "id": "setting-needs-description",
       "hint": "Added a live config file or value? Describe each value in the owner's .settings.json, or give the file an owner or excluded_files reason in settings-catalog.json. Removed a file? Remove its entry. Run check=test test_filter=catalog.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "config/*/*.json"
+      ],
       "tests": [
         "every_live_setting_is_described_or_excluded_with_a_reason",
         "every_excluded_file_is_still_a_live_file"
@@ -30,9 +33,13 @@
       "id": "catalog-shape-matches-live",
       "hint": "Catalog load error? A settings descriptor or settings-catalog entry needs a known type and valid shape, required examples, and pointers that exist in the live file; fix the file and cause named in the error.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "config/*/*.settings.json",
+        "config/configuration/settings-catalog.json"
+      ],
       "tests": [
         "checkout_catalog_loads_with_unique_valid_settings"
       ],
@@ -54,9 +61,15 @@
       "id": "route-needs-row",
       "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it. Routes in a new file? Also list that file under MOUNTS in credential_routes_tests.rs. The error names what is missing.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "crates/modules/*/host/api.rs",
+        "crates/modules/*/host/api/*.rs",
+        "src/api/credential_routes.rs",
+        "src/api/mod.rs"
+      ],
       "tests": [
         "api::credential_routes::tests::every_route_is_classified"
       ],
@@ -77,9 +90,15 @@
       "id": "route-guard-table",
       "hint": "Added or changed a signed-in route? Regenerate src/api/route_guard_table.rs so its signed-in route list matches ROUTES; the error lists the routes out of step.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "crates/modules/*/host/api.rs",
+        "crates/modules/*/host/api/*.rs",
+        "src/api/credential_routes.rs",
+        "src/api/mod.rs"
+      ],
       "tests": [
         "api::credential_routes::tests::route_guard_list_matches_signed_in_routes"
       ],
@@ -99,9 +118,13 @@
       "id": "cargo-lock-update",
       "hint": "Changed a Cargo.toml? Update Cargo.lock to match: add the new dependency to that crate's [[package]] block and add any new workspace crate. Builds run cargo --locked.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "Cargo.toml",
+        "crates/**/Cargo.toml"
+      ],
       "tests": [],
       "errors": [
         "cannot update the lock file /build/Cargo.lock because --locked was passed"
@@ -122,9 +145,12 @@
       "id": "component-gallery-manifest",
       "hint": "Added or moved a folder under web/components? Add its entry to the manifest in web/components/components.js; the gallery test compares folders on disk with that manifest.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "web/components/**"
+      ],
       "tests": [
         "the gallery lists exactly the component folders on disk"
       ],
@@ -242,9 +268,12 @@
       "id": "page-test-files",
       "hint": "Page tests see only web/ and brand/; config/, abilities/ and crates/ are not in their copy. Put the values the test needs in the test itself instead of reading those files.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "web/**/*.browser.test.*"
+      ],
       "tests": [],
       "errors": [
         "no such file or directory, open '/candidate/",
@@ -267,9 +296,13 @@
       "id": "widget-route-count",
       "hint": "Added or removed a route website visitors may call? This test counts them (src/api/embed.rs). Change the count only if visitors are meant to reach the route; otherwise take the widget off its row in ROUTES.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "src/api/credential_routes.rs",
+        "src/api/embed.rs"
+      ],
       "tests": [
         "widget_credentials_reach_only_allowlisted_routes"
       ],
