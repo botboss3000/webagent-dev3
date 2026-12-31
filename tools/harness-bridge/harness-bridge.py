@@ -3246,7 +3246,7 @@ class FreebuffChat:
             if silent > FREEBUFF_SILENT_SECS:
                 raise HarnessFailure(f"Freebuff produced nothing for {round(silent)} s", "upstream", "stalled")
 
-        started_at = seen["at"]
+        started_at, turns = seen["at"], self.written()[0]
         note_health("starting", silent_seconds=0, last_activity_at=int(started))
         try:
             result = self.ask("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
@@ -3260,22 +3260,28 @@ class FreebuffChat:
         if result.get("stopReason") != "end_turn":
             detail = "".join(parts)[-300:] or str(result.get("stopReason"))
             raise HarnessFailure(f"freebuff failed: {detail}", "upstream", *(classify(detail) or ("upstream", None)))
-        return self.finished("".join(parts))
+        return self.finished("".join(parts), turns)
 
-    def finished(self, streamed):
+    def finished(self, streamed, turns):
         """The turn's whole text. Freebuff logs a turn's end before it writes the last text to its chat file, and
-        the adapter stops reading at that log line, so what it streamed can lack the end or everything."""
-        text, changed, started = self.written(), time.time(), time.time()
+        the adapter stops reading at that log line, so what it streamed can lack the end or everything.
+        Until the file holds more than the `turns` from before this prompt, its text is the previous answer."""
+        def current():
+            count, text = self.written()
+            return text if count > turns else ""
+
+        text, changed, started = current(), time.time(), time.time()
         while time.time() - changed < 0.4 or (not text and time.time() - started < 2):
             time.sleep(0.1)
-            now = self.written()
+            now = current()
             if now != text:
                 text, changed = now, time.time()
         return text if len(text) >= len(streamed.strip()) else streamed
 
     def written(self):
-        """The text of the newest turn in Freebuff's own chat file; "" while it is being written."""
-        text = []
+        """How many prompts Freebuff's own chat file holds and the newest one's answer; (0, "") while the file
+        is being written."""
+        turns, text = 0, []
         for path in self.config.glob("projects/*/chats/*/chat-messages.json"):
             try:
                 messages = json.loads(path.read_text())
@@ -3283,12 +3289,12 @@ class FreebuffChat:
                 continue
             for message in messages if isinstance(messages, list) else []:
                 if message.get("variant") == "user":
-                    text = []
+                    turns, text = turns + 1, []
                 elif message.get("variant") == "ai":
                     blocks = message.get("blocks") or [{"type": "text", "content": message.get("content")}]
                     text += [b["content"].strip() for b in blocks if b.get("type") == "text"
                              and b.get("textType") != "reasoning" and isinstance(b.get("content"), str)]
-        return "\n\n".join(filter(None, text))
+        return turns, "\n\n".join(filter(None, text))
 
     def close(self):
         interrupt(self.process)

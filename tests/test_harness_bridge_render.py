@@ -193,6 +193,18 @@ class FreebuffTests(unittest.TestCase):
             self.assertTrue(starters[0].is_alive())
             chats[0].close()
 
+    def test_a_late_chat_file_never_returns_the_previous_answer(self):
+        chat = object.__new__(bridge.FreebuffChat)
+        chat.config = Path(tempfile.mkdtemp())
+        file = chat.config / "projects" / "p" / "chats" / "c" / "chat-messages.json"
+        file.parent.mkdir(parents=True)
+        old = [{"variant": "user"}, {"variant": "ai", "content": "the previous, longer answer"}]
+        file.write_text(json.dumps(old))
+        self.assertEqual(chat.written(), (1, "the previous, longer answer"))
+        self.assertEqual(chat.finished("new", 1), "new")
+        file.write_text(json.dumps(old + [{"variant": "user"}, {"variant": "ai", "content": "new and whole"}]))
+        self.assertEqual(chat.finished("new", 1), "new and whole")
+
     def test_freebuff_runs_in_the_sandbox_but_never_counts_as_sandboxed(self):
         visitor = {"provider": "freebuff_bridge", "owner_chat": False}
         with mock.patch.object(bridge, "SANDBOX", "/usr/bin/bwrap"):
