@@ -136,6 +136,138 @@
       "max_length": 32,
       "bounds": "validator",
       "notes": "Three numbers, like 0.2.0."
+    },
+    {
+      "id": "browser.limits.page.requests_burst",
+      "description": "Requests one person may load at once, over all websites, with the browser on an agent's Browser page before the steady pace applies.",
+      "type": "integer",
+      "pointer": "/page/requests_burst",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let heavy pages load faster in the Browser page",
+        "allow 1000 requests at once in the agent browser"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "network"
+      ],
+      "unit": "requests",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.page.requests_per_second",
+      "description": "Requests per second one person may load, over all websites, with the browser on an agent's Browser page after the first burst.",
+      "type": "integer",
+      "pointer": "/page/requests_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow 60 requests a second in the Browser page",
+        "slow down browsing through the server"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "network"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 500,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.page.site_burst",
+      "description": "Requests one person may send to a single website at once with the browser on an agent's Browser page.",
+      "type": "integer",
+      "pointer": "/page/site_burst",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "send fewer requests at once to one website",
+        "allow bigger pages from one site"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "network"
+      ],
+      "unit": "requests",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.page.site_per_second",
+      "description": "Requests per second one person may send to a single website with the browser on an agent's Browser page after the first burst.",
+      "type": "integer",
+      "pointer": "/page/site_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "go easier on each website",
+        "allow 20 requests a second to one site"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "network"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 500,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.page.live_connections",
+      "description": "Live website connections (WebSockets) one person may keep open with the browser on an agent's Browser page.",
+      "type": "integer",
+      "pointer": "/page/live_connections",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow 20 live connections in the Browser page",
+        "limit open sockets per person to 5"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "network"
+      ],
+      "unit": "connections",
+      "min": 1,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.page.megabytes_per_day",
+      "description": "Data one person may load through the server per day with the browser on an agent's Browser page.",
+      "type": "integer",
+      "pointer": "/page/megabytes_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let people browse 5 GB a day",
+        "cap the Browser page at 500 MB per person a day"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "network"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 1000000,
+      "bounds": "validator"
     }
   ],
   "excluded": {

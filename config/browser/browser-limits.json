@@ -1,10 +1,18 @@
 {
-  "_instructions": "Browser Control limits, read live by the worker on each new browser. max_running_per_app: private browsers running at once across all users. max_running_per_user: running at once for one user, across their chat sessions. A session over either limit is queued and told its position; while anyone waits, an idle browser closes after queued_idle_seconds instead of idle_seconds. max_wait_seconds: how long a queued tool call waits for a browser before it answers that the browser is busy. min_extension_version: the oldest Browser Extension version that may take actions (for example 0.2.0); older installs are told to update.",
+  "_instructions": "Browser Control limits, read live by the worker on each new browser. max_running_per_app: private browsers running at once across all users. max_running_per_user: running at once for one user, across their chat sessions. A session over either limit is queued and told its position; while anyone waits, an idle browser closes after queued_idle_seconds instead of idle_seconds. max_wait_seconds: how long a queued tool call waits for a browser before it answers that the browser is busy. min_extension_version: the oldest Browser Extension version that may take actions (for example 0.2.0); older installs are told to update. page: what one person may load through the server with the browser on an agent's Browser page: requests_burst at once and then requests_per_second for all websites together, site_burst and site_per_second for each website, live_connections open at once, and megabytes_per_day.",
   "schema_version": 1,
   "max_running_per_app": 5,
   "max_running_per_user": 4,
   "idle_seconds": 180,
   "queued_idle_seconds": 30,
   "max_wait_seconds": 600,
-  "min_extension_version": "0.2.0"
+  "min_extension_version": "0.2.0",
+  "page": {
+    "requests_burst": 600,
+    "requests_per_second": 30,
+    "site_burst": 250,
+    "site_per_second": 12,
+    "live_connections": 12,
+    "megabytes_per_day": 3072
+  }
 }

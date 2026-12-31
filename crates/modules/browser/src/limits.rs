@@ -7,6 +7,63 @@ use serde_json::Value;
 pub const LIVE_LIMITS: &str = "config/browser/browser-limits.json";
 const MAX_BYTES: u64 = 16 * 1024;
 
+/// What one person may load through the server with the browser on an agent's Browser page
+/// (docs/browser-page.md): a burst of requests and then a steady pace, for all websites together
+/// and for each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageLimits {
+    pub requests_burst: u32,
+    pub requests_per_second: u32,
+    pub site_burst: u32,
+    pub site_per_second: u32,
+    /// Live connections (WebSockets) open at once.
+    pub live_connections: usize,
+    pub bytes_per_day: u64,
+}
+
+impl Default for PageLimits {
+    fn default() -> Self {
+        Self {
+            requests_burst: 600,
+            requests_per_second: 30,
+            site_burst: 250,
+            site_per_second: 12,
+            live_connections: 12,
+            bytes_per_day: 3072 * MEGABYTE,
+        }
+    }
+}
+
+const MEGABYTE: u64 = 1024 * 1024;
+
+impl PageLimits {
+    fn parse(value: &Value) -> Result<Self> {
+        const KEYS: [&str; 6] = [
+            "requests_burst",
+            "requests_per_second",
+            "site_burst",
+            "site_per_second",
+            "live_connections",
+            "megabytes_per_day",
+        ];
+        if !value
+            .as_object()
+            .is_some_and(|object| object.keys().all(|key| KEYS.contains(&key.as_str())))
+        {
+            bail!("Unknown browser page limit");
+        }
+        let number = |key, max| -> Result<u32> { Ok(u32::try_from(bounded(value, key, 1, max)?)?) };
+        Ok(Self {
+            requests_burst: number("requests_burst", 5000)?,
+            requests_per_second: number("requests_per_second", 500)?,
+            site_burst: number("site_burst", 5000)?,
+            site_per_second: number("site_per_second", 500)?,
+            live_connections: usize::try_from(bounded(value, "live_connections", 1, 100)?)?,
+            bytes_per_day: bounded(value, "megabytes_per_day", 1, 1_000_000)? * MEGABYTE,
+        })
+    }
+}
+
 /// How many private browsers run at once and how long an idle one stays open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -19,6 +76,7 @@ pub struct Limits {
     /// The oldest browser extension version that may take actions (D4); older installs are
     /// told to update.
     pub min_extension_version: (u32, u32, u32),
+    pub page: PageLimits,
 }
 
 impl Default for Limits {
@@ -31,6 +89,7 @@ impl Default for Limits {
             queued_idle_seconds: 30,
             max_wait_seconds: 600,
             min_extension_version: (0, 2, 0),
+            page: PageLimits::default(),
         }
     }
 }
@@ -52,7 +111,7 @@ impl Limits {
         let Some(object) = value.as_object() else {
             bail!("Browser limits must be an object");
         };
-        const KEYS: [&str; 8] = [
+        const KEYS: [&str; 9] = [
             "_instructions",
             "schema_version",
             "max_running_per_app",
@@ -61,6 +120,7 @@ impl Limits {
             "queued_idle_seconds",
             "max_wait_seconds",
             "min_extension_version",
+            "page",
         ];
         if object.keys().any(|key| !KEYS.contains(&key.as_str())) {
             bail!("Unknown browser limit");
@@ -81,6 +141,11 @@ impl Limits {
                 .and_then(crate::extension_version)
                 .ok_or_else(|| anyhow::anyhow!("min_extension_version must look like 0.2.0"))?,
         };
+        // Optional too, for a file from before the Browser page.
+        let page = match value.get("page") {
+            None => PageLimits::default(),
+            Some(page) => PageLimits::parse(page)?,
+        };
         Ok(Self {
             per_app: usize::try_from(per_app)?,
             per_user: usize::try_from(per_user)?,
@@ -88,6 +153,7 @@ impl Limits {
             queued_idle_seconds,
             max_wait_seconds,
             min_extension_version,
+            page,
         })
     }
 
@@ -133,6 +199,17 @@ mod tests {
                 .min_extension_version,
             (0, 2, 0)
         );
+        let page = r#""page":{"requests_burst":9,"requests_per_second":8,"site_burst":7,"site_per_second":6,"live_connections":5,"megabytes_per_day":4}"#;
+        let read = Limits::parse(format!("{base},{page}}}").as_bytes()).unwrap();
+        assert_eq!((read.page.site_burst, read.page.live_connections), (7, 5));
+        assert_eq!(read.page.bytes_per_day, 4 * 1024 * 1024);
+        for wrong in [
+            page.replace(":9", ":0"),
+            page.replace("site_burst", "sites"),
+            r#""page":3"#.to_owned(),
+        ] {
+            assert!(Limits::parse(format!("{base},{wrong}}}").as_bytes()).is_err());
+        }
         for bad in ["\"0.3\"", "3", "\"latest\""] {
             let text = format!("{base},\"min_extension_version\":{bad}}}");
             assert!(Limits::parse(text.as_bytes()).is_err(), "{bad}");

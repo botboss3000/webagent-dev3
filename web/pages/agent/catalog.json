@@ -80,10 +80,20 @@
       "type": "agent_configuration"
     },
     {
+      "id": "browser",
+      "ability": "browser_control",
+      "title": "Browser",
+      "description": "Browse websites in your own browser window, with one browser per agent.",
+      "order": 28,
+      "panelId": "browser-page",
+      "icon": "app-window",
+      "type": "agent_configuration"
+    },
+    {
       "id": "permissions-actions",
       "title": "Permissions & Actions",
       "description": "Your saved approvals and recorded actions with this agent.",
-      "order": 28,
+      "order": 29,
       "panelId": "permissions-actions-page",
       "icon": "shield-check",
       "type": "agent_configuration"

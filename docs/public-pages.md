@@ -16,7 +16,7 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 
 `web/landing/` holds the page as eleven files, and Pricing and the silk lines come from
 `web/components/`. The scripts are files of their own because
-the app's Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks
+the app's Content Security Policy (`script-src 'self'`, `content_policy` in `crates/modules/webapp/src/pages.rs`) blocks
 inline scripts, and they run in this order:
 
 | File | Holds |

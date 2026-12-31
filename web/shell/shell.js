@@ -213,6 +213,8 @@ async function loadAgents() {
           owned: Boolean(agent.owned ?? agent.is_owner),
           // The agent pages show operator pages to managers and owner pages to owners.
           canManage: agent.can_manage === true,
+          // Browser Control on for this person: the agent has its Browser page.
+          browserControl: agent.browser_control === true,
         }));
       }
     }

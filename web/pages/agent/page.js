@@ -17,6 +17,7 @@ import { renderAbilities } from './abilities/page.js';
 import { renderConnections } from './connections/page.js';
 import { renderMembers } from './members/page.js';
 import { renderArtifacts } from './artifacts/page.js';
+import { renderBrowser } from './browser/page.js';
 import { renderPermissionsActions } from './permissions-actions/page.js';
 import { findMissing, renderStopped } from './stopped/page.js';
 
@@ -43,6 +44,7 @@ const VIEWS = {
   connections: (host, agentId) => renderConnections(host, api, { agentId }),
   members: (host, agentId, agent) => renderMembers(host, api, { agentId, owned: agent?.owned === true }),
   artifacts: (host, agentId) => renderArtifacts(host, api, { agentId }),
+  browser: (host, agentId, agent, ctx) => renderBrowser(host, { agentId, userId: ctx.me?.user_id || '' }),
   'permissions-actions': (host, agentId) => renderPermissionsActions(host, api, { agentId }),
 };
 
@@ -117,11 +119,13 @@ async function show(host, ctx) {
     window.location.replace(address.href);
     return;
   }
+  // The browser takes the whole content area; the shell takes this off again at the next page.
+  if (selected.id === 'browser' && frame.isConnected) document.body.classList.add('page-wide');
   const body = document.createElement('section');
   body.className = 'agent-page-body agent-detail-body';
   body.id = selected.panelId;
   detail.append(body);
   frame.append(detail);
-  const result = await VIEWS[selected.id](body, agentId, agent);
+  const result = await VIEWS[selected.id](body, agentId, agent, ctx);
   if (typeof result?.destroy === 'function') mounted = result;
 }

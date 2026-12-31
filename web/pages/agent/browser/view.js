@@ -1,0 +1,305 @@
+// What the person sees and touches of the browser (docs/browser-page.md): address bar, tabs, the
+// website's picture, files and messages. Texts that come from websites are only ever set as text.
+import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
+import { icon } from '../../../components/icon/icon.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
+import { BrowserClient } from './client.js';
+
+const SEARCH = 'https://duckduckgo.com/html/?q=';
+const MAX_LISTED = 5;
+const PROBLEMS = {
+  blocked: 'This address can’t be opened here.',
+  dns: 'No website was found at this address.',
+  tls: 'This website has no valid security certificate, so it was not opened.',
+  timeout: 'The website took too long to answer.',
+  connect: 'The website could not be reached.',
+  limit: 'That is a lot at once. Wait a minute and try again.',
+  refused: 'The browser is not available with this agent.',
+};
+const REASONS = {
+  timeout: 'The website took too long; this is what arrived.',
+  aborted: 'Stopped.',
+  'navigation-failed': 'The website could not be opened.',
+  'step-cap': 'The website kept working without finishing.',
+};
+
+const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
+
+function iconButton(name, label) {
+  const button = Object.assign(node('button', 'btn btn-icon btn-quiet'), { type: 'button', title: label, innerHTML: icon(name, 18) });
+  button.setAttribute('aria-label', label);
+  return button;
+}
+
+/** What was typed as an address: a web address as it is, a site name with https, the rest a search. */
+export function addressOf(text) {
+  const typed = text.trim();
+  if (/^https?:\/\//i.test(typed)) return typed;
+  if (/^[^\s]+\.[^\s]+$/.test(typed)) return 'https://' + typed;
+  return SEARCH + encodeURIComponent(typed);
+}
+
+const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB');
+const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
+
+/**
+ * A browser with everything around it: { element, close() }. `element` may leave the page and come
+ * back; the browser goes on in between.
+ */
+export function createBrowserView({ id, agent }) {
+  const element = node('div', 'agent-browser');
+  const bar = node('form', 'agent-browser-bar');
+  const back = iconButton('arrow-left', 'Back');
+  const forward = iconButton('arrow-right', 'Forward');
+  const reload = iconButton('refresh', 'Reload');
+  const address = Object.assign(node('input', 'ac-input'), { type: 'text', inputMode: 'url', enterKeyHint: 'go', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, placeholder: 'Search or enter an address' });
+  address.setAttribute('aria-label', 'Address');
+  const add = iconButton('plus', 'New tab');
+  const tabRow = node('div', 'agent-browser-tabs');
+  const stage = node('div', 'agent-browser-stage');
+  const typing = node('textarea', 'agent-browser-typing');
+  const files = node('div', 'list agent-browser-files');
+  const foot = node('div', 'agent-browser-foot');
+  const status = node('p', 'agent-browser-status');
+  const again = Object.assign(node('button', 'btn btn-sm', 'Try again'), { type: 'button', hidden: true });
+  const clear = Object.assign(node('button', 'btn btn-sm btn-quiet', 'Clear browsing data'), { type: 'button' });
+  bar.append(back, forward, reload, address, add);
+  back.disabled = forward.disabled = tabRow.hidden = files.hidden = true;
+  typing.setAttribute('aria-label', 'Type on the website');
+  typing.setAttribute('autocapitalize', 'off');
+  status.setAttribute('role', 'status');
+  foot.append(status, again, clear);
+  element.append(bar, tabRow, stage, files, foot, typing);
+
+  const say = (text, bad = false) => { status.textContent = text; status.classList.toggle('is-bad', bad); };
+
+  // Out of sight the picture has no size; the website keeps the last one instead of shrinking.
+  let size = { width: 800, height: 600, scale: 1 };
+  function measure() {
+    const { width, height } = stage.getBoundingClientRect();
+    if (!width || !height) return false;
+    size = { width: Math.max(280, Math.round(width)), height: Math.max(200, Math.round(height)), scale: Math.min(2, window.devicePixelRatio || 1) };
+    return true;
+  }
+  const client = new BrowserClient({ id, agent, view: () => { measure(); return size; } });
+  let sizing = 0;
+  const watcher = new ResizeObserver(() => {
+    clearTimeout(sizing);
+    sizing = setTimeout(() => { if (measure()) client.call('size', size).catch(() => {}); }, 150);
+  });
+  watcher.observe(stage);
+
+  const run = (name, args) => client.call(name, args).catch((error) => say(error.message, true));
+  async function go(name, args) {
+    say('Loading…');
+    const result = await run(name, args);
+    if (!result) return;
+    if (result.ok === false) say(PROBLEMS[result.problem] || REASONS[result.reason] || REASONS['navigation-failed'], result.reason !== 'aborted');
+    else say('');
+  }
+
+  // ── Address bar and tabs ──
+  let loading = false;
+  bar.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!address.value.trim()) return;
+    address.blur();
+    void go('open', { url: addressOf(address.value) });
+  });
+  address.addEventListener('focus', () => address.select());
+  back.addEventListener('click', () => go('back'));
+  forward.addEventListener('click', () => go('forward'));
+  reload.addEventListener('click', () => (loading ? run('stop') : go('reload')));
+  add.addEventListener('click', async () => { await run('newTab'); address.focus(); });
+  element.addEventListener('click', (event) => { if (event.target.closest('button:enabled')) requestTouchVibration(event); });
+
+  function drawTabs(tabs) {
+    tabRow.hidden = tabs.length < 2;
+    tabRow.replaceChildren(...tabs.map((tab) => {
+      const cell = node('span', 'agent-browser-tab');
+      const pick = Object.assign(node('button', 'btn btn-sm', tab.title || 'New tab'), { type: 'button' });
+      pick.setAttribute('aria-pressed', String(tab.active));
+      pick.addEventListener('click', () => run('tab', { id: tab.id }));
+      const close = iconButton('close', 'Close ' + (tab.title || 'New tab'));
+      close.classList.add('btn-sm');
+      close.addEventListener('click', () => run('closeTab', { id: tab.id }));
+      cell.append(pick, close);
+      return cell;
+    }));
+  }
+
+  // ── What the browser reports ──
+  function start() {
+    again.hidden = true;
+    say('Starting the browser. The first time it downloads 7 MB…');
+    void client.start();
+  }
+  again.addEventListener('click', start);
+  clear.addEventListener('click', async () => {
+    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser.', approveLabel: 'Clear', danger: true });
+    if (!sure) return;
+    files.replaceChildren();
+    files.hidden = true;
+    say('Clearing…');
+    await client.clear();
+  });
+  client.addEventListener('ready', () => { element.dataset.ready = 'true'; say(''); });
+  client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
+  client.addEventListener('crashed', () => say('The website stopped responding, so the browser was restarted.', true));
+  client.addEventListener('refused', () => say(PROBLEMS.refused, true));
+  client.addEventListener('log', ({ detail }) => console.debug('[browser]', detail.text));
+  client.addEventListener('state', ({ detail: { state } }) => {
+    if (document.activeElement !== address) address.value = /^about:/.test(state.url) ? '' : state.url;
+    back.disabled = !state.back;
+    forward.disabled = !state.forward;
+    if (loading !== state.loading) {
+      ({ loading } = state);
+      const label = loading ? 'Stop loading' : 'Reload';
+      reload.innerHTML = icon(loading ? 'close' : 'refresh', 18);
+      reload.title = label;
+      reload.setAttribute('aria-label', label);
+    }
+    drawTabs(state.tabs);
+  });
+
+  client.addEventListener('dialog', async ({ detail }) => {
+    const { tab, kind, message, defaultValue } = detail;
+    if (kind === 'alert') { say('The website says: ' + message); return; }
+    // Never over another page of the app, and only when a press of the person can be repeated.
+    if (!detail.again || !element.isConnected) { say(`The website asked “${message}”. It got No.`); return; }
+    const options = { title: 'The website asks', text: message, approveLabel: 'Yes', cancelLabel: 'No' };
+    const answer = kind === 'prompt'
+      ? await promptDialog({ ...options, approveLabel: 'Send', label: 'Answer', value: defaultValue || '' })
+      : await confirmDialog(options);
+    if (answer !== null && answer !== false) void run('answerYes', { tab, kind, message, text: answer === true ? undefined : answer });
+  });
+
+  client.addEventListener('file', ({ detail: { file } }) => {
+    const row = node('div', 'list-row');
+    const text = node('span', 'list-text');
+    text.append(node('span', 'list-title', file.name), node('span', 'list-hint', `${sizeOf(file.size)} from ${file.site}`));
+    const control = node('span', 'list-control');
+    const save = Object.assign(node('button', 'btn btn-sm', 'Save'), { type: 'button' });
+    save.setAttribute('aria-label', 'Save ' + file.name);
+    const drop = iconButton('close', 'Remove ' + file.name);
+    const gone = () => { row.remove(); files.hidden = !files.childElementCount; };
+    drop.addEventListener('click', gone);
+    save.addEventListener('click', async () => {
+      const got = await run('file', { id: file.id });
+      if (!got) return;
+      const url = URL.createObjectURL(new Blob([got.bytes], { type: 'application/octet-stream' }));
+      Object.assign(document.createElement('a'), { href: url, download: got.name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      gone();
+    });
+    control.append(save, drop);
+    row.append(text, control);
+    files.append(row);
+    while (files.childElementCount > MAX_LISTED) files.firstChild.remove();
+    files.hidden = false;
+  });
+
+  // ── Mouse, touch and keyboard ──
+  // Typing goes into a field nobody sees, so phone keyboards, accents and other input methods work.
+  const focusTyping = () => typing.focus({ preventScroll: true });
+  client.addEventListener('canvas', ({ detail: { canvas } }) => {
+    delete element.dataset.ready;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'The website');
+    stage.replaceChildren(canvas);
+    listen(canvas);
+  });
+  function listen(canvas) {
+    const spot = (event) => {
+      const box = canvas.getBoundingClientRect();
+      return { x: event.clientX - box.left, y: event.clientY - box.top };
+    };
+    let finger = null;
+    let moved = 0;
+    canvas.addEventListener('pointerdown', (event) => {
+      const at = spot(event);
+      canvas.setPointerCapture(event.pointerId);
+      if (event.pointerType !== 'mouse') { finger = { ...at, from: at, far: 0 }; return; }
+      client.input('pointer-down', { ...at, button: event.button, modifiers: modifiersOf(event) });
+      focusTyping();
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      const at = spot(event);
+      if (finger) {
+        const deltaX = finger.x - at.x;
+        const deltaY = finger.y - at.y;
+        finger.far += Math.abs(deltaX) + Math.abs(deltaY);
+        if (finger.far > 8) client.input('wheel', { ...finger.from, deltaX, deltaY });
+        Object.assign(finger, at);
+      } else if (event.pointerType === 'mouse' && performance.now() - moved > 30) {
+        moved = performance.now();
+        client.input('pointer-move', { ...at, button: 0, modifiers: modifiersOf(event) });
+      }
+    });
+    canvas.addEventListener('pointerup', (event) => {
+      const at = spot(event);
+      if (!finger) {
+        client.input('pointer-up', { ...at, button: event.button, modifiers: modifiersOf(event) });
+        void readMarked();
+        return;
+      }
+      const tap = finger.far <= 8;
+      finger = null;
+      if (!tap) return;
+      for (const tag of ['pointer-move', 'pointer-down', 'pointer-up']) client.input(tag, { ...at, button: 0 });
+      focusTyping();
+    });
+    canvas.addEventListener('pointercancel', () => { finger = null; });
+    canvas.addEventListener('mousedown', (event) => event.preventDefault()); // keeps the focus on the typing field
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    canvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const unit = [1, 32, canvas.clientHeight][event.deltaMode] || 1;
+      client.input('wheel', { ...spot(event), deltaX: event.deltaX * unit, deltaY: event.deltaY * unit, modifiers: modifiersOf(event) });
+    }, { passive: false });
+  }
+
+  // Copying must happen at once, so what is marked on the website is read right after it is marked.
+  let marked = '';
+  const readMarked = async () => { marked = await client.call('selection').catch(() => ''); };
+  const press = (key, modifiers = 0) => { for (const tag of ['key-down', 'key-up']) client.input(tag, { key, modifiers }); };
+  for (const kind of ['copy', 'cut']) {
+    typing.addEventListener(kind, (event) => {
+      if (!marked) return;
+      event.preventDefault();
+      event.clipboardData.setData('text/plain', marked);
+      if (kind === 'cut') press('Delete');
+    });
+  }
+  typing.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.key === 'Unidentified') return;
+    const command = event.ctrlKey || event.metaKey;
+    if (event.key.length === 1 && !command) return; // arrives as input, below
+    if (command && 'vcx'.includes(event.key.toLowerCase())) return;
+    event.preventDefault();
+    press(event.key, modifiersOf(event));
+    if (event.shiftKey || command) void readMarked();
+  });
+  typing.addEventListener('beforeinput', (event) => {
+    if (event.inputType !== 'deleteContentBackward') return;
+    event.preventDefault();
+    press('Backspace');
+  });
+  function sendTyped() {
+    const text = typing.value;
+    typing.value = '';
+    if (text.length === 1 && text !== '\n') press(text);
+    else if (text) client.input('insert-text', text);
+  }
+  typing.addEventListener('input', (event) => { if (!event.isComposing) sendTyped(); });
+  typing.addEventListener('compositionend', sendTyped);
+
+  start();
+  return {
+    element,
+    async close() {
+      watcher.disconnect();
+      await client.close();
+    },
+  };
+}

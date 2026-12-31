@@ -160,6 +160,8 @@ GET /api/v3/billing
 GET /api/v3/billing/rates
 GET /api/v3/browser/consents
 GET /api/v3/browser/devices
+GET /api/v3/browser/page/engine/{name}
+GET /api/v3/browser/page/socket
 GET /api/v3/browser/sites
 GET /api/v3/builds/tasks/{task_id}
 GET /api/v3/config/settings
@@ -339,6 +341,8 @@ POST /api/v3/auth/totp/setup
 POST /api/v3/billing/link
 POST /api/v3/browser/consents/{id}
 POST /api/v3/browser/link-code
+POST /api/v3/browser/page/hop
+POST /api/v3/browser/page/socket
 POST /api/v3/browser/site-request
 POST /api/v3/chat-invitations/redeem
 POST /api/v3/config/apply

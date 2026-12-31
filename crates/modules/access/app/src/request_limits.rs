@@ -172,6 +172,17 @@ pub fn counted_by_address(path: &str) -> bool {
         || (path.starts_with("/a/") && path.ends_with("/.well-known/agent-card.json"))
 }
 
+/// Which count of its address a request belongs to, and how many times the API's cap that count
+/// has. One website opened on the Browser page asks for its many files here, so those must not use
+/// up what the rest of the app needs; the page has its own limits per person (docs/browser-page.md).
+pub fn address_lane(path: &str) -> (&'static str, u32) {
+    if path.starts_with("/api/v3/browser/page/") {
+        ("browser-page", 10)
+    } else {
+        ("api", 1)
+    }
+}
+
 /// Every counted request from an address a trusted front names, and its pairing attempts.
 pub async fn per_address(State(app): State<App>, request: Request, next: Next) -> Response {
     if counted_by_address(request.uri().path()) {
@@ -190,10 +201,11 @@ pub async fn per_address(State(app): State<App>, request: Request, next: Next) -
                     return refused;
                 }
             }
+            let (lane, factor) = address_lane(request.uri().path());
             if let Some(refused) = count(
                 &app,
-                format!("address:api:{group}"),
-                limits.per_address_per_minute.api,
+                format!("address:{lane}:{group}"),
+                limits.per_address_per_minute.api.saturating_mul(factor),
                 "requests",
             )
             .await

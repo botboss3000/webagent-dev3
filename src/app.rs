@@ -1150,10 +1150,10 @@ const HTTP_HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// Connections served at once; further clients wait in the listen backlog until one closes.
 const HTTP_MAX_CONNECTIONS: usize = 4096;
 
-/// Serve the API like `axum::serve` (HTTP/1, `ConnectInfo`; no route upgrades a connection)
+/// Serve the API like `axum::serve` (HTTP/1, `ConnectInfo`, upgrades)
 /// plus what it lacks: a header-read and keep-alive idle timeout and a connection cap, so slow or idle
 /// clients cannot hold descriptors forever. Request bodies have their own timeout
-/// (`api::router`). After `shutdown`, open connections finish their current requests.
+/// (`api::router`). After `shutdown`, open connections finish their current requests; an upgraded one ends with the process.
 async fn serve_http(
     listener: tokio::net::TcpListener,
     router: axum::Router,
@@ -1165,7 +1165,8 @@ async fn serve_http(
     builder
         .timer(TokioTimer::new())
         .header_read_timeout(HTTP_HEADER_READ_TIMEOUT);
-    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    // Every connection holds a receiver, so the sender knows when the last one closed.
+    let (stop, stopping) = tokio::sync::watch::channel(());
     let permits = Arc::new(Semaphore::new(HTTP_MAX_CONNECTIONS));
     tokio::pin!(shutdown);
     loop {
@@ -1194,14 +1195,26 @@ async fn serve_http(
                 .insert(axum::extract::ConnectInfo(remote));
             router.clone().oneshot(request)
         });
-        let connection = graceful.watch(builder.serve_connection(TokioIo::new(stream), service));
+        let connection = builder
+            .serve_connection(TokioIo::new(stream), service)
+            .with_upgrades();
+        let mut stopping = stopping.clone();
         tokio::spawn(async move {
-            let _ = connection.await;
+            tokio::pin!(connection);
+            tokio::select! {
+                _ = &mut connection => {}
+                _ = stopping.changed() => {
+                    connection.as_mut().graceful_shutdown();
+                    let _ = connection.await;
+                }
+            }
             drop(permit);
         });
     }
     drop(listener);
-    graceful.shutdown().await;
+    drop(stopping);
+    let _ = stop.send(());
+    stop.closed().await;
 }
 
 // Root host state completes native adapters without teaching Engine authentication fields.

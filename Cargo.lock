@@ -3105,6 +3105,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-browser-relay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "flate2",
+ "futures-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts",
+ "webagent-accounts-host",
+ "webagent-app-state",
+ "webagent-browser",
+ "webagent-configuration",
+ "webagent-host-core",
+ "webagent-platform",
+ "webagent-store-host",
+ "webagent-web-egress",
+]
+
+[[package]]
 name = "webagent-capability-context"
 version = "0.1.0"
 dependencies = [
@@ -4240,6 +4271,7 @@ dependencies = [
  "webagent-boot-supervisor",
  "webagent-boundary",
  "webagent-browser",
+ "webagent-browser-relay",
  "webagent-capability-context",
  "webagent-capability-contracts",
  "webagent-chat",

@@ -719,6 +719,8 @@ pub(super) fn router(app: App) -> Router {
         .merge(webagent_push::router())
         .merge(webagent_app_messages_host::router())
         .merge(webagent_outside_agents_host::signed_in_router())
+        // The browser on an agent's Browser page (docs/browser-page.md).
+        .merge(webagent_browser_relay::router())
         // The Shop ability's connection page (docs/shop.md).
         .merge(webagent_shop_host::router())
         .merge(agent_members::router())
@@ -731,62 +733,137 @@ pub(super) fn router(app: App) -> Router {
         .merge(supply_chain::router(&app))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     let web = webagent_webapp::pages::release_web_root();
-    Router::new().merge(event_aliases).route("/api/v3/pages/catalog",get(ui_pages::catalog))
-        .route("/embed/{id}",get(embed::page))
+    Router::new()
+        .merge(event_aliases)
+        .route("/api/v3/pages/catalog", get(ui_pages::catalog))
+        .route("/embed/{id}", get(embed::page))
         // The chat for the browser extension's side panel; framed only by the caller's own linked extension.
-        .route("/panel",get(crate::browser::panel).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
+        .route(
+            "/panel",
+            get(crate::browser::panel).layer(middleware::from_fn_with_state(
+                app.clone(),
+                optional_auth::optional,
+            )),
+        )
         // The app's chat files, resolved for a profile and the signed-in caller's agent; before the plain `/config/web/{*path}` route below.
-        .route("/config/web/chat/{file}",get(crate::chat_config::resolved).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
+        .route(
+            "/config/web/chat/{file}",
+            get(crate::chat_config::resolved).layer(middleware::from_fn_with_state(
+                app.clone(),
+                optional_auth::optional,
+            )),
+        )
         // A chat look's background pictures, for everyone who sees the chat (website visitors too).
-        .route("/chat-images/{agent}/{file}",get(crate::chat_images::serve))
-        .route("/wiki",get(wiki::public_index))
-        .route("/wiki/{slug}",get(wiki::public_article))
-        .route("/api/v3/embed/{id}/descriptor",get(embed::descriptor))
-        .route("/api/v3/embed/{id}/challenge",post(embed::challenge))
-        .route("/api/v3/embed/{id}/guest",post(embed::guest))
-        .route("/api/v3/embed/{id}/resume",post(embed::resume))
-        .route("/api/v3/embed/redeem",post(embed::redeem))
-        .route("/api/v3/core/webhook-receive/{id}",post(tools::core_webhooks::receive).layer(DefaultBodyLimit::max(16384)))
-        .route("/api/v3/auth/login",post(login))
+        .route(
+            "/chat-images/{agent}/{file}",
+            get(crate::chat_images::serve),
+        )
+        .route("/wiki", get(wiki::public_index))
+        .route("/wiki/{slug}", get(wiki::public_article))
+        .route("/api/v3/embed/{id}/descriptor", get(embed::descriptor))
+        .route("/api/v3/embed/{id}/challenge", post(embed::challenge))
+        .route("/api/v3/embed/{id}/guest", post(embed::guest))
+        .route("/api/v3/embed/{id}/resume", post(embed::resume))
+        .route("/api/v3/embed/redeem", post(embed::redeem))
+        .route(
+            "/api/v3/core/webhook-receive/{id}",
+            post(tools::core_webhooks::receive).layer(DefaultBodyLimit::max(16384)),
+        )
+        .route("/api/v3/auth/login", post(login))
         // Browser notifications: the stop route, without a sign-in (webagent-push).
         .merge(webagent_push::public_router())
         // Sign-in of outside agents' apps (docs/outside-agents.md).
         .merge(webagent_outside_agents_host::public_router())
         // What outside agents use this app's agents by; every request brings its own token.
-        .merge(webagent_outside_protocols::router(&outside_port::Chats,&outside_calls_port::Tools,webagent_push::public_origin))
-        .merge(webagent_outside_protocols::a2a_router(&outside_port::Chats, &webagent_outside_protocols::Network, webagent_push::public_origin))
-        .route("/api/v3/harness-bridge/next",post(crate::harness_bridge::next))
-        .route("/api/v3/harness-bridge/reply",post(crate::harness_bridge::reply))
-        .route("/api/v3/harness-bridge/ack",post(crate::harness_bridge::ack))
-        .route("/api/v3/harness-bridge/progress",post(crate::harness_bridge::progress))
-        .route("/api/v3/harness-bridge/pair",post(crate::harness_bridge::pair))
-        .route("/api/v3/harness-bridge/harness-bridge.py",get(crate::harness_bridge::client_script))
-        .route("/api/v3/browser/link",post(crate::browser::link))
-        .route("/api/v3/browser/unlink",post(crate::browser::unlink))
-        .route("/api/v3/browser/next",post(crate::browser::next))
-        .route("/api/v3/browser/ack",post(crate::browser::ack))
-        .route("/api/v3/browser/result",post(crate::browser::result))
-        .route("/api/v3/auth/register",post(registration::register))
-        .route("/api/v3/auth/guest-login",post(self::shared_chat::guest_login))
+        .merge(webagent_outside_protocols::router(
+            &outside_port::Chats,
+            &outside_calls_port::Tools,
+            webagent_push::public_origin,
+        ))
+        .merge(webagent_outside_protocols::a2a_router(
+            &outside_port::Chats,
+            &webagent_outside_protocols::Network,
+            webagent_push::public_origin,
+        ))
+        .route(
+            "/api/v3/harness-bridge/next",
+            post(crate::harness_bridge::next),
+        )
+        .route(
+            "/api/v3/harness-bridge/reply",
+            post(crate::harness_bridge::reply),
+        )
+        .route(
+            "/api/v3/harness-bridge/ack",
+            post(crate::harness_bridge::ack),
+        )
+        .route(
+            "/api/v3/harness-bridge/progress",
+            post(crate::harness_bridge::progress),
+        )
+        .route(
+            "/api/v3/harness-bridge/pair",
+            post(crate::harness_bridge::pair),
+        )
+        .route(
+            "/api/v3/harness-bridge/harness-bridge.py",
+            get(crate::harness_bridge::client_script),
+        )
+        .route("/api/v3/browser/link", post(crate::browser::link))
+        .route("/api/v3/browser/unlink", post(crate::browser::unlink))
+        .route("/api/v3/browser/next", post(crate::browser::next))
+        .route("/api/v3/browser/ack", post(crate::browser::ack))
+        .route("/api/v3/browser/result", post(crate::browser::result))
+        .route("/api/v3/auth/register", post(registration::register))
+        .route(
+            "/api/v3/auth/guest-login",
+            post(self::shared_chat::guest_login),
+        )
         // The join page of an invitation link: signed in or not.
-        .route("/api/v3/chat-invitations/preview",post(self::shared_chat::preview).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
-        .route("/api/v3/auth/access-mode",get(registration::access_mode))
+        .route(
+            "/api/v3/chat-invitations/preview",
+            post(self::shared_chat::preview).layer(middleware::from_fn_with_state(
+                app.clone(),
+                optional_auth::optional,
+            )),
+        )
+        .route("/api/v3/auth/access-mode", get(registration::access_mode))
         // The plans and their limits, for the landing page and the Plans page; the same for everyone.
-        .route("/api/v3/plans",get(webagent_app_access::plans::plans))
-        .route("/api/v3/auth/setup-status",get(setup_status))
-        .route("/api/v3/auth/setup-admin",post(setup_admin))
-        .route("/api/v3/auth/email/verify",post(email_verify))
-        .route("/api/v3/auth/password-reset",post(password_reset))
-        .route("/api/v3/auth/password-reset/confirm",post(password_reset_confirm))
-        .route("/api/v3/auth/login/second-factor",post(login_second_factor))
-        .route("/api/v3/auth/login/second-factor/passkey-options",post(login_second_factor_passkey_options))
-        .route("/api/v3/auth/passkeys/login/options",post(passkey_login_options))
-        .route("/api/v3/auth/passkeys/login/finish",post(passkey_login_finish))
-        .nest("/api/v3",api)
-        .nest("/api/v3/admin/messaging",messaging)
-        .route("/health/live",get(||async{Json(json!({"status":"alive"}))}))
-        .route("/health/ready",get(|State(app):State<App>|async move{
-            let healthy=app.ready.load(Ordering::Acquire)
+        .route("/api/v3/plans", get(webagent_app_access::plans::plans))
+        .route("/api/v3/auth/setup-status", get(setup_status))
+        .route("/api/v3/auth/setup-admin", post(setup_admin))
+        .route("/api/v3/auth/email/verify", post(email_verify))
+        .route("/api/v3/auth/password-reset", post(password_reset))
+        .route(
+            "/api/v3/auth/password-reset/confirm",
+            post(password_reset_confirm),
+        )
+        .route(
+            "/api/v3/auth/login/second-factor",
+            post(login_second_factor),
+        )
+        .route(
+            "/api/v3/auth/login/second-factor/passkey-options",
+            post(login_second_factor_passkey_options),
+        )
+        .route(
+            "/api/v3/auth/passkeys/login/options",
+            post(passkey_login_options),
+        )
+        .route(
+            "/api/v3/auth/passkeys/login/finish",
+            post(passkey_login_finish),
+        )
+        .nest("/api/v3", api)
+        .nest("/api/v3/admin/messaging", messaging)
+        .route(
+            "/health/live",
+            get(|| async { Json(json!({"status":"alive"})) }),
+        )
+        .route(
+            "/health/ready",
+            get(|State(app): State<App>| async move {
+                let healthy = app.ready.load(Ordering::Acquire)
                 && sqlx::query("SELECT 1").execute(&app.store.app_pool).await.is_ok()
                 && sqlx::query("SELECT 1").execute(&app.store.pool).await.is_ok()
                 && sqlx::query("SELECT 1").execute(&app.store.agent_pool).await.is_ok()
@@ -795,49 +872,101 @@ pub(super) fn router(app: App) -> Router {
                     Ok(Some(loops)) => {webagent_engine::partition::set_routes(loops); true}
                     _ => false,
                 };
-            (if healthy{StatusCode::OK}else{StatusCode::SERVICE_UNAVAILABLE},Json(json!({"ready":healthy,"catalog_version":app.abilities.version()})))
-        }))
+                (
+                    if healthy {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    },
+                    Json(json!({"ready":healthy,"catalog_version":app.abilities.version()})),
+                )
+            }),
+        )
         .merge(webagent_webapp::pages::routes(&web))
-        .layer(middleware::from_fn_with_state(app.clone(), ui_pages::live_ui))
-        .layer(DefaultBodyLimit::max(2*1024*1024))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            ui_pages::live_ui,
+        ))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         // A body that sends nothing for 30 s ends (each received frame restarts the timer).
-        .layer(tower_http::timeout::RequestBodyTimeoutLayer::new(std::time::Duration::from_secs(30)))
-        .layer(middleware::from_fn_with_state(app.clone(), crate::request_limits::per_address))
+        .layer(tower_http::timeout::RequestBodyTimeoutLayer::new(
+            std::time::Duration::from_secs(30),
+        ))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            crate::request_limits::per_address,
+        ))
         // Outside every route: the preview address reaches none of them, and its page calls
         // do not use up the person's own request allowance.
-        .layer(middleware::from_fn({let app=app.clone();move|request:Request,next:Next|ui_pages::preview_address_gate(app.clone(),request,next)}))
+        .layer(middleware::from_fn({
+            let app = app.clone();
+            move |request: Request, next: Next| {
+                ui_pages::preview_address_gate(app.clone(), request, next)
+            }
+        }))
         .layer(middleware::from_fn(diagnostics::http_errors))
         // `secure` is the same switch that marks the session cookie Secure (V3_SECURE_COOKIE).
-        .layer(middleware::from_fn({let secure=app.secure;move|request:Request,next:Next|async move{
-            let public_widget_module=public_widget_file(request.uri().path());
-            // Static UI code is the same for every account: let the browser keep it and
-            // revalidate each use (a body-less 304 when unchanged), so a page load stops
-            // re-downloading every module while a live UI publish still applies at once.
-            // Everything else, including generated JSON and API data, is never stored.
-            let path=request.uri().path();
-            let static_code=path.starts_with("/web/")
-                &&[".js",".css",".svg",".png",".woff2"].iter().any(|ext|path.ends_with(ext));
-            // A file named with the release stamp (`?v=`, see web/shell/version.js) never
-            // changes under that URL, so the browser keeps it without asking again; a new
-            // release bumps the stamp in index.html. Live UI editing serves other bytes under the same
-            // URL, so it keeps revalidating.
-            // A chat look's picture never changes under its link either.
-            let stamped=path.starts_with("/chat-images/")||static_code
-                &&release_stamped(request.uri().query())
-                &&ui_pages::release_files(request.headers());
-            let mut response=next.run(request).await;
-            if public_widget_module {response.headers_mut().insert("access-control-allow-origin",HeaderValue::from_static("*"));}
-            let policy=cache_policy(static_code,stamped,response.headers().contains_key("etag"),response.status());
-            response.headers_mut().insert("cache-control",HeaderValue::from_static(policy));
-            response.headers_mut().insert("x-content-type-options",HeaderValue::from_static("nosniff"));
-            // A page may ask for the stricter one (`/handover`).
-            if !response.headers().contains_key("referrer-policy") {response.headers_mut().insert("referrer-policy",HeaderValue::from_static("same-origin"));}
-            if !response.headers().contains_key("content-security-policy") {response.headers_mut().insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"));}
-            // Browsers keep HTTPS for this host for a year; they ignore the header on plain
-            // HTTP and on IP addresses, so a direct-address check is unaffected.
-            add_hsts(response.headers_mut(),secure);
-            response
-        }})).with_state(app)
+        .layer(middleware::from_fn({
+            let secure = app.secure;
+            move |request: Request, next: Next| async move {
+                let public_widget_module = public_widget_file(request.uri().path());
+                // Static UI code is the same for every account: let the browser keep it and
+                // revalidate each use (a body-less 304 when unchanged), so a page load stops
+                // re-downloading every module while a live UI publish still applies at once.
+                // Everything else, including generated JSON and API data, is never stored.
+                let path = request.uri().path();
+                let content_policy = webagent_webapp::pages::content_policy(path);
+                let static_code = path.starts_with("/web/")
+                    && [".js", ".css", ".svg", ".png", ".woff2"]
+                        .iter()
+                        .any(|ext| path.ends_with(ext));
+                // A file named with the release stamp (`?v=`, see web/shell/version.js) never
+                // changes under that URL, so the browser keeps it without asking again; a new
+                // release bumps the stamp in index.html. Live UI editing serves other bytes under the same
+                // URL, so it keeps revalidating.
+                // A chat look's picture never changes under its link either.
+                let stamped = path.starts_with("/chat-images/")
+                    || static_code
+                        && release_stamped(request.uri().query())
+                        && ui_pages::release_files(request.headers());
+                let mut response = next.run(request).await;
+                if public_widget_module {
+                    response
+                        .headers_mut()
+                        .insert("access-control-allow-origin", HeaderValue::from_static("*"));
+                }
+                let policy = cache_policy(
+                    static_code,
+                    stamped,
+                    response.headers().contains_key("etag"),
+                    response.status(),
+                );
+                response
+                    .headers_mut()
+                    .insert("cache-control", HeaderValue::from_static(policy));
+                response.headers_mut().insert(
+                    "x-content-type-options",
+                    HeaderValue::from_static("nosniff"),
+                );
+                // A page may ask for the stricter one (`/handover`).
+                if !response.headers().contains_key("referrer-policy") {
+                    response
+                        .headers_mut()
+                        .insert("referrer-policy", HeaderValue::from_static("same-origin"));
+                }
+                if !response.headers().contains_key("content-security-policy") {
+                    response.headers_mut().insert(
+                        "content-security-policy",
+                        HeaderValue::from_static(content_policy),
+                    );
+                }
+                // Browsers keep HTTPS for this host for a year; they ignore the header on plain
+                // HTTP and on IP addresses, so a direct-address check is unaffected.
+                add_hsts(response.headers_mut(), secure);
+                response
+            }
+        }))
+        .with_state(app)
 }
 
 /// Adds `Strict-Transport-Security` on secure deployments only, so a plain-HTTP deployment

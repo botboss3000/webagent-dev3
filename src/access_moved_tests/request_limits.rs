@@ -7,7 +7,7 @@ use crate::*;
 use webagent_app_access::request_limits::*;
 #[cfg(test)]
 mod tests {
-    use super::{counted_by_address, stream_slot, user_lane, STREAMS_PER_USER};
+    use super::{address_lane, counted_by_address, stream_slot, user_lane, STREAMS_PER_USER};
     #[test]
     fn open_streams_are_capped_per_user_and_freed_on_drop() {
         let held: Vec<_> = (0..STREAMS_PER_USER)
@@ -38,6 +38,14 @@ mod tests {
         ] {
             assert!(!counted_by_address(path), "{path}");
         }
+    }
+    #[test]
+    fn websites_on_the_browser_page_do_not_use_up_the_apps_requests() {
+        assert_eq!(
+            address_lane("/api/v3/browser/page/hop"),
+            ("browser-page", 10)
+        );
+        assert_eq!(address_lane("/api/v3/browser/sites"), ("api", 1));
     }
     use axum::http::Method;
     #[test]

@@ -154,6 +154,9 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
 - **Firefox** extensions cannot send real mouse or touch input or imitate a phone. Such actions are refused clearly
   there; Chrome comes first.
 
+- **A third browser, in the app itself.** The Browser page ([browser-page.md](../browser-page.md)) is a browser the person
+  uses in their own tab. Planned next: the agent's tools drive it too, as a third choice beside server and own.
+
 ## Order
 
 1. Reliable extension: notice a covered control, wait for the page to change, report what changed, use tabs a link opened.

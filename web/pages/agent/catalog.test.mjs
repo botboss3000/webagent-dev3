@@ -7,7 +7,7 @@ const catalog=JSON.parse(await fs.readFile(new URL('./catalog.json',import.meta.
 async function load(value){globalThis.fetch=async()=>({ok:true,json:async()=>value});return loadAgentPages();}
 test('typed catalog separates configuration from common pages',async()=>{
  const pages=await load(catalog);
- assert.deepEqual(pages.filter(p=>p.type==='agent_configuration').map(p=>p.id),['dashboard','chat-designer','agent-models','abilities','connections','embedding','members','artifacts','permissions-actions']);
+ assert.deepEqual(pages.filter(p=>p.type==='agent_configuration').map(p=>p.id),['dashboard','chat-designer','agent-models','abilities','connections','embedding','members','artifacts','browser','permissions-actions']);
  // Everyone with the agent sees its Dashboard (what it shows depends on who looks); these are the managers'.
  assert.equal(pages.find(p=>p.id==='dashboard').operator,undefined);
  for(const id of ['chat-designer','agent-models','abilities','connections','embedding','members'])assert.equal(pages.find(p=>p.id===id).operator,true,id);
@@ -22,6 +22,9 @@ test('operator pages show only to managers; the Dashboard is the landing page',a
  assert.equal(agentPageAllowed(members,{canManage:false}),false);
  assert.equal(agentPageAllowed(members,undefined),false);
  assert.equal(agentPageAllowed(artifacts,{canManage:false}),true);
+ const browser=pages.find(p=>p.id==='browser');
+ assert.equal(agentPageAllowed(browser,{canManage:true}),false,'Browser Control off');
+ assert.equal(agentPageAllowed(browser,{canManage:false,browserControl:true}),true);
  assert.equal(landingPage(pages).id,'dashboard');
  assert.equal(landingPage(pages.filter(p=>p.id!=='dashboard')).id,'chat-designer');
 });

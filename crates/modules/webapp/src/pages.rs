@@ -39,6 +39,20 @@ fn asset(folder: &Path, base: &str, name: &str) -> Result<String, String> {
     Ok(format!("{base}/{name}"))
 }
 
+/// The worker of the browser on an agent's Browser page (docs/browser-page.md).
+const BROWSER_WORKER: &str = "/web/pages/agent/browser/worker.js";
+
+/// The `content-security-policy` of a file. A worker has the policy of its own file, so only the
+/// browser's worker may start WebAssembly, and it may reach nothing but this app.
+#[must_use]
+pub fn content_policy(path: &str) -> &'static str {
+    if path == BROWSER_WORKER {
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+    } else {
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    }
+}
+
 /// The folder under `web/` whose files only signed-in administrators get.
 pub const WEB_ADMINISTRATOR_FOLDER: &str = "admin";
 

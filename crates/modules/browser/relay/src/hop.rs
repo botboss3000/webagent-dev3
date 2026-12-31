@@ -1,0 +1,364 @@
+//! One request to a website. The browser sends a 4-byte length, a JSON description and the body;
+//! it gets back a 4-byte length, a JSON description (the status and headers, or why it failed) and
+//! the body as the website sent it, still packed.
+use crate::limiter::{shared, Limiter, Place};
+use crate::{address, admitted, Caller};
+use axum::body::{Body, Bytes};
+use axum::extract::Extension;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use reqwest::header::{HeaderName, HeaderValue};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tokio::time::Instant;
+use webagent_browser::limits::Limits;
+
+/// The largest answer passed on, the wait for its first part, and the time for all of it.
+const MAX_ANSWER: usize = 24 * 1024 * 1024;
+const FIRST: Duration = Duration::from_secs(20);
+const TOTAL: Duration = Duration::from_secs(60);
+
+/// Request headers that belong to one connection, or that are set here.
+const NOT_SENT: [&str; 12] = [
+    "host",
+    "connection",
+    "content-length",
+    "transfer-encoding",
+    "keep-alive",
+    "upgrade",
+    "accept-encoding",
+    "te",
+    "trailer",
+    "expect",
+    "proxy-authorization",
+    "proxy-connection",
+];
+/// Answer headers that belong to one connection.
+const NOT_PASSED: [&str; 7] = [
+    "connection",
+    "keep-alive",
+    "transfer-encoding",
+    "content-length",
+    "proxy-authenticate",
+    "upgrade",
+    "trailer",
+];
+
+#[derive(Deserialize)]
+pub(crate) struct Ask {
+    pub(crate) method: String,
+    pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) headers: Vec<(String, String)>,
+    /// The packings the person's browser can undo.
+    #[serde(default)]
+    pub(crate) encodings: String,
+}
+
+/// The description and the body of a request; `None` when it is not one.
+fn unwrap(packet: &Bytes) -> Option<(Ask, Bytes)> {
+    let length: [u8; 4] = packet.get(..4)?.try_into().ok()?;
+    let end = usize::try_from(u32::from_be_bytes(length))
+        .ok()?
+        .checked_add(4)?;
+    let ask = serde_json::from_slice(packet.get(4..end)?).ok()?;
+    Some((ask, packet.slice(end..)))
+}
+
+/// `about` with its length in front.
+pub(crate) fn frame(about: &Value) -> Vec<u8> {
+    let text = about.to_string();
+    let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
+    let mut packet = length.to_be_bytes().to_vec();
+    packet.extend_from_slice(text.as_bytes());
+    packet
+}
+
+fn packet(body: Body) -> Response {
+    ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
+}
+
+fn failed(why: &str) -> Response {
+    packet(Body::from(frame(&json!({"error": why}))))
+}
+
+/// The kind of `error` in one word; its own text names the address.
+pub(crate) fn problem(error: &reqwest::Error) -> &'static str {
+    let mut source = std::error::Error::source(error);
+    let mut connection = false;
+    while let Some(cause) = source {
+        match cause.downcast_ref::<address::NoAddress>() {
+            Some(address::NoAddress::Private) => return "blocked",
+            Some(address::NoAddress::Unknown) => return "dns",
+            None => {}
+        }
+        connection |= cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|cause| cause.raw_os_error().is_some());
+        source = cause.source();
+    }
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() && !connection {
+        "tls"
+    } else {
+        "connect"
+    }
+}
+
+/// The app's own hosts, which this browser never opens: a page of the app here would be the app
+/// inside itself, and its requests would come back to this relay.
+pub(crate) fn own_hosts() -> Vec<String> {
+    webagent_browser::blocked_hosts(&webagent_configuration::brand::public_origin())
+}
+
+/// The headers of `ask` that are sent on; a malformed one is left out.
+fn sent(ask: &Ask, empty: bool) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    for (name, value) in &ask.headers {
+        let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) else {
+            continue;
+        };
+        if !NOT_SENT.contains(&name.as_str()) {
+            headers.append(name, value);
+        }
+    }
+    let packings: Vec<&str> = ask
+        .encodings
+        .split(',')
+        .map(str::trim)
+        .filter(|name| matches!(*name, "gzip" | "deflate" | "br"))
+        .collect();
+    let packings = if packings.is_empty() {
+        "identity".to_owned()
+    } else {
+        packings.join(", ")
+    };
+    if let Ok(value) = HeaderValue::from_str(&packings) {
+        headers.insert(header::ACCEPT_ENCODING, value);
+    }
+    if empty && matches!(ask.method.as_str(), "POST" | "PUT" | "PATCH") {
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
+    }
+    headers
+}
+
+/// The answer's headers as pairs of text, each byte one letter, as browsers read them.
+fn passed(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(name, _)| !NOT_PASSED.contains(&name.as_str()))
+        .map(|(name, value)| {
+            let value = value.as_bytes().iter().map(|byte| char::from(*byte));
+            (name.to_string(), value.collect())
+        })
+        .collect()
+}
+
+pub(crate) async fn hop(
+    Extension(app): Caller,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, webagent_host_core::ApiError> {
+    let user = admitted(&app, &headers).await?;
+    let limiter = shared();
+    let Some(place) = limiter.place(&user, None) else {
+        return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+    };
+    let Some((mut ask, body)) = unwrap(&body) else {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    };
+    ask.method.make_ascii_uppercase();
+    let Ok(url) = ask.url.parse::<reqwest::Url>() else {
+        return Ok(failed("blocked"));
+    };
+    if !address::allowed(&url, &own_hosts()) {
+        return Ok(failed("blocked"));
+    }
+    let limits = Limits::live().page;
+    let Some(wait) = limiter.ask(&user, url.host_str().unwrap_or(""), &limits) else {
+        return Ok(failed("limit"));
+    };
+    if !wait.is_zero() {
+        tokio::time::sleep(wait).await;
+    }
+    let Some(client) = address::client() else {
+        return Ok(failed("connect"));
+    };
+    limiter.spent(&user, body.len());
+    Ok(exchange(client, url, &ask, body, limiter.clone(), user, place).await)
+}
+
+/// Sends the request and passes the answer on as it arrives. The person's place is held, and the
+/// website's connection kept, until the answer ended or the person's browser went away.
+pub(crate) async fn exchange(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    ask: &Ask,
+    body: Bytes,
+    limiter: Limiter,
+    user: String,
+    place: Place,
+) -> Response {
+    let method = match ask.method.as_str() {
+        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" => {
+            reqwest::Method::from_bytes(ask.method.as_bytes())
+        }
+        _ => return failed("blocked"),
+    };
+    let Ok(method) = method else {
+        return failed("blocked");
+    };
+    let end = Instant::now() + TOTAL;
+    let mut request = client
+        .request(method, url)
+        .headers(sent(ask, body.is_empty()));
+    if !body.is_empty() {
+        request = request.body(body);
+    }
+    let answer = match tokio::time::timeout(FIRST, request.send()).await {
+        Err(_) => return failed("timeout"),
+        Ok(Err(error)) => return failed(problem(&error)),
+        Ok(Ok(answer)) => answer,
+    };
+    if answer
+        .content_length()
+        .is_some_and(|length| length > MAX_ANSWER as u64)
+    {
+        return failed("limit");
+    }
+    let about = json!({"status": answer.status().as_u16(), "headers": passed(answer.headers())});
+    let first = Bytes::from(frame(&about));
+    let state = (Some(first), answer, 0_usize, limiter, user, place);
+    packet(Body::from_stream(futures_util::stream::try_unfold(
+        state,
+        move |(first, mut answer, got, limiter, user, place)| async move {
+            if let Some(first) = first {
+                return Ok(Some((first, (None, answer, got, limiter, user, place))));
+            }
+            let part = tokio::time::timeout_at(end, answer.chunk())
+                .await
+                .map_err(|_| std::io::Error::other("no complete answer in time"))?
+                .map_err(|_| std::io::Error::other("the answer broke off"))?;
+            let Some(part) = part else {
+                return Ok(None);
+            };
+            limiter.spent(&user, part.len());
+            let got = got + part.len();
+            if got > MAX_ANSWER {
+                return Err(std::io::Error::other("the answer is too long"));
+            }
+            Ok(Some((part, (None, answer, got, limiter, user, place))))
+        },
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn wrap(ask: &Value, body: &[u8]) -> Bytes {
+        let mut packet = frame(ask);
+        packet.extend_from_slice(body);
+        packet.into()
+    }
+
+    /// Sends `ask` to a website on this computer that answers `answer`; gives back what the
+    /// website saw and what the person's browser gets.
+    async fn exchanged(ask: Value, body: &[u8], answer: &'static [u8]) -> (String, Value, Vec<u8>) {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = server.local_addr().unwrap();
+        let seen = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            stream.write_all(answer).await.unwrap();
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        let client = address::builder()
+            .resolve("site.example", to)
+            .build()
+            .unwrap();
+        let (ask, body) = unwrap(&wrap(&ask, body)).unwrap();
+        let limiter = Limiter::default();
+        let place = limiter.place("a", None).unwrap();
+        let url = format!("http://site.example:{}/x", to.port());
+        let response = exchange(
+            &client,
+            url.parse().unwrap(),
+            &ask,
+            body,
+            limiter,
+            "a".into(),
+            place,
+        )
+        .await;
+        let got = axum::body::to_bytes(response.into_body(), 10_000)
+            .await
+            .unwrap();
+        let length = u32::from_be_bytes(got[..4].try_into().unwrap()) as usize;
+        let about = serde_json::from_slice(&got[4..4 + length]).unwrap();
+        (seen.await.unwrap(), about, got[4 + length..].to_vec())
+    }
+
+    #[tokio::test]
+    async fn a_request_goes_on_and_the_answer_comes_back_as_sent() {
+        let ask = json!({"method":"GET","url":"","encodings":"gzip, br, evil\r\nx: y","headers":[
+            ["user-agent","tinybrowser"],["cookie","a=1"],["host","other"],["connection","close"],
+            ["bad name","x"],["x-split","a\r\nb: c"]]});
+        let (seen, about, body) = exchanged(
+            ask,
+            b"",
+            b"HTTP/1.1 302 Found\r\nlocation: /next\r\nset-cookie: a=1\r\nset-cookie: b=2\r\ncontent-encoding: gzip\r\ncontent-length: 3\r\n\r\n\x1f\x8b\x00",
+        )
+        .await;
+        assert!(seen.starts_with("GET /x HTTP/1.1\r\n"), "{seen}");
+        for line in [
+            "user-agent: tinybrowser\r\n",
+            "cookie: a=1\r\n",
+            "accept-encoding: gzip, br\r\n",
+            "host: site.example:",
+        ] {
+            assert!(seen.contains(line), "{line} in {seen}");
+        }
+        assert!(!seen.contains("other") && !seen.contains("x-split") && !seen.contains("evil"));
+        assert_eq!(about["status"], 302);
+        let headers = about["headers"].as_array().unwrap();
+        assert!(headers.contains(&json!(["set-cookie", "a=1"])));
+        assert!(headers.contains(&json!(["set-cookie", "b=2"])));
+        assert!(headers.contains(&json!(["content-encoding", "gzip"])));
+        assert_eq!(body, b"\x1f\x8b\x00");
+    }
+
+    #[tokio::test]
+    async fn a_form_is_sent_with_its_body() {
+        let ask = json!({"method":"POST","url":"","headers":[["content-type","text/plain"]]});
+        let (seen, about, body) = exchanged(
+            ask,
+            b"hello",
+            b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n",
+        )
+        .await;
+        assert!(seen.contains("content-length: 5") && seen.ends_with("hello"));
+        assert_eq!((about["status"].as_u64(), body.len()), (Some(200), 0));
+    }
+
+    #[test]
+    fn a_broken_packet_is_not_a_request() {
+        for packet in [
+            &b""[..],
+            b"\0\0",
+            b"\0\0\0\x09{}",
+            b"\xff\xff\xff\xff{}",
+            b"\0\0\0\x02{}",
+        ] {
+            assert!(unwrap(&Bytes::from_static(packet)).is_none());
+        }
+    }
+}

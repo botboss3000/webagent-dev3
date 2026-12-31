@@ -56,6 +56,9 @@ const PATHS = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   // A panel with its sidebar: rounded outline, divider a third of the way in. Opens the sidebar.
   sidebar: '<rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M9.5 3v18"/>',
+  // Lucide's app-window: an agent's Browser page.
+  'app-window': '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4M2 8h20M6 4v4"/>',
+  'arrow-right': '<path d="M5 12h14M12 5l7 7-7 7"/>',
   'arrow-left': '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   'chevron-left': '<path d="M15 6l-6 6 6 6"/>',

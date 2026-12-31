@@ -419,6 +419,10 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/browser/link"),
     public("/api/v3/browser/next"),
     public("/api/v3/browser/result"),
+    // The Browser page: signed-in people only, with their agent (docs/browser-page.md).
+    none("/api/v3/browser/page/engine/{name}"),
+    none("/api/v3/browser/page/hop"),
+    none("/api/v3/browser/page/socket"),
     none("/api/v3/browser/site-request"),
     none("/api/v3/browser/sites"),
     none("/api/v3/browser/sites/{id}"),

@@ -21,8 +21,12 @@ export async function loadAgentPages() {
   return [...catalog.pages].sort((a, b) => (a.order || 0) - (b.order || 0));
 }
 
-/** Whether `agent` (a roster entry) shows `page`: operator pages only to the agent's managers. */
-export const agentPageAllowed = (page, agent) => agent?.canManage === true || !page.operator;
+/**
+ * Whether `agent` (a roster entry) shows `page`: operator pages only to the agent's managers, and a
+ * page that needs an ability only to people who have it there, managers included.
+ */
+export const agentPageAllowed = (page, agent) => (agent?.canManage === true || !page.operator)
+  && (page.ability !== 'browser_control' || agent?.browserControl === true);
 
 /** The page an agent opens on when none is named: its Dashboard, else the first allowed one. */
 export const landingPage = (pages) => pages.find((page) => page.id === 'dashboard') || pages[0];

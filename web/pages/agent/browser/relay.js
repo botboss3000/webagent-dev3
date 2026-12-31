@@ -1,0 +1,199 @@
+// The way out of the browser (worker.js): a web page may not read other websites, so every request
+// and live connection goes through the app's server (docs/browser-page.md), which passes the bytes
+// on unread. Unpacking, cookies and redirects are done here and in the engine.
+
+const HOP = '/api/v3/browser/page/hop';
+const SOCKET = '/api/v3/browser/page/socket';
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** The packings this browser can undo; websites are offered no others. */
+const ENCODINGS = [['gzip', 'gzip'], ['deflate', 'deflate'], ['br', 'brotli']].filter(([, format]) => {
+  try { new DecompressionStream(format); return true; } catch { return false; }
+}).map(([name]) => name).join(', ');
+
+export const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
+const bare = (url) => url.split('#')[0];
+/** Remembers the newest 200 entries only. */
+const note = (map, key, value) => {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 200) map.delete(map.keys().next().value);
+};
+
+async function unpack(data, name) {
+  const formats = name === 'deflate' ? ['deflate', 'deflate-raw'] : [name === 'br' ? 'brotli' : name.replace('x-', '')];
+  let problem;
+  for (const format of formats) {
+    try {
+      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream(format));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    } catch (error) { problem = error; }
+  }
+  throw problem;
+}
+
+/**
+ * The network of one browser. `agent` names whose page this is; `onVisit(url, headers, bytes, type)`
+ * sees each page a website answers and returns true when it kept it as a file instead; `onRefused()`
+ * hears that the app itself no longer lets this person browse here; `log(text)` keeps a line.
+ */
+export function createRelay({ agent, onVisit, onRefused, log }) {
+  let token = '';
+  let reading = null;
+  let quietUntil = 0;
+  /** What came back for each visited address: { method, status, problem }. */
+  const visits = new Map();
+  /** The browser name last sent to each website; its live connections use the same. */
+  const names = new Map();
+  let lastName = '';
+
+  /** Reads the sign-in's CSRF token; not again for 10 seconds after a read that found nothing new. */
+  function readToken() {
+    if (!reading && performance.now() < quietUntil) return Promise.resolve();
+    reading ??= fetch('/api/v3/auth/me', { cache: 'no-store' })
+      .then((answer) => (answer.ok ? answer.json() : {}))
+      .catch(() => ({}))
+      .then((me) => {
+        if (!me.csrf_token || me.csrf_token === token) quietUntil = performance.now() + 10_000;
+        token = me.csrf_token || token;
+        reading = null;
+      });
+    return reading;
+  }
+
+  /** One request to the app. A token changed elsewhere is read again and the request sent once more. */
+  async function send(path, type, body, signal) {
+    const attempt = () => fetch(path, {
+      method: 'POST', body, signal, cache: 'no-store',
+      headers: { 'content-type': type, 'x-browser-agent': agent, 'x-csrf-token': token },
+    });
+    if (!token) await readToken();
+    const used = token;
+    let answer = await attempt();
+    if (answer.status === 403 || answer.status === 401) {
+      if (token === used) await readToken();
+      if (token && token !== used) answer = await attempt();
+      if (answer.status === 403 || answer.status === 401) onRefused();
+    }
+    return answer;
+  }
+
+  /** The engine's `fetch`. */
+  async function relayFetch(input, init = {}) {
+    const url = typeof input === 'string' ? input : input.url ?? String(input);
+    const method = init.method || 'GET';
+    const listed = init.headers instanceof Headers || Array.isArray(init.headers);
+    const headers = listed ? [...init.headers] : Object.entries(init.headers ?? {});
+    const header = (name) => headers.find(([key]) => key.toLowerCase() === name)?.[1];
+    const body = init.body == null ? new Uint8Array() : new Uint8Array(await new Response(init.body).arrayBuffer());
+    const about = encoder.encode(JSON.stringify({ method, url, headers, encodings: ENCODINGS }));
+    const packet = new Uint8Array(4 + about.length + body.length);
+    new DataView(packet.buffer).setUint32(0, about.length);
+    packet.set(about, 4);
+    packet.set(body, 4 + about.length);
+    // The engine marks the opening of a page, unlike the page's own files, with this header.
+    const visit = header('upgrade-insecure-requests') !== undefined;
+    lastName = header('user-agent') ?? lastName;
+    if (visit) note(names, hostOf(url), lastName);
+    const fail = (problem) => {
+      if (visit) note(visits, bare(url), { method, status: 0, problem });
+      throw new TypeError(problem);
+    };
+    const answer = await send(HOP, 'application/octet-stream', packet, init.signal);
+    if (!answer.ok) fail(answer.status === 429 ? 'limit' : 'refused');
+    const bytes = new Uint8Array(await answer.arrayBuffer());
+    const start = 4 + new DataView(bytes.buffer).getUint32(0);
+    const meta = JSON.parse(decoder.decode(bytes.subarray(4, start)));
+    if (meta.error) fail(meta.error);
+    let data = bytes.subarray(start);
+    const packed = meta.headers.filter(([name]) => name === 'content-encoding').map(([, value]) => value.trim().toLowerCase()).join(',');
+    const list = new Headers();
+    for (const [name, value] of meta.headers) {
+      if (name === 'content-encoding') continue;
+      try { list.append(name, value); } catch { /* a malformed header is skipped */ }
+    }
+    if (data.length) {
+      for (const name of packed.split(',').map((part) => part.trim()).reverse()) {
+        if (name && name !== 'identity') data = await unpack(data, name);
+      }
+    }
+    if (visit) {
+      note(visits, bare(url), { method, status: meta.status, problem: '' });
+      // Kept as a file: "no content" leaves the page that is showing.
+      if (meta.status < 300 && data.length && onVisit(url, list, data)) return new Response(null, { status: 204 });
+    }
+    const empty = [101, 204, 205, 304].includes(meta.status) || !data.length;
+    const response = new Response(empty ? null : data, { status: meta.status });
+    // A Response hides Set-Cookie from scripts, but the engine keeps the cookies, so it gets the plain list.
+    Object.defineProperty(response, 'headers', { value: list });
+    Object.defineProperty(response, 'url', { value: url });
+    return response;
+  }
+
+  /**
+   * A website's live connection. The app is told where to in an ordinary request, answers with a
+   * ticket for one use, and then only passes bytes. Opened straight from here instead, a website
+   * could reach the person's own network.
+   */
+  class RelaySocket extends EventTarget {
+    #real;
+    #state = 0;
+    #type = 'arraybuffer';
+    #ended = false;
+
+    constructor(url, { protocols, origin, cookie }) {
+      super();
+      this.#open(url, protocols, origin, cookie).catch((error) => {
+        log('Live connection: ' + error.message);
+        this.#over(false, 1006, '');
+      });
+    }
+
+    async #open(url, protocols, origin, cookie) {
+      const name = names.get(hostOf(origin)) || lastName;
+      const answer = await send(SOCKET, 'application/json', JSON.stringify({ url, origin, cookie: cookie ?? '', agent: name }));
+      if (!answer.ok) throw new Error('refused (' + answer.status + ')');
+      const { ticket } = await answer.json();
+      if (this.#ended) return;
+      const at = new URL(SOCKET + '?ticket=' + ticket, self.location.href);
+      at.protocol = at.protocol.replace('http', 'ws');
+      const real = new WebSocket(at, [...protocols]);
+      this.#real = real;
+      real.binaryType = this.#type;
+      real.onopen = () => { this.#state = 1; this.dispatchEvent(new Event('open')); };
+      real.onmessage = ({ data }) => this.dispatchEvent(new MessageEvent('message', { data }));
+      real.onerror = () => { if (this.#state) this.dispatchEvent(new Event('error')); };
+      real.onclose = (event) => this.#over(event.wasClean, event.code, event.reason);
+    }
+
+    #over(wasClean, code, reason) {
+      if (this.#ended) return;
+      this.#ended = true;
+      if (!this.#state) this.dispatchEvent(new Event('error'));
+      this.#state = 3;
+      this.dispatchEvent(new CloseEvent('close', { wasClean, code, reason }));
+    }
+
+    get readyState() { return this.#state; }
+    get protocol() { return this.#real?.protocol ?? ''; }
+    get extensions() { return this.#real?.extensions ?? ''; }
+    get binaryType() { return this.#type; }
+    set binaryType(type) { this.#type = type; if (this.#real) this.#real.binaryType = type; }
+    send(data) { this.#real.send(data); }
+
+    close(code, reason) {
+      if (this.#ended || this.#state === 2) return;
+      if (!this.#state) { this.#real?.close(); this.#over(false, 1006, ''); return; }
+      this.#state = 2;
+      if (code === undefined || code === 1000 || (code >= 3000 && code < 5000)) this.#real.close(code, reason);
+      else this.#real.close();
+    }
+  }
+
+  return {
+    fetch: relayFetch,
+    webSocket: (url, handshake) => new RelaySocket(url, handshake),
+    visited: (url) => visits.get(bare(url)),
+  };
+}

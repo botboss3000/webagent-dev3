@@ -1,0 +1,92 @@
+// The browser's way out (relay.js) and its files (files.js), with a made-up app server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import { createRelay } from './relay.js';
+import { fileName, handOver, safeName } from './files.js';
+
+const frame = (about, body = '') => {
+  const text = Buffer.from(JSON.stringify(about));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(text.length);
+  return Buffer.concat([length, text, Buffer.from(body)]);
+};
+
+/** A relay whose app server accepts `state.token` and answers `state.answer`. */
+function made() {
+  const state = { token: 'one', answer: frame({ status: 200, headers: [] }), asked: [], tokenReads: 0, refused: 0, visits: [] };
+  globalThis.fetch = async (path, { headers, body } = {}) => {
+    if (path === '/api/v3/auth/me') { state.tokenReads++; return Response.json({ csrf_token: state.token }); }
+    if (headers['x-csrf-token'] !== state.token || state.off) return new Response('{}', { status: 403 });
+    const length = Buffer.from(body).readUInt32BE(0);
+    state.asked.push({ agent: headers['x-browser-agent'], ...JSON.parse(Buffer.from(body).subarray(4, 4 + length)), body: Buffer.from(body).subarray(4 + length).toString() });
+    return new Response(state.answer);
+  };
+  const relay = createRelay({
+    agent: 'helper', log() {}, onRefused: () => { state.refused++; },
+    onVisit: (url, headers) => { state.visits.push(url); return Boolean(fileName(url, headers)); },
+  });
+  return { state, relay };
+}
+const VISIT = [['upgrade-insecure-requests', '1'], ['user-agent', 'tinybrowser']];
+
+test('a request carries its agent, headers and body, and the answer is unpacked', async () => {
+  const { state, relay } = made();
+  state.answer = frame({ status: 200, headers: [['content-encoding', 'gzip'], ['set-cookie', 'a=1'], ['bad name', 'x']] }, gzipSync('hello'));
+  const answer = await relay.fetch('https://site.example/a', { method: 'POST', headers: { 'x-a': 'b' }, body: 'sent' });
+  assert.equal(await answer.text(), 'hello');
+  assert.equal(answer.headers.get('set-cookie'), 'a=1');
+  assert.equal(answer.headers.has('content-encoding'), false);
+  const [{ agent, method, url, headers, body, encodings }] = state.asked;
+  assert.deepEqual([agent, method, url, headers, body], ['helper', 'POST', 'https://site.example/a', [['x-a', 'b']], 'sent']);
+  assert.match(encodings, /gzip/);
+  assert.deepEqual(state.visits, [], 'not a visit');
+});
+
+test('a token changed elsewhere is read again; after a real refusal it is not read over and over', async () => {
+  const { state, relay } = made();
+  await relay.fetch('https://site.example/');
+  state.token = 'two';
+  await relay.fetch('https://site.example/');
+  assert.deepEqual([state.asked.length, state.tokenReads, state.refused], [2, 2, 0]);
+  state.off = true;
+  for (let i = 0; i < 5; i++) await assert.rejects(relay.fetch('https://site.example/'), /refused/);
+  assert.equal(state.tokenReads, 3);
+  assert.equal(state.refused, 5);
+});
+
+test('a visit is remembered with its status or its problem', async () => {
+  const { state, relay } = made();
+  state.answer = frame({ status: 403, headers: [] }, 'no');
+  assert.equal((await relay.fetch('https://site.example/a#part', { headers: VISIT })).status, 403);
+  assert.deepEqual(relay.visited('https://site.example/a'), { method: 'GET', status: 403, problem: '' });
+  state.answer = frame({ error: 'dns' });
+  await assert.rejects(relay.fetch('https://gone.example/', { headers: VISIT }));
+  assert.equal(relay.visited('https://gone.example/').problem, 'dns');
+});
+
+test('a visit that answers with a file leaves the page that is showing', async () => {
+  const { state, relay } = made();
+  state.answer = frame({ status: 200, headers: [['content-disposition', 'attachment; filename="a.pdf"']] }, 'DATA');
+  const answer = await relay.fetch('https://site.example/get', { headers: VISIT });
+  assert.equal(answer.status, 204);
+});
+
+test('file names are safe and only files are files', () => {
+  const name = (headers, url = 'https://site.example/dir/report.zip') => fileName(url, new Headers(headers));
+  assert.equal(name({ 'content-type': 'text/html' }), '');
+  assert.equal(name({}), '');
+  assert.equal(name({ 'content-type': 'application/zip' }), 'report.zip');
+  assert.equal(name({ 'content-type': 'text/html', 'content-disposition': "attachment; filename*=UTF-8''na%C3%AFve.txt" }), 'naïve.txt');
+  assert.equal(name({ 'content-disposition': 'attachment; filename="../../x\\y.sh"' }), '_.._x_y.sh');
+  assert.equal(safeName('a\u202egpj.exe'), 'a_gpj.exe');
+  assert.equal(safeName('...'), 'download');
+});
+
+test('a page hands over at most five files in ten seconds', () => {
+  const file = JSON.stringify({ name: 'made.txt', data: Buffer.from('made here').toString('base64') });
+  assert.equal(handOver('not json'), null);
+  const got = Array.from({ length: 6 }, () => handOver(file)).filter(Boolean);
+  assert.equal(got.length, 4);
+  assert.equal(Buffer.from(got[0].bytes).toString(), 'made here');
+});

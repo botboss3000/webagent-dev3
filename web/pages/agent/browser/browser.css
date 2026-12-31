@@ -1,0 +1,64 @@
+/* The Browser page (page.js): the browser fills the content area, above it its bar and tabs, below
+   it files and messages. */
+.content-body:has(.agent-browser),
+#tab-agents.agent-page:has(.agent-browser),
+#agents-detail-panel:has(.agent-browser),
+.agent-page-body:has(.agent-browser) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.content-body:has(.agent-browser) { overflow: hidden; }
+#tab-agents.agent-page:has(.agent-browser) { display: flex !important; } /* over page-compat.css */
+#tab-agents.agent-page:has(.agent-browser),
+#agents-detail-panel:has(.agent-browser),
+.agent-page-body:has(.agent-browser) { flex: 1; }
+.agent-browser {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+.agent-browser-bar { display: flex; align-items: center; gap: 4px; margin: 0; }
+.agent-browser-bar .ac-input { flex: 1; min-width: 0; }
+.agent-browser-bar .btn, .agent-browser-tab .btn-icon { flex: none; }
+@media (max-width: 500px) {
+  .agent-browser-bar { gap: 0; }
+  .agent-browser-bar > [aria-label="Forward"]:disabled { display: none; } /* room for the address */
+}
+.agent-browser-tabs { display: flex; gap: 8px; overflow-x: auto; }
+.agent-browser-tabs[hidden], .agent-browser-files[hidden] { display: none; }
+.agent-browser-tab { display: flex; flex: none; align-items: center; }
+.agent-browser-tab > .btn:first-child { display: block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-browser-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border);
+  border-radius: 12px;
+  background: #fff; /* a website's own paper, in either theme */
+}
+.agent-browser-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 0 0; touch-action: none; }
+.agent-browser-files { flex: none; max-height: 30%; overflow-y: auto; }
+.agent-browser-files .list-title { overflow-wrap: anywhere; }
+.agent-browser-files .list-control { display: flex; align-items: center; gap: 4px; }
+.agent-browser-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agent-browser-status { flex: 1; min-width: 160px; margin: 0; color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere; }
+.agent-browser-status.is-bad { color: var(--danger); }
+/* Takes the keyboard for the website; 16px keeps a phone from zooming in on it. */
+.agent-browser-typing {
+  position: absolute;
+  bottom: 48px;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  resize: none;
+}
+.agent-browser:has(.agent-browser-typing:focus-visible) .agent-browser-stage { outline: 2px solid var(--accent); outline-offset: 1px; }
