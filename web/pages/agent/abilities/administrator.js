@@ -1,7 +1,7 @@
 // Agent configuration is distinct from capability-level views; Rust enforces every save.
 import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
 import { blockRow, BRANCH_ICON, INFO_ICON } from './rows.js';
-import { createToggleRow, createSelectRow, createNumberRow, createLongTextRow } from '../../../components/config-rows/config-rows.js';
+import { createAddressRow, createToggleRow, createSelectRow, createNumberRow, createLongTextRow } from '../../../components/config-rows/config-rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
@@ -130,6 +130,9 @@ function buildManifestSettings({ ability, data, request, scope, levelId, status 
     } else if (item.type === 'select') {
       values[item.key] = markable(createSelectRow(panel, { ...options, value: value(item),
         options: (item.options || []).map(choice => [choice.value, choice.label]) }), ability, item.key).getValue();
+    } else if (item.type === 'text' && item.format === 'sites') {
+      values[item.key] = String(value(item) ?? '');
+      markable(createAddressRow(panel, { ...options, kind: 'site', value: values[item.key] }), ability, item.key);
     } else if (item.type === 'text') {
       values[item.key] = String(value(item) ?? '');
       markable(createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 }), ability, item.key);

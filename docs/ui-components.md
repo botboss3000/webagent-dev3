@@ -107,6 +107,10 @@ green when on and flat grey when it cannot be changed; a button with `role="swit
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list
 are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.
 
+A list of web addresses is `createAddressRow` (`config-rows.js`): a field for each, a + for the next, and
+`google.com` completed to `https://www.google.com` when its field is left (`web-address.js`). Never ask for addresses in
+one text box.
+
 A box to search or filter with is `createSearchField` (`web/components/search-field/search-field.js`): its
 magnifier, clear button and Escape are always the same. `page-search` is that field plus finding settings.
 

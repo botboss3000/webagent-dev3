@@ -2,7 +2,7 @@
 // websites (who may use it, and new guests a day, are on Members & Access); the code to add, the
 // layout and size (widget-layout.js) and the page triggers (docs/widget-triggers.md) show while it is
 // on. Every card's edits wait for the page's save pill, which saves them all.
-import {createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createAddressRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {copyText} from '../../../components/models/clipboard.js';
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
 import {linkPill, recordCard, recordFoot, recordsPage, settingCard} from '../../shared/settings-look/records.js';
@@ -10,7 +10,7 @@ import {createRowDraft} from '../../shared/settings-look/row-draft.js';
 import {createWidgetLayout} from './widget-layout.js';
 
 const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
-// The allowed websites: one address per line.
+// A list of addresses as the rows hold it: one per line.
 const lines = value => (Array.isArray(value) ? value : String(value || '').split(/\s+/)).filter(Boolean).join('\n');
 
 /** A text area row in a config list, for the shared row draft (createRowDraft). */
@@ -59,12 +59,12 @@ export async function renderEmbedding(host, request, {agentId}) {
   const read = () => ({enabled: embed.config.enabled === true, allowed_origins: lines(embed.config.allowed_origins), return_pages: lines(embed.config.return_pages)});
   const own = createRowDraft(read(), changed);
   own.add(createToggleRow, website.list, 'enabled', {title: 'Show the chat on websites', hint: 'Visitors chat with this agent there.'});
-  const origins = own.add(createAreaRow, website.list, 'allowed_origins', {title: 'Allowed websites', hint: 'One address per line.', rows: 3,
-    placeholder: 'https://example.com', clean: lines});
-  const pages = own.add(createAreaRow, website.list, 'return_pages', {title: 'Return pages', hint: 'Where people go on after they join a chat by a link made on that website. One page for each website, and it must show the chat. Without one they stay in the app.', rows: 2,
-    placeholder: 'https://example.com/help', clean: lines});
+  const origins = own.add(createAddressRow, website.list, 'allowed_origins', {title: 'Allowed websites',
+    hint: 'Type https:// first for a website without www.', onInvalid: changed, clean: lines});
+  const pages = own.add(createAddressRow, website.list, 'return_pages', {title: 'Return pages', hint: 'Where people go on after they join a chat by a link made on that website. One page for each website, and it must show the chat. Without one they stay in the app.',
+    kind: 'page', placeholder: 'example.com/help', onInvalid: changed, clean: lines});
   parts.push({
-    changes: own.changes, reset: own.reset, collect: own.collect, problems: () => pageProblems(own.now.return_pages, own.now.allowed_origins),
+    changes: own.changes, reset: own.reset, collect: own.collect, problems: () => [...own.refused().map(() => 'One of the addresses is not a web address.'), ...pageProblems(own.now.return_pages, own.now.allowed_origins)],
     async save() {
       if (!own.changes().length) return;
       embed = await request(scope, 'PUT', {expected_revision: embed.revision,

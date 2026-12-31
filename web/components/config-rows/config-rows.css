@@ -47,6 +47,12 @@ body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
   }
 }
 .cfr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A row of web addresses: a field each with its remove button, and the + under them. */
+.cfr-addresses { display: grid; gap: 6px; }
+.cfr-address { display: flex; align-items: center; gap: 4px; }
+.cfr-address > .ac-input { flex: 1 1 auto; width: auto; min-width: 0; margin-block: 0; }
+.cfr-address > .ac-input[aria-invalid="true"] { --field-border: var(--danger); }
+.cfr-address-add { margin-top: 6px; }
 /* A form's buttons sit together at the right by default; its message takes the free space on the left. */
 .cfr-form-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 12px; }
 .cfr-form-bar > .ac-input { flex: 0 1 260px; min-width: 0; }

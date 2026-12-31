@@ -15,6 +15,8 @@ import { _markSaving, _flashSaveCheck } from '../models/dom-utils.js';
 import { tipBadge } from '../tooltip/tooltip.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createRichTextEditor } from '../rich-text-editor/rich-text-editor.js';
+import { icon } from '../icon/icon.js';
+import { ADDRESSES } from './web-address.js';
 import { createSwitch, createSelect, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';
 
 const node = (tag, className = '', text = '') => {
@@ -245,6 +247,110 @@ export function createLongTextRow(list, {title, hint, tip, hover = true, value =
   control.append(editor.element);
   return {row, control: editor.element, editor, getValue: editor.getValue,
     setValue: next => { editor.setValue(next); saved = next; }, setDisabled: editor.setDisabled};
+}
+
+/** A row of web addresses: a field for each, a button that takes it away, and a + under them for the next.
+ *  A typed address is completed when its field is left (web-address.js): "google.com" becomes
+ *  "https://www.google.com". `kind` is 'website', 'page' or 'site' (ADDRESSES). The value is one text, as
+ *  saved: an address per line, without the fields that hold none; those say so and keep their text.
+ *  `control` is aria-invalid while there is such a field; onInvalid() runs when that changes. */
+export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'example.com', disabled = false,
+  onInvalid, key, form, onSave, draft} = {}) {
+  const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
+  const commit = saver({key, form, onSave, control, error, draft});
+  const as = ADDRESSES[kind];
+  const split = text => String(text ?? '').split(as.between).filter(Boolean);
+  const group = node('div', 'cfr-addresses');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', title);
+  let saved = value, given = value, off = disabled, timer = null;
+  const fields = () => [...group.querySelectorAll('.cfr-address > input')];
+  // An address nobody touched is saved as it was, whatever it is shown as.
+  const read = input => (input.value === input.dataset.shown ? input.dataset.saved : (shown => shown && as.save(shown))(as.complete(input.value)));
+  const wrong = input => Boolean(input.value.trim()) && !read(input);
+  const getValue = () => {
+    const all = [...new Set(fields().map(read).filter(Boolean))];
+    // The same addresses are the same text, however the saved one was written.
+    return [saved, given].find(text => JSON.stringify([...new Set(split(text))]) === JSON.stringify(all)) ?? all.join('\n');
+  };
+  const check = () => {
+    const bad = fields().filter(wrong), before = group.hasAttribute('aria-invalid');
+    for (const input of fields()) if (bad.includes(input)) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    if (bad.length) group.setAttribute('aria-invalid', 'true'); else group.removeAttribute('aria-invalid');
+    error.textContent = bad.length ? `“${bad[0].value.trim()}” is not a web address, so it isn’t saved.` : '';
+    if (before !== bad.length > 0) onInvalid?.();
+  };
+  const send = () => {
+    clearTimeout(timer);
+    const next = getValue();
+    if (next === saved && !form) return;
+    const previous = saved;
+    saved = next;
+    void commit(next, previous, setValue).then(() => { if (fields().some(wrong)) check(); });
+  };
+  const leave = input => {
+    const shown = as.complete(input.value);
+    if (shown && input.value !== input.dataset.shown) input.value = shown;
+    send();
+    check();
+  };
+  function add(text = '', after = null) {
+    const item = node('div', 'cfr-address'), input = node('input', 'ac-input'), away = node('button', 'btn btn-icon btn-quiet');
+    Object.assign(input, {type: 'text', inputMode: 'url', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, placeholder, disabled: off,
+      value: text && as.show(text)});
+    Object.assign(input.dataset, {saved: text, shown: input.value});
+    input.setAttribute('aria-label', title + ' address');
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(send, 700); });
+    input.addEventListener('blur', () => leave(input));
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); next(); } });
+    // Several pasted at once each get a field.
+    input.addEventListener('paste', event => {
+      const [first, ...rest] = split(event.clipboardData?.getData('text'));
+      if (!rest.length || input.value.trim()) return;
+      event.preventDefault();
+      input.value = first;
+      let last = item;
+      for (const one of rest) { last = add('', last); last.firstChild.value = one; leave(last.firstChild); }
+      leave(input);
+    });
+    away.type = 'button';
+    away.innerHTML = icon('close', 15);
+    away.title = 'Remove';
+    away.setAttribute('aria-label', 'Remove this address');
+    away.disabled = off;
+    away.addEventListener('click', event => {
+      requestTouchVibration(event);
+      const near = item.nextElementSibling || item.previousElementSibling;
+      item.remove();
+      (near || add()).firstChild.focus();
+      send();
+      check();
+    });
+    item.append(input, away);
+    if (after) after.after(item); else group.append(item);
+    return item;
+  }
+  // The next address: the empty field there is, or a new one.
+  const next = () => (fields().find(input => !input.value.trim()) || add().firstChild).focus();
+  const more = node('button', 'btn btn-icon cfr-address-add');
+  more.type = 'button';
+  more.innerHTML = icon('plus', 16);
+  more.title = 'Add an address';
+  more.setAttribute('aria-label', 'Add an address: ' + title);
+  more.disabled = off;
+  more.addEventListener('click', event => { requestTouchVibration(event); next(); });
+  function setValue(text) {
+    saved = given = text ?? '';
+    group.replaceChildren();
+    for (const one of split(saved)) add(one);
+    if (!group.childElementCount) add();
+    check();
+  }
+  control.append(group, more);
+  setValue(value);
+  if (form && key) form.set(key, value, true);
+  return {row, control: group, getValue, setValue,
+    setDisabled: next => { off = !!next; for (const part of control.querySelectorAll('input, button')) part.disabled = off; }};
 }
 
 /** A read-only text row (skills, prompt slots): the shared editor without its toolbar. */

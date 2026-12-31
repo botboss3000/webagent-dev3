@@ -50,17 +50,19 @@
         "key": "allow_sites",
         "label": "Allowed sites",
         "type": "text",
+        "format": "sites",
         "default": "",
         "max_length": 4000,
-        "hint": "Hosts separated by commas or new lines, for example example.com. Each covers its subdomains. An empty list allows no sites, the app's own address included."
+        "hint": "Each covers its subdomains: https://www.example.com is all of example.com. An empty list allows no sites, the app's own address included."
       },
       {
         "key": "block_sites",
         "label": "Blocked sites",
         "type": "text",
+        "format": "sites",
         "default": "",
         "max_length": 4000,
-        "hint": "Hosts the agent may never open, separated by commas or new lines; each covers its subdomains. Internal and private addresses are always blocked. In the person's own browser, with an extension older than 0.14.0, a blocked host also closes the hosts above it (blocking admin.example.com closes example.com there)."
+        "hint": "Sites the agent may never open; each covers its subdomains. Internal and private addresses are always blocked. In the person's own browser, with an extension older than 0.14.0, a blocked host also closes the hosts above it (blocking admin.example.com closes example.com there)."
       }
     ]
   },

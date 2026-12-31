@@ -38,6 +38,35 @@
   white-space: nowrap;
 }
 
+/* "Garden planner > Abilities": the owner's name shortens first; the page's only where it would leave no room for it. */
+.content-head-centre h1:has(> .content-head-page) {
+  display: flex;
+}
+
+.content-head-owner,
+.content-head-page {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content-head-page {
+  flex: 0 1 auto;
+  max-width: calc(100% - 4em);
+}
+
+.content-head-owner {
+  flex: 0 1000 auto;
+  color: var(--fg-3);
+}
+
+.content-head-into {
+  flex: none;
+  color: var(--fg-3);
+  white-space: pre;
+}
+
 /* The chat button: the same footprint and states as the shared sidebar button. */
 .content-head-btn {
   display: inline-flex;
