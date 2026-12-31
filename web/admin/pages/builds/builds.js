@@ -502,7 +502,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   }
   // One lane's carousel: the lane's name and count first, then a chip per running or waiting job (lanes.js).
   // The Host lane has its shield as `label` and the chips of its own (`chips`).
-  function laneCarousel({lane, items, label = null, chips = null}, total, keepScroll) {
+  function laneCarousel({lane, items, label = null, chips = null}, total) {
     const wrap = document.createElement('div');
     wrap.className = 'qstrip-wrap';
     const strip = document.createElement('div');
@@ -528,7 +528,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     strip.append(name, ...(chips || items.map(item => item.row ? idleChip(item.row) : queueChip({...item.group, main: item.job}, item.index, total))));
     wrap.append(strip);
     makeCarousel(strip);
-    requestAnimationFrame(() => { strip.scrollLeft = keepScroll; });
     return wrap;
   }
   const snapshotOf = job => jobProgress({main: job}, details.get(detailKey(job))).snapshot;
@@ -1212,10 +1211,26 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   // reason has been typed. The short wait after leaving the field lets a tap on a button land first.
   let redrawDue = false;
   const typing = () => Boolean(document.activeElement?.closest?.('.tp-control-ask input, .ha-approval input, .ha-approval select')) && list.contains(document.activeElement);
-  function redraw() {
-    if (typing()) redrawDue = true; else render();
+  // Nor between a press and its click: the button would be a new one by then, and the browser drops the click. A second is
+  // the most it waits, for a release that never comes (outside the window).
+  let pressTimer = null;
+  const drawDue = () => { if (redrawDue && !stopped && !typing() && !pressTimer) render(); };
+  const holdFor = ms => { clearTimeout(pressTimer); pressTimer = setTimeout(() => { pressTimer = null; drawDue(); }, ms); };
+  list.addEventListener('pointerdown', () => holdFor(1000), {signal: chipMenuEvents.signal, passive: true});
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => { if (pressTimer) holdFor(60); }, {signal: chipMenuEvents.signal, passive: true});
   }
-  list.addEventListener('focusout', () => setTimeout(() => { if (redrawDue && !stopped && !typing()) render(); }, 600));
+  // The click ends the wait before its button hears it: what the button itself draws shows at once.
+  window.addEventListener('click', () => {
+    if (!pressTimer) return;
+    clearTimeout(pressTimer);
+    pressTimer = null;
+    setTimeout(drawDue);
+  }, {signal: chipMenuEvents.signal, capture: true, passive: true});
+  function redraw() {
+    if (typing() || pressTimer) redrawDue = true; else render();
+  }
+  list.addEventListener('focusout', () => setTimeout(drawDue, 600));
   // Focus on a queue or Controls button of one card or Coming row, or on the nearest one still usable.
   function focusQueue(key, owner, nearest = true) {
     const usable = [...list.querySelectorAll('.tp-queue[data-for="' + CSS.escape(owner) + '"] button:not(:disabled)')];
@@ -1260,13 +1275,13 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   // task shows as that task: here while it waits for approval, else in the Broker lane. A task whose check runs meanwhile
   // stays where the check is, and its request stands here by itself.
   const hostRequests = () => [...host.waiting(), ...host.going()].filter(request => !(request.action === 'broker_install' && request.args?.task_id && [...(request.state === 'pending' ? [] : drawn.now.map(group => group.task_id)), ...drawn.coming.map(row => row.label)].includes(request.args.task_id)));
-  function hostLane(keepScroll) {
+  function hostLane() {
     const asks = production.live().filter(release => release.status === 'awaiting_approval'), building = production.live().filter(release => !asks.includes(release)), requests = hostRequests();
     const releaseChip = release => laneChip(production.chip(release, serverOffset()), 'Production release ' + production.chip(release).name), count = asks.length + requests.length + drawn.asking.length + building.length;
     const past = production.finished(), chips = [...asks.map(releaseChip), ...drawn.asking.map(idleChip), ...requests.map(request => laneChip(host.chip(request), 'Host action: ' + host.chip(request).name)), ...building.map(releaseChip), ...past.shown.map(releaseChip)];
     if (past.more) chips.push(moreChip('Show older production releases', () => production.showAll()));
     if (past.unavailable) chips.push(Object.assign(document.createElement('span'), {className: 'qnote', textContent: 'Production releases unavailable'}));
-    return laneCarousel({lane: {id: 'host', name: 'Host'}, items: [...Array(count)], label: host.label(count), chips}, count, keepScroll);
+    return laneCarousel({lane: {id: 'host', name: 'Host'}, items: [...Array(count)], label: host.label(count), chips}, count);
   }
   function hostCard(request) {
     const {root, draw} = host.card(request, {focus: focusQueue, onClose: () => closeCard(request.id)});
@@ -1790,15 +1805,15 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     // queued and the finished releases, most recent first. The Host lane always shows: its shield is the lock.
     const lanes = document.createElement('div');
     lanes.className = 'qlanes';
-    lanes.append(hostLane(laneScroll.get('host') || 0));
-    for (const row of rows) lanes.append(laneCarousel(row, now.length - settle - audits, laneScroll.get(row.lane.id) || 0));
-    if (stuck.length) lanes.append(laneCarousel({lane: {id: 'steward', name: 'Steward', unit: 'problem', about: 'What the build steward found stuck' + (steward.runs() ? '; it is working on it now' : '')}, items: stuck, chips: stuck.map(stuckChip)}, stuck.length, laneScroll.get('steward') || 0));
-    if (preview.ready()) lanes.append(laneCarousel({lane: {id: PREVIEW, name: 'Live preview', unit: 'task', panel: true, about: "Shows open tasks' page edits to you only"}, items: Array(preview.count()).fill(null), chips: preview.chips(all === PREVIEW ? openCard.at : null)}, 0, laneScroll.get(PREVIEW) || 0));
-    if (idle.length) lanes.append(laneCarousel({lane: {id: 'idle', name: 'Open tasks', unit: 'task', about: 'Tasks being written, ready to release or stopped; nothing of them runs or waits'}, items: idle, chips: idle.map(idleChip)}, idle.length, laneScroll.get('idle') || 0));
+    lanes.append(hostLane());
+    for (const row of rows) lanes.append(laneCarousel(row, now.length - settle - audits));
+    if (stuck.length) lanes.append(laneCarousel({lane: {id: 'steward', name: 'Steward', unit: 'problem', about: 'What the build steward found stuck' + (steward.runs() ? '; it is working on it now' : '')}, items: stuck, chips: stuck.map(stuckChip)}, stuck.length));
+    if (preview.ready()) lanes.append(laneCarousel({lane: {id: PREVIEW, name: 'Live preview', unit: 'task', panel: true, about: "Shows open tasks' page edits to you only"}, items: Array(preview.count()).fill(null), chips: preview.chips(all === PREVIEW ? openCard.at : null)}, 0));
+    if (idle.length) lanes.append(laneCarousel({lane: {id: 'idle', name: 'Open tasks', unit: 'task', about: 'Tasks being written, ready to release or stopped; nothing of them runs or waits'}, items: idle, chips: idle.map(idleChip)}, idle.length));
     if (recent.length) {
       const older = finished.length > recentShown || unlistedOlder().length;
       lanes.append(laneCarousel({lane: {id: 'recent', name: 'Recent', unit: 'release', about: 'Finished releases, newest first'}, items: recent,
-        chips: [...recent.map(item => (item.row ? idleChip(item.row) : recentChip(item))), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length, laneScroll.get('recent') || 0));
+        chips: [...recent.map(item => (item.row ? idleChip(item.row) : recentChip(item))), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length));
     }
     list.append(lanes);
     if (all === PREVIEW && preview.ready()) {
@@ -1823,6 +1838,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       list.append(note);
     }
     links.flush();
+    // At once, not in the next frame: a second redraw before that frame would keep the start of the lane as its place.
+    // After the cards: setting it lays the page out, and without them a reader far down the page would be moved up.
+    for (const strip of lanes.querySelectorAll('.qstrip')) strip.scrollLeft = laneScroll.get(strip.dataset.lane) || 0;
     if (queueKey) focusQueue(queueKey, queueOwner, false);
 
     const single = cards.length === 1 ? cards[0].group.task_id : null, first = single && openTaskOf(single);

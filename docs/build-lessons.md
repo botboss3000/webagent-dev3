@@ -142,7 +142,7 @@ hiding empty ones:
 - **Suggested** (candidates with at least `candidate_tasks`, default 3 from
   `scheduler-defaults.json`, different tasks): key, count, examples, and Write a lesson, Fixed
   another way and Ignore buttons.
-- **Missing, say sessions**: what answers named as missing in the last 30 days.
+- **Added or missing, say sessions**: hints that sessions added, or found missing, as their answers of the last 30 days say.
 - **Active**: hint, when it applies, a "may be outdated" line with the names that are gone, `shown` (hints given), the
   answers (`helped`, `not_needed` as "Didn't apply", `wrong`), `flags` (open) and review date, with Change and Retire buttons.
 - **Retired automatically**: lessons the broker retired, with the reason and a Bring back button. Lessons retired by a

@@ -10,7 +10,8 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 // reads at once; and a task the broker stops listing (released or abandoned) leaves no "Ready to release" card.
 // Without the time limit the second read hangs, `loading` stays true and no later read is ever sent.
 // Issue #405: Release claims takes the task's card away, so its result stays at the top of the list until dismissed.
-let released=false,posts=0;
+// A redraw between a press and its click must not take the button away: the measured steps are answered in between here.
+let released=false,posts=0,measured=()=>{},measuring;
 const answer=()=>({jobs:[],resources:{},leftovers:[],board:{notes:[]},synchronization:null,
  scheduler:{tasks:released?[]:[{label:'res-task-1',id:'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',state:'owned',scopes:['path:docs/a.md'],requested:[],revision:1,epoch:1,
   created:1,summary:'Result line fixture',session:'Owner chat'}]}});
@@ -20,6 +21,7 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply(answer());return;}
  if(url.pathname==='/api/v3/admin/builds/tasks/res-task-1/control'&&req.method==='POST'){posts++;released=true;reply({task_id:'res-task-1',status:'open',suspended:true});return;}
+ if(url.pathname==='/api/v3/admin/builds/scheduler'){await measuring;reply({phases:{}});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents:[],caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){reply({id:'build_audit',config:{},digest:'d'});return;}
  if(url.pathname.startsWith('/api/')){reply({});return;}
@@ -46,13 +48,13 @@ async function until(page,check,what){
  for(let i=0;i<200;i++){if(await page.evaluate(check))return;await new Promise(resolve=>setTimeout(resolve,50));}
  assert.fail('timed out waiting for '+what);
 }
-const press=async(page,selector)=>{const p=await page.evaluate(sel=>{const b=document.querySelector(sel);b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();
- const x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,hit:document.elementFromPoint(x,y)===b};},selector);assert.equal(p.hit,true,selector);await page.mouse.click(p.x,p.y);};
+const press=async(page,selector,between)=>{const p=await page.evaluate(sel=>{const b=document.querySelector(sel);b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();
+ const x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,hit:document.elementFromPoint(x,y)===b};},selector);assert.equal(p.hit,true,selector);await page.mouse.move(p.x,p.y);await page.mouse.down();await between?.();await page.mouse.up();};
 let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
  for(const mobile of[false,true]){
-  released=false;posts=0;
+  released=false;posts=0;measuring=new Promise(resolve=>{measured=resolve;});
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800}});
   await page.goto(base+'/fixture');
   await until(page,()=>Boolean(document.querySelector('.qchip[data-job="task:res-task-1"]')),'the task chip');
@@ -60,7 +62,7 @@ try{
   await until(page,()=>Boolean(document.querySelector('[data-card="task:res-task-1"] button[data-queue="controls"]')),'Controls');
   await press(page,'[data-card="task:res-task-1"] button[data-queue="controls"]');
   await until(page,()=>Boolean(document.querySelector('button[data-queue="do-release"]')),'Release claims');
-  await press(page,'button[data-queue="do-release"]');
+  await press(page,'button[data-queue="do-release"]',async()=>{measured();await new Promise(resolve=>setTimeout(resolve,300));});
   await until(page,()=>Boolean(document.querySelector('.tp-control-ask button[type=submit]')),'the confirmation');
   await press(page,'.tp-control-ask button[type=submit]');
   await until(page,()=>Boolean(document.querySelector('.bq-result'))&&!document.querySelector('[data-card="task:res-task-1"]'),'the result line with the card gone');

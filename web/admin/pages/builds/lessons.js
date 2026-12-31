@@ -1,7 +1,7 @@
 'use strict';
 // The Lessons row on the Builds page: hints the broker shows to builders when they are about to repeat a known
 // mistake. A collapsed row in the shared card of expandable rows, with administrator lists inside, empty ones hidden:
-// reported as wrong (open flags), suggested candidates, what sessions missed, active lessons, lessons the broker
+// reported as wrong (open flags), suggested candidates, what sessions added or missed, active lessons, lessons the broker
 // retired by itself, and released tasks that left hints unanswered. Every saved change edits
 // config/system/build-lessons.json through the administrator route; the broker re-reads the file without a build.
 // All build text is shown as plain text, never as HTML.
@@ -147,7 +147,7 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
   const lists = el('div', 'build-lessons-lists');
   const flaggedBox = listBox('flagged', 'Reported as wrong');
   const suggestedBox = listBox('suggested', 'Suggested');
-  const missingBox = listBox('missing', 'Missing, say sessions');
+  const missingBox = listBox('missing', 'Added or missing, say sessions');
   const activeBox = listBox('active', 'Active');
   const retiredBox = listBox('retired', 'Retired automatically');
   const unansweredBox = listBox('unanswered', 'Released without answers');

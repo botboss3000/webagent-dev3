@@ -79,6 +79,8 @@ try{
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto(base+'/fixture');
   await page.waitForSelector(chipSel('job-4'));
+  // The lane scrolls only once its styles are there; until then the chips run past the screen and a press misses them.
+  await until(page,()=>/auto|scroll/.test(getComputedStyle(document.querySelector('.qstrip[data-lane=full]')).overflowX)&&document.documentElement.scrollWidth<=screen.width,'the finished layout');
   await new Promise(resolve=>setTimeout(resolve,400));
   const cdp=mobile?await context.newCDPSession(page):null;
   const touch=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
@@ -93,6 +95,17 @@ try{
   };
   const letGo=()=>mobile?touch('touchEnd'):page.mouse.up();
   const before=async id=>{const at=await centre(page,id);return {x:Math.max(at.left+4,40),y:at.y};};
+
+  // Two redraws before the next frame leave a scrolled lane where it was.
+  const place=await page.evaluate(()=>{window.frames_=window.requestAnimationFrame;window.requestAnimationFrame=()=>0;const s=document.querySelector('.qstrip[data-lane=full]');s.style.maxWidth='200px';s.scrollLeft=60;return s.scrollLeft;});
+  for(let n=0;n<2;n++){
+   const old=await page.evaluateHandle(()=>document.querySelector('.qstrip[data-lane=full]'));
+   jobs[0].updated_at=now+n;await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+   await until(page,strip=>!strip.isConnected,'a redraw',old);
+  }
+  const kept=await page.evaluate(()=>{window.requestAnimationFrame=window.frames_;const s=document.querySelector('.qstrip[data-lane=full]');return {left:s.scrollLeft,most:s.scrollWidth-s.clientWidth};});
+  assert.ok(place>0,'the lane scrolls');
+  assert.equal(kept.left,Math.min(place,kept.most),'a redraw keeps the place of a lane');
 
   // The moves of a dragging finger stay with the chip: the shell's edge swipe listens there on the way down.
   await page.evaluate(()=>{window.leaked=0;document.addEventListener('touchmove',()=>{window.leaked++;},{capture:true});});
@@ -125,9 +138,12 @@ try{
 
   // Cancel moves nothing; neither does a drop beside its own place.
   calls.length=0;
+  // The computer is slow at the release: the click that follows is handled late and still opens no card.
   await grab('job-4',()=>before('job-1'));
+  await page.evaluate(()=>window.addEventListener('pointerup',()=>{const end=performance.now()+450;while(performance.now()<end);},{once:true}));
   await letGo();
   await page.waitForSelector(dialog);
+  assert.equal(await page.locator('#tab-builds .task-panel').count(),0,'a late click after a drop opens no card');
   await page.locator(dialog+' button',{hasText:/^Cancel$/}).click();
   await page.waitForFunction(()=>!document.querySelector('dialog.confirm-dialog'));
   await grab('job-4',own=>({x:own.x+15,y:own.y}));
@@ -174,6 +190,13 @@ try{
   await new Promise(resolve=>setTimeout(resolve,400));
   await page.locator(chipSel('job-3')).click();
   await page.waitForSelector('#tab-builds .task-panel');
+
+  // A redraw leaves a reader who has scrolled down into the card where they are.
+  const down=await page.evaluateHandle(()=>{const box=document.querySelector('#tab-builds');box.style.cssText='height:200px;overflow-y:auto';box.scrollTop=1e6;return {top:box.scrollTop,card:document.querySelector('#tab-builds .task-panel')};});
+  assert.ok(await down.evaluate(d=>d.top)>0,'the page scrolls');
+  jobs[0].updated_at=now+9;await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await until(page,d=>!d.card.isConnected,'a redraw with the card open',down);
+  assert.equal(await page.evaluate(()=>document.querySelector('#tab-builds').scrollTop),await down.evaluate(d=>d.top),'a redraw keeps the place in the page');
 
   // An older release audited on request: its card follows the next answer, though it was listed before.
   reset();

@@ -38,7 +38,7 @@ export function moveQuestion(name, effect, total, nameOf) {
 export function createChipDrag({list, line, menu, drop, ended}) {
   let press = null; // {chip, id, x, y, touch, pointer}
   let drag = null; // {ghost, to, timer, x, y}
-  let endedAt = 0;
+  let endedAt = -1000; // by the events' own clock: on a slow computer the click after a drop is handled late
   const waiting = id => line().some(job => job.job_id === id);
   const unmark = () => { for (const node of list.querySelectorAll('.drop-before,.drop-after')) node.classList.remove('drop-before', 'drop-after'); };
 
@@ -82,11 +82,11 @@ export function createChipDrag({list, line, menu, drop, ended}) {
     drag = {ghost, to: null, timer, x: 0, y: 0};
     follow(event);
   }
-  function finish(dropped) {
+  function finish(dropped, at = performance.now()) {
     if (!press) return;
     const {id, chip} = press, to = dropped ? drag?.to : null;
     if (drag) {
-      endedAt = Date.now();
+      endedAt = at;
       clearInterval(drag.timer);
       drag.ghost.remove();
       chip.classList.remove('dragging');
@@ -112,7 +112,7 @@ export function createChipDrag({list, line, menu, drop, ended}) {
         if (!press.touch || menu.id() === press.id) begin(event); else finish(false);
       }
     }, {signal, passive: true});
-    window.addEventListener('pointerup', event => { if (event.pointerId === press?.pointer) finish(true); }, {signal});
+    window.addEventListener('pointerup', event => { if (event.pointerId === press?.pointer) finish(true, event.timeStamp); }, {signal});
     window.addEventListener('pointercancel', event => { if (event.pointerId === press?.pointer) finish(false); }, {signal});
     window.addEventListener('blur', () => finish(false), {signal});
     window.addEventListener('keydown', event => { if (drag && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); } }, {signal, capture: true});
@@ -124,7 +124,7 @@ export function createChipDrag({list, line, menu, drop, ended}) {
       if (event.cancelable) event.preventDefault();
     }, {signal, capture: true, passive: false});
     // The release after a drag is not a press on a chip.
-    list.addEventListener('click', event => { if (Date.now() - endedAt < 300) { event.preventDefault(); event.stopPropagation(); } }, {signal, capture: true});
+    list.addEventListener('click', event => { if (event.timeStamp - endedAt < 300) { event.preventDefault(); event.stopPropagation(); } }, {signal, capture: true});
     signal?.addEventListener('abort', () => finish(false));
   }
   return {bind, busy: () => Boolean(press)};
