@@ -98,6 +98,7 @@ test('In the Apartments demo a person joins in a side shelf, and the application
   await page.evaluate(() => { const box = document.querySelector('.s-lofts .shelf input'); box.value = 'I want to move in on Friday'; box.closest('form').requestSubmit(); });
   await has(page, '.s-lofts .log', 'saved it to the building files');
   assert.match(await page.textContent('.s-lofts .kf li'), /Bob/);
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('.s-lofts .msg.u')].some((m) => /early move-in application/.test(m.textContent))), 'the chat owner asks for the file, not the staff member');
   assert.deepEqual(page.failed, []);
   await page.close();
 });
@@ -154,6 +155,9 @@ test('In the Apartments demo a shared link lets Mia in, and what she asks for wa
   assert.match(await page.textContent('.s-lofts .sh-w'), /In this chat \(2\).*Bob.*Mia.*Guest/);
   await tap('[data-out=mate]');
   await has(page, '.s-lofts .log', 'Mia (guest) was removed');
+  assert.equal(await page.textContent('.s-lofts .sh-k'), '', 'her link is turned off');
+  await page.evaluate(() => document.querySelector('.s-lofts .seg [data-role=tenant]').click());
+  assert.match(await page.textContent('.s-lofts .sh-w'), /In this chat \(1\)Dana/, 'the tenant is Dana');
   assert.deepEqual(page.failed, []);
   await page.close();
 });

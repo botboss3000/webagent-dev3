@@ -90,16 +90,16 @@ function Chat(root,bot){
   /* one request per chat, as in the app: asking again replaces an unanswered card */
   function help(s){open.get('help')?.remove();const d=document.createElement('div');d.className='gcm';log.appendChild(d);open.set('help',d);scroll();const g=gen;
     gcLoad().then(m=>{if(g!==gen||open.get('help')!==d)return;d.append(m.helpCard({...s.help,onDecide:a=>{touch();if(open.get('help')===d)open.delete('help');const n=s.then?.(a);if(n)run(n)}}));scroll()})}
-  function render(s){if(typeof s==='string')text('a',s);else if(s.tool)tool(s);else if(s.opts)opts(s.opts);else if(s.card)card(s);else if(s.help)help(s);else if(s.join)joined(s.join);else if(s.by)person(s);else if(s.hush)s.hush();else if(s.fx)s.fx()}
+  function render(s){if(typeof s==='string')text('a',s);else if(s.tool)tool(s);else if(s.opts)opts(s.opts);else if(s.card)card(s);else if(s.help)help(s);else if(s.join)joined(s.join);else if(s.by)person(s);else if(s.me)text('u',s.me);else if(s.hush)s.hush();else if(s.fx)s.fx()}
   /* staff in the chat, as the app shows it: a line when somebody joins, then their messages under their name */
   function joined(t){const d=document.createElement('div');d.className='jn';d.textContent=t;log.appendChild(d);scroll()}
   function person(s){text('a',s.t);const m=log.lastElementChild;m.classList.add('pers');m.insertAdjacentHTML('afterbegin',`<small>${esc(s.by)}</small>`);scroll()}
   async function play(steps,g){
     for(const s of steps){
       if(g!==gen)return;
-      if(s.join&&s.when&&!s.when())continue;
       if(s.join)await sleep(rmq.matches?120:1500);
       if(g!==gen)return;
+      if(!s.card&&s.when&&!s.when())continue;
       if(typeof s==='string'||s.tool||s.by||s.hush){const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<i></i><i></i><i></i>';log.appendChild(ty);scroll();await sleep(rmq.matches?120:(s.hush?1100:s.tool?520:Math.min(1100,380+(s.length||0)*9)));ty.remove()}
       if(g!==gen)return;
       render(s);
@@ -529,20 +529,20 @@ function trFire(k){
 }
 
 /* ---------- shared chats: Share, Request help and People in the header, each with its panel in a shelf beside the
-   chat. The words are the app's (web/chat/sharing/). The agent never reads what people write to each other; staff
-   ask it for something in the main chat ---------- */
+   chat. The words are the app's (web/chat/sharing/). The agent never reads what people write to each other. Staff
+   in somebody else's chat can't have it save or change things, so the chat's owner asks for what was agreed ---------- */
 const TEAM={
   lofts:{n:'Luis',at:'building office',you:'Bob',hi:"Hi, it's Luis from the building office. What would you like to know?",ask:'I want to move in on Friday',
-    yes:"Friday works. I'll have an early move-in application prepared for you, Bob.",re:/friday|move|early|application/i,
-    to:'Prepare an early move-in application for Bob, for this Friday.',
-    then:()=>[T('save_file','ok','Early move-in application, Bob'),"It's ready. I filled in Bob's early move-in application for Friday and saved it to the building files.",{fx:()=>lfSave('Early move-in application, Bob')}],
+    yes:"Friday works. Ask the agent for an early move-in application, and it fills one in for you.",re:/friday|move|early|application/i,
+    to:'Please prepare an early move-in application for this Friday.',
+    then:own=>[...(lofts.role==='visitor'?[T('Checking your message…','ok','Accepted')]:[]),T('save_file','ok','Early move-in application, '+own),"It's ready. I filled in your early move-in application for Friday and saved it to the building files.",{fx:()=>lfSave('Early move-in application, '+own)}],
     more:"I can help with that. When would you like to move in?",
     /* somebody who joins by a link: what they ask waits for the chat's owner */
-    pal:{n:'Mia',ask:'Could we see 5C on Saturday at 11?',card:{to:'Leasing team',message:'Bob and Mia would like to see 5C on Saturday at 11:00 am. Reply to bob@example.com.'},
+    pal:{n:'Mia',ask:'Could we see 5C on Saturday at 11?',card:own=>({to:'Leasing team',message:`${own} and Mia would like to see 5C on Saturday at 11:00 am. Reply to ${own.toLowerCase()}@example.com.`}),
       yes:"Sent. The leasing team has your request to see 5C on Saturday at 11:00 am, and confirms tours itself."}},
   shop:{n:'Rosa',at:'the shop',you:'You',hi:"Hi, it's Rosa from the shop. What can I do for you?",ask:'Can you gift wrap a sage notebook?',
-    yes:"Yes, gift wrap is free. I'll have one held for you at the counter.",re:/gift|wrap|notebook|hold/i,
-    to:'Hold one sage notebook for pickup, gift wrapped.',
+    yes:"Yes, gift wrap is free. Ask the agent to hold one for you, and it waits at the counter.",re:/gift|wrap|notebook|hold/i,
+    to:'Please hold one sage notebook for pickup, gift wrapped.',
     then:()=>{const p=pf('notebook');return p.s<1?["There are none left in the shop to hold."]:[T('holds.create','ok',p.n+' · gift wrapped'),"Held at the counter until 6 pm today, with a note to gift wrap it.",{fx:()=>{p.s--;holds++;FEED.unshift(['New hold',p.n+', gift wrap']);drawInv(p.k);drawFeed()}}]},
     more:"Sure, tell me a bit more. Is it about something in the shop?"}
 };
@@ -565,6 +565,8 @@ function shelf(name){
   /* st: how the help request stands; no: counts up when a request ends, so what was under way for it stops */
   let st='',no=0,done=false,view='',mate=false,mates=0,fresh=0,link=null,shut=false;
   const want={who:'one',see:'whole',last:'24'};
+  /* whose chat it is: the role on show */
+  const own=()=>name==='lofts'&&lofts.role==='tenant'?'Dana':cf.you;
   const shown=v=>view===v&&sl.classList.contains('shelved'),narrow=matchMedia('(max-width:999px)');
   const face=()=>{
     const b=btn('help'),t=st==='in'?'Staff joined':st?'Help asked':'Request help',p=btn('people'),off=bots[name].role==='staff';
@@ -579,11 +581,11 @@ function shelf(name){
       :shut?['You removed the team from this chat. If you ask for help, they can join and read all of it again.']:[`This chat is private. If you ask for help, the team behind ${agent} can open this one chat and read all of it. It becomes private again when the request is closed.`]).map(t=>`<p>${esc(t)}</p>`).join('');
     go.textContent=st==='in'?'Close request':st?'Cancel request':shut?'Let them in and request help':'Open this chat and request help';go.classList.toggle('end',!!st);
     $('.sh-s',h).textContent=st||shut?'':"The team can't open this chat unless you ask for help.";
-    const who=[[cf.you==='You'?'Guest':cf.you,'Owner · you'],...(mate?[[pal.n,'Guest','mate']]:[]),...(st==='in'?[[cf.n,'Staff','staff']]:[])];
+    const who=[[own()==='You'?'Guest':own(),'Owner · you'],...(mate?[[pal.n,'Guest','mate']]:[]),...(st==='in'?[[cf.n,'Staff','staff']]:[])];
     $('.sh-w',box).innerHTML=`<h4>In this chat (${who.length})</h4>`+who.map(([n,t,k])=>`<div><b>${esc(n)}</b><small>${t}</small>${k?`<button type="button" data-out="${k}" aria-label="Remove ${esc(n)}">Remove</button>`:''}</div>`).join('');
     if(pal){
       $$('fieldset',box).forEach(f=>$$('button',f).forEach(b=>b.setAttribute('aria-pressed',want[f.dataset.k]===b.dataset.o)));
-      $('.sh-s',part('share')).textContent=want.see==='whole'?'They can read everything written here so far, including files.':"Earlier messages and files stay hidden, and the agent doesn't use them for their requests.";
+      $('.sh-s',part('share')).textContent=want.see==='whole'?'They can read everything written here so far, including files.':"Earlier messages and files stay hidden, and the agent doesn't use them for their requests. The agent still knows them when it answers you, so its answers can mention them.";
       $('.sh-k',box).innerHTML=link?`<p class="ln">https://…/join/sample</p><p class="sh-s">${link==='one'?'The first person who opens it can join.':'Anyone with this link can join until it is used up, expires or you turn it off.'} This one is a sample and opens nothing.</p>${mate?'':`<button type="button" class="sh-go" data-a="mate">Send it to ${pal.n}</button>`}`:'';
     }
     face();
@@ -600,14 +602,14 @@ function shelf(name){
     await sleep(rmq.matches?300:2200);if(g!==no)return;
     /* a narrow window has no room for both: the chat comes back to the front */
     if(narrow.matches||!api.hand){show();await sleep(500);if(g!==no)return}
-    await chats[name].run([{by:cf.n,t:cf.to},...cf.then()]);
+    await chats[name].run([{me:cf.to},...cf.then(own())]);
   }
   const chip=()=>{tip.innerHTML=`<button type="button">${esc(cf.ask)}</button>`;tip.firstChild.onclick=()=>{api.hand=true;tell(cf.ask)}};
   /* the team is alerted and somebody joins: the People button comes up with their message, as in the app */
   async function ask(){
     if(st)return;const g=no;st='asked';shut=false;draw();
     await sleep(rmq.matches?200:1700);if(g!==no)return;
-    await chats[name].run([{join:`${cf.n} from the team joined.`}]);if(g!==no)return;
+    await chats[name].run([{join:`${cf.n} from the team joined.`,when:()=>g===no}]);if(g!==no)return;
     st='in';done=false;line(`${cf.n} from the team joined.`);draw();if(await says(cf.hi))chip();
   }
   /* played by itself, the story asks for help, opens People and sends the visitor's message */
@@ -619,14 +621,14 @@ function shelf(name){
     show('people');if(await wait(1900)&&!done)await tell(cf.ask);
   }
   /* closing the request, or removing the staff member, ends what they were doing */
-  function end(how){const was=st;no++;st='';shut=how==='out';tip.innerHTML='';$('.typing',log)?.remove();if(was==='in'){const t=shut?`${cf.you==='You'?"The chat's owner":cf.you} removed the team from this chat.`:`${cf.n} from the team left.`;line(t);chats[name].run([{join:t}])}if(!mate&&shown('people'))show();else draw()}
+  function end(how){const was=st;no++;st='';shut=how==='out';tip.innerHTML='';$('.typing',log)?.remove();if(was==='in'){const t=shut?`${own()==='You'?"The chat's owner":own()} removed the team from this chat.`:`${cf.n} from the team left.`;line(t);chats[name].run([{join:t}])}if(!mate&&shown('people'))show();else draw()}
   async function join(){
     if(mate)return;const me=pal.n+' (guest)',in_=me+' joined this chat',m=++mates,here=()=>mate&&m===mates;if(narrow.matches)show();
-    mate=true;line(in_);draw();
-    await chats[name].run([{join:in_},{by:me,t:pal.ask},`I can pass that to the leasing team. This needs a yes from ${cf.you}, whose chat it is.`,
-      {card:{id:'demo-mate',name:'staff_message_send',arguments:pal.card},when:here,settled:`${pal.n} was removed, so that request stopped.`,
-        then:d=>d==='approve'?[T('staff_message_send','ok','To the leasing team'),pal.yes]:[T('staff_message_send','no',`${cf.you} said no`),'Okay, nothing was sent.']},
-      {join:`Only ${cf.you} can answer. ${pal.n} sees the card greyed out: “Waiting for the chat owner to decide”.`,when:here}]);
+    mate=true;if(link==='one')link=null;line(in_);draw();const you=own();
+    await chats[name].run([{join:in_,when:here},{by:me,t:pal.ask,when:here},`I can pass that to the leasing team. This needs a yes from ${you}, whose chat it is.`,
+      {card:{id:'demo-mate',name:'staff_message_send',arguments:pal.card(you)},when:here,settled:`${pal.n} was removed, so that request stopped.`,
+        then:d=>d==='approve'?[T('staff_message_send','ok','To the leasing team'),pal.yes]:[T('staff_message_send','no',`${you} said no`),'Okay, nothing was sent.']},
+      {join:`Only ${you} can answer. ${pal.n} sees the card greyed out: “Waiting for the chat owner to decide”.`,when:here}]);
   }
   const api={call,ask,hand:false,share(){api.hand=true;show('share')},reset(){no++;st='';done=mate=shut=false;mates++;fresh=0;link=null;log.innerHTML='';tip.innerHTML='';show()}};
   bar.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(!b)return;chats[name].touch();api.hand=true;show(shown(b.dataset.v)?'':b.dataset.v)});
@@ -639,7 +641,7 @@ function shelf(name){
     else if(a==='mate')join();
     else if(a==='help')st?end():ask();
     else if(out==='staff')end('out');
-    else if(out==='mate'){mate=false;mates++;const t=pal.n+' (guest) was removed from this chat';line(t);chats[name].drop('demo-mate');chats[name].run([{join:t}]);if(st!=='in')show();else draw()}
+    else if(out==='mate'){mate=false;mates++;link=null;const t=pal.n+' (guest) was removed from this chat';line(t);chats[name].drop('demo-mate');chats[name].run([{join:t}]);if(st!=='in')show();else draw()}
   });
   $('form',box).addEventListener('submit',e=>{e.preventDefault();const v=inp.value.trim();inp.value='';if(v){api.hand=true;tell(v)}});
   return SH[name]=api;

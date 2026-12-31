@@ -139,7 +139,7 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   same change here). Request help explains that the chat is private and asks nobody until its button is pressed; then Luis joins, and the
   People button comes up with the number of unread messages. Share makes a sample link that opens nothing; "Send it to Mia" lets a guest in, and the
   message Mia asks for waits on a card only Bob, whose chat it is, can answer. People lists who is in the chat, with Remove. What people write
-  to each other stays out of the agent's chat. Played by itself, the demo asks for help, and afterwards Luis asks the agent for an early move-in application,
+  to each other stays out of the agent's chat. Played by itself, the demo asks for help, and after Luis agrees, the visitor asks the agent for an early move-in application (staff in somebody else's chat can't have the agent save files),
   which appears as a new file in the Building files card. The shop has Request help and People too.
 - **Requests only staff can settle** (a tour, a call, a hike, an interview, a print order): the agent asks for a name and email and sends the staff
   a message (`pass()`, the app's `staff_message_send`). It never says that somebody will answer, or when.
@@ -163,7 +163,7 @@ In the street a staff message that waits for a yes shows a small copy instead: t
 name and Approve (`tool` in a scene's `staff`). Every one is written by the person who asked (Mara, Kai, Theo, Luis), so it is theirs to answer. A scene with a
 `btn` and no `q` shows something the person received instead (the shop: Rosa's refund request alert and
 "Open the chat"; `done` names the pressed button). Outside Admin the page names the app's three tool permissions in plain words (Off,
-Ask first, Automatic, which the app's settings call Off, Require approval and Allow) and who answers a card: the person in the chat who asked. In Auto mode Ask first does not ask;
+Ask first, Automatic, which the app's settings call Off, Require approval and Allow) and who answers a card: the person whose chat it is, whoever asked. In Auto mode Ask first does not ask;
 the guard's holds still do. The restaurant's pickup and the shop's sales give the shop's payment link; no demo makes a refund.
 
 The wheel shows six demos and Admin first (Apartments, with message review and a follow-up that is accepted because of the conversation before it, is one of them; Tutoring is in More demos); a "More demos" slide after Admin opens the other
