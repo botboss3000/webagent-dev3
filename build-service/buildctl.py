@@ -1075,6 +1075,16 @@ def main():
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
     begin.add_argument("--on", metavar="TASK", help="stack on this open task: start from its draft, so this task's draft "
                        "holds only its own change on top; its release waits for TASK's (README \"Stacked tasks\")")
+    begin.add_argument("--alternative-of", metavar="NAME", help="this task is one of several versions of NAME (the same text on "
+                       "each version's task); the Live preview shows one of them at a time (docs/live-preview.md)")
+    begin.add_argument("--version", metavar="LABEL", help="with --alternative-of: this task's version, e.g. B")
+    withdraw = commands.add_parser("withdraw", help="take a queued release back to edit it: the task opens again and finishing "
+                                   "within 4 hours takes the old queue place (README \"Withdraw for edits\")")
+    withdraw.add_argument("task_id")
+    withdraw.add_argument("--request-id", required=True, help="stable: the same ID repeats the same answer")
+    preview = commands.add_parser("preview-pass", help="a link pass that works once, within 2 minutes: the administrator's browser that "
+                                  "opens it sees the release plus this one task's page edits (docs/live-preview.md)")
+    preview.add_argument("task_id")
     stack_alone = commands.add_parser("stack-alone", help="release a stacked task alone: its release stops waiting for the task "
                                       "it is stacked on and applies only its own changes")
     stack_alone.add_argument("task_id")
@@ -1373,6 +1383,10 @@ def main():
         except Exception:pass  # noqa: BLE001 - information only; the check stands
         if args.fmt_write:request["fmt_write"]=True
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
+    if args.command=="withdraw":
+        print(json.dumps(call("build_work",{"action":"withdraw","task_id":args.task_id,"request_id":args.request_id}),sort_keys=True));return 0
+    if args.command=="preview-pass":
+        print(json.dumps(call("v3_build_preview",{"action":"pass","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="stack-alone":
         print(json.dumps(call("build_work",{"action":"stack_alone","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="session-details":
@@ -1548,6 +1562,8 @@ def main():
                 arguments["mode"] = "isolated"
             if args.on:
                 arguments["on"] = args.on
+            if args.alternative_of or args.version:
+                arguments.update(alternative_of=args.alternative_of, version=args.version)
             if args.purpose_file:
                 purpose = (sys.stdin.read() if args.purpose_file == "-" else Path(args.purpose_file).read_text()).strip()[:4000]
                 if purpose:

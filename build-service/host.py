@@ -465,6 +465,11 @@ def more_seconds(job):
 def held_place(job):
     """The queue place a release keeps for its fix (README "A failed release keeps its place"): {until, tries_left}, or
     why it has none. Only a release that failed on its own or was sent back, before any deployment effect."""
+    if job and job.get("withdrawn"):
+        # Taken back by its owner to edit it (README "Withdraw for edits"): nothing failed, so no tries are counted.
+        until=(job.get("finished_at")or 0)+60*policy_group("failed_release_hold")["audit_hold_minutes"]
+        if job.get("status")=="cancelled"and not job.get("effects_started")and time.time()<until:return{"until":until,"tries_left":None}
+        return"the hold time ended"
     if(not job or job.get("operation")not in RELEASE_OPERATIONS or job.get("status")!="failed"or job.get("effects_started")
        or job.get("cancel_request")or job.get("revoked")):return"no failed release"
     settings=policy_group("failed_release_hold");since=job.get("queued_since")or job.get("created_at")or 0
@@ -5541,6 +5546,18 @@ def call_labelled(label, function, *args):
         return function(*args)
     finally:
         _LOCK_LABEL.name = outer
+
+
+
+_LIVE_PREVIEW_LOCK = threading.Lock()
+def _live_preview_module():
+    """live_preview.py, loaded on first use; the install that brings it runs without it, and the next install copies it."""
+    try:
+        module = sibling("live_preview")
+    except FileNotFoundError:
+        raise ValueError("Live preview is not installed yet") from None
+    return module
+
 
 
 
@@ -17821,7 +17838,7 @@ class Broker:
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if action == "begin":
-            allowed |= {"purpose", "on"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
+            allowed |= {"purpose", "on", "alternative_of", "version"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
         if "paths" in args and action != "begin":
             raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
@@ -19049,7 +19066,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","build_settings","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","withdraw","build_settings","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -20011,11 +20028,141 @@ class Broker:
         if not isinstance(held_place(prior), dict):
             return {}
         since = prior.get("queued_since") or prior.get("created_at") or 0
-        tries = (prior.get("kept_place") or {}).get("tries", 0) + (0 if prior.get("ended_by_audit") else 1)
+        tries = (prior.get("kept_place") or {}).get("tries", 0) + (0 if prior.get("ended_by_audit") or prior.get("withdrawn") else 1)
         same_lane = (operation in HOT_OPERATIONS) == (prior.get("operation") in HOT_OPERATIONS)
         return {"queued_since": since, "queue_key": scheduler_module.queue_key(
             prior if same_lane else {"created_at": since, "operation": operation}, HOT_OPERATIONS),
             "kept_place": {"from": prior["job_id"], "tries": tries}}
+
+    def withdraw_release(self, args, trusted, workspace):
+        """Take a queued release back to edit it without losing its queue place (README "Withdraw for edits"): the job
+        ends, the task opens again with its draft, other builds go on, and the next finish gets the old place."""
+        if set(args) != {"action", "task_id", "request_id"} or not isinstance(args["request_id"], str) \
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,72}", args["request_id"]):
+            raise ValueError("withdraw takes task_id and a stable request_id")
+        task_id = args["task_id"]
+        with self.lock:
+            item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
+            if not item or not self._owned(item, trusted, workspace):
+                raise ValueError("task_id not registered in this session")
+            job = self.jobs.get(item.get("job_id") or (item.get("failed_jobs") or [""])[-1]) or {}
+            if item.get("status") != "open" or not job.get("withdrawn"):  # else a repeat: answer it again
+                if not (item.get("status") == "closed" and job.get("withdrawn") and self.scheduler.failed_release(item)):
+                    if job.get("operation") not in RELEASE_OPERATIONS or job.get("status") != "queued" or job.get("batch_parent") or job.get("batch_members"):
+                        raise ValueError("withdraw takes back a release that still waits in the queue; this task has "
+                                         + ("a release that is " + str(job.get("status")) + (" (" + str(job["phase"]) + ")" if job.get("phase") else "")
+                                            + ". Once it started, cancel it and reopen the task: the fix then queues normally" if job else "no release")
+                                         + (". The task is open: edit it and finish" if item.get("status") == "open" else ""))
+                    # Marked first: from the moment the job ends its place is kept, whatever happens to the reopen.
+                    job["withdrawn"] = {"at": time.time()}
+                    self._cancel_job({"job_id": job["job_id"], "request_id": args["request_id"], "expected_job_ids": [job["job_id"]]},
+                                     trusted, workspace)
+                    job["reason"] = "withdrawn for edits by its owner; its queue place is kept"
+                    self._save(job)
+                row = self.scheduler.store.get(item["key"])  # a refused request ID is used up, so each revision has its own
+                reopened = self.scheduler.handle({"action": "reopen", "task_id": task_id, "expected_revision": row["revision"],
+                                                  "expected_epoch": row["epoch"], "request_id": "%s-%d" % (args["request_id"], row["revision"])}, trusted, workspace)
+            else:
+                reopened = {}
+            hold = held_place(job)
+            minutes = max(0, round((hold["until"] - time.time()) / 60)) if isinstance(hold, dict) else 0
+            return {**reopened, "task_id": task_id, "status": "open", "withdrawn_job_id": job["job_id"], "failed_job_id": job["job_id"],
+                    "place_kept_minutes": minutes,
+                    "next": ("Edit the draft and finish again within %d min: the new release takes the old queue place. Later it queues normally. "
+                             "Other builds go ahead meanwhile." % minutes) if minutes else "Its queue place is no longer kept; finish queues normally."}
+
+    # ---- Live preview (live_preview.py, docs/live-preview.md): a view of every task's page edits, never a build step.
+    def live_preview(self):
+        """The preview's broker half, made on first use; the install that brings live_preview.py copies it one install later."""
+        with _LIVE_PREVIEW_LOCK:
+            if "_live_preview" not in self.__dict__:
+                self._live_preview = _live_preview_module().LivePreview(self, ASSET_ROOT, self._preview_rows, log=broker_log, record=_record_cost)
+            return self._live_preview
+
+    def live_preview_start(self):
+        """After a start: go on for the administrators who left the preview on."""
+        with contextlib.suppress(ValueError):
+            preview = self.live_preview()
+            if preview.active(time.time()):
+                preview.start()
+
+    def _preview_rows(self):
+        """The tasks the preview may show, first in line first: releases that run or wait for their audit, then the queue
+        in its order, then open tasks by start time. A failed or sent-back release stays while its fix is open or its
+        place is kept."""
+        with self.lock:
+            places = {job["job_id"]: place for place, job in enumerate(self._queue_order()[0], 1)}
+            found = []
+            for item in list(self.work.values()):
+                if item.get("mode") != "isolated" or item.get("status") not in ("open", "closed") or not item.get("workspace_path"):
+                    continue
+                closed = item["status"] == "closed"
+                job = self.jobs.get(item.get("job_id") if closed else (item.get("failed_jobs") or [""])[-1]) or {}
+                status, place = job.get("status"), None
+                if closed and status in ("running", "parked", "needs_decision", "preparing_retry"):
+                    state, line = "audit" if status == "parked" else "releasing", (0, job.get("started_at") or 0)
+                elif closed and status == "queued":
+                    place = places.get(job["job_id"])
+                    state, line = "queued", (1, place or 0)
+                elif closed and not (self.scheduler.failed_release(item) and isinstance(held_place(job), dict)):
+                    continue
+                else:
+                    state = ("sent_back" if job.get("ended_by_audit") else "failed") if status == "failed" else "editing"
+                    line = (2, item.get("created_at") or 0)
+                edits = [row for row in (item.get("applies") or {}).values() if row.get("status") == "success"]
+                paths = {path.removeprefix("v3/") for row in edits for path in row.get("paths") or ()}
+                if not any(path.startswith(("web/", "config/web/")) for path in paths):
+                    continue
+                parent = self._task_named(item["stacked_on"]) if item.get("stacked_on") else None
+                details = session_details(item)
+                provenance = item.get("provenance") or {}
+                found.append((line, {
+                    "key": item["key"], "task_id": item["task_id"], "tree": item["workspace_path"], "state": state, "queue_place": place,
+                    "summary": re.sub(r"\s*\[[^\]]*\borigin=[^\]]*\]", "", str(item.get("summary") or ""))[:200],
+                    "session": task_session(item), "session_link": details.get("link"),
+                    "session_id": provenance.get("session_id") if provenance.get("origin") == "webagent" else None,
+                    "alternative": item.get("alternative"), "on": (parent or {}).get("key"), "others": sorted(paths),
+                    # Changes with every write to the draft: an apply, or the broker moving it onto a new release.
+                    "token": hashlib.sha256(canonical([len(edits), item.get("base_inputs_sha256"), len(item.get("broker_moves") or ()),
+                                                       item.get("last_activity_at")])).hexdigest()[:16]}))
+            return [row for _, row in sorted(found, key=lambda pair: (pair[0], pair[1]["key"]))]
+
+    def live_preview_request(self, args, trusted, workspace):
+        """Requests of the app for a signed-in administrator, and of the local operator for a task's own preview pass.
+        Never under the broker lock: the preview takes its own lock first and this one inside it."""
+        if not self.administrator(trusted):
+            raise PermissionError("administrator live preview denied")
+        self._incoming_lease(trusted)
+        action, preview, user = args.get("action"), self.live_preview(), trusted["user_id"]
+        takes = {"view": (), "switch": ("on",), "leave_out": ("task", "out"), "pick": ("group", "task"), "pass": ("task_id",),
+                 "redeem": ("pass", "session"), "open": ("task_id", "session"), "close": ("session",)}
+        if action not in takes or set(args) != {"action", *takes[action]} or not all(
+                isinstance(args[name], bool if name in ("on", "out") else str) and len(str(args[name])) <= 200 for name in takes[action]):
+            raise ValueError("live preview takes one of " + ", ".join(name + (" with " + " and ".join(wants) if wants else "")
+                                                                             for name, wants in takes.items()))
+        if trusted.get("local_caller") and action != "pass":
+            raise PermissionError("a local operator only asks for a task's preview pass")
+        if action == "view":
+            return preview.view(user)
+        if action == "switch":
+            return preview.switch(user, args["on"])
+        if action == "redeem":
+            return preview.redeem(args["pass"], args["session"])
+        if action == "close":
+            return preview.close_view(args["session"])
+        rows = self._preview_rows()
+        if action in ("pass", "open"):
+            row = next((row for row in rows if row["task_id"] == args["task_id"]), None)
+            with self.lock:
+                item = self.work.get(row["key"]) if row else None
+                # An agent sees its own chat's task only; an operator any operator task.
+                mine = item is not None and item.get("user_id") == user and (trusted.get("local_caller") or item.get("workspace") == workspace)
+            if not mine:
+                raise ValueError("task " + args["task_id"] + " is not an open task of this session with page edits (web/ or config/web/)")
+            return preview.new_pass(row["key"]) if action == "pass" else preview.open_view(row["key"], args["session"])
+        if not any(row["key"] == args["task"] for row in rows):
+            raise ValueError("this task is no longer open; look at the Live preview list again")
+        return preview.leave_out(user, args["task"], args["out"]) if action == "leave_out" else preview.pick(user, args["group"], args["task"])
 
     PLACE_NOTE_SECONDS = 900  # a failure older than this when first seen (an install, a long stop) wakes nobody
 
@@ -22605,6 +22752,7 @@ class Broker:
         if name in {"broker_events","steward_event","broker_incidents","steward_action","steward_dismiss"}:return self.steward_request(name,trusted,workspace,args)
         # Read-only, and its health probes can wait 90 s: never under the broker lock.
         if name == "v3_build_uncertain_check":return self.uncertain_check_request(args,trusted,workspace)
+        if name == "v3_build_preview":return self.live_preview_request(args,trusted,workspace)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
         if name == "v3_build_progress" and workspace == ADMIN_WORKSPACE and self.administrator(trusted):
@@ -22704,6 +22852,8 @@ class Broker:
             if set(args)-{"action","task_id","task_key","reason","request_id"}:
                 raise ValueError("stack_alone takes task_id (an administrator also task_key, reason, request_id)")
             return self.stack_alone(args.get("task_id"),trusted,workspace,args.get("task_key"),args.get("reason"))
+        if name in("build_work","v3_build_work")and args.get("action")=="withdraw":
+            return self.withdraw_release(args,trusted,workspace)
         if name in("build_work","v3_build_work")and args.get("action")=="build_settings":
             return self.build_settings(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="session_details":
@@ -23419,7 +23569,7 @@ class Broker:
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
                 if args.get("action") == "begin":
-                    extra -= {"purpose", "on"}  # purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
+                    extra -= {"purpose", "on", "alternative_of", "version"}  # purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     # The Builds page sends a request_id with every control (#402), so a double press acts once.
                     extra -= {"task_key", "reason", "request_id"}
@@ -23689,7 +23839,9 @@ class Broker:
                     on = args.get("on")
                     if on is not None and (not isinstance(on, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", on)):
                         raise ValueError("begin on takes the task ID of an open task to stack on")
-                    if set(args) - {"purpose", "on"} not in (
+                    versions = (_live_preview_module().alternative(args.get("alternative_of"), args.get("version"))
+                                if args.get("alternative_of") is not None or args.get("version") is not None else None)
+                    if set(args) - {"purpose", "on", "alternative_of", "version"} not in (
                             {"action", "task_id", "summary"},
                             {"action", "task_id", "summary", "mode"},
                             {"action", "task_id", "summary", "paths"},
@@ -23716,6 +23868,9 @@ class Broker:
                         if on is not None and on != item.get("stacked_on"):
                             raise ValueError("begin on stacks only a new task; this task is " + (
                                 "stacked on " + item["stacked_on"] if item.get("stacked_on") else "not stacked"))
+                        if versions and item["status"] == "open" and item.get("alternative") != versions:
+                            item["alternative"] = versions  # labelled later: the versions still form one group
+                            self._save_work()
                         # A repeated begin also carries the current digest the next write expects.
                         digest = (context_digest(release.snapshot(Path(item["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
                                   if item.get("workspace_path") and item["status"] == "open" else None)
@@ -23737,7 +23892,7 @@ class Broker:
                         raise ValueError("coordination registry full; administrator maintenance required")
                     item = {"task_id": task_id, "user_id": trusted["user_id"],
                             "workspace": workspace, "summary": summary, "status": "open",
-                            **({"purpose": purpose} if purpose else {}),
+                            **({"purpose": purpose} if purpose else {}), **({"alternative": versions} if versions else {}),
                             "created_at": time.time(), "mode": mode, "key": key, "applies": {},
                             "provenance":{"origin":"operator"if trusted.get("local_caller")else"webagent",
                                 "session_id":None if trusted.get("local_caller")else workspace,
@@ -25896,6 +26051,8 @@ class Broker:
                 broker_log("audit thread still running at shutdown: " + opener.name)
 
     def shutdown(self):
+        if "_live_preview" in self.__dict__:
+            self._live_preview.stop()
         self.__dict__.setdefault("_install_watch_stop", threading.Event()).set()
         watcher = self.__dict__.get("_install_watcher")
         if watcher is not None and watcher is not threading.current_thread():
@@ -25928,7 +26085,7 @@ SLEEP_SETTLE_SECONDS = 1
 # anybody uses the broker. The Builds page shares v3_build_dashboard; its next read wakes a sleeping broker.
 PASSIVE_REQUESTS = frozenset(("v3_build_audit.pending", "v3_build_audit.steward_pending",
                               "v3_build_audit.later_messages", "v3_production.list", "v3_supply_chain", "v3_opt_in_tests",
-                              "v3_build_dashboard"))
+                              "v3_build_dashboard", "v3_build_preview.view"))
 # Read-only operations an operator caller may share with an identical in-flight request.
 COALESCED_READS = {"v3_build_status", "v3_build_progress", "v3_worker_job", "v3_build_leftovers",
                    "build_work.status", "build_work.reservations", "v3_build_work.status"}
@@ -25977,7 +26134,7 @@ async def serve(broker, listener, quiet=None, mark=None):
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
                     raise ValueError("unknown operator identity")
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "build_service_settings", "v3_production", "v3_build_audit"):
+                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_preview", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "build_service_settings", "v3_production", "v3_build_audit"):
                     raise ValueError("local caller operation denied")
                 if request["name"] == "v3_build_audit" and (request.get("arguments") or {}).get("action") not in OPERATOR_AUDIT_ACTIONS:
                     raise ValueError("local callers use only these audit actions: " + ", ".join(OPERATOR_AUDIT_ACTIONS))
@@ -26125,6 +26282,7 @@ def main():
     threading.Thread(target=broker.scheduler.journal_rescan, name="journal-fill", daemon=True).start()
     # Closeouts the last restart cut off, listed while the broker was built; then the ones that had failed.
     threading.Thread(target=broker.closeouts_after_start, name="closeout-resume", daemon=True).start()
+    threading.Thread(target=broker.live_preview_start, name="live-preview-start", daemon=True).start()
     broker.woken()
     async def run():
         quiet = asyncio.Event()

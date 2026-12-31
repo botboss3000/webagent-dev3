@@ -514,7 +514,7 @@ compare stage times. The build-speed keys:
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
-| `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
+| `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240; also after a withdraw), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
 | `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `check_minutes` (60, 0–180), `page_test_minutes` (60, 0–120), `page_test_file_seconds` (600, 0–1800), `step_minutes` (120, 0–240), `quiet_seconds` (600, 0–1800), `more_time_percent` (100, 0–100), `more_time_times` (3, 0–5), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
 | `time_limits` | see right | | How long runs may take, for every build ("Time limits"): `page_test_minutes` (30, 5–120), `page_test_file_seconds` (240, 60–1800), `step_minutes` (60, 10–240), `quiet_seconds` (180, 30–1800), `more_time_times` (1, 1–5). Live. |
 
@@ -3141,7 +3141,8 @@ keeps its place in the queue for the fix (`held_place`, `Broker._kept_place`). F
 edit, `finish`) while the hold lasts, the new job gets the old queue key: whatever was ahead of the old job is still
 ahead, and nobody waits for a kept place meanwhile. It is the broker's own order, not a queue move. The new job runs
 every gate and the audit again; what did not change is reused only by the existing proofs (kept compile, recorded page
-test passes, a check on the same inputs). A cancelled, uncertain or interrupted release keeps nothing.
+test passes, a check on the same inputs). A cancelled, uncertain or interrupted release keeps nothing, unless
+its owner withdrew it ("Withdraw for edits").
 
 `scheduler.failed_release_hold` (live): `hold_minutes` (30, 0-480; 0 turns it off), `audit_hold_minutes` (240, 0-480, for a
 send-back), `reminder_minutes` (5, 0-480; 0 sends none), `tries` (3, 0-20: how many failures in a row may keep the place;
@@ -3152,6 +3153,16 @@ to five failing tests and how long the place is kept (a send-back's findings com
 while nobody has reopened the task; and one when the place is lost, after which the fix queues normally. The failed job
 carries `place_hold` (`until`, `tries_left`, `reminded_at`, `ended`), so a restart repeats nothing; the new job carries
 `kept_place` (`from`, `tries`).
+
+### Withdraw for edits
+
+A queued release is sealed: its task takes no edits until it ends. `buildctl withdraw TASK --request-id ID` (`build_work
+action=withdraw`, the task's owner) takes it back in one step (`Broker.withdraw_release`): the job ends as `cancelled` with
+`withdrawn`, the task opens again with its draft and claims, and other builds go ahead. Finished again within
+`failed_release_hold.audit_hold_minutes` (4 h), the new job takes the old queue key, as after a send-back; it uses up no
+try, and `PLACE_LIMIT` does not shorten those 4 hours. Later it queues normally. A repeat gives the same answer. A release
+that already runs is refused: cancel it and reopen the task, which queues it anew. The new release runs every gate and its
+audit again.
 
 ### Who made a build
 
@@ -4933,6 +4944,12 @@ only B's own change on top of A, and B's checks run on A plus B.
   next housekeeping pass moves B's draft onto published source. An administrator can answer for the owner from the
   Builds page (`stack_alone` with `task_key` and a `reason`, named in B's note); a waiting job's dashboard view carries
   `waiting_on_base` and `task_key` for that button. No answer means B starts after A's release.
+
+## Live preview and versions
+
+`v3_build_preview` serves the administrators' live preview of all open page edits (`live_preview.py`, broker task
+`live-preview-broker`): `docs/live-preview.md`. `begin` takes `alternative_of` and `version` (`--alternative-of`, `--version`)
+to mark a task as one of several versions of the same thing. Neither changes how a task is claimed, checked or released.
 
 ## Docs never claim or block
 

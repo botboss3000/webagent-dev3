@@ -89,7 +89,8 @@ fails that member before the set starts, a pass enters the test-pass ledger, and
 
 A failed release (`scheduler.failed_release_hold`, live): it frees its build slot and keeps its queue place for its fix, 30 minutes
 and 3 failures in a row by default (`Broker._kept_place`). Its owner gets the error, one reminder and word of a lost place as
-waking notes. One build's owner can set its time limits, another try, an early audit or building alone, with a reason, within
+waking notes. An owner who wants to edit a queued release withdraws it (`buildctl withdraw`): the task opens and the place is
+kept for 4 hours ("Withdraw for edits" in the same file). One build's owner can set its time limits, another try, an early audit or building alone, with a reason, within
 `scheduler.build_settings_max` (`Broker.build_settings`). Details: `build-service/README.md` "A failed release keeps its
 place" and "Settings for one build".
 
