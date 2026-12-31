@@ -793,6 +793,7 @@ mod session {
         let public = public_session(&filled).unwrap();
         assert!(public.get("checkpoint_input").is_none());
         assert_eq!(public["can_delete"], true);
+        assert_eq!(public["settled"], false);
         assert!(public.get("parent_session_id").is_none());
         let mut child = filled.clone();
         child["parent_session_id"] = json!("p");

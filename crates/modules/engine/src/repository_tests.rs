@@ -1182,3 +1182,182 @@ async fn a_joined_persons_compaction_leaves_the_owners_checkpoint() {
     );
     assert_eq!(record(&f, "session:s").await["notes_front"], 4);
 }
+
+#[tokio::test]
+async fn a_new_run_clears_the_manual_settled_mark() {
+    let f = Fixture::new().await;
+    let mut run = f.initial().await;
+    let write_session = |value: Value| {
+        let f = &f;
+        async move {
+            sqlx::query("UPDATE docs SET value=? WHERE key='session:s'")
+                .bind(f.seal(&value).unwrap())
+                .execute(&f.pool)
+                .await
+                .unwrap();
+        }
+    };
+    let read_session = || {
+        let f = &f;
+        async move {
+            let raw: Vec<u8> =
+                sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
+                    .fetch_one(&f.pool)
+                    .await
+                    .unwrap();
+            f.unseal(&raw).unwrap()
+        }
+    };
+    // The person settled the session while this run was live: its own saves keep the mark.
+    write_session(json!({"id":"s","agent_id":"shared_default","status":"active",
+        "settled":true,"settled_run_id":"r"}))
+        .await;
+    run["turns"] = json!(1);
+    f.repo()
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(read_session().await["settled"], true);
+    // A new run clears it as soon as it starts.
+    let mut next = json!({"id":"r2","session_id":"s","agent_id":"shared_default",
+        "requester_user_id":"admin","status":"queued","generation":"g2","lease_epoch":0,
+        "run_revision":0,"input":[],"updated_at":2,"turns":0});
+    f.repo()
+        .save_run(&mut next, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(read_session().await["settled"], false);
+    assert!(read_session().await["settled_run_id"].is_null());
+    // Settling a live run and finishing it: the run's written flag clears the mark too.
+    write_session(json!({"id":"s","agent_id":"shared_default","status":"active",
+        "settled":true,"settled_run_id":"r2"}))
+        .await;
+    next["status"] = json!("completed");
+    next["closing"] = json!({"flag":"complete","notification":"Done"});
+    next["turns"] = json!(1);
+    f.repo()
+        .save_run(&mut next, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let session = read_session().await;
+    assert_eq!(session["settled"], false);
+    assert_eq!(session["flag"], "complete");
+    assert_eq!(session["flag_run_id"], "r2");
+}
+
+#[tokio::test]
+async fn a_late_closing_status_keeps_a_mark_settled_after_the_run_finished() {
+    let f = Fixture::new().await;
+    let mut run = f.initial().await;
+    let write_session = |value: Value| {
+        let f = &f;
+        async move {
+            sqlx::query("UPDATE docs SET value=? WHERE key='session:s'")
+                .bind(f.seal(&value).unwrap())
+                .execute(&f.pool)
+                .await
+                .unwrap();
+        }
+    };
+    let read_session = || {
+        let f = &f;
+        async move {
+            let raw: Vec<u8> =
+                sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
+                    .fetch_one(&f.pool)
+                    .await
+                    .unwrap();
+            f.unseal(&raw).unwrap()
+        }
+    };
+    // The run has finished; only its status note is still pending.
+    run["status"] = json!("completed");
+    run["closing_pending"] = json!({"flag":"complete"});
+    run["turns"] = json!(1);
+    f.repo()
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let pending = read_session().await;
+    assert_eq!(pending["flag"], "complete");
+    assert_eq!(pending["notification_pending"], true);
+    // The person settles the finished session: no run is unfinished, so settled_run_id is null.
+    let mut settled = read_session().await;
+    settled["settled"] = json!(true);
+    settled["settled_run_id"] = Value::Null;
+    write_session(settled).await;
+    // The background status call answers later for the same run: its flag and note update,
+    // but the settled mark stays because nothing ran after the person settled it.
+    run["closing"] = json!({"flag":"waiting","notification":"Build running","fallback":false});
+    run["closing_late"] = json!(true);
+    run.as_object_mut().unwrap().remove("closing_pending");
+    f.repo()
+        .save_run(&mut run, "closing_status", &json!({}))
+        .await
+        .unwrap();
+    let session = read_session().await;
+    assert_eq!(session["settled"], true);
+    assert!(session["settled_run_id"].is_null());
+    assert_eq!(session["flag"], "waiting");
+    assert_eq!(session["notification"], "Build running");
+    assert_eq!(session["flag_run_id"], "r");
+    assert_eq!(session["notification_pending"], false);
+}
+
+#[tokio::test]
+async fn a_live_settled_mark_clears_when_its_run_finishes_and_stays_cleared_on_late_status() {
+    let f = Fixture::new().await;
+    let mut run = f.initial().await;
+    let write_session = |value: Value| {
+        let f = &f;
+        async move {
+            sqlx::query("UPDATE docs SET value=? WHERE key='session:s'")
+                .bind(f.seal(&value).unwrap())
+                .execute(&f.pool)
+                .await
+                .unwrap();
+        }
+    };
+    let read_session = || {
+        let f = &f;
+        async move {
+            let raw: Vec<u8> =
+                sqlx::query_scalar("SELECT value FROM docs WHERE key='session:s'")
+                    .fetch_one(&f.pool)
+                    .await
+                    .unwrap();
+            f.unseal(&raw).unwrap()
+        }
+    };
+    // The person settled the session while this run was live.
+    let mut live = read_session().await;
+    live["settled"] = json!(true);
+    live["settled_run_id"] = json!("r");
+    write_session(live).await;
+    // The run finishes with its status note pending: its own result clears the mark once.
+    run["status"] = json!("completed");
+    run["closing_pending"] = json!({"flag":"complete"});
+    run["turns"] = json!(1);
+    f.repo()
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let session = read_session().await;
+    assert_eq!(session["settled"], false);
+    assert!(session["settled_run_id"].is_null());
+    assert_eq!(session["flag"], "complete");
+    assert_eq!(session["notification_pending"], true);
+    // The late status arrives for the same run: flag and note update; the mark stays cleared.
+    run["closing"] = json!({"flag":"waiting","notification":"Build running","fallback":false});
+    run["closing_late"] = json!(true);
+    run.as_object_mut().unwrap().remove("closing_pending");
+    f.repo()
+        .save_run(&mut run, "closing_status", &json!({}))
+        .await
+        .unwrap();
+    let session = read_session().await;
+    assert_eq!(session["settled"], false);
+    assert!(session["settled_run_id"].is_null());
+    assert_eq!(session["flag"], "waiting");
+    assert_eq!(session["notification"], "Build running");
+}

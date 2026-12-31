@@ -55,7 +55,9 @@
 // Session columns + responsive rules are shared by all three views — the
 // merged 'both' view shows exactly the same columns as the others.
 const SESSION_COLUMNS = [
-  { id: "check",      width: 32,  sticky: true,  sticky_offset: 0, for: ["session"] },
+  // Section mode's settle and archive squares sit at the far left, before the selection column.
+  { id: "marks",      width: 34,  sticky: true,  sticky_offset: 0,  for: ["session"] },
+  { id: "check",      width: 32,  sticky: true,  sticky_offset: 34, for: ["session"] },
   { id: "title",      width: 260, sort_key: "title",                    for: ["session"] },
   { id: "links",      width: 70,                                         for: ["session"] },
   { id: "msgs",       width: 70,  sort_key: "message_count",       align: "right", for: ["session"] },

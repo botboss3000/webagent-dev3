@@ -140,3 +140,34 @@ body.light-mode .session-manage-row { border-top-color: var(--border); backgroun
 .session-manage-checkbox-toggle:hover { color: var(--fg-1); background: var(--bg-tint); }
 .session-manage-checkbox-toggle[data-state="on"] { color: var(--brand); }
 body.light-mode .session-manage-checkbox-toggle[data-state="on"] { color: var(--brand); }
+
+/* ── Session marks (section mode): settle (green check) and archive squares; the active one
+   carries a red slash. Shared by the shelf row hover stack, the header session bar and the
+   Sessions page mark column. ── */
+.sess-marks { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+.sess-marks[hidden] { display:none; }
+.sess-mark {
+  position:relative; display:inline-flex; align-items:center; justify-content:center;
+  width:18px; height:18px; padding:0; border:0; border-radius:4px;
+  background:var(--bg-tint-2); color:var(--fg-2); cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+.sess-mark svg { display:block; width:12px; height:12px; pointer-events:none; }
+.sess-mark.is-settle { background:var(--success); color:var(--on-accent); }
+.sess-mark:hover { filter:brightness(1.12); }
+.sess-mark:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.sess-mark:disabled { opacity:0.5; cursor:default; }
+.sess-mark.is-active::after {
+  content:''; position:absolute; left:50%; top:50%; width:22px; height:2px;
+  border-radius:2px; background:var(--danger); transform:translate(-50%,-50%) rotate(-45deg);
+  pointer-events:none;
+}
+.sess-mark-confirm {
+  display:none; position:absolute; right:calc(100% + 5px); top:50%; transform:translateY(-50%);
+  padding:2px 6px; border:var(--border-width) solid var(--warning); border-radius:6px;
+  background:var(--bg-elev); color:var(--warning); font-size:10px; font-weight:600;
+  line-height:1.2; white-space:nowrap; pointer-events:none; z-index:6;
+}
+.sess-mark.is-armed .sess-mark-confirm { display:block; }
+.sess-mark.is-armed { box-shadow:0 0 0 2px var(--warning); }
+.sess-marks.is-column .sess-mark-confirm { right:auto; left:calc(100% + 5px); }

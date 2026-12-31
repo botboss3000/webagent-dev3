@@ -234,9 +234,12 @@ them) and returns every other row, or one page with `limit` (1–100) and `offse
 `agent` narrows it to one agent's sessions. Agent access is decided once per agent, not per row.
 The plain session facts (`session_index`) choose which session records are decrypted, so archived
 and deleted records are skipped, and each row's run status and message check are one statement
-for the whole list. The chat's session shelf asks for 40 rows at a time and the next 40 only when
+for the whole list. In list mode the chat's session shelf asks for 40 rows at a time and the next 40 only when
 scrolled near the end; it keeps each filter's first page for the page load and draws it at once
-on the next open while a fresh one loads (`web/chat/session/shelf-pages.js`).
+on the next open while a fresh one loads (`web/chat/session/shelf-pages.js`). Section mode is
+the default and is described in `docs/session-sections.md`: six fixed status sections, a saved
+mode and open-section state, Main Chats above them, Settle and Archive marks, and the server's
+`settled` field.
 
 | Owner | Contract |
 | --- | --- |

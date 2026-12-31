@@ -110,6 +110,11 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   and the answer to the agent's request for staff. Staff may join website chats by the same rules as the
   app's (SHARE-7, SHARE-8). A failure while a widget request's access to its chat is checked is now answered
   as a failure, never as a refusal, so the widget does not take it for a removal.
+- 2026-12-30: AUTH-9 widened by owner decision (audit fix, task session-sections). A widget credential may
+  un-archive its own chat (`POST /api/v3/sessions/{id}/unarchive`), gated by the same `Action::Archive`
+  member-level control as archive in `website_action`, so a visitor can undo an archive from the shelf's
+  Archived section. The session `settled` mark uses the existing `Action::Dismiss` control, and a
+  settled-only PATCH reaches an owned archived chat through `scope_request`'s lifecycle path.
 
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

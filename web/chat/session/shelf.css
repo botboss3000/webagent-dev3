@@ -317,3 +317,94 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ── Section mode ─────────────────────────────────────────────────────
+   One scroll flow: Main Chats, then the visible sections. Headers stay on screen: Needs input and
+   every open section stack at the top, closed sections stack at the bottom; when the content fits
+   the bottom group hugs the bottom of the shelf. */
+.chat-shelf-list { display: flex; flex-direction: column; }
+.chat-shelf-list > * { flex: none; }
+.chat-shelf-sections { flex: 1 0 auto; display: flex; flex-direction: column; }
+.chat-shelf-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px var(--space-3);
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-shelf-section-head:hover { color: var(--fg-1); }
+.chat-shelf-section-head:focus-visible { color: var(--fg-1); outline: 2px solid var(--accent); outline-offset: -2px; }
+.chat-shelf-section-name { flex: 0 0 auto; }
+.chat-shelf-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-tint-2);
+  color: var(--fg-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.chat-shelf-section-head[aria-expanded="true"] .chat-shelf-section-count { background: var(--accent-soft); color: var(--accent); }
+.chat-shelf-section-head.is-top-stick { position: sticky; top: var(--sec-top, 0px); z-index: 3; box-shadow: 0 1px 0 var(--border-soft); }
+.chat-shelf-section-head.is-bottom-stick { position: sticky; bottom: var(--sec-bottom, 0px); z-index: 3; box-shadow: 0 -1px 0 var(--border-soft); }
+.chat-shelf-section-head.is-bottom-first { margin-top: auto; }
+.chat-shelf-section-rows { display: flex; flex-direction: column; padding-bottom: 2px; }
+.chat-shelf-section-rows > * { flex: none; }
+
+/* The two mark squares over a row's right end, shown on hover or keyboard focus. */
+.chat-shelf-marks {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+@media (hover: hover) {
+  .chat-shelf-swipe:hover > .chat-shelf-marks { opacity: 1; pointer-events: auto; }
+}
+.chat-shelf-swipe:focus-within > .chat-shelf-marks { opacity: 1; pointer-events: auto; }
+.chat-shelf-swipe[data-swipe-row="open"] > .chat-shelf-marks,
+.chat-shelf-swipe.is-dragging > .chat-shelf-marks,
+.chat-shelf-swipe.is-renaming > .chat-shelf-marks { opacity: 0; pointer-events: none; }
+
+/* Section-mode overswipe: the first button grows while the others shrink and fade. */
+.chat-shelf-swipe.is-overswiping .chat-shelf-swipe-btn:first-child { flex-grow: calc(1 + 2 * var(--overswipe, 0)); }
+.chat-shelf-swipe.is-overswiping .chat-shelf-swipe-btn:not(:first-child) { flex-grow: calc(1 - var(--overswipe, 0)); opacity: calc(1 - var(--overswipe, 0)); }
+.chat-shelf-swipe.is-overswipe-armed .chat-shelf-swipe-btn:first-child { box-shadow: 0 0 0 2px var(--accent); }
+/* An active settle or archive swipe button carries the red slash. */
+.chat-shelf-swipe-btn.is-settle.is-active .btn-icon-box,
+.chat-shelf-swipe-btn.is-archive.is-active .btn-icon-box { position: relative; }
+.chat-shelf-swipe-btn.is-settle.is-active .btn-icon-box::after,
+.chat-shelf-swipe-btn.is-archive.is-active .btn-icon-box::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--danger);
+  transform: translate(-50%, -50%) rotate(-45deg);
+}

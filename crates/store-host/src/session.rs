@@ -743,7 +743,9 @@ impl ChatSessionStoreExt for Store {
         };
         let mut session = self.unseal(&raw)?;
         let metadata: SessionMetadata = serde_json::from_value(session.clone())?;
-        if metadata.status != SessionStatus::Active {
+        if metadata.status != SessionStatus::Active
+            && !(metadata.status == SessionStatus::Archived && patch.settled_only())
+        {
             tx.rollback().await?;
             return Ok(SessionPatchOutcome::Conflict("Session is archived"));
         }
@@ -772,6 +774,30 @@ impl ChatSessionStoreExt for Store {
         if let Some(pinned) = patch.pinned {
             changed |= metadata.pinned != pinned;
             session["pinned"] = json!(pinned);
+        }
+        if let Some(settled) = patch.settled {
+            if settled
+                && session["main_chat"] == true
+                && session["main_chat_agent_id"] == session["agent_id"]
+            {
+                tx.rollback().await?;
+                return Ok(SessionPatchOutcome::Conflict("Main Chat cannot be settled"));
+            }
+            changed |= metadata.settled != settled;
+            session["settled"] = json!(settled);
+            // The newest unfinished run is the one whose own saves keep this mark until it writes
+            // its flag; any newer run clears the mark when it starts.
+            session["settled_run_id"] = if settled {
+                let live: Option<String> = sqlx::query_scalar(
+                    "SELECT id FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed') ORDER BY updated_at DESC, id DESC LIMIT 1",
+                )
+                .bind(sid)
+                .fetch_optional(&mut *tx)
+                .await?;
+                live.map_or(Value::Null, |id| json!(id))
+            } else {
+                Value::Null
+            };
         }
         if let Some(dismissed) = patch.flag_dismissed {
             if session["flag_run_id"].as_str() != patch.flag_run_id.as_deref() {
@@ -952,6 +978,7 @@ impl ChatSessionStoreExt for Store {
             expected_revision: body.expected_revision,
             title: None,
             pinned: Some(false),
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };
@@ -1168,6 +1195,7 @@ impl ChatSessionStoreExt for Store {
             expected_revision: body.expected_revision,
             title: None,
             pinned: Some(false),
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };

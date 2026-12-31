@@ -44,3 +44,21 @@ export function refreshFirstPage(request, agent = null) {
 export function cachedFirstPage(request, agent = null) {
   return firstPages.get(request)?.get(agent)?.page || null;
 }
+
+/** Every active and archived session for `agent` (null lists every agent's), for section mode's complete sections and counts. */
+export function sectionPages(request, agent = null, profile = rowProfile()) {
+  const listing = (status) => {
+    const query = new URLSearchParams({ status, profile });
+    if (agent) query.set('agent', agent);
+    return request('/sessions?' + query).then((body) => ({
+      sessions: Array.isArray(body) ? body : body.sessions || [],
+      flags: body.flags,
+      controls: body.row_controls || {},
+    }));
+  };
+  return Promise.all([listing('active'), listing('archived')]).then(([active, archived]) => ({
+    sessions: active.sessions.concat(archived.sessions),
+    flags: archived.flags || active.flags,
+    controls: { ...archived.controls, ...active.controls },
+  }));
+}

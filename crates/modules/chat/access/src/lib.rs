@@ -93,6 +93,11 @@ async fn place_in_chat(
 pub async fn resolve(app: &App, sid: &str, user: &str) -> Result<SessionAccess> {
     resolve_internal(app, sid, user, false, false).await
 }
+/// Resolves an owned session for a lifecycle action (archive or un-archive), including an
+/// archived one.
+pub async fn resolve_lifecycle(app: &App, sid: &str, user: &str) -> Result<SessionAccess> {
+    resolve_internal(app, sid, user, true, false).await
+}
 async fn resolve_internal(
     app: &App,
     sid: &str,

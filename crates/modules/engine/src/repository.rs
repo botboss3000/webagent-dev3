@@ -440,7 +440,8 @@ impl<
 
     /// When a run settles, write its session flag, notification and run ID on the session
     /// record the session lists read. A changed flag arrives undismissed; an unchanged one
-    /// (the same run saved again) keeps its dismissal.
+    /// (the same run saved again) keeps its dismissal. A new run clears the manual settled mark
+    /// (the run the person settled while it was live keeps it until its own flag is written).
     fn sync_session_flag<'s, 'tx>(
         &'s self,
         tx: &'s mut sqlx::Transaction<'tx, sqlx::Sqlite>,
@@ -450,9 +451,23 @@ impl<
         'tx: 's,
     {
         async move {
-            let Some(flag) = session_flag(run) else {
+            let flag = session_flag(run);
+            let live = matches!(
+                run["status"].as_str(),
+                Some(
+                    "queued"
+                        | "running"
+                        | "waiting_approval"
+                        | "waiting_gate"
+                        | "waiting_external"
+                        | "recovery"
+                        | "ready"
+                        | "resuming"
+                )
+            );
+            if flag.is_none() && !live {
                 return Ok(());
-            };
+            }
             let sid = run["session_id"].as_str().unwrap_or("");
             let key = format!("session:{sid}");
             let Some(mut session) =
@@ -460,37 +475,55 @@ impl<
             else {
                 return Ok(());
             };
-            // A status that arrives after publication never replaces a newer run's flag.
-            if run["closing_late"] == true
-                && !session["flag_run_id"].is_null()
-                && session["flag_run_id"] != run["id"]
+            let mut changed = false;
+            if live
+                && session["settled"] == true
+                && session["settled_run_id"].as_str() != run["id"].as_str()
             {
-                return Ok(());
+                session["settled"] = json!(false);
+                session["settled_run_id"] = Value::Null;
+                changed = true;
             }
-            let unchanged = [
-                "flag",
-                "flag_source",
-                "notification",
-                "notification_pending",
-                "flag_run_id",
-            ]
-            .iter()
-            .all(|field| session[*field] == flag[*field]);
-            if unchanged {
-                return Ok(());
+            if let Some(flag) = flag {
+                // A status that arrives after publication never replaces a newer run's flag.
+                let late = run["closing_late"] == true
+                    && !session["flag_run_id"].is_null()
+                    && session["flag_run_id"] != run["id"];
+                let unchanged = [
+                    "flag",
+                    "flag_source",
+                    "notification",
+                    "notification_pending",
+                    "flag_run_id",
+                ]
+                .iter()
+                .all(|field| session[*field] == flag[*field]);
+                if !late && !unchanged {
+                    for (field, value) in flag.as_object().into_iter().flatten() {
+                        session[field] = value.clone();
+                    }
+                    session["flag_set_at"] = json!(crate::now());
+                    session["flag_dismissed"] = json!(false);
+                    let late_after_settle = run["closing_late"] == true
+                        && session["settled_run_id"].is_null();
+                    if !late_after_settle
+                        && (session["settled"] == true || !session["settled_run_id"].is_null())
+                    {
+                        session["settled"] = json!(false);
+                        session["settled_run_id"] = Value::Null;
+                    }
+                    changed = true;
+                }
             }
-            for (field, value) in flag.as_object().into_iter().flatten() {
-                session[field] = value.clone();
+            if changed {
+                crate::send_future(
+                    sqlx::query("UPDATE docs SET value=? WHERE key=?")
+                        .bind(self.records.encode_user_record(&session)?)
+                        .bind(&key)
+                        .execute(&mut **tx),
+                )
+                .await?;
             }
-            session["flag_set_at"] = json!(crate::now());
-            session["flag_dismissed"] = json!(false);
-            crate::send_future(
-                sqlx::query("UPDATE docs SET value=? WHERE key=?")
-                    .bind(self.records.encode_user_record(&session)?)
-                    .bind(&key)
-                    .execute(&mut **tx),
-            )
-            .await?;
             Ok(())
         }
     }

@@ -40,6 +40,8 @@ try {
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
     await page.evaluate(async (light) => {
       document.body.classList.toggle('light-mode', light);
+      // This fixture covers list mode; section mode has its own fixture beside it.
+      localStorage.setItem('v3:sessions-mode', 'list');
       const { openShelf } = await import('/web/chat/session/shelf.js');
       window.shelfRuns = [];
       document.addEventListener('transitionrun', (event) => {
@@ -50,8 +52,8 @@ try {
       window.started = null;
       window.selected = null;
       window.allSessions = [
-        { id: 's1', agent_id: 'shared_default', title: 'First session', shared_with: true, last_active_at: 20, run_status: 'running' },
-        { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10, pinned: true, outside_agent: { name: '<b>Claude</b> with a name of many many letters', way: 'mcp_agent' } },
+        { id: 's1', agent_id: 'shared_default', title: 'First session', status: 'active', shared_with: true, last_active_at: 20, run_status: 'running' },
+        { id: 's2', agent_id: 'agent-b', title: 'Beta session', status: 'active', last_active_at: 10, pinned: true, outside_agent: { name: '<b>Claude</b> with a name of many many letters', way: 'mcp_agent' } },
       ];
       window.delay = 0;
       window.request = async (url, method = 'GET', body) => {
@@ -60,7 +62,8 @@ try {
           // The server's paging: `limit` rows from `offset`, for one `agent` when given.
           const query = new URLSearchParams(url.split('?')[1]);
           if (window.delay) await new Promise((resolve) => setTimeout(resolve, window.delay));
-          const rows = allSessions.filter((item) => !query.get('agent') || item.agent_id === query.get('agent'));
+          const status = query.get('status');
+          const rows = allSessions.filter((item) => (!status || (item.status || 'active') === status) && (!query.get('agent') || item.agent_id === query.get('agent')));
           const offset = Number(query.get('offset') || 0);
           const end = query.get('limit') ? Math.min(rows.length, offset + Number(query.get('limit'))) : rows.length;
           return { sessions: rows.slice(offset, end), next_offset: end < rows.length ? end : null, flags: [] };
@@ -176,7 +179,7 @@ try {
       assert.equal((await page.evaluate(() => window.calls)).some((call) => call.url === '/sessions/s2/archive'), false, 'one tap does not archive');
       await archive.click();
       await page.waitForFunction(() => window.calls.some((call) => call.url === '/sessions/s2/archive' && call.method === 'POST'));
-      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="closed"]').length === 2);
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="closed"]').length === 2 && document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="open"]').length === 0);
       // Rename opens an expanding composer over the row with the session's name; Enter saves it.
       await swipeLeft('s1');
       await slidOpen('s1');
@@ -382,7 +385,7 @@ try {
       // A long list shows its first 40 sessions and loads 40 more only when scrolled near the end.
       await page.evaluate(() => {
         document.querySelector('.chat-shelf-backdrop')?.click();
-        window.allSessions = Array.from({ length: 95 }, (_, n) => ({ id: 'm' + n, agent_id: 'shared_default', title: 'Session ' + n, last_active_at: 1000 - n }));
+        window.allSessions = Array.from({ length: 95 }, (_, n) => ({ id: 'm' + n, agent_id: 'shared_default', title: 'Session ' + n, status: 'active', last_active_at: 1000 - n }));
         window.calls = [];
       });
       await page.waitForFunction(() => !document.querySelector('.chat-shelf'));

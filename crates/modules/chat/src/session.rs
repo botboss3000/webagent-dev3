@@ -33,6 +33,9 @@ pub enum SessionStatus {
 pub struct SessionMetadata {
     pub title: String,
     pub pinned: bool,
+    /// Manual section-mode mark: the session sits in Settled until a new run clears it.
+    #[serde(default)]
+    pub settled: bool,
     pub status: SessionStatus,
     pub created_at: i64,
     pub last_active_at: i64,
@@ -55,7 +58,7 @@ pub fn with_session_metadata(value: &Value, activity: Option<i64>) -> Result<Val
         .and_then(Value::as_i64)
         .ok_or_else(|| anyhow!("Invalid session creation timestamp"))?;
     let defaults = json!({
-        "title":"New chat", "pinned":false, "status":"active",
+        "title":"New chat", "pinned":false, "settled":false, "status":"active",
         "last_active_at":activity.unwrap_or(created).max(created),
         "archived_at":null, "metadata_revision":0,
         "metadata_schema_version":1
@@ -81,6 +84,8 @@ pub struct SessionPatch {
     pub expected_revision: u64,
     pub title: Option<String>,
     pub pinned: Option<bool>,
+    /// Settle (`true`) or un-settle (`false`) the session in section mode.
+    pub settled: Option<bool>,
     /// Mark Dismissed (`true`) or Mark Active (`false`); names the flag's run so a stale
     /// view cannot dismiss a newer flag.
     pub flag_dismissed: Option<bool>,
@@ -88,6 +93,14 @@ pub struct SessionPatch {
 }
 
 impl SessionPatch {
+    /// Whether the patch changes only the manual settled mark; archived sessions accept this one.
+    pub fn settled_only(&self) -> bool {
+        self.settled.is_some()
+            && self.title.is_none()
+            && self.pinned.is_none()
+            && self.flag_dismissed.is_none()
+            && self.flag_run_id.is_none()
+    }
     /// Reject empty patches and malformed retry identities or titles before entering a session transaction.
     pub fn validate(&self) -> std::result::Result<(), &'static str> {
         if self.client_request_id.is_empty()
@@ -97,7 +110,11 @@ impl SessionPatch {
         {
             return Err("Invalid request identifier");
         }
-        if self.title.is_none() && self.pinned.is_none() && self.flag_dismissed.is_none() {
+        if self.title.is_none()
+            && self.pinned.is_none()
+            && self.settled.is_none()
+            && self.flag_dismissed.is_none()
+        {
             return Err("Empty session patch");
         }
         let run_ok = self.flag_run_id.as_ref().is_some_and(|id| {
@@ -195,6 +212,7 @@ pub fn public_session(value: &Value) -> Result<Value> {
         summary[field] = value[field].clone();
     }
     summary["flag_dismissed"] = json!(value["flag_dismissed"] == true);
+    summary["settled"] = json!(value["settled"] == true);
     // The run finished and its Run status note is still being written.
     summary["notification_pending"] = json!(value["notification_pending"] == true);
     Ok(summary)
@@ -407,6 +425,8 @@ pub async fn prepare_session_document<C: RecordCodec>(
             "title",
             "created_at",
             "pinned",
+            "settled",
+            "settled_run_id",
             "status",
             "last_active_at",
             "archived_at",

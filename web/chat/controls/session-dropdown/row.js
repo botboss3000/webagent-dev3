@@ -13,12 +13,12 @@ export function setFlagCatalog(flags) {
 export const isLive = item => isLiveRunStatus(item?.run_status);
 /** The words a live run's status shows in the progress bar and activity group (docs/live-activity.md). */
 export const PHASE = { running: 'Working…', queued: 'Queued…', waiting_approval: 'Waiting for approval…', waiting_gate: 'Checking response…', waiting_external: 'Waiting for build…', recovery: 'Recovering…', ready: 'Starting…', resuming: 'Resuming…' };
-/** The flag key a row's chip shows: a queued or approval-waiting run, else the undismissed settled flag. */
-export function rowFlag(item) {
+/** The flag key a row's chip shows: a queued or approval-waiting run, else the undismissed settled flag (`ignoreDismissed`: section mode keeps the chip). */
+export function rowFlag(item, ignoreDismissed = false) {
   if (item?.run_status === 'queued') return 'queued';
   if (item?.run_status === 'waiting_approval') return 'awaiting_approval';
   if (isLive(item)) return '';
-  return item?.flag && !item.flag_dismissed ? item.flag : '';
+  return item?.flag && (ignoreDismissed || !item.flag_dismissed) ? item.flag : '';
 }
 /** Whether a settled row's note is still being written (shows typing dots in its place). */
 export const notePending = item => !isLive(item) && item?.notification_pending === true && !item?.notification;
@@ -94,8 +94,8 @@ export function createBlock() {
   block.append(top, bottom);
   return block;
 }
-/** Fill a block from one session row; `title` overrides the label text. */
-export function fillBlock(block, item, title = item?.title || 'New Session') {
+/** Fill a block from one session row; `title` overrides the label text, `ignoreDismissed` shows a dismissed flag's chip. */
+export function fillBlock(block, item, title = item?.title || 'New Session', { ignoreDismissed = false } = {}) {
   const label = block.querySelector('.session-row-title-label');
   // An open inline rename field owns the label until it closes; a refresh must not delete it.
   if (label && !label.querySelector('input') && label.textContent !== title) label.textContent = title;
@@ -109,7 +109,7 @@ export function fillBlock(block, item, title = item?.title || 'New Session') {
   const shared = block.querySelector('.srow-shared');
   shared.hidden = item?.shared !== true && item?.shared_with !== true;
   shared.title = shared.hidden ? '' : item.shared === true ? `Shared by ${item.owner_name || 'somebody else'}` : 'Shared with others';
-  const key = rowFlag(item), spec = catalog.get(key);
+  const key = rowFlag(item, ignoreDismissed), spec = catalog.get(key);
   const flag = block.querySelector('.srow-flag');
   flag.hidden = !key;
   flag.textContent = spec?.label || key.replace(/_/g, ' ');
@@ -133,7 +133,7 @@ export function fillBlock(block, item, title = item?.title || 'New Session') {
   return block;
 }
 /** One block's HTML, for renderers that build rows as strings. */
-export const blockHTML = (item, title) => fillBlock(createBlock(), item, title).outerHTML;
+export const blockHTML = (item, title, options) => fillBlock(createBlock(), item, title, options).outerHTML;
 /** The Mark Dismissed / Mark Active session update for a row with a settled flag, or null. */
 export function flagToggle(item) {
   if (!item?.flag || !item.flag_run_id || isLive(item)) return null;

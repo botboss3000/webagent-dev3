@@ -1,10 +1,20 @@
 /* Session title: a pill holding the session list's two-line row (avatar, title and flag, note
-   and time) and a list icon. It grows with its text and truncates at the cell's width. */
+   and time) and the current list mode's icon. It grows with its text and truncates at the cell's
+   width. The wrapper carries the surface and the hover marks over the pill's right end. */
+.chat-session-title-wrap {
+  position: relative;
+  display: inline-flex;
+  width: min(70vw, 320px);
+  max-width: 100%;
+  min-width: 0;
+  border-radius: var(--r-pill);
+}
+
 .chat-session-title {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  width: min(70vw, 320px);
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -51,7 +61,7 @@
 /* A header that also names the agent on the left keeps the session bar narrower on a phone, so
    the agent name and the session bar share one row. */
 @media (max-width: 600px) {
-  .chat-head-row:has(.chat-head-cell-left [data-chat-control="agent-name"], .chat-head-cell-left [data-chat-control="agent-avatar"]) .chat-session-title {
+  .chat-head-row:has(.chat-head-cell-left [data-chat-control="agent-name"], .chat-head-cell-left [data-chat-control="agent-avatar"]) .chat-session-title-wrap {
     width: min(38vw, 320px);
   }
 }
@@ -60,3 +70,22 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Section mode's settle and archive squares over the bar's right end, shown on hover or focus. */
+.chat-session-marks {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.chat-session-marks .sess-mark { width: 16px; height: 16px; }
+.chat-session-marks .sess-mark svg { width: 11px; height: 11px; }
+.chat-session-marks .sess-mark.is-active::after { width: 20px; }
+@media (hover: hover) {
+  .chat-session-title-wrap:hover > .chat-session-marks { opacity: 1; pointer-events: auto; }
+}
+.chat-session-title-wrap:focus-within > .chat-session-marks { opacity: 1; pointer-events: auto; }

@@ -7,6 +7,8 @@ let browser;try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:1200,height:850}});const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
  await page.goto('http://127.0.0.1:'+server.address().port+'/web/pages/sessions/sessions.html');
+ // This fixture covers list mode (views, 40-row windows, sorting); section mode has its own fixture.
+ await page.evaluate(()=>localStorage.setItem('v3:sessions-mode','list'));
  const result=await page.evaluate(async()=>{
   const html=await(await fetch('/web/pages/sessions/sessions.html')).text();document.body.innerHTML='<div id="tab-agents" class="active"><section id="sessions-section" style="display:flex"></section></div>';
   const style=document.createElement('link');style.rel='stylesheet';style.href='/web/pages/sessions/sessions.css';document.head.append(style);
@@ -17,7 +19,7 @@ let browser;try{
    calls.push(url);const parsed=new URL(url,location.origin);
    if(url.startsWith('/sessions/stats'))return {sessions:rows.filter(r=>r.status===parsed.searchParams.get('status')),next_offset:null};
    if(url.startsWith('/sessions/search'))return {results:[{session_id:'b',kind:'message',snippet:'needle <script> bad'}],continuation:null};
-   const id=decodeURIComponent(parsed.pathname.split('/')[2]),row=rows.find(r=>r.id===id);if(method!=='GET'){writes.push({id,method,path:parsed.pathname,body:structuredClone(body)});if(id==='b'&&parsed.pathname.endsWith('/archive')&&failB){const e=Error('fixture network failure');throw e;}if(method==='DELETE'){rows.splice(rows.indexOf(row),1);return {};}if(parsed.pathname.endsWith('/archive'))row.status='archived';if(parsed.pathname.endsWith('/unarchive'))row.status='active';if(method==='PATCH')Object.assign(row,body);if(method==='PUT')row.is_unread=false;row.metadata_revision++;return {session:structuredClone(row)};}
+   const id=decodeURIComponent(parsed.pathname.split('/')[2]),row=rows.find(r=>r.id===id);if(method!=='GET'){writes.push({id,method,path:parsed.pathname,body:structuredClone(body)});if(id==='b'&&parsed.pathname.endsWith('/archive')&&failB){const e=Error('fixture network failure');throw e;}if(method==='DELETE'){rows.splice(rows.indexOf(row),1);return {};}if(parsed.pathname.endsWith('/archive'))row.status='archived';if(parsed.pathname.endsWith('/unarchive'))row.status='active';if(method==='PATCH'){const fields=Object.keys(body||{}).filter(k=>!['client_request_id','expected_revision'].includes(k)&&body[k]!=null);if(row.status==='archived'&&!(fields.length===1&&fields[0]==='settled')){const e=Error('Session is archived');e.status=409;throw e;}Object.assign(row,body);}if(method==='PUT')row.is_unread=false;row.metadata_revision++;return {session:structuredClone(row)};}
    throw Error('Unexpected '+url);
   };
   const {mountSessions}=await import('/web/pages/sessions/js/sessions-page.js');

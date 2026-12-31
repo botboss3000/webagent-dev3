@@ -1,0 +1,225 @@
+// Session list section mode, shared by the session shelf, the header session bar and the Sessions
+// page: six fixed status sections (needs input, open, working, waiting, settled, archived), the
+// saved list/section mode and which sections are open, the mark buttons, and the sticky header
+// offsets that keep every section header on screen.
+
+import { isLiveRunStatus } from '../core/run-status.js';
+import { icon } from '../../components/icon/icon.js';
+
+export const SECTION_KEYS = ['needs_input', 'open', 'working', 'waiting', 'settled', 'archived'];
+export const SECTION_LABELS = {
+  needs_input: 'Needs input',
+  open: 'Open',
+  working: 'Working',
+  waiting: 'Waiting',
+  settled: 'Settled',
+  archived: 'Archived',
+};
+export const TOP_SECTIONS = ['needs_input', 'open'];
+export const BOTTOM_SECTIONS = ['working', 'waiting', 'settled', 'archived'];
+export const DEFAULT_OPEN_SECTIONS = ['needs_input', 'open'];
+/** Flags that put an idle session in Needs input; a live waiting_approval run does too. */
+const NEEDS_INPUT_FLAGS = ['needs_input', 'error', 'failed', 'incomplete'];
+const MODE_KEY = 'v3:sessions-mode';
+const OPEN_KEY = 'v3:sessions-open-sections';
+
+/** Whether a row is archived, in either catalog. */
+export function isArchived(item) {
+  return item?.status === 'archived' || item?._origin === 'archived';
+}
+
+/** Whether a row is a Main Chat: always above the sections, never settled or archived. */
+export function isMainChat(item) {
+  return item?.main_chat === true;
+}
+
+/** Whether the person may settle or archive this row: not a Main Chat and not somebody else's chat. */
+export function canMark(item) {
+  return !!item && !isMainChat(item) && item.shared !== true;
+}
+
+/** The section a session row belongs to: archived first, then live runs, the settled mark, closing flags, else open. */
+export function sessionSection(item) {
+  if (isArchived(item)) return 'archived';
+  const run = item?.run_status;
+  if (run === 'waiting_approval') return 'needs_input';
+  if (run === 'waiting_external') return 'waiting';
+  if (isLiveRunStatus(run)) return 'working';
+  if (item?.settled === true) return 'settled';
+  if (NEEDS_INPUT_FLAGS.includes(item?.flag)) return 'needs_input';
+  if (item?.flag === 'waiting') return 'waiting';
+  return 'open';
+}
+
+/** The saved list mode: 'section' by default, 'list' when chosen. */
+export function readMode() {
+  try {
+    return globalThis.localStorage?.getItem(MODE_KEY) === 'list' ? 'list' : 'section';
+  } catch {
+    return 'section';
+  }
+}
+
+/** Saves the list mode and tells the other session surfaces (the shelf, header bar and page). */
+export function writeMode(mode) {
+  const value = mode === 'list' ? 'list' : 'section';
+  try {
+    globalThis.localStorage?.setItem(MODE_KEY, value);
+  } catch {
+    /* private mode: the choice still applies until the page reloads */
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('v3:sessions-mode-changed', { detail: { mode: value } }));
+  }
+}
+
+/** The sections the person left open; Needs input and Open start open. */
+export function readOpenSections() {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(OPEN_KEY) || 'null');
+    if (Array.isArray(saved)) return SECTION_KEYS.filter((key) => saved.includes(key));
+  } catch {
+    /* fall through to the defaults */
+  }
+  return DEFAULT_OPEN_SECTIONS.slice();
+}
+
+/** Saves which sections are open, shared by the shelf and the page. */
+export function writeOpenSections(keys) {
+  try {
+    globalThis.localStorage?.setItem(OPEN_KEY, JSON.stringify(SECTION_KEYS.filter((key) => keys.includes(key))));
+  } catch {
+    /* private mode: the choice still applies until the page reloads */
+  }
+}
+
+/** Opens or closes one section and returns the new open list. */
+export function toggleOpenSection(key) {
+  const open = new Set(readOpenSections());
+  if (open.has(key)) open.delete(key);
+  else open.add(key);
+  const keys = SECTION_KEYS.filter((name) => open.has(name));
+  writeOpenSections(keys);
+  return keys;
+}
+
+/** Splits rows into the Main Chats block and the six sections; archived rows ignore pin order. */
+export function groupSessions(rows) {
+  const mainChats = [];
+  const sections = Object.fromEntries(SECTION_KEYS.map((key) => [key, []]));
+  const archived = [];
+  for (const item of rows) {
+    if (isMainChat(item) && !isArchived(item)) mainChats.push(item);
+    else if (isArchived(item)) archived.push(item);
+    else sections[sessionSection(item)].push(item);
+  }
+  mainChats.sort(byRecent);
+  archived.sort(byRecent);
+  sections.archived = archived;
+  return { mainChats, sections };
+}
+
+function byRecent(a, b) {
+  return (b?.last_active_at || 0) - (a?.last_active_at || 0) || String(a?.id || '').localeCompare(String(b?.id || ''));
+}
+
+/** The label of a mark button for a row's current state. */
+export function markLabel(kind, active) {
+  if (kind === 'settle') return active ? 'Un-settle session' : 'Settle session';
+  return active ? 'Un-archive session' : 'Archive session';
+}
+
+/** A square mark button: green check to settle, archive icon to archive; the active one carries a red slash. */
+export function markButton(kind, item, onPress) {
+  const active = kind === 'settle' ? item?.settled === true : isArchived(item);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sess-mark is-' + kind + (active ? ' is-active' : '');
+  button.dataset.mark = kind;
+  button.dataset.active = active ? 'true' : 'false';
+  button.setAttribute('aria-pressed', String(active));
+  const label = markLabel(kind, active);
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.innerHTML = icon(kind === 'settle' ? 'check' : 'archive', 14)
+    + (kind === 'archive' ? '<span class="sess-mark-confirm" aria-hidden="true">Archive?</span>' : '');
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (kind === 'archive' && !active) {
+      if (!button.classList.contains('is-armed')) {
+        button.classList.add('is-armed');
+        button.title = 'Archive?';
+        button.setAttribute('aria-label', 'Confirm archive session');
+        clearTimeout(button._disarm);
+        button._disarm = setTimeout(() => disarmMark(button), 3000);
+        return;
+      }
+      clearTimeout(button._disarm);
+    }
+    button.disabled = true;
+    Promise.resolve()
+      .then(() => onPress(kind, active))
+      .catch(() => {
+        button.disabled = false;
+        disarmMark(button);
+      });
+  });
+  return button;
+}
+
+/** Disarms an armed archive mark. */
+export function disarmMark(button) {
+  if (!button) return;
+  clearTimeout(button._disarm);
+  button.classList.remove('is-armed');
+  button.title = markLabel(button.dataset.mark, button.dataset.active === 'true');
+  button.setAttribute('aria-label', button.title);
+}
+
+/** The two stacked mark buttons for a table cell, or empty for Main Chat and somebody else's chat. */
+export function markButtonsHTML(item) {
+  if (!canMark(item)) return '';
+  const archived = isArchived(item);
+  const button = (kind, active) => {
+    const label = markLabel(kind, active);
+    return '<button type="button" class="sess-mark is-' + kind + (active ? ' is-active' : '') + '" data-mark="' + kind
+      + '" data-active="' + active + '" aria-pressed="' + active + '" aria-label="' + label + '" title="' + label + '">'
+      + icon(kind === 'settle' ? 'check' : 'archive', 14)
+      + (kind === 'archive' ? '<span class="sess-mark-confirm" aria-hidden="true">Archive?</span>' : '')
+      + '</button>';
+  };
+  return '<div class="sess-marks is-column">' + button('settle', item.settled === true) + button('archive', archived) + '</div>';
+}
+
+/**
+ * Sets the sticky top/bottom offsets on the visible section headers: Needs input and every open
+ * section stack at the top (below `topOffset` px, such as a table's header row), closed sections
+ * stack at the bottom. `headers` are `{ el, key, expanded }` in display order.
+ */
+export function layoutStickySections(headers, { topOffset = 0 } = {}) {
+  if (!headers.length) return 0;
+  const height = Math.round(headers[0].el.getBoundingClientRect().height) || 32;
+  for (const { el } of headers) {
+    el.classList.remove('is-top-stick', 'is-bottom-stick');
+    el.style.removeProperty('--sec-top');
+    el.style.removeProperty('--sec-bottom');
+  }
+  let top = topOffset;
+  for (const { el, key, expanded } of headers) {
+    if (key === 'needs_input' || expanded) {
+      el.classList.add('is-top-stick');
+      el.style.setProperty('--sec-top', top + 'px');
+      top += height;
+    } else {
+      el.classList.add('is-bottom-stick');
+    }
+  }
+  let bottom = 0;
+  for (let index = headers.length - 1; index >= 0; index -= 1) {
+    const { el } = headers[index];
+    if (!el.classList.contains('is-bottom-stick')) continue;
+    el.style.setProperty('--sec-bottom', bottom + 'px');
+    bottom += height;
+  }
+  return height;
+}

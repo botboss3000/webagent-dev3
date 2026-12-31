@@ -15,6 +15,7 @@ import { openPopover } from '../popover/popover.js';
 import { loadStyle, popoverStyle } from '../popover/popover-style.js';
 import { flagToggle } from '../../chat/controls/session-dropdown/row.js';
 import { isAdministrator } from '../../chat/core/administrator.js';
+import { canMark, readMode } from '../../chat/session/sections.js';
 
 const CSS = new URL('./session-menu.css', import.meta.url).href;
 // Requested with the module, so the menu's look is normally there before the first press.
@@ -47,7 +48,11 @@ function entries(item, actions, order) {
       ...(protectedSession ? [] : [['delete', 'Delete session', 'trash-2', actions.delete, 'Delete permanently?']]),
     ];
   }
-  const flag = flagToggle(item);
+  // Section mode ignores dismissal: the flag row is hidden there and Settle/Un-settle takes its place.
+  const sectionMode = readMode() === 'section';
+  const flag = sectionMode ? null : flagToggle(item);
+  const settle = sectionMode && canMark(item) && actions.settle && order.includes('flag')
+    && ['settle', item.settled ? 'Un-settle session' : 'Settle session', item.settled ? 'circle-x' : 'circle-check', actions.settle];
   const all = {
     pin: ['pin', item.pinned ? 'Unpin session' : 'Pin session', item.pinned ? 'pin-off' : 'pin', actions.pin],
     rename: ['rename', 'Rename session', 'pencil', actions.rename],
@@ -57,6 +62,7 @@ function entries(item, actions, order) {
     archive: ['archive', 'Archive session', 'archive', actions.archive, 'Archive?'],
   };
   const rows = rowActions(item, order).map((id) => all[id]).filter(Boolean);
+  if (settle) rows.unshift(settle);
   // A chat somebody else shared can always be left, whatever the design lists; leaving asks first.
   if (item.shared === true && actions.leave) rows.push(['leave', 'Leave chat', 'log-out', actions.leave]);
   return rows;

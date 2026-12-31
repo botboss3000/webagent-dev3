@@ -345,15 +345,16 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // chat's runs; a settled run reads the summary once more in case a push was missed.
   let row = null;
   let live = false;
-  // Redraws the header title only when the row it shows actually changed.
+  // Redraws the header title only when the row or the session menu order it shows changed.
   let shownRow = '';
+  let sessionMenuOrder = null;
   const showRow = () => {
     const title = host.querySelector('.chat-session-title');
-    const drawn = JSON.stringify(row);
+    const drawn = JSON.stringify(row) + ':' + JSON.stringify(sessionMenuOrder);
     if (!title?.showSession || (drawn === shownRow && title.dataset.shown === '1')) return;
     shownRow = drawn;
     title.dataset.shown = '1';
-    title.showSession(row, meta);
+    title.showSession(row, meta, request, sessionMenuOrder);
   };
   // A summary has every list-row field but the run state, which the runs keep current.
   const adopt = (summary) => {
@@ -396,6 +397,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // any right-click or long press inside the header's area.
   const head = host.querySelector('.chat-panel-head');
   const sessionLists = await loadChatConfig('chat-sessions.json', { agent: configAgent, profile });
+  sessionMenuOrder = sessionLists.menu?.order || null;
+  showRow();
   bindSessionMenu(host, {
     rowAt: (event) => {
       const box = head.getBoundingClientRect();

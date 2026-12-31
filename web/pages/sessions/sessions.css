@@ -310,6 +310,7 @@
 
 /* ── Table ── */
 #sessions-table {
+  --sessions-marks-w: 34px;
   width: 100%;
   border-collapse: collapse;
   border-spacing: 0;
@@ -319,7 +320,7 @@
 #sessions-table thead th {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
   background: var(--bg-1);
   font-size: 10px;
   font-weight: 600;
@@ -343,6 +344,11 @@
   width: 32px;
   min-width: 32px;
   padding: 8px 0 8px 6px;
+}
+#sessions-table thead th.col-marks {
+  width: 34px;
+  min-width: 34px;
+  padding: 8px 0;
 }
 /* Gutter closed: collapse the checkbox column so the Title column
    slides to the left edge. The cells still exist (sticky, translated
@@ -621,11 +627,13 @@
 #sessions-table tbody tr.active-chat:hover {
   background: rgba(var(--brand-rgb), 0.14);
 }
-#sessions-table tbody tr.active-chat td.col-check {
+#sessions-table tbody tr.active-chat td.col-check,
+#sessions-table tbody tr.active-chat td.col-marks {
   background: var(--bg-0);   /* keep opaque — see the hover rule above */
   box-shadow: inset 0 0 0 999px rgba(var(--brand-rgb), 0.08);
 }
-#sessions-table tbody tr.active-chat:hover td.col-check {
+#sessions-table tbody tr.active-chat:hover td.col-check,
+#sessions-table tbody tr.active-chat:hover td.col-marks {
   background: var(--bg-0);
   box-shadow: inset 0 0 0 999px rgba(var(--brand-rgb), 0.14);
 }
@@ -670,6 +678,12 @@
   line-height: 1;      /* keeps the 30px strut from pushing the box off-center vertically */
   text-align: center;  /* centers the 26px checkbox in the 32px column (3px each side) */
 }
+#sessions-table tbody td.col-marks {
+  width: 34px;
+  padding: 0;
+  line-height: 1;
+  text-align: center;
+}
 
 /* ── Sticky left column (checkbox) ──
    The checkbox column stays pinned when the table scrolls horizontally so the
@@ -677,19 +691,23 @@
    sits at its right edge. The wrap has no left padding, so left:0 truly hits
    the viewport edge. outline: none suppresses tr.selected's outline from
    painting on top. */
+#sessions-table thead th.col-marks,
 #sessions-table thead th.col-check {
   position: sticky;
   top: 0;
-  left: 0;
-  z-index: 3;
+  z-index: 4;
   background: var(--bg-0);
   border-right: 1px solid var(--border);
   outline: none;
 }
+#sessions-table thead th.col-marks,
+#sessions-table tbody td.col-marks { left: 0; }
+#sessions-table thead th.col-check,
+#sessions-table tbody td.col-check { left: var(--sessions-marks-w); }
 /* ── Table body ── */
+#sessions-table tbody td.col-marks,
 #sessions-table tbody td.col-check {
   position: sticky;
-  left: 0;
   z-index: 1;
   background: var(--bg-0);
   border-right: 1px solid var(--border);
@@ -701,11 +719,13 @@
    translucent background would let the row text scrolling beneath show
    through the gutter column. The tint is painted as an inset shadow over
    the solid background — same look, no bleed. */
-#sessions-table tbody tr:hover td.col-check {
+#sessions-table tbody tr:hover td.col-check,
+#sessions-table tbody tr:hover td.col-marks {
   background: var(--bg-0);
   box-shadow: inset 0 0 0 999px var(--accent-soft);
 }
-#sessions-table tbody tr.selected td.col-check {
+#sessions-table tbody tr.selected td.col-check,
+#sessions-table tbody tr.selected td.col-marks {
   background: var(--bg-0);
   box-shadow: inset 0 0 0 999px var(--accent-soft);
 }
@@ -1093,12 +1113,14 @@ body.light-mode .sess-agent-badge {
     padding: 10px 6px;
   }
   body.mobile-mode #sessions-table thead th.col-check { padding: 10px 0 10px 6px; }
+  body.mobile-mode #sessions-table thead th.col-marks { padding: 10px 0; }
   body.mobile-mode #sessions-table tbody td {
     height: 40px;
     line-height: 40px;
     padding: 0 8px;
   }
-  body.mobile-mode #sessions-table tbody td.col-check { line-height: 1; }
+  body.mobile-mode #sessions-table tbody td.col-check,
+  body.mobile-mode #sessions-table tbody td.col-marks { line-height: 1; }
   body.mobile-mode .col-sortable .sort-arrow { font-size: 11px; }
   body.mobile-mode .sess-status { font-size: 12px; height: 28px; }
   body.mobile-mode .sess-agent-badge { font-size: 13px; height: 28px; max-width: 180px; }
@@ -1334,3 +1356,79 @@ body.light-mode .sess-agent-badge {
 .storage-panel-danger.armed { background: var(--danger); border-color: var(--danger); color: var(--bg-0); }
 .storage-panel-auto { margin-top: 14px; padding-top: 10px; border-top: var(--border-width) solid var(--border-soft); color: var(--fg-2); }
 .storage-panel-link { border: none; background: none; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* ── Section mode ────────────────────────────────────────────────────
+   Full-width section header rows between the status sections. Their cells stick under the table
+   head for Needs input and open sections, or at the bottom of the scroll area for closed ones. */
+#sessions-table tbody tr.sess-section-row {
+  background: transparent;
+}
+#sessions-table tbody tr.sess-section-row:hover {
+  background: transparent;
+}
+#sessions-table tbody tr.sess-section-row th.sess-section-cell {
+  position: sticky;
+  top: auto;
+  z-index: 2;
+  height: 34px;
+  padding: 0;
+  background: var(--bg-1);
+  border-top: var(--border-width) solid var(--border-soft);
+  border-bottom: var(--border-width) solid var(--border-soft);
+  color: var(--fg-2);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+}
+#sessions-table tbody tr.sess-section-row th.sess-section-cell.is-top-stick {
+  top: var(--sec-top, 0px);
+  box-shadow: 0 2px 5px rgba(var(--shadow-rgb), 0.14);
+}
+#sessions-table tbody tr.sess-section-row th.sess-section-cell.is-bottom-stick {
+  bottom: var(--sec-bottom, 0px);
+  box-shadow: 0 -2px 5px rgba(var(--shadow-rgb), 0.14);
+}
+.sess-section-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sess-section-head:hover { color: var(--fg-1); }
+.sess-section-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sess-section-caret { display: inline-flex; width: 12px; justify-content: center; font-size: 10px; color: var(--fg-3); }
+.sess-section-name { flex: 0 0 auto; }
+.sess-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-tint-2);
+  color: var(--fg-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.sess-section-head[aria-expanded="true"] .sess-section-count { background: var(--accent-soft); color: var(--accent); }
+/* A parent shown only for a matching child is dimmed context. */
+#sessions-table tbody tr.sess-context-row td { color: var(--fg-3); }
+#sessions-table tbody tr.sess-context-row .session-row { opacity: 0.6; }
+/* Section mode hides the Active/Archived/All view choices: it always lists both catalogs. */
+.sessions-view-option[hidden],
+[data-sessions-footer-view][hidden] { display: none !important; }

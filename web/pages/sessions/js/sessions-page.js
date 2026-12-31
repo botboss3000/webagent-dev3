@@ -24,6 +24,8 @@ import { leaveChat } from '../../../chat/sharing/leave-chat.js';
 import { NARROW } from '../../../components/narrow/narrow.js';
 import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
+import { SECTION_KEYS,SECTION_LABELS,canMark,disarmMark,isArchived,isMainChat,layoutStickySections,markButtonsHTML,readMode,readOpenSections,sessionSection,toggleOpenSection,writeMode } from '../../../chat/session/sections.js';
+import { icon as svgIcon } from '../../../components/icon/icon.js';
 
 export function mountSessions(host, options) {
   const abort=new AbortController(), timers=new Set(), intervals=new Set(), observers=[];
@@ -221,6 +223,16 @@ let _searchMode = 'content';  // 'title' | 'content' — persisted in IDB-backed
 // row-chip predicate `rowFlag` (row.js), so filter and chips always agree;
 // the fallback `unflagged` does not count.
 let _flagFilterOn = false;
+// Section mode (shared with the shelf and the header bar, session/sections.js) groups rows under
+// six status headers and always lists active and archived sessions together.
+const _isSectionMode = () => readMode() === 'section';
+const _effectiveViewId = () => (_isSectionMode() ? 'both' : _viewId);
+let _renderedMode = '';
+let _sectionPx = 0;            // measured height of one section header row
+const _contextCollapsed = new Set(); // context parents the person collapsed in this search
+// Sections the person collapsed while a search or FLAG filter is active; the saved open state is untouched.
+const _filterCollapsed = new Set();
+let _filterCollapsedKey = null;
 let _lastTheadConfigId = null; // only rebuild thead when config/view actually changes
 let _contextLoadToken = 0;   // supersedes a queued context load on a newer click
 let _ctxSeq = 0;             // supersedes a paint deferred by a transient null context
@@ -414,6 +426,12 @@ const _selection = new Map();
 // `spawn-*` rule and remains correct even when an old parent was deleted.
 function _isChildSpawnSession(s) { return !!s?.parent_session_id; }
 
+// Whether a row shows its children: a remembered open group, or a context parent shown expanded
+// for a child-only search match (unless the person collapsed it in this search).
+function _isExpanded(s) {
+  return s?._context === true ? !_contextCollapsed.has(s.session_id) : _expandedGroups.has(s.session_id);
+}
+
 // Narrow title-only viewer: set by _wireSelectionColumnToggle; re-measured by startSessions
 // on every tab activation (the tab is display:none until active, so resize
 // events alone can't keep the mode correct).
@@ -593,6 +611,7 @@ function _updateSortArrows() {
     } else {
       arrow.textContent = '▽';
     }
+    th.setAttribute('aria-sort', key === _sortColumn ? (_sortAsc ? 'ascending' : 'descending') : 'none');
   });
 }
 
@@ -667,6 +686,8 @@ function _invalidateSearchExtra() { _searchExtra = null; _searchExtraPending = n
 
 async function _ensureSearchExtra() {
   if (_nativeCodexContext) return [];
+  // Section mode already lists active and archived sessions together.
+  if (_isSectionMode()) return [];
   if (_viewId !== 'sessions' && _viewId !== 'archived') return [];
   if (_searchExtra !== null) return _searchExtra;
   if (_searchExtraPending) return _searchExtraPending;
@@ -774,12 +795,13 @@ function _buildThead(thead, cfg) {
   let html = '<tr>';
   for (const col of getColumns(cfg)) {
     const align = col.align ? 'text-align:' + col.align + ';' : '';
-    const width = 'width:' + col.width + 'px;min-width:48px;';
+    const minWidth = (col.id === 'check' || col.id === 'marks') ? col.width : 48;
+    const width = 'width:' + col.width + 'px;min-width:' + minWidth + 'px;';
     const sortable = col.sort_key ? ' col-sortable' : '';
     const resizable = ' col-resizable';
     const sortKey = col.sort_key ? ' data-sort-key="' + col.sort_key + '"' : '';
     const respHide = hidden.has(col.id) ? ' ' + respHideClass(_breakpointForCol(col, cfg)) : '';
-    const label = col.id === 'check' ? '' : col.id.charAt(0).toUpperCase() + col.id.slice(1).replace('_', ' ');
+    const label = (col.id === 'check' || col.id === 'marks') ? '' : col.id.charAt(0).toUpperCase() + col.id.slice(1).replace('_', ' ');
     const content = col.id === 'title'
       ? '<div class="sessions-title-heading"><span id="sessions-heading"></span></div>'
       : label;
@@ -825,6 +847,32 @@ function _updateResponsiveColumns() {
   });
 }
 
+function _showEmptyState(q) {
+  const tbody = _qs('sessions-table-body');
+  const empty = _qs('sessions-empty');
+  if (tbody) tbody.innerHTML = '';
+  _windowRows = [];
+  _pruneSelection();
+  if (empty) {
+    const txt = empty.querySelector('.sessions-empty-text');
+    const hint = empty.querySelector('.sessions-empty-hint');
+    const label = _activeConfig ? _activeConfig.label : 'items';
+    const viewId = _effectiveViewId();
+    if (q) {
+      if (txt) txt.textContent = 'No matching rows';
+      if (hint) hint.textContent = 'Try a different search term';
+    } else if (_flagFilterOn) {
+      if (txt) txt.textContent = 'No flagged sessions';
+      if (hint) hint.textContent = 'Show all sessions to see the idle ones';
+    } else {
+      if (txt) txt.textContent = _nativeCodexContext ? 'No native Codex sessions' : (_activeAgentFilter() ? 'No sessions for this agent' : (viewId === 'archived' ? 'No archived sessions' : (viewId === 'both' ? 'No sessions yet' : 'No ' + label.toLowerCase() + ' yet')));
+      if (hint) hint.textContent = _nativeCodexContext ? 'New Codex tasks will appear here automatically' : (_activeAgentFilter() ? 'Start a conversation with this agent to see it here' : (viewId === 'archived' ? 'Unarchive a session to reopen it' : (viewId === 'both' ? 'Active and archived sessions will appear here' : 'Nothing to show in ' + label)));
+    }
+    empty.style.display = 'flex';
+  }
+  _updateArchiveButton();
+}
+
 function _renderTable(rows) {
   if(disposed||host.querySelector('.session-row-title-label input'))return;
   const tbody = _qs('sessions-table-body');
@@ -848,8 +896,10 @@ function _renderTable(rows) {
     _updateResponsiveColumns();
     _updateSortArrows();
   }
+  const sectionMode = _isSectionMode();
+  _renderedMode = sectionMode ? 'section' : 'list';
   const table = _qs('sessions-table');
-  if (table) table.classList.toggle('archive-view', !_nativeCodexContext && _viewId === 'archived');
+  if (table) table.classList.toggle('archive-view', !sectionMode && !_nativeCodexContext && _viewId === 'archived');
   const q = _searchQuery.trim().toLowerCase();
   let candidates = rows;
   if (q) {
@@ -869,14 +919,17 @@ function _renderTable(rows) {
       if (_searchMode !== 'title') _attachMsgMatches(row, q);
       pool.push(row);
     }
-    for (const r of (_searchExtra || [])) {
-      if (r._origin === viewOrigin) continue;
-      const k = keyOf(r);
-      if (k && seen.has(k)) continue;
-      if (k) seen.add(k);
-      const row = Object.assign({}, r, { _cross: true });
-      if (_searchMode !== 'title') _attachMsgMatches(row, q);
-      pool.push(row);
+    // Section mode already loaded both catalogs, so there is no other catalog to merge.
+    if (!sectionMode) {
+      for (const r of (_searchExtra || [])) {
+        if (r._origin === viewOrigin) continue;
+        const k = keyOf(r);
+        if (k && seen.has(k)) continue;
+        if (k) seen.add(k);
+        const row = Object.assign({}, r, { _cross: true });
+        if (_searchMode !== 'title') _attachMsgMatches(row, q);
+        pool.push(row);
+      }
     }
     candidates = pool.filter(r => {
       const title = (r.title || r.label || r.name || '').toLowerCase();
@@ -895,35 +948,22 @@ function _renderTable(rows) {
   if (_flagFilterOn) {
     // FLAG chip: keep only session rows that carry a chip — the very predicate
     // the row chip renders from (`_renderRow`'s ackFlag), so an idle session
-    // always leaves the list and a flagged one never does.
-    candidates = candidates.filter(r => r._rowType === 'session' && !['', 'unflagged'].includes(rowFlag(r)));
+    // always leaves the list and a flagged one never does. Section mode ignores
+    // dismissal, so a dismissed flag still matches there.
+    candidates = candidates.filter(r => r._rowType === 'session' && !['', 'unflagged'].includes(rowFlag(r, sectionMode)));
   }
   if (!candidates || candidates.length === 0) {
-    tbody.innerHTML = '';
-    _windowRows = [];
-    _pruneSelection();
-    if (empty) {
-      const txt = empty.querySelector('.sessions-empty-text');
-      const hint = empty.querySelector('.sessions-empty-hint');
-      const label = _activeConfig ? _activeConfig.label : 'items';
-      if (q) {
-        if (txt) txt.textContent = 'No matching rows';
-        if (hint) hint.textContent = 'Try a different search term';
-      } else if (_flagFilterOn) {
-        if (txt) txt.textContent = 'No flagged sessions';
-        if (hint) hint.textContent = 'Show all sessions to see the idle ones';
-      } else {
-        if (txt) txt.textContent = _nativeCodexContext ? 'No native Codex sessions' : (_activeAgentFilter() ? 'No sessions for this agent' : (_viewId === 'archived' ? 'No archived sessions' : (_viewId === 'both' ? 'No sessions yet' : 'No ' + label.toLowerCase() + ' yet')));
-        if (hint) hint.textContent = _nativeCodexContext ? 'New Codex tasks will appear here automatically' : (_activeAgentFilter() ? 'Start a conversation with this agent to see it here' : (_viewId === 'archived' ? 'Unarchive a session to reopen it' : (_viewId === 'both' ? 'Active and archived sessions will appear here' : 'Nothing to show in ' + label)));
-      }
-      empty.style.display = 'flex';
-    }
-    _updateArchiveButton();return;
+    _showEmptyState(q);
+    return;
   }
   if (empty) empty.style.display = 'none';
   // Remember exactly what was painted so the 30s background refresh can detect a
   // no-op and leave the resolved table (and its scroll position) untouched.
   _lastRenderedSignature = _rowsSignature(rows);
+  if (sectionMode) {
+    _renderSectionTable(candidates, rows, q);
+    return;
+  }
   // All views show session rows only (Automations is its own tab). In the
   // merged 'both' view the config fetches BOTH catalogs, so every row already
   // carries its `_origin` ('active' | 'archived') — sorting mixes them freely.
@@ -957,6 +997,111 @@ function _renderTable(rows) {
   if (pruned) _updateArchiveButton();
 }
 
+// Section mode's table: group the filtered rows into Main Chats and the six sections before
+// sorting inside each group. A child-only search or FLAG match shows its parent as a dimmed
+// context row in the parent's section, auto-expanded, without touching the remembered open state.
+function _renderSectionTable(candidates, rows, q) {
+  const filterAgentId = _activeAgentFilter();
+  const filtering = !!q || _flagFilterOn;
+  const filterKey = filtering ? q + '|' + (_flagFilterOn ? 'flag' : '') : '';
+  if (filterKey !== _filterCollapsedKey) {
+    _filterCollapsed.clear();
+    _filterCollapsedKey = filterKey;
+  }
+  const pool = candidates.slice();
+  if (filtering) {
+    const scoped = new Map();
+    for (const r of rows) {
+      if (r._rowType !== 'session' || r._cross) continue;
+      if (filterAgentId && r.agent_id !== filterAgentId) continue;
+      scoped.set(r.session_id, r);
+    }
+    const present = new Set(pool.map(r => r.session_id));
+    for (const r of pool.slice()) {
+      if (r._rowType !== 'session' || r._cross) continue;
+      const pid = r.parent_session_id;
+      if (!pid || present.has(pid)) continue;
+      const parent = scoped.get(pid);
+      if (!parent) continue;
+      present.add(pid);
+      pool.push(Object.assign({}, parent, { _context: true }));
+    }
+  }
+  const byId = new Map(pool.filter(r => r._rowType === 'session').map(s => [s.session_id, s]));
+  const childrenOf = new Map();
+  const topLevel = [];
+  for (const s of pool) {
+    if (s._rowType !== 'session') continue;
+    const pid = s.parent_session_id;
+    if (pid && byId.has(pid) && pid !== s.session_id) {
+      if (!childrenOf.has(pid)) childrenOf.set(pid, []);
+      childrenOf.get(pid).push(s);
+    } else if (!_isChildSpawnSession(s)) {
+      topLevel.push(s);
+    }
+  }
+  for (const [pid, kids] of childrenOf) childrenOf.set(pid, _applySort(kids));
+  const mainChats = [];
+  const groups = Object.fromEntries(SECTION_KEYS.map(key => [key, []]));
+  for (const s of topLevel) {
+    if (isMainChat(s) && !isArchived(s)) mainChats.push(s);
+    else groups[sessionSection(s)].push(s);
+  }
+  mainChats.sort((a, b) => (b.last_active_at || 0) - (a.last_active_at || 0) || String(a.session_id).localeCompare(String(b.session_id)));
+  const openSections = new Set(readOpenSections());
+  const list = [];
+  for (const row of mainChats) _renderRow(row, { childrenOf, depth: 0, out: list });
+  for (const key of SECTION_KEYS) {
+    const group = groups[key];
+    if (!group.length) continue;
+    const sorted = _applySort(group);
+    // A search or FLAG query opens every section holding a match so the matches (and context
+    // parents) show; the saved open state returns when the filter clears.
+    const expanded = filtering ? !_filterCollapsed.has(key) : openSections.has(key);
+    list.push({ kind: 'section', key, label: SECTION_LABELS[key], count: sorted.length, open: expanded });
+    if (!expanded) continue;
+    for (const row of sorted) _renderRow(row, { childrenOf, depth: 0, out: list });
+  }
+  if (!list.length) {
+    _showEmptyState(q);
+    return;
+  }
+  _windowRows = list;
+  const pruned = _pruneSelection();
+  _drawWindow(true);
+  _updateSortArrows();
+  if (pruned) _updateArchiveButton();
+}
+
+// One section header row in the table: a full-width group header with the section's name, its
+// count of top-level rows, and the toggle for its open state.
+function _sectionHeaderHTML(entry) {
+  const columns = _activeConfig ? getColumns(_activeConfig).length : 1;
+  const title = entry.label + ', ' + entry.count + ' session' + (entry.count === 1 ? '' : 's');
+  return '<tr class="sess-section-row" data-section="' + entry.key + '">'
+    + '<th colspan="' + columns + '" scope="colgroup" class="sess-section-cell">'
+    + '<button type="button" class="sess-section-head" data-section="' + entry.key + '" aria-expanded="' + (entry.open ? 'true' : 'false') + '" aria-label="' + _escAttr(title) + '">'
+    + '<span class="sess-section-caret" aria-hidden="true">' + (entry.open ? '▾' : '▸') + '</span>'
+    + '<span class="sess-section-name">' + _esc(entry.label) + '</span>'
+    + '<span class="sess-section-count">' + entry.count + '</span>'
+    + '</button></th></tr>';
+}
+
+// Keeps the section header cells on screen: Needs input and open sections stack under the table
+// head, closed ones stack at the bottom of the table's scroll area.
+function _layoutSectionStick() {
+  const tbody = _qs('sessions-table-body');
+  const thead = _qs('sessions-table-head');
+  if (!tbody) return;
+  const rows = [...tbody.querySelectorAll('tr[data-section]')];
+  if (!rows.length) return;
+  const theadH = thead ? Math.round(thead.getBoundingClientRect().height) : 0;
+  layoutStickySections(rows.map((row) => {
+    const th = row.firstElementChild;
+    return { el: th, key: row.dataset.section, expanded: th.querySelector('.sess-section-head')?.getAttribute('aria-expanded') === 'true' };
+  }), { topOffset: theadH });
+}
+
 // Drop selected ids that are no longer selectable rows of the current list; true when any went.
 function _pruneSelection() {
   const selectable = new Set(_windowRows.filter(r => r.selectable).map(r => r.sid));
@@ -974,9 +1119,19 @@ function _measureRowPx(tbody) {
   return _rowPx || 40;
 }
 
-// Draws the slice of _windowRows around the scroll point, WINDOW_OVERSCAN rows each side,
-// between spacer rows that keep the scroll height. The focused row and a row being renamed
-// are always kept in the slice, and an open row menu holds the slice as it is.
+// Section header rows have their own height, measured apart from the fixed 40px session rows.
+function _measureSectionPx(tbody) {
+  if (_sectionPx) return _sectionPx;
+  const row = tbody.querySelector('tr[data-section]');
+  const height = row ? row.getBoundingClientRect().height : 0;
+  if (height > 0) _sectionPx = height;
+  return _sectionPx || 34;
+}
+
+// Draws the slice of _windowRows around the scroll point, WINDOW_OVERSCAN entries each side,
+// between spacer rows that keep the scroll height. Section headers are always drawn so the
+// pinned ones stay on screen, with spacers covering the skipped rows around them. The focused row
+// and a row being renamed are always kept in the slice, and an open row menu holds the slice.
 function _drawWindow(force) {
   const tbody = _qs('sessions-table-body');
   const wrap = _qs('sessions-table-wrap');
@@ -985,32 +1140,61 @@ function _drawWindow(force) {
   if (!force && (document.querySelector('.session-menu') || host.querySelector('.session-row-title-label input') || tbody.querySelector('.sessions-skeleton-row'))) return;
   const total = _windowRows.length;
   const rowPx = _measureRowPx(tbody);
+  const sectionPx = _measureSectionPx(tbody);
+  const heightOf = (entry) => (entry.kind === 'section' ? sectionPx : rowPx);
+  const prefix = new Array(total + 1);
+  prefix[0] = 0;
+  for (let i = 0; i < total; i++) prefix[i + 1] = prefix[i] + heightOf(_windowRows[i]);
+  const totalHeight = prefix[total];
   const visible = Math.ceil((wrap.clientHeight || window.innerHeight) / rowPx);
   // The body's top inside the scroll content (below the sticky header), whatever is positioned.
   const bodyTop = tbody.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop;
-  const first = Math.floor(Math.max(0, wrap.scrollTop - bodyTop) / rowPx);
+  const at = Math.max(0, wrap.scrollTop - bodyTop);
+  let lo = 0, hi = total - 1, first = total;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (prefix[mid + 1] > at) { first = mid; hi = mid - 1; } else lo = mid + 1;
+  }
+  if (first >= total) first = Math.max(0, total - 1);
   let start = Math.max(0, first - WINDOW_OVERSCAN);
   let end = Math.min(total, first + visible + WINDOW_OVERSCAN);
   for (const pinned of [document.activeElement?.closest?.('#sessions-table-body tr[data-session-id]'), host.querySelector('.session-row-title-label input')?.closest('tr')]) {
-    const at = pinned ? _windowRows.findIndex(r => r.sid === pinned.dataset.sessionId) : -1;
+    const at = pinned ? _windowRows.findIndex(r => r.kind !== 'section' && r.sid === pinned.dataset.sessionId) : -1;
     if (at >= 0) { start = Math.min(start, at); end = Math.max(end, at + 1); }
   }
   if (!force && start === _windowStart && end === _windowEnd) return;
   _windowStart = start; _windowEnd = end;
   const columns = _activeConfig ? getColumns(_activeConfig).length : 1;
-  const spacer = (rows, where) => rows > 0
-    ? '<tr class="sessions-spacer" data-spacer="' + where + '" aria-hidden="true"><td colspan="' + columns + '" style="height:' + (rows * rowPx) + 'px;padding:0;border:0"></td></tr>'
+  const sectioned = _windowRows.some(entry => entry.kind === 'section');
+  const spacer = (height, where) => height > 0
+    ? '<tr class="sessions-spacer" data-spacer="' + (sectioned ? where : where === 'end' ? 'bottom' : 'top') + '" aria-hidden="true"><td colspan="' + columns + '" style="height:' + height + 'px;padding:0;border:0"></td></tr>'
     : '';
-  const html = spacer(start, 'top') + _windowRows.slice(start, end).map(r => _renderRow(r.row, { childrenOf: r.childrenOf, depth: r.depth, own: true })).join('') + spacer(total - end, 'bottom');
-  const fresh = _patchRows(tbody, html);
+  const html = [];
+  let cursor = 0;
+  for (let i = 0; i < total; i++) {
+    const entry = _windowRows[i];
+    const inSlice = i >= start && i < end;
+    if (!inSlice && entry.kind !== 'section') continue;
+    if (prefix[i] > cursor) html.push(spacer(prefix[i] - cursor, 'before-' + i));
+    html.push(entry.kind === 'section' ? _sectionHeaderHTML(entry) : _renderRow(entry.row, { childrenOf: entry.childrenOf, depth: entry.depth, own: true }));
+    cursor = prefix[i + 1];
+  }
+  if (totalHeight > cursor) html.push(spacer(totalHeight - cursor, 'end'));
+  const fresh = _patchRows(tbody, html.join(''));
   fresh.forEach(row => { if (row.dataset.sessionId) row.tabIndex = 0; });
   // Screen readers still learn the whole table's size and each drawn row's place in it.
   _qs('sessions-table')?.setAttribute('aria-rowcount', String(total + 1));
-  [...tbody.querySelectorAll('tr[data-session-id]')].forEach((row, index) => row.setAttribute('aria-rowindex', String(start + index + 2)));
+  const indexOf = new Map();
+  _windowRows.forEach((entry, index) => { if (entry.kind !== 'section') indexOf.set(entry.sid, index); });
+  [...tbody.querySelectorAll('tr[data-session-id]')].forEach((row) => {
+    const index = indexOf.get(row.dataset.sessionId);
+    if (index !== undefined) row.setAttribute('aria-rowindex', String(index + 2));
+  });
   _paintSelection();
   _syncActiveSessionRow();
   if (window.lucide && typeof window.lucide.createIcons === 'function' && fresh.length) window.lucide.createIcons({ nodes: fresh });
   _updateResponsiveColumns();
+  _layoutSectionStick();
 }
 
 // Mirrors _selection onto the drawn check cells and rows.
@@ -1023,15 +1207,18 @@ function _paintSelection() {
   });
 }
 
-// Replace only the table rows whose markup changed, keyed by session; unchanged rows keep
-// their nodes, so scrolling, focus and an open rename survive a refresh. Returns new rows.
+// Replace only the table rows whose markup changed, keyed by session, section header or spacer;
+// unchanged rows keep their nodes, so scrolling, focus and an open rename survive a refresh.
+// Returns new rows.
 function _patchRows(tbody, html) {
   const template = document.createElement('template');
   template.innerHTML = html;
   const next = [...template.content.children];
-  // Rows key by session; the window's two spacer rows key by their edge and keep their node,
-  // taking only the new height, so a re-slice does not replace them.
-  const keyOf = row => row.dataset.sessionId || (row.dataset.spacer ? 'spacer:' + row.dataset.spacer : '');
+  // Rows key by session, section headers by their section, and the window's spacer rows by their
+  // edge and keep their node, taking only the new height, so a re-slice does not replace them.
+  const keyOf = row => row.dataset.sessionId ? 's:' + row.dataset.sessionId
+    : row.dataset.section ? 'section:' + row.dataset.section
+      : row.dataset.spacer ? 'spacer:' + row.dataset.spacer : '';
   const existing = new Map([...tbody.children].filter(keyOf).map(row => [keyOf(row), row]));
   const fresh = [];
   const nodes = next.map(row => {
@@ -1039,6 +1226,20 @@ function _patchRows(tbody, html) {
     if (old && row.dataset.spacer) {
       old.firstElementChild.style.height = row.firstElementChild.style.height;
       old.firstElementChild.colSpan = row.firstElementChild.colSpan;
+      return old;
+    }
+    // A section header keeps its node (and the focused toggle) while its open state is updated in place.
+    if (old && row.dataset.section) {
+      const a = old.querySelector('.sess-section-head'), b = row.querySelector('.sess-section-head');
+      if (a && b) {
+        a.setAttribute('aria-expanded', b.getAttribute('aria-expanded'));
+        a.setAttribute('aria-label', b.getAttribute('aria-label'));
+        const caret = a.querySelector('.sess-section-caret'), nextCaret = b.querySelector('.sess-section-caret');
+        if (caret && nextCaret) caret.textContent = nextCaret.textContent;
+        const count = a.querySelector('.sess-section-count'), nextCount = b.querySelector('.sess-section-count');
+        if (count && nextCount) count.textContent = nextCount.textContent;
+      }
+      old._source = source;
       return old;
     }
     // The focused row and a row being renamed keep their node, so neither focus nor the input is lost.
@@ -1074,10 +1275,10 @@ function _renderRow(row, ctx) {
     // the current data, so a row scrolled out and back never shows an older render.
     // `selectable` is the rule _renderCheckCell draws a check cell by.
     var collected = row._rowType === 'session';
-    ctx.out.push({ sid: collected ? row.session_id : '', origin: row._origin || (_viewId === 'archived' ? 'archived' : 'active'),
+    ctx.out.push({ kind: 'row', sid: collected ? row.session_id : '', origin: row._origin || (_viewId === 'archived' ? 'archived' : 'active'),
       selectable: collected && !(row._cross || row._nativeCodexCatalog || row.main_chat === true || row.can_delete === false),
       row: row, childrenOf: childrenOf, depth: depth });
-    if (collected && childrenOf && _expandedGroups.has(row.session_id)) {
+    if (collected && childrenOf && _isExpanded(row)) {
       for (var c = 0, kids = childrenOf.get(row.session_id) || []; c < kids.length; c++) _renderRow(kids[c], { childrenOf: childrenOf, depth: depth + 1, out: ctx.out });
     }
     return '';
@@ -1101,13 +1302,13 @@ function _renderRow(row, ctx) {
   // click handler can refuse to load archived rows even when a cross-catalog
   // search surfaced them in the Sessions view. Cross rows get a dimmed class.
   var origin = row._origin || (_viewId === 'archived' ? 'archived' : 'active');
-  var cls = (rowCls || '') + (row._cross ? ' sess-cross-row' : '');
+  var cls = (rowCls || '') + (row._cross ? ' sess-cross-row' : '') + (row._context ? ' sess-context-row' : '');
   var html = '<tr data-session-id="' + sid + '" data-id="' + _esc(rowId) + '" data-agent-id="' + _esc(row.agent_id || row._agentId || '') + '" data-row-type="' + row._rowType + '" data-origin="' + _esc(origin) + '"' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + cells + '</tr>';
   if (ctx.own) return html;
   // An expanded family renders its members immediately below the parent. The
   // tree map is built in _renderTable; without this recursion the toggle state
   // changed but no child rows ever reached the DOM.
-  if (isSession && childrenOf && _expandedGroups.has(row.session_id)) {
+  if (isSession && childrenOf && _isExpanded(row)) {
     var children = childrenOf.get(row.session_id) || [];
     for (var j = 0; j < children.length; j++) {
       html += _renderRow(children[j], { childrenOf: childrenOf, depth: depth + 1 });
@@ -1121,9 +1322,9 @@ function _sessionRowClass(s, childrenOf, depth) {
   var childCount = kids.length;
   var activeChat = s.session_id === app.currentSessionId ? ' active-chat' : '';
   if (depth > 0) {
-    return 'sessions-child-row' + (childCount > 0 ? ' group-parent' + (_expandedGroups.has(s.session_id) ? ' expanded' : '') : '') + activeChat;
+    return 'sessions-child-row' + (childCount > 0 ? ' group-parent' + (_isExpanded(s) ? ' expanded' : '') : '') + activeChat;
   }
-  return (childCount > 0 ? 'group-parent' + (_expandedGroups.has(s.session_id) ? ' expanded' : '') : '') + activeChat;
+  return (childCount > 0 ? 'group-parent' + (_isExpanded(s) ? ' expanded' : '') : '') + activeChat;
 }
 
 function _renderCell(row, col, ctx) {
@@ -1132,6 +1333,7 @@ function _renderCell(row, col, ctx) {
   const isSession = ctx.isSession;
   const isAuto = ctx.isAuto;
   switch (col.id) {
+    case 'marks': return '<td class="col-marks">' + (isSession ? markButtonsHTML(row) : '') + '</td>';
     case 'check': return _renderCheckCell(row, isSession);
     case 'agent': return _renderAgentCell(row, isSession, isAuto);
     case 'title': case 'name': return _renderTitleCell(row, col.id, depth, isSession, isAuto, childrenOf);
@@ -1185,7 +1387,7 @@ function _renderTitleCell(row, colId, depth, isSession, isAuto, childrenOf) {
   // session surfaces. Change these details in tandem with session-dropdown/list.js.
   const rowClasses = 'session-row sess-title-row';
   // Sessions mirror the chat dropdown row: title and flag above, note and time below (row.js).
-  let inner = '<span class="session-row-title sess-title-text">' + (isSession ? blockHTML(row, row.title || 'New Session') : '<span class="session-row-title-label">' + titleText + '</span>') + '</span>';
+  let inner = '<span class="session-row-title sess-title-text">' + (isSession ? blockHTML(row, row.title || 'New Session', { ignoreDismissed: _isSectionMode() }) : '<span class="session-row-title-label">' + titleText + '</span>') + '</span>';
   if (isSession) {
     // The avatar is the family control: parent sessions expand inline beneath
     // their title, while ordinary session avatars remain passive identity marks.
@@ -1194,7 +1396,7 @@ function _renderTitleCell(row, colId, depth, isSession, isAuto, childrenOf) {
     const avatarClasses = 'session-row-agent-icon sess-title-agent-slot' + (row.main_chat === true ? ' session-row-agent-main' : row.pinned ? ' sess-title-agent-warning' : '');
     const avatarMark = agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar, avatar_image: row.agent_picture }, 18) + (isLive(row) ? liveRingHTML(18) : '');
     if (childCount > 0 && !row._cross) {
-      const open = _expandedGroups.has(row.session_id);
+      const open = _isExpanded(row);
       inner = '<button type="button" class="' + avatarClasses + ' sess-title-agent-toggle" data-session-id="' + _esc(row.session_id) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-label="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + avatarMark + '</button>' + inner;
     } else {
       inner = '<span class="' + avatarClasses + '">' + avatarMark + '</span>' + inner;
@@ -1307,7 +1509,12 @@ function _renderEnabledCell(row, isAuto) {
 // Expand / collapse a parent group. Re-renders the table but preserves the
 // user's current checkbox selection across the rebuild.
 function _toggleGroup(sid) {
-  if (_expandedGroups.has(sid)) _expandedGroups.delete(sid);
+  const entry = _windowRows.find(r => r.kind !== 'section' && r.sid === sid);
+  if (entry?.row?._context) {
+    // A context parent's expand state is separate from the remembered open groups.
+    if (_contextCollapsed.has(sid)) _contextCollapsed.delete(sid);
+    else _contextCollapsed.add(sid);
+  } else if (_expandedGroups.has(sid)) _expandedGroups.delete(sid);
   else _expandedGroups.add(sid);
 
   // The selection lives in _selection; children hidden by a collapse leave it (_pruneSelection).
@@ -1342,13 +1549,13 @@ function _renderSkeletonRows(count) {
   const cols = _activeConfig ? getColumns(_activeConfig) : null;
   const colIds = (cols && cols.length)
     ? cols.map(c => c.id)
-    : ['check', 'title', 'links', 'msgs', 'tokens_in', 'tokens_out', 'cache_writes', 'cost', 'duration'];
+    : ['marks', 'check', 'title', 'links', 'msgs', 'tokens_in', 'tokens_out', 'cache_writes', 'cost', 'duration'];
   const bar = '<span class="sess-sk sk-shimmer" style="width:' + _SKELETON_BAR_WIDTH + '"></span>';
   let html = '';
   for (let i = 0; i < n; i++) {
     let cells = '';
     for (const id of colIds) {
-      if (id === 'check') { cells += '<td class="col-check"></td>'; continue; }
+      if (id === 'check' || id === 'marks') { cells += '<td class="col-' + id + '"></td>'; continue; }
       cells += '<td class="col-' + id + '">' + bar + '</td>';
     }
     html += '<tr class="sessions-skeleton-row" aria-hidden="true">' + cells + '</tr>';
@@ -1468,7 +1675,8 @@ async function _loadAndRender(reason = 'foreground') {
   // update must never reset the view to a skeleton.
   const isBackground = reason === 'background';
   const isPassive = isBackground || reason === 'mutation';
-  const loadViewId = _viewId;
+  const loadSectionMode = _isSectionMode();
+  const loadViewId = _effectiveViewId();
   const loadAgentFilterId = _activeAgentFilter();
   const loadNativeContext = _nativeCodexContext;
   const isNativeCtx = !!loadNativeContext;
@@ -1487,7 +1695,7 @@ async function _loadAndRender(reason = 'foreground') {
   let loadConfig;
   try {
     loadConfig = await loadViewerConfig(loadViewId);
-    if (disposed||generation!==loadGeneration||_viewId !== loadViewId || _activeAgentFilter() !== loadAgentFilterId || _nativeCodexContext !== loadNativeContext) return;
+    if (disposed||generation!==loadGeneration||_effectiveViewId() !== loadViewId || _isSectionMode() !== loadSectionMode || _activeAgentFilter() !== loadAgentFilterId || _nativeCodexContext !== loadNativeContext) return;
     _activeConfig = loadConfig;
   } catch (e) {
     console.warn('[DataViewer] Failed to load config for', loadViewId, e);
@@ -1534,7 +1742,7 @@ async function _loadAndRender(reason = 'foreground') {
     else _renderConnectionFaultState();
     return;
   }
-  if (disposed||generation!==loadGeneration||_viewId !== loadViewId || _activeAgentFilter() !== loadAgentFilterId || _nativeCodexContext !== loadNativeContext) return;
+  if (disposed||generation!==loadGeneration||_effectiveViewId() !== loadViewId || _isSectionMode() !== loadSectionMode || _activeAgentFilter() !== loadAgentFilterId || _nativeCodexContext !== loadNativeContext) return;
   if (!isNativeCtx) _setLoadStatus();
   if (isNativeCtx) {
     _sessionsData = rows;
@@ -1563,7 +1771,7 @@ async function _loadAndRender(reason = 'foreground') {
   // A passive refresh that returned the SAME rows leaves the resolved table
   // completely untouched: no rebuilt tbody, no skeleton, no scroll jump.
   const signature = _rowsSignature(rows);
-  if (isBackground && signature && signature === _lastRenderedSignature) {
+  if (isBackground && signature && signature === _lastRenderedSignature && _renderedMode === (loadSectionMode ? 'section' : 'list')) {
     if (loadNativeContext) _setLoadStatus('Codex tasks verified', false, 1400);
     _updateViewButton();
     _updateArchiveButton();
@@ -1690,6 +1898,68 @@ function _onRowClick(e) {
     title: tr.querySelector('.col-title')?.textContent,
     row: tr,
   }).catch(error=>_toast(error.message));
+}
+
+// A mark button in the left column: settle/un-settle at once, un-archive at once, archive on a
+// second press that confirms ("Archive?"). The row moves to its new section on the next render.
+async function _onMarkClick(button) {
+  const tr = button.closest('tr[data-session-id]');
+  const sid = tr?.dataset.sessionId;
+  const row = sid ? adapter.rows.get(sid) : null;
+  if (!row) return;
+  const kind = button.dataset.mark;
+  const active = button.dataset.active === 'true';
+  if (kind === 'archive' && !active) {
+    if (!button.classList.contains('is-armed')) {
+      button.classList.add('is-armed');
+      button.title = 'Archive?';
+      button.setAttribute('aria-label', 'Confirm archive session');
+      clearTimeout(button._disarmTimer);
+      button._disarmTimer = setTimeout(() => disarmMark(button), 3000);
+      return;
+    }
+    clearTimeout(button._disarmTimer);
+  }
+  button.disabled = true;
+  // A focused row is kept across a repaint to preserve focus; let the mark's own row redraw,
+  // then put focus on the mark's replacement after the render.
+  const hadFocus = document.activeElement === button;
+  if (hadFocus) button.blur();
+  try {
+    if (kind === 'settle') {
+      const next = !active;
+      await adapter.mutate(sid, 'patch', { settled: next });
+      for (const r of _sessionsData) if (r._rowType === 'session' && r.session_id === sid) r.settled = next;
+      _renderTable(_sessionsData);
+      await _loadAndRender('mutation');
+    } else {
+      await adapter.mutate(sid, active ? 'unarchive' : 'archive');
+      _toast(active ? 'Session unarchived' : 'Session archived');
+      await _loadAndRender('mutation');
+    }
+  } catch (error) {
+    button.disabled = false;
+    disarmMark(button);
+    _toast(error.message || 'Session action failed');
+  } finally {
+    if (hadFocus && !disposed) host.querySelector(`tr[data-session-id="${sid}"] [data-mark="${kind}"]`)?.focus({ preventScroll: true });
+  }
+}
+
+// The mode button shows the current list mode's icon; section mode hides the Active/Archived/All
+// view choices because it always lists both catalogs.
+function _syncModeControls() {
+  const section = _isSectionMode();
+  const toggle = _qs('sessions-mode-toggle');
+  if (toggle) {
+    toggle.innerHTML = svgIcon(section ? 'sections' : 'list', 16);
+    const label = section ? 'Section view — switch to list view' : 'List view — switch to section view';
+    toggle.title = label;
+    toggle.setAttribute('aria-label', label);
+    toggle.setAttribute('aria-pressed', String(section));
+  }
+  document.querySelectorAll('.sessions-view-option, [data-sessions-footer-view]').forEach((el) => { el.hidden = section; });
+  document.querySelectorAll('.sessions-more-popover .sessions-popover-separator').forEach((el) => { el.hidden = section; });
 }
 
 // ── Selection helpers ──────────────────────────────────────────────
@@ -1878,6 +2148,7 @@ function _sessionMenuActions(sess, tableRow) {
     rename: async () => { if (tableRow) startRename(sid, tableRow); },
     refresh: async () => { await reload(); try { populateSessionSelect(app.currentUserId); } catch (_) {} },
     flag: async (changes) => { await adapter.mutate(sid, 'patch', changes); await reload(); },
+    settle: async () => { await adapter.mutate(sid, 'patch', { settled: !sess.settled }); await reload(); },
     archive: lifecycle('archive', 'Session archived'),
     unarchive: lifecycle('unarchive', 'Session unarchived'),
     delete: lifecycle('delete', 'Session deleted'),
@@ -2186,6 +2457,23 @@ function _wireSelectionPanelDrag() {
 function _wireDom() {
   if (_initialized) return;
   _initialized = true;
+  _syncModeControls();
+  // The mode button switches between section mode and list mode; the saved choice is shared with
+  // the shelf and the header bar, which announce changes on the window.
+  const modeToggle = _qs('sessions-mode-toggle');
+  if (modeToggle) {
+    _listen(modeToggle, 'click', () => {
+      writeMode(_isSectionMode() ? 'list' : 'section');
+      _syncModeControls();
+    });
+  }
+  _listen(window, 'v3:sessions-mode-changed', () => {
+    _syncModeControls();
+    _sectionPx = 0;
+    if (!_initialized) return;
+    const tab = document.getElementById('tab-agents');
+    if (tab && tab.classList.contains('active')) void _loadAndRender('mutation');
+  });
 
   // Refresh button — full reload of the sessions page state, as if the page
   // were refreshed in the browser: clears the search query, selection and
@@ -2209,6 +2497,9 @@ function _wireDom() {
       const checkAll = _qs('sessions-check-all');
       if (checkAll) checkAll.classList.remove('checked');
       _expandedGroups.clear();
+      _contextCollapsed.clear();
+      _filterCollapsed.clear();
+      _filterCollapsedKey = null;
       // Reset the sort back to the persisted default (what a browser refresh
       // would re-read from the persisted UI-state row).
       _sortColumn = _stored.sortColumn || 'last_active';
@@ -2256,6 +2547,24 @@ function _wireDom() {
       const familyToggle = e.target.closest('.sess-title-agent-toggle');
       if (familyToggle) {
         _toggleGroup(familyToggle.dataset.sessionId);
+        return;
+      }
+      // Section mode: a section header opens or closes its rows.
+      const sectionHead = e.target.closest('.sess-section-head');
+      if (sectionHead) {
+        e.stopPropagation();
+        const key = sectionHead.dataset.section;
+        if (_searchQuery.trim() || _flagFilterOn) {
+          if (_filterCollapsed.has(key)) _filterCollapsed.delete(key); else _filterCollapsed.add(key);
+        } else toggleOpenSection(key);
+        _renderTable(_sessionsData);
+        return;
+      }
+      // The left column's settle and archive squares.
+      const markBtn = e.target.closest('.sess-mark');
+      if (markBtn) {
+        e.stopPropagation();
+        void _onMarkClick(markBtn);
         return;
       }
       const checkCell = e.target.closest('.sessions-check-cell');
@@ -2598,7 +2907,7 @@ function _wireDom() {
   _wireSelectionPanelDrag();
 
   _wireSelectionColumnToggle();
-  _listen(window,'resize', function() { if (_activeConfig) _updateResponsiveColumns(); });
+  _listen(window,'resize', function() { if (_activeConfig) { _updateResponsiveColumns(); _layoutSectionStick(); } });
 }
 
 function _wireSelectionColumnToggle() {
@@ -2674,6 +2983,17 @@ function _wireSelectionColumnToggle() {
     }
     return stickyTotal;
   }
+  // The mark column stays at the left edge in both modes and when the selection column is tucked away.
+  function _measureMarksWidth() {
+    if (_tableWrap) {
+      const el = _tableWrap.querySelector('th.col-marks, td.col-marks');
+      if (el) {
+        const w = el.getBoundingClientRect().width;
+        if (w > 0) return w;
+      }
+    }
+    return 34;
+  }
   function _updateNarrowMode() {
     const viewW = _viewWidth();
     // Mobile navigation deliberately treats this as a title-first view even
@@ -2693,7 +3013,7 @@ function _wireSelectionColumnToggle() {
       // from the live DOM (see _measureCheckWidth) — config totals and the
       // pre-config fallback are both wrong for the real rendered column.
       // Showing the gutter makes the title narrower instead of pushing it right.
-      const titleLeft = _gutterOpen ? (_inset + _measureCheckWidth()) : 0;
+      const titleLeft = _measureMarksWidth() + (_gutterOpen ? (_inset + _measureCheckWidth()) : 0);
       const maxTitleW = mobileTitleOnly ? viewW : _NARROW_WIDTH;
       const titleW = Math.max(48, Math.min(viewW - titleLeft, maxTitleW));
       document.documentElement.style.setProperty('--sessions-title-width', titleW + 'px');
@@ -2713,6 +3033,7 @@ function _wireSelectionColumnToggle() {
     new ResizeObserver(function() {
       _updateResponsiveColumns();
       _updateNarrowMode();
+      _layoutSectionStick();
     }).observe(_tableWrap);
   }
   _listen(window,'resize', function() { _autoCollapse(); _updateNarrowMode(); });
@@ -2744,17 +3065,18 @@ function startSessions() {
   // On a cold boot the Sessions cache may still be hydrating. Never let an
   // asynchronous cache completion replace a selected-agent skeleton or a newer
   // context with account-wide rows.
-  const cacheViewId = _viewId;
+  const cacheSectionMode = _isSectionMode();
+  const cacheViewId = _effectiveViewId();
   const cacheAgentFilterId = _activeAgentFilter();
   const cacheNativeContext = _nativeCodexContext;
   ensureAgentCacheHydrated().then(async () => {
-    if (cacheAgentFilterId || _viewId !== cacheViewId || _activeAgentFilter() !== cacheAgentFilterId || _nativeCodexContext !== cacheNativeContext) return;
+    if (cacheAgentFilterId || _effectiveViewId() !== cacheViewId || _isSectionMode() !== cacheSectionMode || _activeAgentFilter() !== cacheAgentFilterId || _nativeCodexContext !== cacheNativeContext) return;
     if (_sessionsDataViewId === cacheViewId && _sessionsDataAgentId === cacheAgentFilterId) return;
     const key = _cacheKey(cacheViewId, cacheAgentFilterId, cacheNativeContext);
     const rows = key ? readAgentCache(key) : null;
     if (!Array.isArray(rows)) return;
     const config = await loadViewerConfig(cacheViewId);
-    if (_viewId !== cacheViewId || _activeAgentFilter() !== cacheAgentFilterId || _nativeCodexContext !== cacheNativeContext) return;
+    if (_effectiveViewId() !== cacheViewId || _isSectionMode() !== cacheSectionMode || _activeAgentFilter() !== cacheAgentFilterId || _nativeCodexContext !== cacheNativeContext) return;
     if (_sessionsDataViewId === cacheViewId && _sessionsDataAgentId === cacheAgentFilterId) return;
     _activeConfig = config;
     _sessionsData = rows;

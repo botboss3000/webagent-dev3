@@ -1191,6 +1191,7 @@ mod api_tests {
             expected_revision: 0,
             title: Some("Renamed".into()),
             pinned: Some(true),
+            settled: None,
             flag_dismissed: None,
             flag_run_id: None,
         };
