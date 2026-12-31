@@ -514,6 +514,7 @@ compare stage times. The build-speed keys:
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
+| `lesson_hints` | see right | | Build lessons in one reply ("Build lessons"): `edit` (10) at an edit, `failure` (5) after a failure, each 0–60, together under `reply_bytes` (4000, 500–20000). Live. |
 | `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240; also after a withdraw), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
 | `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `check_minutes` (60, 0–180), `page_test_minutes` (60, 0–120), `page_test_file_seconds` (600, 0–1800), `step_minutes` (120, 0–240), `quiet_seconds` (600, 0–1800), `more_time_percent` (100, 0–100), `more_time_times` (3, 0–5), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
 | `time_limits` | see right | | How long runs may take, for every build ("Time limits"): `page_test_minutes` (30, 5–120), `page_test_file_seconds` (240, 60–1800), `step_minutes` (60, 10–240), `quiet_seconds` (180, 30–1800), `more_time_times` (1, 1–5). Live. |
@@ -5115,16 +5116,16 @@ its last line with "Not run". A real failure stands whatever else had no turn, a
 ## Build lessons
 
 Short hints from earlier mistakes, shown by the broker in its ordinary reply at `edit` (begin with `paths`,
-first successful apply) and at `failure` (matching failing test names, or the error line when no test is known).
-The live file is `config/system/build-lessons.json` (`enabled` turns all hints on or off); the full terms, file format, limits (3 hints at edit, 2 at failure, under 900 bytes, one per task per moment),
+every successful apply, `preflight`) and at `failure` (matching failing test names, or the error line when no test is known).
+The live file is `config/system/build-lessons.json` (`enabled` turns all hints on or off); the full terms, file format, limits (`scheduler.lesson_hints`; one per task per moment),
 flags, candidates and numbers are in [docs/build-lessons.md](../docs/build-lessons.md). Matching runs outside the broker
-lock under 200 ms; a broken or slow lesson file or store only logs and replies without hints. A task's first apply
-and `begin` reply can carry `lessons` and `lessons_note`; a failed job view and the in-app agent view keep those keys.
+lock under 200 ms; a broken or slow lesson file or store only logs and replies without hints. A task's apply,
+`preflight` and `begin` replies can carry `lessons` and `lessons_note`; a failed job view and the in-app agent view keep those keys.
 
 The `build_work` actions (local operator and administrators) are:
 
-- `lessons {paths?, tests?, error?, moment?}`: look up matching hints without showing them to a task; at most 3/2 and
-  900 bytes as in replies.
+- `lessons {paths?, tests?, error?, moment?}`: look up matching hints without showing them to a task; the same limits
+  as in replies.
 - `lesson_flag {task_id?, lesson_id, reason, proof}`: the task owner flags a lesson the task was shown, for an open or
   recently closed task (up to 90 days), once per lesson and task; `proof` is `job:<id>` (that task's job),
   `file:<path>:<line>` or `error:<text>`. Secrets are removed; the reason is only shown to administrators.

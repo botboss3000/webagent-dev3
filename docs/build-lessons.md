@@ -7,8 +7,8 @@ summary: Build lessons: short hints shown to building sessions at edit and failu
 # Build lessons
 
 Build lessons are short hints written from mistakes that happened in real build tasks. A session
-sees a hint at the moment it can act on it: once when it starts or first edits files that match
-the lesson, and once when a failing job matches the lesson's test or error text. The broker adds
+sees a hint at the moment it can act on it: once when it starts, edits files that match the lesson, or
+runs preflight before handing in, and once when a failing job matches the lesson's test or error text. The broker adds
 the hints to its normal reply; a lesson never blocks a build and never changes a verdict.
 
 Hints are on. `enabled` in the live settings file turns all of them on or off without a build. Lessons are
@@ -21,7 +21,7 @@ after the same validation, and the Builds page lists flags, suggestions and acti
 
 - **Lesson**: an id, a hint of at most 240 characters, matching rules, and a state (`active` or
   `retired`). Ids are lowercase words with hyphens and are never reused.
-- **Moment**: `edit` (a task begins with `paths`, or its first edit applies) or `failure` (a
+- **Moment**: `edit` (a task begins with `paths`, any of its edits applies, or `preflight` runs) or `failure` (a
   failed job's test or error matches).
 - **Matcher**: `paths` are globs for `edit`; `tests` and `errors` are substrings for `failure`.
   At failure the broker uses the failing tests first and the error line only when no test name
@@ -63,7 +63,11 @@ from that entry, and a broken file never fails a build.
   `failure_kind` values `input-drift`, `authority` and `dependency` are not the change's fault
   and get neither hints nor candidates; tests that also failed on the published base or passed
   when run alone are ignored.
-- A reply has at most 3 hints at `edit` and 2 at `failure`, together under 900 bytes. A task sees
+- `begin` and an edit match the paths they name, `preflight` every changed path of the task.
+- A reply has at most 10 hints at `edit` and 5 at `failure`, together under 4000 bytes: `scheduler.lesson_hints`
+  (`edit`, `failure`, `reply_bytes`), changed live with `buildctl settings --set lesson_hints.edit=N`. An in-app agent's
+  reply may hold fewer, so that it fits the tool result budget. A hint left out for a limit is not counted as shown and
+  can come with a later reply. A task sees
   each lesson at most once per moment; changing a lesson's hint creates a new wording digest, so
   the new wording may show again.
 - Matching order: failed test matches before error matches, then the more specific pattern, then

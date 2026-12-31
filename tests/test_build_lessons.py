@@ -166,12 +166,12 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in helped], ["test-first", "specific"])
         self.assertEqual([x["id"] for x in lessons.match([error_lesson], "failure", error="ROUTES missing")], ["error-second"])
 
-    def test_limits_three_and_two_and_900_bytes(self):
+    def test_a_reply_keeps_to_its_count_and_size(self):
         many = [lesson("lesson-%d" % i, hint="A hint that is short.") for i in range(6)]
-        self.assertEqual(len(lessons.select(many, "edit")), 3)
-        self.assertEqual(len(lessons.select(many, "failure")), 2)
+        self.assertEqual(len(lessons.select(many, (), 4, 4000)), 4)
+        self.assertEqual(lessons.select(many, (), 0, 4000), [])
         long_lessons = [lesson("lesson-identifier-with-a-fairly-long-name-%d" % i, hint=("x" * 240)) for i in range(3)]
-        entries = lessons.select(long_lessons, "edit")
+        entries = lessons.select(long_lessons, (), 10, 900)
         self.assertLess(len(json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()), 900)
         self.assertLess(len(entries), 3)
 
@@ -248,14 +248,49 @@ class HostHookTests(unittest.TestCase):
         self.assertIn("lesson_flag", out["lessons_note"])
         self.assertNotIn("lessons", self.begin())
         # An apply marker is consumed and is not left in persisted receipts.
-        receipt = {"task_id": "task-owner-2", "status": "success", "paths": ["src/api/credential_routes.rs"], "_first_edit": True}
+        receipt = {"task_id": "task-owner-2", "status": "success", "paths": ["src/api/credential_routes.rs"], "_applied": True}
         applied = self.broker._lessons_after({"name": "v3_source_apply", "arguments": {}}, receipt)
         self.assertEqual([h["id"] for h in applied["lessons"]], ["check-label"])
-        self.assertNotIn("_first_edit", applied)
-        nested = {"job_id": "nested", "status": "failed", "_first_edit": True}
+        self.assertNotIn("_applied", applied)
+        nested = {"job_id": "nested", "status": "failed", "_applied": True}
         self.broker.lock._local.depth = 1
         self.addCleanup(setattr, self.broker.lock._local, "depth", 0)
         self.assertIs(self.broker._lessons_after({"name": "x", "arguments": {}}, nested), nested)
+
+    def many(self, count, hint="h" * 200, **extra):
+        self.fake.config({"enabled": True, "lessons": [lesson("lesson-%02d" % i, hint=hint, **extra) for i in range(count)]})
+
+    def edit(self, paths=("src/api/credential_routes.rs",), **trusted):
+        return self.broker._lessons_after({"name": "v3_source_apply", "arguments": {}, "trusted": trusted},
+            {"task_id": "task-owner-5", "status": "success", "paths": list(paths), "_applied": True})
+
+    def ids(self, reply):
+        return [hint["id"] for hint in reply.get("lessons", ())]
+
+    def test_every_edit_and_preflight_show_what_the_task_has_not_seen(self):
+        self.fake.config({"enabled": True, "lessons": [lesson(), lesson("later-file", paths=["web/chat/a.js"]),
+                                                      lesson("handing-in", paths=["web/chat/b.js"])]})
+        self.assertEqual(self.ids(self.edit()), ["check-label"])
+        self.assertEqual(self.ids(self.edit(["web/chat/a.js", "src/api/credential_routes.rs"])), ["later-file"])
+        preflight = {"name": "build_work", "arguments": {"action": "preflight"}}
+        plan = {"task_id": "task-owner-5", "release_plan": {"changed_paths": ["web/chat/a.js", "web/chat/b.js"]}}
+        self.assertEqual(self.ids(self.broker._lessons_after(preflight, dict(plan))), ["handing-in"])
+        self.assertEqual(self.ids(self.broker._lessons_after(preflight, dict(plan))), [])
+
+    def test_the_live_limits_hold_and_the_rest_comes_with_the_next_reply(self):
+        self.many(13, "A short hint.")
+        self.assertEqual(len(self.ids(self.edit(local_caller=True))), 10)
+        with patch.dict(host.CONFIG["scheduler"], {"lesson_hints": {"edit": 2}}):
+            self.assertEqual(self.ids(self.edit(local_caller=True)), ["lesson-10", "lesson-11"])
+        self.assertEqual(self.ids(self.edit(local_caller=True)), ["lesson-12"])
+
+    def test_an_in_app_reply_stays_within_the_tool_result_budget(self):
+        self.many(10)
+        reply = {"task_id": "task-owner-6", "status": "success", "paths": ["src/api/credential_routes.rs"], "_applied": True,
+                 "reason": "x" * 5500}
+        out = self.broker._lessons_after({"name": "v3_source_apply", "arguments": {}, "trusted": {}}, reply)
+        self.assertTrue(0 < len(out["lessons"]) < 10)
+        self.assertLess(len(json.dumps(out, ensure_ascii=False).encode()), 8000)
 
     def test_changed_wording_can_show_again(self):
         self.begin()

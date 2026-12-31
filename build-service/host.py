@@ -661,6 +661,9 @@ AGENT_FIELD_BYTES = 1500
 # The whole in-app job view stays under this, below the 8192-byte tool result budget with the
 # broker_context wrapper: many mid-sized fields can add up past it (issue 320).
 AGENT_VIEW_BYTES = 6500
+# Build lessons fill an in-app reply up to this size, and get this much even in a fuller one (_lessons_after).
+AGENT_REPLY_BYTES = 7700
+LESSONS_LEAST_BYTES = 900
 AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "failing_tests", "failure_line",
               "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note",
               "lessons", "lessons_note")
@@ -19224,8 +19227,12 @@ class Broker:
             broker_log("lessons module unavailable: " + type(exc).__name__)
             return set()
 
-    def _lessons_hints(self, task_id, moment, paths=(), tests=(), error="", job_id=None):
-        """Match outside the lock under 200 ms and record which lessons this task saw."""
+    def _lessons_hints(self, task_id, moment, paths=(), tests=(), error="", job_id=None, max_bytes=None):
+        """Match outside the lock under 200 ms and record which lessons this task saw. One left out for the limits is
+        not recorded, so a later reply can still show it."""
+        limits = policy_group("lesson_hints")
+        if max_bytes is not None:
+            limits["reply_bytes"] = min(limits["reply_bytes"], max_bytes)
         try:
             module = lessons_sibling()
         except Exception as exc:  # noqa: BLE001 - no module yet, or a load fault, never fails a reply
@@ -19254,7 +19261,7 @@ class Broker:
                     already = store.shown_once(task_id, moment)
                     matched = [lesson for lesson in matched
                                if (lesson["id"], module.hint_digest(lesson["hint"])) not in already]
-                picked = module.select(matched, moment, flagged)
+                picked = module.select(matched, flagged, limits[moment], limits["reply_bytes"])
                 if not picked:
                     return None
                 return [(entry, lesson) for entry, lesson in zip(picked, matched)]
@@ -19306,7 +19313,7 @@ class Broker:
         moment = args.get("moment") or ("failure" if (tests or error) else "edit")
         if moment not in module.MOMENTS:
             raise ValueError("moment must be edit or failure")
-        box = {}
+        box, limits = {}, policy_group("lesson_hints")
 
         def work():
             try:
@@ -19320,7 +19327,7 @@ class Broker:
                     flagged = module.Store(self.work_dir / "lessons.sqlite", timeout=0.2).open_flag_ids()
                 except Exception:
                     flagged = set()
-                return module.select(matched, moment, flagged)
+                return module.select(matched, flagged, limits[moment], limits["reply_bytes"])
             except Exception as exc:  # noqa: BLE001 - a lookup fault answers with no hints
                 box["error"] = exc
                 return []
@@ -21801,24 +21808,29 @@ class Broker:
         local = getattr(getattr(self, "lock", None), "_local", None)
         if getattr(local, "depth", 0):
             return result
-        first = result.pop("_first_edit", False)
-        if first and result.get("status") == "success":
-            paths = [p for p in result.get("paths") or [] if isinstance(p, str)]
-            task_id = result.get("task_id")
-            if paths and task_id and "lessons" not in result:
-                hints = self._lessons_hints(task_id, "edit", paths=paths)
-                if hints:
-                    result = {**result, **hints}
+        applied = result.pop("_applied", False)
         if not isinstance(request, dict):
             return result
+        room = None
+        if (request.get("trusted") or {}).get("local_caller") is not True:
+            # An in-app agent's reply must fit its tool result budget, whatever the setting allows.
+            used = len(json.dumps(result, ensure_ascii=False, default=str).encode())
+            room = max(LESSONS_LEAST_BYTES, AGENT_REPLY_BYTES - used)
         args = request.get("arguments") if isinstance(request.get("arguments"), dict) else {}
+        plan = result.get("release_plan") if args.get("action") == "preflight" else None
+        paths = result.get("paths") if applied else plan.get("changed_paths") if isinstance(plan, dict) else None
+        paths = [p for p in paths or [] if isinstance(p, str)]
+        if paths and result.get("task_id") and "lessons" not in result:
+            hints = self._lessons_hints(result["task_id"], "edit", paths=paths, max_bytes=room)
+            if hints:
+                result = {**result, **hints}
         answer = result.get("answer") if isinstance(result.get("answer"), dict) else None
         target = answer if answer is not None and "status" in answer and "job_id" in answer else result
         if request.get("name") in ("build_work", "v3_build_work") and args.get("action") == "begin" \
                 and result.get("task_id") and result.get("status") == "open" and "lessons" not in result:
             paths = [p for p in args.get("paths") or [] if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
             if paths:
-                hints = self._lessons_hints(result["task_id"], "edit", paths=paths)
+                hints = self._lessons_hints(result["task_id"], "edit", paths=paths, max_bytes=room)
                 if hints:
                     result = {**result, **hints}
         if isinstance(target, dict) and target.get("status") == "failed" and target.get("job_id"):
@@ -21832,7 +21844,7 @@ class Broker:
                 error = "" if tests else (target.get("failure_line") if isinstance(target.get("failure_line"), str) else "")
                 if (tests or error) and "lessons" not in target:
                     hints = self._lessons_hints(target.get("task_id"), "failure", tests=tests,
-                                                error=error, job_id=target.get("job_id"))
+                                                error=error, job_id=target.get("job_id"), max_bytes=room)
                     if hints:
                         if target is result:
                             result = {**result, **hints}
@@ -23564,7 +23576,7 @@ class Broker:
                 self._save_work()
                 out = dict(receipt)
                 if receipt.get("status") == "success":
-                    out["_first_edit"] = bool(first)
+                    out["_applied"] = True
                 return out
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}

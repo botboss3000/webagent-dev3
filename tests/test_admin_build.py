@@ -537,6 +537,7 @@ class BuildTests(unittest.TestCase):
             held.append(self.broker.lock.held_here())
             return real(*args)
         ask = lambda **more: self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task", **more})
+        ask()  # its build lessons show once, so the answers compared below carry none
         with patch.object(host.release, "checkout_drift", counted):
             early = ask()
             self.assertEqual([False, False], held)

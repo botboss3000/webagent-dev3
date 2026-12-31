@@ -134,6 +134,11 @@
     "split_areas": 5,
     "more_time_percent": 50
   },
+  "lesson_hints": {
+    "edit": 10,
+    "failure": 5,
+    "reply_bytes": 4000
+  },
   "failed_release_hold": {
     "hold_minutes": 30,
     "audit_hold_minutes": 240,

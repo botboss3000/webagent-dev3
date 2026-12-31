@@ -20,9 +20,6 @@ MAX_ACTIVE = 60
 MAX_HINT = 240
 MAX_PATH = 240
 MAX_PATTERN = 300
-EDIT_LIMIT = 3
-FAILURE_LIMIT = 2
-REPLY_BYTES = 900
 SHOWN_DAYS = 90
 FLAG_AFTER_LESSON_DAYS = 90
 CANDIDATE_DAYS = 180
@@ -336,13 +333,10 @@ def reply_entry(lesson, flagged=False):
     return entry
 
 
-def select(matched, moment, flagged_ids=(), limit=None, max_bytes=REPLY_BYTES):
-    """Bound one reply's hints: at most 3 at edit and 2 at failure, together under 900 bytes."""
-    cap = EDIT_LIMIT if moment == "edit" else FAILURE_LIMIT
-    if limit is not None:
-        cap = min(cap, int(limit))
+def select(matched, flagged_ids, limit, max_bytes):
+    """Bound one reply's hints: at most `limit`, together under `max_bytes` (scheduler.lesson_hints)."""
     flagged_ids = set(flagged_ids or ())
-    entries = [reply_entry(lesson, lesson.get("id") in flagged_ids) for lesson in matched[:cap]]
+    entries = [reply_entry(lesson, lesson.get("id") in flagged_ids) for lesson in matched[:limit]]
     while entries and len(json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) >= max_bytes:
         entries.pop()
     return entries
