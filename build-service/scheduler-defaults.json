@@ -139,6 +139,12 @@
     "failure": 5,
     "reply_bytes": 4000
   },
+  "lesson_pruning": {
+    "enabled": true,
+    "min_answers": 10,
+    "not_needed_percent": 80,
+    "wrong_sessions": 2
+  },
   "failed_release_hold": {
     "hold_minutes": 30,
     "audit_hold_minutes": 240,

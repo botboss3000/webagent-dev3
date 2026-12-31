@@ -1312,13 +1312,15 @@ def main():
     waive.add_argument("task_id")
     waive.add_argument("--test",action="append",default=[],metavar="FILE::NAME",help="exact failing test to let through; it still runs")
     waive.add_argument("--reason",help="10-300 characters, required with --test")
-    lessons=commands.add_parser("lessons",help="Look up build lessons for paths, tests or an error line; flag a wrong hint; or collect suggested candidates (docs/build-lessons.md)")
+    lessons=commands.add_parser("lessons",help="Look up build lessons for paths, tests or an error line; flag a wrong hint; answer for a task which helped (--task alone lists what is unanswered); or collect suggested candidates (docs/build-lessons.md)")
     lessons.add_argument("--paths",nargs="+",metavar="PATH",help="changed or about-to-change paths (space or comma separated)")
     lessons.add_argument("--tests",nargs="+",metavar="NAME",help="failing test names")
     lessons.add_argument("--error",default="",help="error line text")
     lessons.add_argument("--moment",choices=("edit","failure"),help="edit for paths only; failure matches test and error text")
     lessons.add_argument("--flag",metavar="LESSON_ID",help="report a shown hint as wrong or misleading")
-    lessons.add_argument("--task",metavar="TASK",help="the task that saw the hint (with --flag; optional when --proof names a job)")
+    lessons.add_argument("--task",metavar="TASK",help="the task that saw the hints (with --answer and --missing; with --flag optional when --proof names a job)")
+    lessons.add_argument("--answer",action="append",default=[],metavar="ID=ANSWER",help="helped, not_needed or wrong:WHY for one lesson the task was shown (repeatable)")
+    lessons.add_argument("--missing",default="",help="the id of a lesson you added, or what a hint should have said")
     lessons.add_argument("--reason",default="",help="why the hint is wrong (10-500 characters, with --flag)")
     lessons.add_argument("--proof",default="",help="a job id (job:ID), a file and line (file:path:line) or error text (error:text)")
     lessons.add_argument("--collect",action="store_true",help="operator: scan failed jobs and audit findings for suggested candidates")
@@ -1340,6 +1342,12 @@ def main():
             request={"action":"lesson_flag","lesson_id":args.flag,"reason":args.reason,"proof":args.proof}
             if args.task:request["task_id"]=args.task
             print(json.dumps(call("build_work",request),sort_keys=True));return 0
+        if args.task:
+            answers=[]
+            for item in args.answer:
+                lesson_id,_,answer=item.partition("=");answer,_,reason=answer.partition(":")
+                answers.append({"lesson_id":lesson_id,"answer":answer,**({"reason":reason.strip()}if reason.strip()else{})})
+            print(json.dumps(call("build_work",{"action":"lesson_answer","task_id":args.task,"answers":answers,"missing":args.missing}),sort_keys=True));return 0
         request={"action":"lessons"}
         if args.paths:request["paths"]=[p for item in args.paths for p in item.split(",") if p]
         if args.tests:request["tests"]=[t for item in args.tests for t in item.split(",") if t]

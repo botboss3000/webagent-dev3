@@ -29,6 +29,8 @@ MOMENTS = ("edit", "failure")
 STATES = ("active", "retired")
 FLAG_STATES = ("open", "upheld", "rejected")
 CANDIDATE_STATES = ("new", "lesson", "fixed", "ignored")
+ANSWERS = ("helped", "not_needed", "wrong")
+ANSWER_DAYS = 365
 
 LESSONS_NOTE = ("Wrong or misleading? Flag it with build_work action=lesson_flag "
                 "(or buildctl lessons --flag ID --reason \"...\" --proof job:ID).")
@@ -326,17 +328,53 @@ def match(lessons, moment, paths=(), tests=(), error="", helped=None):
     return [row[4] for row in ranked]
 
 
-def reply_entry(lesson, flagged=False):
+def reply_entry(lesson, flagged=False, outdated=None):
     entry = {"id": lesson["id"], "hint": lesson["hint"], "flagged": bool(flagged)}
     if flagged:
         entry["flagged_text"] = FLAGGED_TEXT
+    if outdated:
+        entry["outdated_text"] = ("may be outdated, no longer in the source: " + ", ".join(outdated)[:160]
+                                  + ". Correct or retire this lesson if you can.")
     return entry
 
 
-def select(matched, flagged_ids, limit, max_bytes):
+def rule_digest(lesson):
+    """What a session answered about: the hint and when it shows. A changed lesson starts with no answers."""
+    rule = [lesson.get(key) for key in ("hint", "moments", "paths", "tests", "errors")]
+    return hashlib.sha256(json.dumps(rule, sort_keys=True).encode()).hexdigest()
+
+
+def paths_exist(lesson, files):
+    """Whether any of the lesson's path patterns matches one of `files`."""
+    return any(any(map(_glob_regex(pattern).match, files)) for pattern in lesson.get("paths") or ())
+
+
+def to_retire(lessons, counts, gone, limits):
+    """[(lesson id, kind, reason)] for the active lessons to retire by themselves (docs/build-lessons.md "Pruning").
+
+    `counts`: Store.answer_counts. `gone`: ids whose files are all gone. `limits`: scheduler.lesson_pruning."""
+    out = []
+    for lesson in lessons:
+        if lesson["state"] != "active":
+            continue
+        own = counts.get(lesson["id"]) or {"helped": 0, "not_needed": 0, "wrong": 0, "wrong_sessions": 0}
+        answers = own["helped"] + own["not_needed"] + own["wrong"]
+        if lesson["id"] in gone:
+            out.append((lesson["id"], "files", "Automatic: none of its files exists any more"))
+        elif own["wrong_sessions"] >= limits["wrong_sessions"]:
+            out.append((lesson["id"], "wrong", "Automatic: reported as wrong by %d sessions" % own["wrong_sessions"]))
+        elif (answers >= limits["min_answers"] and not own["helped"]
+              and own["not_needed"] * 100 >= answers * limits["not_needed_percent"]):
+            out.append((lesson["id"], "noise", "Automatic: %d of %d answers said it did not apply, none that it helped"
+                        % (own["not_needed"], answers)))
+    return out
+
+
+def select(matched, flagged_ids, limit, max_bytes, outdated=None):
     """Bound one reply's hints: at most `limit`, together under `max_bytes` (scheduler.lesson_hints)."""
     flagged_ids = set(flagged_ids or ())
-    entries = [reply_entry(lesson, lesson.get("id") in flagged_ids) for lesson in matched[:limit]]
+    entries = [reply_entry(lesson, lesson.get("id") in flagged_ids, (outdated or {}).get(lesson.get("id")))
+               for lesson in matched[:limit]]
     while entries and len(json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) >= max_bytes:
         entries.pop()
     return entries
@@ -492,6 +530,15 @@ CREATE TABLE IF NOT EXISTS candidate_seen (
   key TEXT NOT NULL, task_id TEXT NOT NULL, example TEXT, at REAL NOT NULL,
   PRIMARY KEY (key, task_id)
 );
+CREATE TABLE IF NOT EXISTS answers (
+  task_id TEXT NOT NULL, lesson_id TEXT NOT NULL, rule TEXT NOT NULL, answer TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '', session TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (task_id, lesson_id)
+);
+CREATE TABLE IF NOT EXISTS reporters (task_id TEXT PRIMARY KEY, chat TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS missing (task_id TEXT PRIMARY KEY, note TEXT NOT NULL, session TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS auto_retired (
+  lesson_id TEXT PRIMARY KEY, kind TEXT NOT NULL, at REAL NOT NULL, restored_at REAL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -541,6 +588,97 @@ class Store:
             db.executescript(SCHEMA)
             return {(row["lesson_id"], row["hint_digest"]) for row in db.execute(
                 "SELECT DISTINCT lesson_id, hint_digest FROM shown WHERE task_id=? AND moment=?", (task_id, moment))}
+
+    def answer(self, task_id, session, rows, missing=None, at=None):
+        """Keep a task's answers, `rows`: [(lesson id, rule, answer, reason)]. A later answer replaces an earlier one."""
+        now = time.time() if at is None else float(at)
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            db.executemany("INSERT OR REPLACE INTO answers(task_id,lesson_id,rule,answer,reason,session,at) "
+                           "VALUES(?,?,?,?,?,?,?)",
+                           [(task_id, lesson_id, rule, answer, reason, session, now) for lesson_id, rule, answer, reason in rows])
+            if missing:
+                db.execute("INSERT OR REPLACE INTO missing(task_id,note,session,at) VALUES(?,?,?,?)",
+                           (task_id, missing, session, now))
+            db.commit()
+
+    def remember_reporters(self, chats):
+        """Keep the lasting id of the chat behind each task that answered or flagged ({task id: chat id}): the broker
+        forgets a finished task long before its reports."""
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            reported = [row["task_id"] for row in db.execute("SELECT task_id FROM answers UNION SELECT task_id FROM flags")]
+            db.executemany("INSERT OR REPLACE INTO reporters(task_id,chat) VALUES(?,?)",
+                           [(task_id, chats[task_id]) for task_id in reported if chats.get(task_id)])
+            db.commit()
+
+    def unanswered(self, task_id=None, since=0):
+        """{task id: [lesson ids it was shown and has not answered]}, for one task or every task shown one after `since`."""
+        out = {}
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            for row in db.execute(
+                    "SELECT s.task_id, s.lesson_id, MAX(s.at) AS at FROM shown s LEFT JOIN answers a "
+                    "ON a.task_id=s.task_id AND a.lesson_id=s.lesson_id WHERE a.task_id IS NULL AND (? IS NULL OR s.task_id=?) "
+                    "GROUP BY s.task_id, s.lesson_id HAVING MAX(s.at) >= ? ORDER BY at", (task_id, task_id, since)):
+                out.setdefault(row["task_id"], []).append(row["lesson_id"])
+        return out
+
+    def answer_counts(self, lessons):
+        """{lesson id: helped, not_needed, wrong, wrong_sessions} for the lessons as they are now: answers about an
+        earlier wording or matcher, or from before an automatically retired lesson was brought back, do not count.
+        Wrong reports count once per chat (remember_reporters), and by the stored name where the chat is unknown."""
+        out, wrong = {}, {}
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            back = {row["lesson_id"]: row["restored_at"] or 0 for row in db.execute("SELECT * FROM auto_retired")}
+            sessions = {row["task_id"]: row["chat"] for row in db.execute("SELECT * FROM reporters")}
+            by_id = {lesson["id"]: lesson for lesson in lessons}
+            for lesson_id in by_id:
+                out[lesson_id], wrong[lesson_id] = dict.fromkeys(ANSWERS, 0), set()
+            rules = {lesson_id: rule_digest(lesson) for lesson_id, lesson in by_id.items()}
+            for row in db.execute("SELECT * FROM answers"):
+                own = row["lesson_id"]
+                if rules.get(own) == row["rule"] and row["at"] > back.get(own, 0):
+                    out[own][row["answer"]] += 1
+                    if row["answer"] == "wrong":
+                        wrong[own].add(sessions.get(row["task_id"]) or row["session"])
+            for row in db.execute("SELECT * FROM flags WHERE state!='rejected'"):
+                own = row["lesson_id"]
+                if own in by_id and hint_digest(by_id[own]["hint"]) == row["hint_digest"] and row["at"] > back.get(own, 0):
+                    wrong[own].add(sessions.get(row["task_id"]) or row["session"] or row["task_id"])
+        for lesson_id, sessions in wrong.items():
+            out[lesson_id]["wrong_sessions"] = len(sessions)
+        return out
+
+    def missing_notes(self, since):
+        """What tasks said a hint was missing for, newest first."""
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            return [dict(row) for row in db.execute("SELECT * FROM missing WHERE at >= ? ORDER BY at DESC LIMIT 30", (since,))]
+
+    def auto_retired(self):
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            return {row["lesson_id"]: dict(row) for row in db.execute("SELECT * FROM auto_retired")}
+
+    def record_retired(self, rows, at=None):
+        """Note lessons the broker retired by itself: [(lesson id, kind, reason)]."""
+        now = time.time() if at is None else float(at)
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            db.executemany("INSERT OR REPLACE INTO auto_retired(lesson_id,kind,at,restored_at) VALUES(?,?,?,NULL)",
+                           [(lesson_id, kind, now) for lesson_id, kind, _ in rows])
+            db.commit()
+
+    def note_restored(self, active_ids, at=None):
+        """An automatically retired lesson that is active again was brought back by a person or a session."""
+        now = time.time() if at is None else float(at)
+        with contextlib.closing(self._db()) as db:
+            db.executescript(SCHEMA)
+            db.executemany("UPDATE auto_retired SET restored_at=? WHERE lesson_id=? AND restored_at IS NULL",
+                           [(now, lesson_id) for lesson_id in active_ids])
+            db.commit()
 
     def open_flag_ids(self):
         try:
@@ -629,13 +767,6 @@ class Store:
                 out[row["lesson_id"]]["flags"] = row["flags"]
             return out
 
-    def shown_rows(self, lesson_id=None):
-        with contextlib.closing(self._db()) as db:
-            db.executescript(SCHEMA)
-            sql = "SELECT * FROM shown" + (" WHERE lesson_id=?" if lesson_id else "")
-            params = (lesson_id,) if lesson_id else ()
-            return [dict(row) for row in db.execute(sql, params)]
-
     def candidates(self, min_tasks=None, now=None, state=None):
         now = time.time() if now is None else float(now)
         with contextlib.closing(self._db()) as db:
@@ -674,7 +805,7 @@ class Store:
                     (key, json.dumps(value)))
 
     def prune(self, now=None, lesson_ids=None):
-        """Retention: shown 90 days; flags with the lesson then 90 days; candidates 180 days."""
+        """Retention: shown 90 days; answers a year; flags with the lesson then 90 days; candidates 180 days."""
         now = time.time() if now is None else float(now)
         keep_all = lesson_ids is None
         kept = set(lesson_ids or ())
@@ -683,12 +814,15 @@ class Store:
             db.executescript(SCHEMA)
             counts["shown"] = db.execute("DELETE FROM shown WHERE at < ?",
                                          (now - SHOWN_DAYS * 86400,)).rowcount
+            for table in ("answers", "missing"):
+                db.execute("DELETE FROM " + table + " WHERE at < ?", (now - ANSWER_DAYS * 86400,))
             for row in db.execute("SELECT id, lesson_id, at FROM flags").fetchall():
                 if keep_all or row["lesson_id"] in kept:
                     continue
                 if row["at"] < now - FLAG_AFTER_LESSON_DAYS * 86400:
                     db.execute("DELETE FROM flags WHERE id=?", (row["id"],))
                     counts["flags"] += 1
+            db.execute("DELETE FROM reporters WHERE task_id NOT IN (SELECT task_id FROM answers UNION SELECT task_id FROM flags)")
             counts["candidates"] = db.execute("DELETE FROM candidates WHERE last_at < ?",
                                               (now - CANDIDATE_DAYS * 86400,)).rowcount
             counts["candidate_seen"] = db.execute("DELETE FROM candidate_seen WHERE at < ?",
@@ -770,16 +904,14 @@ def collect_candidates(store, receipts=(), findings=(), now=None, scrub=None, ca
     return {"keys": len(touched), "candidate_tasks": candidate_tasks}
 
 
-def outdated_lesson_names(lesson, root):
-    """Names in a lesson's hint or tests that no source file has any more (docs_index rules)."""
-    try:
-        file = Path(__file__).with_name("docs_index.py")
-        spec = importlib.util.spec_from_file_location("v3_build_docs_index_for_lessons", file)
-        docs_index = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(docs_index)
-        return docs_index.missing_names(root, lesson.get("hint") or "", lesson.get("tests") or ())
-    except Exception:
-        return []
+def outdated_lesson_names(lessons, root):
+    """{lesson id: names in its hint or tests that no source file has any more} (docs_index rules)."""
+    file = Path(__file__).with_name("docs_index.py")
+    spec = importlib.util.spec_from_file_location("v3_build_docs_index_for_lessons", file)
+    docs_index = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(docs_index)
+    return docs_index.missing_names(root, {lesson["id"]: (lesson.get("hint") or "", lesson.get("tests") or ())
+                                           for lesson in lessons})
 
 
 def validate_proof_shape(proof):

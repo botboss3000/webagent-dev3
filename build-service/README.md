@@ -515,6 +515,7 @@ compare stage times. The build-speed keys:
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 | `lesson_hints` | see right | | Build lessons in one reply ("Build lessons"): `edit` (10) at an edit, `failure` (5) after a failure, each 0–60, together under `reply_bytes` (4000, 500–20000). Live. |
+| `lesson_pruning` | see right | | When a build lesson is retired by itself ([docs/build-lessons.md](../docs/build-lessons.md) "Pruning"): `enabled` (true), `min_answers` (10, 3–200), `not_needed_percent` (80, 50–100), `wrong_sessions` (2, 1–20). Live. |
 | `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240; also after a withdraw), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
 | `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `check_minutes` (60, 0–180), `page_test_minutes` (60, 0–120), `page_test_file_seconds` (600, 0–1800), `step_minutes` (120, 0–240), `quiet_seconds` (600, 0–1800), `more_time_percent` (100, 0–100), `more_time_times` (3, 0–5), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
 | `time_limits` | see right | | How long runs may take, for every build ("Time limits"): `page_test_minutes` (30, 5–120), `page_test_file_seconds` (240, 60–1800), `step_minutes` (60, 10–240), `quiet_seconds` (180, 30–1800), `more_time_times` (1, 1–5). Live. |
@@ -5126,6 +5127,8 @@ The `build_work` actions (local operator and administrators) are:
 
 - `lessons {paths?, tests?, error?, moment?}`: look up matching hints without showing them to a task; the same limits
   as in replies.
+- `lesson_answer {task_id, answers?, missing?}`: the task owner says which shown lessons helped, did not apply or were wrong;
+  the reply lists what is unanswered. After each release the broker retires noise by these answers (`scheduler.lesson_pruning`).
 - `lesson_flag {task_id?, lesson_id, reason, proof}`: the task owner flags a lesson the task was shown, for an open or
   recently closed task (up to 90 days), once per lesson and task; `proof` is `job:<id>` (that task's job),
   `file:<path>:<line>` or `error:<text>`. Secrets are removed; the reason is only shown to administrators.

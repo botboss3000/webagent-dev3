@@ -1,7 +1,7 @@
 ---
 status: living
-covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, web/admin/pages/builds/lessons.js, web/admin/pages/builds/builds.js, web/admin/pages/builds/builds.css, docs/build-lessons.md
-summary: Build lessons: short hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
+covers: build-service/lessons.py, build-service/docs_index.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, web/admin/pages/builds/lessons.js, web/admin/pages/builds/builds.js, web/admin/pages/builds/builds.css, docs/build-lessons.md
+summary: Build lessons: short hints shown to building sessions at edit and failure, how they are matched and bounded, answers, automatic retirement, flags and suggested candidates, what the Builds page shows, and which numbers are measured
 ---
 
 # Build lessons
@@ -80,6 +80,38 @@ from that entry, and a broken file never fails a build.
 - A flagged lesson stays active; its reply entry says it was reported as possibly wrong and
   `lessons_note` says how to flag a hint.
 
+## Answers
+
+When a task's release is live, its owner says once for each lesson the task was shown: `helped`, `not_needed` (it did not
+apply) or `wrong` (with a reason of at least 10 characters). With them goes `missing`: the id of a lesson the session added,
+or what a hint should have said. Nothing waits for the answers.
+
+- **How:** `build_work action=lesson_answer` with `task_id`, `answers` (`lesson_id`, `answer`, `reason`) and `missing`, or
+  `buildctl lessons --task TASK --answer ID=helped --answer ID=wrong:WHY --missing TEXT`. The reply's `to_answer` lists what
+  is still open; without answers it only lists. Only the task's owner may answer, and only about lessons the task was shown.
+- **Who is asked:** an in-app agent reads `lessons_to_answer` in the status of its completed release until it has answered.
+  Operators ask with `buildctl lessons --task TASK` after closing.
+- **From when:** in-app agents get the action with the release of task `hint-answers-app`; until then only `buildctl` can answer.
+- **What counts:** an answer belongs to the lesson as it was then. Changing its hint, files, tests, errors or moments starts
+  the count again. Answers are kept a year.
+
+## Pruning
+
+After each release the broker checks every active lesson (`_lessons_upkeep`) and retires one when a rule below holds. It
+stays in the file with a `retired_reason` that starts with "Automatic:", so nothing is lost. Setting it back to `active`
+brings it back; answers and flags from before that no longer count.
+
+| Rule | Retired when |
+| --- | --- |
+| Its files are gone | none of its `paths` matches a file any more, though they did before, and it has no `tests` or `errors` |
+| Reported as wrong | `wrong_sessions` (2) different sessions (chats, whatever their title) answered `wrong` or flagged it |
+| Noise | at least `min_answers` (10) answers, `not_needed_percent` (80) of them `not_needed`, none `helped` |
+
+A lesson is only marked as possibly outdated (`outdated_text` in its reply entry) when a name in its hint is gone from the
+source, or when its files are gone but it still has tests or errors, or was brought back. How seldom it is shown never counts.
+The settings are `scheduler.lesson_pruning`, live; `enabled` false turns retiring off and keeps the marks. The broker cannot
+see that advice is no longer true while its names still exist: answers and `review_after` are for that.
+
 ## Flags
 
 The owner of an open or recently closed task (up to 90 days) can flag a lesson that task was
@@ -111,13 +143,13 @@ hiding empty ones:
 - **Suggested** (candidates with at least `candidate_tasks`, default 3 from
   `scheduler-defaults.json`, different tasks): key, count, examples, and Write a lesson, Fixed
   another way and Ignore buttons.
-- **Active**: hint, when it applies, `shown` (hints given), `helped` (distinct tasks shown the
-  lesson that later had a completed job of the same task), `flags` (open) and review date, with
-  Change and Retire buttons. Retired lessons stay in the file with their
+- **Active**: hint, when it applies, `shown` (hints given), `helped` (answers saying so), `flags` (open) and review date,
+  with Change and Retire buttons. Retired lessons stay in the file with their
   reason and are not listed on the page.
 
-`shown` and `helped` are simple counts, not proof of a cause: a task can complete for unrelated
-reasons. Lessons are kept 90 days in `shown`; flags stay while their lesson exists and for 90
+The same reply also holds `not_needed` and `wrong` per lesson, `auto_retired` on lessons the broker retired, `unanswered`
+(tasks released in the last 14 days without all answers), `missing` (30 days) and `pruning` (the settings); the page does not
+show these yet. Shown lessons are kept 90 days in `shown`; flags stay while their lesson exists and for 90
 days after it is removed; candidates and their task rows are kept 180 days. A daily background
 scan (`lessons_tick`) reads top-level failed job receipts since its last run and revise findings
 from `coordination/audit.sqlite`; an operator can run it on request with `buildctl lessons
@@ -133,7 +165,7 @@ unchanged.
 ## Risks and limits
 
 Lessons are hints, not checks. A wrong hint is corrected by editing the wording or retiring it;
-the lesson's numbers and flags show whether it reaches too many tasks. The file and all actions
+the answers and flags show whether it reaches too many tasks. The file and all actions
 are administrator-only, the broker validates the file before every use, and every matching fault
 is isolated from the build reply. The roadmap for automating drafting, publishing and removal is
 in `docs/roadmap/build-lessons-automation.md`.

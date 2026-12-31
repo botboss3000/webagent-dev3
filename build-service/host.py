@@ -662,8 +662,11 @@ AGENT_FIELD_BYTES = 1500
 # broker_context wrapper: many mid-sized fields can add up past it (issue 320).
 AGENT_VIEW_BYTES = 6500
 # Build lessons fill an in-app reply up to this size, and get this much even in a fuller one (_lessons_after).
-AGENT_REPLY_BYTES = 7700
+# lessons_note, broker_id, task_created, broker_context and the app's envelope come on top (about 800 bytes).
+AGENT_REPLY_BYTES = 7200
 LESSONS_LEAST_BYTES = 900
+ANSWER_LESSONS = ("If build_work lists the action lesson_answer, say once for each: helped, not_needed (it did not apply) or "
+                  "wrong (with a reason), and in missing the id of a lesson you added or what one should have said.")
 AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "failing_tests", "failure_line",
               "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note",
               "lessons", "lessons_note")
@@ -1091,6 +1094,13 @@ def session_notice(item):
     return {"session_missing":{"missing":missing,"note":"Required on every build, though nothing waits for it: say which session made this one, so "
         "its card can name and open it. Add what is missing, also after the finish: buildctl.py session-details "+str(item.get("task_id"))+" "
         +" ".join("--"+key+" "+key.upper()for key in missing)+' ("none" where there is none).'}}
+
+def session_identity(item):
+    """What stays the same for a task's owning chat when its title changes: its id, else what task_session finds."""
+    provenance=item.get("provenance")or{}
+    # An operator task's provenance names the shared operator, not the chat; that chat gives its own id.
+    own=session_details(item).get("id") if provenance.get("origin")=="operator" else provenance.get("session_id")
+    return str(own) if own else task_session(item)
 
 def refresh_session_names(work, session_id, name):
     """Copy a chat's current title onto every task it owns; a chat titled after begin stops showing as unknown."""
@@ -19193,29 +19203,6 @@ class Broker:
     def _lessons_loaded(self):
         return lessons_sibling().load(self._lessons_path())
 
-    def _lessons_helped(self, store, completed=None, jobs=None):
-        """lesson id -> distinct tasks that saw it and later had a completed job."""
-        try:
-            if completed is None:
-                completed = {}
-                for job in (jobs if jobs is not None else list(self.jobs.values())):
-                    if job.get("status") != "completed":
-                        continue
-                    task = job.get("task_id")
-                    if task:
-                        completed[task] = max(completed.get(task, 0), job.get("finished_at") or job.get("created_at") or 0)
-            first = {}
-            for row in store.shown_rows():
-                key = (row["lesson_id"], row["task_id"])
-                first[key] = min(first.get(key, row["at"]), row["at"])
-            helped = {}
-            for (lesson_id, task), at in first.items():
-                if completed.get(task, 0) >= at:
-                    helped[lesson_id] = helped.get(lesson_id, 0) + 1
-            return helped
-        except Exception:  # noqa: BLE001 - a view without the count is still useful
-            return {}
-
     def _lessons_for_auditor(self, paths):
         """Active edit lessons that match the changed paths, for the auditor's message (max 5)."""
         return lessons_for_auditor(paths)
@@ -19238,14 +19225,6 @@ class Broker:
         except Exception as exc:  # noqa: BLE001 - no module yet, or a load fault, never fails a reply
             broker_log("lessons module unavailable: " + type(exc).__name__)
             return None
-        try:
-            completed = {}
-            for job in list(self.jobs.values()):
-                if job.get("status") == "completed" and job.get("task_id"):
-                    completed[job["task_id"]] = max(completed.get(job["task_id"], 0),
-                                                       job.get("finished_at") or job.get("created_at") or 0)
-        except Exception:
-            completed = {}
         box = {}
 
         def work():
@@ -19254,14 +19233,14 @@ class Broker:
                 loaded = module.load(self._lessons_path())
                 if not loaded.get("enabled") or not loaded.get("lessons"):
                     return None
-                helped = self._lessons_helped(store, completed)
+                helped = {key: row["helped"] for key, row in store.answer_counts(loaded["lessons"]).items()}
                 flagged = store.open_flag_ids()
                 matched = module.match(loaded["lessons"], moment, paths, tests, error, helped=helped)
                 if task_id:
                     already = store.shown_once(task_id, moment)
                     matched = [lesson for lesson in matched
                                if (lesson["id"], module.hint_digest(lesson["hint"])) not in already]
-                picked = module.select(matched, flagged, limits[moment], limits["reply_bytes"])
+                picked = module.select(matched, flagged, limits[moment], limits["reply_bytes"], store.meta("outdated"))
                 if not picked:
                     return None
                 return [(entry, lesson) for entry, lesson in zip(picked, matched)]
@@ -19349,6 +19328,57 @@ class Broker:
             return {"lessons": []}
         return {"lessons": entries, "lessons_note": module.LESSONS_NOTE}
 
+    def _lessons_task(self, task_id, trusted, workspace):
+        """The caller's own task, open or closed. Call it with the lock held."""
+        _, item = self._task_lookup(task_id, trusted, workspace)
+        if item is None:
+            item = next((i for i in self.work.values()
+                         if i.get("task_id") == task_id and i.get("user_id") == trusted.get("user_id")
+                         and i.get("workspace") == workspace), None)
+        if item is None:
+            raise ValueError("No task with that id for you")
+        if item.get("user_id") != trusted.get("user_id") or item.get("workspace") != workspace:
+            raise PermissionError("Only the task's owner may report on its lessons")
+        return item
+
+    def lessons_answer(self, args, trusted, workspace):
+        """What a task's owner says about the lessons it was shown, and what is still unanswered (docs/build-lessons.md)."""
+        module = lessons_sibling()
+        extra = set(args) - {"action", "task_id", "answers", "missing", "broker_id", "request_id"}
+        if extra:
+            raise ValueError("Unexpected lesson_answer argument: " + ", ".join(sorted(map(str, extra))))
+        secrets = getattr(self.runner, "secrets", ()) or ()
+        answers, missing = args.get("answers") or [], args.get("missing") or ""
+        if not isinstance(missing, str) or len(missing) > 500:
+            raise ValueError("missing must be a text of at most 500 characters")
+        if not isinstance(answers, list) or len(answers) > 60:
+            raise ValueError("answers must be a list of at most 60 answers")
+        clean = {}
+        for row in answers:
+            if not isinstance(row, dict) or set(row) - {"lesson_id", "answer", "reason"} \
+                    or not isinstance(row.get("lesson_id"), str) or row.get("answer") not in module.ANSWERS:
+                raise ValueError("each answer needs lesson_id and answer (" + ", ".join(module.ANSWERS) + ")")
+            reason = row.get("reason") or ""
+            if not isinstance(reason, str) or len(reason) > 500 or row["answer"] == "wrong" and len(reason.strip()) < 10:
+                raise ValueError("reason is at most 500 characters; an answer of wrong needs one of at least 10")
+            clean[row["lesson_id"]] = (row["answer"], scrub(reason.strip(), secrets)[:500])
+        with self.lock:
+            item = self._lessons_task(args.get("task_id"), trusted, workspace)
+            task_id, session, chat = item["task_id"], task_session(item) or item["task_id"], session_identity(item)
+        store = self._lessons_store(timeout=2.0)
+        never = [lesson_id for lesson_id in clean if not store.was_shown(task_id, lesson_id)]
+        if never:
+            raise ValueError("That task was never shown: " + ", ".join(never)[:300])
+        lessons = {lesson["id"]: lesson for lesson in self._lessons_loaded()["lessons"]}
+        if clean or missing.strip():
+            store.answer(task_id, session, [(lesson_id, module.rule_digest(lessons[lesson_id]) if lesson_id in lessons else "",
+                                             answer, reason) for lesson_id, (answer, reason) in clean.items()],
+                         scrub(missing.strip(), secrets)[:500])
+            store.remember_reporters({task_id: chat})
+        left = store.unanswered(task_id).get(task_id, [])
+        return {"ok": True, "task_id": task_id, "saved": len(clean),
+                "to_answer": [{"id": lesson_id, "hint": lessons[lesson_id]["hint"]} for lesson_id in left if lesson_id in lessons]}
+
     def lessons_flag(self, args, trusted, workspace):
         module = lessons_sibling()
         allowed = {"action", "task_id", "lesson_id", "reason", "proof", "broker_id", "request_id"}
@@ -19380,15 +19410,7 @@ class Broker:
                     task_id = proof_job.get("task_id")
             if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                 raise ValueError("task_id is required unless the proof names a job")
-            key, item = self._task_lookup(task_id, trusted, workspace)
-            if item is None:
-                item = next((i for i in self.work.values()
-                             if i.get("task_id") == task_id and i.get("user_id") == trusted.get("user_id")
-                             and i.get("workspace") == workspace), None)
-            if item is None:
-                raise ValueError("No task with that id for you")
-            if item.get("user_id") != trusted.get("user_id") or item.get("workspace") != workspace:
-                raise PermissionError("Only the task's owner may flag a lesson for it")
+            item = self._lessons_task(task_id, trusted, workspace)
             if item.get("status") != "open":
                 closed_at = item.get("finished_at") or item.get("closed_at")
                 if not isinstance(closed_at, (int, float)):
@@ -19398,13 +19420,14 @@ class Broker:
                     raise ValueError("A closed task can flag a lesson only within 90 days")
             if proof_job is not None and proof_job.get("task_id") != task_id:
                 raise ValueError("The job named as proof does not belong to that task")
-            session = task_session(item) or ""
+            session, chat = task_session(item) or "", session_identity(item)
         try:
             store = self._lessons_store(timeout=2.0)
             if not store.was_shown(task_id, lesson_id):
                 raise ValueError("That task was never shown that lesson")
             digest = store.shown_digest(task_id, lesson_id) or ""
             flag = store.flag(task_id, lesson_id, digest, session, reason, proof)
+            store.remember_reporters({task_id: chat})
         except module.LessonError as error:
             raise ValueError(str(error))
         return {"ok": True, "task_id": task_id, "flag": flag}
@@ -19413,15 +19436,17 @@ class Broker:
         lessons = loaded.get("lessons") or []
         ids = [lesson["id"] for lesson in lessons]
         stats = store.stats(ids)
-        helped = self._lessons_helped(store, jobs=jobs)
+        counts, outdated, automatic = self._lessons_counts(store, lessons), store.meta("outdated") or {}, store.auto_retired()
         active, retired = [], []
         for lesson in lessons:
             row = dict(lesson)
             own = stats.get(lesson["id"], {"shown": 0, "tasks": 0, "flags": 0})
             row["shown"] = own.get("shown", 0)
-            row["helped"] = helped.get(lesson["id"], 0)
+            row.update(counts[lesson["id"]])
             row["flags"] = own.get("flags", 0)
-            row["outdated"] = module.outdated_lesson_names(lesson, SOURCE)
+            row["outdated"] = outdated.get(lesson["id"]) or []
+            if lesson.get("state") == "retired" and lesson["id"] in automatic:
+                row["auto_retired"] = {key: automatic[lesson["id"]][key] for key in ("kind", "at")}
             (active if lesson.get("state") == "active" else retired).append(row)
         by_id = {lesson["id"]: lesson for lesson in lessons}
         flags = []
@@ -19431,10 +19456,10 @@ class Broker:
             row["hint"] = lesson["hint"] if lesson else "(lesson removed)"
             job_id = flag["proof"][4:] if isinstance(flag.get("proof"), str) and flag["proof"].startswith("job:") else None
             row["proof_job_ids"] = [job_id] if job_id else []
-            row["proof_names_missing"] = module.outdated_lesson_names(lesson, SOURCE) if lesson else []
+            row["proof_names_missing"] = outdated.get(flag["lesson_id"]) or []
             own = stats.get(flag["lesson_id"], {"shown": 0, "tasks": 0, "flags": 0})
             row["shown"] = own.get("shown", 0)
-            row["helped"] = helped.get(flag["lesson_id"], 0)
+            row["helped"] = counts.get(flag["lesson_id"], {}).get("helped", 0)
             flags.append(row)
         limit = CONFIG.get("scheduler", {}).get("candidate_tasks", 3) if isinstance(CONFIG.get("scheduler"), dict) else 3
         if not isinstance(limit, int) or limit < 1:
@@ -19442,7 +19467,69 @@ class Broker:
         return {"enabled": loaded.get("enabled", False), "file_error": loaded.get("file_error"),
                 "broken": loaded.get("broken") or [], "active": active, "retired": retired,
                 "flagged": flags, "suggested": store.candidates(min_tasks=limit, now=time.time(), state="new"),
-                "candidate_tasks": limit}
+                "candidate_tasks": limit, "missing": store.missing_notes(time.time() - 30 * 86400),
+                "unanswered": self._lessons_unanswered(store, jobs), "pruning": policy_group("lesson_pruning")}
+
+    def _lessons_unanswered(self, store, jobs=None):
+        """Tasks released in the last 14 days that left hints unanswered, newest first."""
+        released = {}
+        for job in (jobs if jobs is not None else list(self.jobs.values())):
+            if self._job_promoted(job) and job.get("task_id"):
+                released[job["task_id"]] = max(released.get(job["task_id"], 0), job.get("finished_at") or 0)
+        sessions = {item.get("task_id"): task_session(item) or "" for item in list(self.work.values())}
+        since = time.time() - 14 * 86400
+        rows = [{"task_id": task_id, "session": sessions.get(task_id, ""), "lessons": ids, "released_at": released[task_id]}
+                for task_id, ids in store.unanswered(since=since).items() if released.get(task_id, 0) >= since]
+        return sorted(rows, key=lambda row: -row["released_at"])[:30]
+
+    def _lessons_counts(self, store, lessons):
+        """Store.answer_counts with two reports of one chat counted once, whatever its title was each time."""
+        store.remember_reporters({item.get("task_id"): session_identity(item) for item in list(self.work.values())})
+        return store.answer_counts(lessons)
+
+    def _lessons_upkeep(self):
+        """After a release: find lessons whose files or names are gone, and retire the ones the rules name
+        (docs/build-lessons.md "Pruning"). A retired lesson stays in the file and can be brought back."""
+        module, store = lessons_sibling(), self._lessons_store()
+        raw = self._lessons_path().read_bytes()
+        document = module.validate_document(json.loads(raw))
+        active = [lesson for lesson in document["lessons"] if lesson["state"] == "active"]
+        store.note_restored([lesson["id"] for lesson in active])
+        listed = subprocess.run(["git", "-C", str(SOURCE), "ls-files", "-co", "--exclude-standard", "-z"],
+                                capture_output=True, timeout=60, check=True).stdout.decode("utf-8", "replace").split("\0")
+        files = [name for name in listed if name and (SOURCE / name).exists()]
+        known, outdated, gone = store.meta("files_seen") or {}, module.outdated_lesson_names(active, SOURCE), set()
+        automatic = store.auto_retired()
+        # A retired lesson keeps its entry, so one brought back later is still known to have had files.
+        seen = {lesson["id"]: known[lesson["id"]] for lesson in document["lessons"]
+                if lesson["state"] != "active" and lesson["id"] in known}
+        for lesson in active:
+            if not lesson["paths"]:
+                continue
+            rule = module.hint_digest("\n".join(lesson["paths"]))  # the files alone: new wording changes nothing here
+            if module.paths_exist(lesson, files):
+                seen[lesson["id"]] = rule
+            elif known.get(lesson["id"]) == rule:  # they existed before, so this is no lesson about a file still to come
+                seen[lesson["id"]] = rule
+                if lesson["tests"] or lesson["errors"] or automatic.get(lesson["id"], {}).get("kind") == "files":
+                    outdated[lesson["id"]] = lesson["paths"] + outdated.get(lesson["id"], [])
+                else:
+                    gone.add(lesson["id"])
+        store.set_meta("files_seen", seen)
+        store.set_meta("outdated", outdated)
+        limits = policy_group("lesson_pruning")
+        retire = module.to_retire(active, self._lessons_counts(store, active), gone, limits) if limits["enabled"] else []
+        if retire:
+            reasons = {lesson_id: reason for lesson_id, _, reason in retire}
+            for lesson in document["lessons"]:
+                if lesson["id"] in reasons:
+                    lesson.update(state="retired", retired_reason=reasons[lesson["id"]])
+            self.live_file_write({"path": "config/system/build-lessons.json",
+                                  "content": json.dumps(module.validate_document(document), indent=2, ensure_ascii=False) + "\n",
+                                  "expected_sha256": hashlib.sha256(raw).hexdigest()})
+            store.record_retired(retire)
+            broker_log("lessons retired by the rules: " + ", ".join(sorted(reasons)))
+        return retire
 
     def _lessons_collect(self):
         module = lessons_sibling()
@@ -19499,21 +19586,27 @@ class Broker:
             self._lessons_scanning = False
 
     def lessons_tick(self):
-        """Daily, on the server tick and outside the lock: collect candidates and prune old rows."""
+        """On the server tick and outside the lock: the upkeep after each release, and once a day candidates and old rows."""
         try:
             store = self._lessons_store(timeout=0.5)
             now = time.time()
-            last = store.meta("last_candidates_at")
-            if isinstance(last, (int, float)) and now - last < 86400:
-                return
-            if not self._lessons_scan_start():
+            due = [(work, name, now) for work, name, last, wait in (
+                (self._lessons_upkeep, "upkeep_at", max([job.get("finished_at") or 0 for job in list(self.jobs.values())
+                                                         if self._job_promoted(job)] or [0]), 0),
+                (self._lessons_collect, "last_candidates_at", now, 86400))
+                if (store.meta(name) or 0) + wait < last]
+            if not due or not self._lessons_scan_start():
                 return
 
             def run():
                 try:
-                    self._lessons_collect()
-                except Exception as error:  # noqa: BLE001
-                    broker_log("lessons candidate scan failed: " + type(error).__name__ + ": " + str(error)[:160])
+                    for work, name, at in due:
+                        if name == "upkeep_at":  # first, so a failing run waits for the next release; the scan keeps its own
+                            store.set_meta(name, at)
+                        try:
+                            work()
+                        except Exception as error:  # noqa: BLE001
+                            broker_log("lessons " + name + " failed: " + type(error).__name__ + ": " + str(error)[:160])
                 finally:
                     self._lessons_scan_done()
 
@@ -21833,6 +21926,12 @@ class Broker:
                 hints = self._lessons_hints(result["task_id"], "edit", paths=paths, max_bytes=room)
                 if hints:
                     result = {**result, **hints}
+        if room is not None and args.get("action") in ("status", "wait") and target.get("status") == "completed" \
+                and target.get("task_id") and self._job_promoted(self.jobs.get(target.get("job_id"))):
+            left = self._lessons_store(timeout=0.2).unanswered(target["task_id"]).get(target["task_id"])
+            if left:
+                asked = {"lessons_to_answer": {"ids": left[:12], "how": ANSWER_LESSONS}}
+                result = {**result, **asked} if target is result else {**result, "answer": {**target, **asked}}
         if isinstance(target, dict) and target.get("status") == "failed" and target.get("job_id"):
             kind = target.get("failure_kind")
             if kind not in self._lessons_excluded_kinds():
@@ -22884,11 +22983,13 @@ class Broker:
         if name=="v3_build_audit_switch":return self._audit_switch(args,trusted)
         if name=="v3_build_audit_handover":return self._audit_handover(args,trusted)
         # Build lessons match, read and scan outside the broker lock; matching has its own 200 ms bound.
-        if name in ("build_work","v3_build_work") and args.get("action") in ("lessons","lesson_flag","lesson_admin"):
+        if name in ("build_work","v3_build_work") and args.get("action") in ("lessons","lesson_flag","lesson_answer","lesson_admin"):
             if args.get("action")=="lessons":
                 return self.lessons_lookup(args,trusted,workspace)
             if args.get("action")=="lesson_flag":
                 return self.lessons_flag(args,trusted,workspace)
+            if args.get("action")=="lesson_answer":
+                return self.lessons_answer(args,trusted,workspace)
             return self.lessons_admin(args,trusted)
         with self.lock:
             if name == "build_service_maintenance":

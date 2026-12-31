@@ -1,7 +1,9 @@
 """Build lessons: matching, limits, faults, flags, rights, retirement and the auditor section."""
+import hashlib
 import importlib.util
 import json
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -290,7 +292,15 @@ class HostHookTests(unittest.TestCase):
                  "reason": "x" * 5500}
         out = self.broker._lessons_after({"name": "v3_source_apply", "arguments": {}, "trusted": {}}, reply)
         self.assertTrue(0 < len(out["lessons"]) < 10)
-        self.assertLess(len(json.dumps(out, ensure_ascii=False).encode()), 8000)
+        shown = {row["id"] for row in out["lessons"]}
+        out |= {"broker_id": "task-owner-6", "task_created": True, "broker_context": {
+            "label": "l" * 60, "summary": "s" * 200, "state": "open",
+            "provenance": {"origin": "app", "session": "n" * 60, "session_id": "i" * 36}}}
+        self.assertLess(len(json.dumps({"status": "success", "output": out}, ensure_ascii=False).encode()), 8192)
+        # A hint left out for lack of room is not used up: it comes with a later reply.
+        later = self.broker._lessons_after({"name": "v3_source_apply", "arguments": {}, "trusted": {}},
+                                           {"task_id": "task-owner-6", "paths": ["src/api/credential_routes.rs"], "_applied": True})
+        self.assertTrue(later["lessons"] and shown.isdisjoint(row["id"] for row in later["lessons"]))
 
     def test_changed_wording_can_show_again(self):
         self.begin()
@@ -577,7 +587,7 @@ class CandidateTests(unittest.TestCase):
         flag = store.flag("task-1", "check-label", "digest", "", "reason long enough", "job:x", at=now - 95 * 86400)
         self.assertEqual(store.prune(now=now, lesson_ids={"check-label"})["flags"], 0)
         self.assertEqual(store.prune(now=now + 91 * 86400, lesson_ids=set())["flags"], 1)
-        self.assertEqual(len(store.shown_rows()), 0)
+        self.assertFalse(store.was_shown("task-2", "check-label"))
         # None keeps all flags when the lesson file itself is unreadable.
         store.flag("task-2", "check-label", "digest", "", "reason long enough", "job:x", at=now)
         self.assertEqual(store.prune(now=now + 100 * 86400, lesson_ids=None)["flags"], 0)
@@ -600,6 +610,159 @@ class CandidateTests(unittest.TestCase):
                                              "state": "ignored", "note": "Not general."},
                                             {"user_id": "admin1", "role": "admin"})
         self.assertEqual(decided["suggested"], [])
+
+
+class AnswerTests(unittest.TestCase):
+    """What sessions say about hints, and what the broker retires by itself (docs/build-lessons.md "Pruning")."""
+
+    def setUp(self):
+        self.fake = FakeBroker(tempfile.mkdtemp())
+        self.addCleanup(self.fake.close)
+        self.broker, self.owner = self.fake.broker, {"user_id": "u1", "role": "member"}
+        self.fake.add_task()
+        self.store = self.fake.store()
+        self.store.record_shown("check-label", lessons.hint_digest(lesson()["hint"]), "task-owner-1", "edit")
+        self.path = self.fake.source / "config/system/build-lessons.json"
+        source = self.fake.source / "src/api/credential_routes.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("fn main() {}\n")
+        subprocess.run(["git", "init", "-q", str(self.fake.source)], check=True)
+        self.broker.live_file_write = self.write
+
+    def write(self, args):
+        self.assertEqual(args["expected_sha256"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+        self.path.write_text(args["content"])
+
+    def answer(self, answer="helped", reason="", **extra):
+        return self.broker.lessons_answer({"action": "lesson_answer", "task_id": "task-owner-1", "answers": [
+            {"lesson_id": "check-label", "answer": answer, "reason": reason}], **extra}, self.owner, "w1")
+
+    def many(self, answer, count, session=None, start=0):
+        for i in range(start, start + count):
+            self.store.answer("task-%d" % i, session or "session-%d" % i, [("check-label", lessons.rule_digest(self.lesson()), answer, "")])
+
+    def lesson(self):
+        return lessons.load(self.path)["lessons"][0]
+
+    def test_a_task_is_asked_until_it_answered_and_the_counts_are_its_answers(self):
+        asked = self.broker.lessons_answer({"action": "lesson_answer", "task_id": "task-owner-1"}, self.owner, "w1")
+        self.assertEqual(asked["to_answer"], [{"id": "check-label", "hint": lesson()["hint"]}])
+        self.assertEqual(self.answer(missing="added route-row")["to_answer"], [])
+        listed = self.broker.lessons_admin({"action": "lesson_admin", "op": "list"}, {"user_id": "a", "role": "admin"})
+        row = listed["active"][0]
+        self.assertEqual((row["helped"], row["not_needed"], row["wrong"]), (1, 0, 0))
+        self.assertEqual([note["note"] for note in listed["missing"]], ["added route-row"])
+
+    def test_answers_are_refused_for_other_tasks_unseen_lessons_and_a_wrong_without_a_reason(self):
+        with self.assertRaises(PermissionError):
+            self.broker.lessons_answer({"task_id": "task-owner-1"}, {"user_id": "u2"}, "w1")
+        with self.assertRaisesRegex(ValueError, "never shown"):
+            self.broker.lessons_answer({"task_id": "task-owner-1", "answers": [
+                {"lesson_id": "other", "answer": "helped"}]}, self.owner, "w1")
+        for bad in (dict(answer="wrong"), dict(answer="maybe")):
+            with self.assertRaises(ValueError):
+                self.answer(**bad)
+
+    def test_a_finished_in_app_job_asks_and_an_operator_job_does_not(self):
+        job = {"job_id": "job-1", "task_id": "task-owner-1", "status": "completed", "operation": "build_deploy", "finished_at": time.time()}
+        self.broker.jobs["job-1"] = job
+        ask = lambda trusted: self.broker._lessons_after(
+            {"name": "build_work", "arguments": {"action": "status"}, "trusted": trusted}, dict(job))
+        self.assertEqual(ask({})["lessons_to_answer"]["ids"], ["check-label"])
+        self.assertNotIn("lessons_to_answer", ask({"local_caller": True}))
+        listed = self.broker.lessons_admin({"action": "lesson_admin", "op": "list"}, {"user_id": "a", "role": "admin"})
+        self.assertEqual([row["task_id"] for row in listed["unanswered"]], ["task-owner-1"])
+        self.answer()
+        self.assertNotIn("lessons_to_answer", ask({}))
+
+    def test_noise_is_retired_only_after_enough_answers_and_never_with_one_that_helped(self):
+        self.many("not_needed", 9)
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.many("helped", 1, start=50)
+        self.many("not_needed", 9, start=10)
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.many("not_needed", 1, start=50)  # that task changed its answer
+        self.assertEqual([row[:2] for row in self.broker._lessons_upkeep()], [("check-label", "noise")])
+        self.assertEqual(self.lesson()["state"], "retired")
+        self.assertIn("19 of 19", self.lesson()["retired_reason"])
+
+    def test_two_sessions_calling_it_wrong_retire_it_and_a_changed_lesson_starts_again(self):
+        self.many("wrong", 3, session="one chat")
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.fake.config({"enabled": True, "lessons": [lesson(hint="Another wording of it.")]})
+        self.many("wrong", 1, session="second chat", start=20)
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.many("wrong", 1, session="third chat", start=30)
+        self.assertEqual([row[1] for row in self.broker._lessons_upkeep()], ["wrong"])
+
+    def test_a_renamed_chat_counts_once_and_two_chats_of_one_title_count_twice(self):
+        def report(number, chat, title):
+            self.broker.work["w%d" % number] = {"task_id": "task-%d" % number, "provenance": {
+                "origin": "webagent", "session_id": chat, "session_name": title}}
+            self.many("wrong", 1, session=title, start=number)
+        report(1, "chat-a", "session chat-a")
+        report(2, "chat-a", "Fix the menu")
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.broker.work.pop("w1")  # the broker forgets finished tasks before their reports
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.store.prune()
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        report(3, "chat-b", "Fix the menu")
+        self.assertEqual([row[1] for row in self.broker._lessons_upkeep()], ["wrong"])
+        operator = {"provenance": {"origin": "operator", "session_id": "t480"}, "summary": "[origin=codex; session=One; session_id=abc-1] x"}
+        self.assertEqual(host.session_identity(operator), "abc-1")
+
+    def test_a_report_keeps_its_chat_from_the_moment_it_is_sent(self):
+        item = next(item for item in self.broker.work.values() if item["task_id"] == "task-owner-1")
+        item["provenance"] = {"origin": "webagent", "session_id": "chat-a", "session_name": "Old title"}
+        self.answer("wrong", "It names a rule that is gone.")
+        self.broker.work.clear()
+        self.many("wrong", 1, session="chat-a", start=5)  # the same chat, named by its id
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+
+    def test_one_brought_back_stays_and_its_old_answers_no_longer_count(self):
+        self.many("not_needed", 10)
+        self.broker._lessons_upkeep()
+        listed = self.broker.lessons_admin({"action": "lesson_admin", "op": "list"}, {"user_id": "a", "role": "admin"})
+        self.assertEqual(listed["retired"][0]["auto_retired"]["kind"], "noise")
+        self.fake.config({"enabled": True, "lessons": [lesson()]})
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.assertEqual(self.lesson()["state"], "active")
+
+    def test_switched_off_retires_nothing(self):
+        self.many("not_needed", 10)
+        with patch.dict(host.CONFIG["scheduler"], {"lesson_pruning": {"enabled": False}}):
+            self.assertEqual(self.broker._lessons_upkeep(), [])
+
+    def test_gone_files_retire_a_lesson_that_had_them_and_gone_names_only_mark_it(self):
+        self.fake.config({"enabled": True, "lessons": [
+            lesson(tests=[], errors=[]), lesson("still-to-come", paths=["src/later/new.rs"], tests=[], errors=[]),
+            lesson("lost-name", hint="Call web/chat/gone.js first.")]})
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.assertEqual(self.store.meta("outdated"), {"lost-name": ["web/chat/gone.js"]})
+        shown = self.broker._lessons_hints("task-owner-9", "edit", paths=["src/api/credential_routes.rs"])["lessons"]
+        self.assertIn("web/chat/gone.js", next(row for row in shown if row["id"] == "lost-name")["outdated_text"])
+        (self.fake.source / "src/api/credential_routes.rs").unlink()
+        self.assertEqual([row[:2] for row in self.broker._lessons_upkeep()], [("check-label", "files")])
+        self.assertEqual(self.broker._lessons_upkeep(), [])  # the next release passes before it is brought back
+        for wording in ("Same hint.", "Corrected wording."):
+            self.fake.config({"enabled": True, "lessons": [lesson(hint=wording, tests=[], errors=[])]})
+            self.assertEqual(self.broker._lessons_upkeep(), [])  # brought back: marked, not retired again
+            self.assertIn("check-label", self.store.meta("outdated"))
+
+    def test_the_tick_runs_the_upkeep_once_after_each_release(self):
+        ran, idle = [], lambda: any(t.name == "lessons-candidates" for t in threading.enumerate())
+        self.broker._lessons_upkeep, self.broker._lessons_collect = lambda: ran.append("upkeep"), lambda: None
+        self.store.set_meta("last_candidates_at", time.time())
+        def tick():
+            self.broker.lessons_tick()
+            while idle():
+                time.sleep(0.01)
+        tick()
+        self.assertEqual(ran, [])
+        self.broker.jobs["job-1"] = {"job_id": "job-1", "status": "completed", "operation": "build_deploy", "finished_at": time.time() - 5}
+        tick(); tick()
+        self.assertEqual(ran, ["upkeep"])
 
 
 class AuditorTests(unittest.TestCase):
