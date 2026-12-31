@@ -230,6 +230,36 @@ class KnownIssueTests(DocsRemarkTests):
         self.released([old])
         self.assertEqual([item["issue_request"]["action"] for item in self.filed()], ["occurrence"])
 
+    def test_every_verdict_of_the_release_counts_and_the_newest_decides(self):
+        def fault(path):
+            return dict(remark("In %s, close the file" % path), existing=True, known_issues=known("related")["known_issues"])
+        aid = self.store.create_audit("task-7", "chat-1", None, ["src/a.rs"], "code")["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide"}], {"steps": []})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        self.store.start_build(aid, "a" * 64)
+        harm = dict(remark("Fix src/a.rs"), verdict="not met", harm="broken behaviour")
+        self.store.record_verdict(aid, "pre", "auditor", "revise", [harm, fault("src/b.rs"), known("seen again", 9)])
+        self.assertIn("do not fix it here", self.store.builder_text(aid, limit=700))
+        self.store.bind_inputs(aid, "b" * 64)
+        self.store.record_verdict(aid, "pre", "auditor", "pass", [known("fixed", 9), fault("src/b.rs"), fault("src/c.rs")])
+        self.store.mark_deployed(aid, "job-12345678")
+        changes = [item["issue_request"]["title"] for item in self.filed()]
+        self.assertEqual(changes, ["In src/b.rs, close the file", "In src/c.rs, close the file"])
+        self.assertEqual([row["entry"] for row in self.store.pending_resolutions()], [9])
+
+    def test_a_late_verdict_reaches_the_tracker_too(self):
+        aid = self.store.create_audit("task-8", "chat-1", None, ["src/a.rs"], "code")["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide"}], {"steps": []})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        self.store.skip_stage(aid, "pre")
+        self.store.mark_deployed(aid, "job-12345678", {"agent_id": "build_auditor", "message": "Look"})
+        self.assertEqual(self.filed(), [])
+        old = dict(remark("In src/b.rs, close the file"), existing=True)
+        page = dict(remark("In docs/a.md, name the limit"), docs="false page")
+        self.store.record_verdict(aid, "post", "auditor", "revise", [old, page, known("seen again")])
+        self.store.docs_checked(aid, {})
+        self.assertEqual(sorted(item["issue_request"]["action"] for item in self.filed()), ["occurrence", "submit", "submit"])
+
     def test_malformed_and_too_many_known_issues_are_refused(self):
         bad = [[], [{"entry": 0, "relation": "fixed", "note": "x"}], [{"entry": 1, "relation": "same", "note": "x"}],
                [{"entry": 1, "relation": "fixed", "note": ""}], [{"entry": 1, "relation": "fixed", "note": "x", "more": 1}]]

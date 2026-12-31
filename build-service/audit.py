@@ -271,6 +271,12 @@ def _unmet(item):
     return item["verdict"] not in ("met", "out of scope") and bool(item["required_change"])
 
 
+def _first_file(change):
+    """The first file a wanted change names, else the change itself."""
+    named = re.search(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w*", change)
+    return named.group(0).removeprefix("v3/") if named else change
+
+
 def _harmless(item):
     """Whether a wanted change can wait: no real harm without it, only a suspicion of one, a docs page to correct, or a
     fault that was there before the change (user, 12-31: neither ever holds a release)."""
@@ -278,11 +284,14 @@ def _harmless(item):
             or bool(item.get("docs") or item.get("existing")))
 
 
+OLDER_FAULT = "Was there before this change and is filed as an issue; do not fix it here: "
+
+
 def _wanted(item):
     """One wanted change as a line for the builder: its harm, how sure the auditor is, and the fix."""
     about = ", ".join(str(item[key]) for key in ("harm", "confidence") if item.get(key) and item[key] != "none")
     if item.get("existing"):
-        return "Was there before this change and is filed as an issue; do not fix it here: " + item["required_change"][:1200]
+        return OLDER_FAULT + item["required_change"][:1200]
     return item["required_change"][:1200] + (" (" + about + ")" if about else "")
 
 
@@ -1129,28 +1138,35 @@ class AuditStore:
                                     now + LATE_AUDIT_SECONDS, now + LATE_TRY_SECONDS)
         return self.snapshot(audit_id)
 
-    def _keep_docs_remarks(self, audit_id):
+    def _keep_docs_remarks(self, audit_id, stage="pre"):
         """Keep the live release's small remarks on docs pages, one row per page, so pending_feedback files them as
         issues: the builder may leave a remark that held nothing, and the page would stay wrong unnoticed."""
-        last = self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' "
-                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        last = self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage=? "
+                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id, stage)).fetchone()
         for item in json.loads(last["findings"]) if last is not None else ():
             page = _docs_page(item["required_change"]) if _unmet(item) and _harmless(item) else None
             if page:
                 self._add_docs_remark(audit_id, page, item["required_change"], item.get("evidence") or "", item.get("docs"))
 
-    def _keep_issue_updates(self, audit_id):
-        """What the live release's last pre-build verdict says about the tracker: an issue seen again or fixed by it, and
-        each fault that was there before and has no entry yet. Only a live release changes the tracker."""
-        last = self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' "
-                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
-        findings = json.loads(last["findings"]) if last is not None else []
-        rows = [(row["relation"], row["entry"], row) for row in known_issues(findings)
-                if row["relation"] in ("seen again", "fixed")]
-        rows += [("new", None, item) for item in findings if item.get("existing") and _unmet(item)
-                 and not item.get("known_issues") and _docs_page(item["required_change"]) is None]
-        for position, (kind, entry, value) in enumerate(rows):
-            self.db.execute("INSERT OR IGNORE INTO issue_updates(audit_id,position,kind,entry,finding,created_at) "
+    def _keep_issue_updates(self, audit_id, stage="pre"):
+        """What the live release's verdicts say about the tracker: an issue seen again or fixed by it, and each fault that
+        was there before and has no entry yet. Only a live release changes the tracker. Every verdict counts, because a
+        repeat audit raises nothing twice; the newest one that names an issue, or an older fault in a file, decides."""
+        known, older = {}, {}
+        for verdict in self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage=? ORDER BY created_at,rowid",
+                                       (audit_id, stage)).fetchall():
+            findings = json.loads(verdict["findings"])
+            known.update((row["entry"], row) for row in known_issues(findings))
+            for item in findings:
+                if item.get("existing") and _unmet(item) and _docs_page(item["required_change"]) is None:
+                    older[_first_file(item["required_change"])] = item
+        rows = [(row["relation"], entry, row) for entry, row in known.items() if row["relation"] in ("seen again", "fixed")]
+        rows += [("new", None, item) for item in older.values()
+                 if not any(row["relation"] == "seen again" for row in item.get("known_issues") or ())]
+        start = self.db.execute("SELECT COALESCE(MAX(position)+1,0) FROM issue_updates WHERE audit_id=?",
+                                (audit_id,)).fetchone()[0]
+        for position, (kind, entry, value) in enumerate(rows, start):
+            self.db.execute("INSERT INTO issue_updates(audit_id,position,kind,entry,finding,created_at) "
                             "VALUES(?,?,?,?,?,?)", (audit_id, position, kind, entry, json.dumps(value), _now()))
 
     def pending_resolutions(self):
@@ -1196,7 +1212,7 @@ class AuditStore:
         row = self.db.execute("SELECT remarks FROM docs_follow_ups WHERE audit_id=? AND page=?", (audit_id, page)).fetchone()
         remarks = (json.loads(row["remarks"]) if row else []) + [{"change": change, "evidence": evidence, **({"docs": fault} if fault else {})}]
         self.db.execute("INSERT INTO docs_follow_ups(audit_id,page,remarks,created_at) VALUES(?,?,?,?) "
-                        "ON CONFLICT(audit_id,page) DO UPDATE SET remarks=excluded.remarks",
+                        "ON CONFLICT(audit_id,page) DO UPDATE SET remarks=excluded.remarks,issue_entry=NULL",
                         (audit_id, page, json.dumps(remarks), _now()))
 
     def docs_checked(self, audit_id, found):
@@ -1860,7 +1876,9 @@ class AuditStore:
             return str(text or "")[:600] if cut is None else _clip(text or "", cut)
 
         def change(item, wanted):
-            return wanted if cut is None else _clip(item.get("required_change") or "", cut)
+            if cut is None:
+                return wanted
+            return (OLDER_FAULT if item.get("existing") else "") + _clip(item.get("required_change") or "", cut)
 
         holding = [item for item in sent["findings"] if item["status"] in BLOCKING_FINDINGS]
         if not sent["findings"]:
@@ -2723,6 +2741,8 @@ class AuditStore:
                         self.db.execute("INSERT INTO audit_findings(audit_id,number,verdict_id,position,status) "
                                         "VALUES(?,?,?,?,'open')", (audit_id, number, verdict_id, position))
                 self.db.execute("UPDATE audits SET late_audit=? WHERE id=?", ("faults" if faults else "passed", audit_id))
+                self._keep_docs_remarks(audit_id, "post")  # the release is live already
+                self._keep_issue_updates(audit_id, "post")
             elif stage == "pre" and verdict == "revise" and not timed_out:
                 # Each harmful wanted change gets the audit's next number; numbers are never reused.
                 number = self.db.execute("SELECT COALESCE(MAX(number),0) FROM audit_findings WHERE audit_id=?",

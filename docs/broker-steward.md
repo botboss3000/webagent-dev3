@@ -19,14 +19,7 @@ waits behind it with nothing to say why. The steward makes every wait visible an
 4. The **steward agent** clears blockers no session owns, messages the owner of every other
    blocker, and opens a broker task to fix each cause.
 
-Build order: (1) event log and writers, (2) detector, incidents and card, (3) steward agent
-and its unblock actions, (4) fix-the-cause tasks and incident history.
-
 ## 1. Event log
-
-Current (broker task `broker-steward-event-log`, commit `633c2bd5`). The app-side writers and
-the steward tools are current (broker task `steward-app-tools-and-writers`, release job
-`14cce4c6`); they belong to the `broker_steward` ability.
 
 `build-jobs/coordination/events.sqlite`, owned by the broker's service account (mode 0600,
 WAL). Append-only: rows are never updated; rows older than 30 days are deleted hourly.
@@ -79,12 +72,9 @@ keepalive-type units other than the two cleanup timers, and the supply-chain sca
 `limit` 1-200 (default 50), `offset`. Returns newest-first `events`
 (`id, at, kind, task, session_name, session_id, job, detail`), `next_offset`, `has_more` and
 `retention_days`. Works while the broker is drained. The `broker_steward` tool of the same name
-calls it (release job `14cce4c6`).
+calls it.
 
 ## 2. Detector and incidents
-
-Current (broker task `broker-steward-detector`, commit `5a82edff`; the `check_dropped` rule
-since broker task `broker-steward-unblock-actions`, commit `22189abd`).
 
 `Broker.steward_detect` runs the rules (`ownership.detect`) once a minute, after the spool
 ingest beside `stall_watch`, and after each recorded app `steward_event`. It holds the broker
@@ -116,7 +106,7 @@ provider-error event from that session. `test_by_chance` and `release_fault` als
 `link_fix` releases, until the same thing happens again. The last three rules, and the ones about installs, uncertain releases,
 the host helper and the auditors, are found by `Broker` methods listed in `steward_detect`, not by `ownership.detect`. Other `steward` keys: `timer_default_period_seconds`
 (86400, for heartbeats without a period), `reopen_window_seconds` (86400; a closed incident
-recurring within it reopens), and the run keys in section 4 (`max_runs`, `retry_seconds`).
+recurring within it reopens), and `max_runs` (section 4). `retry_seconds` is accepted, but nothing reads it.
 
 **What the broker clears itself.** After each detector pass `Broker.steward_auto` acts once per occurrence, with no agent:
 a `check_dropped` check is queued again (`resubmit_check`; when the draft changed since, its owner gets a board note
@@ -147,7 +137,7 @@ longest_wait_seconds, runs_active, waiting_on_user, repeats_by_rule`).
 
 ## 3. Steward lane on the Builds page
 
-Current (broker task `steward-builds-card`, commit `a7f38deb`; `web/admin/pages/builds/steward.js`).
+Code: `web/admin/pages/builds/steward.js`.
 
 The Builds page reads a `steward` key from the build dashboard: `summary` (`open`,
 `longest_wait_seconds`, `runs_active`, `waiting_on_user`), `open` and `recent_closed`
@@ -166,19 +156,12 @@ Clear and Clear all call `POST /api/v3/admin/builds/steward/dismiss` with the in
 the open list: the job, task and claim stay as they are. A dismissed incident closes when its
 cause ends, and shows again if a later occurrence begins.
 
-The dashboard has carried the
-`steward` key since the detector release (commit `5a82edff`); `runs_active` counts the
+`runs_active` counts the
 steward runs that are not over (section 4).
 
 ## 4. The steward agent
 
-Current. The `broker_steward` ability is ready and
-owns the tools `broker_events`, `broker_incidents` and `steward_action`, which are current
-(broker task `steward-app-tools-and-writers`, release job `14cce4c6`); the Steward agent is
-created by an administrator on the Agents page, and started by the app or by hand in a chat. The unblock
-actions `resubmit_check` and `kick_queue` and the `check_dropped` rule are current (broker
-task `broker-steward-unblock-actions`, commit `22189abd`); `link_fix` and incident history are
-current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`).
+The app starts it, or a person does by hand in a chat.
 
 An in-app Administrator agent with the `broker_steward` ability (its primary skill and its
 tools `broker_events`, `broker_incidents` and `steward_action`) and Host Admin `build_work`. Its
@@ -198,9 +181,9 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
   `audit_question` and `late_audit_fault` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.
-- **Agent.** The app makes the built-in agent `broker_steward` for this ([build-audit-modes.md](build-audit-modes.md#a-built-in-agent)). The `steward` role in the live setting `config/system/build-audit.json`. The Builds page no longer offers a choice: its Auditors row
-  writes the saved id back unchanged, and the settings assistant does not offer it. The entry is missing until an agent is assigned.
-  With no agent assigned no run is queued. Tools that reach another chat (starting, messaging or managing sessions, sub agents,
+- **Agent.** The app makes the built-in agent `broker_steward` for this ([build-audit-modes.md](build-audit-modes.md#a-built-in-agent)). The `steward` entry of the live setting `config/system/build-audit.json` names the agent for runs. The Builds page offers no choice:
+  its Auditors row writes the saved id back unchanged, and the settings assistant does not offer it.
+  While the entry is empty no run is queued. Tools that reach another chat (starting, messaging or managing sessions, sub agents,
   delegation), `shell` and `host_admin` stay off for that agent: the limits below belong to the run's own chat only. Before each
   run the app checks every tool the agent can use against `RUN_TOOLS` (`crates/modules/administration/src/steward.rs`); with any
   other tool on, no run starts and the incident says which. A tool turned on while a run is going is not caught until the next.
@@ -252,8 +235,7 @@ repeats after its fix task released shows the fix did not hold.
 
 ### Incident history and fix tracking
 
-Current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`). The agent
-reaches it through its `broker_incidents` tool (release job `14cce4c6`).
+The agent reads it through its `broker_incidents` tool.
 
 - Each incident carries `waited_seconds` (its current occurrence) and `time_lost_seconds`
   (every occurrence: the broker adds each occurrence's wait to the incident's `lost_seconds`
@@ -265,7 +247,7 @@ reaches it through its `broker_incidents` tool (release job `14cce4c6`).
   adds `history`: one row per rule over the same filters with `incidents`, `repeats`,
   `time_lost_seconds` and `with_fix_task`, most time lost first. The steward reads it before
   opening a fix task.
-- An `events.sqlite` made before this release gains the `fix_task`, `fix_at` and
+- An older `events.sqlite` gains the `fix_task`, `fix_at` and
   `lost_seconds` columns in place when the broker opens it; its incidents are kept.
 
 ### Approvals
@@ -287,9 +269,7 @@ Every steward act calls `steward_action` (`incident_id`, `action` `note_owner`, 
 `resubmit_check`, `kick_queue` or `link_fix`, `reason` 1-500, optional `target_task_id`),
 which logs a `steward_action` event with the incident id and records the action on the
 incident; `note_owner` also posts a board note (author `broker`) on the incident's task or
-the target task. The broker request is current
-(commit `5a82edff`, administrators only); the `steward_action` tool that calls it is
-current (release job `14cce4c6`).
+the target task. It is for administrators only.
 
 ## Open decisions
 

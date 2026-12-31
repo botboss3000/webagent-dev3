@@ -320,7 +320,7 @@ the administrator when policy allows it. A
 `truncated` result is incomplete and must not be treated as a full patch. Edits and commits
 in that workspace do not promote themselves to the server checkout.
 
-The policy-gated `source_patch` tool applies a text-only unified diff to up to 64 files in
+The policy-gated `source_patch` tool applies a text-only unified diff to up to 500 files in
 the seeded source after matching its `expected_review_sha256` to a complete review bound to the
 Git baseline. It
 rejects path escapes, Git internals, symlinks, binary patches, and unsupported modes. A

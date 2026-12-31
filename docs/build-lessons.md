@@ -1,7 +1,7 @@
 ---
 status: living
 covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, config/system/build-lessons.json, crates/modules/configuration/src/build_lessons.rs, crates/modules/administration/host/api/lessons.rs, src/api/credential_routes.rs, web/admin/pages/builds/lessons.js, web/admin/pages/builds/builds.js, web/admin/pages/builds/builds.css, docs/build-lessons.md
-summary: Build lessons: short approved hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
+summary: Build lessons: short hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
 ---
 
 # Build lessons
@@ -11,9 +11,10 @@ sees a hint at the moment it can act on it: once when it starts or first edits f
 the lesson, and once when a failing job matches the lesson's test or error text. The broker adds
 the hints to its normal reply; a lesson never blocks a build and never changes a verdict.
 
-The lesson list is empty until an administrator writes or approves lessons in the **Lessons** row on
-**Admin > Builds**. `enabled` in the live settings file turns all hints on or off without a build; it stays
-`false` while the file is empty. The broker reads the file fresh, the administrator routes save it
+Hints are on. `enabled` in the live settings file turns all of them on or off without a build. Lessons are
+added and changed in the **Lessons** row on **Admin > Builds** or through the administrator route
+`PUT /api/v3/admin/lessons`; a building session may add one there without asking first, with its session name
+in `approved_by`. The broker reads the file fresh, the administrator routes save it
 after the same validation, and the Builds page lists flags, suggestions and active lessons.
 
 ## Terms
@@ -27,8 +28,8 @@ after the same validation, and the Builds page lists flags, suggestions and acti
   is known. A lesson that names only paths does not match a failure.
 - **Flag**: a task owner's report that a hint was wrong or misleading. A flag is open until an
   administrator decides it as retire, change or keep.
-- **Candidate**: a repeated failure shape or audit send-back key seen in at least three different
-  tasks within 30 days, shown as a suggestion, never as a lesson.
+- **Candidate**: a repeated failure shape or audit send-back key seen in at least `candidate_tasks` (default 3)
+  different tasks within 30 days, shown as a suggestion, never as a lesson.
 
 ## File format
 
@@ -46,7 +47,7 @@ The settings file `config/system/build-lessons.json` has `enabled` (boolean), `l
 | `evidence` | optional; up to 50 short task or audit references |
 | `state` | `active` (default) or `retired`; at most 60 active lessons |
 | `retired_reason` | required for retired lessons (3–500 characters); refused on active lessons |
-| `approved_by`, `approved_at`, `review_after` | optional; approved_at and review_after use `YYYY-MM-DD` |
+| `approved_by`, `approved_at`, `review_after` | optional; approved_by names the user or the session that added it, approved_at and review_after use `YYYY-MM-DD` |
 
 An active lesson needs at least one of `paths`, `tests` or `errors`. The same rules are enforced
 by `build-service/lessons.py` and by `webagent_configuration::build_lessons` on the administrator

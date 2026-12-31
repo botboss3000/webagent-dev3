@@ -14,7 +14,7 @@ Check development storage after each terminal build, including UI releases.
 Use df -h /, docker system df, and sudo /usr/local/sbin/v3-artifact-prune
 for a dry run. The v3-only webagent-dev-artifact-prune.service runs about
 every ten minutes from its timer (lock overlap, an unhealthy runtime, an unreadable job
-record or a build in a release step defers it). Before each deletion it plans again from the current
+record, or a build in a release step or waiting for a decision defers it). Before each deletion it plans again from the current
 records, rereading only the changed ones, and it starts no deletion after 200 s, so it ends with its
 report before the unit's 300 s limit; the rest waits for the next run. Its apply mode retains open tasks,
 uncertain/interrupted work, failed releases for 8 days
@@ -31,15 +31,15 @@ protected rollback material need a separate reviewed cleanup decision.
 
 ## Broker internals
 
-Compatible queued full-build tasks from one caller may be merged before compilation, up to `scheduler.merge_max_members` tasks per image build (1–6, default 4). Each retains its own durable job ID and receives the shared tested-build result. A started image build stays frozen. If a UI release finishes during it, the broker checks that non-UI inputs are identical, then rebases its candidate onto the new UI snapshot before deployment. Files merge three-way, so only a same-line overlap conflicts. The conflicting task keeps its draft: edit the listed lines in the draft and finish again (a closed or failed task is reopened first, which rebases its draft onto current source). A task ID is single use.
+Merged releases (`scheduler.merge_queued_releases`, off by default): queued Rust releases of any sessions, at most two per session, whose changes do not conflict line by line build as one, up to `scheduler.merge_max_members` per image build (1–6, default 4). Each retains its own durable job ID, commit and claim release (`build-service/README.md` "Merged releases"). A started image build stays frozen. If a UI release finishes during it, the broker checks that non-UI inputs are identical, then rebases its candidate onto the new UI snapshot before deployment. Files merge three-way, so only a same-line overlap conflicts. The conflicting task keeps its draft: run the `rebase` action naming each listed file in `take_live` (then redo your change), `keep_draft` (the draft already holds the live version plus your change) or `revert`, and finish again (a closed or failed task is reopened first). A task ID is single use.
 
-The API serves UI assets and seeds new coding workspaces from a broker-owned, versioned source snapshot behind a stable read-only mount. The broker atomically selects the complete snapshot and verifies the served UI; a release whose changed paths are all `docs/*.md` skips that served-UI check (the container health check still runs), since docs pages have nothing for it to verify. Runtime code, config and abilities stay pinned to their tested container release. Edits in another task workspace or the writable File Manager checkout cannot change mounted release assets. Only the broker chooses development targets; production is never a target. An uncertain external effect blocks subsequent releases until reconciliation. While one holds the queue the broker checks it every minute against what is served (`buildctl.py uncertain-check` shows the same decision read-only), records the result on its receipt, alerts after `scheduler.uncertain_alert_minutes`, and, when `scheduler.uncertain_auto_resolve` is `on` or `on_conflict_adopt`, adopts or marks not installed only what it proves (`build-service/README.md` "Uncertain release check"; the shipped default `observe` only records).
+The API serves UI assets and seeds new coding workspaces from a broker-owned, versioned source snapshot behind a stable read-only mount. The broker atomically selects the complete snapshot and verifies the served UI; a release whose changed paths are all `docs/*.md` skips that served-UI check (the container health check still runs), since docs pages have nothing for it to verify. Runtime code, config and abilities stay pinned to their tested container release. Edits in another task workspace or the writable File Manager checkout cannot change mounted release assets. Only the broker chooses development targets; production is never a target of a development release (production releases are requested apart with `buildctl production` and approved by the user, `build-service/README.md` "Production releases"). An uncertain external effect blocks subsequent releases until reconciliation. While one holds the queue the broker checks it every minute against what is served (`buildctl.py uncertain-check` shows the same decision read-only), records the result on its receipt, alerts after `scheduler.uncertain_alert_minutes`, and, when `scheduler.uncertain_auto_resolve` is `on` or `on_conflict_adopt`, adopts or marks not installed only what it proves (`build-service/README.md` "Uncertain release check"; the shipped default `observe` only records).
 
 After both replacements are healthy, the broker promotes changed release files
 into the shared checkout if those paths still match the prior or new release.
 A conflicting direct checkout edit holds subsequent releases for reconciliation.
 
-Codex uses the same broker through server-side `buildctl.py`: `begin` defaults to an isolated workspace (`--purpose-file FILE|-` adds the user's request, shown to overlapping tasks; build-service/README.md "Overlap brief and wake"; `--on TASK` stacks it on another open task's draft, and `stack-alone ID` releases a stacked task without waiting, README "Stacked tasks"), `inputs --task ID` reads its digest, `finish ID --expected DIGEST` queues one release, and `wait ID` polls without creating a job. The V2 Python bridge uses the same task registry and its own authenticated caller identity. Legacy shared-checkout work must not overlap isolated tasks.
+Codex uses the same broker through server-side `buildctl.py`: `begin` defaults to an isolated workspace (`--purpose-file FILE|-` adds the user's request, shown to overlapping tasks; build-service/README.md "Overlap brief and wake"; `--on TASK` stacks it on another open task's draft, and `stack-alone ID` releases a stacked task without waiting, README "Stacked tasks"), `inputs --task ID` reads its digest, `finish ID --expected DIGEST` queues one release, and `wait ID` polls without creating a job. Legacy shared-checkout work must not overlap isolated tasks.
 
 Local operator sessions can run from the T480 laptop or from the sidekick (ar-NUCi7), both over SSH (`ar`, and `webagent-ops` for routine broker commands). Tasks from either show as the same local operator (`t480`), so the summary's session name tells them apart. Sessions on either computer never run Rust checks or tests locally. They go through the broker, which runs them on the server or, when its sidekick lane is switched on, may run them on ar-NUCi7 (`buildctl sidekick status`; `build-service/README.md` "Broker sidekick").
 
@@ -73,7 +73,7 @@ batch membership; if admission changed it, refresh and confirm the new scope.
 
 ## Source synchronization decisions
 
-Call v3_build_work(action="preflight", task_id=...) before finish. The content-free
+Run `buildctl preflight TASK` (in the app: `build_work` with action="preflight") before finish. The content-free
 report compares all allowlisted V3 checkout source with the deployed release,
 lists missing/modified/checkout-only paths and flags paths touched by this build
 and promotion conflicts. Runtime data and file contents are excluded. Page with
@@ -82,8 +82,9 @@ offset when next_offset is present. Status and the Builds dashboard also flag dr
 With drift, finish keeps the task open and returns needs_decision. Choose
 sync_decision="synchronize", "proceed" or "cancel" and pass expected_sync_digest
 from the current report alongside the normal expected_inputs_sha256. Synchronize
-returns needs_synchronization without overwriting source: review and reconcile
-the listed files, then preflight/finish again. Proceed uses the frozen deployed
+copies deployed files the checkout is missing back into it and never overwrites a file
+that differs. When files this release changes still differ, it returns needs_synchronization
+with `left_for_merge`: merge those into the draft, then preflight/finish again. Proceed uses the frozen deployed
 release and preserves its changes, but does not repair checkout drift or authorize
 overwriting source conflicts. Cancel abandons the open task.
 
@@ -103,7 +104,7 @@ compilation. Builds cards link peer jobs and show conflicting or overlapping
 source paths, same-caller eligibility, already-started builds, separate UI
 releases and pending source decisions. Identical edits are compatible; sequential
 edits are checked in queue order. The preview does not start, cancel or combine
-jobs. Admission retains the authoritative merge and eight-task batch limit.
+jobs. Admission decides the real merge, up to `scheduler.merge_max_members`.
 Reports show bounded examples with an explicit partial flag. Owner-scoped
 status never reveals other callers' jobs; administrator Builds views may compare
 all callers. Only path names and fingerprints are examined, never credentials
@@ -169,10 +170,11 @@ after two idle hours. Adjacent logs and evidence remain. Specific V3 container
 mounts, including stopped rollback mounts, are preserved; the broad live checkout
 mount does not pin rebuildable caches.
 
-Failed, interrupted, stale and uncertain task source/job artifacts require an
-explicit local operator investigation before automatic deletion. The exception is the working
-copy of an open or failed-release task idle for 7 days: the pass under "Retained task reminder
-post-process" deletes it, but never one with an uncertain job or marked keep. Preserve unique
+Interrupted and uncertain task source/job artifacts are never deleted by age: they require an
+explicit local operator investigation. A failed release's job folder goes after 8 days once its task
+has ended (see "Storage checks and artifact prune"). The working
+copy of an open or failed-release task idle for 7 days is deleted by the pass under "Retained task reminder
+post-process" when its mode is `on`, but never one with an uncertain job or marked keep. Preserve unique
 edits elsewhere and reconcile external effects first. Read the current reminder
 identity and use `buildctl.py clear-retention NOTICE_ID --unique-work-preserved
 --effects-reconciled` only when both assertions are true. This records exact source

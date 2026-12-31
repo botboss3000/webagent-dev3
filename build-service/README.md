@@ -1,10 +1,8 @@
 # Current v3 broker workflow
 
 Deployment runs the applicable functional/safety tests and exact source/artifact,
-ownership, compatibility, synchronization and health checks. Code Index
-construction, documentation maintenance and Code Index/documentation reviews are
-not part of the release workflow: publication records no review obligations and
-nothing waits on them. There is no automatic indexing on deployment or restart.
+ownership, compatibility, synchronization and health checks. A build audit, when one is
+assigned, judges the release before it goes live (see "Audit gate and progress notes").
 
 Source paths in task trees, candidates, release archives and receipts carry a virtual
 `v3/` prefix (`v3/src/app.rs`, `v3/web/index.html`), so historical candidate hashes and
@@ -12,7 +10,7 @@ receipts stay valid. The checkout root holds V3 directly: promotion strips `v3/`
 at the filesystem boundary, and `v3/data/` is never source. Names under the old
 top-level `ui/` prefix are retired inputs (`release.retired`); the UI is `v3/web/`.
 
-A completed release that an in-app agent finished closes itself: the broker commits
+A completed release closes itself, whoever finished it (`_closes_itself`): the broker commits
 exactly the released paths under the task summary and releases the task's claims
 with that commit, recording the outcome as `rebuild_closeout` in the job (a task its session already closed by hand keeps the
 commit it was closed with, #559; also shown
@@ -26,9 +24,10 @@ pages the whole record); `review` lists every changed file's counts and fits its
 diff into what the rest of a 7000-byte result leaves. A refused `check` names the
 argument at fault (missing `expected_inputs_sha256`, unknown kind, bad timeout,
 unsupported arguments).
-Local operators (shown as `t480` or `t480/<harness>`; internally a fixed identity set by `scheduler.local_operator` in build-service.json: `codex-local`, or `t480` once switched) close their own releases: after verifying and
-committing exact promoted bytes, release source write claims
-with build_work release_claims and the release commit. The broker verifies the
+Local operators (shown as `t480` or `t480/<harness>`; internally a fixed identity set by `scheduler.local_operator` in build-service.json: `codex-local`, or `t480` once switched) run `close` after it: when the
+broker has closed the task, it reports the commit and stops the heartbeat; when that closeout failed
+(`rebuild_closeout.status` `failed`, tried again automatically while its claims are held), it commits the
+exact promoted bytes and releases the claims with that commit (`release_claims`). The broker verifies the
 completed synchronized release, commit bytes and health; releasing the last held
 claim this way completes the task, with no separate acceptance or complete call.
 A release answered `proceed` at the synchronization prompt also qualifies when the
@@ -39,16 +38,9 @@ actual edit; acquire other affected paths when changing them and release them
 when their deployed changes are safely committed. Post-deployment metadata work
 does not need an open task.
 
-An operator may optionally request retry_post_deployment with task_id, job_id
-and request_id to construct an index for the exact deployed snapshot. It does not
-deploy or change application source. Until an index exists, lookup reports
-unavailable. Task acceptance, claim release and completion never require an
-index or reviews. Earlier review ordering, approval and deferral text below
-describes the protected before_deployment policy and legacy jobs only.
-
 ## Agent guide: releasing and monitoring
 
-Start here if you are an agent (or person) changing WebAgent v3 and have no other
+Start here if you are an agent (or person) changing the app and have no other
 instructions. Every release goes through this broker; never edit, build or restart
 the live checkout or containers by hand. All commands below run **on the server**
 (`ssh` in from any machine), so every operator uses the same code.
@@ -116,7 +108,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    whose stored patch touches files it changes. Only the stored request may still
    use its pre-refresh digest, once, after a grant another call took (for example a
    `reserve`); every other apply is judged against the current digest.
-5. Optional server checks: `check TASK --check check|test|fmt|clippy|ui_test [--test-filter NAME] --expected DIGEST --request-id ID`.
+5. Optional server checks: `check TASK --check check|test|fmt|clippy|crate|combined|plugin|ui_test|python_test|dependencies [--test-filter NAME] --expected DIGEST --request-id ID`.
    Ignored, load-sensitive tests run as listed groups: `test-group` (see Opt-in test groups).
    A release runs the full suite anyway; use checks to catch errors before queueing.
    A `test` check whose `--test-filter` matches no Rust test fails (nothing was checked).
@@ -139,8 +131,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    crate needs first (12-20: Root split 2 had to send it as a hand-built request).
    A check or build phase whose `docker create` times out or fails (before anything ran in it) is
    retried twice on the same container name and resource reservation, after removing the half-made
-   container, with a 90 s limit instead of 30 s; each try is kept in the receipt's
-   `container_create_retries`, and the final error reads "starting the build container failed". A stop
+   container, with a 90 s limit instead of 30 s; each failed try is kept in the receipt's
+   `container_create_retries`, and the final error reads "starting the build container failed after N tries"; a check
+   is then queued again once ("A build container that does not start"). A stop
    request and anything after the container started are never retried (12-21, check bf95b62f).
    `python_test` (API, `build_work` and `buildctl check --check python_test --python-test FILE`, with `python_tests`: 1-16 of `tests/test_x.py`
    or `tests/test_x.py::Class.test_name`) runs those broker Python tests with `unittest -v` in
@@ -206,16 +199,17 @@ the live checkout or containers by hand. All commands below run **on the server*
    core-features and live-feature compile checks beside the suite); otherwise here, the release's test compile
    (`DEV_COMPILE_TEST_ARGV`), the same lane suite and both compile checks beside it. A failing test gets the
    one re-run alone; a suite failure is reported before a compile-check failure, and a broken live or Core build
-   fails the check (`evidence_check` in the job). Until 12-20 it ran `cargo test` at one thread, compiled
-   neither the live nor the Core build, and only on this server (job 91de6d11: 74 s + 377 s + 780 s).
+   fails the check (`evidence_check` in the job).
    A filtered `check=test` runs as before.
-   Every check stops at `timeout_seconds` (default and at most 600) with `fixed build task
+   Every check stops at its limit, `timeout_seconds` (default and at most 600) unless named below, with `fixed build task
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
-   test started, `still compiling, no test had started` when the compile used up the time).
-   Two kinds get longer at the default 600: an unfiltered `check=test`, or one whose filter names nothing but "tests"
+   test started, `still compiling, no test had started` when the compile used up the time). A run that still reports
+   progress at its limit gets extra time once (`more_time_percent`, 50; "Tests kept after a time-out").
+   `ui_test` follows `page_test_minutes` instead (30; "Time limits"), and `plugin` gets 60 minutes.
+   Two more kinds get longer at the default 600: an unfiltered `check=test`, or one whose filter names nothing but "tests"
    (`broad_test_filter`), the release suite's 60 minutes, and a
    check that compiles Rust (`check`, a filtered `test`, `clippy`, `crate`, `combined`) the setting
-   `check_compile_minutes` (20; see "Time limits"), because a cold compile alone takes up to about 750 s. A shorter `timeout_seconds` is kept as asked. NAME is the last test that began, from Rust `test name ... ` or unittest -v
+   `check_compile_minutes` (20, for `combined` times its parts, at most 60; see "Time limits"), because a cold compile alone takes up to about 750 s. A shorter `timeout_seconds` is kept as asked. NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
    A check's lease (its host authorization) has two windows. Queued, the broker renews a local
    caller's check ("Time limit of waiting jobs"), an app session's stays valid
@@ -226,16 +220,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    waited longer than that behind releases was cancelled unrun with `host job authorization
    expired; no automatic replay` (job 9ac5b654).
    `python_test` runs `unittest -v` with `PYTHONUNBUFFERED=1`, so each test's name reaches the
-   log as it starts. Issue #195 (four full `tests/test_admin_build.py` checks stopping at 600 s
-   with `no test reported yet`): the wording came from the message matching only Rust lines.
-   The 600 s runs themselves were not reproduced: the same file through `build_work check
-   python_test`, in this container, passed 143 tests in about 12 s of check time (job 256b3914),
-   and with `tests/test_engine_components.py` 183 tests in about 12 s (job 50b9b484). What
-   shipped for #195 is only the message and unbuffered output above; the 600 s stops are not
-   fixed: their cause is unknown and the limit is unchanged. Planned: find the cause when one
-   recurs, which `last test reported` now makes visible by naming the test that never finished.
+   log as it starts.
    **Check queue places.** A new check supersedes the same task's older check of the
-   same kind (`check_task`, `feature_profile` and source) while that one is still
+   same kind (`check_task`, `feature_profile`, source and the same selected tests or parts) while that one is still
    `queued`: the older job ends `cancelled` with phase `superseded` and reason
    `superseded by <new job id>`, and the new job takes the earliest `created_at` of the
    jobs it replaced, so it keeps their queue position. The submit reply lists them in
@@ -248,7 +235,9 @@ the live checkout or containers by hand. All commands below run **on the server*
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
-   While it waits for the gap the install HOLDS new starts (`buildctl maintenance hold`, maintenance.json
+   (`install-broker` has no health test and orders no release. The Host Admin `broker_install`, which `tools/broker-cycle.py
+   install` requests, has both: see "Release when live".)
+   While a Host Admin `broker_install` waits for its gap it HOLDS new starts (`buildctl maintenance hold`, maintenance.json
    `held`): queued checks and releases of other tasks wait ("broker install pending"), running ones finish,
    so the gap comes within one job length; resume or the drain clears it, and it lapses by itself after the
    gap wait plus five minutes. Once a broker install is live and uncommitted, other tasks' releases (page and
@@ -288,17 +277,16 @@ the live checkout or containers by hand. All commands below run **on the server*
    broker release's result (`host_helper`).
    The Host Admin `broker_install` waits after its drain for running release jobs and production releases to end and
    never kills them. It also waits for running checks, for at most `scheduler.park_after_minutes` (the install
-   queue's front timeout, 15 min; `host_helper.running_checks`); only checks still running after that are cut off
-   and queued again (the drain record names them: `checks_requeued`; until 12-20 no check was waited for, and the
-   10:56 install requeued two). For those: every container a job starts carries the label
+   queue's front timeout, 15 min; `host_helper.running_checks`), and up to 30 min for one past its compile; only checks still running after that are cut off
+   and queued again (the drain record names them: `checks_requeued`). For those: every container a job starts carries the label
    `webagent.job=<job id>` (`label_job_container` in `Runner.command`). The stop marks each running check
-   `shutdown_requeue`, and the check's own stop error leaves it running (until 12-20 the check path saved it
-   cancelled: checks 778724ee, 174a9868 and 699d794e); a revoked, expired or cancel-requested one still ends
+   `shutdown_requeue`, and the check's own stop error leaves it running; a revoked, expired or cancel-requested one still ends
    cancelled. At startup the new broker removes a running
-   check's labelled containers and its scratch folders (`checks/<job id>`, `execution/<job id>`; until 12-20 the
-   second run failed with `release snapshot already exists`: d1ef4296, 60eb293b) (`_remove_job_containers`) and queues the check again, so `_start_next` rebuilds it as
+   check's labelled containers and its scratch folders (`checks/<job id>`, `execution/<job id>`) (`_remove_job_containers`) and queues the check again, so `_start_next` rebuilds it as
    below; when docker cannot confirm the removal the check is marked interrupted instead, so it never runs twice.
-   Queued checks keep starting while drained; only release work waits. Queued jobs do not hold it, and a queued job that never started stays queued across
+   While an install drains, queued checks of other tasks wait too (`_check_held`); a drain that names no task holds only
+   release work. As long as the drain still waits for a running build or deploy, page and plugin releases keep starting
+   beside it (`_drain_fast_lane_open`). Queued jobs do not hold it, and a queued job that never started stays queued across
    the restart (one with a cancel request is cancelled). A queued check's call lives only in
    memory, so after the restart `_start_next` rebuilds it from the task's draft, keeping its queue
    lease (at least a fresh run window) and its saved `check_timeout`; it is cancelled with a reason instead (its session gets the end
@@ -357,7 +345,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    twice to recover a lookup, use `job JOB_ID`.
 8. Follow it with `monitor --task TASK` as a **background** command (below) until it exits 0, 1 or 2.
 9. `close TASK --message-file FILE` (or `-` for stdin) after a completed, healthy
-   release: it commits exactly the released paths (refusing checkout drift or
+   release. The broker has usually committed it already, under the task summary; then `close` only reports
+   that commit and stops the heartbeat. Otherwise it commits exactly the released paths (refusing checkout drift or
    another writer's staged changes), releases every claim with that commit and
    stops the heartbeat. Run acceptance checks after close, without claims; a fix
    is a new task. Pushing is separate and needs the owner's say-so.
@@ -389,9 +378,10 @@ the next thing worth reporting, printing a status line and the stage tables:
   over a receipt still queued or running keeps following). A check deploys nothing, so container health is neither asked nor
   printed for it: its result decides (`passed`, and `python_tests` with the outcome and counts, #833); `1` failed, cancelled, uncertain,
   interrupted, needs a decision, or completed unhealthy; `2` no job appeared for
-  the task within `--timeout` (default 3600 s).
-- `4` the live step reported nothing for 15 min, nothing started after a finished stage, or
-  a board note needs an answer. A job that starts, a finished stage and failed background work (the release does it
+  the task within `--timeout` (default 3600 s). A task with only a check makes `--task` follow that check and exit 4
+  when it ends (`check_completed` and so on, `released: false`): follow a check with `--job` to get 0 or 1.
+- `4` the live step reported nothing for 15 min, nothing started after a finished stage,
+  a board note needs an answer, or the broker did not answer several reads in a row. A job that starts, a finished stage and failed background work (the release does it
   again) are printed and wake nobody (12-31). A stage that is only slow, or a job that is only queued, does
   not wake either: the Builds page shows both against their normal range. However long a job waits in the queue, its
   monitor does not wake (12-27); a stuck queue is the Broker Steward's and the Dashboard's to report.
@@ -425,8 +415,8 @@ builds, deployment and promotion always run here. When `scheduler.sidekick` name
 broker sidekick, a dev Rust release's test half (test compile and full suite) runs there
 beside the release compile; see "Broker sidekick" below. An
 operator may also mirror a task's sources to another machine for a fast local
-edit-and-check loop (same Rust 1.90 toolchain, Mold 1.10.1 linker,
-`CARGO_INCREMENTAL=0`, `RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"`),
+edit-and-check loop (same Rust 1.99 toolchain, Mold 1.10.1 linker,
+`CARGO_INCREMENTAL=1` as in dev engine compiles, `RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"`),
 for example while the broker is busy with another release. Local results are
 advisory: note any divergence, and still release through the broker.
 
@@ -512,6 +502,7 @@ compare stage times. The build-speed keys:
 | `release_cpu_shares` | 2 | 2–1024 | Docker CPU weight of the release compile while its own suite runs on this server (and of every opt-in test group step): the lowest, so the suite beside it wins contended CPU. With the suite on the sidekick the compile keeps normal shares (`release_priority` on). |
 | `release_priority` | `{"weight": 8, "other_release_weight": 4, "check_shares": 128, "check_floor_millis": 300, "preempt_checks": true, "compiler_margin_percent": 20}` | weights 1–32, check_shares 2–1024, check_floor_millis 100–4000, preempt_checks true/false, compiler_margin_percent 0–100 (0: admit at the cap); read live | Releases come first, a Rust release before other releases; see "Release priority" below. All weights 1, check_shares 1024 and check_floor_millis 100 is the behaviour before it. |
 | `cargo_build_jobs` | 10 | 1–64 | `CARGO_BUILD_JOBS` for engine compiles and tests (plugin and workspace builds keep 3). |
+| `early_confined`, `early_confined_jobs` | true, 4 | true/false, 1–64 | Build components and plugins beside the release compile, with this many compile jobs ("Components and plugins beside the compile"). Live. |
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `page_test_lanes` | 1 | 1–4 | Groups of page test files one check or release runs at the same time ("Lanes"). Live. |
@@ -566,14 +557,13 @@ with). Three ranks while any release step runs (`Resources.rebalance_cpu`; each 
 `weight`, other releases' steps `other_release_weight`, both keeping the age bonus and their own
 floors; every other step (checks, the ahead-of-time merge check) keeps its plain weight without the age
 bonus and is held to `max(its floor, check_floor_millis)`. A release's own suite on this server is its
-rows with phase `test` (weighted by `cpu_phase_weights {"test": 2}`), so it still gets twice its own
+rows with phase `test`; `cpu_phase_weights {"test": 2}` (default `{}`) gives it twice its own
 `compile_release` row's weight. With no release step running, or all weights 1 and the floor 100, the
 split is exactly as before. At container start `Executor.cpu_weight_args` gives check steps
 `check_shares` CPU shares (releases keep Docker's default 1024), so a release also wins when the build
 slice itself is short of CPU; the release compile takes `release_cpu_shares` only while its own suite
 runs here (sidekick `decision` not `started` or `passed`). Shares are fixed when a container starts: a
-sidekick fallback mid-compile leaves the compile at normal shares beside its own local suite, which
-still gets twice its weight in the rebalance. Measured before it (12-20 job receipts): release compiles
+sidekick fallback mid-compile leaves the compile at normal shares beside its own local suite. Measured before it (12-20 job receipts): release compiles
 beside server-side Rust checks took a median of about 458 s against 386 s alone, up to 806 s beside a
 26-minute check test whose age bonus gave it six times the compile's weight. Cost: a check that
 overlaps a release runs slower for those minutes; timing-sensitive check tests keep their 1000-millis
@@ -627,7 +617,7 @@ before; 2 is proposed and is the user's decision) set, memory pressure counts on
 sampling: PSI reached 8.7 % during release image builds with 21–23 GB free, and check 9d24ed16 lost
 about 4 min to such a stop); free memory under the reserve always counts. The monitor keeps the history
 in `scheduler/pressure.jsonl` (each tick while PSI is over 1 % or free memory under three times the
-reserve, else once a minute; rotated at 2 MB). A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
+reserve, else once a minute; rotated at 8 MB). A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
 A check put back in the queue follows its draft when only the broker moved that onto a new release (a clean merge, `_move_queued_checks`,
 `broker_moves`): it runs on the new version and keeps its release-when-passed. An edit by its owner, or a release that changed the same lines, ends it.
@@ -733,9 +723,10 @@ its default:
 | Role / key | Default | Range | Effect |
 |---|---|---|---|
 | `api`, `loop`, `browser`, `worker` `.cpu_weight` | 400, 100, 100, 50 | 1–10000 (100 = normal) | cgroup processor weight while processors are contended; given to Docker as CPU shares (runc: 1024 shares = 100). |
-| `.cpu_cap` | `null` (no cap) | `null` or 1–cores (may be fractional) | Hard processor limit. The loop's cap is raised to loops + 1 when `scheduler.loops` asks for more. |
+| `.cpu_cap` | `null` (no cap) | `null` or 1–cores (may be fractional) | Hard processor limit. The loop's cap is raised to loops + 1 when the app's `scheduler.loops` (`config/engine/loop-runtime.json`) asks for more. |
 | `.memory_bytes` | 2 GiB, 8 GiB, 3 GiB, 2 GiB | api and worker ≥ 512 MiB, loop and browser ≥ 1 GiB; ≤ host memory | Memory limit. The container's existing swap allowance is kept. A default above a small host's memory shrinks to it. |
 | `.pids_limit` | `null` (= `api_pids_limit`), `null`, 1024, 1024 | `null` or 256–65536 | Task limit. The loop's is raised to 512 per loop process. `api_pids_limit` is a top-level key of build-service.json (256–4096; an omitted key means 256; development sets 1024); `reconfigure.py` applies a change to the API alone from retained images. |
+| `builds.io_weight` | 1 | `null` or 1–10000 | Disk weight of the build slices (systemd `IOWeight`); `null` leaves disk sharing as it is. |
 | `builds.cpu_weight` | `"idle"` | `"idle"` or 1–10000 | Processor priority of `webagent.slice` and the build slices under it (they compete with `system.slice`, where the app containers run). `"idle"` is systemd `CPUWeight=idle` (cgroup `cpu.idle`): builds run only on processor time nothing else wants, so a waking app request never waits behind a compile. A number is an ordinary weight (20 was the earlier default). Set at the next build admission. |
 
 Every app container also gets core-file limit 0 (`Ulimits` core 0/0), so `tini`, `docker exec`
@@ -790,7 +781,7 @@ jobs, so only do it when the user asked.
 Some tests are too slow or too sensitive to load for every release's suite (they are
 `#[ignore]`d there). They are listed by name in `OPT_IN_TEST_GROUPS` in `executor.py`; each
 entry fixes the whole cargo command, so a caller can only name a group, never pass arguments.
-First entry: `multi_loop`, the five two-process agent-loop tests of the `webagent-v3` binary
+First entry: `multi_loop`, the two-process agent-loop tests of the `webagent-v3` binary
 (`cargo test --bin webagent-v3 multi_loop -- --test-threads=1 --ignored`, 1800 s per run).
 Second entry: `browser`, the tool worker's journey through a real Chromium (300 s per run). Its
 executable is compiled as usual, then run in the image of the running app, because the compiler
@@ -824,15 +815,14 @@ buildctl job JOB_ID     # test_group_result: each repetition, each test, failure
   fails the job. A failed test whose result line was broken by other output is read from libtest's `failures:`
   list; when a name still cannot be read, the repetition has `names_missing`, the summary says so and the nightly
   report lists `name_not_readable` (#616).
-- **Nightly:** the broker install writes `webagent-dev-opt-in-tests.timer` (about 02:40, as the
+- **Nightly:** the broker install writes `webagent-dev-opt-in-tests.timer` (between 02:40 and 02:55, as the
   checkout owner, `Nice=19`). It runs `buildctl nightly-tests`: every listed group once on the
   published source. A run still queued behind release builds after 3 h is cancelled and recorded
   as skipped, and so is a run the broker cancelled itself before any test ran (a broker restart,
   12-22). The summary (states, job ids, test counts and failed test names only) goes to
   `../opt-in-tests/latest.json` beside the checkout; administrators read it through
   `v3_opt_in_tests` (bounded, strict, no links), which feeds the Dashboard card and the
-  administrator alert. The timer is written by the installer, which is the previous release's
-  code, so it appears from the second install after this change.
+  administrator alert.
 
 ### Worker container (stream D4, off by default)
 
@@ -910,18 +900,15 @@ can only name it from the release after it is installed.
 ## Host helper updates
 
 `host_helper.py` is installed by the Host Admin action `supervisor_update` after a
-`broker_install` that changed it. The update runs the *running* helper's code, so since
-task `helper-approvers` (2026-11-21) it writes the new file and then runs
+`broker_install` that changed it. The update runs the *running* helper's code, so it writes the new file and then runs
 `host_helper.py install REQUEST_ID` from that new file, which installs what ships beside the
 helper (the host file service and the root-owned `/usr/local/sbin/buildctl` wrapper) before
-the restart. A helper that adds install-time behaviour therefore needs one update. The update
-that first installs this change still runs older code: if a change to `install_extras` must
-land in the same step as that first update, approve a second `supervisor_update`. A new
+the restart. A helper that adds install-time behaviour therefore needs one update. A new
 profile key the new helper requires (for example `approvers`) goes into
 `/etc/webagent/host-profile.json` before the update, or the helper falls back to its
 fail-closed default.
 
-Since Night S (release B1, live from the update that installs it) the request records the
+The request records the
 sha256 of the running release's `host_helper.py` and `host_files.py` and the card shows them;
 the update refuses other bytes (a broker install that landed after approval) and a request made
 without them (request again). `host_revert` of a `supervisor_update` puts back the helper, and
@@ -929,10 +916,9 @@ the host file service when that update replaced it, from its snapshot; it runs i
 transient unit like the update and puts the newer helper back when the restored one does not
 answer within 30 s.
 
-Since #407 `buildctl host request broker_install --session ID` records the asking session, and
+`buildctl host request broker_install --session ID` records the asking session, and
 `buildctl host withdraw REQUEST_ID --task TASK --session ID` ends that session's own install while
-it is approved and has not started (docs/host-administrator.md section 3). Helpers before the
-update that carries it accept the recorded session and refuse the withdrawal, changing nothing.
+it is approved and has not started (docs/host-administrator.md section 3).
 
 ## Local models relay
 
@@ -964,7 +950,7 @@ publish it from the Model Catalog. Tests: `tests/test_local_models_relay.py`.
 claim per file, part of the production export.
 
 Checked source patches are text unified diffs, except that image and font assets
-under `ui/`, `web/` and `brand/` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.woff`, `.woff2`)
+under `web/` and `brand/` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.woff`, `.woff2`)
 may be added or replaced with Git binary hunks from `git diff --binary`. Binary
 hunks elsewhere, data-less `Binary files ... differ` diffs, renames and copies are
 refused. One patch changes at most 500 files (`release.MAX_PATCH_FILES`), and the 1 MiB
@@ -988,7 +974,8 @@ rebuild unchanged app images and leave the old broker running; preflight shows
 the refusal. When a task's host-lane broker files already match the installed
 broker, its other files alone choose the lane (a broker + UI task publishes as
 ui_deploy); the changed paths still list every file. Host-lane files are the listed
-broker modules, docs and tests plus any top-level `tests/test_*.py` (`in_host_scope`):
+broker modules, docs and tests, any top-level `tests/test_*.py`, any other top-level broker file the installed
+broker carries, and, beside a broker file, the change's own `docs/` pages (`in_host_scope`, `host_source_only`):
 Python tests never enter app images, so a new broker test file no longer sends a
 broker-only change to build_deploy and its plugin compile. The sidekick program
 (`sidekick.py`) ships with the broker and is in this lane too (12-20: a sidekick-only change
@@ -1045,7 +1032,7 @@ Reviewed code installs under /var/lib/webagent/<instance>/build-service/releases
 <digest>/. The webagent-build-<instance>.service unit runs the protected supervisor.
 The broker drops privileges; its helper supplies allowlisted snapshots and
 creates only canonical session workspace directories with the fixed worker identity.
-Use lifecycle validate, start, stop, status, drain and resume. A source release
+Use lifecycle validate, settings, start, stop, status, drain, resume and reconfigure. A source release
 cannot replace the installed service; operators install an exact reviewed tree
 with --install-tree HASH while idle.
 
@@ -1087,7 +1074,8 @@ each hold once and at most once per `scheduler.slow_hold_report_gap_seconds` (de
 under the lock. If a release or a live edit changed the source in between, it unpacks again under the lock (#563).
 
 buildctl.py maintenance drain --task-id TASK persists a migration gate: no new
-job starts except that exact local operator task's. Isolated task work (begin,
+job starts except that exact local operator task's (and page and plugin releases while the
+drain still waits for a running build or deploy). Isolated task work (begin,
 edits, reservations, checks and finish) is still admitted; its checks and
 releases queue and start when maintenance resume reopens the queue, so an
 in-app agent's finish or check job simply waits queued (the agent stays idle and is
@@ -1098,17 +1086,12 @@ gate maintenance need nothing running; jobs queued behind the drain may remain.
 State stays under the configured state root. Sockets, PIDs and supervisor
 diagnostics stay under the runtime root. Receipts and archive names are preserved.
 Retain previous configuration, installed release and stopped application containers.
-Reconcile uncertain effects before rollback. The shared base styles, fonts and icons
-live in ui/ with the rest of the app UI (served at /ui/); no v2
-checkout or v2 application data is required. The retired ui/ archive namespace
-of older releases is dropped from new candidates. Fresh chat
-configuration comes from the v3 template.
+Reconcile uncertain effects before rollback.
 
 For a new instance, run deploy.py build and build-loop with
 WEBAGENT_BUILD_CONFIG, then start and start-loop. There is no gate container: the
-optional publication-size gate runs inside the app. The initial source
-snapshot is indexed lazily by the service before the first workspace operation.
-First-start configuration is seeded only when absent. Subsequent releases use
+optional publication-size gate runs inside the app. The browser container is created with
+`deploy.py start-browser`. Subsequent releases use
 isolated broker tasks rather than direct deployment commands.
 
 A dedicated account requires the Linux acl utility. The installer grants that
@@ -1119,21 +1102,13 @@ installation validation rejects incompatible identity values.
 
 Run first-start deployment commands as root with the explicit protected
 WEBAGENT_BUILD_CONFIG path. API bootstrap uses retained directory descriptors
-to create app-owned data/config directories and seeds only absent defaults.
-It rejects symlinks and preserves existing configuration contents. Ordinary
+to create the app-owned data folder and rejects symlinks. Configuration is live source in the
+checkout and is never seeded. Ordinary
 releases continue through the unprivileged broker and preserve runtime state.
 
-An isolated local operator task changing only host.py, ownership.py, this README
-and their test_build_service.py/test_scheduler_ownership.py suites can publish
-after each changed executable and the candidate host.py have been
-installed while idle. The service verifies the protected installed bytes again,
-freezes and indexes the source, verifies unchanged healthy application images
-and served assets, then performs checked source promotion. Application, worker,
-workspace executor, policy and other module changes always use the image build
-workflow. This host-only path does not grant agents installation authority.
-
-The administrator Builds dashboard returns every unreviewed retained-task notice
-and every non-adopted build receipt, without a display-page limit. Caller-scoped
+The administrator Builds dashboard returns every unreviewed retained-task notice, every
+unfinished job and the 3 newest finished releases, with the next 30 in a light index
+(`dashboard_selection`). Caller-scoped
 agent notice reads remain bounded independently from this administrator feed.
 
 
@@ -1149,36 +1124,16 @@ retains images and replaces only affected services. It holds the boot host's eff
 rollback ends, so no automatic restart lands mid-swap; a lock still busy after 120 s refuses
 the change before anything is touched (receipt `failed_no_application_effects`).
 
-Codebase Admin interface 1 is an independent Python executable package under
-abilities/Administrator/codebase_admin. Its build manifest lists runner.py
-as the executable input; existing guidance and compatible catalog metadata are
-runtime assets. Isolated tasks affecting only this package use plugin_deploy:
-validate the complete protocol/catalog, compile-check Python, run package tests,
-stage a frozen revision, then atomically activate the existing asset pointer.
-API, loop, worker and gate keep their images and processes. Incompatible tool or
-schema contracts require a coordinated core release. Core state/prompt APIs and
-protected broker effects keep their existing authorization and recovery.
+Controlled ownership, attributable parallel phases and operator policy adoption are described in ../docs/controlled-build-scheduler.md.
 
-Compatible Codebase Admin metadata obeys the core loader's UTF-8 byte limits
-and types; contract fields compare canonical JSON so booleans cannot masquerade
-as version numbers. New tool/selectable catalog IDs need coordinated installation.
-Package tests run in the retained API image as the worker UID, with no network,
-application state, credentials or control sockets. Host Python syntax feedback
-does not establish compatibility with the installed runtime.
-
-Controlled ownership, attributable parallel phases and operator policy adoption are described in ../docs/controlled-build-scheduler.md. Build completion retains source claims until explicit verified agent completion.
-
-
-Controlled scheduling is described in ../docs/controlled-build-scheduler.md.
 Compilation and tests use identified containers and measured admission; unrelated
 standalone packages compile before taking the serialized publication lock.
 Publication rebases and revalidates verified cached outputs before activation.
 Compile directly from the job frozen source; create its immutable served asset
 revision only after the publication rebase, so independent releases cannot pin
 an earlier candidate under the final job revision.
-A successful build retains its source reservation until the agent verifies
-acceptance, commits its exact promoted inputs and explicitly completes ownership.
-The canonical maintenance ledger retains historical task/retry evidence under a bounded 512 MiB broker budget; scoped synchronization still limits each review transaction.
+A successful build keeps its source claims until its released files are committed
+and the claims released, which the broker does itself.
 Between broker installation and source promotion, use the exact protected installed
 buildctl.py so its configuration parser matches the installed broker.
 
@@ -1196,17 +1151,16 @@ Checks persist admission headroom status and include admission waiting in their 
 
 Independent engine replacement requires current API and loop adoption receipts both reporting live execution. Linked, unknown, missing or stale mode receipts route engine source edits to a coordinated core release; admission rechecks the mode before hot publication. Successful release receipts retain actual per-consumer engine execution modes, so a linked application never represents a newly published service as its executing implementation.
 
-Compiler checking, test compilation, test execution and release compilation use separate measured profiles. A one-time migration retains old mixed test samples under a legacy key, reassigns completed samples using actual recorded phase identities, excludes failed/incomplete runtime samples, and keeps all phase rows. Public job views expose the bounded waiting cause, memory estimate/headroom and admission deadline.
+Compiler checking, test compilation, test execution and release compilation use separate measured profiles. Public job views expose the bounded waiting cause, memory estimate/headroom and admission deadline.
 
-Local operators may explicitly request compiler_memory_cap=4026531840 for checks or coordinated releases. Only engine compile_test/compile_release phases use it; runtime tests and publication retain their normal profiles. Admission retains the configured host reserve and requires actual kernel memory.max readback and zero swap allowance before compiler execution. Receipts record requested/observed cap, recipe, container identity, peak and OOM counters. Any OOM is a failed check and cannot calibrate successful memory history. Omission preserves normal uncapped behavior.
+Local operators may explicitly request a `compiler_memory_cap` in bytes for checks or coordinated releases: a multiple of 4096 between `compiler_memory_min_bytes` (default 1 GiB) and `compiler_memory_max_bytes` (default 16 GiB). Only the compile phases (`compile_test`, `compile_release`, `compile_linked`, `plugin_compile`, `plugin_test`) use it; runtime tests and publication retain their normal profiles. Admission retains the configured host reserve and requires actual kernel memory.max readback and zero swap allowance before compiler execution. Receipts record requested/observed cap, recipe, container identity, peak and OOM counters. Any OOM is a failed check and cannot calibrate successful memory history. Without one, `compiler_memory_default_bytes` (default 12 GiB) applies while resource admission is enforced.
 
-Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work. The matching tests run `scheduler.filtered_test_threads` (8, live) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
+Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work, as does a module path ending in `::`. The matching tests run `scheduler.filtered_test_threads` (default 8, a live setting) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
 
 check=fmt with `fmt_write: true` (`buildctl check --check fmt --fmt-write`, #180) runs rustfmt without `--check` on the check's copy and,
 when the draft is unchanged at the end, writes the formatted text of the task's own changed Rust files (`lint_paths`, nothing else)
 into the caller's draft; the log names the files and the draft's new digest, and the check's result counts for that digest. A
-check queued and saved answers `queued` even when starting the next job then fails (12-22 check 0eae7c8b answered "unable to open
-database file"); the failure is logged and the 60 s tick starts it, and a retry with the same `request_id` returns the same job.
+check queued and saved answers `queued` even when starting the next job then fails; the failure is logged and the 60 s tick starts it, and a retry with the same `request_id` returns the same job.
 
 check=fmt runs `rustfmt --edition 2021 --check` and check=clippy runs `cargo clippy --locked --offline --tests --message-format=short` in the compiler image, under enforced resource admission. The workspace is not rustfmt- or Clippy-clean, so both report and fail only on findings in the Rust files the task changed against its baseline (`lint_paths`, bound to the receipt and verification certificate). Findings elsewhere, including files rustfmt reaches through `mod`, are ignored; compile errors and rustfmt parse errors fail the check.
 
@@ -1231,16 +1185,18 @@ Candidate preparation stream-hashes private inspection members by mode, exact si
 
 Fixed linked/live smoke recipes write their mode-specific JSON proofs under /output/stable. The broker verifies bounded regular single-link files before parsing; environment-value redaction applies only to public logs, preserving typed true/false proof values. Successful phase output is persisted immediately as a bounded already-scrubbed job log, so later proof validation failures retain test/compiler evidence. Failed or unsealed outputs do not receive cache certification.
 
-Local coordinated releases may request package_memory_cap=4026531840 (--package-memory-cap), bounding only their dedicated BuildKit ancestor with actual kernel memory.max/zero-swap proof and OOM-failure receipts; ordinary profiles and host reserve are unchanged. Packaging admission has a600-second deadline.
+Local coordinated releases may request package_memory_cap=4026531840 (--package-memory-cap), bounding only their dedicated BuildKit ancestor with actual kernel memory.max/zero-swap proof and OOM-failure receipts; ordinary profiles and host reserve are unchanged. Packaging admission has a 600-second deadline.
 
-The complete-tests-v4 certificate retains the exact Cargo-declared unit/integration ELFs plus official debug context-service support, hashes and package/source provenance. Replay restores that debug binary at its original /output/target/debug path and rejects missing/tampered/incomplete manifests. Older incomplete caches do not qualify; failed/unsealed output is never retro-certified.
+The complete-tests certificate (its version is part of `PLUGIN_COMPILER_RECIPE`) retains the exact Cargo-declared unit/integration ELFs plus official debug context-service support, hashes and package/source provenance. Replay restores that debug binary at its original /output/target/debug path and rejects missing/tampered/incomplete manifests. Older incomplete caches do not qualify; failed/unsealed output is never retro-certified.
 
 
-The second registered engine interface is background-dispatch (`background.plan`, interface 1). Its fixed independent recipe builds webagent-background-service and the declared background-dispatch/contracts plus reusable engine-service closure. Requests contain only bounded lifecycle metadata; storage, authority and execution remain core-owned. New contracts require coordinated release and broker registration installation. Compatible implementation publications retain core consumers only when live adoption and actual compile closure permit it. Each output is sealed by its component identity; multi-component retries must process every output. See docs/engine-modularization.md for current progress/evidence.
+`engine_components.REGISTRY` lists the registered engine interfaces: context-assembly, background-dispatch, boot-supervisor, context-assets, capability-context, provider-projection, and the module services module-toy, usage-reports and model-discovery.
+
+One of them is background-dispatch (`background.plan`, interface 2; interface 1 is still accepted). Its fixed independent recipe builds webagent-background-service and the declared background-dispatch/contracts plus reusable engine-service closure. Requests contain only bounded lifecycle metadata; storage, authority and execution remain core-owned. New contracts require coordinated release and broker registration installation. Compatible implementation publications retain core consumers only when live adoption and actual compile closure permit it. Each output is sealed by its component identity; multi-component retries must process every output. See docs/engine-modularization.md for current progress/evidence.
 
 
 ## Boot recovery component and host authority
-The third fixed engine registration is boot-supervisor (boot.plan, interface 1).
+Another fixed engine registration is boot-supervisor (boot.plan, interface 1).
 Its declared closure builds webagent-boot-service, boot-supervisor/contracts and
 the reusable engine-service wrapper. Stable builds call the Rust library through
 --boot-plan. Shared boot-contracts edits require coordinated publication even
@@ -1406,8 +1362,8 @@ less warm (the third-party units get new hashes) and Cargo fingerprints rebuild 
 
 ## Live files
 
-`live-files.json` at the checkout root lists config files (`.json`/`.md`; `*` only in
-the last path segment; never broker, test, data or code paths) that are edited in
+`live-files.json` at the checkout root lists config files (`.json`/`.md`, and ability icons as `.svg`; `*` in
+the last path segment or as one whole folder name, not the first; never broker, test, data or code paths) that are edited in
 place in the checkout, by hand or by the app, and read live. The published release's
 list applies. Live edits are never checkout drift, so they never pause a release. A
 task may change a listed file alongside code it depends on, in the same release. Its
@@ -1434,13 +1390,13 @@ pass. Exceptions with their reasons are in `brand/typed-names.json` (`docs/brand
 `build_deploy`, as does a task that also changes code. A new task's tree takes listed files from the checkout, so it starts from their current
 bytes. Creating a file and listing it in the same task is an ordinary change. A rebuild keeps
 the released bytes of listed files. The broker's 60-second maintenance loop commits settled edits (no
-change for 10 seconds) to listed files as one `Live config edit: ...` commit with
+change for 10 seconds, and not held by a release that is running or not yet committed) to listed files as one `Live config edit: ...` commit with
 `git commit --only`, so other writers' staged work is never included. The same loop
 makes listed files and their folders readable by the app's UID. Both app containers
 mount the checkout at `/code` (the loop read-only). The app saves a live file
 through the broker action `live_file_write {path, content, expected_sha256}`: only a
 listed file, only while its bytes still match the digest the caller loaded (`null` for
-a new file), JSON must parse, written atomically; the app never writes the source tree.
+a new file), at most 4 MiB, JSON must parse, written atomically (`delete: true` instead of `content` removes the file); the app never writes the source tree.
 
 ## File Manager checkout edits and the authorship journal
 
@@ -1542,8 +1498,9 @@ every old module, until its cache expired.
 
 ## Served app shell verification
 
-After a UI switch the broker requests `/app` and each changed `/ui/` asset and
-compares them with the frozen asset release. Assets must match byte for byte. The
+After a UI switch the broker requests `/app` and each changed `/web/` asset and
+compares them with the frozen asset release. Assets must match byte for byte;
+administrator pages (`web/admin/`) must answer this signed-out request with 404. The
 `/app` shell must equal the frozen `web/index.html`, except that one server-rendered
 SEO block may follow the first `</title>` as `</title>\n` + block: at most 16 KiB,
 starting with `<meta name="description"`, holding only `<meta>`/`<link>` tags and
@@ -2085,10 +2042,10 @@ program hash (pushing this release's `sidekick.py` when it differs) and takes th
 beside the release compile). After that it copies the compiler image by
 ID if missing, mirrors the captured application tree (only changed files are rewritten, so
 the warm Cargo target rebuilds only what changed) and checks its digest, sends the locked
-crate store once per dependency key, runs `compile_test` there, fetches the test
-executables into this job's target, builds the manifest and runs the linked smoke here,
-stages the selected executables there (their hashes must equal the manifest's) and runs the
-suite there with a marker after each step. Phase timings keep their usual names and recipes.
+crate store once per dependency key and runs `compile_test` there. The suite then starts there at once,
+with a marker after each step, while the test executables are copied into this job's target and the
+manifest and the linked smoke are made here. The suite's result counts only when the executables it ran have
+the manifest's hashes and its script is the one made here. Phase timings keep their usual names and recipes.
 
 **Integrity.** Same image ID, same source digest, hash-checked binaries; passing steps are
 accepted. Anything the sidekick did not finish runs here at once, beside the
@@ -2126,14 +2083,14 @@ for only that task's checks (measurements before it goes on; `checks-off` clears
 runs the release's test half there (see `evidence_test`) and a compile check (`check=check`, every feature
 profile) runs `cargo check` on its warm target, under the same integrity rules (image by ID, source digest,
 hash-checked executables; only the log of a compile check comes back). Priority (`Executor.sidekick_rank`):
-a release's test half, then checks, then the ahead-of-time merged check (`sidekick_priority` 2). A claim that
+a release's test half, then compile ahead, then checks, then the ahead-of-time merged check (`sidekick_priority` 2). A claim that
 finds a lower-priority job holding the sidekick pre-empts it: its `cancel` must complete within
 `SIDEKICK_PREEMPT_SECONDS` (60 s), then the claim is retried once; otherwise the claimant tests here as before
 and records why. The pre-empted check is a decline (no failure count or pause), keeps the suite steps it
 passed after its executables were verified, and finishes here at once (`sidekick.preempted`). A check that
 finds another check holding it waits up to `SIDEKICK_CHECK_WAIT_SECONDS` (600 s) when that check has started its suite and the check compile slot
 here is busy, shown as "waiting for the sidekick behind job X (a check)"; otherwise it runs here at once, as it does
-when a release holds the sidekick. Off or unreachable, a check runs here and never fails for that reason.
+when a release holds the sidekick (except as the next paragraph says). Off or unreachable, a check runs here and never fails for that reason.
 
 **Checks wait for the sidekick** (user request 12-30; `scheduler.checks_wait_for_sidekick`, default on, and
 `checks_sidekick_wait_minutes`, default 20; both live). While a release compiles on this server
@@ -2166,7 +2123,7 @@ at once, 1–3, default 1), `page_test_files` (files at once in each, 1–8, def
 (0–900, default 120: how long a run waits for a taken slot, only while this server works on another job; else it runs
 here at once). A clean pass counts. After failing tests the files that passed there count too (each with its own trace)
 and only the rest run here, so the sidekick never fails a page test. After a taken slot, low disk or any fault the whole run is
-done here. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
+done here, except when the tests were still making progress at their time limit: that is a time-out and isn't run again. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
 sidekick status`; `ui-on` clears the pause). The job's `ui_test_usage` says where each run went and why one came back,
 with the files whose tests failed there (`failed_files`).
 
@@ -2187,17 +2144,15 @@ What was measured so far: `docs/switched-off-build-features.md`, "Compile ahead"
 
 `scheduler.sidekick.compile_ahead` is `"off"` (default), `"observe"` or `"on"`
 (a live setting; the watcher and the adoption step read the same value, so they always agree;
-needs the sidekick on and its program at VERSION 6). It compiles the
+needs the sidekick on, and isn't run while `early_release_work` is `stacked`). It compiles the
 release that would start next, optimised, on the sidekick while the current build
 is still running. `"off"`: no watcher thread exists and no release looks for a
 result; every release compiles on this server as before. `"observe"`: the sidekick
 compiles ahead, the release still compiles here exactly as today, and the two
 results are compared and recorded; nothing built on the sidekick is deployed.
 `"on"`: a release whose inputs match adopts the sidekick's binaries and skips its
-own compile. Switch by editing the installed `/etc/webagent/development/build-service.json`
-(`scheduler.sidekick.compile_ahead`) with sudo and restarting the broker while it is
-idle (`sudo systemctl restart webagent-build-development.service`); switching back
-to `"off"` the same way stops the watcher and adoption together, and stored results
+own compile. Switch with `buildctl settings --set sidekick.compile_ahead=observe` (or `on`,
+`off`), without a restart; switching back to `"off"` stops the watcher and adoption together, and stored results
 are then simply never read.
 
 - **When**: a watcher (`_ahead_tick`, every 30 s) acts only while a `build_deploy`
@@ -2205,16 +2160,18 @@ are then simply never read.
   ended, or it never used one). A stable release is never compiled ahead and never
   adopts. The next queued Rust release, or the set the merge selection would start,
   is composed exactly as the merged precheck does: each member's draft onto the
-  running build's `candidate.tar`. A merged group is compiled as its merged
+  running build's `candidate.tar`, or onto today's published source when they conflict with
+  that build. A merged group is compiled as its merged
   candidate; if the group splits after a failure, its members' sources differ from
   that candidate and nothing is adopted.
 - **Rank** on the sidekick (`Executor.sidekick_rank`): a release's test half 0,
   compile ahead 0.5, checks 1, the ahead-of-time merged check 2. A release's test
-  half pre-empts compile ahead through the usual cancel; the pre-empted job is
+  half pre-empts compile ahead, and compile ahead pre-empts checks, through the usual cancel; the pre-empted job is
   `cancelled` and a later tick compiles again on the sidekick's warm ahead target.
 - **Compile** (`Executor.compile_ahead`, a check-type job `check_task:
   compile_ahead`): the application blob as `_engine` makes it, the dependency step
-  (a cache miss skips it), then phase `compile_release` on the sidekick with the
+  (a cache miss downloads the locked crates when resource admission is on, else the
+  compile is skipped), then phase `compile_release` on the sidekick with the
   exact deployed recipe (`live_recipe` dev, incremental, dev boundaries), the same
   image by id, in the sidekick's own warm target `output/ahead` (so the main binary
   keeps its own incremental history there). It runs only when the sidekick reports
@@ -2225,7 +2182,9 @@ are then simply never read.
   binaries and 600 dep-info files, 9-10 s between the machines) and are stored with
   their sha256 under `<state_root>/compile-ahead/<key>/` (the newest 4 kept).
 - **Binding** (`ahead_key`): sha256 of the application source digest (the root
-  `Cargo.toml` profiles included), the compiler recipe (the image id: rustc, the
+  `Cargo.toml` profiles included; without the paths the Rust build never reads,
+  `AHEAD_UNREAD`: broker, tests, docs, pages, tools, brand, so a release of only those
+  changes nothing here), the compiler recipe (the image id: rustc, the
   target triple, Mold), the release mode, the recipe argv (packages, profile,
   `--no-default-features`, the root's feature set incl. `dev-boundaries`), the
   offline dependency key, `AHEAD_ENVIRONMENT` (`RUSTFLAGS`, `CARGO_INCREMENTAL`,
@@ -2244,7 +2203,7 @@ are then simply never read.
   for any missing output, and the release compiles here as usual. Everything after
   the compile runs unchanged on those files: the live smoke, artifact collection,
   the dep-info input proof, the Mold and linker proof, metadata. One byte of
-  different source (a running build that failed, another release landing first, a
+  different source that the Rust build reads (a running build that failed, another release landing first, a
   re-applied draft, a changed set), another recipe, environment, program or
   dependency key, or a changed stored byte: no adoption. The job records
   `compile_ahead` (`decision`, `reason`, `key`, `reused_from`, `sidekick_seconds`,
@@ -2273,25 +2232,25 @@ A release waiting on the pre-build auditor's revise verdict is refused, without 
 ### Report-only audits
 
 While a report-only auditor is assigned, each finished release is also judged on the side, without any effect on it.
-`buildctl audit report --hours 24` shows what it would have done. Details: `docs/build-audit.md` "Report-only auditor".
+`buildctl audit report --hours 24` shows what it would have done. None is assigned by default (`report` in `config/system/build-audit.json`). Details: `docs/build-audit/records.md` "Report-only auditor".
 
 ### Audits of local operator releases
 
 Releases by local operators (Claude Code, Codex, OpenCode; `LOCAL_OPERATORS`) are audited like in-app
 ones while an auditor is assigned. They have no app chat, so `buildctl audit TASK` carries everything:
 `buildctl audit TASK --decision "..."` (repeatable, before finish) tells the auditors what was already decided:
-`docs/build-audit.md` "Decisions already made".
+`docs/build-audit/send-backs.md` "Decisions already made".
 
 - **Before finish:** `--request "TEXT"` (repeatable) records the user's own words, which become the
   criteria. When the user picked an option, include the question: an auditor cannot tell what a bare
   "Yes" or option label asked for. Without it the audit judges the task summary and tells the auditor it is not the user's words.
 - **After a send-back:** fix what the findings name, or contest one you can prove wrong: --dispute N "reason and proof" (repeatable, all in one call, once per send-back). The answer comes within 15 minutes. Contesting a finding that already stood asks the user.
-- **A question or a failing post-build verdict** is posted once on the task's blocker board. Ask the user, then
+- **A question** is posted once on the task's blocker board. Ask the user, then
   send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
 - **After a release that nobody judged, or that passed with follow-ups**, the board says so once. A late audit of a release nobody judged posts nothing on the board; a proven fault becomes an issue-tracker entry and a Steward problem.
 - **After the release:** `docs_follow_ups` in the same output lists small docs corrections with their issue numbers
   (`state: filed`, usually within a minute). Correct those pages in a docs-only release, then close the issues:
-  `docs/build-audit.md` "Small docs corrections".
+  `docs/build-audit/records.md` "Feedback filing".
 - `--wait` (run it in the background) exits 0 complete, 1 sent back or stopped, 2 undecided at the timeout,
   3 a question for the user, 5 the audit no longer holds the release (finish again unchanged). A broker that is silent or restarting is asked again
   until the timeout and never gives 1. Without options the command prints state and findings.
@@ -2380,9 +2339,9 @@ What a verdict does to the queue:
   that was judged (`audit_judged` on the task), and asks for nothing new about unchanged parts unless it is harm.
 - **A question for the user holds only its own release.** It waits in the queue without a time limit, not in a build
   slot; a parked release goes back to its place and builds again after the answer.
-- **The off switch.** When `AUDIT_PAUSE_FAILURES` audits end without a verdict within an hour, or `AUDIT_PAUSE_WAITING`
+- **The off switch.** When `AUDIT_PAUSE_FAILURES` (3) audits end without a verdict within an hour, or `AUDIT_PAUSE_WAITING` (3)
   releases still wait past the deadline of their first auditor (`AuditStore.overdue`; slow is not overdue), pre-build audits stop holding releases for
-  `AUDIT_PAUSE_SECONDS` (`AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions
+  `AUDIT_PAUSE_SECONDS` (one hour; `AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions
   and recorded revise verdicts still hold: a sent-back change is never released by a pause, disputed or not. The Builds page's Steward card shows it (`audit_paused`).
 
 ### Parked releases
@@ -2416,7 +2375,7 @@ waits, and every tier's auditor timeout (set by `_audit_enqueue_launch`). `sched
 replaced `failure_grace_seconds` (still accepted in config, ignored; the broker logs one startup
 warning per accepted-but-unread key: `config.ignored_keys` lists `gate_container`,
 `code_index_ledger_max_bytes`, `scheduler.failure_grace_seconds`, `note_ttl_seconds`,
-`orphan_release_seconds`, `documentation_review_order` and `post_deployment_indexing`) and the old 5-minute hold
+`orphan_release_seconds`, `documentation_review_order`, `post_deployment_indexing` and `docs_daily`) and the old 5-minute hold
 grace. A broker install leaves these keys out of the config it writes (`lifecycle.install`), so a
 later broker can stop accepting them. A release still parked at its deadline fails as "Parked release expired, not deployed"
 (`park_expired`); its build stays on disk and `Scheduler.settle` frees its claims at once. The
@@ -2500,8 +2459,9 @@ in the broker's task list (`coordination/items.json`). Uncommitted bytes whose
 installing task is now `closed` or `abandoned` are dead: they never block, the
 install replaces them, and the new record lists them under `replaced` (file, tree,
 task, status). Uncommitted bytes of a task that is still open are merged in (the
-install stacks on them, see "Install trial, stacking and automatic rollback"); only a
-holder that changed the same lines refuses the install.
+install stacks on them, see "Install trial, stacking and automatic rollback"). When an open
+holder changed the same lines, a requested install waits behind it; a direct
+`lifecycle.py install` refuses.
 A reinstall of the same tree supersedes its own earlier bytes file by file, and only when no tree
 merged into that earlier install is still open or releasing; such a tree is named as the holder
 instead (`carried_holder`, Night S, 12-23).
@@ -2510,9 +2470,7 @@ tree's base bytes of a file are in the checkout's history and the base is the ol
 commit, the file is stale, even if the installing task has since closed (12-19: a tree
 approved before commit 2acec2fe installed after it and put older broker files back).
 The check reads the checkout's git history when the install runs, after the drain,
-so an install approved before another task's commit is judged against that commit.
-It runs the installed release's `lifecycle.py`, so it protects only installs after
-the release that carries it. The refusal
+so an install approved before another task's commit is judged against that commit. The refusal
 lists every holder first, compactly (`file=task ID (status)`, `file=tree HASH`
 or `file=unrecorded`), then says that each clears when its task's finish is admitted,
 or to begin a fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check
@@ -2527,11 +2485,10 @@ After staging (see "Staged install: the host helper's side") and the trial, the 
 the bytes it is about to install: `install_root/front-checks/<tree>.json` (written by `lifecycle.front_check`, task `install-front-check`): it must
 have `passed`, and the code part of its `code_sha256` (before the `:`) must equal `lifecycle.code_digest` of the bytes
 being installed: `install_root/merged/<tree>` for a stacked install (the receipt lists `merged`), else the staged
-copy's `build-service/` folder (the tree's own with a helper before Night S). Missing (that task not
-installed yet, or its check did not run), failed, unreadable or on other bytes, the helper logs
+copy's `build-service/` folder. Missing (its check did not run), failed, unreadable or on other bytes, the helper logs
 `broker_install_unchecked`, adds `unchecked` (the reason) to the install result and appends the warning to the
 "is live" board note for the task. It never refuses or delays an install.
-Separately, `approved_content` refuses up front, before the trial or any copy, an install request whose approval
+Separately, `Helper.approved_record` refuses up front, before the trial or any copy, an install request whose approval
 holds no per-file or merge-base digests (requests made before 12-23): make a fresh request.
 
 Rescue path when the broker is broken and cannot run checks: no check is needed, the warning is expected. Install the
@@ -2542,8 +2499,7 @@ afterwards and finish the task as usual.
 
 ## Staged install: the host helper's side
 
-Night S, release B1: live after the `supervisor_update` that installs this helper, over a broker whose
-`lifecycle.py` and `install.py` take `--staged` (release A). An approved `broker_install` runs only the
+Every approved `broker_install` runs only the
 approved bytes. Root copies the task's broker files once into a folder only root can write, checks the copy
 against these approved files, and installs only that copy:
 
@@ -2564,9 +2520,7 @@ against these approved files, and installs only that copy:
    the refusal says to rebase the task and request the install again; neither a `host_revert` nor a
    `supervisor_update` back to the running release's helper makes such a tree installable. The running release's
    `lifecycle.py` runs when it carries both; else the copy's own (approved bytes only root can write: how a
-   release reverted below the staged install installs a tree that carries it again). So once this helper is live,
-   a broker task begun before release A committed, and not rebased since, rebases before its install: a
-   refusal for that reason is expected, not a fault.
+   release reverted below the staged install installs a tree that carries it again).
 4. `lifecycle.py trial --install-tree H --staged DIR`, hold, gap, drain; right before the stop the tree
    and the copy are hashed again (a session that changed its tree after approval is refused: its release
    would publish other bytes than were installed); stop; `lifecycle.py install --install-tree H --staged
@@ -2608,7 +2562,8 @@ breaking or blocking the others. Settings are `scheduler.install_safety` (defaul
   "rollback_window_seconds": 7200,
   "rollback_min_tasks": 2,
   "unreleased_limit_seconds": 3600,
-  "decision_hold_seconds": 300
+  "decision_hold_seconds": 300,
+  "front_check_timeout_seconds": 1200
 }
 ```
 
@@ -2634,14 +2589,16 @@ checked with `lifecycle.py validate --config FILE` before a restart, which loads
 
 **Trial before the swap.** Before `broker_install` drains anything, the host helper runs
 `lifecycle.py trial --install-tree HASH` from the running release: the running broker keeps
-building meanwhile. The trial first checks the install queue (`install_turn` with `peek`, which
-changes nothing) and the holders: when another task is ahead in the queue, or an open task's
+building meanwhile. The trial first asks the build audit (`audit_gate`): while its verdict is open the
+install waits outside the install queue, a send-back refuses it with a board note, and with the broker
+down it goes on unaudited. Then it checks the holders and the install queue (`install_turn` with
+`peek`, which changes nothing): when another task is ahead in the queue, or an open task's
 uncommitted install changes the same lines, the tree joins the queue behind it and the trial exits
 75 with `{"waiting": "..."}` naming that task and its session (from the task's provenance, or the
 `session=` in its summary). The helper then keeps the request `approved` with `waiting_for` and
 `retry_at`, posts one board note on the installing task, and tries again every 30 s
 (`watch_rollbacks` -> `start_waiting`); nothing is drained meanwhile, so a held install never holds
-the release queue, and `host cancel` drops it. It starts by itself once the holder commits or is
+the release queue, and `buildctl host withdraw ID --task TASK --session ID` drops it. It starts by itself once the holder commits or is
 abandoned; a holder that is not open (committed bytes the tree predates) refuses instead, since only
 a rebase clears that. At the front, a same-lines conflict gives the turn to the next install
 (`yield_turn`, board note to that task) instead of holding it.
@@ -2653,8 +2610,9 @@ stacked copy that merged other open tasks' uncommitted installs (a clean three-w
 merged files are named in the result and in a failure's board note). The test modules are those
 under `tests/` that name a changed broker module (`front_test_names`); they run in the pinned test
 image (`scheduler.ui_test_image`), no network, read-only, as the app user, from the tree's own
-`tests/`. A failure the installed release has too is known, not the install's. A passing result is
-kept in `install_root/front-checks/<tree>.json` by code digest and reused for the same bytes. While
+`tests/`. A failure the installed release has too is known, not the install's, unless the task changed
+that test file or the shared test helpers (`tree_tests_unchanged`). A passing result is kept in
+`install_root/front-checks/<tree>.json` and reused for the same code, test files and staged copy. While
 the check runs, the entry's `checking_since` pauses the 15-minute front timeout (`front_check_mark`
 moves `front_since` on by the check's length); the check has its own upper limit,
 `install_safety.front_check_timeout_seconds` (1200 s), after which it is stopped and fails, and a
@@ -2672,9 +2630,12 @@ and the running release, is what lets them go live.
 Preflight's `release_plan.warning` flags a task that changes both broker code and app files: its
 install holds every other release and check until the full app build is done, so release the broker
 part in its own task first (warning only).
-Then the trial starts as root, then runs the stages as the service account with
-the new broker's own `release.py` (the task tree's broker files, or the stacked copy below), against
-the live release (the newest completed release's `candidate.tar`):
+Then `config_dry_run` checks that both the running and the new release accept the settings file, and
+the stages run as the service account with the new broker's own `release.py` (the staged copy's broker
+files, or the stacked copy below), against the live release (the newest completed release's
+`candidate.tar`):
+- `startup`: the files the running installer copies must include every broker module they load, and
+  `scheduler.py` must load from them (`startup_check`; see "New broker files need two installs");
 - `stage_assets`: freeze that release with the new `release.stage_assets`, then set serve modes
   (files 0444, or 0555 when executable; folders 0555, the strictest copy a stage may meet);
 - `ui_mount`: prepare the UI-test mount from that read-only copy with the new
@@ -2684,23 +2645,20 @@ the live release (the newest completed release's `candidate.tar`):
 - `deploy_dry_run`: merge the live release onto itself with the new `release.candidate`, freeze
   it twice into one folder (a retried release's path), set serve modes and write its source receipt.
 
-Which stages run follows the changed broker files (`lifecycle.TRIAL_FILES`): docs alone run none;
-broker code that no stage list names runs all three. A failure refuses the install before any
+Which stages run follows the changed broker files (`lifecycle.TRIAL_FILES`): docs alone run none, every
+code change runs `startup` and `stage_assets`, and broker code that no stage list names runs all four. A failure refuses the install before any
 drain: the request fails with `Install trial failed, nothing installed; the running broker is
 unchanged: <stage>: <error>`, and the installing task gets a board note. A pass leaves a root-owned
-receipt (`<install_root>/trials/<tree>.json`, keyed by the exact code bytes, valid 6 h);
-`lifecycle.py install` reuses it, or runs the trial itself when there is none (an older helper, or
-`MANUAL_INSTALL`), then with the broker stopped. A release whose `lifecycle.py` has no trial skips it
-(the result says so), so the trial protects installs from the release after the one that adds it,
-and the helper runs it from the next `supervisor_update`. The staged-install helper (Night S) always
-runs the trial, with `--staged`: a release without the trial lacks the staged install too, and the helper
-then runs the staged copy's own `lifecycle.py` or refuses (see "Staged install: the host helper's side").
+receipt (`<install_root>/trials/<tree>.json`, keyed by the exact code bytes and the running installer,
+and by the staged copy when there is one; valid 6 h); `lifecycle.py install` reuses it, or runs the trial
+itself when there is none (`MANUAL_INSTALL`), then with the broker stopped. The host helper always runs
+the trial, with `--staged` (see "Staged install: the host helper's side").
 
 **Stacking instead of refusing.** An install whose tree lacks another open task's uncommitted
 installed bytes no longer waits for that task to commit: `lifecycle.stack` three-way merges the
 holder's installed bytes into a root-owned copy (`<install_root>/merged/<tree>`), the trial runs on
-that copy, and the installer installs it. Only a holder that changed the same lines refuses (the
-stale-tree refusal, naming every holder). The lineage entry lists the stacked trees
+that copy, and the installer installs it. Behind an open holder that changed the same lines the install
+waits; a direct `lifecycle.py install` refuses, naming every holder. The lineage entry lists the stacked trees
 (`merged_trees`): their bytes stay protected while any of those tasks is open or releasing, even
 after the stacking task commits. Each stacked task's own `host_service_deploy` still passes the
 installed-bytes check: a file that differs from its candidate passes when applying the candidate's
@@ -2787,8 +2745,9 @@ a failed, denied, cancelled or reverted one does not count. So a caller stopped 
 a harness limit killed the local install command after 30 min while the server finished the install)
 reruns and reads where the install stands: waiting for approval, queued and why (`waiting_for`),
 installing, installed but not released, or refused and why (`error`). When the install goes live,
-the installing task gets a board note: finish now; its release goes first, and a failed or missing
-release reverts it. Its release also rebases onto live releases that landed meanwhile: its own paths are
+the installing task gets a board note: with a release order (the default of the local `broker-cycle.py
+install`, see "Release when live") the broker sends the release itself, else finish now. Its release goes
+first, and a failed or missing release reverts it. Its release also rebases onto live releases that landed meanwhile: its own paths are
 installed host-only source (`host_source_only`), so the admission rebase takes the other releases instead
 of failing with "parallel UI release changed runtime inputs". A queued job's `queued_behind` lists only
 running jobs and queued ones that start before it in `_start_next`'s order (`Broker._start_order`), so this
@@ -2834,11 +2793,9 @@ bytes only root can write), else the install refuses; `install.py` accepts only
 root's. Trial and front-check receipts record the copy's digest (`staged_sha256`) and a pass is reused only for
 that copy. The front check's test files and other v3 files still come from the task tree: they only feed tests
 run as the app account. `lifecycle.py` carries the line `STAGED_INSTALL = 1` so the host helper knows it can. The
-host helper makes that copy for every approved `broker_install` once its staged-install release is live
-(release B1, live after the next `supervisor_update`); until then it runs
-installs on the task tree as before.
+host helper makes that copy for every approved `broker_install`.
 
-**Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First let the host helper settle any broker_install it marked (`/var/lib/webagent-host/installing.json`, once the helper that writes it is live): its recovery would otherwise restore the saved release over the rescue; remove the mark by hand only after checking the broker runs the release you want. Then stop the helper
+**Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First stop the helper
 (`sudo systemctl stop webagent-host-helper.service`) until the rescue ends: a starting helper, and one whose request
 ends, removes every folder under `staged/`, the rescue copy too. `systemctl list-units 'webagent-supervisor-*' --all
 --no-pager` must then list 0 units; else wait. An operator with sudo
@@ -2989,11 +2946,15 @@ so a machine needs only SSH access:
 1. `begin TASK "summary [origin=...; session=...; chat=...]"` (`chat=` is optional, see
    "One release, step by step"), then `heartbeat TASK start`.
 2. `inputs --task TASK` for the digest; `apply TASK --patch FILE --expected DIGEST --request-id ID` (a unified diff).
-3. `check TASK --check check|test|fmt|clippy [--test-filter NAME] [--feature-profile live] --expected DIGEST --request-id ID`.
-4. `preflight TASK`. A broker-only task first runs `install-broker TASK` while idle: it drains, stops the
+3. `check TASK --check check|test|fmt|clippy|crate|ui_test|python_test|dependencies|combined|plugin
+   [--test-filter NAME] [--feature-profile default|live|core|stable] --expected DIGEST --request-id ID`.
+4. `preflight TASK`. A broker change is installed first, normally with the Host Admin `broker_install`
+   (`broker-cycle.py install TASK`), which orders its own release: then skip step 5. By hand, while idle:
+   `install-broker TASK`, without a health test or a release order. It drains, stops the
    service, runs the installed release's `lifecycle.py install --install-tree` on the task tree (the stale-tree
    guard applies; never the tree's own `lifecycle.py`, since root must not run code the broker account can still
-   change, 12-23) and always starts the service again.
+   change, 12-23) and always starts the service again. The drain stays: only this task's release starts until
+   `close TASK` or `maintenance resume --task-id TASK`.
 5. `finish TASK --expected DIGEST`, then `monitor --task TASK` in the background (see "Agent guide" for its
    exit codes); `watch JOB --step` is the older follower and `progress JOB --table` prints the tables once.
    `workcopy TASK DIR` and `patch TASK DIR` make the patch for step 2 on the server.
@@ -3024,7 +2985,7 @@ runs and returns freed memory to the system (`return_freed_memory`); it uses at 
 
 ## Scheduler request journal and its pending index
 
-Every journaled scheduler action (heartbeat, acquire, release_claims and the rest) writes
+Every journaled scheduler action (acquire, release_claims and the rest; not a heartbeat) writes
 an intent record and then a done or rejected record to
 `coordination/scheduler-requests/<sha256>.json` (`Scheduler.write_record`), so a retried
 request ID returns its first result. Before acting, the scheduler checks whether an earlier
@@ -3033,17 +2994,14 @@ That check answers from an in-memory index of pending records shared by every Sc
 object in the broker process (`JOURNAL_INDEX`): one full scan fills it and
 `write_record`, the only code that writes this folder, keeps it current. The index
 trusts that: a record written or changed by anything else is seen at the next full
-rescan, at most 60 s later (`JournalIndex.RESCAN_SECONDS`). Until 12-20 every heartbeat
-scanned and stat-ed every journal file (about 194,000) under the broker lock. Since 12-21 (group J)
-no request scans once the index is filled: the rescan (`Scheduler.journal_rescan`) runs on the
+rescan, at most 60 s later (`JournalIndex.RESCAN_SECONDS`). No request scans once the index is filled: the rescan (`Scheduler.journal_rescan`) runs on the
 broker's 60 s tick and once at start (thread `journal-fill`), outside the broker lock, and
 `write_record` calls made while it reads are replayed onto its result, so a request written
 between its folder listing and its refill is still seen. Only a `pending()` before the first
 fill completes scans inside the request. Each full scan also saves the index beside the journal
 (`coordination/scheduler-requests.index.json`, with the scan's start time); after a restart that first
 `pending()` loads it and re-reads only the records changed since (a stat pass), and a missing, unreadable or
-other-folder file falls back to the scan (12-21 group K: the cold scan held the lock 30 s after each restart). (12-21: the rescan inside heartbeats held the lock
-2-37 s; the cold scan after a restart parses all ~207,000 records.)
+other-folder file falls back to the scan (~207,000 records; it held the lock 30 s after a restart).
 
 Faults and restarts (#409). An unexpected exception (not a refusal) no longer leaves its record
 `pending`: it is written `failed` with the error type and first line, and a replay of the same
@@ -3072,7 +3030,8 @@ runs on the broker's 60 s tick instead of on every dashboard read.
 
 The answer carries only what the Builds page draws (`dashboard_selection`): every queued,
 running or decision-waiting job, up to `DASHBOARD_TASK_JOBS` (10) jobs of each task that has
-one, the newest job of each other open task, and the newest `DASHBOARD_RECENT_RELEASES` (3)
+one, the newest job of each other open task, releases parked for their audit, the uncertain release that
+holds the queue, and the newest `DASHBOARD_RECENT_RELEASES` (3)
 finished releases of other tasks (a check alone is not a release). `older` is a light index of
 the next `DASHBOARD_OLDER_INDEX` (30) finished releases (identity, state, times, names, first
 reason line) for the Older chip of the Recent lane; any job stays readable by ID through `v3_build_result`.
@@ -3084,7 +3043,7 @@ Builds page (session `ADMIN_WORKSPACE`) is kept for `FINAL_PROGRESS_SECONDS` (60
 before any broker lock; every other caller's read takes the lock as before.
 
 The shared answer is rebuilt only when the page could show something new: a job's status, phase, reason,
-waiting reason, phase count, finish time, stop request or effects changed (`dashboard_mark`, counted on every job
+waiting reason, phase count, finish time, stop request, effects, queue place, bump or late audit changed (`dashboard_mark`, counted on every job
 save), or a work item changed (`_save_work`); never more often than `READ_CACHE_SECONDS`. Otherwise it is reused
 for up to `DASHBOARD_MAX_AGE` (30 s), which bounds how stale container health, Git status, scheduler rows and the
 steward card can be; each reused answer carries its own `now`. The checkout drift report is reused for
@@ -3117,7 +3076,7 @@ is still seen there. A copy kept between requests was considered and left out fo
 Task trees are read before the broker lock too (#474). A request whose locked step reads a whole task tree reads it
 first (`Broker._tree_prewarm` in `handle`, then `_tree_read_ahead`), for the caller's own task only: the release
 closeout's `release_claims` with its commit (`scheduler.verified`), `rebase` and `reopen` (`rebase_draft`,
-`scheduler_preserve_inspection`), at most four such requests at a time (`_TREE_AHEAD_SLOTS`, about 40 MB each); preflight and finish do the same with slots of their own; a check reads its tree the same way before its end-of-check comparison
+`scheduler_preserve_inspection`) and the install gate, at most four such requests at a time (`_TREE_AHEAD_SLOTS`, about 40 MB each); preflight, finish, and source `apply` with `check` do the same with slots of their own; a check reads its tree the same way before its end-of-check comparison
 (`_execute_check`). A `take_over` (another owner's task) reads under the lock as before.
 Under the lock `_tree_snapshot` takes only the tree's stat fingerprint (`_draft_fingerprint`: path, device, inode,
 size, mtime, ctime and mode of the tree folder and of everything in it) and uses the bytes read ahead only while that
@@ -3274,12 +3233,13 @@ decision object, not a bare error and not a doomed release. `finish` and
 `preflight` answer `status: "conflict"`, `promoted: false`, and a
 `synchronization` report whose `conflicts` rows carry `path`, `kind`,
 `base_sha256`, `task_sha256` and `live_sha256` (never source bytes), plus
-`unblock` and `can`. For an open task, `unblock` is `"edit_draft"` and
-`can: {reopen: false, abandon: true}`: the task keeps its draft and claims, so
-edit each listed file in the draft to hold the live version plus your change and
-finish again, or `abandon` to free every claim and queued request in one call. A
-closed or failed task gets `unblock: "reopen"` and `can.reopen: true`: reopen it,
-then edit the draft the same way. An admission-time conflict is recorded the same way
+`unblock` and `can`. For an open task, `unblock` is `"rebase"` and
+`can: {rebase: true, reopen: false, abandon: true}`: the task keeps its draft and claims.
+Run the `rebase` action naming each listed file in `take_live` (the file becomes the live
+version; redo your change on it), `keep_draft` (the draft already holds the live version
+plus your change) or `revert` (drop your change), then finish again; or `abandon` to free
+every claim and queued request in one call. A closed or failed task gets
+`unblock: "reopen"` and `can.reopen: true`: reopen it, then rebase the same way. An admission-time conflict is recorded the same way
 in `promotion_conflict` and `synchronization`; a failed release that promoted
 nothing is shown by `status` as `promoted: false` and `unpromoted`, never
 `"synchronized"`.
@@ -3437,13 +3397,17 @@ checks every release holding the queue; with a job id or unique prefix it also c
 release that no longer holds anything (adopted, or older than a completed release): its
 `decision` is then `none` with why, and `if_held` gives what the comparison finds now.
 
-Any other orphaned task keeps its claims until its owner or an administrator
+An orphaned task of an in-app chat gets a board note. When nobody answers, housekeeping frees its claims
+(`Scheduler.release_orphan_claims`): 5 minutes after delivery those another task waits for; all of them at once when
+the chat is deleted or archived, or after 15 minutes when it is stopped or inactive. Never while a job is active or an
+approval card is open. Any other orphaned task keeps its claims until "Stale tasks" below frees them (mode `on`),
+or its owner or an administrator
 runs `take_over` (any time, no stall wait; the reply carries `warning` when the
-task had a heartbeat in the last two minutes) or `abandon`. Nothing is released
-by a timer: a waiting task's `reservations` row lists `blocked_by` (holder task,
+task had a heartbeat in the last two minutes) or `abandon`. A waiting task's `reservations` row lists `blocked_by` (holder task,
 session, state, `idle_seconds`, `clear_with`) so whoever looks can clear it. A
 claim row with no work record can never resume and is freed at once. The retired
-`scheduler.orphan_release_seconds` is still accepted in installed configs and ignored.
+`scheduler.orphan_release_seconds` is still accepted in installed configs and ignored (the stale-task policy has a
+current key of the same name).
 A closed task never keeps queued requests, so it cannot block other writers.
 
 A heartbeat that changes nothing but the time (the state stays as it is) keeps the ownership row's CAS `revision`, as
@@ -3602,10 +3566,7 @@ call, drops every claim and queued request (ownership `abandoned`). It reports
 `released_scopes` and `cleared_requests`. A task with a live job is refused or,
 for an open task's running check, cleaned up by housekeeping once that job ends.
 
-A completed release whose closeout (commit, then free the claims) failed keeps
-its claims. `abandon` on it reruns the closeout first; each run sends
-`release_claims` with a fresh request id (a per-job `closeout_runs` counter), so
-a retry after a broker fix re-verifies instead of replaying the stored refusal.
+On a completed release whose closeout failed (see above), `abandon` reruns the closeout first.
 If the closeout still fails, the owner's `abandon` only reports the reason. An
 administrator's `abandon` with a `reason` then drops the claims anyway and
 records `closeout_waived` (administrator, reason, last closeout result) on the
@@ -3684,7 +3645,8 @@ Operator `build_work` recovery actions require exact `task_id`, `job_id`, and a
 stable `request_id`. `discard_prepared_release` reconciles an uncertain intent
 only when the predecessor pointer, runtime identities and checkout prove no
 publication effects remain. It retains candidate/index material. For an activated
-UI-only failure, `restore_failed_ui` restores its verified predecessor only if
+UI-only failure, `complete_activated_release` finishes a page release that is already live (health check and checkout
+promotion, no second activation), and `restore_failed_ui` restores its verified predecessor only if
 the failed release is still current. It reconciles partial source promotion and
 supports exact retry. Newer active pointers or changed runtime bindings refuse
 recovery; they must not be overwritten. Revocation and ownership remain enforced.
@@ -3702,6 +3664,8 @@ and build evidence, and records a reconciled failed release. It does not adopt
 the candidate or replay container replacement. Revocation, task ownership,
 maintenance drains, newer-release fences and the shared lifecycle lease still
 apply. Use the original task ID, job ID and one stable recovery request ID.
+When only the new API container failed to get its port, `recover_backend_api_bind`
+recreates it from the release's own image and completes that release.
 
 When the captured predecessor was restored but cannot become healthy because of
 a fault it shares with the candidate (for example stored data both releases
@@ -3730,7 +3694,7 @@ Install exact reviewed broker bytes only during a task-owned idle drain with an
 empty queue, through lifecycle installation. Publish source using the classifier's
 supported lane; parser, policy and new protected modules do not automatically
 qualify for host-only publication. Enable concurrency only after isolated and
-live acceptance. Setting `max_ui_preparations=1` restores serial preparation
+live acceptance. Setting `max_ui_preparations=1` (live) restores serial preparation
 without dropping claims, evidence or recovery state. Commit receipt-bound promoted
 paths with fresh checkout/index checks, preserving unrelated staged work; do not
 push without separate authorization.
@@ -3758,15 +3722,17 @@ claiming a speedup; disk import/export and network transfers still remain.
 
 ### Protected compiler limits and live growth
 
-New enforced jobs pin the protected compiler_memory_default_bytes (5 GiB).
+New enforced jobs pin the protected compiler_memory_default_bytes (default 12 GiB).
 compiler_memory_min_bytes and compiler_memory_max_bytes bound operator overrides
 through the existing compiler_memory_cap finish/check argument. All values use
-bytes and must be memory-page aligned; the absolute supported range is 1–10 GiB.
+bytes and must be memory-page aligned; the absolute supported range is 1–16 GiB.
 Already durable jobs retain their recorded ceiling, including legacy uncapped
-and 3.75 GiB jobs. Compiler admission reserves the full approved ceiling, rather
-than a smaller observed estimate. The effective host reserve is at least 15%.
+and 3.75 GiB jobs. Compiler admission reserves the largest of the last 12 measured peaks
+plus `release_priority.compiler_margin_percent` (20), never more than the ceiling; with fewer
+than 5 peaks, or a margin of 0, it reserves the full ceiling. The kernel limit stays the ceiling.
 
-Operator build_work action increase_memory requires job_id, phase_id,
+Live growth is off by default (`scheduler.allow_live_memory_increase`, false; it needs enforce mode
+and a host reserve of at least 15%). Operator build_work action increase_memory requires job_id, phase_id,
 expected_revision, memory_bytes and request_id. It only increases an active
 capped compiler; it never shrinks a running process or changes RAM packaging
 scratch. The host validates live authority and source epoch, reserves complete
@@ -3786,12 +3752,13 @@ Per-phase growth history is bounded; source permissions never expand.
 
 The root lifecycle resource-policy command accepts --config, --candidate-config
 and --task-id, plus optional --dry-run. The candidate must already be protected,
-root-owned JSON. Only the four memory fields may differ. It persists installation
+root-owned JSON. Only the four memory fields, `cpu_budget_millis` and `cpu_priority` may differ. It persists installation
 intent, atomically updates protected JSON, and reloads broker/helper policy with
 matching digests without restarting the broker or application. An uncertain
 adoption leaves an explicit reconciliation receipt; retry the same desired policy.
 New defaults affect new jobs; existing ceilings are never silently decreased.
-Other scheduler/topology changes retain idle lifecycle reconfiguration.
+`buildctl settings --set` changes the same fields, and most other scheduler settings, live ("Live settings");
+only settings it reports as needing a restart, and topology changes, retain idle lifecycle reconfiguration.
 
 For bounded operator acceptance, build_work check with check=resource_probe
 uses a fixed rustc --version plus 30-second idle command in an attributable
@@ -3809,15 +3776,16 @@ full optimized build. The canonical decision rule and agent workflow are in
 
 | feature_profile | Fixed compile recipe |
 | --- | --- |
-| omitted or default | cargo check --locked --offline |
-| live | cargo check --locked --offline --no-default-features --features live-context |
+| omitted or default | cargo check --locked --offline --tests |
+| live | cargo check --locked --offline --tests --no-default-features --features live-context |
 | core | cargo check --locked --offline -p webagent-v3 --bin webagent-v3 --no-default-features --features linked-context,stable-abilities |
+| stable | cargo check --locked --offline --workspace --no-default-features --features webagent-v3/live-context,webagent-v3/stable-abilities |
 
 The default profile preserves existing workspace defaults. Nondefault profiles
 apply only to check=check. core is the release's core-features compile (no
 administrator or local worker): run it when a change uses an optional crate, so an
-unguarded import fails here instead of in the release. live is rejected for test and resource_probe. Other
-profile names and arbitrary Cargo flags are unsupported. The live profile
+unguarded import fails here instead of in the release. stable type-checks what `rebuild --mode stable`
+compiles. Other profile names and arbitrary Cargo flags are unsupported. Every nondefault profile
 requires enforced resource admission.
 
 From the v3 checkout on the server, replace the uppercase placeholders with the
@@ -3832,8 +3800,8 @@ python3 -B /home/ar/webagent-dev3/code/build-service/buildctl.py check TASK_ID \
 
 Run the companion check with --feature-profile default and a different request
 ID against the same unchanged inputs. The operator broker API accepts the same
-selection as feature_profile on build_work action=check. The in-app native tool
-schema does not yet expose this field; use the authorized operator surface.
+selection as feature_profile on build_work action=check. The in-app tools take
+default, live and core; stable is for operators.
 
 The selected profile is recorded in job status and check results and binds the
 durable request signature. Reusing a request ID for another profile is rejected.
@@ -4106,18 +4074,17 @@ Writers:
   the folder's owner. The broker records and deletes the files each minute, beside
   `stall_watch`. Install events start with the install after the one that ships them,
   because `broker_install` runs the previously installed `lifecycle.py`.
-- The app (planned): the broker accepts `steward_event` from any app caller (kinds
+- The app: the broker accepts `steward_event` from any app caller (kinds
   `approval_opened`, `approval_decided`, `turn_needs_input`, `provider_error_stop`; detail
   at most 4 KB). It names the caller's session from its trusted identity and attaches its
   open task; turn and provider-error events from a session that owns no open task are
-  dropped. The app does not send `steward_event` yet, so no app events are logged today.
+  dropped.
 
 Reading: `broker_events` (administrators only; `since`, `kind`, `task_id`, `job_id`,
 `session_id`, `limit` 1-200 default 50, `offset`) returns newest-first `events`,
 `next_offset`, `has_more` and `retention_days`. Both requests work while the broker is
-drained. There is no Host Admin tool, Builds page view or `buildctl` command for
-`broker_events` yet; only the broker request exists. Not logged yet: app events (see above),
-keepalive-type units other than the two cleanup timers, and the supply-chain scan timer.
+drained. In the app the `broker_events` tool of the `broker_steward` ability calls it; `buildctl`
+has no command for it. Not logged yet: keepalive-type units other than the two cleanup timers, and the supply-chain scan timer.
 
 ### Steward detector and incidents
 
@@ -4338,7 +4305,11 @@ place; a caller without `checkout` lets the task's bytes win. A merged draft who
 build, synchronization and promotion gates, as queued-rebase releases are; checks run on the
 old base do not stand in for that build.
 
-Queue order (refinement 7): `_start_next` grants these exclusive scopes in one order (the
+At job start (not at an edit) a release still waits for a running release that holds the same `module:` scope or
+an overlapping `path:` claim (`Scheduler.job_scopes`, `execution_eligible`); the docs claim, checks and
+`host_service_deploy` are left out.
+
+Queue order (refinement 7): `_start_next` grants these scopes in one order (the
 release of a live uncommitted broker install first, then queue place: hot releases ahead, then
 oldest first, unless moved by hand, see "Manual queue order"). A queued job that cannot start reserves its scopes
 (`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
@@ -4428,7 +4399,7 @@ startable queued `build_deploy` in queue order heads it and releases queued at t
 group. A bumped job ("Manual queue order", `bump_hold`) joins only as head, or with the members of
 its own bumped build (a shared cohort), until it has started once as head or alone; a job moved by
 hand otherwise merges as usual. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
---if-checked`) or none at all ("Releases without a passed check" below), no retry, rebuild, resume or acknowledged-drift field
+--if-checked`) or none at all ("Releases without a passed check" below), no retry, rebuild, resume, acknowledged-drift or build-alone field
 (`MERGE_BLOCKERS`), a passed pre-build audit when it is audited (`audit_passed`, refreshed by
 `_audit_mark_passed` at each queue pass), changed paths disjoint from every other member's (`docs/index.md` aside) or
 changed in different lines ("Same files" below), no
@@ -4467,7 +4438,8 @@ only when exactly one member qualifies (`merge_attribute`). The pinned member fa
 reason, failing tests and only its own share of the output (`merge_excerpt`); the others return
 to `queued, rebuilding_after_merge` without a cohort (the culprit is known, 12-23): they build next, silently, topped up
 with whatever else waits. When the crate rule names nobody, a test failure is pinned on the one member that adds or
-rewrites every failing test (`merge_attribute_tests`, compared function by function). Not
+rewrites every failing test (`merge_attribute_tests`, compared function by function), and a compile failure on the one
+member that alone changed every file with a compiler error (`merge_attribute_files`). Not
 pinned: the members split into halves in queue order (bisect); the older half builds first and
 the other on top of it. Other failures (packaging, checks, input drift) send each member back to
 build alone (12-22: a same-group retry let one bad change fail the group again). After `MERGE_MAX_ROUNDS` (3) merged attempts the remaining members build alone. A
@@ -4560,7 +4532,7 @@ What the ahead-of-time check achieved so far: `docs/switched-off-build-features.
 Ahead-of-time check (`scheduler.merge_precheck`, default `false`, read live; only while merging is on):
 while a Rust build holds the slot, a broker thread (`_precheck_watch`, every 30 s) takes the set that would start
 next (the same selection as a merged build, on current live source, also a release that would build alone) and
-checks its merged source on the sidekick only (`Executor.merge_precheck`: dependency step here, then
+checks its merged source on the sidekick (`Executor.merge_precheck`; while the sidekick is off, on this server as above: dependency step here, then
 `compile_test`, the whole suite, the core-features and live-profile compile checks there; on a dependency cache
 miss it runs the locked download step as operator checks do, `dependency_fetch_allowed`, while it holds the sidekick). It is a broker-owned
 `check` job (`check_task: merge_precheck`, no task, no scopes, never the Rust build token). Its verdict is bound to
@@ -4568,7 +4540,7 @@ live source plus the exact set and kept in memory: a pass is recorded on the gro
 (`merge_precheck`) and its executables enter the test-pass ledger; a compile error or a test failure confirmed by
 the re-run alone is attributed as in a merged build, and the one member it is pinned on fails at once, still
 queued, with only its own output; an unattributed failure checks the older half next, and a passing half starts
-alone while the rest wait. Anything else (sidekick off or busy, a disconnect, a false alarm) is inconclusive and
+alone while the rest wait. Anything else (sidekick busy, a disconnect, a false alarm) is inconclusive and
 changes nobody. A start never waits for it: a build that starts cancels the running check, and so do a changed
 set and a broker restart. Design: control project `work/broker-monitoring/design-merge-precheck.md`.
 
@@ -4981,8 +4953,8 @@ One exception to starting at once (12-26): a page or plugin release (`HOT_OPERAT
 change the same lines as a running `build_deploy` waits until that build ends (`Broker._build_clash`,
 kept on the receipt as `build_clash`; its waiting reason names the build and the files). Published
 first, it would make the finished build fail its re-merge: 7218a5ce lost 37 minutes to a one-page docs
-release. A merged build is asked for every member. Edits of one file that merge cleanly still start at
-once, and so does a broker release, whose bytes are already installed. Once the build is live, the
+release. A merged build is asked for every member. Edits of one doc or ability Markdown file that merge cleanly still
+start at once (other files wait for their claims, "Code claims are advisory"), and so does a broker release, whose bytes are already installed. Once the build is live, the
 waiting release meets the conflict at its own admission, before anything is built.
 
 ## Release-time docs index
@@ -5126,10 +5098,9 @@ its last line with "Not run". A real failure stands whatever else had no turn, a
 
 ## Build lessons
 
-Short approved hints from earlier mistakes, shown by the broker in its ordinary reply at `edit` (begin with `paths`,
+Short hints from earlier mistakes, shown by the broker in its ordinary reply at `edit` (begin with `paths`,
 first successful apply) and at `failure` (matching failing test names, or the error line when no test is known).
-The live file is `config/system/build-lessons.json` (`enabled` is false and `lessons` is empty until someone approves
-lessons); the full terms, file format, limits (3 hints at edit, 2 at failure, under 900 bytes, one per task per moment),
+The live file is `config/system/build-lessons.json` (`enabled` turns all hints on or off); the full terms, file format, limits (3 hints at edit, 2 at failure, under 900 bytes, one per task per moment),
 flags, candidates and numbers are in [docs/build-lessons.md](../docs/build-lessons.md). Matching runs outside the broker
 lock under 200 ms; a broken or slow lesson file or store only logs and replies without hints. A task's first apply
 and `begin` reply can carry `lessons` and `lessons_note`; a failed job view and the in-app agent view keep those keys.
@@ -5149,5 +5120,4 @@ The `build_work` actions (local operator and administrators) are:
 `buildctl lessons [--paths ... | --tests ... | --error TEXT] [--flag ID --reason ... --proof ...] [--collect]` calls those
 actions; `lessons_tick` runs the candidate scan and retention daily on the broker tick, outside the lock. The auditor's
 opening message lists matching edit lessons (at most 5) under "Known mistakes in these files" and is unchanged when none
-match (`docs/build-audit/records.md`). The live settings file and descriptor, the roadmap page, the audit records section
-and the administrator routes ship with the app task (`build-lessons-app`), not this broker-only patch.
+match (`docs/build-audit/records.md`).
