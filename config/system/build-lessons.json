@@ -1074,6 +1074,26 @@
       "approved_by": "App store controls",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "send-message-app-callers",
+      "hint": "Adding a check to send_message? The app sends its own messages this way too (auditor and Steward launches, notes to builders). List every caller first; app-written text belongs in send_app_message, or audits stop starting.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/chat/host/api/message_admission.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:1a5d6db9",
+        "job:ff384ed1"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
