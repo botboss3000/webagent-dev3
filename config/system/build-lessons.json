@@ -910,6 +910,27 @@
       "approved_by": "Browser point and comment build",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "form-elements-no-image",
+      "hint": "Reading a form's controls in the extension? form.elements leaves out <input type=image>, which can be the default button. Read them from the page in order: root.querySelectorAll('button,input') filtered by c.form === form.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/describe.js",
+        "web/browser-extension/page.js",
+        "web/browser-extension/guard.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:8b539ffe"
+      ],
+      "state": "active",
+      "approved_by": "Browser merge A - extension",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
