@@ -9,8 +9,9 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use webagent_administration::dashboard::{
-    reply_complete, valid_job_id, CancelRequest, QueueMoveRequest, ReconcileRequest,
-    SchedulerRequest, StewardDismissRequest, TaskControlRequest, DASHBOARD_SESSION,
+    reply_complete, valid_job_id, AuditSwitchRequest, CancelRequest, QueueMoveRequest,
+    ReconcileRequest, SchedulerRequest, StewardDismissRequest, TaskControlRequest,
+    DASHBOARD_SESSION,
 };
 use webagent_administration::notices::{reviewed, valid_notice_id};
 use webagent_host_core::{bad, digest, ApiError};
@@ -26,6 +27,7 @@ fn read_only(name: &str, arguments: &Value) -> bool {
             | "v3_build_result"
             | "v3_supply_chain"
             | "v3_opt_in_tests"
+            | "v3_build_audit_card"
     ) || (name == "v3_build_audit" && arguments["action"] == "pending")
         || (name == "v3_build_work"
             && arguments["action"] == "lesson_admin"
@@ -78,6 +80,9 @@ async fn broker(
             | "v3_build_task_restore"
             | "steward_dismiss"
             | "steward_action"
+            | "v3_build_audit_now"
+            | "v3_build_audit_switch"
+            | "v3_build_audit_handover"
     ) && response["status"] != "success"
     {
         let message = response["output"]
@@ -362,6 +367,37 @@ pub async fn audit_now(host: &dyn AdministrationHost, job_id: &str) -> Result<Va
         return Err(bad("Invalid build job identifier"));
     }
     broker(host, "v3_build_audit_now", json!({"job_id":job_id})).await
+}
+
+/// One build's own audit switches and every audit of its release, for its card.
+pub async fn audit_card(host: &dyn AdministrationHost, job_id: &str) -> Result<Value, ApiError> {
+    if !valid_job_id(job_id) {
+        return Err(bad("Invalid build job identifier"));
+    }
+    broker(host, "v3_build_audit_card", json!({"job_id":job_id})).await
+}
+
+/// Turn the audit before or after one build's release on or off, for that build only.
+pub async fn audit_switch(
+    host: &dyn AdministrationHost,
+    job_id: &str,
+    request: &AuditSwitchRequest,
+) -> Result<Value, ApiError> {
+    let arguments = request
+        .arguments(job_id)
+        .ok_or_else(|| bad("Invalid audit switch request"))?;
+    broker(host, "v3_build_audit_switch", arguments).await
+}
+
+/// The brief of an audit after release for an agent outside the app.
+pub async fn audit_handover(
+    host: &dyn AdministrationHost,
+    job_id: &str,
+) -> Result<Value, ApiError> {
+    if !valid_job_id(job_id) {
+        return Err(bad("Invalid build job identifier"));
+    }
+    broker(host, "v3_build_audit_handover", json!({"job_id":job_id})).await
 }
 
 /// Move a waiting job in the build queue, or send a running release back to it (the Builds

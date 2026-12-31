@@ -59,6 +59,11 @@ fn part(title: &str) -> &'static str {
     TEXTS[start..end].trim()
 }
 
+/// The shipped guidance of the auditor's mode for a release that is live, for a brief when the agent has none saved.
+pub fn postbuild_guidance() -> &'static str {
+    part("Mode: postbuild")
+}
+
 fn levels(operator: Value, tools: &Map<String, Value>) -> Value {
     let level = |id: &str, name: &str, exposure: Value| {
         json!({"id": id, "name": name, "revision": 1, "ability_exposure": exposure,

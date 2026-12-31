@@ -528,6 +528,42 @@ class FakeBroker:
     def _late_audit_sync(self):
         return host.Broker._late_audit_sync(self)
 
+    def _late_audit_facts(self, audit_id):
+        return host.Broker._late_audit_facts(self, audit_id)
+
+    def _audit_settle_choices(self):
+        return host.Broker._audit_settle_choices(self)
+
+    def _save_work(self):
+        pass
+
+    def _audit_ask(self, *args):
+        return host.Broker._audit_ask(self, *args)
+
+    def _audit_words(self, job):
+        return host.Broker._audit_words(self, job)
+
+    def _audit_choice_closed(self, *args):
+        return host.Broker._audit_choice_closed(self, *args)
+
+    def _audit_enqueue_launch(self, *args, **kwargs):
+        return host.Broker._audit_enqueue_launch(self, *args, **kwargs)
+
+    def _audit_judging(self, release):
+        return host.Broker._audit_judging(self, release)
+
+    def _audit_open_for(self, *args):
+        return host.Broker._audit_open_for(self, *args)
+
+    def _audit_open(self, *args):
+        return host.Broker._audit_open(self, *args)
+
+    def _audit_freeze(self, *args):
+        return host.Broker._audit_freeze(self, *args)
+
+    def _audit_switches(self, *args):
+        return host.Broker._audit_switches(self, *args)
+
     def _late_audit_launch(self, *args):
         return host.Broker._late_audit_launch(self, *args)
 
@@ -2272,7 +2308,7 @@ class OperatorAuditTests(HostAuditRequestTests):
         cited, _, _, source = audit.operator_requests(None, "Fix login [origin=claude-code; session=Login; session_id=1]")
         self.assertEqual((cited[0]["text"], source), ("Fix login", "summary"))
         self.item["status"] = "closed"
-        with self.assertRaisesRegex(ValueError, "before finish.*not audited and needs no request"):
+        with self.assertRaisesRegex(ValueError, "before finish.*can no longer be changed"):
             self.call({"action": "operator_requests", "task_id": "task-1", "requests": texts}, self.LOCAL)
         self.item["audit_id"] = self.aid
         with self.assertRaisesRegex(ValueError, "already judges the requests it had at finish"):
@@ -3940,3 +3976,196 @@ class AskedAuditTests(HostAuditRequestTests):
         host.Broker._late_audit_sync(self.broker)
         self.assertEqual("passed", self.job["late_audit"])
         self.assertTrue(self.ask()["audit_id"])  # and it may be asked again
+
+
+class PerBuildAuditTests(AskedAuditTests):
+    """docs/build-audit/per-build.md: one build's own switches, its card and the handover to an outside agent."""
+
+    PAGE = {"user_id": "admin", "session_id": "ws", "administrator": True}
+
+    def setUp(self):
+        super().setUp()
+        broker = self.broker
+        broker._audit_config = lambda: audit.assignments(self.setting)
+        broker._audit_stages = lambda: audit.stage_switches(self.setting)
+        broker._audit_wake_queue = lambda: None
+        broker._last_released_task = lambda item: None
+        broker._change_of = lambda base, task: "chg1:" + "a" * 64
+        broker.state = Path(self.temp.name) / "state"
+        self.item = broker.work["task-A"]
+        self.item.update(job_id="job-a", status="closed", workspace="ws")
+
+    def waiting_release(self, **fields):
+        self.job.update(status="queued", **fields)
+        self.job.pop("rebuild_closeout", None)
+        folder = self.broker.state / "job-a"
+        folder.mkdir(parents=True)
+        for name in ("base.tar", "task.tar"):
+            (folder / name).write_bytes(b"x")
+
+    def switch(self, stage, on, trusted=None):
+        return host.Broker._audit_switch(self.broker, {"job_id": "job-a", "stage": stage, "on": on}, trusted or self.PAGE)
+
+    def card(self):
+        return host.Broker._audit_card(self.broker, {"job_id": "job-a"}, self.PAGE)
+
+    def test_switched_on_while_the_auditors_are_off_a_waiting_release_waits_for_its_verdict(self):
+        self.waiting_release(operation="ui_deploy")
+        shown = self.switch("pre", True)["switches"]
+        self.assertEqual((True, "admin", "off"), (shown["pre"]["on"], shown["pre"]["set"]["by"], shown["setting"]))
+        audit_id = self.job["audit_id"]
+        [launch] = self.store.pending_launches()
+        self.assertEqual(("prebuild", "build_auditor"), (launch["role"], launch["agent_id"]))
+        host.Broker._audit_skip_unassigned(self.broker, audit_id)  # the setting is off, this build's switch is not
+        self.assertEqual("hold", self.store.deploy_gate(audit_id)["decision"])
+        self.assertIsNotNone(host.Broker._audit_queue_wait(self.broker, self.job))
+        self.assertEqual("waiting", self.card()["audits"][0]["result"])
+        self.switch("pre", False)
+        self.assertTrue(self.store.deploy_gate(audit_id)["deploy"])
+        self.assertEqual("skipped", self.card()["audits"][0]["result"])
+        self.switch("pre", True)  # on again: a new audit, for the skipped one holds nothing
+        self.assertNotEqual(audit_id, self.job["audit_id"])
+        self.assertEqual("hold", self.store.deploy_gate(self.job["audit_id"])["decision"])
+
+    def test_switched_off_for_one_build_while_the_auditors_block(self):
+        self.assign(prebuild="agent-pre", auditor="agent-pre")
+        self.assertTrue(host.Broker._audit_applies(self.broker, self.item))
+        self.waiting_release()
+        self.switch("pre", False)
+        self.assertFalse(host.Broker._audit_applies(self.broker, self.item))
+        self.assertTrue(host.Broker._audit_applies(self.broker, {"task_id": "other"}))
+
+    def test_a_release_going_live_or_built_with_others_can_no_longer_be_switched(self):
+        self.waiting_release()
+        self.job["status"] = "running"
+        self.assertTrue(host.Broker._audit_deploy_allowed(self.broker, self.job))
+        with self.assertRaisesRegex(ValueError, "going live"):
+            self.switch("pre", True)
+        self.job["status"] = "queued"  # sent back to the queue: it passes the gate again
+        self.assertEqual("", host.Broker._audit_choice_closed(self.broker, self.item, self.job))
+        self.assertNotIn("audit_choice", self.item)
+        self.job.pop("audit_gate_closed")
+        self.job.update(status="running", phase="batched_waiting")
+        with self.assertRaisesRegex(ValueError, "together with other releases"):
+            self.switch("pre", True)
+        self.job.update(status="completed")
+        for stage in ("pre", "post"):
+            with self.assertRaisesRegex(ValueError, "Use Audit now"):
+                self.switch(stage, True)
+
+    def test_only_an_administrator_on_the_page_switches(self):
+        self.waiting_release()
+        for trusted in (USER, {**self.PAGE, "user_id": "t480", "local_caller": True}):
+            with self.assertRaises(PermissionError):
+                self.switch("pre", True, trusted)
+
+    def test_a_release_whose_audit_cannot_open_keeps_its_switch(self):
+        self.waiting_release()
+        self.broker._audit_begin = unittest.mock.Mock(side_effect=ValueError("no"))
+        with self.assertRaises(ValueError):
+            self.switch("pre", True)
+        self.assertIsNone(self.item.get("audit_choice"))
+        self.assertNotIn("audit_id", self.job)
+
+    def test_audit_after_release_starts_once_the_commit_is_there_and_the_switches_move_to_the_job(self):
+        self.waiting_release()
+        self.switch("post", True)
+        host.Broker._audit_settle_choices(self.broker)
+        self.assertIn("audit_choice", self.item)
+        self.job.update(status="completed", finished_at=time.time())
+        host.Broker._audit_settle_choices(self.broker)
+        self.assertIn("audit_choice", self.item)  # no commit yet
+        self.job["rebuild_closeout"] = {"commit": self.head}
+        host.Broker._audit_settle_choices(self.broker)
+        self.assertNotIn("audit_choice", self.item)
+        self.assertEqual("waiting", self.job["late_audit"])
+        card = self.card()
+        self.assertEqual((True, "admin", "This release is live."),
+                         (card["switches"]["post"]["on"], card["switches"]["post"]["set"]["by"], card["switches"]["post"]["locked"]))
+        self.assertEqual([("post", "waiting", "app")], [(a["stage"], a["result"], a["by"]) for a in card["audits"]])
+
+    def test_an_automatic_late_audit_is_dropped_when_switched_off(self):
+        self.assign(prebuild="agent-pre")
+        own = self.store.create_audit("task-A", "chat", None, ["a.txt"], "t")["id"]
+        self.store.snapshot_intent(own, [{"role": "user", "text": "Write the guide"}], {})
+        self.store.freeze_intent(own, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        self.store.record_timeout(own, "pre", "agent-pre")
+        self.item["audit_id"] = self.job["audit_id"] = own
+        self.assertEqual("agent-pre", host.Broker._late_audit_wanted(self.broker, self.job)["agent_id"])
+        self.item["audit_choice"] = {"post": {"on": False, "by": "admin", "at": 1}}
+        self.assertIsNone(host.Broker._late_audit_wanted(self.broker, self.job))
+
+    def test_the_requests_are_kept_with_the_release_while_the_auditors_are_off(self):
+        self.assertEqual({"user_requests": ["Add b please"]}, host.Broker._audit_kept_words(
+            self.broker, {**self.item, "user_requests": ["Add b please"]}, {}))
+        kept = host.Broker._audit_kept_words(self.broker, self.item, {"requests": ["u2"], "intent": {"raw_messages": [
+            {"role": "user", "text": "Hello", "label": "u1"}, {"role": "user", "text": "Add b now", "label": "u2"}]}})
+        self.job.update(kept)
+        audit_id = self.ask()["audit_id"]
+        self.assertEqual(["Add b now"], [c["text"] for c in self.store.snapshot(audit_id)["criteria"]])
+
+    def test_a_handed_over_audit_carries_the_auditors_own_brief_and_records_an_outside_result(self):
+        hand = lambda: host.Broker._audit_handover(self.broker, {"job_id": "job-a"}, self.PAGE)
+        given = hand()
+        self.assertEqual("build_auditor", given["agent_id"])
+        self.assertIn("This release is already live", given["message"])
+        self.assertIn("git -C " + str(self.repo) + " show " + self.head, given["guide"])
+        self.assertIn("audit " + given["audit_id"] + " --outside", given["guide"])
+        self.assertEqual(given["audit_id"], hand()["audit_id"])  # copied twice: one audit
+        self.assertEqual("handed", self.job["late_audit"])
+        self.assertEqual([], self.store.pending_launches())
+        asked = self.ask()["audit_id"]  # the app's own auditor may still judge it
+        self.assertNotEqual(asked, given["audit_id"])
+        cid = self.store.snapshot(given["audit_id"])["criteria"][0]["id"]
+        record = lambda: host.Broker._audit_outside_result(self.broker, {
+            "action": "outside_result", "audit_id": given["audit_id"], "by": "Reviewer", "verdict": "revise", "findings": [{
+                **finding(cid, "not met", "Fix a.txt"), "harm": "broken behaviour", "confidence": "proven"}]})
+        self.assertEqual("faults", record()["result"])
+        with self.assertRaisesRegex(ValueError, "already has its result"):
+            record()
+        shown = next(a for a in self.card()["audits"] if a["audit_id"] == given["audit_id"])
+        self.assertEqual(("outside", "Reviewer", 1, "checked"), (shown["by"], shown["who"], shown["runs"], shown["said"]))
+        self.assertIsNone(shown["faults"][0]["issue"])
+        self.store.feedback_filed(given["audit_id"] + "#1", 77)
+        self.assertEqual(77, next(a for a in self.card()["audits"] if a["audit_id"] == given["audit_id"])["faults"][0]["issue"])
+
+    def test_a_finished_release_shows_the_setting_it_was_released_under(self):
+        mode = lambda name: unittest.mock.patch.object(host, "audit_setting", lambda: name)
+        self.job["status"] = "running"
+        with mode("off"):
+            self.assertTrue(host.Broker._audit_deploy_allowed(self.broker, self.job))
+        self.job["status"] = "completed"
+        with mode("blocking"):
+            shown = self.card()["switches"]
+            self.assertEqual(("off", False, False), (shown["setting"], shown["pre"]["on"], shown["post"]["on"]))
+            # Its task goes on: the finished release keeps its own switch, and the open task's cannot be set from its card.
+            self.job["audit_choice"] = {"post": {"on": True, "by": "admin", "at": 5}}
+            self.item.update(status="open", audit_choice={"post": {"on": False, "by": "other", "at": 9}})
+            self.assertEqual("admin", self.card()["switches"]["post"]["set"]["by"])
+            with self.assertRaisesRegex(ValueError, "Use Audit now"):
+                self.switch("post", False)
+            self.job.pop("audit_setting")  # released before this was kept
+            shown = self.card()["switches"]
+            self.assertEqual((None, None), (shown["setting"], shown["pre"]["on"]))
+
+    def test_a_gate_that_waited_on_an_audit_switched_off_and_on_asks_the_new_one(self):
+        self.waiting_release(operation="ui_deploy")
+        self.switch("pre", True)
+        self.job.update(status="running", audit_wait_until=time.time() + 60)
+        first, asked = self.job["audit_id"], []
+
+        def pause(_seconds):
+            self.switch("pre", False)
+            self.switch("pre", True)
+
+        def gate(audit_id):
+            asked.append(audit_id)
+            return {"deploy": audit_id == first, "decision": "allow" if audit_id == first and len(asked) > 2 else "hold"
+                    if audit_id == first else "revise", "reason": "sent back"}
+
+        self.broker._audit_gate, self.broker._audit_start_waiting = gate, lambda job: None
+        self.broker._audit_hold_clock = lambda *args: None
+        with unittest.mock.patch.object(host.time, "sleep", pause):
+            self.assertFalse(host.Broker._audit_deploy_allowed(self.broker, self.job))
+        self.assertEqual(self.job["audit_id"], asked[-1])
+        self.assertNotEqual(first, asked[-1])

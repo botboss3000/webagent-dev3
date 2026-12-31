@@ -316,7 +316,7 @@ the snapshot's `digest` is the same for the same records:
   Proven faults and Never audited; without `late` it reads "not measured".
   While build audits are Off or on Report only, one line under the heading says nothing is being held now (the
   setting from `GET /api/v3/admin/configuration/build_audit`, `readAuditor`; without an answer there is no line).
-- The Builds page shows a release's `late_audit` as one line under its "Changes:" line
+- An open card on the Builds page shows a line for the audit before release and one for the audit after it (`docs/build-audit/per-build.md`). While those cannot be read it shows the release's `late_audit` as one line under its "Changes:" line
   (`lateAudit` in `web/admin/pages/builds/release-state.js`), read from the task's newest release job only, so a
   continued task never shows its older release's result; "never audited" and "faults found
   after release" also turn its Recent chip to the warning tone and join its spoken name.

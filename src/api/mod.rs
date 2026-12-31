@@ -105,6 +105,9 @@ pub(crate) mod followup_queue;
 // The root host helper is a Linux service reached over a Unix socket.
 #[path = "../../crates/modules/administration/host/api/audit_watch.rs"]
 pub(crate) mod audit_watch;
+#[cfg(all(unix, feature = "administrator"))]
+#[path = "../../crates/modules/administration/host/api/build_audits.rs"]
+mod build_audits;
 #[path = "../../crates/modules/webapp/host/feedback.rs"]
 mod feedback;
 #[cfg(unix)]
@@ -232,6 +235,14 @@ fn performance_routes() -> Router<App> {
 fn lessons_routes() -> Router<App> {
     #[cfg(all(unix, feature = "administrator"))]
     return lessons::admin_router();
+    #[cfg(not(all(unix, feature = "administrator")))]
+    Router::new()
+}
+
+/// One build's audits on its card; empty without the Administrator tier on Unix.
+fn build_audit_routes() -> Router<App> {
+    #[cfg(all(unix, feature = "administrator"))]
+    return build_audits::admin_router();
     #[cfg(not(all(unix, feature = "administrator")))]
     Router::new()
 }
@@ -364,6 +375,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(build_dashboard::admin_router())
         .merge(performance_routes())
         .merge(lessons_routes())
+        .merge(build_audit_routes())
         .merge(billing_admin_routes())
         .merge(app_defaults::admin_router())
         .route("/admin/guard/probe", post(guard_probe))

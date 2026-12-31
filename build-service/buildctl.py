@@ -801,6 +801,14 @@ def audit_command(args, request=call, pause=time.sleep, clock=time.time):
                 break
         print(json.dumps(gate, sort_keys=True))
         return 0
+    if getattr(args, "outside", None):
+        # An agent outside the app records its result of a handed-over audit (docs/build-audit/per-build.md).
+        given = json.loads(Path(args.outside).read_text())
+        if not isinstance(given, dict) or set(given) != {"verdict", "findings"} or not args.by:
+            raise RuntimeError('--outside takes a JSON file with "verdict" and "findings", and --by your name')
+        print(json.dumps(request("v3_build_audit", {"action": "outside_result", "audit_id": args.task_id, "by": args.by, **given}),
+                         indent=1, sort_keys=True))
+        return 0
     end = clock() + args.timeout
     try:
         sent = _audit_record(args, request)
@@ -1110,6 +1118,9 @@ def main():
     audit.add_argument("--text", default="", help="with --answer: the user's free text")
     audit.add_argument("--rerun", action="store_true", help="start the auditor again after its run failed or was too slow; "
                        "closes the question that opened, but never one the auditor asked")
+    audit.add_argument("--outside", metavar="FILE", help="for an agent outside the app: record its result of a handed-over audit, "
+                       "whose id stands in place of the task; FILE is JSON with verdict and findings")
+    audit.add_argument("--by", help="with --outside: the name of the agent that did the audit")
     audit.add_argument("--install-gate", action="store_true", help="for the installer: start the audit of a broker "
                        "task's draft and print whether its install may go live")
     audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 sent back or stopped, "

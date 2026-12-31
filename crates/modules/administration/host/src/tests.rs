@@ -1060,3 +1060,21 @@ async fn lessons_flag_refusal_reaches_the_page_and_list_unreachable_is_503() {
     assert_eq!(unavailable.0.as_u16(), 503);
     assert_eq!(unavailable.1, "Build status is unavailable");
 }
+
+#[tokio::test]
+async fn an_audit_refusal_reaches_the_card_with_the_brokers_reason() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |_, _| json!({"status":"failed","output":"It is going live now."});
+    let job = "11111111-1111-4111-8111-111111111111";
+    let press = serde_json::from_value(json!({"stage":"pre","on":true})).unwrap();
+    for refused in [
+        dashboard::audit_switch(&host, job, &press).await,
+        dashboard::audit_handover(&host, job).await,
+        dashboard::audit_now(&host, job).await,
+    ] {
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.0.as_u16(), 409);
+        assert_eq!(refused.1, "It is going live now.");
+    }
+}

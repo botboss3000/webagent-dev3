@@ -292,6 +292,23 @@ pub fn reply_complete(name: &str, response: &Value) -> bool {
         && (name != "steward_dismiss" || response["output"]["cleared"].is_array())
 }
 
+/// One build's own audit switch (docs/build-audit/per-build.md).
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditSwitchRequest {
+    /// `pre`, before the release goes live, or `post`, after it.
+    pub stage: String,
+    pub on: bool,
+}
+
+impl AuditSwitchRequest {
+    /// The broker call for the build `job_id`; `None` when the request is not valid.
+    pub fn arguments(&self, job_id: &str) -> Option<Value> {
+        (valid_job_id(job_id) && matches!(self.stage.as_str(), "pre" | "post"))
+            .then(|| json!({"job_id": job_id, "stage": self.stage, "on": self.on}))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +335,9 @@ mod tests {
                     .unwrap()
                     .arguments(path),
                 "queue" => serde_json::from_value::<QueueMoveRequest>(body)
+                    .unwrap()
+                    .arguments(path),
+                "audit_switch" => serde_json::from_value::<AuditSwitchRequest>(body)
                     .unwrap()
                     .arguments(path),
                 "scheduler" => serde_json::from_value::<SchedulerRequest>(body)

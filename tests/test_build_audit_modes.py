@@ -9,20 +9,17 @@ MARKER = "Most dangerous path"
 
 
 def modes():
-    found = {}
-    for part in (ROOT / "docs/build-audit-modes.md").read_text(encoding="utf-8").split("\n## Mode `")[1:]:
-        name, body = part.split("`", 1)
-        fields = dict(re.findall(r"^- (Label|Description|Step label): `([^`]*)`$", body, re.M))
-        fields["prompt"], fields["turn"] = re.findall(r"^```text\n(.*?)\n```$", body, re.M | re.S)
-        found[name] = fields
-    return found
+    text = (ROOT / "crates/modules/agents/src/build_auditor_setup.md").read_text(encoding="utf-8")
+    parts = dict(re.findall(r"^## ((?:Mode|Step reminder): \w+)\n(.*?)(?=^## |\Z)", text, re.M | re.S))
+    return {name.split(": ")[1]: {"prompt": body.strip(), "turn": parts["Step reminder: " + name.split(": ")[1]].strip()}
+            for name, body in parts.items() if name.startswith("Mode: ")}
 
 
 class BuildAuditModesTests(unittest.TestCase):
     def test_each_mode_is_documented_and_fits_the_agents_limits(self):
         found = modes()
         self.assertEqual(list(found), ["prebuild", "dispute", "postbuild"])
-        limits = {"Label": 40, "Description": 240, "Step label": 60, "prompt": 30000, "turn": 4000}  # modes.rs normalize
+        limits = {"prompt": 30000, "turn": 4000}  # modes.rs normalize
         for name, fields in found.items():
             for key, limit in limits.items():
                 self.assertTrue(0 < len(fields[key]) <= limit, name + " " + key)

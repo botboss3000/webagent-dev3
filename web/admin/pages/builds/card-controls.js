@@ -17,9 +17,9 @@ export const jobPhases = (phases, jobId) => Object.values(phases || {}).filter(p
   && ['running', 'recovery_required', ...HELD].includes(phase.state));
 
 // The actions for one card, in the order shown. `release` is the card's newest release, `task` is the task's row in the broker's open-task list, `jobs` the
-// task's jobs, `phases` this job's measured steps. Each: {id, label, about, why (set when it is off), ask (the
-// question before it runs, or null), confirm, reason (the text offered when the broker needs one), danger, phase}.
-export function cardActions({job, release, task, jobs = [], phases = []}) {
+// task's jobs, `phases` this job's measured steps, `audits` its audit switches and handover (build-audits.js). Each: {id, label, about, why (set when it is off), ask (the
+// question before it runs, or null), confirm, reason (the text offered when the broker needs one), danger, phase, on (a switch's state)}.
+export function cardActions({job, release, task, jobs = [], phases = [], audits = []}) {
   const list = [];
   const hold = holdView(job.hold);
   if (hold?.action) list.push({id: 'settle', label: hold.label, about: 'Settles this release and starts the queue again.', why: '', ask: hold.ask, confirm: hold.label, reason: hold.reason});
@@ -37,6 +37,7 @@ export function cardActions({job, release, task, jobs = [], phases = []}) {
     list.push({id: 'audit', label: 'Audit now', about: 'A build auditor reads this release for faults, also while auditors are off. The release stays as it is.',
       why: under ? 'An audit of this release is ' + (release.late_audit === 'running' ? 'running.' : 'waiting to start.') : '', ask: null, jobId: release.job_id});
   }
+  list.push(...audits);
   const cancel = job.cancellation || {};
   const over = job.status === 'completed' || SETTLED.has(job.status) || ['uncertain', 'interrupted'].includes(job.status);
   if (cancel.available || (cancel.requested && !over)) {
@@ -78,6 +79,18 @@ export function cardActions({job, release, task, jobs = [], phases = []}) {
   return list;
 }
 
+// An action that is a setting of this build: its name beside a drawn switch (components/config-controls).
+function switchButton(action, press) {
+  const node = cardButton('', 'do-' + action.id, press), track = document.createElement('span');
+  node.className = 'conn-toggle-wrap tp-switch';
+  node.setAttribute('role', 'switch');
+  node.setAttribute('aria-checked', String(action.on));
+  track.className = 'conn-toggle-track';
+  track.setAttribute('aria-hidden', 'true');
+  node.append(track, action.label);
+  return node;
+}
+
 // The open Controls area. `state` is what the page keeps across redraws: {asking, reason, busy, message, failed}.
 export function controlsArea({actions, state, disabled = false, loading = false, onAsk, onRun}) {
   const area = document.createElement('div');
@@ -88,7 +101,8 @@ export function controlsArea({actions, state, disabled = false, loading = false,
     const row = document.createElement('div');
     row.className = 'tp-control';
     const asking = state.asking === action.id;
-    const node = cardButton(action.label, 'do-' + action.id, () => (action.ask ? onAsk(asking ? null : action) : onRun(action, '')));
+    const press = () => (action.ask ? onAsk(asking ? null : action) : onRun(action, ''));
+    const node = 'on' in action ? switchButton(action, press) : cardButton(action.label, 'do-' + action.id, press);
     node.disabled = disabled || Boolean(state.busy) || Boolean(action.why);
     if (action.danger) node.className += ' btn-danger';
     if (action.ask) node.setAttribute('aria-expanded', String(asking));

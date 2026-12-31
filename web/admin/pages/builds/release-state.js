@@ -51,6 +51,7 @@ const LATE_AUDIT = {
   passed: {tone: null, word: '', text: 'This release went live without an audit. A late audit found no proven fault; what it could not check is in its verdict.'},
   faults: {tone: 'warning', word: 'faults found after release', text: 'This release went live without an audit. A late audit found proven faults; each one is an entry in the issue tracker.'},
   never: {tone: 'warning', word: 'never audited', text: 'This release was never audited.'},
+  handed: {tone: null, word: '', text: 'Its audit was handed over to an agent outside the app, which has not given a result yet.'},
 };
 // The same words for an audit someone asked for with "Audit now" (`late_audit_asked`).
 const ASKED_AUDIT = {
@@ -59,6 +60,7 @@ const ASKED_AUDIT = {
   passed: {tone: null, word: '', text: 'The audit that was asked for found no proven fault; what it could not check is in its verdict.'},
   faults: {tone: 'warning', word: 'faults found after release', text: 'The audit that was asked for found proven faults; each one is an entry in the issue tracker.'},
   never: {tone: null, word: '', text: 'The audit that was asked for gave no answer. Press Audit now to try again.'},
+  handed: LATE_AUDIT.handed,
 };
 export const lateAudit = job => {
   const words = job?.late_audit_asked ? ASKED_AUDIT : LATE_AUDIT;

@@ -111,8 +111,8 @@ try{
   await letGo();
   await page.waitForSelector(dialog);
   const text=await page.locator(dialog).innerText();
-  assert.match(text,/Move Change for second-task to place 1 of 4\?/);
-  assert.match(text,/starts before Change for first-task and Change for page-task\./);
+  assert.match(text,/Move second-task to place 1 of 4\?/);
+  assert.match(text,/starts before first-task and page-task\./);
   assert.equal(calls.length,0,'nothing is sent before the answer');
   assert.equal(await page.evaluate(()=>window.leaked),0,'the page sees no swipe');
   if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/drag-ask-'+(mobile?'phone':'desktop')+'.png'});

@@ -263,6 +263,60 @@
    }
   },
   {
+   "control": "Audits (card)",
+   "route": "GET /admin/builds/{job_id}/audits",
+   "kind": "literal",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": null,
+   "tool": "v3_build_audit_card",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111"
+   }
+  },
+  {
+   "control": "Audit before release (switch)",
+   "route": "POST /admin/builds/{job_id}/audit-switch",
+   "kind": "audit_switch",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "stage": "pre",
+    "on": true
+   },
+   "tool": "v3_build_audit_switch",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "stage": "pre",
+    "on": true
+   }
+  },
+  {
+   "control": "Audit after release (switch)",
+   "route": "POST /admin/builds/{job_id}/audit-switch",
+   "kind": "audit_switch",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "stage": "post",
+    "on": false
+   },
+   "tool": "v3_build_audit_switch",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "stage": "post",
+    "on": false
+   }
+  },
+  {
+   "control": "Hand over audit",
+   "route": "POST /admin/builds/{job_id}/audit-handover",
+   "kind": "literal",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": null,
+   "tool": "v3_build_audit_handover",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111"
+   }
+  },
+  {
    "control": "Mark reviewed (leftover)",
    "route": "POST /admin/builds/leftovers/{id}/review",
    "kind": "literal",

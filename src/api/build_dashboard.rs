@@ -271,7 +271,13 @@ mod tests {
                     .status()
             }
         };
-        for action in ["extend-park", "audit-now", "queue"] {
+        for action in [
+            "extend-park",
+            "audit-now",
+            "audit-switch",
+            "audit-handover",
+            "queue",
+        ] {
             assert_eq!(
                 status(request(action, false, "expected")).await,
                 StatusCode::UNAUTHORIZED

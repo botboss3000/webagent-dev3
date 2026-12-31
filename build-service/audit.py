@@ -98,6 +98,19 @@ LATE_SECTION = (
     "Answer revise when you found at least one such fault, else pass. Never answer ask or stop: nobody is waiting for "
     "you. A request you could not check gets the verdict unclear, and its evidence says what you could not check; never "
     "call it met.")
+# An audit after release done by an agent outside the app (docs/build-audit/per-build.md): its verdict carries this prefix.
+OUTSIDE_AUDITOR = "outside: "
+OUTSIDE_GUIDE = """## You do this audit from outside the app
+The tools named above belong to the app's own auditor; you do not have them. Work on the development server instead, and only read:
+- The change: git -C {source} show --stat {commit}, then git -C {source} show {commit} -- PATH for one file.
+- A finished file: git -C {source} show {commit}:PATH. Paths above that start with v3/ are the same paths without it.
+- Whether a fault is still there: compare with the checkout at {source}. Edit nothing there, and start no build.
+
+Record your result once. Write it to a JSON file outside the checkout:
+{{"verdict": "pass or revise", "findings": [{{"criterion": "an id from the frozen intent record, or other", "verdict": "met, partly, not met, unclear or out of scope", "evidence": "what you read and saw, with file and line", "required_change": "empty when met", "harm": "none, broken behaviour, security, data loss or failed build", "confidence": "proven or suspected"}}]}}
+Give at least one finding for each id of the record. Then run:
+WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json python3 -B {source}/build-service/buildctl.py audit {audit} --outside FILE --by "YOUR NAME"
+The build's card then shows the result as given by an outside agent. Each proven fault with a harm becomes an entry in the issue tracker."""
 LATE_ABOUT = "Release {job} went live without a pre-build verdict ({why}). You are its only audit."
 # An administrator pressed "Audit now" on the release's card.
 ASKED_ABOUT = ("Release {job} is live, and an administrator asked for this audit of it. Another auditor may have judged it "
@@ -1199,7 +1212,7 @@ class AuditStore:
         return list({row["job_id"]: {"job_id": row["job_id"], "late_audit": row["late_audit"],
                                      "asked": row["asked_commit"] is not None} for row in rows}.values())
 
-    def open_asked(self, job, task_id, commit, agent_id, messages):
+    def open_asked(self, job, task_id, commit, agent_id, messages, source="summary"):
         """An administrator asks for a late audit of one released job (docs/build-audit/late-audit.md): an audit of its
         own, so the task's other audits and its next release never meet it. It judges the requests the release was
         judged by, else `messages`, and its first try is due at once. Its brief is written after this. An automatic late
@@ -1211,29 +1224,119 @@ class AuditStore:
             raise AuditError("An audit of this release is already waiting or running.")
         for row in under:
             self.end_late(row["id"])
+        with self.db:
+            audit_id = self._insert_asked(job, task_id, commit, messages, source, earlier, "waiting")
+            now = _now()
+            self._insert_launch(self._audit(audit_id), "postbuild", "post", agent_id, LATE_BRIEF_PENDING, "launch", None, now,
+                                now + LATE_AUDIT_SECONDS, now)
+        return audit_id
+
+    def hand_out(self, job, task_id, commit, messages, source="summary"):
+        """The audit of one released job that an agent outside the app does (docs/build-audit/per-build.md): no launch, so
+        no auditor of the app starts. Asked for again before its result came, it is the same audit."""
+        open_one = self.db.execute("SELECT id FROM audits WHERE job_id=? AND late_audit='handed'", (job["job_id"],)).fetchone()
+        if open_one is not None:
+            return open_one["id"]
+        earlier = self.db.execute("SELECT * FROM audits WHERE id=?", (job.get("audit_id"),)).fetchone()
+        with self.db:
+            return self._insert_asked(job, task_id, commit, messages, source, earlier, "handed")
+
+    def record_outside(self, audit_id, by, verdict, findings):
+        """An outside agent's result of a handed-over audit; it holds nothing, like every audit after release."""
+        if not isinstance(by, str) or not re.fullmatch(r"[^\x00-\x1f]{1,80}", by.strip()):
+            raise AuditError("by must name the outside agent in 1-80 characters")
+        if not isinstance(audit_id, str) or self._audit(audit_id)["late_audit"] != "handed":
+            raise AuditError("this audit was not handed over, or already has its result")
+        result = self.record_verdict(audit_id, "post", OUTSIDE_AUDITOR + by.strip(), verdict, findings)
+        return {"audit_id": audit_id, "result": result["audit"]["late_audit"], "findings": len(result["findings"])}
+
+    def _insert_asked(self, job, task_id, commit, messages, source, earlier, late):
+        """Insert the audit of a released job that reads its commit; the caller's transaction holds it."""
         tier, reasons, files = starting_tier(job.get("changed_paths") or [])
         audit_id, now = "aud-" + uuid.uuid4().hex[:16], _now()
         judged = dict(earlier) if earlier is not None and earlier["raw_messages"] and earlier["intent_version"] else None
         if judged is None:
-            judged = {"raw_messages": _canonical(messages), "request_source": "summary", "intent_version": 1}
-            versions = [(1, _canonical(intent_criteria(messages)), "broker", "The task's own summary", now)]
+            judged = {"raw_messages": _canonical(messages), "request_source": source, "intent_version": 1}
+            versions = [(1, _canonical(intent_criteria(messages)), "broker", "The requests stored with the release", now)]
         else:
             versions = [tuple(row) for row in self.db.execute(
                 "SELECT version,criteria,approver,reason,created_at FROM intent_versions WHERE audit_id=?", (earlier["id"],))]
         kept = ("raw_messages", "task_list", "cited_requests", "part", "other_requests", "request_source", "later_messages",
                 "decisions", "intent_version", "session_id", "title")
         row = {"id": audit_id, "task_id": task_id, "job_id": job["job_id"], "state": "postbuilding", "tier": tier,
-               "tier_reasons": _canonical(reasons), "tier_files": _canonical(files), "late_audit": "waiting",
+               "tier_reasons": _canonical(reasons), "tier_files": _canonical(files), "late_audit": late,
                "asked_commit": commit, "created_at": now, "updated_at": now,
                **{key: judged[key] for key in kept if judged.get(key) is not None}}
-        with self.db:
-            self.db.execute("INSERT INTO audits(" + ",".join(row) + ") VALUES(" + ",".join("?" * len(row)) + ")",
-                            tuple(row.values()))
-            self.db.executemany("INSERT INTO intent_versions(audit_id,version,criteria,approver,reason,created_at) "
-                                "VALUES(?,?,?,?,?,?)", [(audit_id, *version) for version in versions])
-            self._insert_launch(self._audit(audit_id), "postbuild", "post", agent_id, LATE_BRIEF_PENDING, "launch", None, now,
-                                now + LATE_AUDIT_SECONDS, now)
+        self.db.execute("INSERT INTO audits(" + ",".join(row) + ") VALUES(" + ",".join("?" * len(row)) + ")", tuple(row.values()))
+        self.db.executemany("INSERT INTO intent_versions(audit_id,version,criteria,approver,reason,created_at) "
+                            "VALUES(?,?,?,?,?,?)", [(audit_id, *version) for version in versions])
         return audit_id
+
+    def release_audits(self, job_id, audit_ids=()):
+        """Every audit of one release for its card, oldest first: before or after it went live, by whom, the result, the
+        counts, each auditor's chat and each fault with its issue (docs/build-audit/per-build.md)."""
+        ids = list(dict.fromkeys(audit_ids))
+        rows = self.db.execute("SELECT * FROM audits WHERE job_id=? OR id IN (" + ",".join("?" * len(ids)) + ") "
+                               "ORDER BY created_at,rowid", (job_id, *ids)).fetchall()
+        return [part for row in rows for part in (self._audit_part(row, "pre"), self._audit_part(row, "post")) if part]
+
+    def _audit_part(self, row, stage):
+        """One audit as its card shows it, or None when it has no such stage."""
+        if stage == "post" and row["late_audit"] is None or stage == "pre" and row["asked_commit"] is not None:
+            return None
+        roles = ("prebuild", "dispute") if stage == "pre" else ("postbuild",)
+        launches = [dict(item) for item in self.db.execute(
+            "SELECT id,role,session_id,agent_id,status,created_at FROM auditor_launches WHERE audit_id=? AND kind='launch' "
+            "ORDER BY created_at,rowid", (row["id"],)).fetchall() if item["role"] in roles]
+        verdicts = [v for v in self.verdicts(row["id"]) if v["stage"] == stage]
+        real = [v for v in verdicts if not v["timed_out"]]
+        if stage == "pre" and not launches and not verdicts and row["prebuild_verdict"] is None:
+            return None
+        outside = next((v["auditor"][len(OUTSIDE_AUDITOR):] for v in real if v["auditor"].startswith(OUTSIDE_AUDITOR)), None)
+        faults = [self._fault_view(item) for item in self.db.execute(
+            "SELECT f.number,f.status,f.position,f.issue_entry,v.findings FROM audit_findings f JOIN verdicts v ON "
+            "v.id=f.verdict_id WHERE f.audit_id=? AND v.stage=? ORDER BY f.number", (row["id"], stage)).fetchall()]
+        return {
+            "audit_id": row["id"], "stage": stage, "result": self._part_result(row, stage, launches, verdicts),
+            "by": "outside" if outside or row["late_audit"] == "handed" and stage == "post" else "app", "who": outside,
+            "asked": row["asked_commit"] is not None, "at": verdicts[-1]["created_at"] if verdicts else None,
+            "runs": sum(1 for item in launches if item["role"] != "dispute" and item["session_id"]) + bool(outside),
+            "send_backs": self._send_backs(row["id"]) if stage == "pre" else 0,
+            "sessions": [{"role": item["role"], "session_id": item["session_id"], "agent_id": item["agent_id"],
+                          "status": item["status"], "at": item["created_at"]} for item in launches if item["session_id"]],
+            # What an outside agent said, which has no chat in the app.
+            "said": "\n".join(_clip(f["evidence"], 400) for f in real[-1]["findings"][:6]) if outside and real else "",
+            "faults": faults,
+        }
+
+    def _part_result(self, row, stage, launches, verdicts):
+        """One word for where an audit stands: passed, faults, sent_back, stopped, asks, no_verdict, skipped, waiting, running,
+        handed, allowed or never."""
+        if stage == "post":
+            return row["late_audit"]
+        going = [item["status"] for item in launches if item["status"] in ("pending", "launched")]
+        if going:
+            return "running" if "launched" in going else "waiting"
+        if row["prebuild_verdict"] == "skipped":
+            return "skipped"
+        if row["state"] in ("awaiting_user", "prebuild_hold"):
+            return "asks"
+        if row["state"] == "stopped":
+            return "stopped"
+        if row["state"] == "revising":
+            return "sent_back"
+        latest = verdicts[-1] if verdicts else None
+        if latest is None:
+            return "waiting"
+        if latest["timed_out"]:
+            return "no_verdict"
+        return "passed" if latest["verdict"] == "pass" else "allowed"
+
+    @staticmethod
+    def _fault_view(row):
+        finding = json.loads(row["findings"])[row["position"]]
+        return {"number": row["number"], "status": row["status"], "text": _clip(finding.get("evidence") or "", 300),
+                "issue": row["issue_entry"]}
 
     def asked(self, audit_id):
         """{audit_id, task_id, job_id, audit_commit} of an audit an administrator asked for, else None."""
@@ -2178,7 +2281,7 @@ class AuditStore:
         """Every verdict of one audit with its findings, oldest first."""
         rows = self.db.execute("SELECT * FROM verdicts WHERE audit_id=? ORDER BY created_at,rowid", (audit_id,))
         return [{"id": row["id"], "stage": row["stage"], "verdict": row["verdict"], "timed_out": bool(row["timed_out"]),
-                 "findings": json.loads(row["findings"]), "created_at": row["created_at"]} for row in rows]
+                 "findings": json.loads(row["findings"]), "created_at": row["created_at"], "auditor": row["auditor"]} for row in rows]
 
     def launch_for_session(self, session_id):
         """The newest launched auditor session with this id, or None."""
@@ -2419,7 +2522,7 @@ class AuditStore:
         if not isinstance(auditor, str) or not auditor.strip():
             raise AuditError("a verdict needs an auditor")
         row = self._audit(audit_id)
-        late = stage == "post" and row["late_audit"] in ("waiting", "running")
+        late = stage == "post" and row["late_audit"] in ("waiting", "running", "handed")
         if stage == "post" and not late:
             raise AuditError("post-build verdict is only for a late audit")
         if late and verdict in ("ask", "stop"):

@@ -121,7 +121,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    A `test` check whose `--test-filter` matches no Rust test fails (nothing was checked).
    A list of names that are all full test paths matches exactly; a list with a bare name, or a name ending in `::` (every test below that module), matches by substring.
    `finish` returns `advice` when source changed with no test change (a test file, or more
-   `#[test]` functions in a changed Rust file); it never blocks the release.
+   `#[test]` functions in a changed Rust file); it never blocks the release. `finish` and `preflight` also say in
+   `advice` when a change makes 60 or more page test files run again, about how long that takes and which changed
+   file causes it (`page_test_advice`, from the files each test's newest pass read).
    `ui_test` runs the browser fixtures the task's changed paths select, exactly as a
    release's UI stage does, and never deploys; a failure's output is in `log_excerpt`.
    `--ui-test FILE[::exact test name]` (repeatable; API `ui_tests`) runs only those
@@ -2249,7 +2251,7 @@ are then simply never read.
 
 ## Audit gate and progress notes
 
-A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor. A release that goes live without a pre-build verdict is audited afterwards and never held; its job's `late_audit` says `waiting`, `running`, `passed`, `faults` or `never` (`docs/build-audit/late-audit.md`).
+A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor. A release that goes live without a pre-build verdict is audited afterwards and never held; its job's `late_audit` says `waiting`, `running`, `passed`, `faults`, `never` or `handed` (`docs/build-audit/late-audit.md`).
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 

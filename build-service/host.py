@@ -398,6 +398,48 @@ def audit_check(job):
     return kind=="combined"and "compile:core"in parts and bool(parts&{"compile:default","compile:live"})
 # The app's built-in auditor, used by "Audit now" when the setting names no auditor.
 BUILD_AUDITOR="build_auditor"
+
+def audit_choice(item,stage):
+    """An administrator's own switch of one task's audit before ("pre") or after ("post") its release: {on, by, at}, or None while
+    the Builds page's setting decides (docs/build-audit/per-build.md)."""
+    choice=((item or {}).get("audit_choice")or{}).get(stage)
+    return choice if isinstance(choice,dict)else None
+
+def audit_named_agent():
+    """The auditor the live setting names in whatever mode, else the built-in one."""
+    setting=SOURCE/"config/system/build-audit.json"
+    return next(filter(None,(audit_sibling().steward_agent(setting,role)for role in("prebuild","report","auditor"))),BUILD_AUDITOR)
+
+def audit_setting():
+    """The Builds page's Auditors setting now: blocking, report or off."""
+    setting=SOURCE/"config/system/build-audit.json"
+    return next((name for role,name in(("prebuild","blocking"),("report","report"))if audit_sibling().steward_agent(setting,role)),"off")
+
+def audit_agent(broker,item):
+    """The agent that judges this task before its release, or None: the task's own switch, else the setting."""
+    choice=audit_choice(item,"pre")
+    if choice is not None:return audit_named_agent()if choice["on"]else None
+    return(broker._audit_config()or{}).get("prebuild")
+
+def audit_on(broker,item):
+    """Whether this task's release is judged before it goes live."""
+    choice=audit_choice(item,"pre")
+    return bool(choice["on"]if choice is not None else broker._audit_stages()["prebuild"])
+
+def audit_known(broker,item):
+    """Whether audits concern this task at all: its own switch is on, or the setting names an auditor."""
+    choice=audit_choice(item,"pre")
+    return bool(choice["on"]if choice is not None else broker._audit_config())
+
+def audit_task(broker,audit_id):
+    """The task record an audit belongs to, or None."""
+    return next((item for item in broker.work.values()if item.get("audit_id")==audit_id),None)if audit_id else None
+
+def job_task(broker,job):
+    """The task record of a job, or None: the one that names it, else the one with its task id."""
+    items=list(broker.work.values())
+    return next((item for item in items if item.get("job_id")==job.get("job_id")),None)or(
+        next((item for item in items if item.get("task_id")==job["task_id"]),None)if job.get("task_id")else None)
 # Audit states of a release that is already live.
 AUDIT_RELEASED=("deployed","postbuilding","second_review","complete")
 # A pass sent again sooner than this came from the same model step, before any tool result.
@@ -440,7 +482,7 @@ REPORT_WAIT_SECONDS=2*3600
 # No draft file larger than this is read for an auditor.
 AUDIT_FILE_LIMIT=4*1024*1024
 # What buildctl audit sends. Verdicts, launches and deliveries stay with the app: an operator never judges its own release.
-OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","operator_rerun","answer_card","install_gate","report_view","operator_dispute")
+OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","operator_rerun","answer_card","install_gate","report_view","operator_dispute","outside_result")
 def release_decisions(value):
     """The checked decisions a finish or a local operator sends for the build auditors (docs/build-audit.md "Decisions already made")."""
     if not isinstance(value, list) or not 1 <= len(value) <= 12 or not all(
@@ -2753,6 +2795,41 @@ def ui_test_advice(jobs, task_id, digest, changed):
                 and job.get("inputs_sha256")==digest and not result.get("partial") and not result.get("probe")):return None
     return ("No full ui_test check passed on this task's current inputs, so the release runs the UI tests first; "
             "a UI failure then fails the release. Next time run check ui_test before finish.")
+
+PAGE_TESTS_MANY=60  # page test files a change makes run again before preflight and finish say so
+_PAGE_TEST_READS=[None,{}]  # the traces' folder stamp, and each test's files as its newest pass read them
+
+def page_test_reads(store):
+    """{page test file: the files its newest recorded pass read}, read again only when a pass was recorded since."""
+    try:stamp=store.stat().st_mtime_ns
+    except OSError:return{}
+    if _PAGE_TEST_READS[0]!=stamp:
+        newest={}
+        for path in store.glob("*-*.json"):
+            try:value=json.loads(path.read_bytes());test,at,files=value["test"],value["verified_at"],value["inventory"]["files"]
+            except (OSError,ValueError,KeyError,TypeError):continue
+            if test not in newest or at>newest[test][0]:newest[test]=(at,frozenset(files))
+        _PAGE_TEST_READS[:]=[stamp,{test:files for test,(_at,files)in newest.items()}]
+    return _PAGE_TEST_READS[1]
+
+def page_test_advice(changed,state=None):
+    """What preflight and finish say when a change makes many page test files run again: how many, about how long and which
+    changed file causes most of them. None for few or when it cannot be told; advice only, it holds nothing."""
+    ui=[p for p in changed if p.startswith(UI_SOURCE_PREFIXES)and not TEST_PATH.search(p)]
+    if not ui:return None
+    state=state or STATE
+    try:
+        reads=page_test_reads(state/"ui-test-traces");causes={p:{t for t,files in reads.items()if p in files}for p in ui}
+        again=set().union(*causes.values())
+        if len(again)<PAGE_TESTS_MANY:return None
+        seconds=Runner.ui_file_seconds(state/"ui-test-seconds")
+        minutes=math.ceil(sum(seconds.get(t,10)for t in again)/60/max(1,CONFIG.get("scheduler",{}).get("ui_test_concurrency",1)))
+    except Exception as error:  # noqa: BLE001 - advice never stops a preflight or a finish
+        broker_log("page test advice not made: "+type(error).__name__);return None
+    first=max(ui,key=lambda p:len(causes[p]))
+    return("This change makes "+str(len(again))+" page test files run again, about "+str(minutes)+" minutes: most because of "
+           +first.removeprefix("v3/")+" ("+str(len(causes[first]))+" files read it). Send all edits to shared page files in one release, "
+           "and run only your own page's tests (--ui-test FILE) while you still edit.")
 
 TEST_PATH=re.compile(r"(^|/)tests?/|\.test\.(mjs|js|cjs)$|(^|/)test_[^/]*\.py$|_test\.rs$")
 
@@ -19425,8 +19502,7 @@ class Broker:
     def _audit_applies(self, item):
         """Audit every builder's task, in-app or local operator, while a pre-build, post-build or second
         auditor is assigned; an operator's requests, questions and verdicts travel through buildctl audit."""
-        config = self._audit_config() or {}
-        return bool(config.get("prebuild"))  # the post-build stage and second auditor are retired
+        return bool(audit_agent(self, item))  # the post-build stage and second auditor are retired
 
     def _audit_operator_item(self, audit_id):
         """The local operator task an audit judges, or None for an in-app builder's audit."""
@@ -19455,18 +19531,237 @@ class Broker:
             if not commit:
                 raise ValueError("This release has no commit to read yet. Try again in a minute; one that never gets a "
                                  "commit cannot be audited")
-            item = self.work.get(job.get("task_id")) or {}
-            module = audit_sibling()
-            setting = SOURCE / "config/system/build-audit.json"
-            # With the auditors off or on Report only, the agent the Builds page keeps.
-            agent = next(filter(None, (module.steward_agent(setting, role) for role in ("prebuild", "report", "auditor"))),
-                         BUILD_AUDITOR)
-            messages = module.operator_requests(item.get("user_requests"), item.get("summary") or job.get("summary")
-                                                or "Release " + job["job_id"][:8])[0]
-            audit_id = self.audit.open_asked(job, str(job.get("task_id") or job["job_id"]), commit, agent, messages)
+            return {"job_id": job["job_id"], "audit_id": self._audit_ask(job, commit), "status": "waiting"}
+
+    def _audit_kept_words(self, item, args):
+        """The fields of a release's job that keep what it was made for, also while no auditor is assigned: a local task's
+        stored requests, or the messages the finish cites with the other recent ones. Never fails a finish."""
+        if item.get("user_requests"):
+            return {"user_requests": list(item["user_requests"])}
+        try:
+            intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
+            raw = [m for m in intent.get("raw_messages") or [] if isinstance(m, dict) and str(m.get("text") or "").strip()]
+            tasks = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
+            cited, labels, others, _source = audit_sibling().select_requests(
+                raw, args.get("requests") or [], tasks, self._last_released_task(item)) if raw else ([], [], [], "")
+            if not cited:
+                return {}
+            kept = [{"role": "user", "text": str(m["text"])[:4000], **({"label": m["label"]} if m.get("label") else {})}
+                    for m in cited[:12] + others[-12:]]
+            return {"audit_request": {"intent": {"raw_messages": kept}, "requests": [label for label in labels if label][:12],
+                                      **({"part": args["part"]} if args.get("part") else {})}}
+        except Exception as error:  # noqa: BLE001
+            broker_log("requests not kept with the release: " + type(error).__name__)
+            return {}
+
+    def _audit_words(self, job):
+        """The user's requests a release was made for, as an audit judges them, for one no audit froze: a local task's
+        stored requests, the messages its finish carried, else its summary."""
+        module, item = audit_sibling(), job_task(self, job) or {}
+        sent = job.get("audit_request") or {}
+        intent = sent.get("intent") if isinstance(sent.get("intent"), dict) else {}
+        raw = [m for m in intent.get("raw_messages") or [] if isinstance(m, dict) and str(m.get("text") or "").strip()]
+        if raw and not item.get("user_requests"):
+            tasks = intent.get("task_list") if isinstance(intent.get("task_list"), dict) else {}
+            try:
+                cited, _labels, _others, source = module.select_requests(raw, sent.get("requests") or [], tasks, None)
+                if cited:
+                    return cited, source
+            except module.AuditError as error:
+                broker_log("stored requests not read: " + str(error)[:200])
+        cited, _labels, _others, source = module.operator_requests(
+            job.get("user_requests") or item.get("user_requests"),
+            item.get("summary") or job.get("summary") or "Release " + job["job_id"][:8])
+        return cited, source
+
+    def _audit_ask(self, job, commit):
+        """Open a late audit of one live release, asked for by an administrator. Caller holds the lock."""
+        messages, source = self._audit_words(job)
+        audit_id = self.audit.open_asked(job, str(job.get("task_id") or job["job_id"]), commit, audit_named_agent(), messages, source)
+        self._late_audit_sync()
+        self._audit_thread("late-audit-brief", self._late_audit_brief, {**job, "audit_id": audit_id})
+        return audit_id
+
+    # ---- One build's own audit switches, its audits and the handover (docs/build-audit/per-build.md) ----
+
+    def _audit_choice_closed(self, item, release):
+        """Why the audit before this task's release can no longer be switched, or ""."""
+        if release is None or item.get("status") == "open" or release.get("status") in ("failed", "cancelled", "stale"):
+            return ""
+        if release["status"] == "completed":
+            return "This release is live. Use Audit now."
+        if release.get("operation") == "host_service_deploy":
+            return "Its broker part is installed already, so nothing is left to hold."
+        if release.get("phase") == "batched_waiting":
+            return "It is being built together with other releases, so it cannot wait on its own."
+        # A release sent back to the queue passes the gate anew, so an earlier passage closes nothing then.
+        passed = release.get("audit_gate_closed") or (release.get("audit_gate") or {}).get("deploy")
+        if release.get("effects_started") or passed and release["status"] == "running":
+            return "It is going live now."
+        return ""
+
+    def _audit_switch(self, args, trusted):
+        """Turn the audit before or after one build's release on or off. Takes the lock itself: opening an audit for a
+        release that waits already reads its two archives first."""
+        if set(args) != {"job_id", "stage", "on"} or not isinstance(args["job_id"], str) or args["stage"] not in ("pre", "post") \
+                or type(args["on"]) is not bool:
+            raise ValueError("audit_choice takes job_id, stage pre or post, and on true or false")
+        if not self.administrator(trusted) or trusted.get("local_caller") is True:
+            raise PermissionError("Only an administrator on the Builds page switches a build's audits")
+        stage, on = args["stage"], args["on"]
+
+        def found():
+            job = self.jobs.get(args["job_id"])
+            item = job and job_task(self, job)
+            if not item:
+                raise ValueError("This build has no task of its own, so its audits cannot be switched")
+            release = self.jobs.get(item.get("job_id") or "")
+            # Also when its task was continued: this card is the finished release's, not the next one's.
+            finished = job if job.get("operation") != "check" else release if item.get("status") != "open" else None
+            if finished and finished.get("status") == "completed":
+                raise ValueError("This release is live. Use Audit now.")
+            closed = self._audit_choice_closed(item, release) if stage == "pre" else ""
+            if closed:
+                raise ValueError(closed)
+            waits = release if release and release.get("status") in ("queued", "parked", "running") else None
+            return item, waits
+
+        with self.lock:
+            self._incoming_lease(trusted)
+            item, release = found()
+            opens = stage == "pre" and on and release is not None and not self._audit_judging(release)
+        change = None
+        if opens:
+            folder = self.state / release["job_id"]
+            change = self._change_of((folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes())
+        with self.lock:
+            item, now_release = found()
+            if opens and (now_release is None or now_release["job_id"] != release["job_id"]):
+                raise ValueError("This build changed meanwhile. Try again.")
+            before = item.get("audit_choice")
+            item["audit_choice"] = {**(before or {}), stage: {"on": on, "by": str(trusted.get("user_id") or ""), "at": time.time()}}
+            try:
+                if opens and not self._audit_judging(now_release):
+                    self._audit_open_for(now_release, item, change)
+                elif stage == "pre" and not on and now_release and now_release.get("audit_id"):
+                    self._audit_skip_unassigned(now_release["audit_id"])
+            except Exception:
+                item["audit_choice"] = before
+                raise
+            self._save_work()
+            self._dashboard_cache = None
+            answer = self._audit_switches(item, now_release, bool(now_release) and now_release["job_id"] == args["job_id"])
+        self._audit_wake_queue()
+        return {"job_id": args["job_id"], "switches": answer}
+
+    def _audit_judging(self, release):
+        """Whether this waiting release already has a pre-build audit that was not skipped."""
+        return bool(release.get("audit_id")) and self.audit.snapshot(release["audit_id"])["prebuild_verdict"] != "skipped"
+
+    def _audit_open_for(self, job, item, change):
+        """Open the pre-build audit of a release that is queued or runs without one. Caller holds the lock."""
+        if item.get("audit_id") and self.audit.snapshot(item["audit_id"])["prebuild_verdict"] == "skipped":
+            self.audit.supersede(item["audit_id"])
+            item["audit_id"] = None
+        paths, args = list(job.get("changed_paths") or []), {"action": "finish", **(job.get("audit_request") or {})}
+        if item.get("user_id") not in scheduler_module.LOCAL_OPERATORS and not (args.get("intent") or {}).get("raw_messages"):
+            words = self._audit_words(job)[0]  # finished before finishes kept their requests
+            args.update(intent={"raw_messages": words}, requests=[m["label"] for m in words if m.get("label")])
+        audit_id = self._audit_open(item, item.get("workspace"), paths, args)
+        item["audit_for"] = "release"
+        # Its build may have compiled already, so the auditor starts now and does not wait for the compile.
+        self._audit_begin(audit_id, change, paths, "asked")
+        job.update(audit_id=audit_id, audit_inputs=change, audit_wait_until=time.time() + build_limit_seconds("audit_minutes"))
+        job.pop("audit_passed", None)
+        self._save(job)
+
+    def _audit_settle_choices(self):
+        """Once a release with its own switches is live and committed: ask for the audit after release when that one is on,
+        and move the switches from the task to the job, so the task's next release starts from the setting again."""
+        moved = False
+        for item in list(self.work.values()):
+            job = self.jobs.get(item.get("job_id") or "") if item.get("audit_choice") else None
+            if not job or job.get("status") != "completed" or job.get("operation") == "check":
+                continue
+            wanted, commit = (audit_choice(item, "post") or {}).get("on"), release_commit(job)
+            if wanted and not commit and time.time() - (job.get("finished_at") or 0) < 86400:
+                continue  # its commit follows within a minute
+            if wanted and commit:
+                try:
+                    self._audit_ask(job, commit)
+                except ValueError as error:  # one is waiting or running already: that is the audit asked for
+                    broker_log("audit after release not opened: " + str(error)[:200])
+            job["audit_choice"] = item.pop("audit_choice")
+            self._save(job)
+            moved = True
+        if moved:
+            self._save_work()
+
+    def _audit_switches(self, item, release, own):
+        """What the card shows of both switches: on or off, who set it and when, why it is locked, and the setting. `own`:
+        the card is this release's. A finished release shows what held for it, never today's setting (None: not recorded)."""
+        open_task = bool(item) and item.get("status") == "open"
+        live = bool(release) and release.get("status") == "completed" and (own or not open_task)
+        mode = release.get("audit_setting") if live else audit_setting()
+        view = {"setting": mode}
+        for stage in ("pre", "post"):
+            choice = (audit_choice(release, stage) if live else None) or (None if live and open_task else audit_choice(item, stage))
+            locked = ("This release is live." if live else "This build has no task of its own." if not item
+                      else self._audit_choice_closed(item, release) if stage == "pre" else "")
+            by_setting = None if mode is None else mode != "off" if stage == "pre" else mode == "blocking"
+            view[stage] = {"on": choice["on"] if choice else by_setting, "set": choice, "locked": locked}
+        return view
+
+    def _audit_card(self, args, trusted):
+        """Both switches of a build and every audit of its release, for its card (administrators)."""
+        if set(args) != {"job_id"} or not isinstance(args["job_id"], str):
+            raise ValueError("audit_card requires job_id")
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator build audit view required")
+        job = self.jobs.get(args["job_id"])
+        if not job:
+            raise ValueError("Unknown broker job")
+        item = job_task(self, job)
+        release = job if job.get("operation") != "check" else self.jobs.get((item or {}).get("job_id") or "")
+        ids = [job.get("audit_id"), job.get("check_audit_id"), (item or {}).get("audit_id") if release in (None, job) else None]
+        if release and release.get("audit_id"):
+            ids.append(release["audit_id"])
+        rows = self.audit.release_audits((release or job)["job_id"], [value for value in ids if value])
+        return {"job_id": job["job_id"], "release": (release or {}).get("job_id"),
+                "commit": release_commit(release) if release and release.get("status") == "completed" else None,
+                "switches": self._audit_switches(item, release, release is job), "audits": rows}
+
+    def _audit_handover(self, args, trusted):
+        """The brief of an audit after release for an agent outside the app: the message the auditor would open with, and
+        how to read the commit and record the result. Takes the lock itself: the brief reads the commit's files."""
+        if set(args) != {"job_id"} or not isinstance(args["job_id"], str):
+            raise ValueError("audit_handover requires job_id")
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator build audit action required")
+        with self.lock:
+            self._incoming_lease(trusted)
+            job = self.jobs.get(args["job_id"])
+            commit = release_commit(job)
+            if not job or job.get("status") != "completed" or job.get("operation") == "check" or not commit:
+                raise ValueError("Only a finished release with a commit can be handed over")
+            messages, source = self._audit_words(job)
+            audit_id = self.audit.hand_out(job, str(job.get("task_id") or job["job_id"]), commit, messages, source)
             self._late_audit_sync()
-            self._audit_thread("late-audit-brief", self._late_audit_brief, {**job, "audit_id": audit_id})
-            return {"job_id": job["job_id"], "audit_id": audit_id, "status": "waiting"}
+            item, facts = self._late_audit_facts(audit_id)
+        message = self._late_audit_launch({**job, "audit_id": audit_id}, facts, item)["message"]
+        if not message:
+            raise ValueError("The release's files could not be read. Try again.")
+        return {"job_id": job["job_id"], "audit_id": audit_id, "agent_id": audit_named_agent(), "message": message,
+                "guide": audit_sibling().OUTSIDE_GUIDE.format(audit=audit_id, commit=commit, source=SOURCE)}
+
+    def _audit_outside_result(self, args):
+        """An outside agent's result of a handed-over audit, recorded under its own name (buildctl audit --outside)."""
+        if set(args) != {"action", "audit_id", "by", "verdict", "findings"}:
+            raise ValueError("outside_result takes audit_id, by, verdict and findings")
+        result = self.audit.record_outside(args["audit_id"], args["by"], args["verdict"], args["findings"])
+        self._late_audit_sync()
+        self._dashboard_cache = None
+        return result
 
     def _audit_note_operator(self, audit_id, key, text):
         """Post one audit question or verdict on the operator task's blocker board, once per key; False while it is
@@ -19541,7 +19836,7 @@ class Broker:
     def _report_start(self, item, job, paths, args):
         """After a finish, judge the release beside its build when a report-only auditor is assigned. It runs in its own
         thread on a copy and never fails or delays the finish; the job does not know about it."""
-        agent = self._report_agent()
+        agent = self._report_agent() if audit_choice(item, "pre") is None else None  # this build's own switch replaces it
         if agent:
             self._audit_thread("report-audit", self._report_open,
                                agent, dict(item), job.get("audit_inputs"), list(paths), dict(args))
@@ -19779,7 +20074,7 @@ class Broker:
             if item is None:
                 raise ValueError("no open task has that task_id")
             item["install_asked_at"] = time.time()  # no release rewrites its draft from here on (_install_under_way)
-            if not self._audit_applies(item) or not self._audit_stages()["prebuild"]:
+            if not self._audit_applies(item) or not audit_on(self, item):
                 return {"decision": "allow", "reason": "no pre-build auditor is assigned"}
             draft = dict(item)
         # Its request holds the lock from _handle on, so these take the draft as read before it (_tree_prewarm): a whole
@@ -19945,7 +20240,7 @@ class Broker:
             audit_id = item.get("audit_id")
             if not audit_id:
                 raise ValueError("this task has no build audit")
-            if not self._audit_config() or not self._audit_stages()["prebuild"]:
+            if not audit_known(self, item) or not audit_on(self, item):
                 raise ValueError("Not disputed: build audits hold nothing now. Finish again.")
             kind = self.audit.check_dispute(audit_id, claims)
             draft = dict(item)
@@ -19970,7 +20265,7 @@ class Broker:
             kind = self.audit.check_dispute(audit_id, claims)
             answer_by = None
             if kind == "first" and message:
-                launch = self.audit.open_dispute(audit_id, claims, self._audit_config()["prebuild"], message,
+                launch = self.audit.open_dispute(audit_id, claims, audit_agent(self, item), message,
                                                  build_limit_seconds("audit_minutes"),
                                                  user_id=item.get("user_id"))
                 answer_by = launch["deadline_at"]
@@ -20090,7 +20385,7 @@ class Broker:
     def _audit_skip_unassigned(self, audit_id):
         """Pass the pre-build stage of an audit opened before its auditor was unassigned, or one that audits which are
         paused would hold (AuditStore.check_pause); a high-tier change is not passed by a pause."""
-        assigned = self._audit_stages()["prebuild"]
+        assigned = audit_on(self, audit_task(self, audit_id))
         pause = self.audit.pause() if assigned else None
         if assigned and not pause:
             return
@@ -20471,7 +20766,7 @@ class Broker:
         """Why a release stays queued for its audit, or None: it waits in the queue, not in a build slot or under the
         publication lock, while others pass it. One that cannot park waits until the audit decides or its waiting limit
         passes; any release waits for as long as the audit waits for the user's answer."""
-        if not job.get("audit_id") or not self._audit_config():
+        if not job.get("audit_id") or not audit_known(self, audit_task(self, job["audit_id"])):
             return None
         try:
             self._audit_skip_unassigned(job["audit_id"])
@@ -20528,9 +20823,12 @@ class Broker:
     def _late_audit_wanted(self, job):
         """{agent_id, message} for mark_deployed when this release goes live without a pre-build verdict, the message a
         placeholder until _late_audit_brief writes it; None when it gets no late audit."""
-        if not self._audit_stages().get("prebuild") or not self.audit.unaudited(job["audit_id"]):
+        item = audit_task(self, job["audit_id"])
+        if audit_choice(item, "post") is not None:
+            return None  # turned off for this build, or _audit_settle_choices asks for one
+        if not audit_on(self, item) or not self.audit.unaudited(job["audit_id"]):
             return None
-        return {"agent_id": (self._audit_config() or {}).get("prebuild") or "", "message": audit_sibling().LATE_BRIEF_PENDING}
+        return {"agent_id": audit_agent(self, item) or "", "message": audit_sibling().LATE_BRIEF_PENDING}
 
     def _late_audit_brief(self, job):
         """Write the waiting late audit's brief outside the broker lock, then store it under the lock; an unreadable
@@ -20540,15 +20838,7 @@ class Broker:
         running.add(audit_id)  # _late_audit_handout starts no second brief while this one runs
         try:
             with self.lock:  # every read of the shared audit store happens here; only files are read without the lock
-                item = dict(self._audit_item(audit_id) or {})
-                if not item:
-                    raise ValueError("the audited task is gone")
-                facts = {"snap": self.audit.snapshot(audit_id), "record": self.audit.intent_record(audit_id),
-                         "why": "" if item.get("audit_commit") else self.audit.pass_note(audit_id).removeprefix("not audited: "),
-                         "settled": [
-                             dict(f, known=self._audit_quote_found(item, audit_id, f["quote_from"], f["quote"])
-                                  if f["quote_from"] in ("request", "decision") else None)
-                             for f in self.audit.settled_findings(audit_id)]}
+                item, facts = Broker._late_audit_facts(self, audit_id)
             message = self._late_audit_launch(job, facts, item)["message"]
         except Exception as error:  # noqa: BLE001 - never audited, said so on the page
             broker_log("late audit brief failed: " + type(error).__name__)
@@ -20558,6 +20848,18 @@ class Broker:
                 self.audit.late_brief(audit_id, message)
         finally:
             running.discard(audit_id)
+
+    def _late_audit_facts(self, audit_id):
+        """The task an audit after release judges and what its brief takes from the audit store. Caller holds the lock."""
+        item = dict(self._audit_item(audit_id) or {})
+        if not item:
+            raise ValueError("the audited task is gone")
+        return item, {
+            "snap": self.audit.snapshot(audit_id), "record": self.audit.intent_record(audit_id),
+            "why": "" if item.get("audit_commit") else self.audit.pass_note(audit_id).removeprefix("not audited: "),
+            "settled": [dict(f, known=self._audit_quote_found(item, audit_id, f["quote_from"], f["quote"])
+                             if f["quote_from"] in ("request", "decision") else None)
+                        for f in self.audit.settled_findings(audit_id)]}
 
     def _late_audit_launch(self, job, facts, item):
         """The late audit's brief (docs/build-audit/late-audit.md): {message}, empty when the draft cannot be read.
@@ -20631,7 +20933,7 @@ class Broker:
         return message, item
 
     def _audit_enqueue_launch(self, audit_id, role, changed_paths=(), waits_build=False):
-        agent = (self._audit_config() or {}).get(role)
+        agent = audit_agent(self, audit_task(self, audit_id)) if role == "prebuild" else (self._audit_config() or {}).get(role)
         if not agent:
             return None
         message, item = self._audit_message(audit_id, role, changed_paths)
@@ -20754,7 +21056,7 @@ class Broker:
     def _audit_start_job(self, job):
         """Make sure an audited job's pre-build auditor was opened (finish normally did it while queueing)."""
         audit_id = job.get("audit_id")
-        if not audit_id or not self._audit_config():
+        if not audit_id or not audit_known(self, audit_task(self, audit_id)):
             return
         gate = self._audit_gate(audit_id) if job.get("audit_inputs") else {}
         # A failed release tried again keeps its audit, whose auditor ended with it (_audit_end_stopped): open one again.
@@ -20783,7 +21085,7 @@ class Broker:
         state = self.audit.snapshot(audit_id)["state"]
         # A broker-only release follows an install that is already live: holding it would leave the untested broker
         # running and the queue waiting on it. Its pre-build audit ran before the install (_audit_install_gate).
-        skip = operation == "host_service_deploy" or not self._audit_stages()["prebuild"]
+        skip = operation == "host_service_deploy" or not audit_on(self, audit_task(self, audit_id))
         local = self._audit_operator_item(audit_id) is not None
         if not skip and state == "awaiting_user" and self.audit.bind_inputs(audit_id, inputs, local=local):
             # The draft changed since the question: bind_inputs closed it, and an auditor judges the new version.
@@ -20890,7 +21192,10 @@ class Broker:
         on the job's thread, so the work goes to a thread of its own; never raises."""
         try:
             job = self.jobs.get(job.get("job_id"))
-            if job is None or not self._audit_config() or not self._audit_stages()["prebuild"]:
+            if job is None:
+                return
+            item = job_task(self, job)
+            if not audit_known(self, item) or not audit_on(self, item):
                 return
             if audit_check(job):
                 start = self._audit_check_start
@@ -20986,13 +21291,16 @@ class Broker:
         prove a change that must change (audit_timing.stop_on_send_back). Only before the audit gate and any deployment
         effect; the job ends through its own stop path (_audit_sent_back). Caller holds the lock."""
         try:
-            if not self._audit_config() or not self._audit_stages()["prebuild"] or not self._audit_timing_settings()["stop_on_send_back"]:
+            if not self._audit_timing_settings()["stop_on_send_back"]:
                 return
             for job in list(self.jobs.values()):
                 audit_id = (job.get("check_audit_id") if job.get("operation") == "check" else
                             job.get("audit_id") if job.get("operation") == "build_deploy" else None)
                 if (not audit_id or job.get("status") != "running" or job.get("effects_started") or job.get("audit_send_back")
                         or (job.get("audit_gate") or {}).get("deploy")):
+                    continue
+                item = audit_task(self, audit_id)
+                if not audit_known(self, item) or not audit_on(self, item):
                     continue
                 gate = self._audit_gate(audit_id)
                 if gate.get("decision") not in ("revise", "cancel"):
@@ -21027,9 +21335,12 @@ class Broker:
 
     def _audit_deploy_allowed(self, job, park=False):
         """Check the pre-build gate before a release changes anything live."""
-        audit_id = job.get("audit_id")
-        if not audit_id or not self._audit_config():
-            return True
+        with self.lock:
+            job["audit_setting"] = audit_setting()  # what its card shows later, whatever the setting is then
+            audit_id = job.get("audit_id")
+            if not audit_id or not audit_known(self, audit_task(self, audit_id)):
+                job["audit_gate_closed"] = True  # from here on it goes live: its audit can no longer be switched on
+                return True
         self._audit_start_waiting(job)
         self._audit_skip_unassigned(audit_id)
         gate = self._audit_gate(audit_id)
@@ -21065,7 +21376,8 @@ class Broker:
                 self._audit_hold_clock(job, gate)
         with self.lock:
             # Verdicts are recorded under this lock: read once more, so a pass taken back since then still counts.
-            current = not gate.get("deploy") or self._audit_gate(audit_id).get("deploy")
+            # A switch turned off and on meanwhile put a new audit on the job: this gate asked the old one.
+            current = job.get("audit_id") == audit_id and (not gate.get("deploy") or self._audit_gate(audit_id).get("deploy"))
             self._audit_hold_clock(job, gate)
             if current:
                 job["audit_gate"] = gate
@@ -21302,7 +21614,7 @@ class Broker:
             raise ValueError("this task has no audit")
         snap = self.audit.snapshot(item["audit_id"])
         stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
-        if stage and not self._audit_stages()["prebuild"]:  # only pre-build (and its disputes) run again
+        if stage and not audit_on(self, item):  # only pre-build (and its disputes) run again
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
         if item.get("audit_for") in ("release", "check") and not self._audit_live_job(snap["id"]):
             if snap["state"] != "awaiting_user":
@@ -21349,10 +21661,11 @@ class Broker:
                         self._audit_thread("late-audit-brief", self._late_audit_brief,
                                            {**(job or {"job_id": ""}), "audit_id": launch["audit_id"]})
                 continue
-            if not (agent or asked) or running or kept:
+            mine = agent or audit_agent(self, item)  # its own switch may be on while the setting is off
+            if not (mine or asked) or running or kept:
                 continue  # stays pending
-            if agent and launch["agent_id"] != agent:
-                launch = self.audit.retarget_launch(launch["id"], agent)
+            if mine and launch["agent_id"] != mine:
+                launch = self.audit.retarget_launch(launch["id"], mine)
             kept = True
             out.append(launch)
         return out
@@ -21390,6 +21703,7 @@ class Broker:
             if set(args) - {"action"}:
                 raise ValueError("pending takes no arguments")
             try:
+                self._audit_settle_choices()
                 self._audit_end_stopped()
                 expired = self.audit.sweep_timeouts()
                 self._audit_run_unanswered()
@@ -21474,6 +21788,10 @@ class Broker:
                 raise ValueError("this chat has no task with that task_id")
             self._audit_rerun(item)
             return {"task_id": item["task_id"], "state": self.audit.snapshot(item["audit_id"])["state"]}
+        if action == "outside_result":
+            if trusted.get("local_caller") is not True:
+                raise PermissionError("An outside agent records its result with buildctl audit --outside")
+            return self._audit_outside_result(args)
         if action in ("operator_view", "operator_requests", "operator_rerun"):
             texts = {"requests", "decisions"} & set(args) if action == "operator_requests" else set()
             if (set(args) != {"action", "task_id"} | texts or not isinstance(args.get("task_id"), str)
@@ -21498,7 +21816,7 @@ class Broker:
             if item.get("status") != "open":
                 raise ValueError("requests and decisions are set before finish, while the task is open. " + (
                     "This task's audit already judges the requests it had at finish" if item.get("audit_id") else
-                    "This release was finished while no auditor was assigned, so it is not audited and needs no request"))
+                    "This release was finished while no auditor was assigned, so its request can no longer be changed"))
             requests = [text.strip() for text in requests]
             if ("requests" in args and requests != item.get("user_requests") and item.get("audit_id")
                     and item.get("audit_for") == "check" and self.audit.send_back(item["audit_id"]) is None
@@ -21874,6 +22192,7 @@ class Broker:
             # (generic_package_path, 12-21 group L: 4-8 s preflight holds), so those are parsed last and stay cached.
             candidate, indexed = self._docs_index_candidate(*release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True))
             compared = blobs[2], candidate, indexed, blobs[0]
+            page_test_advice(indexed)  # reads the tests' traces here, before the lock
             for blob in (blobs[0], candidate):
                 release.entries(blob, context_digest)
             # 12-23: the release plan itself, stored by content (Broker.plan_results) with its slow reads (docker exec for
@@ -22275,6 +22594,9 @@ class Broker:
             return self._audit_dispute_request(name,args,trusted,workspace)
         if name=="v3_build_audit" and args.get("action")=="dispute_result":
             return self._audit_dispute_result(args,trusted)
+        # Both read a release's files before they take the lock (docs/build-audit/per-build.md).
+        if name=="v3_build_audit_switch":return self._audit_switch(args,trusted)
+        if name=="v3_build_audit_handover":return self._audit_handover(args,trusted)
         # Build lessons match, read and scan outside the broker lock; matching has its own 200 ms bound.
         if name in ("build_work","v3_build_work") and args.get("action") in ("lessons","lesson_flag","lesson_admin"):
             if args.get("action")=="lessons":
@@ -22370,6 +22692,8 @@ class Broker:
                 return self._extend_park(args, trusted, workspace)
             if name == "v3_build_audit_now":
                 return self._audit_now(args, trusted)
+            if name == "v3_build_audit_card":
+                return self._audit_card(args, trusted)
             if name == "v3_build_cancel":
                 return self._cancel_job(args, trusted, workspace)
             if name == "v3_build_queue_move":
@@ -23195,6 +23519,7 @@ class Broker:
                         # Broker installs: the install-conflict advice is added by handle() after the lock (_install_conflict).
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
+                                **({"advice": tests_again} if (tests_again := page_test_advice(plan["changed_paths"])) else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     **({"guard_tests": guards} if (guards := scheduler_module.guard_tests(plan["changed_paths"])) else {}),
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False),
@@ -23702,7 +24027,7 @@ class Broker:
                     ui_only,plugin_only,index_only,host_only=plan["ui_only"],plan["plugin_only"],plan["index_only"],plan["host_only"]
                     lease_until, fingerprint = self._incoming_lease(trusted)
                     audit_id = item.get("audit_id") if self._audit_applies(item) else None
-                    config = self._audit_config() if self._audit_applies(item) else None
+                    config = self._audit_applies(item) and audit_known(self, item)
                     if audit_id and host_only and (
                             self.audit.snapshot(audit_id)["state"] in ("awaiting_user", "prebuild_hold", "stopped")
                             or (item.get("user_id") not in scheduler_module.LOCAL_OPERATORS
@@ -23740,6 +24065,8 @@ class Broker:
                            "lease_until": max(lease_until, time.time() + RELEASE_LEASE_SECONDS),
                            "access_fingerprint": fingerprint, "revoked": False,
                            "base_release": self._published_release_identity()}
+                    # What this release was asked for, kept with it also while no auditor is assigned (Audit now, the handover).
+                    job.update(self._audit_kept_words(item,args),audit_setting=audit_setting())
                     if decision == "proceed":
                         job["sync_ack_digest"] = report["digest"]
                     job["synchronization"] = report
@@ -23791,7 +24118,7 @@ class Broker:
                         self._start_parallel_ui(job)
                     else:
                         self._start_next()
-                    advice=" ".join(a for a in(ui_test_advice(list(self.jobs.values()),task_id,current,current_changed),test_advice)if a)
+                    advice=" ".join(a for a in(ui_test_advice(list(self.jobs.values()),task_id,current,current_changed),page_test_advice(current_changed),test_advice)if a)
                     return {"task_id": task_id, "status": "closed",
                             "open_count": len(self._open_work()), "job_id": job_id,
                             "inputs_sha256": current, **({"advice": advice} if advice else {}),

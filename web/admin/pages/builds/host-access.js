@@ -64,7 +64,7 @@ export async function postAdmin(path, body) {
   if (!identity.ok) throw Error('Sign in required');
   const me = await identity.json();
   const response = await fetch(path, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token}, body: JSON.stringify(body)});
-  if (response.ok) return;
+  if (response.ok) return response.json().catch(() => null);
   const text = await response.text();
   let said = text;
   try { const data = JSON.parse(text); said = data.error || data.message || text; } catch {}

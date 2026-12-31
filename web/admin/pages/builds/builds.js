@@ -5,6 +5,7 @@ import {holdView, settleHold} from './queue-hold.js';
 import {parkedView, extendPark, auditNow} from './parked.js';
 import {clearAllCard, stewardLane} from './steward.js';
 import {resourceCards} from './resources.js';
+import {readAudits, switchAudit, handOver, auditsPart, auditActions, isGoing} from './build-audits.js';
 import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside, mergeLead, mergedFirst} from './lanes.js';
 import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
 import {cardActions, controlsArea, jobPhases} from './card-controls.js';
@@ -918,7 +919,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     // The late audit of the release this card shows (the newest release job), never of an older one.
     const late = lateAudit(group.jobs.find(job => !isCheck(job)));
     if (!inside) body.append(line('bc-text', files.length ? 'Changes: ' + filesLine(files) + '.' : task ? 'Changes: no file claimed yet.' : !live && known && receipts.get(main.job_id) === null ? 'Reading which files it changed…' : 'Its files are not listed here.'));
-    if (late) body.append(line('bc-text', late.text));
+    const audited = auditsOf(main);
+    if (audited) body.append(auditsPart(audited, clock));
+    else if (late) body.append(line('bc-text', late.text));
 
     // The fold: every clock time, every step, the checks before release, then the job's own facts.
     const first = [];
@@ -932,7 +935,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
         + (members.length ? ': ' + members.join(', ') : model.merge.note ? ': ' + model.merge.note : ''));
     }
     if (commitOf(main)) facts.push('Commit: ' + commitOf(main).slice(0, 12));
-    if (task) facts.push('Auditor: ' + (task.audit ? auditWords(task.audit) : 'this page is not told where the audit stands.'));
+    if (task && !audited) facts.push('Auditor: ' + (task.audit ? auditWords(task.audit) : 'this page is not told where the audit stands.'));
     if (model.pastWait) facts.push(model.pastWait);
     if (waiting) for (const item of model.waits) facts.push(item.text);
     first.push(...facts.map(text => line('tp-fact', text)));
@@ -1024,7 +1027,8 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   // The task row of a group (the broker's open-task list, or read on its own) and the actions Controls offers for it; the
   // chip popover shows the same ones.
   const taskOf = group => (snapshot.scheduler?.tasks || []).find(row => row.label === group.task_id) || taskRows.get(group.task_id);
-  const actionsOf = (group, task) => cardActions({job: group.main, release: group.jobs?.find(job => !isCheck(job)), task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === group.main.job_id),
+  const actionsOf = (group, task) => cardActions({job: group.main, release: group.jobs?.find(job => !isCheck(job)), task,
+    audits: auditActions(auditsOf(group.main), clock, group.jobs?.find(job => !isCheck(job))), jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === group.main.job_id),
     phases: isActive(group.main) ? jobPhases(measured, group.main.job_id) : []});
   function controlsFor(group) {
     const main = group.main, open = controls?.jobId === main.job_id;
@@ -1097,7 +1101,14 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       await scheduler.control({id: job.task_key, label: job.task_id}, 'stack_alone', reason);
       return 'It no longer waits for task ' + job.waiting_on_base + ' and releases alone at its turn.';
     }
-    if (kind === 'audit') { await auditNow(action.jobId); return 'The audit starts within a minute. Its result shows on this card.'; }
+    if (kind === 'audit-pre' || kind === 'audit-post') {
+      await switchAudit(action.jobId, action.stage, !action.on);
+      audits.delete(job.job_id);
+      await readAuditsOf(job);
+      return action.label + ' is now ' + (action.on ? 'off' : 'on') + ' for this build.';
+    }
+    if (kind === 'hand') { const said = await handOver(action.jobId); audits.delete(job.job_id); return said; }
+    if (kind === 'audit') { audits.delete(job.job_id); await auditNow(action.jobId); return 'The audit starts within a minute. Its result shows on this card.'; }
     if (kind === 'settle') { await settleHold(holdView(job.hold), reason); return 'Settled. The queue starts again.'; }
     if (phase) {
       const args = {job_id: phase.job_id, phase_id: phase.phase_id, expected_revision: phase.revision || 0};
@@ -1165,6 +1176,8 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   chipMenu.bind(chipMenuEvents.signal);
   // Dragging a waiting chip (chip-drag.js): the page asks first, reads the queue again, and moves only what was asked about.
   let renderHeld = false, moving = false;
+  // The confirm window names builds as their chips do: by task, not by a whole description.
+  const shortName = job => job.task_id || jobName(job);
   const jobName = job => groupName({main: job, jobs: [job], task_id: job.task_id});
   const chipDrag = createChipDrag({list, menu: chipMenu, line: () => frozen() ? [] : queueLine(snapshot.jobs),
     ended: () => { if (renderHeld && !stopped) render(); }, drop: (jobId, to) => { moving = true; void dropChip(jobId, to).finally(() => { moving = false; }); }});
@@ -1172,8 +1185,8 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   async function dropChip(jobId, to) {
     const line = queueLine(snapshot.jobs), job = line.find(item => item.job_id === jobId), effect = job && moveEffect(jobId, to, line);
     if (!effect) return;
-    const name = jobName(job), order = found => found && [found.position, ...found.passed.map(item => item.job_id)].join();
-    if (!await confirmDialog({...moveQuestion(name, effect, line.length, jobName), approveLabel: 'Move', from: list}) || stopped) return;
+    const name = shortName(job), order = found => found && [found.position, ...found.passed.map(item => item.job_id)].join();
+    if (!await confirmDialog({...moveQuestion(name, effect, line.length, shortName), approveLabel: 'Move', from: list}) || stopped) return;
     while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50));
     const readBefore = snapshot.readAt;
     await load();
@@ -1470,6 +1483,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   const linkedJobs = new Map();
   // Finished jobs' receipts (…/result) for their step times, read once when their card is opened.
   const receipts = new Map();
+  const audits = new Map(), AUDITS_AGAIN_MS = 15000;
   // Read again when it could not be read, was still running, or went live and has no commit yet: the broker commits after it ends.
   const RECEIPT_AGAIN_MS = 10000, COMMIT_WAIT_SECONDS = 3600;
   const receiptAt = new Map();
@@ -1480,6 +1494,23 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     const kept = receipts.get(jobId), waited = Date.now() - receiptAt.get(jobId);
     if (kept === undefined || kept !== null && (unsettled(kept) && waited > RECEIPT_AGAIN_MS || closingFailed(kept) && waited > HISTORY_RETRY_MS)) void readReceipt(jobId);
     return receipts.get(jobId) || null;
+  }
+  // The audits of an open card's build and its own switches: {answer (null until read), at, stamp}. Read again when the build
+  // moved on, and every so often while an audit runs.
+  const auditStamp = job => [job.status, job.phase, job.late_audit, job.parked_at].join();
+  function auditsOf(job) {
+    if (!job?.job_id || !job.task_id || job.job_id.startsWith('task:')) return null;
+    const kept = audits.get(job.job_id);
+    if (!kept || !kept.busy && !frozen() && (kept.stamp !== auditStamp(job) && Date.now() - kept.at > 2000
+      || Date.now() - kept.at > (isGoing(kept.answer) || isActive(job) ? AUDITS_AGAIN_MS : HISTORY_RETRY_MS))) void readAuditsOf(job);
+    return kept?.answer || null;
+  }
+  async function readAuditsOf(job) {
+    const before = audits.get(job.job_id)?.answer || null, mine = {answer: before, at: Date.now(), stamp: auditStamp(job), busy: true};
+    audits.set(job.job_id, mine);
+    try { mine.answer = await readAudits(job.job_id); } catch { /* the card then shows what the list says */ }
+    mine.busy = false;
+    if (JSON.stringify(mine.answer) !== JSON.stringify(before)) { redrawSoon(); chipMenu.paint(); }
   }
   async function readReceipt(jobId) {
     const before = receipts.get(jobId);

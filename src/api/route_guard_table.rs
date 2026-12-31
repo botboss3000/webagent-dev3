@@ -77,6 +77,7 @@ GET /api/v3/admin/billing
 GET /api/v3/admin/billing/gift-allowances
 GET /api/v3/admin/billing/prices
 GET /api/v3/admin/builds
+GET /api/v3/admin/builds/{job_id}/audits
 GET /api/v3/admin/builds/{job_id}/result
 GET /api/v3/admin/config-files
 GET /api/v3/admin/config-files/{*path}
@@ -291,7 +292,9 @@ POST /api/v3/admin/builds/leftovers/{id}/review
 POST /api/v3/admin/builds/scheduler
 POST /api/v3/admin/builds/steward/dismiss
 POST /api/v3/admin/builds/tasks/{task_id}/control
+POST /api/v3/admin/builds/{job_id}/audit-handover
 POST /api/v3/admin/builds/{job_id}/audit-now
+POST /api/v3/admin/builds/{job_id}/audit-switch
 POST /api/v3/admin/builds/{job_id}/cancel
 POST /api/v3/admin/builds/{job_id}/extend-park
 POST /api/v3/admin/builds/{job_id}/queue
@@ -343,6 +346,9 @@ POST /api/v3/browser/consents/{id}
 POST /api/v3/browser/link-code
 POST /api/v3/browser/page/hop
 POST /api/v3/browser/page/socket
+POST /api/v3/browser/page/work
+POST /api/v3/browser/page/work/ack
+POST /api/v3/browser/page/work/result
 POST /api/v3/browser/site-request
 POST /api/v3/chat-invitations/redeem
 POST /api/v3/config/apply

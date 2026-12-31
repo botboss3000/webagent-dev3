@@ -1,6 +1,7 @@
 """check=python_test runs named broker tests in a locked container and fails only on failures it introduced."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -670,6 +671,22 @@ class TestChangeAdviceTests(unittest.TestCase):
         self.assertIsNone(host.test_change_advice([rs], before, tested))
         self.assertIsNone(host.test_change_advice([rs, "v3/web/shell/shell.browser.test.mjs"], before, after))
         self.assertIsNone(host.test_change_advice(["v3/docs/x.md", "v3/config/web/a.json"], {}, {}))
+
+    def test_a_change_that_reruns_many_page_tests_says_which_file_causes_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store, menu = Path(folder) / "ui-test-traces", "v3/web/components/popover/popover.js"
+            store.mkdir()
+            for number in range(host.PAGE_TESTS_MANY):
+                (store / f"k{number}-1.json").write_text(json.dumps({"test": f"v3/web/{number}.browser.test.mjs", "verified_at": 2,
+                                                                      "inventory": {"files": {menu: "x"}}}))
+            # An older pass of a test that no longer reads the other file does not count.
+            (store / "k0-0.json").write_text(json.dumps({"test": "v3/web/0.browser.test.mjs", "verified_at": 1,
+                                                         "inventory": {"files": {"v3/web/old.js": "x"}}}))
+            said = host.page_test_advice([menu, "v3/web/old.js", "v3/crates/a.rs"], Path(folder))
+            self.assertIn("60 page test files", said)
+            self.assertIn("web/components/popover/popover.js (60 files read it)", said)
+            self.assertIsNone(host.page_test_advice(["v3/web/old.js"], Path(folder)))
+            self.assertIsNone(host.page_test_advice(["v3/crates/a.rs"], Path(folder)))
 
 if __name__ == "__main__":
     unittest.main()
