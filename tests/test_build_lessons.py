@@ -716,8 +716,31 @@ class AnswerTests(unittest.TestCase):
         item = next(item for item in self.broker.work.values() if item["task_id"] == "task-owner-1")
         item["provenance"] = {"origin": "webagent", "session_id": "chat-a", "session_name": "Old title"}
         self.answer("wrong", "It names a rule that is gone.")
+        self.broker._lessons_upkeep()
         self.broker.work.clear()
         self.many("wrong", 1, session="chat-a", start=5)  # the same chat, named by its id
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+
+    def test_a_taken_over_task_leaves_each_report_with_the_chat_that_sent_it(self):
+        item = next(item for item in self.broker.work.values() if item["task_id"] == "task-owner-1")
+        item["provenance"] = {"origin": "webagent", "session_id": "chat-a", "session_name": "First"}
+        self.broker.lessons_flag({"action": "lesson_flag", "task_id": "task-owner-1", "lesson_id": "check-label",
+                                  "reason": "It names a rule that is gone.", "proof": "error:rule not found"}, self.owner, "w1")
+        host.record_owner(item, "takeover", self.owner, "chat-b")
+        item["provenance"] = {"origin": "webagent", "session_id": "chat-b", "session_name": "Second"}
+        self.answer("helped")  # the new owner reports too, and the old report stays the first chat's
+        self.many("wrong", 1, session="chat-a", start=5)
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        self.answer("wrong", "It names a rule that is gone.")
+        self.assertEqual([row[1] for row in self.broker._lessons_upkeep()], ["wrong"])  # two chats on one task
+
+    def test_an_id_told_after_the_report_joins_the_chats_reports(self):
+        item = next(item for item in self.broker.work.values() if item["task_id"] == "task-owner-1")
+        item.update(provenance={"origin": "operator"}, summary="[origin=codex; session=Fix menu] x")
+        self.answer("wrong", "It names a rule that is gone.")
+        self.assertEqual(self.broker._lessons_upkeep(), [])
+        item["session_details"] = {"id": "abc"}
+        self.many("wrong", 1, session="abc", start=5)
         self.assertEqual(self.broker._lessons_upkeep(), [])
 
     def test_one_brought_back_stays_and_its_old_answers_no_longer_count(self):

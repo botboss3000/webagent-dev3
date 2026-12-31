@@ -1119,6 +1119,10 @@ def session_identity(item):
     own=session_details(item).get("id") if provenance.get("origin")=="operator" else provenance.get("session_id")
     return str(own) if own else task_session(item)
 
+def report_owner(item):
+    """(the owning chat's lasting id, since when it owns the task): lessons.Store.remember_reporters."""
+    return session_identity(item),max((entry["at"] for entry in item.get("owner_history")or() if entry.get("event")=="takeover"),default=0)
+
 def refresh_session_names(work, session_id, name):
     """Copy a chat's current title onto every task it owns; a chat titled after begin stops showing as unknown."""
     if not session_id or not name:return 0
@@ -19376,7 +19380,7 @@ class Broker:
             clean[row["lesson_id"]] = (row["answer"], scrub(reason.strip(), secrets)[:500])
         with self.lock:
             item = self._lessons_task(args.get("task_id"), trusted, workspace)
-            task_id, session, chat = item["task_id"], task_session(item) or item["task_id"], session_identity(item)
+            task_id, session, owner = item["task_id"], task_session(item) or item["task_id"], report_owner(item)
         store = self._lessons_store(timeout=2.0)
         never = [lesson_id for lesson_id in clean if not store.was_shown(task_id, lesson_id)]
         if never:
@@ -19386,7 +19390,7 @@ class Broker:
             store.answer(task_id, session, [(lesson_id, module.rule_digest(lessons[lesson_id]) if lesson_id in lessons else "",
                                              answer, reason) for lesson_id, (answer, reason) in clean.items()],
                          scrub(missing.strip(), secrets)[:500])
-            store.remember_reporters({task_id: chat})
+            store.remember_reporters({task_id: owner})
         left = store.unanswered(task_id).get(task_id, [])
         return {"ok": True, "task_id": task_id, "saved": len(clean),
                 "to_answer": [{"id": lesson_id, "hint": lessons[lesson_id]["hint"]} for lesson_id in left if lesson_id in lessons]}
@@ -19432,14 +19436,14 @@ class Broker:
                     raise ValueError("A closed task can flag a lesson only within 90 days")
             if proof_job is not None and proof_job.get("task_id") != task_id:
                 raise ValueError("The job named as proof does not belong to that task")
-            session, chat = task_session(item) or "", session_identity(item)
+            session, owner = task_session(item) or "", report_owner(item)
         try:
             store = self._lessons_store(timeout=2.0)
             if not store.was_shown(task_id, lesson_id):
                 raise ValueError("That task was never shown that lesson")
             digest = store.shown_digest(task_id, lesson_id) or ""
             flag = store.flag(task_id, lesson_id, digest, session, reason, proof)
-            store.remember_reporters({task_id: chat})
+            store.remember_reporters({task_id: owner})
         except module.LessonError as error:
             raise ValueError(str(error))
         return {"ok": True, "task_id": task_id, "flag": flag}
@@ -19496,7 +19500,7 @@ class Broker:
 
     def _lessons_counts(self, store, lessons):
         """Store.answer_counts with two reports of one chat counted once, whatever its title was each time."""
-        store.remember_reporters({item.get("task_id"): session_identity(item) for item in list(self.work.values())})
+        store.remember_reporters({item.get("task_id"): report_owner(item) for item in list(self.work.values())})
         return store.answer_counts(lessons)
 
     def _lessons_upkeep(self):

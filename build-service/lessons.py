@@ -534,7 +534,10 @@ CREATE TABLE IF NOT EXISTS answers (
   task_id TEXT NOT NULL, lesson_id TEXT NOT NULL, rule TEXT NOT NULL, answer TEXT NOT NULL,
   reason TEXT NOT NULL DEFAULT '', session TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (task_id, lesson_id)
 );
-CREATE TABLE IF NOT EXISTS reporters (task_id TEXT PRIMARY KEY, chat TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reporters (task_id TEXT PRIMARY KEY, chat TEXT NOT NULL); -- read only, until report_chats knows the report
+CREATE TABLE IF NOT EXISTS report_chats (
+  kind TEXT NOT NULL, task_id TEXT NOT NULL, lesson_id TEXT NOT NULL, chat TEXT NOT NULL, PRIMARY KEY (kind, task_id, lesson_id)
+);
 CREATE TABLE IF NOT EXISTS missing (task_id TEXT PRIMARY KEY, note TEXT NOT NULL, session TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS auto_retired (
   lesson_id TEXT PRIMARY KEY, kind TEXT NOT NULL, at REAL NOT NULL, restored_at REAL
@@ -602,14 +605,17 @@ class Store:
                            (task_id, missing, session, now))
             db.commit()
 
-    def remember_reporters(self, chats):
-        """Keep the lasting id of the chat behind each task that answered or flagged ({task id: chat id}): the broker
-        forgets a finished task long before its reports."""
+    def remember_reporters(self, owners):
+        """Keep with each answer and flag the lasting id of the chat that sent it: the broker forgets a finished task long
+        before its reports. `owners`: {task id: (chat id, since when that chat owns the task)}. A report from before a
+        takeover stays with the chat that sent it; a later one follows the chat's id, also when that is told afterwards."""
         with contextlib.closing(self._db()) as db:
             db.executescript(SCHEMA)
-            reported = [row["task_id"] for row in db.execute("SELECT task_id FROM answers UNION SELECT task_id FROM flags")]
-            db.executemany("INSERT OR REPLACE INTO reporters(task_id,chat) VALUES(?,?)",
-                           [(task_id, chats[task_id]) for task_id in reported if chats.get(task_id)])
+            reports = db.execute("SELECT 'answer' AS kind, task_id, lesson_id, at FROM answers "
+                                 "UNION ALL SELECT 'flag', task_id, lesson_id, at FROM flags").fetchall()
+            db.executemany("INSERT OR REPLACE INTO report_chats(kind,task_id,lesson_id,chat) VALUES(?,?,?,?)",
+                           [(row["kind"], row["task_id"], row["lesson_id"], owners[row["task_id"]][0]) for row in reports
+                            if row["task_id"] in owners and owners[row["task_id"]][0] and row["at"] > owners[row["task_id"]][1]])
             db.commit()
 
     def unanswered(self, task_id=None, since=0):
@@ -632,7 +638,9 @@ class Store:
         with contextlib.closing(self._db()) as db:
             db.executescript(SCHEMA)
             back = {row["lesson_id"]: row["restored_at"] or 0 for row in db.execute("SELECT * FROM auto_retired")}
-            sessions = {row["task_id"]: row["chat"] for row in db.execute("SELECT * FROM reporters")}
+            chats = {(row["kind"], row["task_id"], row["lesson_id"]): row["chat"] for row in db.execute("SELECT * FROM report_chats")}
+            older = {row["task_id"]: row["chat"] for row in db.execute("SELECT * FROM reporters")}
+            chat = lambda kind, row: chats.get((kind, row["task_id"], row["lesson_id"])) or older.get(row["task_id"])
             by_id = {lesson["id"]: lesson for lesson in lessons}
             for lesson_id in by_id:
                 out[lesson_id], wrong[lesson_id] = dict.fromkeys(ANSWERS, 0), set()
@@ -642,11 +650,11 @@ class Store:
                 if rules.get(own) == row["rule"] and row["at"] > back.get(own, 0):
                     out[own][row["answer"]] += 1
                     if row["answer"] == "wrong":
-                        wrong[own].add(sessions.get(row["task_id"]) or row["session"])
+                        wrong[own].add(chat("answer", row) or row["session"])
             for row in db.execute("SELECT * FROM flags WHERE state!='rejected'"):
                 own = row["lesson_id"]
                 if own in by_id and hint_digest(by_id[own]["hint"]) == row["hint_digest"] and row["at"] > back.get(own, 0):
-                    wrong[own].add(sessions.get(row["task_id"]) or row["session"] or row["task_id"])
+                    wrong[own].add(chat("flag", row) or row["session"] or row["task_id"])
         for lesson_id, sessions in wrong.items():
             out[lesson_id]["wrong_sessions"] = len(sessions)
         return out
@@ -823,6 +831,8 @@ class Store:
                     db.execute("DELETE FROM flags WHERE id=?", (row["id"],))
                     counts["flags"] += 1
             db.execute("DELETE FROM reporters WHERE task_id NOT IN (SELECT task_id FROM answers UNION SELECT task_id FROM flags)")
+            db.execute("DELETE FROM report_chats WHERE (kind, task_id, lesson_id) NOT IN (SELECT 'answer', task_id, lesson_id "
+                       "FROM answers UNION ALL SELECT 'flag', task_id, lesson_id FROM flags)")
             counts["candidates"] = db.execute("DELETE FROM candidates WHERE last_at < ?",
                                               (now - CANDIDATE_DAYS * 86400,)).rowcount
             counts["candidate_seen"] = db.execute("DELETE FROM candidate_seen WHERE at < ?",
