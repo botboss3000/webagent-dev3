@@ -71,8 +71,8 @@ owner's choices; someone who joins later starts from the agent's default mode an
 Config: config/chat/chat-preferences.json -> /chat_common/execution_mode/default_mode and
 /chat_common/execution_mode/confirm_auto_mode affect initial mode/confirmation;
 they never authorize ownership changes. A new chat's mode is, in order: the agent's own chat
-setting (its `chat` overlay's `default_mode`), a default explicitly saved on the agent's Identity
-page (`default_execution_mode_saved`, or any stored default other than the fallback `ask`), the
+setting (its `chat` overlay's `default_mode`), a default explicitly saved on the agent's Modes and
+Models page (`default_execution_mode_saved`, or any stored default other than the fallback `ask`), the
 app-wide `default_mode` above, then the agent's stored default (`new_chat_mode` in
 `crates/modules/chat/host/agent_config.rs`). People without the Mode control are held to the same
 mode. The Default mode menu of the Chat modes card on Modes and Models starts with "App-wide default

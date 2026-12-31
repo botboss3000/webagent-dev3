@@ -25,7 +25,6 @@ const TIPS = {
   leave: 'Leaving an agent removes your access. An owner can add you again',
 };
 
-/** The buttons go in `host` (the card's action column), their notes and the delete form in `below`. */
 /** The agent's entry in the caller's agent list, or in its archived list; null when neither has it. */
 export async function findAgent(request, agentId) {
   for (const query of ['', '?archived=true']) {
@@ -35,6 +34,7 @@ export async function findAgent(request, agentId) {
   return null;
 }
 
+/** The buttons go in `host` (the card's action column), their notes and the delete form in `below`. */
 export async function renderLifecycle(host, below, request, {agentId, trouble = ''}) {
   const base = '/models/agents';
   const find = () => findAgent(request, agentId);
