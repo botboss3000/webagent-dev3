@@ -91,7 +91,9 @@ place" and "Settings for one build".
 Broker test gate: a `host_service_deploy` runs every broker test file that reaches a changed `build-service` module in
 its own phase, `broker_tests`. A passed `python_test` check of the same task on byte-identical inputs that ran every
 gate file replaces that run (`buildctl check --check python_test --python-test gate` runs exactly that set); the
-receipt's `python_gate_choice` says whether the gate ran, was reused or was not needed.
+receipt's `python_gate_choice` says whether the gate ran, was reused or was not needed. When no broker test reaches the
+changed files, that check completes as `not_applicable` instead of failing. A release-when-live order is refused when it is
+given if the task has no check its release could rely on, passed or still on its way (`build-service/README.md` "Release when live").
 
 Broker lock (12-21): requests run only the claim part of housekeeping; the rest runs at most once per
 `scheduler.housekeeping_full_seconds` (30) and on the 60 s tick. The journal's pending index is never rebuilt inside a

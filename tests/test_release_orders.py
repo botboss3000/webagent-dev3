@@ -277,6 +277,137 @@ class InstallReleaseOrderTests(_Base):
         self.assertEqual(1, len(jobs), item.get("install_release_ended"))
         self.assertEqual("python_test", jobs[0]["check_evidence"]["check_task"])
 
+    def order(self, item):
+        return self.call("build_work", {"action": "install_release_order", "task_id": item["task_id"], "tree_hash": item["key"]})
+
+    def checked(self, label, extra=None, **check):
+        """A task with a changed broker file, not installed, and at most one check on its draft."""
+        item = self.begin(label)
+        self.write(item, "build-service/host.py", "changed\n")
+        if extra:
+            self.write(item, extra, "x\n")
+        self.broker.pool = qm.Recorder()
+        self.board = self.broker.scheduler.board = Board()
+        if check:
+            job_id = str(uuid.uuid4())
+            self.broker.jobs[job_id] = {"job_id": job_id, "operation": "check", "status": "completed", "inputs_sha256": self.digest(item),
+                                        "task_id": item["task_id"], "created_at": time.time(), "ownership_id": item["key"],
+                                        "request_key": "check-" + job_id, "check_task": "python_test", **check}
+            item["last_check_job_id"] = job_id
+        return item
+
+    GATE = {"python_test_selection": ["gate"], "python_gate_files": ["test_a"], "python_test_result": {"status": "passed"}}
+
+    def test_an_order_whose_release_would_be_refused_is_refused_at_once(self):
+        """#813, #618: it was accepted, and only the finish after the live install said the check does not count."""
+        part = {**self.GATE, "python_gate_files": [], "python_test_selection": ["tests/test_b.py"]}
+        cases = (("order-no-check", {}, "no check job"), ("order-part", part, "did not run 1 gate file"),
+                 ("order-fmt", {"check_task": "fmt"}, "fmt check is not release evidence"),
+                 ("order-red", {**self.GATE, "status": "failed"}, "failed on these inputs"))
+        with patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+            for label, check, why in cases:
+                with self.subTest(label):
+                    item = self.checked(label, **check)
+                    with self.assertRaisesRegex(ValueError, "nothing was ordered.*" + why) as refusal:
+                        self.order(item)
+                    if label != "order-red":
+                        self.assertIn("--check python_test --python-test gate", str(refusal.exception))
+                    self.assertNotIn("install_release", item)
+                    self.write(item, "build-service/host.py", "still editable\n")
+
+    def test_a_passed_gate_is_enough_for_an_order_before_the_install(self):
+        item = self.checked("order-gate-before", **self.GATE)
+        with patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+            self.assertEqual("pending", self.order(item)["install_release"])
+
+    def live(self, item):
+        """The task's install is live and settled."""
+        self.root = Path(tempfile.mkdtemp())
+        config = patch.dict(host.CONFIG, {"install_root": str(self.root), "service_dir": str(self.root / "rel-new")})
+        config.start()
+        self.addCleanup(config.stop)
+        self.installed(item)
+        self.broker._install_release_pass()
+        self.settle(item)
+
+    def test_an_order_waits_for_its_running_gate_but_not_for_ever(self):
+        item = self.checked("order-gate-running", status="running", python_test_selection=["gate"])
+        with patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+            reply = self.order(item)
+        self.assertEqual(item["last_check_job_id"], reply["waits_for_check"])
+        self.assertIn("is still running", reply["note"])
+        self.live(item)
+        self.broker._install_release_pass()
+        self.assertEqual(("pending", []), (item["install_release"]["state"], self.notes(item)))
+        item["install_release"]["check_wait_since"] -= host.INSTALL_RELEASE_CHECK_SECONDS + 1
+        self.broker._install_release_pass()
+        self.ended(item, "is running", editable=False)
+
+    def test_an_order_on_a_passed_gate_does_not_wait_for_another_check(self):
+        item = self.checked("order-passed-and-running", **self.GATE)
+        gate = self.broker.jobs[item["last_check_job_id"]]
+        self.broker.jobs["other"] = {**gate, "job_id": "other", "check_task": "check", "status": "running", "created_at": time.time() + 1}
+        with patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+            self.assertNotIn("waits_for_check", self.order(item))
+        self.live(item)
+        with patch.object(self.broker, "_install_release_submit") as sent:
+            self.broker._install_release_pass()
+        sent.assert_called_once()
+
+    def test_a_running_check_that_can_never_count_does_not_carry_an_order(self):
+        """The audit of #813: the kind of a running check says nothing about what the task changes."""
+        running = {"status": "running"}
+        ui = {**running, "check_task": "ui_test"}
+        cases = (("order-run-part", {**running, "python_test_selection": ["tests/test_b.py"]}, None, "did not run 1 gate file"),
+                 ("order-run-app", {**running, "python_test_selection": ["gate"]}, "web/x.css", "only for a release of nothing but"),
+                 ("order-run-ui-named", {**ui, "ui_test_selection": ["v3/web/a.browser.test.mjs"]}, None, "partial or probe"),
+                 ("order-run-ui-rust", ui, "src/order.rs", "does not cover the Rust files"),
+                 ("order-run-fmt", {**running, "check_task": "fmt"}, None, "fmt check is not release evidence"))
+        for label, check, extra, why in cases:
+            with self.subTest(label), patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+                item = self.checked(label, extra=extra, **check)
+                with self.assertRaisesRegex(ValueError, "nothing was ordered.*" + why):
+                    self.order(item)
+                self.assertNotIn("install_release", item)
+
+    def test_a_running_check_of_another_kind_does_not_hide_a_failed_one(self):
+        item = self.checked("order-red-and-running", **{**self.GATE, "status": "failed"})
+        failed = self.broker.jobs[item["last_check_job_id"]]
+        self.broker.jobs["other"] = {**failed, "job_id": "other", "check_task": "test", "status": "running", "created_at": time.time() + 1}
+        with patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+            with self.assertRaisesRegex(ValueError, "nothing was ordered.*" + failed["job_id"][:8] + ".*failed on these inputs"):
+                self.order(item)
+            # The same gate run again may still turn it green.
+            self.broker.jobs["other"].update(check_task="python_test")
+            self.assertEqual("other", self.order(item)["waits_for_check"])
+
+    def test_running_checks_that_count_once_they_pass_carry_an_order(self):
+        for label, check in (("order-run-test", {"check_task": "test"}), ("order-run-check", {"check_task": "check"}),
+                             ("order-run-ui", {"check_task": "ui_test"}),
+                             ("order-run-combined", {"check_task": "combined", "core_part_required": True,
+                                                     "check_parts": ["compile:default", "compile:core"]})):
+            with self.subTest(label), patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+                item = self.checked(label, status="queued", **check)
+                self.assertEqual(item["last_check_job_id"], self.order(item)["waits_for_check"])
+
+    def test_a_gate_without_any_test_to_run_counts_like_the_releases_own(self):
+        """#813: the release of these files runs no broker test either."""
+        for label, gate, accepted in (("order-none", [], True), ("order-some", ["test_a"], False)):
+            with self.subTest(label), patch.object(host, "broker_gate_tests", return_value=gate):
+                item = self.checked(label, python_test_selection=["gate"], python_gate_files=[],
+                                    python_test_result={"status": "not_applicable"})
+                if accepted:
+                    self.assertEqual("pending", self.order(item)["install_release"])
+                else:
+                    with self.assertRaisesRegex(ValueError, "nothing was ordered"):
+                        self.order(item)
+
+    def test_a_new_broker_file_counts_as_broker_only_before_its_install(self):
+        self.assertFalse(self.broker.in_host_scope("v3/build-service/brand_new.py"))
+        self.assertTrue(self.broker.in_host_scope("v3/build-service/brand_new.py", True))
+        for name in ("deploy.py", "production.py", "local_models_relay.py"):
+            self.assertFalse(self.broker.in_host_scope("v3/build-service/" + name, True), name)
+
     def test_a_release_since_the_order_is_merged_in_before_the_broker_files_are_judged(self):
         """The ordered draft keeps its old base, so judged alone it would seem to undo the other release."""
         item = self.gated("order-gate-moved")
@@ -284,7 +415,7 @@ class InstallReleaseOrderTests(_Base):
         name = next(n for n in sorted(live) if n.startswith("v3/") and not n.endswith("README.md"))
         live[name] = (live[name][0], b"released by another task\n")
         blob, seen = host.release.archive(live, host.context_digest), []
-        def judge(changed, candidate, trusted):
+        def judge(changed, candidate, trusted, to_install=False):
             seen.append((list(changed), host.release.entries(candidate, host.context_digest)[name][1]))
             return False
         with patch.object(self.broker, "_current_release_blob", return_value=blob), \

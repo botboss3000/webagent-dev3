@@ -58,6 +58,27 @@ class ProgressDetailTest(unittest.TestCase):
         self.assertEqual(detail["totals"]["slowest"][0], {"name": "optimized compile", "seconds": 300})
         self.assertIsNone(detail["waiting"])
 
+    def test_a_python_test_check_shows_its_own_stage_not_the_rust_ones(self):
+        """#833: every kind of check shared one history, so a passed Python check listed Rust stages as TBD."""
+        def check(kind, number, phases, steps=()):
+            at = number * 1000
+            return {"job_id": f"{kind}{number}", "operation": "check", "check_task": kind, "status": "completed", "started_at": at,
+                    "created_at": at, "finished_at": at + 300, "execution_history": [
+                        {"phase": p, "started_at": at + 5, "elapsed_seconds": 200} for p in steps],
+                    "phase_history": [{"phase": "checking_source", "at": at}, *({"phase": p, "at": at + 10} for p in phases),
+                                      {"phase": "finished", "at": at + 300}]}
+        jobs = [check("test", n, (), ("dependency", "compile_test", "test")) for n in range(6)]
+        jobs += [check("python_test", n, ("broker_tests",)) for n in range(10, 16)]
+        baselines = host.stage_baselines(jobs)
+        shown = host.job_progress(jobs[-1], baselines, 10 ** 6)
+        self.assertEqual("check/python_test", shown["class"])
+        self.assertEqual([("broker tests", 290, [290, 290])], [(s["stage"], s["seconds"], s["normal"]) for s in shown["finished_stages"]])
+        self.assertEqual([], shown["upcoming_stages"])
+        running = {**jobs[-1], "status": "running", "finished_at": None, "phase_history": jobs[-1]["phase_history"][:1]}
+        self.assertEqual(["broker tests"], [s["stage"] for s in host.job_progress(running, baselines, 15005)["upcoming_stages"]])
+        self.assertEqual("check", host.job_progress(jobs[0], baselines, 10 ** 6)["class"])
+        self.assertEqual(("check/python_test", "check/test"), (host.step_class(jobs[-1]), host.step_class(jobs[0])))
+
     def test_running_step_reports_last_output_line_tests_and_upcoming_steps(self):
         job = {"job_id": "run", "operation": "build_deploy", "status": "running", "created_at": T - 10, "started_at": T,
                "phase_timings": [{"phase": "dependency", "recipe": "cargo-dependencies:rust1.90:fetch-v1", "seconds": 100,

@@ -910,6 +910,8 @@ INSTALL_RELEASE_SETTLE_SECONDS = 60  # README "Release when live": unconfirmed l
 # #790: an install asks its audit gate before it holds the queue (again every 30 s while the audit runs); this long after
 # the last ask it still counts as under way, which covers its front check (_install_under_way).
 INSTALL_ASKED_SECONDS = 900
+# How long a live install's release waits for the task's own check; well under unreleased_limit_seconds, which undoes the install.
+INSTALL_RELEASE_CHECK_SECONDS = 1200
 INSTALL_RELEASE_WORK_SECONDS = 3600  # #2: drain 10+ min, running checks up to 30 min, install and health test
 
 
@@ -5543,7 +5545,7 @@ STEP_PHASES = {"building_api", "checking_source"}
 # ui_test runs early beside a compile too (shown under Background); frontend_tests owns the UI stage.
 STAGE_SKIP = {"engine_metadata", "linked_smoke", "start", "finished", "admitted", "queued_check", "ui_test", None} | STEP_PHASES
 STAGE_ORDER = ["dependencies", "format check", "compile tests", "run tests", "release build", "package release",
-    "UI build and tests", "deploy and health checks"]
+    "broker tests", "UI build and tests", "deploy and health checks"]
 # The dev core-features check runs as a compile_test phase beside the suite (executor CORE_CHECK_RECIPE);
 # it belongs to no stage, so "compile tests" keeps measuring the test compile alone.
 BESIDE_RECIPES = {"engine:rust1.90:compile_test:core-v1"}
@@ -5643,6 +5645,8 @@ def swap_safe_snapshot(root, allowlist, attempts=5, pause=0.2):
 
 def job_class(job):
     """Complexity class from the work actually done: operation, compile or reused artifacts, tests run or reused."""
+    if job.get("operation") == "check" and job.get("check_task") in scheduler_module.RUST_FREE_CHECKS:
+        return "check/" + job["check_task"]  # judged by its own history, never by the Rust checks' stages (#833)
     if job.get("operation") != "build_deploy":
         return job.get("operation")
     timings = [(t.get("phase"), t.get("seconds") or 0) for t in job.get("phase_timings") or []]
@@ -5849,7 +5853,8 @@ def job_progress(job, baselines, now):
     finished, running, upcoming = [], [], []
     for name in order:
         if name not in spans:
-            upcoming.append(row(name))
+            if job.get("status") != "completed":  # a completed job has nothing left to do
+                upcoming.append(row(name))
         elif spans[name][1] is None:
             wait = waited(spans[name][0])
             running.append(row(name, seconds=round(max(0.0, now - spans[name][0] - wait)),
@@ -6032,7 +6037,8 @@ def job_steps(job, now):
 def step_class(job, cls=None):
     """The job's class (job_progress's live class when given), with a check's kind added: a dependency check
     and a full test check run different steps."""
-    return str(cls or job_class(job) or "") + ("/" + str(job.get("check_task")) if job.get("operation") == "check" else "")
+    name, kind = str(cls or job_class(job) or ""), "/" + str(job.get("check_task"))
+    return name + (kind if job.get("operation") == "check" and not name.endswith(kind) else "")
 
 
 def step_baselines(jobs):
@@ -9330,18 +9336,37 @@ class Broker:
                 return {"task_id": item["task_id"], "install_release": order["state"], "deadline": order["deadline"], "repeated": True}
             if item.get("then_release"):
                 raise ValueError("a release-when-passed is pending on this task; cancel it (check-release-cancel) first")
+            # #813, #618: a release the finish would refuse is refused now, not once the install is live.
+            folder = self.work_dir / "trees" / item["key"]
+            blob = self._tree_snapshot(folder)
+            current = context_digest(blob)[0]
+            waits_for = None
+            try:
+                self._check_evidence(item, folder, blob, current, trusted, strict=True, to_install=True)
+            except ValueError as why:
+                try:
+                    waits_for = self._evidence_on_its_way(item, folder, blob, current, trusted)
+                except ValueError as never:
+                    why = never  # the check still running could not count either: its reason says what to run instead
+                if waits_for is None:
+                    raise ValueError("release-when-live refused, nothing was ordered: its release would be refused after the install. "
+                                     + str(why).replace("then finish --if-checked", "then order again"))
             now = time.time()
             order = {"tree": item["key"], "inputs_sha256": self._tree_inputs_digest(self.work_dir / "trees" / item["key"]),
                      "owner": {"user_id": trusted["user_id"], "workspace": workspace, "access_fingerprint": trusted["access_fingerprint"],
                                "session_name": session_name(trusted)},
                      "ownership_epoch": item.get("ownership_epoch"), "state": "pending", "at": now,
                      "deadline": now + self._install_release_deadline_seconds(),
+                     **({"waits_for_check": waits_for["job_id"]} if waits_for else {}),
                      "request_texts": len(args.get("request_texts") or [])}
             item["install_release"] = order
             item.pop("install_release_ended", None)
             self._save_work()
             return {"task_id": item["task_id"], "install_release": "pending", "deadline": order["deadline"],
-                    "note": "The broker finishes this task (--if-checked) once this tree's install is live; edits are refused until then."}
+                    **({"waits_for_check": waits_for["job_id"]} if waits_for else {}),
+                    "note": "The broker finishes this task (--if-checked) once this tree's install is live; edits are refused until then."
+                            + (" Check " + waits_for["job_id"][:8] + " is still " + waits_for["status"] + ": the release needs it to pass."
+                               if waits_for else "")}
 
     def install_release_withdraw(self, args, trusted, workspace):
         """The owner drops its release-when-live order (the install request was refused, withdrawn or never sent)."""
@@ -9596,6 +9621,10 @@ class Broker:
                               "unreleased-limit revert undoes it" % (self._install_release_deadline_seconds() // 60, item.get("task_id")))
                 elif not live:
                     self._save_work()  # keeps live_seen_at across a restart
+                    continue
+                elif ((self.jobs.get(order.get("waits_for_check") or "") or {}).get("status") in ("queued", "running")
+                      and now - order.setdefault("check_wait_since", now) < INSTALL_RELEASE_CHECK_SECONDS):
+                    self._save_work()  # its release needs this check (#813); a finish before it passes is refused for good
                     continue
             if reason is not None:
                 notes.append((item.get("task_id"), self._install_release_end(item, "not released: " + reason)))
@@ -17791,13 +17820,15 @@ class Broker:
     # app images), or (12-23, blocker 17) any top-level broker file the installed broker release carries and no app
     # build or deployment reads (BROKER_APP_INPUTS). The bytes are compared with the installed file in host_source_only;
     # a file never installed (local_models_relay.py, sidekick_bootstrap.py) keeps the full build.
-    def in_host_scope(self,path):
+    # to_install: judged before the task's own install, which brings its new broker files.
+    def in_host_scope(self,path,to_install=False):
         name=path.removeprefix("v3/tests/")
         if path in self.host_source_scope()[1] or (name!=path and "/" not in name and name.startswith("test_") and name.endswith(".py")):
             return True
         broker=path.removeprefix("v3/build-service/")
         if broker==path or "/" in broker or broker in BROKER_APP_INPUTS or broker.endswith(".md"):
             return False
+        if to_install and broker not in HAND_INSTALLED:return True
         installed=Path(CONFIG["service_dir"])/("bootstrap.py" if broker=="install.py" else broker)
         return installed.is_file() and not installed.is_symlink()
 
@@ -17814,7 +17845,7 @@ class Broker:
                 return ("The running broker's "+name+" differs from this task's (an edit or re-merge after broker_install changes the tree; install the current tree_hash again). ")
         return ""
 
-    def host_source_only(self,changed,blob,trusted):
+    def host_source_only(self,changed,blob,trusted,to_install=False):
         # This operator path can publish only already-installed host code and its
         # own docs/tests and paired ownership classifier. Each changed executable
         # must match protected installation. Worker, policy and app changes still build.
@@ -17825,10 +17856,11 @@ class Broker:
         # plugin_deploy, skipping the broker test gate and the helper-drift note); a docs-only change keeps its route.
         broker_change=any(p.startswith("v3/build-service/") for p in changed)
         def in_scope(p):
-            return self.in_host_scope(p) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md"))
+            return self.in_host_scope(p,to_install) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md"))
         if not self.administrator(trusted) or not changed or not all(in_scope(p) for p in changed):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
+        if to_install:return True  # its broker files are not installed yet; finish compares their bytes
         # Every changed broker file (listed or admitted by in_host_scope's installed-file rule) must equal the installed bytes.
         selected=sorted({p.removeprefix("v3/build-service/") for p in changed if p.startswith("v3/build-service/")
                          and "/" not in p.removeprefix("v3/build-service/") and not p.endswith(".md")}|{"host.py"})
@@ -18578,8 +18610,12 @@ class Broker:
                 if targets==["gate"]:
                     targets=broker_gate_tests(root,job.get("changed_paths")or self._task_changed_paths(job))
                     job["python_gate_files"]=targets
-                    if not targets:raise ValueError("No broker test reaches this task's changed build-service files; a release runs no test gate")
-                log=self.python_test_check(job,root,targets,timeout,gate="python_gate_files"in job)
+                self._phase(job,"broker_tests")
+                if targets:log=self.python_test_check(job,root,targets,timeout,gate="python_gate_files"in job)
+                else:
+                    # #813: nothing to run is no failure; a release of these files runs no broker test either.
+                    log="No broker test reaches this task's changed files, so none ran; a release of them runs no broker test gate"
+                    job["python_test_result"]={"status":"not_applicable","tests":[],"ran":0,"new_failures":[],"failing_on_published_too":[]}
             elif self.resources.enabled:
                 if task=="runtime_readability":
                     previous={role:self.runner.inspect(name)for role,name in zip(("api","loop"),TARGETS)}
@@ -18697,7 +18733,7 @@ class Broker:
             job.pop("fmt_written",None)
             if after!=before:status="stale"
             if together is not None:job["started_at"]=together["started_at"]
-            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"+("; passed together with "+", ".join(job["check_group"]["with"])if together is not None else"")if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
+            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"+("; no broker test applies, none ran"if(job.get("python_test_result")or{}).get("status")=="not_applicable"else"")+("; passed together with "+", ".join(job["check_group"]["with"])if together is not None else"")if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
             if status=="cancelled"and self._audit_sent_back(job):
                 job.update(reason=log,audit_gate=job["audit_send_back"],ended_by_audit=True)
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
@@ -23449,211 +23485,12 @@ class Broker:
                                          + expected[:12] + ") and changes " + (", ".join(paths[:20]) or "no files")
                                          + " against its base. Restore any path that is not yours, then review and"
                                          + " finish with the new digest.")
-                    check_evidence = None
-                    # evidence_choice on the receipt and in the reply says which check evidence was used or why none was
-                    # (12-21: root-split-a1 lost its check=test evidence to a moved import and could not merge, with no word
-                    # why). if_checked true refuses as before; omitted by an in-app caller it is on but soft: matching
+                    # if_checked true refuses as before; omitted by an in-app caller it is on but soft: matching
                     # evidence is used, otherwise the release still queues and the reason is recorded.
+                    check_evidence, evidence_choice = self._check_evidence(
+                        item, folder, task_blob, current, trusted, strict=args.get("if_checked") is True,
+                        soft="if_checked" not in args and not trusted.get("local_caller"))
                     strict = args.get("if_checked") is True
-                    soft = "if_checked" not in args and not trusted.get("local_caller")
-                    def refused(detail, next_step):
-                        raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
-                    broker_only = []  # [whether this release is only installed broker files], worked out once when asked
-                    def only_installed_broker_files():
-                        """Judged on the draft merged onto the live source, as the release plan does: an ordered draft keeps its
-                        old base (#611), so beside another task's release since then the raw draft looks like it undoes it."""
-                        if not broker_only:
-                            try:
-                                merged, merged_changed = release.candidate((folder / "baseline.tar").read_bytes(), task_blob,
-                                                                           self._current_release_blob(), context_digest, allow_empty=True)
-                                broker_only.append(self.host_source_only(merged_changed, merged, trusted))
-                            except release.SourceConflict:
-                                broker_only.append(True)  # finish reports this conflict itself, before any job exists
-                            except ValueError:
-                                broker_only.append(self.host_source_only(planned, task_blob, trusted))
-                        return broker_only[0]
-                    def qualify(check_job):
-                        """Raise ValueError when check_job is not valid release evidence for these inputs."""
-                        if check_job.get("status") != "completed":
-                            refused("check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
-                                    "Wait for it or fix it, then run the check again for these inputs.")
-                        if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
-                            refused("check evidence not used: inputs changed after check " + str(check_job.get("job_id"))[:8] + " ("
-                                    + self._check_inputs_diff(check_job, folder, task_blob) + ").",
-                                    "Run check again on these inputs, then finish --if-checked.")
-                        if check_job.get("check_source") == "published" or check_job.get("probe"):
-                            refused("a published-source probe check is never release evidence.", "Run check on the task draft.")
-                        task_kind = check_job.get("check_task")
-                        if task_kind == "test":
-                            if (check_job.get("rust_tests") or {}).get("status") != "passed":
-                                refused("check=test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
-                        elif task_kind == "check":
-                            # The lighter merge route (README "Merged releases"): a passed default or live compile check
-                            # on these exact inputs; a merged build still runs the whole suite.
-                            if check_job.get("feature_profile") not in (None, "default", "live"):
-                                refused("a "+str(check_job.get("feature_profile"))+"-profile compile check is not release evidence.", "Run check=check (default or live) or check=test on these inputs.")
-                            if check_job.get("tests_compiled") is not True:
-                                refused("this compile check did not build test targets (it ran before compile checks did).",
-                                        "Run check=check again on these inputs, then finish --if-checked.")
-                        elif task_kind == "combined":
-                            # README "Combined checks": a passed compile part that built test code gives the compile
-                            # route; test parts are filtered, so never release evidence (as a filtered check=test).
-                            if not any(row.get("part") in ("compile:default", "compile:live") and row.get("status") in ("passed", "reused")
-                                       and row.get("tests_compiled") is True for row in check_job.get("check_parts_result") or []):
-                                refused("this combined check has no passed compile part that built test code.",
-                                        "Add compile:default (or compile:live) to the parts, run it on these inputs, then finish --if-checked.")
-                            # The release also runs the core-features check (the root without server-bins; 12-21: AA1's
-                            # combined check passed and its release failed there). Combined checks created before this
-                            # rule (no core_part_required) stay valid; the release still runs the core check itself.
-                            if check_job.get("core_part_required") and not any(
-                                    row.get("part") == "compile:core" and row.get("status") in ("passed", "reused")
-                                    for row in check_job.get("check_parts_result") or []):
-                                refused("this combined check has no passed compile:core part; the release runs the core-features "
-                                        "check (the root without server-bins) and the evidence must cover it.",
-                                        "Add --part compile:core, run the check on these inputs, then finish --if-checked.")
-                        elif task_kind == "ui_test":
-                            ui = check_job.get("ui_test_result") or {}
-                            if ui.get("partial") or ui.get("probe"):
-                                refused("a partial or probe ui_test check is not release evidence.", "Run a full check=ui_test on these inputs.")
-                            if ui.get("status") not in {"passed", "passed_with_waivers"}:
-                                refused("check=ui_test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
-                        elif task_kind == "python_test":
-                            # #618: a release of only installed broker files compiles nothing; its own gate is these tests.
-                            if not only_installed_broker_files():
-                                refused("a python_test check is release evidence only for a release of nothing but installed broker files.",
-                                        "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
-                            gate, why = self._gate_check({"task_id": task_id, "inputs_sha256": current},
-                                                         broker_gate_tests(folder, planned), [check_job])
-                            if gate is None:
-                                refused(why + ".", "Run check=python_test with python_test gate on these inputs, then finish --if-checked.")
-                        else:
-                            refused(str(task_kind or "this") + " check is not release evidence.", "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
-                    # The strongest valid check on these inputs (12-22: a small check after a full one no longer throws the
-                    # full one away). Rank: check=test, full ui_test, then compile checks; newest first within a rank. With
-                    # none valid, the latest check's own refusal is the reason, as before.
-                    rank = {"test": 0, "ui_test": 1, "combined": 2, "check": 3}
-                    latest = self.jobs.get(item.get("last_check_job_id") or "")
-                    own = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("ownership_id") == item.get("key")
-                           and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))]
-                    if latest is not None and latest not in own:
-                        own.append(latest)
-                    # A check that ran only the affected tests stands behind a full suite or full ui_test.
-                    affected_only = lambda j: (j.get("affected_tests") or {}).get("scope") == "affected"
-                    own.sort(key=lambda j: (1.5 if affected_only(j) else rank.get(j.get("check_task"), 9), -(j.get("created_at") or 0)))
-                    # A passed page-test check proves the pages, not Rust: with Rust files changed it is skipped here, so a
-                    # valid compile or test check can still qualify (review 12-22).
-                    own_base = (folder / "baseline.tar").read_bytes()
-                    _, planned = self._finish_candidate(own_base, task_blob, own_base)
-                    rust_changed = any(scheduler_module.rust_path(p) for p in planned)
-                    def red(j):
-                        """A test or page result that failed on exactly these inputs (a stopped check is neither red nor
-                        green, and a setup or infrastructure failure that named no failing test is not red: only input-drift and authority,
-                        never contract, the catch-all a clippy or unmarked compile error falls to, nor dependency, which a
-                        change's own new crate can cause)."""
-                        ui = j.get("ui_test_result") or {}
-                        if empty_filters_only(j):
-                            return False
-                        return (j.get("status") not in ("cancelled", "stale", "interrupted")
-                                and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
-                                and ((j.get("status") == "failed" and not check_stopped_before_work(j)
-                                      and not (j.get("failure_kind") in ("input-drift", "authority") and not j.get("failing_tests")))
-                                     or (j.get("rust_tests") or {}).get("status") == "failed"
-                                     or (j.get("check_task") == "ui_test" and ui.get("status") == "failed")
-                                     or any(r.get("status") == "failed" for r in j.get("check_parts_result") or [])))
-                    red_check = None  # a check that failed on exactly these inputs: such a release never merges
-                    try:
-                        if not latest and not own:
-                            refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
-                        # #420: per check kind, a red result on these inputs blocks only when it is newer than that kind's
-                        # newest pass (a ui_test pass counts only as a full selection); a newer red still wins (review 12-22).
-                        def green(j):
-                            if red(j):
-                                return False
-                            try:
-                                qualify(j)
-                            except ValueError:
-                                return False
-                            return True
-                        def wider(passed, failed):
-                            """A pass's selection covers the failure's: a full run (none) covers any; lists by superset;
-                            anything else only when equal. Unknown shapes do not cover."""
-                            if not passed:
-                                return True
-                            if not failed:
-                                return False
-                            if isinstance(passed, (list, tuple)) and isinstance(failed, (list, tuple)):
-                                try:
-                                    return set(map(str, passed)) >= set(map(str, failed))
-                                except TypeError:
-                                    return False
-                            return passed == failed
-
-                        def covers(passed, failed):
-                            """Review 12-23: a lighter pass (fewer parts or a narrower test selection) never hides a failure."""
-                            if passed.get("check_task") != failed.get("check_task"):
-                                return False
-                            if (passed.get("feature_profile") or "default") != (failed.get("feature_profile") or "default"):
-                                return False
-                            try:
-                                if not set(passed.get("check_parts") or ()) >= set(failed.get("check_parts") or ()):
-                                    return False
-                            except TypeError:
-                                return False
-                            if affected_only(passed) and passed["affected_tests"] != failed.get("affected_tests"):
-                                return False
-                            return all(wider(passed.get(key), failed.get(key))
-                                       for key in ("test_filter", "python_test_selection", "ui_test_selection"))
-
-                        passes = [j for j in own if green(j)]
-                        outweighed = [j["job_id"] for j in own if red(j) and any(
-                            (p.get("created_at") or 0) > (j.get("created_at") or 0) and covers(p, j) for p in passes)]
-                        failed_here = sorted((j for j in own if red(j) and j["job_id"] not in outweighed), key=lambda j: -(j.get("created_at") or 0))
-                        if failed_here:
-                            red_check = failed_here[0]["job_id"]
-                            refused("check " + str(failed_here[0].get("job_id"))[:8] + " (" + str(failed_here[0].get("check_task"))
-                                    + ") failed on these inputs.", "Fix the failures and run the check again, then finish --if-checked.")
-                        check_job, first_error = None, None
-                        for candidate_job in own:
-                            if rust_changed and candidate_job.get("check_task") == "ui_test":
-                                if candidate_job is latest or first_error is None and latest is None:
-                                    first_error = ValueError("finish --if-checked refused: a passed ui_test check does not cover the "
-                                                             "Rust files this release changes. Next: run check=test (or a compile check) on these inputs.")
-                                continue
-                            try:
-                                qualify(candidate_job)
-                            except ValueError as why:
-                                if candidate_job is latest or first_error is None and latest is None:
-                                    first_error = why
-                                continue
-                            check_job = candidate_job
-                            break
-                        if check_job is None:
-                            raise first_error or ValueError("finish --if-checked refused: no check on these inputs qualifies.")
-                        task_kind = check_job.get("check_task")
-                        check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
-                                          "route": "compile" if task_kind in ("check", "combined") or affected_only(check_job) else "test",
-                                          **({"tests_compiled": True} if task_kind in ("check", "combined") or affected_only(check_job) else {}),
-                                          **({"affected_tests_only": True} if affected_only(check_job) else {}),
-                                          "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
-                                          **({"passed_together_with": check_job["check_group"]["with"]} if check_job.get("check_group") else {}),
-                                          "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
-                    except ValueError as missing:
-                        if strict:
-                            raise
-                        evidence_choice = {"source": "none",
-                                           "reason": str(missing).replace("finish --if-checked refused: ", "", 1)[:400],
-                                           **({"failed_check": red_check} if red_check else {})}
-                    else:
-                        if strict or soft:
-                            evidence_choice = {"source": "if_checked" if strict else "if_checked_default",
-                                               "job_id": check_job["job_id"], "check_task": check_evidence["check_task"],
-                                               "route": check_evidence["route"],
-                                               # #420: older red checks a newer pass of the same kind outweighed.
-                                               **({"outweighed_failed": outweighed[:10]} if outweighed else {})}
-                        else:
-                            evidence_choice = {"source": "none", "reason": "finish was sent without if_checked; check "
-                                               + check_job["job_id"][:8] + " would have qualified"}
-                            check_evidence = None
                     base_blob = (folder / "baseline.tar").read_bytes()
                     _, changed = self._finish_candidate(base_blob, task_blob, base_blob)
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
@@ -24177,6 +24014,249 @@ class Broker:
             return self.scheduler.waiter_changes(item) if item and item.get("workspace_path") else []
         except (OSError, ValueError, KeyError):
             return []
+
+    def _check_evidence(self, item, folder, task_blob, current, trusted, strict, soft=False, to_install=False, if_passed=None):
+        """The check a release of this draft may rely on (README "Which check finish --if-checked relies on"): (evidence or
+        None, evidence_choice). strict: no usable check raises ValueError, its text the reason and the next step.
+        to_install: asked before the task's broker install (install_release_order), so its broker files count as installed.
+        if_passed: a check still queued or running, judged as if everything it was asked to run had passed."""
+        check_evidence = None
+        # evidence_choice on the receipt and in the reply says which check evidence was used or why none was
+        # (12-21: root-split-a1 lost its check=test evidence to a moved import and could not merge, with no word
+        # why).
+        def refused(detail, next_step):
+            raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
+        broker_only = []  # [whether this release is only installed broker files], worked out once when asked
+        def only_installed_broker_files():
+            """Judged on the draft merged onto the live source, as the release plan does: an ordered draft keeps its
+            old base (#611), so beside another task's release since then the raw draft looks like it undoes it."""
+            if not broker_only:
+                try:
+                    # _finish_candidate: a finish merged these archives before it took the lock.
+                    merged, merged_changed = self._finish_candidate((folder / "baseline.tar").read_bytes(), task_blob,
+                                                                    self._current_release_blob())
+                    broker_only.append(self.host_source_only(merged_changed, merged, trusted, to_install))
+                except release.SourceConflict:
+                    broker_only.append(True)  # finish reports this conflict itself, before any job exists
+                except ValueError:
+                    broker_only.append(self.host_source_only(planned, task_blob, trusted, to_install))
+            return broker_only[0]
+        def usable_check():
+            """The next step that gives this release a check it can rely on."""
+            return ("Run check=python_test with python_tests [\"gate\"] (buildctl check --check python_test --python-test gate) "
+                    "for these inputs, then finish --if-checked." if only_installed_broker_files() else
+                    "Run check=test, a full check=ui_test or check=check for these inputs, then finish --if-checked.")
+        def qualify(check_job):
+            """Raise ValueError when check_job is not valid release evidence for these inputs."""
+            if check_job.get("status") != "completed":
+                refused("check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
+                        "Wait for it or fix it, then run the check again for these inputs.")
+            if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
+                refused("check evidence not used: inputs changed after check " + str(check_job.get("job_id"))[:8] + " ("
+                        + self._check_inputs_diff(check_job, folder, task_blob) + ").",
+                        "Run check again on these inputs, then finish --if-checked.")
+            if check_job.get("check_source") == "published" or check_job.get("probe"):
+                refused("a published-source probe check is never release evidence.", "Run check on the task draft.")
+            task_kind = check_job.get("check_task")
+            if task_kind == "test":
+                if (check_job.get("rust_tests") or {}).get("status") != "passed":
+                    refused("check=test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the failing tests, rerun check=test, then finish --if-checked.")
+            elif task_kind == "check":
+                # The lighter merge route (README "Merged releases"): a passed default or live compile check
+                # on these exact inputs; a merged build still runs the whole suite.
+                if check_job.get("feature_profile") not in (None, "default", "live"):
+                    refused("a "+str(check_job.get("feature_profile"))+"-profile compile check is not release evidence.", "Run check=check (default or live) or check=test on these inputs.")
+                if check_job.get("tests_compiled") is not True:
+                    refused("this compile check did not build test targets (it ran before compile checks did).",
+                            "Run check=check again on these inputs, then finish --if-checked.")
+            elif task_kind == "combined":
+                # README "Combined checks": a passed compile part that built test code gives the compile
+                # route; test parts are filtered, so never release evidence (as a filtered check=test).
+                if not any(row.get("part") in ("compile:default", "compile:live") and row.get("status") in ("passed", "reused")
+                           and row.get("tests_compiled") is True for row in check_job.get("check_parts_result") or []):
+                    refused("this combined check has no passed compile part that built test code.",
+                            "Add compile:default (or compile:live) to the parts, run it on these inputs, then finish --if-checked.")
+                # The release also runs the core-features check (the root without server-bins; 12-21: AA1's
+                # combined check passed and its release failed there). Combined checks created before this
+                # rule (no core_part_required) stay valid; the release still runs the core check itself.
+                if check_job.get("core_part_required") and not any(
+                        row.get("part") == "compile:core" and row.get("status") in ("passed", "reused")
+                        for row in check_job.get("check_parts_result") or []):
+                    refused("this combined check has no passed compile:core part; the release runs the core-features "
+                            "check (the root without server-bins) and the evidence must cover it.",
+                            "Add --part compile:core, run the check on these inputs, then finish --if-checked.")
+            elif task_kind == "ui_test":
+                ui = check_job.get("ui_test_result") or {}
+                if ui.get("partial") or ui.get("probe"):
+                    refused("a partial or probe ui_test check is not release evidence.", "Run a full check=ui_test on these inputs.")
+                if ui.get("status") not in {"passed", "passed_with_waivers"}:
+                    refused("check=ui_test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
+            elif task_kind == "python_test":
+                # #618: a release of only installed broker files compiles nothing; its own gate is these tests.
+                if not only_installed_broker_files():
+                    refused("a python_test check is release evidence only for a release of nothing but installed broker files.",
+                            "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
+                gate_files = broker_gate_tests(folder, planned)
+                if not gate_files and (check_job.get("python_test_result") or {}).get("status") == "not_applicable":
+                    return  # the release's own gate would run nothing either (#813)
+                gate, why = self._gate_check({"task_id": item["task_id"], "inputs_sha256": current}, gate_files, [check_job])
+                if gate is None:
+                    refused(why + ".", usable_check())
+            else:
+                refused(str(task_kind or "this") + " check is not release evidence.", usable_check())
+        # The strongest valid check on these inputs (12-22: a small check after a full one no longer throws the
+        # full one away). Rank: check=test, full ui_test, then compile checks; newest first within a rank. With
+        # none valid, the latest check's own refusal is the reason, as before.
+        rank = {"test": 0, "ui_test": 1, "combined": 2, "check": 3}
+        latest = self.jobs.get(item.get("last_check_job_id") or "")
+        own = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("ownership_id") == item.get("key")
+               and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))]
+        if latest is not None and latest not in own:
+            own.append(latest)
+        # A check that ran only the affected tests stands behind a full suite or full ui_test.
+        affected_only = lambda j: (j.get("affected_tests") or {}).get("scope") == "affected"
+        own.sort(key=lambda j: (1.5 if affected_only(j) else rank.get(j.get("check_task"), 9), -(j.get("created_at") or 0)))
+        # A passed page-test check proves the pages, not Rust: with Rust files changed it is skipped here, so a
+        # valid compile or test check can still qualify (review 12-22).
+        own_base = (folder / "baseline.tar").read_bytes()
+        _, planned = self._finish_candidate(own_base, task_blob, own_base)
+        rust_changed = any(scheduler_module.rust_path(p) for p in planned)
+        if if_passed is not None:
+            gate = broker_gate_tests(folder, planned) if if_passed.get("python_test_selection") == ["gate"] else None
+            passed = {**if_passed, "status": "completed", "tests_compiled": True, "rust_tests": {"status": "passed"},
+                      "ui_test_result": {"status": "passed", "partial": bool(if_passed.get("ui_test_selection"))},
+                      "python_test_result": {"status": "not_applicable" if gate == [] else "passed"},
+                      **({"python_gate_files": gate} if gate is not None else {}),
+                      "check_parts_result": [{"part": part, "status": "passed", "tests_compiled": True}
+                                             for part in if_passed.get("check_parts") or ()]}
+            own = [passed if j is if_passed else j for j in own]
+            latest = passed if latest is if_passed else latest
+        def red(j):
+            """A test or page result that failed on exactly these inputs (a stopped check is neither red nor
+            green, and a setup or infrastructure failure that named no failing test is not red: only input-drift and authority,
+            never contract, the catch-all a clippy or unmarked compile error falls to, nor dependency, which a
+            change's own new crate can cause)."""
+            ui = j.get("ui_test_result") or {}
+            if empty_filters_only(j):
+                return False
+            return (j.get("status") not in ("cancelled", "stale", "interrupted")
+                    and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
+                    and ((j.get("status") == "failed" and not check_stopped_before_work(j)
+                          and not (j.get("failure_kind") in ("input-drift", "authority") and not j.get("failing_tests")))
+                         or (j.get("rust_tests") or {}).get("status") == "failed"
+                         or (j.get("check_task") == "ui_test" and ui.get("status") == "failed")
+                         or any(r.get("status") == "failed" for r in j.get("check_parts_result") or [])))
+        red_check = None  # a check that failed on exactly these inputs: such a release never merges
+        try:
+            if not latest and not own:
+                refused("this task has no check job.", usable_check())
+            # #420: per check kind, a red result on these inputs blocks only when it is newer than that kind's
+            # newest pass (a ui_test pass counts only as a full selection); a newer red still wins (review 12-22).
+            def green(j):
+                if red(j):
+                    return False
+                try:
+                    qualify(j)
+                except ValueError:
+                    return False
+                return True
+            def wider(passed, failed):
+                """A pass's selection covers the failure's: a full run (none) covers any; lists by superset;
+                anything else only when equal. Unknown shapes do not cover."""
+                if not passed:
+                    return True
+                if not failed:
+                    return False
+                if isinstance(passed, (list, tuple)) and isinstance(failed, (list, tuple)):
+                    try:
+                        return set(map(str, passed)) >= set(map(str, failed))
+                    except TypeError:
+                        return False
+                return passed == failed
+
+            def covers(passed, failed):
+                """Review 12-23: a lighter pass (fewer parts or a narrower test selection) never hides a failure."""
+                if passed.get("check_task") != failed.get("check_task"):
+                    return False
+                if (passed.get("feature_profile") or "default") != (failed.get("feature_profile") or "default"):
+                    return False
+                try:
+                    if not set(passed.get("check_parts") or ()) >= set(failed.get("check_parts") or ()):
+                        return False
+                except TypeError:
+                    return False
+                if affected_only(passed) and passed["affected_tests"] != failed.get("affected_tests"):
+                    return False
+                return all(wider(passed.get(key), failed.get(key))
+                           for key in ("test_filter", "python_test_selection", "ui_test_selection"))
+
+            passes = [j for j in own if green(j)]
+            outweighed = [j["job_id"] for j in own if red(j) and any(
+                (p.get("created_at") or 0) > (j.get("created_at") or 0) and covers(p, j) for p in passes)]
+            failed_here = sorted((j for j in own if red(j) and j["job_id"] not in outweighed), key=lambda j: -(j.get("created_at") or 0))
+            if failed_here:
+                red_check = failed_here[0]["job_id"]
+                refused("check " + str(failed_here[0].get("job_id"))[:8] + " (" + str(failed_here[0].get("check_task"))
+                        + ") failed on these inputs.", "Fix the failures and run the check again, then finish --if-checked.")
+            check_job, first_error = None, None
+            for candidate_job in own:
+                if rust_changed and candidate_job.get("check_task") == "ui_test":
+                    if candidate_job is latest or first_error is None and latest is None:
+                        first_error = ValueError("finish --if-checked refused: a passed ui_test check does not cover the "
+                                                 "Rust files this release changes. Next: run check=test (or a compile check) on these inputs.")
+                    continue
+                try:
+                    qualify(candidate_job)
+                except ValueError as why:
+                    if candidate_job is latest or first_error is None and latest is None:
+                        first_error = why
+                    continue
+                check_job = candidate_job
+                break
+            if check_job is None:
+                raise first_error or ValueError("finish --if-checked refused: no check on these inputs qualifies.")
+            task_kind = check_job.get("check_task")
+            check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
+                              "route": "compile" if task_kind in ("check", "combined") or affected_only(check_job) else "test",
+                              **({"tests_compiled": True} if task_kind in ("check", "combined") or affected_only(check_job) else {}),
+                              **({"affected_tests_only": True} if affected_only(check_job) else {}),
+                              "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
+                              **({"passed_together_with": check_job["check_group"]["with"]} if check_job.get("check_group") else {}),
+                              "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
+        except ValueError as missing:
+            if strict:
+                raise
+            evidence_choice = {"source": "none",
+                               "reason": str(missing).replace("finish --if-checked refused: ", "", 1)[:400],
+                               **({"failed_check": red_check} if red_check else {})}
+        else:
+            if strict or soft:
+                evidence_choice = {"source": "if_checked" if strict else "if_checked_default",
+                                   "job_id": check_job["job_id"], "check_task": check_evidence["check_task"],
+                                   "route": check_evidence["route"],
+                                   # #420: older red checks a newer pass of the same kind outweighed.
+                                   **({"outweighed_failed": outweighed[:10]} if outweighed else {})}
+            else:
+                evidence_choice = {"source": "none", "reason": "finish was sent without if_checked; check "
+                                   + check_job["job_id"][:8] + " would have qualified"}
+                check_evidence = None
+        return check_evidence, evidence_choice
+
+    def _evidence_on_its_way(self, item, folder, task_blob, current, trusted):
+        """The queued or running check of these inputs that an order before the install may count on: the one the evidence
+        rules accept if it passes. None without such a check; raises their refusal when none of them could ever count."""
+        refusal = None
+        for job in sorted(self.jobs.values(), key=lambda job: -(job.get("created_at") or 0)):
+            if (job.get("operation") == "check" and job.get("ownership_id") == item.get("key") and job.get("status") in ("queued", "running")
+                    and job.get("inputs_sha256") in checked_digests(item, current, job.get("check_task"))):
+                try:
+                    self._check_evidence(item, folder, task_blob, current, trusted, strict=True, to_install=True, if_passed=job)
+                    return job
+                except ValueError as why:
+                    refusal = refusal or why
+        if refusal:
+            raise refusal
+        return None
 
     def _gate_check(self, job, targets, checks=None):
         """A passed python_test check that lets this release skip its broker test gate: same task, byte-identical

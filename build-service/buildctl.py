@@ -583,10 +583,16 @@ PARALLEL_HOLD = 120
 MONITOR_TIMEOUT = 3600
 
 
+def check_passed(job):
+    """Whether a finished check passed: it completed and no result it recorded says failed."""
+    results = [job.get(key) or {} for key in ("rust_tests", "ui_test_result", "python_test_result")]
+    return job.get("status") == "completed" and not any(r.get("status") == "failed" for r in results)
+
+
 def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=time.time, state_root=None, timeout=MONITOR_TIMEOUT):
     """Follow one release and return at the next event its agent should report; relaunch until 0, 1 or 2.
 
-    Exit 0 completed with healthy containers; 1 failed, cancelled, uncertain, interrupted, needs a decision,
+    Exit 0 a passed check, or a release completed with healthy containers; 1 failed, cancelled, uncertain, interrupted, needs a decision,
     or completed unhealthy; 2 no job appeared for the task within timeout; 3 the job queued,
     it started, or a stage finished (a queued job's queue changing, or a long wait, never wakes) (it waits up to PARALLEL_HOLD for a parallel partner to start,
     so 3a and 3b show together); 4 a live step reported nothing for STALL_SECONDS, nothing started after a
@@ -667,18 +673,22 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                                   "reason": _excerpt(job.get("reason"), 400)}, sort_keys=True))
                 state_path.unlink(missing_ok=True)
                 return DECISION_EXIT
-            healthy = None
-            if status == "completed":
+            healthy, check = None, job.get("operation") == "check"  # a check deploys nothing: its own result decides (#833)
+            if status == "completed" and not check:
                 containers = request("v3_build_status", {})["containers"]
                 healthy = all(containers.get(r, {}).get("health") == "healthy" for r in ("api", "loop"))
-            print(json.dumps({"task_id": task_id, "job_id": job_id, "status": status, "healthy": healthy,
+            passed = check_passed({**job, "status": status}) if check else status == "completed" and healthy
+            tests = job.get("python_test_result") or {}
+            print(json.dumps({"task_id": task_id, "job_id": job_id, "status": status,
+                              **({"check": True, "passed": passed} if check else {"healthy": healthy}),
+                              **({"python_tests": {key: tests.get(key) for key in ("status", "ran", "new_failures")}} if tests else {}),
                               "reason": _excerpt(job.get("reason"), 400), "images": job.get("images"),
                               "synchronization": (job.get("synchronization") or {}).get("status")}, sort_keys=True))
             show(progress)
             if failure_excerpt(job):
                 print("\nFailed test output:\n" + failure_excerpt(job), flush=True)
             state_path.unlink(missing_ok=True)
-            return 0 if status == "completed" and healthy else 1
+            return 0 if passed else 1
         finished = sorted(s["stage"] for s in progress.get("finished_stages", []))
         queue = [[a.get("job_id"), a.get("phase")] for a in progress.get("queued_behind") or []]
         current = {"job_id": job_id, "status": status, "finished": finished, "queue": queue,

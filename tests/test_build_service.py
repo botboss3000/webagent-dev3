@@ -2405,6 +2405,20 @@ class FeatureProfileBrokerTests(unittest.TestCase):
                 receipt=self.broker._execute_check(*self.broker.check_runs[failing["job_id"]])
         self.assertEqual(receipt["status"],"failed");self.assertIn("pageerror: Cannot read properties of null",receipt["log_excerpt"])
         self.assertFalse(self.runner.calls);self.assertEqual(item["status"],"open")
+    def test_a_gate_check_without_a_test_to_run_completes_as_not_applicable(self):
+        """#813: it was recorded as failed, and finish then reported a failed check on these inputs."""
+        item=self.begin("gate-none");tree=Path(item["workspace_path"]).parent
+        (Path(item["workspace_path"])/"README.md").write_text("words\n")
+        args={"action":"check","task_id":item["task_id"],"check":"python_test","python_tests":["gate"],"request_id":"gate-none-request",
+              "expected_inputs_sha256":self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree)),"timeout_seconds":30}
+        with patch.object(self.broker,"_start_next"),patch.object(self.broker,"python_test_check")as ran:
+            job=self.broker.jobs[self.call("build_work",args)["job_id"]]
+            with patch.object(fixtures.host,"broker_gate_tests",return_value=[]):
+                receipt=self.broker._execute_check(*self.broker.check_runs[job["job_id"]])
+        ran.assert_not_called()
+        self.assertEqual((receipt["status"],job["python_test_result"]["status"],job["python_test_result"]["ran"]),("completed","not_applicable",0))
+        self.assertIn("none ran",job["reason"]);self.assertNotIn("failure_kind",job)
+        self.assertIn("broker_tests",[row["phase"]for row in job["phase_history"]])
     def test_ui_waivers_accept_the_app_request_id_and_name_bad_fields(self):
         item=self.begin("ui-waiver-request-id")
         test="web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address"

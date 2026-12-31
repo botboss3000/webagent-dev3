@@ -171,7 +171,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    files never do) and fails on a new failure; releases with no broker file
    never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
    2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
-   (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`); the
+   (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`), in the same
+   `broker_tests` phase. When no broker test reaches the changed files it completes with nothing run and
+   `python_test_result.status` `not_applicable`, never as failed (#813). The
    release skips its gate only when a passed check of the same task ran every gate file on byte-identical
    inputs. Otherwise a passed check still counts for the tests that could read nothing that changed since. Gate runs
    use a tree without the app's own files (`GATE_LEFT_OUT`: `src`, `crates`, `web`, `docs`, `abilities`, most of
@@ -380,8 +382,9 @@ the live checkout or containers by hand. All commands below run **on the server*
 
 **Monitoring.** `monitor --task TASK` (or `--job JOB`) polls every 15 s and exits at
 the next thing worth reporting, printing a status line and the stage tables:
-- `0` completed with healthy containers (the job's own receipt must say completed: a terminal progress read
-  over a receipt still queued or running keeps following); `1` failed, cancelled, uncertain,
+- `0` a release completed with healthy containers, or a check that passed (the job's own receipt must say completed: a terminal progress read
+  over a receipt still queued or running keeps following). A check deploys nothing, so container health is neither asked nor
+  printed for it: its result decides (`passed`, and `python_tests` with the outcome and counts, #833); `1` failed, cancelled, uncertain,
   interrupted, needs a decision, or completed unhealthy; `2` no job appeared for
   the task within `--timeout` (default 3600 s).
 - `3` the job queued (naming the task and session it waits behind), it started,
@@ -4542,7 +4545,9 @@ authority with `failing_tests` empty), older or newer than the pass. `contract` 
 unmarked compile error lands) and `dependency` (a change's own new crate can cause it) stay red. `evidence_choice`
 names the check relied on (`job_id`) and any older red checks it outweighed (`outweighed_failed`).
 A passed `python_test` check counts only when the release is nothing but installed broker files (`host_service_deploy`)
-and the check ran every file of the broker test gate on these exact inputs (#618).
+and the check ran every file of the broker test gate on these exact inputs (#618), or no broker test reaches the changed
+files, on the check (`not_applicable`) and on the release alike (#813). A refusal for such a release names the gate check as the next step.
+All of this is `Broker._check_evidence`, which finish and the release-when-live order both ask.
 
 ### Release when live
 
@@ -4556,6 +4561,12 @@ no health test and refuse `--release-when-live`.
 - The order keeps the tree, its input digest, the owner (user, session, access fingerprint), ownership epoch,
   `state: pending`, `at` and a `deadline`. The user's own words (`request_texts`, from work/TASK/request.txt) go to
   the build audit at once, as `buildctl audit --request` does. The draft is frozen (`_then_release_frozen`).
+- The order is refused when its release would be refused for want of a usable check (#813, #618): no order is stored and
+  the draft stays editable (request texts sent with it are kept). `_check_evidence` is asked with the task's broker files
+  counted as installed. A check of these inputs that is still queued or running is enough when the same rules would accept
+  it once it passes (`_evidence_on_its_way`): the reply and the order name it (`waits_for_check`), and once the install is
+  live the release waits for that check, at most `INSTALL_RELEASE_CHECK_SECONDS` (20 min). An order that relies on a passed
+  check never waits. broker-cycle asks for the gate check before it sends the order.
 - The client withdraws it when the request is refused, cancelled, fails its trial, or was never sent. When `host
   wait` reports the request done, broker-cycle sends `install_release_confirm` with the helper's `installed_release`:
   an optional speed-up, never required.

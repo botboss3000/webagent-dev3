@@ -486,6 +486,36 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("follow it with --job check-1", text)
         self.assertIn("check_completed", text)
 
+    def test_a_finished_check_is_judged_by_its_own_result_never_by_the_apps_health(self):
+        """#833: a passed python_test check printed healthy false and exited 1."""
+        passed = {"status": "passed", "ran": 3357, "new_failures": []}
+        for label, job, code in (("passed", {"status": "completed", "python_test_result": passed}, 0),
+                                 ("no test applies", {"status": "completed", "python_test_result": {"status": "not_applicable", "ran": 0}}, 0),
+                                 ("compile only", {"status": "completed"}, 0),
+                                 ("failed", {"status": "failed", "python_test_result": {**passed, "status": "failed"}}, 1),
+                                 ("completed with a failed result", {"status": "completed", "ui_test_result": {"status": "failed"}}, 1),
+                                 ("stale", {"status": "stale", "python_test_result": passed}, 1)):
+            with self.subTest(label):
+                def request(name, arguments):
+                    if name == "v3_build_progress":
+                        return self.progress(status=job["status"])
+                    if name == "v3_worker_job":
+                        return {"job_id": "check-1", "operation": "check", **job}
+                    raise AssertionError(name)  # the containers are never asked about
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(code, client.monitor(None, "check-1", request, lambda _: None, lambda: 0.0, self.state))
+                self.assertNotIn("healthy", out.getvalue())
+                self.assertIn(f'"passed": {"true" if code == 0 else "false"}', out.getvalue())
+
+    def test_an_unhealthy_release_still_exits_one(self):
+        def request(name, arguments):
+            return {"v3_build_progress": self.progress(status="completed"),
+                    "v3_worker_job": {"job_id": "job-1", "operation": "build_deploy", "status": "completed"},
+                    "v3_build_status": {"containers": {"api": {"health": "healthy"}, "loop": {"health": "starting"}}}}[name]
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(1, client.monitor(None, "job-1", request, lambda _: None, lambda: 0.0, self.state))
+        self.assertIn('"healthy": false', out.getvalue())
+
     def test_failed_background_work_wakes_once_with_its_reason(self):
         failed = self.progress(running=[{"stage": "run tests", "id": "3a", "seconds": 60}],
                                background=[{"name": "early UI tests", "status": "failed", "seconds": 250, "needed_by": "5",

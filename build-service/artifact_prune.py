@@ -9,7 +9,8 @@ DONE = {"completed", "cancelled"}
 # Any other phase (rollback capture, container swap, promotion, publication) holds pruning back.
 SAFE_PHASES = {"checking_source","checking_runtime_mounts","verifying_dependency_cache","preparing_ui","checking_ui",
     "preparing_plugins","compiling_plugins","building_api","building_loop","preparing_runtime_base_api",
-    "preparing_runtime_base_loop","preparing_runtime_base_voice","checking_candidate_images","frontend_tests"}
+    "preparing_runtime_base_loop","preparing_runtime_base_voice","checking_candidate_images","frontend_tests",
+    "broker_tests"}
 STALL_WARN = 6*3600
 CONFIG = pathlib.Path("/etc/webagent/development/build-service.json")
 def closeout_grace():
