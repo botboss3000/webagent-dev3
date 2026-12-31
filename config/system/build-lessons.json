@@ -969,6 +969,26 @@
       "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "builds-redraw-place",
+      "hint": "Changing how the Builds page redraws? A redraw that comes on its own uses redraw(), not render(), or it eats a press. Read or set sizes and scroll only after the last list.append, or a scrolled-down reader jumps up. Test with an open card.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/admin/pages/builds/builds.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:33ba8943-13b5-4d79-af7d-31310fce0dc7",
+        "job:c154d349-8b6a-414d-b896-08735abc1272"
+      ],
+      "state": "active",
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
