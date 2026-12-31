@@ -158,7 +158,11 @@ class Helper:
     def __init__(self, release_module, assets, checkout):
         self.release, self.assets, self.checkout = release_module, Path(assets), Path(checkout)
         self.out = self.assets / "live-preview" / "views"
-        self.trees, self.bases, self.served, self.built = {}, {}, (None, None), {}
+        self.trees, self.bases, self.served, self.built = {}, {}, (None, {}), {}
+        self.texts = {}  # one object per distinct content: a draft, its base and the release mostly hold the same files
+
+    def one(self, data):
+        return self.texts.setdefault(data, data)
 
     # ---- reading ----
     def folder(self, top, kept):
@@ -182,7 +186,7 @@ class Helper:
                         found[known] = kept[0][known]
                     else:
                         with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-                            found[known] = stream.read()
+                            found[known] = self.one(stream.read())
                     stats[known] = key
         return found, stats
 
@@ -197,7 +201,7 @@ class Helper:
         with tarfile.open(path) as archive:
             for member in archive:
                 if member.isreg() and (member.name.startswith(ROOTS) or member.name in others):
-                    files[member.name] = archive.extractfile(member).read()
+                    files[member.name] = self.one(archive.extractfile(member).read())
         self.bases[path] = (key, files, set(others))
         return files
 
@@ -210,7 +214,7 @@ class Helper:
             for path in web.rglob("*"):
                 if path.is_file() and not path.is_symlink():
                     name = path.relative_to(web).as_posix()
-                    files["v3/web/" + name] = plain(name, path.read_bytes())
+                    files["v3/web/" + name] = self.one(plain(name, path.read_bytes()))
             self.served = (root.name, files)
         settings, folder = {}, self.checkout / "config/web"
         for path in folder.rglob("*"):
@@ -254,30 +258,39 @@ class Helper:
             return name
         fresh = "%x" % time.time_ns()
         temporary = folder / (fresh + ".new")
-        for path, digest in digests.items():
-            target = temporary / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if name and before.get(path) == digest:
-                try:
-                    os.link(folder / name / path, target)
-                    continue
-                except OSError:
-                    pass
-            target.write_bytes(pages["v3/" + path][1])
-            target.chmod(0o644)
-        for made in (self.out, folder, temporary, *(p for p in temporary.rglob("*") if p.is_dir())):
-            made.chmod(0o755)  # the app reads as another user, whatever this process's umask is
-        os.rename(temporary, folder / fresh)
+        try:
+            for path, digest in digests.items():
+                target = temporary / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if name and before.get(path) == digest:
+                    try:
+                        os.link(folder / name / path, target)
+                        continue
+                    except OSError:
+                        pass
+                target.write_bytes(pages["v3/" + path][1])
+                target.chmod(0o644)
+            for made in (self.out, folder, temporary, *(p for p in temporary.rglob("*") if p.is_dir())):
+                made.chmod(0o755)  # the app reads as another user, whatever this process's umask is
+            os.rename(temporary, folder / fresh)
+        except BaseException:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
         self.built[view] = (fresh, digests)
         return fresh
 
     def tidy(self, views):
         """Remove views nobody uses and copies older than the newest, once pages opened from them had time to load."""
         now = time.time()
+        # The app serves what state.json names. This helper may be new, or its last copy failed: that one stays too.
+        try:
+            served = json.loads((self.out.parent / "state.json").read_text())["views"]
+        except (OSError, ValueError, KeyError):
+            served = {}
         for folder in self.out.iterdir() if self.out.is_dir() else ():
-            newest = self.built.get(folder.name, (None,))[0] if folder.name in views else None
+            kept = {self.built.get(folder.name, (None,))[0], (served.get(folder.name) or {}).get("build")} if folder.name in views else ()
             for copy in list(folder.iterdir()):
-                if copy.name != newest and now - copy.stat().st_mtime > KEEP_BUILD_SECONDS:
+                if copy.name not in kept and now - copy.stat().st_mtime > KEEP_BUILD_SECONDS:
                     shutil.rmtree(copy, ignore_errors=True)
             if folder.name not in views:
                 self.built.pop(folder.name, None)
@@ -313,11 +326,16 @@ class Helper:
                 merged[key] = None if found is None else found[1]
             return merged[key]
 
-        for name, view in plan["views"].items():
-            files, out, groups, misfits = combine(release, tasks, view, merge)
-            views[name] = {"build": self.write(name, release_id, files, release), "left_out": out, "groups": groups,
-                           "misfits": misfits}
-        self.tidy(set(plan["views"]))
+        try:
+            for name, view in plan["views"].items():
+                files, out, groups, misfits = combine(release, tasks, view, merge)
+                views[name] = {"build": self.write(name, release_id, files, release), "left_out": out, "groups": groups,
+                               "misfits": misfits}
+        finally:
+            # Also after a copy that failed (a full disk): old copies go, and so do contents nothing holds any more.
+            self.tidy(set(plan["views"]))
+            held = [files for files, _ in self.trees.values()] + [kept[1] for kept in self.bases.values()] + [self.served[1]]
+            self.texts = {data: data for files in held for data in files.values()}
         return {"release": release_id, "tasks": rows, "views": views}
 
 

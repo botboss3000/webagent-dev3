@@ -263,6 +263,31 @@ class PreviewTests(BrokerCase):
         again.publish(time.time())
         self.assertEqual(json.loads((self.assets / "live-preview/state.json").read_text())["views"], state["views"])
 
+    def test_a_new_helper_that_fails_keeps_the_served_copy_and_leaves_no_half_one(self):
+        preview = self.quiet()
+        self.draft("page-full", {"web/a.js": edit(0, b"one")})
+        self.preview("switch", on=True)
+        state = self.settle(preview)
+        preview.halt()
+        view = state["admins"][self.trusted["user_id"]]
+        copies = self.assets / "live-preview/views" / view
+        served = copies / state["views"][view]["build"]
+        unnamed = copies / "older"
+        unnamed.mkdir()
+        for folder in (served, unnamed):
+            os.utime(folder, (time.time() - 600,) * 2)
+        self.draft("page-full", {"web/a.js": edit(0, b"next")})
+        helper = live.Helper(release, self.assets, self.checkout)  # as after a restart: it made no copy yet
+        plan = preview.plan(time.time())
+        with places.patch.object(Path, "write_bytes", side_effect=OSError("No space left on device")), self.assertRaises(OSError):
+            helper.build(plan)
+        self.assertEqual([served], list(copies.iterdir()))
+        # The next one works; the copy before stays while the state file still names it.
+        made = helper.build(plan)["views"][view]["build"]
+        self.assertEqual({served.name, made}, {folder.name for folder in copies.iterdir()})
+        same = (helper.trees[plan["tasks"][0]["key"]][0]["v3/web/shell/version.js"], helper.served[1]["v3/web/shell/version.js"])
+        self.assertIs(*same)  # equal files are held once
+
     def test_versions_are_labelled_at_begin(self):
         begin = lambda label, **extra: self.call("v3_build_work", {"action": "begin", "task_id": label, "summary": "S",
                                                                    "mode": "isolated", **extra})

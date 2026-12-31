@@ -217,6 +217,23 @@ UI_FOLLOW_SECONDS = 15  # how often a release looks whether another one went liv
 UI_RECIPE_VERSION = 1
 # Loaded into each node --test child of the UI fixture container (NODE_OPTIONS --require): it lists the
 # /candidate paths the fixture read, so a pass is reused while every one of them is byte-identical.
+# A listing with everything below it (`recursive`) counts every folder below as listed: node walks them without calling
+# readdir again, so a new nested file was not seen and an older pass was reused (12-31, component-usage.test.mjs).
+UI_DEEP_CALL = " if (into === listed && rest[0] && rest[0].recursive) deep(target);"
+UI_DEEP_WALK = r"""  const list = fs.readdirSync;
+  const deep = value => {
+    const top = resolve(value);
+    if (!top || !top.startsWith(ROOT)) return;
+    const waiting = [top];
+    while (waiting.length) {
+      const folder = waiting.pop();
+      listed.add(folder);
+      let entries = [];
+      try { entries = list(folder, {withFileTypes: true}); } catch { /* the test's own call reports it */ }
+      for (const entry of entries) if (entry.isDirectory()) waiting.push(path.join(folder, entry.name));
+    }
+  };
+"""
 UI_TRACER = r"""'use strict';
 // Records the /candidate paths one node --test child touches, so the broker can reuse a passing
 // UI fixture while every file it read is unchanged. Only test children record; the runner does not.
@@ -236,10 +253,10 @@ if (process.env.NODE_TEST_CONTEXT && file.startsWith(ROOT)) {
     } catch { return null; }
   };
   const note = (value, into) => { const full = resolve(value); if (full && full.startsWith(ROOT)) into.add(full); };
-  const wrap = (owner, name, into) => {
+""" + UI_DEEP_WALK + r"""  const wrap = (owner, name, into) => {
     const original = owner[name];
     if (typeof original !== 'function') return;
-    const wrapped = function (target, ...rest) { note(target, into); return original.call(this, target, ...rest); };
+    const wrapped = function (target, ...rest) { note(target, into);""" + UI_DEEP_CALL + r""" return original.call(this, target, ...rest); };
     for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(original))) {
       if (key !== 'prototype') Object.defineProperty(wrapped, key, descriptor);
     }
@@ -3737,22 +3754,6 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 left.append(name)
         return left
 
-    def promote_live_ui(self, before, after, changed, base=None):
-        # The app deliberately serves the checkout in live-editing mode.
-        # Once this release is active/healthy, promote only conflict-free UI
-        # before checking served bytes. Final full promotion stays checked.
-        # Live settings moved to config/ (2026-11-20); the old place stays a fallback.
-        settings = next((p for p in (self.source / "config/webapp/app-settings.json",
-                                     self.source / "crates/modules/webapp/app-settings.json") if p.exists()),
-                        self.source / "config/webapp/app-settings.json")
-        try:
-            enabled = json.loads(settings.read_text())["development"]["live_ui_editing"] is True
-        except (OSError, ValueError, KeyError, TypeError):
-            enabled = False
-        if enabled:
-            self.promote_checkout(before, after, [p for p in changed if p.startswith(UI_SOURCE_PREFIXES)], base)
-        return enabled
-
     def checkout_matches(self, blob, changed):
         return release.checkout_matches(self.source, blob, changed, context_digest, standalone=True)
 
@@ -4125,6 +4126,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         os.replace(temporary,store/(key+".json"))
 
     @staticmethod
+    def in_ui_trees(rel):
+        """One of the page folders a test sees, or something in it. The folder itself counts: a test may list all of web/."""
+        return(rel+"/").startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))
+
+    @staticmethod
     def ui_tree_reader(root):
         """(file, folder) readers of one frozen candidate, each path read once: a file's digest ('missing', 'folder') and a
         folder's names. ValueError when a path is unsafe to judge (a symlink or outside the UI trees)."""
@@ -4133,7 +4139,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         # the stamped ones move on any web change (one release-wide version in every module import).
         plain=release.web_unstamper(root/"v3/web")
         def inside(rel):
-            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:raise ValueError("Outside the UI trees")
+            if not Runner.in_ui_trees(rel)or ".."in Path(rel).parts:raise ValueError("Outside the UI trees")
             return root/rel
         @functools.lru_cache(maxsize=None)
         def linked(path):return path!=root and(path.is_symlink()or linked(path.parent))
@@ -4260,7 +4266,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         concurrency=CONFIG.get("scheduler",{}).get("ui_test_concurrency",1)
         serial="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"
         recipe=serial+(":test-concurrency="+str(concurrency)if concurrency!=1 else"")
-        recipe_sha256=hashlib.sha256(canonical({"version":UI_RECIPE_VERSION,"tracer":UI_TRACER,
+        recipe_sha256=hashlib.sha256(canonical({"version":UI_RECIPE_VERSION,
+            # Without the deep listing, which voids only the passes it concerns (trace_key), not those of every test.
+            "tracer":UI_TRACER.replace(UI_DEEP_WALK,"").replace(UI_DEEP_CALL,""),
             "command":release.ui_test_command("/mount",str(image),CONFIG["app_uid"],CONFIG["app_gid"],[],[],1)})).hexdigest()
         environment={"uid":CONFIG["app_uid"],"gid":CONFIG["app_gid"]}
         job=getattr(self.job_context,"job",None)
@@ -4269,10 +4277,14 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         fixtures={};pending=[];reused=[];store=STATE/"ui-test-evidence";trace_store=STATE/"ui-test-traces"
         probe=(job or {}).get("check_source")=="published"
         reader=Runner.ui_tree_reader(Path(root));traces=None
+        def lists_deep(test):
+            files={test,*evidence.get("test_inputs",{}).get(test,{}).get("static_inputs",())}
+            return any(b"recursive"in(Path(root)/rel).read_bytes()for rel in files if rel.endswith((".js",".mjs"))and(Path(root)/rel).is_file())
         def trace_key(test):
             # The policy version too: raising ui_policy.VERSION voids traced passes, whose file lists came from its rules.
             return hashlib.sha256(canonical({"test":test,"image":image,"recipe":serial,"recipe_sha256":recipe_sha256,
-                "environment":environment,"policy":evidence.get("test_inputs",{}).get(test,{}).get("version")})).hexdigest()
+                "environment":environment,"policy":evidence.get("test_inputs",{}).get(test,{}).get("version"),
+                **({"deep_listing":1}if lists_deep(test)else{})})).hexdigest()
         def traced_pass(test):
             # A fixture whose reads the static graph cannot bound is reused only while every
             # file one of its passing runs read (and every folder it listed) is byte-identical.
@@ -4323,7 +4335,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if not isinstance(row,dict)or row.get("unsafe")or not isinstance(row.get("test"),str):continue
                 rel=lambda value:value.removeprefix("/candidate/")
                 # Only the UI trees are mounted: any other /candidate path is absent in every run.
-                mounted=lambda value:isinstance(value,str)and rel(value).startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))
+                mounted=lambda value:isinstance(value,str)and Runner.in_ui_trees(rel(value))
                 files,folders=reads.setdefault(rel(row["test"]),(set(),set()))
                 files.update(rel(p)for p in row.get("touched",())if mounted(p))
                 folders.update(rel(p)for p in row.get("listed",())if mounted(p))
@@ -20204,7 +20216,7 @@ class Broker:
                 elif closed and status == "queued":
                     place = places.get(job["job_id"])
                     state, line = "queued", (1, place or 0)
-                elif closed and not (self.scheduler.failed_release(item) and isinstance(held_place(job), dict)):
+                elif closed and not (isinstance(held_place(job), dict) and self.scheduler.failed_release(item)):
                     continue
                 else:
                     state = ("sent_back" if job.get("ended_by_audit") else "failed") if status == "failed" else "editing"
@@ -25253,7 +25265,6 @@ class Broker:
             job["effects_started"] = True
             self._save(job)
         self.runner.activate_assets(job["job_id"])
-        self.runner.promote_live_ui(self._current_release_blob(), blob, job["changed_paths"], self._task_base(job))
         self._phase(job, "checking_ui")
         self.runner.verify_ui(job["changed_paths"])
         for role, name in zip(("api", "loop"), TARGETS):
@@ -25691,7 +25702,6 @@ class Broker:
                 self._check_health_and_browser(job)
                 self._sync_worker(job)
                 if self.runner.ui_hot_swappable():
-                    self.runner.promote_live_ui(self._current_release_blob(), blob, job.get("changed_paths", ()), self._task_base(job))
                     self._phase(job, "checking_ui")
                     with host_phase(job,"checking_ui"):
                         self.runner.verify_ui(job.get("changed_paths", ()))

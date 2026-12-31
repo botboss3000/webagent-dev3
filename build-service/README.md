@@ -1879,7 +1879,8 @@ process, and neither is the text of the broker's code (until 12-30 any edit ther
 recent 4096 records are kept; the store is rebuildable and safe to delete.
 
 **Traced passes.** For an unresolved fixture the run also records what it read (`UI_TRACER`): every file with its digest
-and every folder it listed. The pass is reused while all of these are identical. `build-jobs/ui-test-traces/` keeps the
+and every folder it listed; a listing with everything below a folder (`recursive`) counts each folder below too,
+so a new nested file ends the reuse. The pass is reused while all of these are identical. `build-jobs/ui-test-traces/` keeps the
 newest 12 such passes of each test (`UI_TRACES_PER_TEST`; 6144 in all, `UI_TRACE_KEEP`), one per version of those files. Until
 12-30 there was one, so each draft's check replaced the pass the live source's next release needed.
 

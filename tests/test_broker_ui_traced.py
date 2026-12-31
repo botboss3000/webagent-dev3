@@ -503,6 +503,64 @@ class HungPageTestFileTests(unittest.TestCase):
             self.assertNotIn("late.test.mjs", failed)
 
 
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class DeepListingTests(unittest.TestCase):
+    def test_a_listing_of_everything_below_a_folder_names_every_folder(self):
+        # 12-31: only the top folder was recorded, so a new nested file left a stale pass in use.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "web/a/b").mkdir(parents=True)
+            (root / "web/c").mkdir()
+            (root / "trace.cjs").write_text(host.UI_TRACER.replace("'/candidate/'", json.dumps(folder + "/"))
+                                            .replace("/tmp/ui-trace", folder + "/traces"))
+            for name, call in (("deep", "{recursive: true}"), ("flat", "{}")):
+                (root / (name + ".test.mjs")).write_text(
+                    "import test from 'node:test';import {readdir} from 'node:fs/promises';"
+                    "test('lists',async()=>{await readdir(" + json.dumps(folder + "/web") + "," + call + ");});")
+            env = {k: v for k, v in os.environ.items() if k != "NODE_TEST_CONTEXT"}
+            subprocess.run(["node", "--test", str(root / "deep.test.mjs"), str(root / "flat.test.mjs")], check=True, capture_output=True,
+                           env={**env, "NODE_OPTIONS": "--require=" + str(root / "trace.cjs")}, timeout=60)
+            listed = {Path(row["test"]).name: {str(Path(p).relative_to(root)) for p in row["listed"]}
+                      for row in (json.loads(p.read_text()) for p in (root / "traces").iterdir())}
+            self.assertEqual({"web", "web/a", "web/a/b", "web/c"}, listed["deep.test.mjs"])
+            self.assertEqual({"web"}, listed["flat.test.mjs"])
+
+    def test_a_new_folder_directly_in_web_ends_the_reuse(self):
+        case = TracedFixtureReuseTests("test_unread_change_reuses_the_traced_pass")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.write({"v3/web/old/a.css": "a{}", "v3/ui/b.test.mjs": "import fs from 'node:fs'; fs.readdirSync(variable,{recursive:true});"})
+        case.trace = {**case.trace, "listed": ["/candidate/v3/web", "/candidate/v3/web/old"]}
+        case.run_tests()
+        self.assertIn("v3/ui/b.test.mjs", case.run_tests()["reused_tests"])
+        case.write({"v3/web/new/bar.css": "b{}"})
+        self.assertIn("v3/ui/b.test.mjs", case.run_tests()["executed_tests"])
+
+    def test_only_tests_that_list_deep_lose_their_older_passes(self):
+        for body, runs in (("fs.readFileSync(variable);", False), ("fs.readdirSync(variable,{recursive:true});", True)):
+            with self.subTest(body=body):
+                case = TracedFixtureReuseTests("test_unread_change_reuses_the_traced_pass")
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.write({"v3/ui/b.test.mjs": "import fs from 'node:fs'; " + body})
+                keys = []
+                record = host.Runner.record_ui_trace
+                with patch.object(host.Runner, "record_ui_trace", lambda store, key, *rest: (keys.append(key), record(store, key, *rest))):
+                    case.run_tests()
+                # The key the broker before this change used: the old tracer text, nothing about listings.
+                old = host.UI_TRACER.replace(host.UI_DEEP_WALK, "").replace(host.UI_DEEP_CALL, "")
+                self.assertNotIn("deep", old)
+                real, asked = host.canonical, []
+                with patch.object(host, "canonical", lambda value: (asked.append(value), real(value))[1]):
+                    case.write({"v3/ui/unrelated.js": "const other=3;"})
+                    self.assertIn("v3/ui/b.test.mjs", case.run_tests()["reused_tests"])
+                tracers = {value["tracer"] for value in asked if isinstance(value, dict) and "tracer" in value}
+                self.assertEqual({old}, tracers)
+                traced = [value for value in asked if isinstance(value, dict) and value.get("test") == "v3/ui/b.test.mjs" and "policy" in value]
+                self.assertTrue(traced and all(("deep_listing" in value) is runs for value in traced))
+                self.assertEqual(1, len(set(keys)))
+
+
 class ParallelFixtureFilesTests(unittest.TestCase):
     def test_serial_recipe_is_unchanged_and_parallel_scales_each_allowance(self):
         serial = host.release.ui_test_command("/m", "img", 1, 2, [], ["v3/ui/a.test.mjs"])
