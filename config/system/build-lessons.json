@@ -414,6 +414,28 @@
       "approved_by": "user",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "removed-key-recheck-live",
+      "hint": "Removing or renaming a tool.json key? Right before finish, rebase and search the current checkout, not only your draft, for the old key: tool files released by others meanwhile still use it and would stop loading.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/abilities/src/tool_definitions.rs",
+        "crates/modules/abilities/src/tool_retention.rs",
+        "build-service/release.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "task:widget-r1",
+        "commit:11cd789cf4d2"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
