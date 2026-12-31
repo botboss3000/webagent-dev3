@@ -27,6 +27,8 @@ export const sameNode = (a, b) => a.node === b.node && a.frame === b.frame && a.
 const idOf = (handle) => `${handle.frame}:${handle.documentGeneration}:${handle.node}`;
 
 const refuse = (text) => new Error(text);
+/** How long a tab whose agent asked the person something is kept for the answer. */
+const ASKED_MS = 120_000;
 
 /**
  * The agent in the browser of worker.js, which hands over: `tabs()`, `newTab()`, `closeTab(entry)`,
@@ -49,6 +51,8 @@ export function createAgent(host) {
   // ── Websites ──
   const rulesOf = (entry) => rules.get(entry.chat) ?? { sites: [], blocked: [] };
   const problemAt = (entry, url) => siteProblem(url, rulesOf(entry));
+  /** Where a tab is, or was before the app was reloaded. */
+  const placeAt = (entry) => entry.kept?.url ?? entry.tab.url();
 
   // A visit is stopped before it is sent. The engine says which frame a visit belongs to just after
   // asking for it, so the request waits for that. A frame inside an allowed page may load unless it
@@ -282,12 +286,17 @@ export function createAgent(host) {
   /** Throws unless the agent may be on the page of `entry` right now. */
   function here(entry) {
     if (entry.tab.isDisposed()) throw refuse('The tab was closed.');
-    const url = entry.tab.url();
+    const url = placeAt(entry);
     const problem = blank(url) ? null : problemAt(entry, url);
     if (problem) throw refuse(`The tab is at a website the agent may not use. ${problem.text}`);
   }
 
-  const about = (entry) => ({ tab: entry.id, url: entry.tab.url().slice(0, 2048), title: entry.tab.title().slice(0, 300) });
+  function about(entry) {
+    const url = placeAt(entry).slice(0, 2048);
+    // A link to this tab names this address (worker.js `visit`).
+    if (!blank(url)) entry.seen = [url, ...(entry.seen ?? []).filter((its) => its !== url)].slice(0, 10);
+    return { tab: entry.id, url, title: (entry.kept?.title ?? entry.tab.title()).slice(0, 300) };
+  }
 
   /** The result of an action, with what the person would have noticed besides. */
   function report(entry, extra = {}) {
@@ -313,12 +322,14 @@ export function createAgent(host) {
     const question = output.dialogs?.findLast(({ kind }) => kind === 'confirm');
     if (!question) return { output };
     entry.question = question;
+    entry.asked = Date.now();
     return { output, ask: { mark: 'question', title: 'The website asks', text: `${siteName(entry.tab.url())}: ${question.message}`, yes: 'Yes', no: 'No' } };
   }
 
-  const ask = (entry, title, why, mark, text = '') => ({
-    ask: { mark, title: title + '?', text: [`On ${siteName(entry.tab.url()) || 'this page'}.`, text && `Text: ${text.slice(0, 300)}`, `You are asked because ${why}.`].filter(Boolean).join('\n\n'), yes: 'Allow once', no: 'Don’t allow' },
-  });
+  function ask(entry, title, why, mark, text = '') {
+    entry.asked = Date.now();
+    return { ask: { mark, title: title + '?', text: [`On ${siteName(entry.tab.url()) || 'this page'}.`, text && `Text: ${text.slice(0, 300)}`, `You are asked because ${why}.`].filter(Boolean).join('\n\n'), yes: 'Allow once', no: 'Don’t allow' } };
+  }
 
   async function open(call, entry) {
     const url = String(call.args.url);
@@ -330,7 +341,7 @@ export function createAgent(host) {
     const site = siteName(url);
     const left = Math.ceil(((tired.get(site) ?? 0) - performance.now()) / 1000);
     if (left > 0) throw refuse(`${site} asked for fewer requests. Wait ${left} seconds before opening it again.`);
-    const unused = !entry && host.tabs().find((item) => !item.chat && !item.navigating && blank(item.tab.url()));
+    const unused = !entry && host.tabs().find((item) => !item.chat && !item.navigating && blank(placeAt(item)));
     const mine = entry || unused || host.newTab();
     take(call, mine);
     acting = mine;
@@ -402,6 +413,8 @@ export function createAgent(host) {
   function take(call, entry) {
     entry.chat = call.session;
     entry.driver = 'agent';
+    entry.mine = false;
+    entry.used = Date.now();
     entry.left = '';
     current.set(call.session, entry);
     if (performance.now() - host.personAt() > PERSON_MS) host.show(entry);
@@ -410,21 +423,21 @@ export function createAgent(host) {
   const mineOf = (session) => host.tabs().filter((entry) => entry.chat === session);
   function pick({ session, args }) {
     const mine = mineOf(session);
-    if (args.tab === undefined) return mine.includes(current.get(session)) ? current.get(session) : mine.at(-1);
+    if (args.tab === undefined) return mine.includes(current.get(session)) ? current.get(session) : mine.toSorted((a, b) => (a.used ?? 0) - (b.used ?? 0)).at(-1);
     const entry = mine.find((item) => item.id === args.tab);
-    if (!entry) throw refuse(`This chat has no tab ${args.tab}; tabs lists the ones it has.`);
+    if (!entry) throw refuse(`This chat has no tab ${args.tab}; tabs lists the ones it has. It may have been closed to make room, or this call reached another window of the app; open the address again.`);
     return entry;
   }
 
   async function act(call, yes) {
     const { session, args } = call;
     if (args.action === 'tabs') {
-      return { output: { tabs: mineOf(session).map((entry) => ({ ...(blank(entry.tab.url()) || !problemAt(entry, entry.tab.url()) ? about(entry) : { tab: entry.id, not_allowed: true }), current: entry === pick({ session, args: {} }) })) } };
+      return { output: { tabs: mineOf(session).map((entry) => ({ ...(blank(placeAt(entry)) || !problemAt(entry, placeAt(entry)) ? about(entry) : { tab: entry.id, not_allowed: true }), current: entry === pick({ session, args: {} }) })) } };
     }
     if (args.action === 'open') return open(call, null);
     const entry = pick(call);
     // Where the person went on by themselves stays theirs.
-    const theirs = entry?.driver === 'person' && !blank(entry.tab.url()) && problemAt(entry, entry.tab.url());
+    const theirs = entry?.driver === 'person' && !blank(placeAt(entry)) && problemAt(entry, placeAt(entry));
     if (args.action === 'navigate') return open(call, theirs ? null : entry);
     if (!entry) throw refuse('This chat has no page open here yet; open one with navigate.');
     if (args.action === 'close') { if (theirs) here(entry); host.closeTab(entry); return { output: { closed: entry.id } }; }
@@ -443,6 +456,12 @@ export function createAgent(host) {
     if (yes === undefined) entry.dialogs = [];
     take(call, entry);
     acting = entry;
+    if (entry.kept) {
+      const site = siteName(entry.kept.url);
+      const { problem } = await host.open(entry, entry.kept.url);
+      if (!entry.tab.isDisposed()) await settle(entry, 3000);
+      if (entry.kept) throw refuse(`${site} could not be opened again${problem ? ` (${problem})` : ''}, so nothing was done.`);
+    }
     return actions[args.action](entry, args, yes);
   }
 
@@ -468,5 +487,8 @@ export function createAgent(host) {
     if (entry?.driver === 'agent') entry.files.push({ name, size });
   }
 
-  return { run, began, mayVisit, offered };
+  /** Whether a call runs in `entry` now, or waits for the person's answer. */
+  const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
+
+  return { run, began, mayVisit, offered, busy };
 }

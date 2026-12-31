@@ -23,6 +23,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Starting, watching and ending the worker | `client.js` |
 | The agent's calls: fetching them, asking the person, sending results | `agent-link.js`, once for the whole app |
 | Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
+| Which tab a link means, which one closes to make room, what is kept of them | `tabs.js` in the worker |
 | Asking a website for its files | The server: a web page may not read other websites, so each request goes through `crates/modules/browser/relay` |
 
 The relay passes answers on unread and as the website packed them. It keeps nothing and does not log addresses.
@@ -68,9 +69,26 @@ checked like a `hop`:
 
 ### A link to it
 
-Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (`page-link.js`): `/app?tab=agents&agent=<id>&agentView=browser&page=<address>`. The agent puts it in
-its reply. Pressed in the app, it shows the open tab with that address in the same window. In a new window or on another device, which has a
-browser of its own, it opens the address there, without the first one's sign-ins. Only `http` and `https` addresses are opened.
+Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (`page-link.js`):
+`/app?tab=agents&agent=<id>&agentView=browser&pageChat=<chat>&pageTab=<tab>&page=<address>`. The agent puts it in
+its reply. Pressed in the app, it shows that tab in the same window, also when the tab has gone on to another page. When the tab is closed, in a new
+window or on another device, which has a browser of its own, it opens the address, without the first one's sign-ins. Only `http` and `https` addresses are opened.
+
+### Tabs
+
+- All chats with an agent share its one browser: the same cookies and sign-ins, at most 20 tabs. Each chat has its own tabs, and an agent uses only
+  those of its chat. The person sees and may use them all; what they press or open there is theirs, and on a website the agent may not use it sees nothing.
+- The page shows the tabs of one chat, or those the person opened. A menu leads to the others. Going to another chat brings that chat's tabs
+  forward. The view does not change to the agent's tab within 10 seconds of the person using the browser, nor for a chat they are not in.
+- When all 20 are in use, the agent's tab that was unused for longest closes, never one that shows, that the person opened or acted in last, or in which a question waits.
+- At most 6 tabs have their page loaded: the engine has room for 8 pages and needs one to change websites. The tab unused for longest sleeps, the agent's
+  before the person's, and loads its page again when it is selected or the agent uses it; what was typed there is gone.
+- Each app window has its own tabs, also when several are open; a new window starts with those of the window that changed last. A window's tabs are
+  forgotten 30 days after it last changed them.
+- After a reload of the app all tabs are back (`tabs.js`). The one that showed opens by itself, the others when they are selected. After a website broke
+  the browser, or when a page had not finished loading, the person opens it with Reload. A page that then fails or is stopped keeps its address, so Reload tries it again. Back and Forward start afresh.
+- The calls of one chat run one after another; other chats go on while one waits for the person's answer. Questions show one at a time and name the
+  chat when it is another one. A call that waited 30 seconds behind another of its chat is not done, and the agent is told so.
 
 ### Websites
 
@@ -88,8 +106,6 @@ presses it unless its website is allowed. On an agent that somebody else owns, t
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
 - Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read.
-- Each chat has its own tabs. The person sees them and may use them; what they press or open there is theirs, and on a website the agent may
-  not use it sees nothing. The view does not change to the agent's tab within 10 seconds of the person using the browser.
 - A robot check is not worked around: the agent is told to ask the person. After "too many requests" it waits 30 seconds.
 
 Not available here: signing in from the vault, screenshots, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
@@ -133,8 +149,7 @@ A website that blocks the worker for 20 seconds is ended and the browser starts 
 
 Cookies and website data are kept only on the device, encrypted, separately for each person and agent (`store.js`,
 IndexedDB `agent-browser`). The key is one the browser does not let scripts read out. They stay after signing out, and
-only the same person sees them again. The address of the page that is open is kept in the same way, and opened again when the app was reloaded; only
-once it had finished loading, so a website that breaks the browser or the tab is not opened again and again. **Clear browsing data** on the page deletes them. A private window keeps
+only the same person sees them again. The addresses and titles of the open tabs are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
 nothing. Downloaded files wait in the worker, at most 20 and 100 MB, until the person saves them or the browser ends.
 
 ## Page policy
@@ -158,6 +173,6 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `agent-rules.test.mjs` (which presses ask, which websites open), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
+`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `agent-rules.test.mjs` (which presses ask, which websites open), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

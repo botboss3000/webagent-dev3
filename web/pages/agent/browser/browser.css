@@ -28,9 +28,12 @@
   .agent-browser-bar { gap: 0; }
   .agent-browser-bar > [aria-label="Forward"]:disabled { display: none; } /* room for the address */
 }
-.agent-browser-tabs { display: flex; gap: 8px; overflow-x: auto; }
-.agent-browser-tabs[hidden], .agent-browser-files[hidden] { display: none; }
-.agent-browser-tab { display: flex; flex: none; align-items: center; }
+.agent-browser-tabs { display: flex; align-items: center; gap: 8px; }
+.agent-browser-strip-host { flex: 1; }
+.agent-browser-strip { display: flex; gap: 8px; }
+.agent-browser-tabs[hidden], .agent-browser-files[hidden], .agent-browser-groups[hidden] { display: none; }
+.agent-browser-groups { flex: none; width: auto; max-width: 45%; text-overflow: ellipsis; }
+.agent-browser-tab { display: flex; flex: none; align-items: center; scroll-margin-inline: 44px; } /* clear of the carousel's arrows */
 .agent-browser-tab > .btn:first-child { display: block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-browser-stage {
   position: relative;
@@ -65,3 +68,13 @@
 }
 .agent-browser[data-agent] .agent-browser-stage,
 .agent-browser:has(.agent-browser-typing:focus-visible) .agent-browser-stage { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* On a phone the website reaches both edges; what is around it keeps a little room. */
+@media (max-width: 700px) {
+  .content-body:has(.agent-browser) { --page-pad-bottom: 0px; padding: 0; }
+  .agent-browser { gap: 4px; }
+  .agent-browser-bar, .agent-browser-tabs, .agent-browser-files { padding-inline: 8px; }
+  .agent-browser-foot { padding: 0 8px max(4px, env(safe-area-inset-bottom)) 16px; }
+  .agent-browser-stage { border-inline: 0; border-radius: 0; }
+  .agent-browser-groups { max-width: 36%; }
+  .agent-browser-tab > .btn:first-child { max-width: 88px; }
+}

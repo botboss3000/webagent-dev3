@@ -1,13 +1,35 @@
 // Starts, watches and stops the browser's worker (worker.js) and keeps its cookies on this device.
-import { forget, keep, readKept } from './store.js';
+import { forget, forgetAll, keep, readKept } from './store.js';
 
 const HANG_MS = 20_000;
 const CHECK_MS = 2000;
 const KEEP_MS = 5000;
+/** How long the tabs of an app window that never came back are kept. */
+const WINDOW_MS = 30 * 24 * 3600_000;
+
+/**
+ * This window of the app: { id, from }. It stays the same over a reload. A copy of a window starts
+ * with the same id in its storage, but the lock on it is taken: it gets its own, and the tabs `from` the other.
+ */
+let known = null;
+const thisWindow = () => (known ??= (async () => {
+  const KEY = 'agent-browser-window';
+  let from = '';
+  try { from = sessionStorage.getItem(KEY) || ''; } catch { /* nothing is kept here */ }
+  const hold = (id) => new Promise((done) => {
+    if (!navigator.locks) { done(true); return; }
+    navigator.locks.request(`${KEY} ${id}`, { ifAvailable: true }, (lock) => { done(Boolean(lock)); return lock && new Promise(() => {}); }).catch(() => done(true));
+  });
+  if (from && await hold(from)) return { id: from, from };
+  const id = crypto.randomUUID();
+  await hold(id);
+  try { sessionStorage.setItem(KEY, id); } catch { /* the next start is a new window */ }
+  return { id, from };
+})());
 
 /**
  * One running browser. `id` names the person and the agent, `agent` the agent and `view()` gives the
- * size of the picture. Events: `canvas`, then `ready` or `failed`; `state`, `file`, `dialog`,
+ * size of the picture. The open tabs are kept too, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `file`, `dialog`,
  * `refused` and `log` from the worker; `crashed` when a website blocked it and it starts again.
  */
 export class BrowserClient extends EventTarget {
@@ -18,6 +40,8 @@ export class BrowserClient extends EventTarget {
   #watch = 0;
   #keeping = 0;
   #saved;
+  #tabs;
+  #writing = Promise.resolve();
   #ready = false;
 
   constructor(options) {
@@ -29,19 +53,23 @@ export class BrowserClient extends EventTarget {
 
   #say(type, detail = {}) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
-  async start() {
+  /** After a website broke it, `reopen` is false: the tabs come back, and none opens by itself. */
+  async start({ reopen = true } = {}) {
     this.#end('restarted');
     const canvas = document.createElement('canvas');
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     this.#worker = worker;
     this.#say('canvas', { canvas });
     this.#saved ??= await readKept(this.#options.id);
+    const tabs = this.#tabs ?? await this.#readTabs();
     if (worker !== this.#worker) return;
+    this.#tabs = Array.isArray(tabs) ? tabs : [];
     worker.onmessage = ({ data }) => {
       if (worker !== this.#worker) return;
       if (data.type === 'done') return this.#answered(data);
       if (data.type === 'ready') { this.#ready = true; this.#guard(); }
       if (data.type === 'state' && !data.state.loading) this.#keepSoon();
+      if (data.type === 'tabs') { this.#tabs = data.tabs; this.#keepTabs(); return; }
       if (data.type === 'broken') return this.#crashed();
       if (data.type === 'failed') this.#end('failed');
       this.#say(data.type, data);
@@ -54,7 +82,7 @@ export class BrowserClient extends EventTarget {
       else { this.#end('failed'); this.#say('failed', { text: 'The browser could not start on this device.' }); }
     };
     const screen = canvas.transferControlToOffscreen();
-    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, saved: this.#saved }, [screen]);
+    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
   }
 
   #answered({ id, value, error }) {
@@ -84,12 +112,33 @@ export class BrowserClient extends EventTarget {
     await keep(this.#options.id, this.#saved);
   }
 
+  // Each app window has its own tabs. The ones kept without a window are those of the window that
+  // changed last: a new window starts with them.
+  #tabsId(...of) { return JSON.stringify([...JSON.parse(this.#options.id), 'open page', ...of]); }
+  async #readTabs() {
+    const { id, from } = await thisWindow();
+    await forgetAll(this.#tabsId().slice(0, -1) + ',', Date.now() - WINDOW_MS);
+    return await readKept(this.#tabsId(id)) ?? (from ? await readKept(this.#tabsId(from)) : undefined) ?? readKept(this.#tabsId());
+  }
+  #keepTabs() {
+    this.#writing = this.#writing.then(async () => {
+      const { id } = await thisWindow();
+      await keep(this.#tabsId(id), this.#tabs); // also none: this window has closed them
+      await (this.#tabs.length ? keep(this.#tabsId(), this.#tabs) : forget(this.#tabsId()));
+    });
+    return this.#writing;
+  }
+
   #keepSoon() { this.#keeping ||= setTimeout(() => void this.save(), KEEP_MS); }
 
-  /** Starts again with no cookies, sign-ins or website data. */
+  /** Starts again with no tabs, cookies, sign-ins or website data. */
   async clear() {
     this.#end('cleared');
     this.#saved = {};
+    this.#tabs = [];
+    await this.#writing;
+    await forgetAll(this.#tabsId().slice(0, -1));
+    await this.#keepTabs();
     await forget(this.#options.id);
     await this.start();
   }
@@ -116,7 +165,7 @@ export class BrowserClient extends EventTarget {
 
   #crashed() {
     this.#say('crashed');
-    void this.start();
+    void this.start({ reopen: false });
   }
 
   #end(reason) {

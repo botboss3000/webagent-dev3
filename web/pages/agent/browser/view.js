@@ -1,11 +1,13 @@
 // What the person sees and touches of the browser (docs/browser-page.md): address bar, tabs, the
 // website's picture, files and messages. Texts that come from websites are only ever set as text.
 import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
+import { carouselHost, makeCarousel } from '../../../components/carousel/carousel.js';
 import { icon } from '../../../components/icon/icon.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
-import { forget, keep, readKept } from './store.js';
+import { chatNames } from './chat-names.js';
+import { forget } from './store.js';
 
 const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
@@ -27,6 +29,8 @@ const REASONS = {
   'step-cap': 'The website kept working without finishing.',
 };
 
+const NOTHING = 'Nothing is open here. Enter an address above. If the agent opened a page in another window or on another device, press the link in its message.';
+
 const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 
 function iconButton(name, label) {
@@ -47,7 +51,7 @@ const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (byte
 const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
 
 /**
- * A browser with everything around it: { element, agent(call, answer), arrive(url), close() }. `element` may
+ * A browser with everything around it: { element, agent(call, answer), arrive(link), inChat(id), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
  * (agent.js `run`) once the browser is ready.
  */
@@ -61,6 +65,7 @@ export function createBrowserView({ id, agent }) {
   address.setAttribute('aria-label', 'Address');
   const add = iconButton('plus', 'New tab');
   const tabRow = node('div', 'agent-browser-tabs');
+  const strip = node('div', 'agent-browser-strip');
   const stage = node('div', 'agent-browser-stage');
   const typing = node('textarea', 'agent-browser-typing');
   const files = node('div', 'list agent-browser-files');
@@ -75,7 +80,7 @@ export function createBrowserView({ id, agent }) {
   status.setAttribute('role', 'status');
   foot.append(status, again, clear);
   element.append(bar, tabRow, stage, files, foot, typing);
-  const empty = node('p', 'agent-browser-empty', 'Nothing is open here. Enter an address above. If the agent opened a page in another window or on another device, press the link in its message.');
+  const empty = node('p', 'agent-browser-empty', NOTHING);
   empty.hidden = true;
 
   const say = (text, bad = false) => { status.textContent = text; status.classList.toggle('is-bad', bad); };
@@ -120,19 +125,57 @@ export function createBrowserView({ id, agent }) {
   add.addEventListener('click', async () => { await run('newTab'); address.focus(); });
   element.addEventListener('click', (event) => { if (event.target.closest('button:enabled')) requestTouchVibration(event); });
 
-  function drawTabs(tabs) {
-    tabRow.hidden = tabs.length < 2;
-    tabRow.replaceChildren(...tabs.map((tab) => {
+  // Each chat has its own tabs, and so has the person ('' as chat): the row shows those of one, the menu the others.
+  const groups = Object.assign(node('select', 'ac-input ctl-select agent-browser-groups'), { hidden: true });
+  groups.setAttribute('aria-label', 'Whose tabs');
+  groups.addEventListener('change', () => go('group', { chat: groups.value }));
+  async function drawGroups(tabs) {
+    const chats = [...new Set(tabs.map((tab) => tab.chat))];
+    groups.hidden = chats.length < 2;
+    const now = tabs.find((tab) => tab.active)?.chat ?? '';
+    const draw = (names) => {
+      groups.replaceChildren(...chats.map((chat) => {
+        const name = chat ? names.get(chat) || (chat === chatNow ? 'This chat' : 'Another chat') : 'Opened by you';
+        return Object.assign(document.createElement('option'), { value: chat, textContent: `${name} (${tabs.filter((tab) => tab.chat === chat).length})` });
+      }));
+      groups.value = now;
+    };
+    const drawing = groups.drawing = {};
+    draw(chatNames.known);
+    if (groups.hidden) return;
+    const names = await chatNames.read(chats);
+    if (groups.drawing === drawing) draw(names);
+  }
+
+  tabRow.append(groups, strip);
+  const stopStrip = makeCarousel(strip);
+  carouselHost(strip).classList.add('agent-browser-strip-host');
+
+  let drawn = '';
+  let shownTab = 0;
+  function drawTabs(all) {
+    const text = JSON.stringify(all);
+    if (text === drawn) return; // an open menu stays open
+    drawn = text;
+    void drawGroups(all);
+    const now = all.find((tab) => tab.active)?.chat ?? '';
+    const tabs = all.filter((tab) => tab.chat === now);
+    tabRow.hidden = all.length < 2;
+    strip.replaceChildren(...tabs.map((tab) => {
       const cell = node('span', 'agent-browser-tab');
       const pick = Object.assign(node('button', 'btn btn-sm', tab.title || 'New tab'), { type: 'button' });
       pick.setAttribute('aria-pressed', String(tab.active));
-      pick.addEventListener('click', () => run('tab', { id: tab.id }));
+      pick.addEventListener('click', () => go('tab', { id: tab.id }));
       const close = iconButton('close', 'Close ' + (tab.title || 'New tab'));
       close.classList.add('btn-sm');
-      close.addEventListener('click', () => run('closeTab', { id: tab.id }));
+      close.addEventListener('click', () => go('closeTab', { id: tab.id }));
       cell.append(pick, close);
       return cell;
     }));
+    const at = tabs.findIndex((tab) => tab.active);
+    if (at < 0 || tabs[at].id === shownTab) return; // the person may have scrolled the row
+    shownTab = tabs[at].id;
+    strip.children[at].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ── What the browser reports ──
@@ -151,12 +194,8 @@ export function createBrowserView({ id, agent }) {
     say('Clearing…');
     const [userId, agentId] = JSON.parse(id);
     await forget(agreedKey(agentId, userId));
-    clears++;
     due = null;
     await client.clear();
-    last = '';
-    storing = storing.then(() => forget(lastKey));
-    await storing;
   });
   client.addEventListener('ready', () => {
     element.dataset.ready = 'true';
@@ -167,6 +206,7 @@ export function createBrowserView({ id, agent }) {
     if (restarted) say('The website stopped responding, so the browser was restarted.', true);
     else say('');
     restarted = false;
+    if (chatNow) inChat(chatNow);
     showDue();
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
@@ -176,8 +216,8 @@ export function createBrowserView({ id, agent }) {
   client.addEventListener('state', ({ detail: { state } }) => {
     const url = /^about:/.test(state.url) ? '' : state.url;
     if (document.activeElement !== address) address.value = url;
-    empty.hidden = Boolean(url) || state.loading;
-    if (!state.loading) remember(url);
+    empty.textContent = state.unopened ? 'This page is not open yet. Press Reload to open it.' : NOTHING;
+    empty.hidden = (Boolean(url) && !state.unopened) || state.loading;
     back.disabled = !state.back;
     forward.disabled = !state.forward;
     if (loading !== state.loading) {
@@ -190,37 +230,25 @@ export function createBrowserView({ id, agent }) {
     drawTabs(state.tabs);
   });
 
-  // The page that is open is kept on the device, so a reload of the app does not lose it. A browser
-  // that starts again after a website broke it is empty, which forgets that website.
-  const lastKey = JSON.stringify([...JSON.parse(id), 'open page']);
-  let last = '';
-  let storing = Promise.resolve();
-  function remember(url) {
-    if (url === last) return;
-    last = url;
-    storing = storing.then(() => (url ? keep(lastKey, url) : forget(lastKey)));
-  }
-  /** What to show as soon as the browser is ready, also when it is started again first. */
+  // ── A link that was pressed, and the chat the person is in ──
+  /** { url, chat, tab } of a link, shown as soon as the browser is ready, also when it is started again first. */
   let due = null;
-  let clears = 0;
   function showDue() {
     if (!due || !element.dataset.ready) return;
     const what = due;
     due = null;
-    // Kept again only once it has loaded: a website that ends the whole tab is not opened every time.
-    if (what.ifEmpty) remember('');
     void go('visit', what);
   }
-  /** The person comes to the page: shows `url`, or the page that was open last when nothing is open. */
-  async function arrive(url) {
-    const before = clears;
-    const kept = url ? '' : await readKept(lastKey);
-    if (before !== clears || (!url && (!kept || due || last))) return; // `last`: a page is open here already
-    if (!url) last = kept;
-    due = url ? { url } : { url: kept, ifEmpty: true };
-    if (url && !again.hidden) start(); // it failed before; the link is another try
+  /** The person comes to the page, with the link that led here or null. */
+  function arrive(link) {
+    if (!link?.url) return;
+    due = link;
+    if (!again.hidden) start(); // it failed before; the link is another try
     showDue();
   }
+  /** The person has the chat `id` open: its tabs come forward. */
+  let chatNow = '';
+  const inChat = (chat) => { chatNow = chat; if (element.dataset.ready) void run('chat', { id: chat }); };
 
   client.addEventListener('dialog', async ({ detail }) => {
     const { tab, kind, message, defaultValue } = detail;
@@ -364,8 +392,10 @@ export function createBrowserView({ id, agent }) {
     client.addEventListener('ready', () => { clearTimeout(timer); done(); }, { once: true });
     client.addEventListener('failed', ({ detail }) => { clearTimeout(timer); fail(new Error(detail.text)); }, { once: true });
   });
+  let working = 0;
   async function agentCall(call, { yes, agreed }) {
     await ready();
+    working++;
     element.dataset.agent = 'working';
     say(`The agent ${DOING[call.args.action] || 'is working'}…`);
     try {
@@ -375,7 +405,7 @@ export function createBrowserView({ id, agent }) {
     } catch {
       // The worker ended under it, so nobody knows how far the website got.
       throw Object.assign(new Error('The website stopped responding, so the browser was restarted. Open the page again.'), { started: true });
-    } finally { delete element.dataset.agent; }
+    } finally { if (!--working) delete element.dataset.agent; }
   }
 
   start();
@@ -383,8 +413,10 @@ export function createBrowserView({ id, agent }) {
     element,
     agent: agentCall,
     arrive,
+    inChat,
     async close() {
       watcher.disconnect();
+      stopStrip();
       await client.close();
     },
   };

@@ -52,8 +52,20 @@ export async function keep(id, state) {
     if (plain.length > MAX_BYTES) return;
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: label(id) }, key, plain);
-    await wait(table('browsers', 'readwrite').put({ iv, data }, id));
+    await wait(table('browsers', 'readwrite').put({ iv, data, at: Date.now() }, id));
   } catch { /* nothing is kept on this device */ }
+}
+
+/** Forgets everything whose id starts with `start` and that was kept before `before`. */
+export async function forgetAll(start, before = Infinity) {
+  try {
+    const { table } = await open();
+    for (const id of await wait(table('browsers').getAllKeys())) {
+      if (!id.startsWith(start)) continue;
+      const { at = 0 } = await wait(table('browsers').get(id)) ?? {};
+      if (at < before) await wait(table('browsers', 'readwrite').delete(id));
+    }
+  } catch { /* nothing was kept */ }
 }
 
 /** Forgets what was kept for `id`. */

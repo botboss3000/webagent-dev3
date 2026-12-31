@@ -7,7 +7,7 @@ import { createAgent } from './agent.js';
 const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node) });
 
 /** controls: { role, name, tag, attributes, form, value }; form: { attributes }. */
-function made(controls, { answerYes = async () => {} } = {}) {
+function made(controls, { answerYes = async () => {}, open = async () => ({ ok: true }) } = {}) {
   const page = { url: 'https://shop.example/', title: 'Shop', sent: [] };
   const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: handle(at + 10) }));
   const form = { handle: handle(5), tag: 'form', attributes: { method: 'post' } };
@@ -32,7 +32,7 @@ function made(controls, { answerYes = async () => {} } = {}) {
   };
   const entry = { id: 1, tab, main: 1n, navigating: 0, driver: 'agent', chat: 's', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '' };
   const agent = createAgent({
-    tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open: async () => ({ ok: true }), answerYes, inFlight: () => false,
+    tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
     robotCheck: () => false, view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity,
   });
@@ -118,4 +118,13 @@ test('an error after a press, also one the person agreed to, says that something
   const { error, started } = await asked.act({ action: 'click', ref: 1 }, 'question');
   assert.match(error, /away\.example/);
   assert.equal(started, true);
+});
+
+test('a tab whose page cannot be opened again gives an error, not an empty page', async () => {
+  const { act, entry } = made([{ role: 'button', name: 'Next' }], { open: async () => ({ ok: false, reason: 'navigation-failed', problem: 'connect' }) });
+  entry.kept = { url: 'https://shop.example/', title: 'Shop', ok: true };
+  const { error, started } = await act({ action: 'read' });
+  assert.match(error, /could not be opened again \(connect\)/);
+  assert.equal(started, false);
+  assert.match((await act({ action: 'read', tab: 7 })).error, /closed to make room, or this call reached another window/);
 });

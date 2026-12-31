@@ -1,0 +1,65 @@
+// The tabs of the Browser page (tabs.js): links, making room, and what is kept.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+
+const made = (id, chat, url, more = {}) => ({ id, chat, mine: false, used: id, seen: [url], kept: null, loaded: url, navigating: 0, tab: { url: () => url, title: () => 'T' + id, isDisposed: () => false }, ...more });
+
+test('a link shows its own tab, also after the tab went on, and never a stranger with the same number', () => {
+  const tabs = [made(1, '', 'https://a.example/'), made(2, 'c', 'https://a.example/next', { seen: ['https://a.example/'] }), made(3, 'd', 'https://b.example/')];
+  assert.equal(linked(tabs, { url: 'https://a.example/', chat: 'c', tab: 2 }).id, 2);
+  assert.equal(linked(tabs, { url: 'https://a.example/', chat: 'x', tab: 2 }).id, 1, 'by its address');
+  assert.equal(linked(tabs, { url: 'https://c.example/', chat: 'c', tab: 2 }), undefined, 'a number from another device');
+  assert.equal(linked(tabs, { url: 'https://b.example/' }).id, 3);
+});
+
+test('the agent’s longest unused tab makes room, never one the person needs', () => {
+  const tabs = [made(1, ''), made(2, 'c', '', { mine: true }), made(3, 'c'), made(4, 'd', '', { navigating: 1 }), made(5, 'd'), made(6, 'd', '', { used: 0 }), made(7, 'c')];
+  const none = () => false;
+  assert.equal(toClose(tabs, tabs[0], none).id, 6);
+  assert.equal(toClose(tabs, tabs[5], none).id, 3, 'not the one that shows');
+  assert.equal(toClose(tabs, tabs[5], (entry) => entry.id === 3).id, 5, 'not one with a question open');
+  assert.equal(toClose(tabs.slice(0, 2), tabs[0], none), undefined);
+  assert.equal(lastUsed(tabs, 'c').id, 7);
+  assert.equal(lastUsed(tabs, 'x'), undefined);
+});
+
+test('the longest unused page goes to sleep, the person’s last', () => {
+  const tabs = [made(1, '', '', { mine: true }), made(2, 'c', '', { asleep: true }), made(3, 'c'), made(4, 'd'), made(5, 'd', '', { navigating: 1 })];
+  const none = () => false;
+  assert.equal(toSleep(tabs, tabs[3], none).id, 3);
+  assert.equal(toSleep(tabs, tabs[2], (entry) => entry.id === 4).id, 1);
+  assert.equal(toSleep(tabs, tabs[0], (entry) => entry.id > 2), undefined);
+});
+
+test('open tabs are kept, and only one that has loaded opens by itself later', () => {
+  const tabs = [made(1, '', 'about:blank'), made(2, 'c', 'https://a.example/'), made(3, 'c', 'about:blank', { opening: 'https://slow.example/' }),
+    made(4, '', 'https://b.example/', { loaded: 'https://a.example/' }), made(5, 'd', 'about:blank', { kept: { url: 'https://k.example/', title: 'K', ok: true } })];
+  const kept = toKeep(tabs, tabs[1], 'now');
+  assert.equal(kept[0].inChat, 'now', 'the chat the person is in, not the tab’s');
+  assert.deepEqual(kept.map(({ id, url, title, ok, active }) => [id, url, title, ok, active === true]), [
+    [2, 'https://a.example/', 'T2', true, true], [3, 'https://slow.example/', 'T3', false, false],
+    [4, 'https://b.example/', 'T4', false, false], [5, 'https://k.example/', 'K', true, false]]);
+});
+
+test('a tab that was not open yet keeps its address when its page fails or is stopped', async () => {
+  const kept = { url: 'https://k.example/', title: 'K', ok: true };
+  const tab = (url = 'about:blank') => made(1, 'c', url, { kept: { ...kept } });
+  const failed = tab();
+  assert.deepEqual(await visiting(failed, async () => { assert.equal(failed.kept, null); return { ok: false }; }), { ok: false });
+  assert.deepEqual(failed.kept, { ...kept, ok: false });
+  const opened = tab('https://k.example/');
+  await visiting(opened, async () => ({ ok: true }));
+  assert.equal(opened.kept, null);
+  // A second visit stops the first: only the last one decides.
+  const twice = tab();
+  let end;
+  twice.navigating = 1;
+  const first = visiting(twice, () => new Promise((done) => { end = done; }));
+  const second = visiting(twice, async () => { end(); await first; assert.equal(twice.kept, null); twice.navigating = 0; });
+  await second;
+  assert.deepEqual(twice.kept, { ...kept, ok: false });
+  const fresh = made(2, '', 'about:blank');
+  await visiting(fresh, async () => ({ ok: false }));
+  assert.equal(fresh.kept, null, 'a new tab has no address to go back to');
+});
