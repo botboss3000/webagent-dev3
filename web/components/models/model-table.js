@@ -633,7 +633,7 @@ export function mountModelTable(host, opts = {}) {
   table.appendChild(urlRow);
 
   // OWN-PROVIDER: the person's own provider has no settings file, so its request format is asked here.
-  const styleRow = createSelectRow(table, { title: 'API style', options: [['openai', 'OpenAI'], ['anthropic', 'Claude']] });
+  const styleRow = createSelectRow(table, { title: 'API style', options: [['openai', 'OpenAI'], ['anthropic', 'Claude']], value: 'openai' });
   styleRow.row.classList.add('ac-model-cfg-row', 'list-item-static');
   styleRow.control.parentElement.classList.add('ac-model-cfg-control');
   const customProvider = () => (S.currentProvider === '_custom'

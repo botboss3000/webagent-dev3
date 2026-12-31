@@ -82,6 +82,8 @@ try{
   await page.evaluate(()=>{const set=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
    set([...document.querySelectorAll('.list-row')].find(r=>r.textContent.startsWith('Base URL')).querySelector('input'),'https://llm.example.com/v1/');
    set(document.querySelector('input[aria-label="API key"]'),'fixture-own');});
+  // Left alone, the menu's first choice is used.
+  await page.waitForFunction(()=>window.asked.provider==='custom'&&window.asked.api_style==='openai');
   await style.evaluate(s=>{s.value='anthropic';s.dispatchEvent(new Event('change'));});
   await page.waitForFunction(()=>window.asked.provider==='custom'&&window.asked.api_style==='anthropic');
   assert.equal(await page.evaluate(()=>window.asked.base_url),'https://llm.example.com/v1');
