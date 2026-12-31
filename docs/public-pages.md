@@ -25,7 +25,7 @@ inline scripts, and they run in this order:
 | `lighter.js` | Starts the page simple and wakes it up in steps while the device keeps up; the other scripts read the step through `window.WebAgentMotion` |
 | `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail, the Down and Up keys |
 | `hero.js` | The street at the top of the page, its drawing tools and the first three businesses |
-| `motion.js` | The interactive pieces in Safety, How it works and FAQ |
+| `motion.js` | The FAQ's questions and ask box, and the edges of the lists in Safety and FAQ |
 | `pricing.js` | A module: the silk lines under the headings of the lower sections, and Pricing with the app's own plan cards (`docs/plans-page.md`) |
 | `streets.js` | The other nine businesses of the street; loads with `defer` and uses the tools `hero.js` shares in `window.WebAgentStreet`, so the first view never waits for it |
 | `app-ahead.js` | Fetches the app's files in the background, so Proceed to app opens from the browser's cache |
@@ -39,7 +39,7 @@ Archivo, Bricolage Grotesque, IBM Plex Sans, IBM Plex Mono, Libre Baskerville, C
 Prime) come from `web/vendor/fonts/display.css`, which only the landing page loads. They
 are latin subsets vendored from `@fontsource` 5.3.x under the SIL Open Font License 1.1.
 
-The page runs in this order: the street, the demos, Safety, Did they ask for this?, How it works, FAQ, Pricing. The
+The page runs in this order: the street, the demos, Safety, FAQ, Pricing. The
 header links Demos, Safety, FAQ and Pricing.
 
 - **Street:** twelve sample businesses, each with its own heading, a question that types
@@ -66,13 +66,20 @@ header links Demos, Safety, FAQ and Pricing.
   (floating, side panel, in the page) open the full demo with the chat in that place.
 - **Demos:** the first one is already in place under the street. Skip the demos goes to
   Safety. Sample dates count from today (`DT` in `landing.js`).
-- **Lower sections:** Safety, Did they ask for this?, How it works and FAQ each rest in place for about a third of a
-  screen before the next one (`.keep`, `rests()`). From 1000 px wide, each of them and Pricing
-  is one screen high with its content in the middle, so no other section shows beside it and
-  nothing is left to scroll after Pricing. A window too short for a section scrolls through it.
+- **View by view:** the wheel, a trackpad or a finger moves the page one whole view at a time and never leaves it
+  between two (`glide()`, `step()` and the wheel and touch handlers in `landing.js`). A push under a threshold (`STAY`,
+  `PULL`) stays; with a demo's chat minimized, any scroll down turns to the next demo at once. The fading end of a swipe is
+  ignored. A list, a chat or a section with more than fits scrolls inside first. Whatever else scrolls the page
+  (the rail, the Tab key, searching in the page) ends on the nearest view (`snap()`), and a resized window keeps its view.
+- **Lower sections:** Safety, FAQ and Pricing are one screen each and come up from below like slides, on one background
+  whose colours run on from section to section (`--g0` to `--g3` in `landing.css`; the first is the last demo's colour).
+  Safety and FAQ share a layout: a list on the left, what belongs to the picked row on the right. In Safety that is a
+  sample request and the checks it goes through. On a phone Pricing scrolls inside itself; nothing is left to scroll after it.
+  In a window under 500 px high Safety and FAQ take their natural height, and the page stops once for each screenful of them;
+  a street taller than the window gets a second stop too. While the visitor is zoomed in, scrolling is the browser's own.
 - **Down and Up keys:** one press (or Page Down, Page Up) moves one whole view (`views()`,
   `step()`): the street, each demo with its chat open and then minimized, More demos, then each
-  lower section. A section taller than the window gets a stop for each screenful. The keys keep
+  lower section. A section with more than fits scrolls inside first. The keys keep
   their usual job in a text box with text in it, on a slider and in a list of choices.
 - **Jumps:** a header link, Skip the demos or a tap on the rail scrolls one screen straight to
   the section, up or down, without showing what lies between (`leap()`).
@@ -100,7 +107,7 @@ header links Demos, Safety, FAQ and Pricing.
   (`.q-…` in `landing.css`).
 
   The slides change step only while the wheel stands still (`newAct()` in `landing.js`).
-- **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause, and so does the street
+- **Reduced motion:** still drawings, ordinary scrolling, and jumps with no animation. Drawings off screen pause, and so does the street
   once only the strip behind the menu bar is left of it.
 
 The demo chats, the role switches and each demo's minimize button and launcher are
@@ -119,17 +126,17 @@ sends nothing. `landing.js` loads `guard-cards.js` and `guard-cards.css` the fir
 colours the card reads, light and dark. A demo keeps one open card per item: asking again replaces an
 unanswered card, and a card whose item was settled meanwhile (`when` on the step) says nothing is waiting. Cards show in:
 
-- **Did they ask for this?** (`#guard`, after Safety): the critical tool guard
-  (docs/critical-tool-guard.md) in three cases. A clear request goes ahead with no card; an unsure one and an email asking for a
-  payment wait on a "Did you ask for this?" card with the guard's line and "Save this check for training",
-  which only this section shows. The guard reads only what the person typed.
 - **Local shop:** selling as the Shop ability does it (docs/shop.md): stock, the shop's own payment link
   (`shop_checkout`), codes the owner ticked, and a customer's order status (`shop_order`: number and the
   order's email unless signed in; payment, refund and delivery state only). A signed-in customer's refund
   request (`shop_refund_request`) shows the app's "Ask a person for help" card
   (`web/chat/sharing/help-ask-card.js`, through `guard-cards.js` `helpCard`) with the fixed staff text;
   Ask for help passes it on, Not now sends nothing. Staff see requests as alerts and refund in the shop;
-  the agent lists none.
+  the agent lists none. The payment link opens nothing by itself: pressing it shows a short "Taking you to…" note
+  that goes away (`checkout()`).
+- **Apartments:** a button in the chat's header, or Ask for help, brings Luis in. People write to each other in a
+  side shelf (`SH` in `landing.js`), not in the agent's chat. Afterwards Luis asks the agent for an early move-in application,
+  which appears as a new file in the Building files card. The shop has the same shelf.
 - **Restaurant:** as Guest's AI, the guest's own assistant asks the host or uses a guest's tools directly, and booking a
   table waits on a card for the guest (Sam), who gets it as a link. Staff tools are refused. The card beside the chat
   names the ways in (A2A and MCP) and says they start switched off.
@@ -141,6 +148,10 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   Require approval shows the card to whoever asked in the preview, Off turns the request away. Refund
   requests go to staff, who refund in the shop; Edit stock carries the one-card-per-item checks. "Tool use" counts calls per tool in the words of the app's Permissions & Actions page
   ("2 calls · asked 1"). There is no phone-hiding switch: the app has no such setting.
+  "Modes and Models" shows a main model with backups to add and order; when its connection is broken the next backup answers, and the card,
+  not the chat, tells what happened (`mpStory`).
+
+With a chat minimized, its demo shows words, chips and cards on the open background, with "Open the chat again" by the button.
 
 In the street a staff message that waits for a yes shows a small copy instead: the card's title, the tool's
 name and Approve (`tool` in a scene's `staff`). Every one is written by the person who asked (Mara, Kai, Theo, Luis), so it is theirs to answer. A scene with a

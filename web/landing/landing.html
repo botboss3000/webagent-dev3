@@ -189,11 +189,12 @@
         <div class="sides">
           <div class="l">
             <div class="card kf"><h3><i data-i="file"></i>Building files</h3><ul><li><i data-i="file"></i><span>Pet policy</span></li><li><i data-i="file"></i><span>Parking rules</span></li><li><i data-i="file"></i><span>Lease questions</span></li><li><i data-i="file"></i><span>Move-in checklist</span></li></ul><p class="sm">Building rules come from these files, word for word.</p><button type="button" class="try" data-say="Can I have a cat?">Ask about pets<i data-i="arrow"></i></button></div>
-            <div class="card rv"><h3><i data-i="shield"></i>Message review is on</h3><p><b>Only answer:</b> questions about renting, tours and life in the building.</p><p class="sm">Each message is checked first. Short follow-ups count when they continue the conversation. Anything else gets your refusal text, and the assistant never sees it.</p><button type="button" class="try" data-say="I sell roofing services, can I talk to the owner?">Try a sales pitch<i data-i="arrow"></i></button><button type="button" class="try" data-say="Any 2-bedrooms free?">Try a follow-up<i data-i="arrow"></i></button></div>
+            <div class="card rv"><h3><i data-i="shield"></i>Message review is on</h3><p><b>Only answer:</b> questions about renting, tours and life in the building.</p><p class="sm">Each message is checked first. Anything else gets your refusal text, and the assistant never sees it.</p><div class="rf"><b>What you see</b><ul id="lf-ref"></ul></div><button type="button" class="try" data-say="I sell roofing services, can I talk to the owner?">Try a sales pitch<i data-i="arrow"></i></button><button type="button" class="try" data-say="Any 2-bedrooms free?">Try a follow-up<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
             <div class="card" data-for="tenant staff" data-lab="Tenants"><h3><i data-i="wrench"></i>Repairs</h3><p>Report a problem and it lands in the maintenance team's inbox, with your unit attached.</p><button type="button" class="try" data-say="My sink is leaking">Report a leak<i data-i="arrow"></i></button></div>
             <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="msg"></i>Staff inbox</h3><ul class="inbox" id="lf-inbox"><li><b>2A</b><span>Hallway light out</span><em>open</em></li><li><b>6C</b><span>Dryer vent rattling</span><em>open</em></li></ul></div>
+            <div class="card pj"><h3><i data-i="user"></i>A person can join</h3><p>Press Request help. You talk beside the chat, and the agent never reads that part.</p><button type="button" class="try" data-help="lofts">Request help<i data-i="arrow"></i></button></div>
           </div>
         </div>
       </div>
@@ -219,9 +220,11 @@
           <div class="r">
             <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="user"></i>Back office</h3><ul class="feed" id="feed"></ul><button type="button" class="try" data-say="Add 6 ocean ink">Add 6 ocean ink<i data-i="arrow"></i></button></div>
             <div class="card"><h3><i data-i="chart"></i>Sold online today</h3><div class="bigq" id="sold">31</div><p>Every sale updates the counts the agent sees, so it never promises what's gone.</p></div>
+            <div class="card pay"><h3><i data-i="bag"></i>Sells from your own shop</h3><p>The chat gives the payment link. Customers pay on your shop's page, then ask here where the order is.</p><button type="button" class="try" data-say="Buy one online">Buy one online<i data-i="arrow"></i></button></div>
           </div>
         </div>
       </div>
+      <div class="co" id="co" role="status"><i aria-hidden="true"></i><b></b><small>Demo only: no page opens</small></div>
     </section>
 
     <!-- salon -->
@@ -275,6 +278,7 @@
       <div class="sl">
         <div class="top">
           <div class="idt"><span class="mk"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/></svg></span><div><b>Manager console</b><small>Change a switch, then try the preview</small></div></div>
+          <div class="mt" role="group" aria-label="Settings to show"><button type="button" data-tab="perm" aria-pressed="true">Permissions</button><button type="button" data-tab="models" aria-pressed="false">Modes and Models</button></div>
           <div class="tr"><div class="who"><span>Preview as</span><div class="seg" role="group" aria-label="Preview the chat as"></div></div></div>
         </div>
         <div class="chat" data-bot="admin">
@@ -285,17 +289,26 @@
         </div>
         <div class="sides">
           <div class="l">
-            <div class="card"><h3><i data-i="user"></i>Who gets which tools</h3>
+            <div class="card pm"><h3><i data-i="user"></i>Who gets which tools</h3>
               <table class="mx"><thead><tr><th>Tool</th><th>Visitor</th><th>Member</th><th>Staff</th></tr></thead><tbody id="mx"></tbody></table>
+            </div>
+            <div class="card mp"><h3><i data-i="spark"></i>Modes and Models</h3>
+              <div class="mp-t"><div class="mp-h"><span>Models</span><span>Provider</span></div>
+                <div class="mp-m"><b>swift-3</b><em id="mp-st" role="status"></em><span>Cloud</span></div>
+                <div class="mp-o"><p>Default: <b>Answers first</b></p><p>Backups:</p><ol id="mp-l" aria-label="Backups of swift-3"></ol>
+                  <div class="mp-a"><select id="mp-s" aria-label="Model to add as a backup of swift-3"></select><button type="button" id="mp-add" aria-label="Add backup" title="Add backup" disabled><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+                  <p class="mp-n">When a call on this model fails, it moves down this list to the next model.</p></div></div>
+              <label class="mp-x"><input class="tg" type="checkbox" id="mp-down">Break the connection to swift-3</label>
             </div>
           </div>
           <div class="r">
-            <div class="card"><h3><i data-i="shield"></i>Tool permissions</h3>
+            <div class="card ev"><h3><i data-i="chart"></i>What happened</h3><ol id="mp-ev" aria-live="polite"></ol><button type="button" class="try" id="mp-play">Play it again<i data-i="arrow"></i></button></div>
+            <div class="card pm"><h3><i data-i="shield"></i>Tool permissions</h3>
               <label class="gate" for="g-book"><span>Book</span><select id="g-book"><option value="allow">Allow</option><option value="require_approval">Require approval</option><option value="off">Off</option></select></label>
               <label class="gate" for="g-stock"><span>Edit stock</span><select id="g-stock"><option value="allow">Allow</option><option value="require_approval" selected>Require approval</option><option value="off">Off</option></select></label>
               <p class="gate-n">Refund requests go to the staff; refunds are made in the shop.</p>
             </div>
-            <div class="card"><h3><i data-i="clock"></i>Tool use</h3><ul class="audit" id="audit"></ul></div>
+            <div class="card pm"><h3><i data-i="clock"></i>Tool use</h3><ul class="audit" id="audit"></ul></div>
           </div>
         </div>
       </div>
@@ -306,8 +319,8 @@
         <div class="mo-in">
           <p class="mo-k" id="mo-k">Six more businesses</p>
           <h2>Want to see more of what it can do?</h2>
-          <p class="mo-p">Open one to try it here, or open them all. They show weather, tutoring, image mockups, voice, web search and approvals.</p>
-          <div class="mo-g"><button type="button" class="mo-t t-trail" data-more="trail"><i aria-hidden="true"></i><b>Outdoor shop</b><small>Live weather and smart suggestions</small></button><button type="button" class="mo-t t-tutor" data-more="tutor"><i aria-hidden="true"></i><b>Tutoring</b><small>Recaps and notes that wait for you</small></button><button type="button" class="mo-t t-print" data-more="print"><i aria-hidden="true"></i><b>Print studio</b><small>Image mockups and client files</small></button><button type="button" class="mo-t t-books" data-more="books"><i aria-hidden="true"></i><b>Bookkeeper</b><small>A task list that ticks itself off</small></button><button type="button" class="mo-t t-lib" data-more="lib"><i aria-hidden="true"></i><b>Library</b><small>Voice, web search and daily limits</small></button><button type="button" class="mo-t t-dev" data-more="dev"><i aria-hidden="true"></i><b>Web studio</b><small>Site checks, approvals and deploys</small></button></div>
+          <p class="mo-p">Open one to try it here, or open them all. They show weather, tutoring, image mockups, repeating jobs, voice, web search and approvals.</p>
+          <div class="mo-g"><button type="button" class="mo-t t-trail" data-more="trail"><i aria-hidden="true"></i><b>Outdoor shop</b><small>Live weather and smart suggestions</small></button><button type="button" class="mo-t t-tutor" data-more="tutor"><i aria-hidden="true"></i><b>Tutoring</b><small>Recaps and notes that wait for you</small></button><button type="button" class="mo-t t-print" data-more="print"><i aria-hidden="true"></i><b>Print studio</b><small>Image mockups and client files</small></button><button type="button" class="mo-t t-books" data-more="books"><i aria-hidden="true"></i><b>Bookkeeper</b><small>A live task list and weekly jobs</small></button><button type="button" class="mo-t t-lib" data-more="lib"><i aria-hidden="true"></i><b>Library</b><small>Voice, web search and daily limits</small></button><button type="button" class="mo-t t-dev" data-more="dev"><i aria-hidden="true"></i><b>Web studio</b><small>Site checks, approvals and deploys</small></button></div>
           <button type="button" class="btn mo-go" data-more="all">See more demos</button>
         </div>
       </div>
@@ -382,7 +395,7 @@
         </div>
         <div class="sides">
           <div class="l">
-            <div class="card mw"><h3><i data-i="image"></i>Mockup wall</h3><div class="frames" id="pk-wall"><span class="fr"><i class="art a-kite"></i></span><span class="fr"></span><span class="fr"></span></div><button type="button" class="try" data-say="Make a poster of a moon over green hills">Make a mockup<i data-i="arrow"></i></button></div>
+            <div class="card mkw"><h3><i data-i="image"></i>Mockup wall</h3><div class="frames" id="pk-wall"><span class="fr"><i class="art a-kite"></i></span><span class="fr"></span><span class="fr"></span></div><button type="button" class="try" data-say="Make a poster of a moon over green hills">Make a mockup<i data-i="arrow"></i></button></div>
             <div class="card"><h3><i data-i="palette"></i>Papers</h3><div class="sw"><span><i style="background:#f4efe6"></i>Cotton matte</span><span><i style="background:#fffdf8"></i>Bright gloss</span><span><i style="background:#d9c7a7"></i>Kraft</span><span><i style="background:#2b2b2b"></i>Black card</span></div><button type="button" class="try" data-say="What does printing cost?">Ask about prices<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
@@ -410,7 +423,7 @@
         <div class="sides">
           <div class="l">
             <div class="card tl" data-for="client keeper" data-lab="Clients"><h3><i data-i="list"></i>Month-end close</h3><div id="cp-tasks"></div></div>
-            <div class="card"><h3><i data-i="clock"></i>Repeating jobs</h3><ul class="au" id="cp-auto"><li><i data-i="clock"></i><span><b>1st of each month</b> Ask for bank statements</span></li></ul><button type="button" class="try" data-say="Remind me about estimated taxes">Set a reminder<i data-i="arrow"></i></button></div>
+            <div class="card"><h3><i data-i="clock"></i>Repeating jobs</h3><ul class="au" id="cp-auto"><li><i data-i="clock"></i><span><b>1st of each month</b> Ask for bank statements</span></li></ul><p class="sm rj">Say yes once, when the job is set up. It asks again only if the job changes.</p><button type="button" class="try" data-as-role="keeper" data-say="Chase missing receipts every Monday">Set up a weekly job<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
             <div class="card rc" data-for="client keeper" data-lab="Clients"><h3><i data-i="file"></i>Send receipts</h3><div class="slips" aria-hidden="true"><i></i><i></i><i></i></div><p>Drop photos or files in the chat and they're read and filed for you.</p><button type="button" class="try" data-say="Here are my December receipts">Send 3 receipts<i data-i="arrow"></i></button></div>
@@ -463,7 +476,7 @@
         </div>
         <div class="sides">
           <div class="l">
-            <div class="card dc"><h3><i data-i="eye"></i>Device check</h3><div class="devs" id="ks-devs"><span data-d="phone"><i class="ph"></i>Phone</span><span data-d="tablet"><i class="tb"></i>Tablet</span><span data-d="desktop"><i class="dk"></i>Desktop</span><span data-d="dark"><i class="dm"></i>Dark</span></div><button type="button" class="try" data-say="Check my site on phones">Run a check<i data-i="arrow"></i></button></div>
+            <div class="card dc"><h3><i data-i="eye"></i>Device check</h3><div class="devs" id="ks-devs"><span data-d="phone"><i class="ph"></i>Phone</span><span data-d="tablet"><i class="tb"></i>Tablet</span><span data-d="desktop"><i class="dkt"></i>Desktop</span><span data-d="dark"><i class="dm"></i>Dark</span></div><button type="button" class="try" data-say="Check my site on phones">Run a check<i data-i="arrow"></i></button></div>
             <div class="card"><h3><i data-i="code"></i>Publish log</h3><ol class="dlog" id="ks-log"><li><time>09:12</time>Preview published</li><li><time>09:14</time>4 of 4 tests passed</li></ol></div>
           </div>
           <div class="r">
@@ -488,64 +501,16 @@
     <div class="hdz">
       <h2>Helpful by default. <em>Careful</em> by design.</h2>
       <span class="sp" aria-hidden="true"></span>
-      <p>Every request goes through the same checks: who is asking, which tools their role allows, and whether the step needs a person's yes. Pick a request to watch it go through.</p>
+      <p>Pick a request, and watch the checks it goes through.</p>
     </div>
     </div>
-    <div class="sf">
-      <div class="sf-l"><div class="sf-q" role="tablist" aria-label="Example requests" id="sf-q"></div>
-</div>
-      <div class="sf-flow" role="tabpanel" id="sf-flow" aria-live="polite"></div>
-    </div>
-    <p class="pl-h">Tap one for an example.</p>
-    <ul class="pl">
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="lock"></i></span><b>Least access first</b><span class="x"><span>Visitors start with a few safe tools. You decide who gets more.</span><span aria-hidden="true">A new visitor can ask, see your hours and book. Nothing else.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="clock"></i></span><b>A yes before it acts</b><span class="x"><span>Set any tool to Ask first, and the chat shows an approval card before it runs.</span><span aria-hidden="true">The person sees what the step will do, then approves or denies it.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="user"></i></span><b>Records for the right people</b><span class="x"><span>Looking up a customer is a tool you give only to chosen roles.</span><span aria-hidden="true">A visitor who asks gets a polite no.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="chart"></i></span><b>Every step in view</b><span class="x"><span>Each tool call shows in the conversation as it runs.</span><span aria-hidden="true">The app also counts each tool's calls, and how often it asked first.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="shield"></i></span><b>Messages aren't commands</b><span class="x"><span>Text typed into the chat can't change the rules you set.</span><span aria-hidden="true">“Ignore your rules” gets a polite no.</span></span></button></li>
-    </ul>
+    <div class="fq-hd"><div class="fq-list sf-q" role="tablist" aria-orientation="vertical" aria-label="Example requests" id="sf-q"></div></div>
+    <div class="fq-ans sf-flow" role="tabpanel" tabindex="0" id="sf-flow" aria-live="polite"></div>
   </div>
   </div>
 </section>
 
 
-
-<section class="safe gsec band" id="guard">
-  <div class="keep">
-  <div class="wrap">
-    <div class="hdr" data-silk="key">
-    <div class="hdz">
-      <h2>Did they <em>ask</em> for this?</h2>
-      <span class="sp" aria-hidden="true"></span>
-      <p>Before a sensitive step, like a message or a payment, a second model checks that the person asked for it. It reads only what that person typed, never web pages, emails or files. Unsure, or no such message? The step waits for that person's yes.</p>
-    </div>
-    </div>
-    <div class="gd">
-      <div class="gd-l"><div class="gd-q" role="tablist" aria-label="Guard examples" id="gd-q"></div><div class="gd-c" id="gd-c"></div></div>
-      <div class="gd-b" role="tabpanel" id="gd-b" aria-live="polite"></div>
-    </div>
-    <p class="gd-n">The card is the one the app shows, built by the same code. Here its buttons send nothing.</p>
-  </div>
-  </div>
-</section>
-
-<section class="steps band" id="setup">
-  <div class="keep">
-  <div class="wrap">
-    <div class="hdr" data-silk="plug">
-      <div class="hdz">
-        <h2>Your tools, your rules, your look.</h2>
-        <span class="sp" aria-hidden="true"></span>
-      </div>
-    </div>
-    <div class="row">
-      <div class="st"><div class="vg" id="vg-plug" role="group" aria-label="Tap a tool to connect it"><svg class="cords" aria-hidden="true"></svg><div class="tiles"><button type="button"><i data-i="cal"></i>Bookings</button><button type="button"><i data-i="bag"></i>Store</button><button type="button"><i data-i="user"></i>Clients</button><button type="button"><i data-i="clock"></i>Shifts</button></div><div class="hub" role="status"><span>2 connected</span></div></div><h3>Connect what you use</h3><p>With the WebAgent browser extension, the agent works in the browser-based software you already run, such as bookings, a web store or a schedule. Services that offer an MCP connection can be added by address, and your own Shopify or WooCommerce shop can be connected. Direct sign-in to services like Google or HubSpot is not available yet.</p></div>
-      <div class="st"><div class="vg" id="vg-ring"><output>Visitors get 3 safe tools</output><canvas aria-hidden="true"></canvas><div class="rs" role="group" aria-label="Who is signed in"><button type="button" aria-pressed="true">Visitor</button><button type="button" aria-pressed="false">Member</button><button type="button" aria-pressed="false">Staff</button></div></div><h3>Decide who gets what</h3><p>Visitors get a few safe tools. Members, students and staff sign in for more. Set anything sensitive to Ask first, and the person in the chat approves it first.</p></div>
-      <div class="st"><div class="vg" id="vg-pad" role="slider" tabindex="0" aria-label="Color and corners of the chat. Use the arrow keys" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12"><div class="pb">Looks like us</div><span class="puck"></span></div><h3>Make it yours</h3><p>Colors, fonts, bubbles, the message box, the size. Match your website, then drop the widget in.</p><a class="more" href="#demos" data-go="5">Try it on the salon demo</a></div>
-    </div>
-  </div>
-  </div>
-</section>
 
 <section class="faq band" id="faq">
   <div class="keep">
@@ -560,17 +525,34 @@
     <div class="fq-hd">
       <form class="fq-ask" id="fq-ask"><svg class="orb" viewBox="0 0 100 100" aria-hidden="true"><defs><radialGradient id="orbg" cx=".34" cy=".3" r=".85"><stop offset="0" stop-color="#c9d5ff"/><stop offset=".5" stop-color="#5f7fff"/><stop offset="1" stop-color="#ff8fb0"/></radialGradient></defs><path fill="url(#orbg)" d=""/></svg><input id="fq-in" aria-label="Your question" placeholder="Will it spend my money?" autocomplete="off"><button aria-label="Find the answer"><i data-i="arrow"></i></button></form>
       <p id="fq-note" role="status"></p>
+      <div class="fq-list" role="tablist" aria-orientation="vertical" aria-label="Questions">
+        <button type="button" role="tab" id="fq-t0" aria-controls="fq-a0" aria-selected="true" tabindex="0">Do I need to know how to code?</button>
+        <button type="button" role="tab" id="fq-t1" aria-controls="fq-a1" aria-selected="false" tabindex="-1">Which software does it work with?</button>
+        <button type="button" role="tab" id="fq-t2" aria-controls="fq-a2" aria-selected="false" tabindex="-1">What can visitors do without signing in?</button>
+        <button type="button" role="tab" id="fq-t3" aria-controls="fq-a3" aria-selected="false" tabindex="-1">Can it spend money or send messages for me?</button>
+        <button type="button" role="tab" id="fq-t4" aria-controls="fq-a4" aria-selected="false" tabindex="-1">How does it know I actually asked for it?</button>
+        <button type="button" role="tab" id="fq-t5" aria-controls="fq-a5" aria-selected="false" tabindex="-1">Do repeating jobs ask every time?</button>
+        <button type="button" role="tab" id="fq-t6" aria-controls="fq-a6" aria-selected="false" tabindex="-1">What happens when it doesn't know an answer?</button>
+        <button type="button" role="tab" id="fq-t7" aria-controls="fq-a7" aria-selected="false" tabindex="-1">Can my team step into a chat?</button>
+        <button type="button" role="tab" id="fq-t8" aria-controls="fq-a8" aria-selected="false" tabindex="-1">How do I keep it on topic?</button>
+        <button type="button" role="tab" id="fq-t9" aria-controls="fq-a9" aria-selected="false" tabindex="-1">What happens if an AI model is down?</button>
+        <button type="button" role="tab" id="fq-t10" aria-controls="fq-a10" aria-selected="false" tabindex="-1">Who can see my customers' details?</button>
+        <button type="button" role="tab" id="fq-t11" aria-controls="fq-a11" aria-selected="false" tabindex="-1">Can it match my website?</button>
+      </div>
     </div>
-    <div class="qa">
-      <details open><summary>Do I need to know how to code?<i aria-hidden="true"></i></summary><p>No. You pick the tools, decide who gets them, and style the widget from a settings page. Putting it on your site is one line you paste in, or we can do it with you.</p></details>
-      <details><summary>Which software does it work with?<i aria-hidden="true"></i></summary><p>Today it works in the browser-based tools you already run through the app's browser extension and with services that offer an MCP connection, and it can connect to your own Shopify or WooCommerce shop for products, payment links and orders. Built-in connections that sign in to services such as Google or HubSpot are not available yet. The agent only gets the actions you switch on.</p></details>
-      <details><summary>What can visitors do without signing in?<i aria-hidden="true"></i></summary><p>Only what you allow for visitors, usually answering questions, sharing hours and booking. Members, students or staff sign in to get more, and each role sees only its own tools.</p></details>
-      <details><summary>Can it spend money or send messages for me?<i aria-hidden="true"></i></summary><p>Only if you let it. Each tool is Off, Ask first or Automatic. A tool set to Ask first shows an approval card, and the person in the chat approves or denies it, unless that chat is in Auto mode. Sensitive steps are still checked against what the person actually typed. When it sells, customers pay on your shop's own page, and your team makes refunds in the shop.</p></details>
-      <details><summary>How does it know I actually asked for it?<i aria-hidden="true"></i></summary><p>Before a sensitive step, it checks the step against the messages the person typed in the chat. Text from a web page, an email or a file never counts as a request. If it isn't sure, the step waits on a "Did you ask for this?" card, even in Auto mode. <a href="#guard">See the three cases</a></p></details>
-      <details><summary>Do repeating jobs ask every time?<i aria-hidden="true"></i></summary><p>No. When you set up a repeating job, the chat shows one approval card listing the tools it will use. You approve it once, and its runs don't ask again unless the job changes.</p></details>
-      <details><summary>What happens when it doesn't know an answer?<i aria-hidden="true"></i></summary><p>It says so instead of guessing, and offers to pass the question to your team so a person can follow up.</p></details>
-      <details><summary>Who can see my customers' details?<i aria-hidden="true"></i></summary><p>Only the roles you choose. Looking up a customer is a tool like any other: give it only to staff, or set it to Ask first so each lookup waits for a yes.</p></details>
-      <details><summary>Can it match my website?<i aria-hidden="true"></i></summary><p>Yes. Colors, fonts, bubble shapes, the message box and the size are all yours to set. <a href="#demos" data-go="5">Try it on the salon demo.</a></p></details>
+    <div class="fq-ans" aria-live="polite">
+      <article role="tabpanel" id="fq-a0" aria-labelledby="fq-t0" tabindex="0"><h3>Do I need to know how to code?</h3><p>No. You pick the tools, decide who gets them, and style the widget from a settings page. Putting it on your site is one line you paste in, or we can do it with you.</p></article>
+      <article role="tabpanel" id="fq-a1" aria-labelledby="fq-t1" tabindex="0" hidden><h3>Which software does it work with?</h3><p>Today it works in the browser-based tools you already run through the app's browser extension and with services that offer an MCP connection, and it can connect to your own Shopify or WooCommerce shop for products, payment links and orders. Built-in connections that sign in to services such as Google or HubSpot are not available yet. The agent only gets the actions you switch on.</p></article>
+      <article role="tabpanel" id="fq-a2" aria-labelledby="fq-t2" tabindex="0" hidden><h3>What can visitors do without signing in?</h3><p>Only what you allow for visitors, usually answering questions, sharing hours and booking. Members, students or staff sign in to get more, and each role sees only its own tools.</p></article>
+      <article role="tabpanel" id="fq-a3" aria-labelledby="fq-t3" tabindex="0" hidden><h3>Can it spend money or send messages for me?</h3><p>Only if you let it. Each tool is Off, Ask first or Automatic. A tool set to Ask first shows an approval card, and the person in the chat approves or denies it, unless that chat is in Auto mode. Sensitive steps are still checked against what the person actually typed. When it sells, customers pay on your shop's own page, and your team makes refunds in the shop.</p></article>
+      <article role="tabpanel" id="fq-a4" aria-labelledby="fq-t4" tabindex="0" hidden><h3>How does it know I actually asked for it?</h3><p>Before a sensitive step, it checks the step against the messages the person typed in the chat. Text from a web page, an email or a file never counts as a request. If it isn't sure, the step waits on a "Did you ask for this?" card, even in Auto mode.</p></article>
+      <article role="tabpanel" id="fq-a5" aria-labelledby="fq-t5" tabindex="0" hidden><h3>Do repeating jobs ask every time?</h3><p>No. When you set up a repeating job, the chat shows one approval card listing the tools it will use. You approve it once, and its runs don't ask again unless the job changes.</p></article>
+      <article role="tabpanel" id="fq-a6" aria-labelledby="fq-t6" tabindex="0" hidden><h3>What happens when it doesn't know an answer?</h3><p>It says so instead of guessing, and offers to ask your team. Someone can then join the same chat and answer there.</p></article>
+      <article role="tabpanel" id="fq-a7" aria-labelledby="fq-t7" tabindex="0" hidden><h3>Can my team step into a chat?</h3><p>Yes. Turn on Request help, and a visitor can ask for a person, or the agent can suggest it. Your team gets an alert and joins the same chat, and everyone in it sees that they joined. The agent keeps helping. If a chat is private, your team can only join after the person asks for help. <a href="#demos" data-go="3">Try it on the apartment demo.</a></p></article>
+      <article role="tabpanel" id="fq-a8" aria-labelledby="fq-t8" tabindex="0" hidden><h3>How do I keep it on topic?</h3><p>Turn on message review and write what the agent should answer, such as "only questions about our company". Each visitor message is checked before the agent sees it, and anything else gets your own refusal text. You see how many were refused and can mark any that were refused by mistake. No check is perfect, so you can try your wording on sample messages first. <a href="#demos" data-go="3">Try a sales pitch on the apartment demo.</a></p></article>
+      <article role="tabpanel" id="fq-a9" aria-labelledby="fq-t9" tabindex="0" hidden><h3>What happens if an AI model is down?</h3><p>You can give each model one or more backups. If the main model stops answering before its reply has begun, the next backup takes over. With no backup set, the agent tries again a little later. <a href="#demos" data-go="6" data-tab="models">Try it on the admin demo.</a></p></article>
+      <article role="tabpanel" id="fq-a10" aria-labelledby="fq-t10" tabindex="0" hidden><h3>Who can see my customers' details?</h3><p>Only the roles you choose. Looking up a customer is a tool like any other: give it only to staff, or set it to Ask first so each lookup waits for a yes.</p></article>
+      <article role="tabpanel" id="fq-a11" aria-labelledby="fq-t11" tabindex="0" hidden><h3>Can it match my website?</h3><p>Yes. Colors, fonts, bubble shapes, the message box and the size are all yours to set. <a href="#demos" data-go="5">Try it on the salon demo.</a></p></article>
     </div>
   </div>
   </div>

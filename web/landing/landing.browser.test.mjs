@@ -10,7 +10,7 @@ import { WEB, browser, open, server, setPlansDown } from './landing.fixture.mjs'
 
 const VIEWS = ['street',
   ...['Musician', 'Restaurant', 'Vet clinic', 'Apartments', 'Local shop', 'Hair salon', 'Admin'].flatMap((name) => [name, `${name}, minimized`]),
-  'More demos', 'safety', 'guard', 'setup', 'faq', 'pricing'];
+  'More demos', 'safety', 'faq', 'pricing'];
 
 async function walk(page, key, views) {
   for (const view of views) {
@@ -31,7 +31,7 @@ const [WIDTH, HEIGHT] = (process.env.LANDING_SIZE || '1440x900').split('x').map(
 test('Down and Up move one whole view at a time through the page', { timeout: 150000 }, async () => {
   const page = await open(WIDTH, HEIGHT);
   await walk(page, 'ArrowDown', VIEWS.slice(1));
-  await walk(page, 'ArrowUp', VIEWS.slice(-9, -1).reverse());
+  await walk(page, 'ArrowUp', VIEWS.slice(-7, -1).reverse());
   assert.deepEqual(page.failed, []);
   await page.close();
 });
@@ -49,9 +49,9 @@ test('A second press during a jump goes on to the view after it', { timeout: 600
     scrollTo({ top: safety.getBoundingClientRect().top + scrollY - document.querySelector('.nav').offsetHeight, behavior: 'instant' });
   });
   await rest('safety');
-  for (const [key, view] of [['ArrowDown', 'setup'], ['ArrowUp', 'safety'], ['ArrowDown', 'setup'], ['ArrowUp', 'safety']]) {
+  for (const [key, view] of [['ArrowDown', 'pricing'], ['ArrowUp', 'safety'], ['ArrowDown', 'pricing'], ['ArrowUp', 'safety']]) {
     await page.keyboard.press(key);
-    await page.waitForFunction(() => document.getAnimations().some((animation) => animation.effect?.target?.matches?.('body > section') && animation.currentTime > 200));
+    await page.waitForFunction((from) => Math.abs(scrollY - from) > 20, await page.evaluate(() => scrollY), { polling: 'raf' });
     await page.keyboard.press(key);
     await rest(view);
   }
@@ -115,6 +115,8 @@ test('The keys keep their own job in a text box and on a slider', { timeout: 300
   const after = await page.evaluate(() => [scrollY, +document.querySelector('#plans input[type=range]').value]);
   assert.deepEqual(after, [before[0], before[1] + 1]);
   await page.locator('#fq-ask input').fill('is it safe');
+  // The page settles on the section the box is in.
+  await page.waitForTimeout(1200);
   const at = await page.evaluate(() => scrollY);
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(300);
@@ -130,7 +132,7 @@ test("Pricing shows the app's plans: real limits, the proposed Pro, and the way 
   const people = (id) => LEVELS.find((plan) => plan.id === id).limits.agent_users + ' people';
   assert.deepEqual(cards, [{ name: 'Free', mark: '', people: people('free'), goes: '/app' }, { name: 'Plus', mark: '', people: people('plus'), goes: '/app#/plans' }, { name: 'Pro', mark: 'Proposed', people: '5,000 people', goes: '/app#/plans' }]);
   assert.equal(await page.locator('.price h2').textContent(), CONTENT.title, 'one title for both pages');
-  assert.equal(await page.locator('.silk-lines-canvas').count(), 5, 'each lower section has its silk lines');
+  assert.equal(await page.locator('.silk-lines-canvas').count(), 3, 'each lower section has its silk lines');
   assert.deepEqual(page.failed, []);
   await page.close();
   // Without the plans the page still works and says where they are.
@@ -146,7 +148,7 @@ test("Pricing shows the app's plans: real limits, the proposed Pro, and the way 
 for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
   test(`Each section fills a ${width}x${height} screen exactly`, { timeout: 30000 }, async () => {
     const page = await open(width, height);
-    for (const id of ['safety', 'setup', 'faq', 'pricing']) {
+    for (const id of ['safety', 'faq', 'pricing']) {
       const fit = await page.evaluate(async (name) => {
         const section = document.getElementById(name), header = document.querySelector('.nav').offsetHeight;
         scrollTo({ top: section.getBoundingClientRect().top + scrollY - header, behavior: 'instant' });
@@ -159,6 +161,7 @@ for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
       assert.equal(fit.view, id, 'no other section shows');
       assert.ok(fit.whole, `${id} shows whole`);
       if (id !== 'pricing') continue;
+      assert.ok(await page.evaluate(() => { const box = document.querySelector('#pricing'); return box.scrollHeight - box.clientHeight; }) <= 1, 'Pricing has no empty height of its own to scroll');
       assert.ok(fit.left <= 1, `nothing to scroll after Pricing, found ${fit.left}px`);
       assert.ok(Math.abs(fit.line) <= 1, `the scroll rail ends at Pricing, found ${fit.line}px of line below the handle`);
     }
@@ -325,7 +328,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
   });
 }
 
-// The guard section and the demos show the app's own approval card: built by
+// The demos show the app's own approval card: built by
 // web/chat/core/approval-card.js, which the chat panel imports too, loaded only when one is shown,
 // its buttons answering on the page alone, and the app's card styles reaching nothing else.
 test('The approval card is the app\'s own, loads when needed, sends nothing and keeps its styles to itself', { timeout: 60000 }, async () => {
@@ -346,23 +349,24 @@ test('The approval card is the app\'s own, loads when needed, sends nothing and 
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForTimeout(600);
   assert.ok(!asked.includes('/web/landing/guard-cards.js') && !asked.includes('/web/landing/guard-cards.css'), 'not loaded with the page');
-  await page.evaluate(() => scrollTo(0, document.querySelector('#guard').offsetTop));
-  await page.waitForSelector('#gd-b .gc .chat-action');
+  const card = '.slide[data-name="Admin"] .gcm';
+  const book = () => page.evaluate(() => { const form = document.querySelector('.slide[data-name="Admin"] .comp'); form.querySelector('input').value = 'Book Tuesday at 3'; form.requestSubmit(); });
+  await page.evaluate(() => {
+    document.querySelector('.slide[data-name="Admin"] .seg button[data-role="staff"]').click();
+    const choice = document.querySelector('#g-book');
+    choice.value = 'require_approval';
+    choice.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await book();
+  await page.waitForSelector(`${card} .chat-action`, { state: 'attached', timeout: 15000 });
   for (const file of ['/web/landing/guard-cards.js', '/web/chat/core/approval-card.js', '/web/landing/guard-cards.css', '/web/chat/panels/panels.css']) assert.ok(asked.includes(file), `${file} is loaded when the card shows`);
-  assert.equal(await page.textContent('#gd-b .chat-action-heading strong'), 'Did you ask for this?');
-  assert.ok(await page.isVisible('#gd-b .chat-action-example'), 'the training choice shows in the guard section');
-  // Approve: the card shows the answer and nothing goes out.
-  const before = sent.length;
-  await page.click('#gd-b .chat-action-approve');
+  assert.match(await page.textContent(`${card} .chat-action`), /Need approval:/);
+  // Deny: the card shows the answer and nothing goes out.
+  await page.evaluate((at) => document.querySelector(`${at} .chat-action-deny`).click(), card);
   await page.waitForTimeout(800);
-  assert.deepEqual(sent.slice(before), [], 'pressing Approve makes no request');
-  assert.match(await page.textContent('#gd-b .gc-said'), /^Approved\. /);
-  assert.ok(await page.isDisabled('#gd-b .chat-action-deny'), 'an answered card takes no second answer');
-  await page.click('#gd-t2');
-  await page.waitForSelector('#gd-b .chat-action-deny:not([disabled])');
-  await page.click('#gd-b .chat-action-deny');
-  await page.waitForTimeout(500);
-  assert.deepEqual(sent, [], 'pressing Deny makes no request, and nothing was ever sent');
+  assert.match(await page.textContent(`${card} .gc-said`), /^Denied/);
+  assert.ok(await page.evaluate((at) => document.querySelector(`${at} .chat-action-approve`).disabled, card), 'an answered card takes no second answer');
+  assert.deepEqual(sent, [], 'answering makes no request, and nothing was ever sent');
   // Every element an app card rule matches sits inside a demo card.
   const stray = await page.evaluate(() => {
     const host = [...document.styleSheets].find((s) => s.href?.endsWith('/web/landing/guard-cards.css'));
@@ -526,13 +530,13 @@ test('The shop demo passes a refund request on only after Ask for help, and Not 
 });
 
 // The FAQ's ask box matches each question by its own words: KEY in motion.js lines up with the answers.
-test('The FAQ ask box opens the matching answer, including the two new ones', { timeout: 60000 }, async () => {
+test('The FAQ ask box opens the matching answer, on the right', { timeout: 60000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   for (const [q, want] of [['how does it check I really asked for it?', /How does it know I actually asked/], ['does a repeating job ask every week?', /Do repeating jobs ask every time/], ['can it spend money?', /Can it spend money/], ['do I need to code?', /know how to code/]]) {
     await page.evaluate((q) => { const f = document.querySelector('#fq-ask'); f.querySelector('input').value = q; f.requestSubmit(); }, q);
     await page.waitForTimeout(700);
-    const open = await page.$$eval('.qa details[open] summary', (s) => s.map((x) => x.textContent));
+    const open = await page.$$eval('#faq .fq-ans article:not([hidden]) h3', (s) => s.map((x) => x.textContent));
     assert.ok(open.some((t) => want.test(t)), `${q} -> ${open}`);
   }
   await page.close();

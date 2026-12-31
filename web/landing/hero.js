@@ -1147,7 +1147,8 @@ if(hero&&cv){
     if(H.go&&H.q){H.q.drop(vx/sc,vy/sc);if(reduced())still();return}
     if(H.go){/* a sixth of the way, or a quick flick, is enough to go on to the next one */
       const d=cam-H.at-clamp(vx/1100,-.6,.6),to=H.at+(abs(d)>.17?sign(d):0),b=lot(to),me=++run,stay=to===H.at&&b.asked&&b.said;if(to!==H.at)busy=true;walk(to,.75,async()=>{if(me!==run)return;if(stay){if(b.stage<3)await staff(b,me);return}busy=true;b.asked=to===H.at&&b.text===b.qa[b.k%b.qa.length][0];await ask(b,me)});return}
-    if(off)return;play(8);if(H.q){awake=t+3;H.q.tap();if(reduced())still()}};
+    /* a finger that moved was scrolling, not tapping */
+    if(off||hypot(H.lx-H.x,H.ly-H.y)>=7)return;play(8);if(H.q){awake=t+3;H.q.tap();if(reduced())still()}};
   first.addEventListener('pointerup',e=>up(e));first.addEventListener('pointercancel',e=>up(e,true));first.addEventListener('pointerleave',()=>{if(!hand)ptr.on=false});
   [...lotsEl.children].forEach((b,i)=>b.addEventListener('click',()=>{play(6);const e=CY[i];if(e===lot(at)){next();return}const d=lot(at+1)===e?1:lot(at-1)===e?-1:1;if(d===1&&lot(at+1)!==e){for(const k of [...lots.keys()])if(k>at)lots.delete(k);lots.set(at+1,e)}next(d)}));
 
