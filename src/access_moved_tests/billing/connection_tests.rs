@@ -603,7 +603,8 @@ async fn slow_links_and_prices_delay_nothing_else() {
     for _ in 0..16 {
         open.push(conn.expect("billing_details_link").await);
     }
-    let prices: Vec<_> = (0..200).map(|_| ask("GET", RATES, Value::Null)).collect();
+    // More than the app has places for: 32 in all, 12 of them for prices.
+    let prices: Vec<_> = (0..40).map(|_| ask("GET", RATES, Value::Null)).collect();
     let asked = conn.expect("get_rates").await;
     let switch = json!({"user":world.owner,"allowed":true,"reason":"none"});
     assert_eq!(
