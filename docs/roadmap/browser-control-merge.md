@@ -1,7 +1,7 @@
 ---
 status: wip
 covers: crates/modules/browser/src/split.rs, crates/modules/browser/src/own.rs, crates/modules/access/src/browser_choice.rs, crates/modules/access/src/saved_approvals.rs
-summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split, the per-browser decision and approvals, and the shared tools driving the extension are live; the browser setting offers server, own and both, with a Browser switch in the chat
+summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split, the per-browser decision and approvals, and the shared tools driving the extension are live; the browser setting offers server, own, both and page (the browser inside the app), with a Browser switch in the chat
 ---
 
 # One Browser Control for both browsers (in progress)
@@ -154,8 +154,9 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
 - **Firefox** extensions cannot send real mouse or touch input or imitate a phone. Such actions are refused clearly
   there; Chrome comes first.
 
-- **A third browser, in the app itself.** The Browser page ([browser-page.md](../browser-page.md)) is a browser the person
-  uses in their own tab. Planned next: the agent's tools drive it too, as a third choice beside server and own.
+- **A third browser, in the app itself.** The Browser page ([browser-page.md](../browser-page.md)) runs in the person's
+  own tab. The agent's tools drive it when the Browser setting is `page`. Not built yet: `page` as a choice under Both, its own permission rows, vault sign-ins
+  and screenshots there.
 
 ## Order
 

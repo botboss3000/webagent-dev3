@@ -1,6 +1,6 @@
 {
   "name": "request_site",
-  "description": "Ask the user to allow a site for the private server browser; an agent editor answers in a chat panel.",
+  "description": "Ask the user to allow a site for the server browser or the one inside the app; an agent editor answers in a chat panel.",
   "effect": "write",
   "critical": true,
   "repeat_guard": {

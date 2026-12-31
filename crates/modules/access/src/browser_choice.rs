@@ -1,7 +1,10 @@
 //! Which browser a Browser Control call drives, and the permission it is decided by
 //! (docs/roadmap/browser-control-merge.md, "Which browser a chat uses").
 //!
-//! An agent's `browser_control` setting `browser` is `server`, `own` or `both`. Under `both`
+//! An agent's `browser_control` setting `browser` is `server`, `own`, `page` or `both`. `page` is the
+//! browser inside the app, on the person's own device (docs/browser-page.md): its calls are decided
+//! as `page_browser_read`, ... and always take the stricter of the server browser's permission and
+//! [`own_ceiling`]; no level has a permission of its own for it. Under `both`
 //! the chat's own record (`browser_control_chat:<sid>`) picks one; with no record the browser
 //! is unknown and a call is decided by the stricter of the two browsers' permissions. A shared
 //! tool decided for the own browser is decided under its own name (`own_browser_read`, ...), and
@@ -39,6 +42,8 @@ pub const SHARED_TOOLS: [&str; 5] = [
 pub enum Browser {
     Server,
     Own,
+    /// The browser inside the app, on the person's own device (the agent's Browser page).
+    Page,
     /// `both` with no choice made in the chat yet.
     Unknown,
 }
@@ -51,6 +56,7 @@ pub fn effective(visibility: &Value) -> Browser {
         .unwrap_or("server");
     match setting {
         "own" => Browser::Own,
+        "page" => Browser::Page,
         "both" => match visibility[VISIBILITY_KEY]["browser"].as_str() {
             Some("server") => Browser::Server,
             Some("own") => Browser::Own,
@@ -60,14 +66,14 @@ pub fn effective(visibility: &Value) -> Browser {
     }
 }
 
-/// The browser a tool list is offered for: `own` under the `own` setting, otherwise the server.
+/// The browser a tool list is offered for: the one the setting names, and the server under `both`.
 /// It never reads the chat's record, so the offered tools do not change during a chat; under
 /// `both` a tool the server browser has is listed and each call is decided for its browser.
 pub fn listing(visibility: &Value) -> Browser {
-    if visibility["settings"][ABILITY]["browser"] == "own" {
-        Browser::Own
-    } else {
-        Browser::Server
+    match visibility["settings"][ABILITY]["browser"].as_str() {
+        Some("own") => Browser::Own,
+        Some("page") => Browser::Page,
+        _ => Browser::Server,
     }
 }
 
@@ -81,6 +87,7 @@ pub fn label(browser: Browser) -> &'static str {
     match browser {
         Browser::Server => "server",
         Browser::Own => "own",
+        Browser::Page => "page",
         Browser::Unknown => "unknown",
     }
 }
@@ -94,7 +101,7 @@ pub fn same_browser(tool: &str, recorded: Option<&str>, now: Browser) -> bool {
         || (now != Browser::Unknown && recorded.unwrap_or("server") == label(now))
 }
 
-/// The browser a pending call was decided for, when it is exactly `server` or `own`. A call
+/// The browser a pending call was decided for, when it is exactly `server`, `own` or `page`. A call
 /// pending from before calls recorded one (no `browser` at all) was decided for the server.
 /// Anything else (`unknown`, a wrong value) is `None` and never runs.
 pub fn recorded(pending: &Value) -> Option<Browser> {
@@ -103,6 +110,7 @@ pub fn recorded(pending: &Value) -> Option<Browser> {
         Some(value) => match value.as_str() {
             Some("server") => Some(Browser::Server),
             Some("own") => Some(Browser::Own),
+            Some("page") => Some(Browser::Page),
             _ => None,
         },
     }
@@ -113,6 +121,9 @@ pub const UNKNOWN_REFUSAL: &str = "This chat has no browser chosen yet, so nothi
 
 /// What `browser_sign_in` gets in the own browser until vault fill there is built (B4).
 pub const OWN_SIGN_IN_REFUSAL: &str = "browser_sign_in is not available in your own browser yet; the person can sign in there themselves.";
+
+/// What `browser_sign_in` gets in the browser inside the app.
+pub const PAGE_SIGN_IN_REFUSAL: &str = "browser_sign_in is not available in the browser inside the app; the person can sign in there themselves, on this agent's Browser page.";
 
 /// The permission names of the own browser, one per shared tool.
 pub fn own_names() -> impl Iterator<Item = String> {
@@ -236,6 +247,14 @@ pub fn call_refusal(
             "{tool} is off for the person's own browser in this agent; nothing was done."
         )),
         Browser::Own => None,
+        Browser::Page if !caller.signed_in => Some(
+            "The browser inside the app is used only for people signed in with an account; nothing was done.".into(),
+        ),
+        Browser::Page if !caller.attended => Some(
+            "The browser inside the app runs on the device of the person in the chat, so it is not used in automations, webhooks, agent messages or by outside agents; nothing was done.".into(),
+        ),
+        Browser::Page if tool == "browser_sign_in" => Some(PAGE_SIGN_IN_REFUSAL.into()),
+        Browser::Page => None,
     }
 }
 
@@ -288,7 +307,8 @@ pub fn stricter(a: Permission, b: Permission) -> Permission {
 /// set one, the own browser's own decision `own_set` (already through the tier, role and ability
 /// gates): unchanged on the server browser; on the own browser `own_set`, else `server` capped by
 /// [`own_ceiling`], never above [`own_level_cap`]; the stricter of both when the browser is not
-/// known yet.
+/// known yet. The browser inside the app has no permission of its own: `server` capped by
+/// [`own_ceiling`], whatever the own browser's is.
 pub fn decide(
     tool: &str,
     browser: Browser,
@@ -305,6 +325,7 @@ pub fn decide(
     match browser {
         Browser::Server => server,
         Browser::Own => own,
+        Browser::Page => stricter(server, own_ceiling(tool)),
         Browser::Unknown => stricter(server, own),
     }
 }
@@ -316,8 +337,20 @@ pub fn approval_name(tool: &str, browser: Browser) -> Option<String> {
     match (own_name(tool), browser) {
         (None, _) | (Some(_), Browser::Server) => Some(tool.to_owned()),
         (Some(own), Browser::Own) => Some(own),
+        (Some(_), Browser::Page) => Some(format!("page_{tool}")),
         (Some(_), Browser::Unknown) => None,
     }
+}
+
+/// The shared tool behind a name [`approval_name`] gave for a browser other than the server's,
+/// with that browser's label: `own_browser_read` is `("own", "browser_read")`. `None` for every
+/// other name.
+pub fn named_browser(name: &str) -> Option<(&'static str, &str)> {
+    let (label, tool) = match name.strip_prefix("own_") {
+        Some(tool) => ("own", tool),
+        None => ("page", name.strip_prefix("page_")?),
+    };
+    SHARED_TOOLS.contains(&tool).then_some((label, tool))
 }
 
 #[cfg(test)]
@@ -357,6 +390,15 @@ mod tests {
         assert_eq!(effective(&json!(null)), Browser::Server);
         assert!(reads_chat_record(&with(Some("both"), None)));
         assert_eq!(listing(&with(Some("own"), None)), Browser::Own);
+        for chat in [None, Some("server"), Some("own")] {
+            assert_eq!(effective(&with(Some("page"), chat)), Browser::Page);
+            assert_eq!(listing(&with(Some("page"), chat)), Browser::Page);
+        }
+        // The chat's own choice stays between the server and the extension.
+        assert_eq!(
+            effective(&with(Some("both"), Some("page"))),
+            Browser::Unknown
+        );
         assert_eq!(listing(&with(Some("both"), Some("own"))), Browser::Server);
         assert_eq!(listing(&with(None, None)), Browser::Server);
         assert!(!reads_chat_record(&with(Some("own"), None)));
@@ -402,6 +444,60 @@ mod tests {
             }
         }
         assert_eq!(decide("request_site", Browser::Own, Auto, None), Auto);
+    }
+
+    #[test]
+    fn the_browser_inside_the_app_is_decided_as_itself() {
+        for tool in SHARED_TOOLS {
+            for p in [Off, Ask, Auto] {
+                for set in [None, Some(Auto)] {
+                    assert_eq!(
+                        decide(tool, Browser::Page, p, set),
+                        stricter(p, own_ceiling(tool)),
+                        "{tool}"
+                    );
+                }
+            }
+        }
+        let person = Caller {
+            signed_in: true,
+            attended: true,
+        };
+        let refused =
+            |tool, caller| call_refusal(tool, Browser::Page, false, Auto, caller).is_some();
+        assert!(!refused("browser_read", person) && !refused("browser_input", person));
+        assert!(refused("browser_sign_in", person));
+        for caller in [
+            Caller {
+                signed_in: false,
+                ..person
+            },
+            Caller {
+                attended: false,
+                ..person
+            },
+        ] {
+            assert!(refused("browser_read", caller));
+        }
+        // A call decided for one browser never runs in another.
+        let mut call = json!({});
+        record("browser_read", &mut call, Browser::Page).unwrap();
+        assert_eq!(recorded(&call), Some(Browser::Page));
+        for other in [Browser::Server, Browser::Own] {
+            assert!(record("browser_read", &mut call, other).is_err());
+        }
+        let named = |browser| approval_name("browser_input", browser).unwrap();
+        assert_eq!(
+            named_browser(&named(Browser::Page)),
+            Some(("page", "browser_input"))
+        );
+        assert_eq!(
+            named_browser(&named(Browser::Own)),
+            Some(("own", "browser_input"))
+        );
+        for name in ["browser_input", "page_file_read", "own_weekly_report"] {
+            assert_eq!(named_browser(name), None);
+        }
     }
 
     #[test]

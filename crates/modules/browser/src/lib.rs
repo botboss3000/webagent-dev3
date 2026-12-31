@@ -9,6 +9,7 @@
 //! storage, routes, authority and tool dispatch.
 pub mod limits;
 pub mod own;
+pub mod page;
 pub mod pages;
 pub mod queue;
 pub mod split;
@@ -391,7 +392,7 @@ pub fn check_action(args: &Value, sites: &[String], blocked: &[String]) -> Resul
                 .ok()
                 .and_then(|parsed| parsed.host_str().map(str::to_owned));
             if let Some(reason) = host.as_deref().and_then(|h| forbidden_host(h, blocked)) {
-                bail!("{url} is {reason}; the browser extension never acts there");
+                bail!("{url} is {reason}; the agent's browser never acts there");
             }
             if !site_allowed(url, sites) {
                 bail!("{url} is not on this agent's allowed sites; the agent's owner adds sites in the agent's browser settings");

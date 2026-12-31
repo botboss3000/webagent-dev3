@@ -260,13 +260,21 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
     let mut response = next.run(request).await;
-    if mutation && response.status().is_success() {
+    if mutation && gives_work(&path) && response.status().is_success() {
         crate::wake::notify(&app).await;
     }
     if signed.identity.principal.role == access::Role::Guest && response.status().is_success() {
         roll_guest_sign_in(&app, &signed, token, &mut response).await;
     }
     response
+}
+/// Whether a write to `path` can leave the agent loop something to do. The browser on a person's
+/// page sends every request of the websites it shows through `/browser/page/`, many a second.
+fn gives_work(path: &str) -> bool {
+    !path
+        .strip_prefix("/api/v3")
+        .unwrap_or(path)
+        .starts_with("/browser/page/")
 }
 /// A guest stays signed in as long as its chats are kept, counted from its last use: at most
 /// once a day a successful request moves its sign-in's end (and the cookie's) forward by the
@@ -471,6 +479,16 @@ pub(crate) async fn chat_ui_config_revalidated(
 #[cfg(test)]
 mod account_open_tests {
     use super::*;
+
+    #[test]
+    fn the_browser_pages_requests_give_the_loop_no_work() {
+        for path in ["/api/v3/browser/page/hop", "/browser/page/work/result"] {
+            assert!(!gives_work(path), "{path}");
+        }
+        for path in ["/api/v3/sessions/a/messages", "/api/v3/browser/pages"] {
+            assert!(gives_work(path), "{path}");
+        }
+    }
 
     #[test]
     fn capacity_failures_refuse_503_and_others_401() {

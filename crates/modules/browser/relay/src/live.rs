@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
 use webagent_browser::limits::Limits;
 use webagent_host_core::ApiError;
 
@@ -165,11 +166,17 @@ pub(crate) async fn connect(
     let Some(client) = address::client() else {
         return Ok(StatusCode::BAD_GATEWAY.into_response());
     };
-    Ok(tunnel(client, ticket, request).await)
+    Ok(tunnel(client, ticket, request, app.stop.clone()).await)
 }
 
-/// Shakes hands with the website, then with the person's browser, and joins the two.
-async fn tunnel(client: &reqwest::Client, ticket: Ticket, mut request: Request) -> Response {
+/// Shakes hands with the website, then with the person's browser, and joins the two until either
+/// ends or the app stops.
+async fn tunnel(
+    client: &reqwest::Client,
+    ticket: Ticket,
+    mut request: Request,
+    stop: CancellationToken,
+) -> Response {
     let failed = || StatusCode::BAD_GATEWAY.into_response();
     let Some(near) = request
         .extensions_mut()
@@ -181,7 +188,8 @@ async fn tunnel(client: &reqwest::Client, ticket: Ticket, mut request: Request) 
         .get(ticket.url.clone())
         .headers(asked(&ticket.wanted, request.headers()))
         .send();
-    let Ok(Ok(answer)) = tokio::time::timeout(HANDSHAKE, sent).await else {
+    let sent = tokio::time::timeout(HANDSHAKE, sent);
+    let Some(Ok(Ok(answer))) = stop.run_until_cancelled(sent).await else {
         return failed();
     };
     if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
@@ -205,9 +213,12 @@ async fn tunnel(client: &reqwest::Client, ticket: Ticket, mut request: Request) 
         return failed();
     };
     tokio::spawn(async move {
-        if let Ok(Ok(near)) = tokio::time::timeout(HANDSHAKE, near).await {
-            join(TokioIo::new(near), far, &ticket.user).await;
-        }
+        let joined = async {
+            if let Ok(Ok(near)) = tokio::time::timeout(HANDSHAKE, near).await {
+                join(TokioIo::new(near), far, &ticket.user).await;
+            }
+        };
+        let _ = stop.run_until_cancelled(joined).await;
         drop(ticket);
     });
     response
@@ -308,6 +319,75 @@ mod tests {
         assert_eq!(sent["origin"], "https://site.example");
         assert_eq!(sent["sec-websocket-key"], "k");
         assert!(!sent.contains_key("user-agent"));
+    }
+
+    /// Reads one message head.
+    async fn head(stream: &mut (impl AsyncRead + Unpin)) -> String {
+        let mut got = Vec::new();
+        while !got.ends_with(b"\r\n\r\n") {
+            got.push(stream.read_u8().await.unwrap());
+        }
+        String::from_utf8(got).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_live_connection_is_agreed_with_both_sides_and_ends_with_the_app() {
+        let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = site.local_addr().unwrap();
+        let app = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = app.local_addr().unwrap();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let stopping = stop.clone();
+        let handler = move |request: Request| {
+            let stop = stopping.clone();
+            async move {
+                let client = address::builder()
+                    .resolve("site.example", to)
+                    .build()
+                    .unwrap();
+                let ticket = Ticket {
+                    user: "tunnel-test".into(),
+                    url: format!("http://site.example:{}/live", to.port())
+                        .parse()
+                        .unwrap(),
+                    wanted: wanted("ws://site.example/live"),
+                    issued: Instant::now(),
+                    place: shared().place("tunnel-test", Some(1)).unwrap(),
+                };
+                tunnel(&client, ticket, request, stop).await
+            }
+        };
+        let router = axum::Router::new().route("/", axum::routing::get(handler));
+        let served = tokio::spawn(async move { axum::serve(app, router).await });
+        let mut person = tokio::net::TcpStream::connect(at).await.unwrap();
+        person
+            .write_all(b"GET / HTTP/1.1\r\nhost: app\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-key: k\r\nsec-websocket-version: 13\r\ncookie: v3_session=secret\r\n\r\n")
+            .await
+            .unwrap();
+        let (mut site, _) = site.accept().await.unwrap();
+        let asked = head(&mut site).await.to_ascii_lowercase();
+        assert!(asked.starts_with("get /live "), "{asked}");
+        assert!(asked.contains("sec-websocket-key: k") && asked.contains("cookie: a=1"));
+        assert!(!asked.contains("secret"), "{asked}");
+        site.write_all(b"HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-accept: yes\r\n\r\nhi")
+            .await
+            .unwrap();
+        let answer = head(&mut person).await.to_ascii_lowercase();
+        assert!(
+            answer.starts_with("http/1.1 101 ") && answer.contains("sec-websocket-accept: yes")
+        );
+        let mut two = [0; 2];
+        person.read_exact(&mut two).await.unwrap();
+        assert_eq!(&two, b"hi");
+        person.write_all(b"yo").await.unwrap();
+        site.read_exact(&mut two).await.unwrap();
+        assert_eq!(&two, b"yo");
+        // The app stops: both sides end at once, and the person's place is free again.
+        stop.cancel();
+        let ended = tokio::time::timeout(Duration::from_secs(5), site.read(&mut two));
+        assert_eq!(ended.await.unwrap().unwrap_or(0), 0);
+        assert!(shared().place("tunnel-test", Some(1)).is_some());
+        served.abort();
     }
 
     #[tokio::test]

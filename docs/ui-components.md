@@ -124,7 +124,7 @@ A panel on `<body>` sits outside the page or chat that opened it, so its opener 
 `wearLook(panel, opener, kind)` from `web/components/appearance/panel-look.js`. Opened from a chat it
 takes that agent's look, from a page the app's. `popover`, `config-controls` dropdowns and `tooltip`
 do this themselves; pass `from` (the button or panel that asks) to a `confirm-dialog` opened in a
-chat. Never guess the look from what was last pressed, and never list a panel's class in the chat
+chat. A `confirm-dialog` with a `signal` closes as refused when that signal aborts. Never guess the look from what was last pressed, and never list a panel's class in the chat
 look's rules (`docs/web-chat-config.md`, "Panels outside the chat").
 
 ## When a new component is justified

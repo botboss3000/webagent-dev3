@@ -3,8 +3,8 @@
   "kind": "ability",
   "icon": "app-window",
   "color": "#7aa2f7",
-  "description": "Look at and act on web pages in a private server browser or, when the agent's owner chooses Own or Both, in the person's own browser through the browser extension: read rendered text, click and type with approval; on the server browser also measure, sample colours, time pages, check screen sizes and dark mode, attach screenshots, and stay signed in to sites the user saved a sign-in for.",
-  "skill_summary": "Server browser or the person's own browser (agent's Browser setting; browser_status says which): read and act on pages everywhere; screenshots, sign-ins, measuring and development tools on the server browser only.",
+  "description": "Look at and act on web pages in a private server browser or, when the agent's owner chooses Own or Both, in the person's own browser through the browser extension, or, with Browser page, in a browser inside the app on the person's device: read rendered text, click and type with approval; on the server browser also measure, sample colours, time pages, check screen sizes and dark mode, attach screenshots, and stay signed in to sites the user saved a sign-in for.",
+  "skill_summary": "Server browser, the person's own browser or the one inside the app (agent's Browser setting; browser_status says which): read and act on pages everywhere; screenshots, sign-ins, measuring and development tools on the server browser only.",
   "order": 2,
   "placeholder": false,
   "readiness": "ready",
@@ -31,9 +31,13 @@
           {
             "value": "both",
             "label": "Both — the agent picks per chat and says why; the person can switch"
+          },
+          {
+            "value": "page",
+            "label": "Browser page — a browser inside this app, on the person's own device; nothing to install"
           }
         ],
-        "hint": "Which browser this agent's browser tools drive. Own uses the browser of the person in the chat, through the browser extension; it is never used by automations, outside agents or visitors without an account, and sign-in, browser_test and browser_record are not available there yet. Under Both a chat has no browser until the agent or the person picks one in Chat options."
+        "hint": "Which browser this agent's browser tools drive. Own uses the browser of the person in the chat, through the browser extension; it is never used by automations, outside agents or visitors without an account, and sign-in, browser_test and browser_record are not available there yet. Under Both (server or own) a chat has no browser until the agent or the person picks one in Chat options. Browser page works while the person has the app open, for the same people as Own; it shows on the agent's Browser page, and reads, clicks and types only."
       },
       {
         "key": "sign_in_app",

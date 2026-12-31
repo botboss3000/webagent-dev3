@@ -1,0 +1,53 @@
+// What the agent may do in the Browser page's browser without asking (agent-rules.js).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isSecret, reasonToAsk, said, siteProblem } from './agent-rules.js';
+
+test('only allowed websites, a blocked one always loses, and odd spellings do not help', () => {
+  const rules = { sites: ['shop.example', 'news.example'], blocked: ['admin.shop.example'], agreed: null };
+  const why = (url, more = {}) => siteProblem(url, { ...rules, ...more })?.reason ?? '';
+  assert.equal(why('https://shop.example/a'), '');
+  assert.equal(why('https://WWW.Shop.example./a'), '');
+  assert.equal(why('https://notshop.example/'), 'not_allowed');
+  assert.equal(why('https://shop.example.evil.example/'), 'not_allowed');
+  assert.equal(why('https://admin.shop.example/'), 'blocked');
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'about:blank', 'nonsense']) assert.equal(why(url), 'address', url);
+  assert.equal(why('https://shop.example/', { agreed: [] }), 'ask');
+  assert.equal(why('https://www.shop.example/', { agreed: ['shop.example'] }), '');
+  assert.equal(why('https://admin.shop.example/', { agreed: ['shop.example'] }), 'blocked');
+});
+
+const control = (more) => ({ role: 'button', tag: 'button', type: 'button', name: 'Show more', shown: 'Show more', form: null, submits: false, ...more });
+const form = (more) => ({ method: 'get', search: false, button: '', ...more });
+
+test('a press that may cost, send or remove something is asked about', () => {
+  for (const name of ['Pay now', 'Delete account', 'Jetzt kaufen', 'Löschen', 'Sign out', 'Check out', 'Checkout']) assert.ok(reasonToAsk(control({ name, shown: name })), name);
+  for (const name of ['Show more', 'Paypal help', 'Next', 'Ordered list', 'Posters']) assert.equal(reasonToAsk(control({ name, shown: name })), '', name);
+  assert.ok(reasonToAsk(control({ shown: 'Pay now' })), 'the painted words count too');
+  assert.match(said(control({ shown: 'Pay now' })), /Show more.*Pay now/);
+  assert.ok(reasonToAsk(control({ name: '', shown: '' })));
+  assert.ok(reasonToAsk(null));
+  const submits = { type: 'submit', submits: true };
+  assert.ok(reasonToAsk(control({ ...submits, form: form({ method: 'post' }) })));
+  assert.equal(reasonToAsk(control({ ...submits, form: form() })), '');
+  assert.equal(reasonToAsk(control({ ...submits, form: form({ method: 'post', search: true }) })), '');
+  assert.ok(reasonToAsk(control({ type: 'submit', form: { unknown: true } })), 'a form inside a frame');
+});
+
+test('Enter in a field sends its form', () => {
+  const field = (its) => ({ ...control({ role: 'textbox', tag: 'input', type: 'text' }), form: its });
+  assert.ok(reasonToAsk(field(form({ method: 'post' })), true));
+  assert.ok(reasonToAsk(field(form({ button: 'Subscribe' })), true));
+  assert.ok(reasonToAsk(field(null), true));
+  assert.ok(reasonToAsk(field({ unknown: true }), true));
+  assert.ok(reasonToAsk({ ...field(null), tag: 'textarea' }, true), 'Enter sends the message on many chat websites');
+  assert.ok(reasonToAsk({ ...field(null), tag: 'div', name: 'Message' }, true));
+  assert.equal(reasonToAsk(field(form({ button: 'Go' })), true), '');
+  assert.equal(reasonToAsk(field(form({ method: 'post', search: true })), true), '');
+});
+
+test('fields for passwords, codes and cards are secret, others are not', () => {
+  const secret = (its) => isSecret({ type: 'text', autocomplete: '', hint: '', ...its });
+  for (const its of [{ type: 'password' }, { autocomplete: 'one-time-code' }, { autocomplete: 'billing cc-number' }, { autocomplete: 'current-password' }, { hint: 'cardNumber' }, { hint: 'CVC' }]) assert.ok(secret(its), JSON.stringify(its));
+  for (const its of [{}, { autocomplete: 'email' }, { hint: 'Comment' }, { hint: 'postcode' }, { type: 'search', hint: 'q' }]) assert.equal(secret(its), false, JSON.stringify(its));
+});

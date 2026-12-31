@@ -505,17 +505,18 @@ impl LiveAccess {
         // An own-browser name (`browser_choice::approval_name`) is decided by its own permission
         // capped by the server tool's, so both count, and the `own:` prefix keeps it apart from
         // every server fingerprint. Server names keep their earlier fingerprint, so nothing lapses.
-        if let Some(tool) = name
-            .strip_prefix("own_")
-            .filter(|tool| crate::browser_choice::SHARED_TOOLS.contains(tool))
-        {
-            return format!(
+        // The browser inside the app has no permission of its own, so only the tool's counts.
+        match crate::browser_choice::named_browser(name) {
+            Some(("own", tool)) => format!(
                 "own:{}|{}",
                 self.permission_inputs(name, ability_ids),
                 self.permission_inputs(tool, ability_ids)
-            );
+            ),
+            Some((browser, tool)) => {
+                format!("{browser}:{}", self.permission_inputs(tool, ability_ids))
+            }
+            None => self.permission_inputs(name, ability_ids),
         }
-        self.permission_inputs(name, ability_ids)
     }
 
     /// The own browser's permission for shared tool `tool` when one was set for this caller's

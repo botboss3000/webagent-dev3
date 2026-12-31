@@ -29,6 +29,7 @@ import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
 import { paintNotificationCount, startNotificationCount } from './notification-count.js';
 import { createAgentNav } from './agent-nav.js';
+import { linkAgentBrowser } from '../pages/agent/browser/agent-link.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -1142,6 +1143,8 @@ async function boot() {
     state.agents = await agentsLoad;
     await loadAgentSidebar(state.agents, agentColor);
   }
+  // The agent's browser on this page (docs/browser-page.md) hears the chats, so it starts before they mount.
+  if (!signedOut && state.me?.user_id && state.me.role !== 'guest') linkAgentBrowser({ userId: state.me.user_id, agents: () => state.agents });
   // The chat column is the same for members and visitors; a visitor's first send signs in as a guest.
   // It mounts while the first page renders; the curtain lifts once both are drawn.
   const chatColumn = chatShellConfig.then(mountChatColumn);

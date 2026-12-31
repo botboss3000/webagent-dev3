@@ -1,0 +1,121 @@
+// The agent's half of the worker (agent.js) with a stand-in for the engine: a page is a flat list of
+// controls, and `sent` holds what reached it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createAgent } from './agent.js';
+
+const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node) });
+
+/** controls: { role, name, tag, attributes, form, value }; form: { attributes }. */
+function made(controls, { answerYes = async () => {} } = {}) {
+  const page = { url: 'https://shop.example/', title: 'Shop', sent: [] };
+  const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: handle(at + 10) }));
+  const form = { handle: handle(5), tag: 'form', attributes: { method: 'post' } };
+  const at = (item) => (item.node === 5n ? form : all.find((control) => control.handle.node === item.node));
+  const tree = (control) => ({ handle: control.handle, role: control.role, name: control.name ?? '', value: control.value, properties: [], children: [] });
+  const tab = {
+    url: () => page.url, title: () => page.title, isDisposed: () => false, frames: () => [{ id: 1n, url: page.url }],
+    getFullAXTree: ({ root }) => {
+      if (root) return { nodes: at(root).shown ? [{ role: 'StaticText', name: at(root).shown }] : [] };
+      const top = { handle: handle(1), role: 'RootWebArea', name: '', properties: [], children: all.map((control) => control.handle) };
+      return { root: top.handle, nodes: [top, ...all.map(tree)], truncated: false };
+    },
+    getPartialAXTree: (item) => tree(at(item)),
+    nodeAttributes: (item) => Object.entries(at(item).attributes),
+    nodeState: (item) => ({ enabled: true, tagName: at(item).tag.toUpperCase() }),
+    querySelectorAll: (selector, root) => (selector === 'form' ? (all.some((control) => control.form) ? [form.handle] : [])
+      : root?.node === 5n ? all.filter((control) => control.form).map((control) => control.handle) : []),
+    querySelector: () => all.find((control) => control.focused)?.handle,
+    scrollIntoView() {}, nodeQuads: () => [], nodeBox: (item) => ({ x: Number(item.node) * 10, y: 0, width: 4, height: 4 }),
+    hitTest: (x) => all.find((control) => Number(control.handle.node) * 10 === x - 2)?.handle,
+    focusNode: () => true,
+  };
+  const entry = { id: 1, tab, main: 1n, navigating: 0, driver: 'agent', chat: 's', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '' };
+  const agent = createAgent({
+    tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open: async () => ({ ok: true }), answerYes, inFlight: () => false,
+    send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
+    robotCheck: () => false, view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity,
+  });
+  const act = (args, yes) => agent.run({ call: { session: 's', args, sites: ['shop.example'], blocked: [], ask_sites: false }, yes });
+  return { page, entry, agent, act, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
+}
+
+test('a read numbers the controls, keeps the numbers and leaves a password out', async () => {
+  const { act } = made([{ role: 'button', name: 'Next' }, { role: 'textbox', name: 'Password', tag: 'input', attributes: { type: 'password' }, value: 'hunter' }]);
+  const { output } = await act({ action: 'read' });
+  assert.match(output.text, /\[1\] button "Next"\n\[2\] textbox "Password"/);
+  assert.doesNotMatch(output.text, /hunter/);
+  assert.equal((await act({ action: 'read' })).output.text, output.text);
+  assert.match((await act({ action: 'type', ref: 2, text: 'x' })).error, /never typed/);
+});
+
+test('a risky button is pressed only with the yes for that very button', async () => {
+  const { act, page, pressed } = made([{ role: 'button', name: 'Pay now' }]);
+  await act({ action: 'read' });
+  const { ask } = await act({ action: 'click', ref: 1 });
+  assert.match(ask.title, /Pay now/);
+  assert.ok((await act({ action: 'click', ref: 1 }, 'another')).ask);
+  assert.equal(pressed(), 0);
+  assert.equal((await act({ action: 'click', ref: 1 }, ask.mark)).output.clicked, 'Pay now');
+  assert.equal(page.sent.filter(([tag]) => tag === 'pointer-down').length, 1);
+});
+
+test('typing is no way around that question', async () => {
+  const { act, pressed } = made([
+    { role: 'button', name: 'Pay now' }, { role: 'link', name: 'Delete', tag: 'a' },
+    { role: 'combobox', name: 'Pay now', tag: 'button' }, { role: 'textbox', name: 'Pay now', tag: 'div' },
+    { role: 'button', name: 'Pay now', tag: 'input', attributes: { type: 'submit' } },
+  ]);
+  await act({ action: 'read' });
+  for (const submit of [false, true]) {
+    for (const ref of [1, 2, 3, 5]) assert.match((await act({ action: 'type', ref, text: '', submit })).error, /use click/, String(ref));
+    assert.ok((await act({ action: 'type', ref: 4, text: '', submit })).ask, 'a button that calls itself a text box');
+  }
+  assert.equal(pressed(), 0);
+});
+
+test('plain typing does not ask, sending with Enter does', async () => {
+  const { act, page, pressed } = made([
+    { role: 'textbox', name: 'Comment', tag: 'input' }, { role: 'textbox', name: 'Message', tag: 'div', focused: true },
+    { role: 'textbox', name: 'Note', tag: 'textarea' }, { role: 'searchbox', name: 'Search', tag: 'input', attributes: { type: 'search' } },
+  ]);
+  await act({ action: 'read' });
+  for (const ref of [1, 2, 3]) assert.ok((await act({ action: 'type', ref, text: 'hi', submit: true })).ask, String(ref));
+  assert.ok((await act({ action: 'press', key: 'Enter' })).ask, 'in an editable box');
+  assert.ok((await act({ action: 'press', key: 'Enter', ref: 3 })).ask, 'in a text area');
+  assert.equal(pressed(), 0);
+  for (const ref of [1, 2, 3]) assert.ok((await act({ action: 'type', ref, text: 'hi' })).output, String(ref));
+  assert.ok(page.sent.some(([tag, val]) => tag === 'insert-text' && val === 'hi'));
+  assert.equal((await act({ action: 'type', ref: 4, text: 'hi', submit: true })).output.submitted, true);
+});
+
+test('a visit away from the agent’s tab is stopped; its frames and the person’s tabs are not', async () => {
+  const { agent, act, entry } = made([{ role: 'button', name: 'Next' }]);
+  await act({ action: 'read' });
+  const visit = (url, frame, from) => { const going = agent.mayVisit(url, from); if (frame) agent.began(entry, frame, url); return going; };
+  assert.equal(await visit('https://shop.example/b', 1n), true);
+  assert.equal(await visit('https://away.example/', 1n), false);
+  assert.match(entry.left, /away\.example/);
+  assert.equal(await visit('https://frame.example/', 2n), true);
+  assert.equal(await visit('https://away.example/c', 0, 'https://shop.example/b'), false, 'a redirect');
+  assert.equal(await visit('https://unknown.example/'), false);
+  entry.driver = 'person';
+  assert.equal(await visit('https://away.example/', 1n), true);
+});
+
+test('an error after a press, also one the person agreed to, says that something was started', async () => {
+  const leave = (entry) => { entry.left = 'away.example is not allowed.'; };
+  const clicked = made([{ role: 'button', name: 'Next' }]);
+  await clicked.act({ action: 'read' });
+  assert.equal((await clicked.act({ action: 'click', ref: 9 })).started, false);
+  clicked.page.onSend = (tag, entry) => { if (tag === 'pointer-up') leave(entry); };
+  assert.equal((await clicked.act({ action: 'click', ref: 1 })).started, true);
+
+  const asked = made([{ role: 'button', name: 'Next' }], { answerYes: async () => leave(asked.entry) });
+  await asked.act({ action: 'read' });
+  asked.page.onSend = (tag, entry) => { if (tag === 'pointer-up') entry.dialogs.push({ kind: 'confirm', message: 'Sure?', answered: 'No' }); };
+  assert.equal((await asked.act({ action: 'click', ref: 1 })).ask.mark, 'question');
+  const { error, started } = await asked.act({ action: 'click', ref: 1 }, 'question');
+  assert.match(error, /away\.example/);
+  assert.equal(started, true);
+});

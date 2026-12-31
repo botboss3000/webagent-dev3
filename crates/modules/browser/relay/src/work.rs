@@ -1,0 +1,178 @@
+//! What the agent asks of the browser on the person's page (docs/browser-page.md, "The agent in
+//! this browser"). The run leaves each call for one person and one agent; an open page of the app
+//! waits here for the next one, takes it, does it in its own browser and sends the result. Only
+//! a page that is signed in as that person, with that agent, sees it.
+use crate::{admitted, agent_of, Caller};
+use axum::extract::Extension;
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tokio::time::Instant;
+use webagent_access::browser_choice::{effective, Browser};
+use webagent_app_state::App;
+use webagent_browser::{open, page as rules, stale, POLL_SECS};
+use webagent_host_core::{now, ApiError};
+use webagent_store_host::store::StoreExt;
+
+/// The largest result, as for the browser extension.
+const MAX_RESULT: usize = 200_000;
+
+fn text<'a>(input: &'a Value, field: &str, most: usize) -> Result<&'a str, ApiError> {
+    input[field]
+        .as_str()
+        .filter(|text| {
+            (1..=most).contains(&text.len())
+                && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, format!("{field} is missing")))
+}
+
+fn gone() -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "This is no longer asked of this page".into(),
+    )
+}
+
+/// Whether the agent's tools work in this browser at all: Browser Control's setting says so.
+async fn in_use(app: &App, agent: &str) -> anyhow::Result<bool> {
+    let store = app.store.for_agent(agent).await?;
+    Ok(effective(&store.agent_abilities_for(agent).await?) == Browser::Page)
+}
+
+/// Gives `page` the next call, if there is one. It is only offered: the page takes it with
+/// [`ack`] before it does anything.
+async fn next(app: &App, user: &str, agent: &str, page: &str) -> anyhow::Result<Option<Value>> {
+    let prefix = rules::calls(user, agent);
+    if app.store.list(&prefix).await?.is_empty() {
+        return Ok(None);
+    }
+    let _guard = app.gate.lock().await;
+    let last = app.store.get(&rules::seen(user, agent)).await?;
+    let last = last.as_ref().and_then(|seen| seen["page"].as_str());
+    let at = now();
+    for mut call in app.store.list(&prefix).await? {
+        let key = format!("{prefix}{}", call["id"].as_str().unwrap_or(""));
+        if stale(&call, at) {
+            app.store.delete(&key).await?;
+        } else if open(&call, at) && rules::offered_to(&call, page, last, at) {
+            call["state"] = json!("offered");
+            call["offered"] = json!(at);
+            call["page"] = json!(page);
+            app.store.put(&key, &call).await?;
+            return Ok(Some(
+                json!({"id":call["id"],"session":call["session"],"args":call["args"],
+                "sites":call["sites"],"blocked":call["blocked"],"ask_sites":call["ask_sites"]}),
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// Waits up to 25 seconds for the agent's next call. `off` tells the page that the agent works in
+/// another browser, so it need not ask again.
+pub(crate) async fn wait(
+    Extension(app): Caller,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let user = admitted(&app, &headers).await?;
+    let agent = agent_of(&headers)?;
+    let page = text(&input, "page", 64)?;
+    if !in_use(&app, agent).await? {
+        return Ok(Json(json!({"off":true})));
+    }
+    {
+        let _guard = app.gate.lock().await;
+        let key = rules::seen(&user, agent);
+        let mut seen = app.store.get(&key).await?.unwrap_or_else(|| json!({}));
+        seen["seen"] = json!(now());
+        app.store.put(&key, &seen).await?;
+    }
+    let until = Instant::now() + Duration::from_secs(POLL_SECS);
+    loop {
+        if let Some(call) = next(&app, &user, agent, page).await? {
+            return Ok(Json(json!({"call":call})));
+        }
+        if Instant::now() >= until {
+            return Ok(Json(json!({"call":null})));
+        }
+        tokio::select! {
+            () = app.stop.cancelled() => return Ok(Json(json!({"call":null}))),
+            () = tokio::time::sleep(Duration::from_millis(rules::LOOK_MS)) => {}
+        }
+    }
+}
+
+/// Takes the call offered to this page, so that only one page does it. A page asks again right
+/// before it does something the person took time to agree to: refused when the run no longer waits.
+pub(crate) async fn ack(
+    Extension(app): Caller,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let user = admitted(&app, &headers).await?;
+    let agent = agent_of(&headers)?;
+    let (page, id) = (text(&input, "page", 64)?, text(&input, "id", 64)?);
+    let key = format!("{}{id}", rules::calls(&user, agent));
+    let _guard = app.gate.lock().await;
+    let at = now();
+    let mut call = app
+        .store
+        .get(&key)
+        .await?
+        .filter(|call| {
+            call["page"] == page
+                && call["cancelled"] != true
+                && match call["state"].as_str() {
+                    Some("offered") => !open(call, at),
+                    Some("claimed") => !stale(call, at),
+                    _ => false,
+                }
+        })
+        .ok_or_else(gone)?;
+    call["state"] = json!("claimed");
+    call["claimed"] = json!(at);
+    app.store.put(&key, &call).await?;
+    app.store
+        .put(&rules::seen(&user, agent), &json!({"seen":at,"page":page}))
+        .await?;
+    Ok(Json(json!({"taken":true})))
+}
+
+/// The outcome of a call this page took: `output`, or `error` with `started` when the website may
+/// already have been touched.
+pub(crate) async fn result(
+    Extension(app): Caller,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let user = admitted(&app, &headers).await?;
+    let agent = agent_of(&headers)?;
+    let (page, id) = (text(&input, "page", 64)?, text(&input, "id", 64)?);
+    if serde_json::to_vec(&input["output"]).map_or(0, |bytes| bytes.len()) > MAX_RESULT {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The result is too long".into(),
+        ));
+    }
+    let key = format!("{}{id}", rules::calls(&user, agent));
+    let _guard = app.gate.lock().await;
+    let mut call = app
+        .store
+        .get(&key)
+        .await?
+        .filter(|call| call["state"] == "claimed" && call["page"] == page)
+        .ok_or_else(gone)?;
+    if let Some(error) = input["error"].as_str() {
+        call["state"] = json!("failed");
+        call["error"] = json!(error.chars().take(500).collect::<String>());
+        call["started"] = json!(input["started"] == true);
+    } else {
+        call["state"] = json!("replied");
+        call["output"] = input["output"].clone();
+    }
+    app.store.put(&key, &call).await?;
+    Ok(Json(json!({"accepted":true})))
+}

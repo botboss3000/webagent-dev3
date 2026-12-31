@@ -413,9 +413,9 @@ impl<
         let fingerprint = access.tool_permission_fingerprint(&kept_as, &abilities);
         // A messaging approval fixes the destination and delivery; the words stay free.
         let free: &[&str] = if messaging { &saved::MESSAGE_ARGS } else { &[] };
-        // The browser the approval is for: only the own browser is recorded (older entries and
-        // every other tool are server entries).
-        let browser = (kept_as != name).then_some("own");
+        // The browser the approval is for: the server's is not recorded (older entries and every
+        // other tool are server entries).
+        let browser = (kept_as != name).then(|| access::browser_choice::label(browser));
         pending["remember"] = json!({"agent_wide":settings.agent_wide,"fingerprint":fingerprint,
             "free":free,"browser":browser});
         if crate::tools::retry_guard::needs_specific_approval(pending) {

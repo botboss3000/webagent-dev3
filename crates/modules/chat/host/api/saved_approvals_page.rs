@@ -26,13 +26,10 @@ async fn owner_context(
     Ok((actor, store, access))
 }
 
-/// The permission fingerprint now of `name` (a tool, or an own-browser `own_<tool>` name from
+/// The permission fingerprint now of `name` (a tool, or the name of one in another browser from
 /// `saved::permission_name`), or `None` when it can no longer be remembered.
 fn fingerprint(app: &App, access: &access::authority::LiveAccess, name: &str) -> Option<String> {
-    let tool = name
-        .strip_prefix("own_")
-        .filter(|tool| access::browser_choice::SHARED_TOOLS.contains(tool))
-        .unwrap_or(name);
+    let tool = access::browser_choice::named_browser(name).map_or(name, |(_, tool)| tool);
     let critical = webagent_abilities::tool_definitions::get(tool).is_some_and(|t| t.critical);
     if !saved::rememberable_tool(tool, critical) {
         return None;

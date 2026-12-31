@@ -13,7 +13,7 @@ const frame = (about, body = '') => {
 };
 
 /** A relay whose app server accepts `state.token` and answers `state.answer`. */
-function made() {
+function made(options = {}) {
   const state = { token: 'one', answer: frame({ status: 200, headers: [] }), asked: [], tokenReads: 0, refused: 0, visits: [] };
   globalThis.fetch = async (path, { headers, body } = {}) => {
     if (path === '/api/v3/auth/me') { state.tokenReads++; return Response.json({ csrf_token: state.token }); }
@@ -25,6 +25,7 @@ function made() {
   const relay = createRelay({
     agent: 'helper', log() {}, onRefused: () => { state.refused++; },
     onVisit: (url, headers) => { state.visits.push(url); return Boolean(fileName(url, headers)); },
+    ...options,
   });
   return { state, relay };
 }
@@ -70,6 +71,19 @@ test('a visit that answers with a file leaves the page that is showing', async (
   state.answer = frame({ status: 200, headers: [['content-disposition', 'attachment; filename="a.pdf"']] }, 'DATA');
   const answer = await relay.fetch('https://site.example/get', { headers: VISIT });
   assert.equal(answer.status, 204);
+});
+
+test('a visit that may not be sent is not sent, and a redirect names the visit that led to it', async () => {
+  const asked = [];
+  const { state, relay } = made({ mayVisit: async (url, from) => { asked.push([url, from]); return !url.includes('away'); } });
+  state.answer = frame({ status: 302, headers: [['location', '/next']] });
+  await relay.fetch('https://site.example/a', { headers: VISIT });
+  await relay.fetch('https://site.example/next', { headers: VISIT });
+  await relay.fetch('https://site.example/next', { headers: VISIT });
+  assert.equal((await relay.fetch('https://away.example/', { headers: VISIT })).status, 204);
+  await relay.fetch('https://away.example/picture.png');
+  assert.deepEqual(asked, [['https://site.example/a', undefined], ['https://site.example/next', 'https://site.example/a'], ['https://site.example/next', 'https://site.example/next'], ['https://away.example/', undefined]]);
+  assert.deepEqual(state.asked.map(({ url }) => url), ['https://site.example/a', 'https://site.example/next', 'https://site.example/next', 'https://away.example/picture.png'], 'a file of the page is no visit');
 });
 
 test('file names are safe and only files are files', () => {

@@ -1,0 +1,472 @@
+// The agent's side of the browser, inside its worker (docs/browser-page.md, "The agent in this
+// browser"): reading a page as numbered controls, and pressing and typing by those numbers. The
+// website rules hold here, at every action and before a page is left; agent-link.js brings the
+// calls and asks the person.
+import { isSecret, reasonToAsk, said, siteName, siteProblem } from './agent-rules.js';
+
+const MAX_NODES = 6000;
+const MAX_LINES = 4000;
+/** Characters of one read; the rest follows with `offset`. */
+const PART = 12_000;
+const WAIT_429 = 30_000;
+/** How long a page the person just used stays in view when the agent acts in another. */
+const PERSON_MS = 10_000;
+
+const SKIP = new Set(['row', 'cell', 'gridcell', 'rowgroup', 'table', 'LayoutTable', 'LayoutTableRow', 'LayoutTableCell', 'generic', 'none', 'presentation', 'InlineTextBox', 'LineBreak', 'StaticText', 'text', 'RootWebArea', 'document']);
+const CONTROLS = new Set(['link', 'button', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'slider', 'spinbutton', 'tab', 'menuitem', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem', 'listbox', 'DisclosureTriangle']);
+const FLAGS = new Set(['checked', 'disabled', 'expanded', 'selected', 'focused', 'required']);
+const EDITORS = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
+const PRESSES = { Tab: ['Tab'], 'Shift+Tab': ['Tab', 8], Enter: ['Enter'], Escape: ['Escape'], Space: [' '], ArrowUp: ['ArrowUp'], ArrowDown: ['ArrowDown'], ArrowLeft: ['ArrowLeft'], ArrowRight: ['ArrowRight'], Home: ['Home'], End: ['End'], PageUp: ['PageUp'], PageDown: ['PageDown'] };
+
+const bare = (url) => url.split('#')[0];
+const blank = (url) => !url || url === 'about:blank';
+const later = (ms) => new Promise((done) => { setTimeout(done, ms); });
+const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+const isText = (role) => /text$/i.test(role) && !CONTROLS.has(role);
+export const sameNode = (a, b) => a.node === b.node && a.frame === b.frame && a.documentGeneration === b.documentGeneration;
+const idOf = (handle) => `${handle.frame}:${handle.documentGeneration}:${handle.node}`;
+
+const refuse = (text) => new Error(text);
+
+/**
+ * The agent in the browser of worker.js, which hands over: `tabs()`, `newTab()`, `closeTab(entry)`,
+ * `show(entry)`, `open(entry, url)`, `send(entry, tag, val)`, `answerYes(question)`,
+ * `inFlight(entry)`, `robotCheck(tab)`, `view()` and `personAt()`, when the person last pressed or
+ * typed.
+ */
+export function createAgent(host) {
+  /** The rules of each chat: { sites, blocked, agreed }, from its newest call. */
+  const rules = new Map();
+  /** The tab each chat works in. */
+  const current = new Map();
+  /** Websites that asked for fewer requests, and until when. */
+  const tired = new Map();
+  /** The tab an action runs in, to blame for a visit nothing else explains. */
+  let acting = null;
+  /** Whether the running call already pressed or typed something. */
+  let touched = false;
+
+  // ── Websites ──
+  const rulesOf = (entry) => rules.get(entry.chat) ?? { sites: [], blocked: [] };
+  const problemAt = (entry, url) => siteProblem(url, rulesOf(entry));
+
+  // A visit is stopped before it is sent. The engine says which frame a visit belongs to just after
+  // asking for it, so the request waits for that. A frame inside an allowed page may load unless it
+  // is blocked; the page itself may not leave. Unknown counts as leaving.
+  const begun = new Map();
+  const waiting = new Set();
+  function began(entry, frame, address) {
+    const url = bare(address);
+    const place = { entry, main: frame === entry.main };
+    begun.delete(url);
+    begun.set(url, place);
+    if (begun.size > 200) begun.delete(begun.keys().next().value);
+    for (const item of [...waiting]) if (item.url === url) item.done(place);
+  }
+  function placeOf(url) {
+    return new Promise((done) => {
+      const item = { url, done: (place) => { clearTimeout(timer); waiting.delete(item); done(place); } };
+      const timer = setTimeout(() => item.done(null), 400);
+      waiting.add(item);
+    });
+  }
+
+  /** Whether the visit to `address`, reached from `from` by a redirect, may be sent. */
+  async function mayVisit(address, from) {
+    const url = bare(address);
+    // A redirect belongs to the visit that led to it.
+    const led = from && begun.get(bare(from));
+    if (led) begun.set(url, led);
+    const mine = host.tabs().filter((entry) => entry.driver === 'agent');
+    if (!mine.some((entry) => problemAt(entry, url))) return true;
+    if (host.tabs().some((entry) => entry.driver === 'person' && entry.opening === url)) return true;
+    const place = led || await placeOf(url);
+    if (place && place.entry.driver !== 'agent') return true;
+    // A press of the person can open a tab whose first visit nothing names yet.
+    if (!place && !acting && performance.now() - host.personAt() < 2000) return true;
+    const entry = place?.entry ?? acting;
+    const problem = entry ? problemAt(entry, url) : null;
+    if (place && (!problem || (!place.main && problem.reason !== 'blocked'))) return true;
+    if (entry && (!place || place.main)) entry.left = problem?.text ?? `${siteName(url) || 'An address'} is not allowed.`;
+    return false;
+  }
+
+  // ── Reading ──
+  const frameUrl = (entry, frame) => entry.tab.frames().find((item) => item.id === frame)?.url ?? '';
+  /** Whether what a frame shows may be read and pressed; one without an address belongs to its page. */
+  function frameAllowed(entry, frame) {
+    if (frame === entry.main) return true;
+    const url = frameUrl(entry, frame);
+    return !siteName(url) ? /^(about:|$)/.test(url) : !problemAt(entry, url);
+  }
+  const attributes = (tab, handle) => Object.fromEntries(tab.nodeAttributes(handle));
+
+  /** Whether a field holds a secret, also after its page turned it into an ordinary one. */
+  function secret(entry, handle, name = '') {
+    const id = idOf(handle);
+    if (entry.secrets.has(id)) return true;
+    const its = attributes(entry.tab, handle);
+    if (!isSecret({ type: (its.type || '').toLowerCase(), autocomplete: its.autocomplete || '', hint: [its.name, its.id, its.placeholder, name].filter(Boolean).join(' ') })) return false;
+    entry.secrets.add(id);
+    return true;
+  }
+
+  /** The page as short lines; every control gets a number it keeps while the page stays. */
+  function read(entry) {
+    const { nodes, root, truncated } = entry.tab.getFullAXTree({ maxNodes: MAX_NODES, includeText: true, includeIgnored: false, includeFrames: true });
+    const byId = new Map(nodes.map((item) => [idOf(item.handle), item]));
+    const numbers = new Map([...entry.refs].map(([ref, handle]) => [idOf(handle), ref]));
+    const refs = new Map();
+    const frames = new Map();
+    const lines = [];
+    let cut = truncated;
+    const say = (depth, text) => { if (lines.length < MAX_LINES) lines.push('  '.repeat(depth) + text); else cut = true; };
+    const walk = (handle, depth, above) => {
+      const item = byId.get(idOf(handle));
+      if (!item) return;
+      const name = (item.name || '').replace(/\s+/g, ' ').trim();
+      let deeper = depth;
+      let last = above;
+      if (CONTROLS.has(item.role)) {
+        const id = idOf(item.handle);
+        const ref = numbers.get(id) ?? entry.nextRef++;
+        refs.set(ref, item.handle);
+        const hidden = EDITORS.has(item.role) && secret(entry, item.handle, name);
+        const value = hidden ? ' (a secret field; only the person fills it in)' : item.value ? ` value="${item.value.slice(0, 120)}"` : '';
+        const flags = item.properties.filter(({ name: flag, value: its }) => FLAGS.has(flag) && [true, 'true', 'mixed'].includes(its.val)).map((its) => its.name);
+        say(depth, `[${ref}] ${item.role} "${name.slice(0, 160)}"${value}${flags.length ? ` (${flags.join(', ')})` : ''}`);
+        if (hidden) return;
+        deeper++;
+        last = name;
+      } else if (name && !above.includes(name)) {
+        if (isText(item.role)) say(depth, name.slice(0, 1000));
+        else if (!SKIP.has(item.role)) { say(depth, `${item.role}: ${name.slice(0, 400)}`); deeper++; last = name; }
+      }
+      for (const child of item.children) {
+        if (child.frame !== handle.frame) {
+          if (!frameAllowed(entry, child.frame)) { say(deeper, '(a part of the page from a website that is not allowed is left out)'); continue; }
+          frames.set(child.frame, handle);
+        }
+        walk(child, deeper, last);
+      }
+    };
+    if (root) walk(root, 0, '');
+    entry.refs = refs;
+    entry.frames = frames;
+    if (cut) lines.push('(the page goes on; this is as much as can be read of it)');
+    return lines.join('\n');
+  }
+
+  // ── Finding a control again ──
+  function find(entry, ref) {
+    const handle = entry.refs.get(Number(ref));
+    if (!handle) throw refuse(`ref ${ref} is not on the page as last read; read again.`);
+    return handle;
+  }
+
+  /** Where to press a control. Refuses when something else covers it, instead of pressing that. */
+  function aim(entry, ref) {
+    const { tab } = entry;
+    const handle = find(entry, ref);
+    // A control inside frames counts its position from its own frame, so each frame's is added.
+    const hosts = [];
+    for (let { frame } = handle; entry.frames.has(frame) && hosts.length < 8; { frame } = hosts.at(-1)) hosts.push(entry.frames.get(frame));
+    const target = hosts.at(-1) ?? handle;
+    if (!tab.nodeState(handle).enabled) throw refuse(`Control ${ref} is switched off on the page.`);
+    for (const frame of [...hosts].reverse()) tab.scrollIntoView(frame);
+    tab.scrollIntoView(handle);
+    const shift = { x: 0, y: 0 };
+    for (const frame of hosts) {
+      const box = tab.nodeBox(frame);
+      shift.x += box?.x ?? 0;
+      shift.y += box?.y ?? 0;
+    }
+    // Everything inside the control counts as the control, and so does its label: styled
+    // checkboxes sit under theirs.
+    const inside = (item) => [item, ...tab.querySelectorAll('*', item)];
+    const labels = () => {
+      if (hosts.length) return [];
+      const { id } = attributes(tab, handle);
+      return tab.querySelectorAll('label').filter((label) => (id && attributes(tab, label).for === id)
+        || tab.querySelectorAll('*', label).some((part) => sameNode(part, handle)));
+    };
+    let parts = null;
+    const isIt = (hit) => {
+      parts ??= [...inside(target), ...labels().flatMap(inside)];
+      if (parts.some((part) => sameNode(part, hit))) return true;
+      for (let item = hit, up = 0; item && up < 40; up++) {
+        if (sameNode(item, target)) return true;
+        try { item = tab.getPartialAXTree(item).parent; } catch { return false; }
+      }
+      return false;
+    };
+    const { width, height } = host.view();
+    const inView = (at, most) => Math.min(Math.max(at, 1), most - 1);
+    const whole = tab.nodeBox(handle);
+    for (const box of [...tab.nodeQuads(handle).filter((its) => its.width > 0 && its.height > 0), ...(whole ? [whole] : [])]) {
+      const x = inView(shift.x + box.x + box.width / 2, width);
+      const y = inView(shift.y + box.y + box.height / 2, height);
+      const hit = tab.hitTest(x, y);
+      if (hit && isIt(hit)) return { x, y };
+    }
+    throw refuse(`Control ${ref} is hidden or covered by something else on the page.`);
+  }
+
+  function formOf(entry, handle, id) {
+    const { tab } = entry;
+    if (handle.frame !== entry.main) return { unknown: true };
+    for (const form of tab.querySelectorAll('form')) {
+      const its = attributes(tab, form);
+      const parts = tab.querySelectorAll('*', form);
+      if (!(id && id === its.id) && !parts.some((part) => sameNode(part, handle))) continue;
+      const fields = parts.map((part) => ({ part, tag: tab.nodeState(part).tagName.toLowerCase(), ...attributes(tab, part) }));
+      const button = fields.find(({ tag, type }) => (tag === 'button' && (type || 'submit') === 'submit') || (tag === 'input' && /^(submit|image)$/.test(type || '')));
+      return {
+        method: (its.method || 'get').toLowerCase(),
+        search: its.role === 'search' || fields.some(({ type }) => type === 'search'),
+        button: button ? clean(tab.getPartialAXTree(button.part).name) : '',
+      };
+    }
+    return null;
+  }
+
+  /** What a control is, in words a person can judge; `mark` tells whether it is still the same. */
+  function describe(entry, handle) {
+    const { tab } = entry;
+    const its = attributes(tab, handle);
+    const tag = tab.nodeState(handle).tagName.toLowerCase();
+    const { role, name } = tab.getPartialAXTree(handle);
+    // The words painted inside it: a website can name a control harmlessly and paint "Pay now" on it.
+    const shown = tab.getFullAXTree({ root: handle, maxNodes: 200, includeText: true, includeIgnored: false, includeFrames: false })
+      .nodes.filter((item) => isText(item.role)).map((item) => item.name || '').join(' ');
+    const type = (its.type || { button: 'submit', input: 'text' }[tag] || '').toLowerCase();
+    const form = formOf(entry, handle, its.form);
+    const field = tag === 'textarea' || (tag === 'input' && !/^(submit|button|image|reset|checkbox|radio|file|range|color)$/.test(type));
+    // Editable without being a field of its own, such as the message box of a chat website.
+    const editor = !field && EDITORS.has(role) && !['button', 'a', 'input'].includes(tag);
+    const about = {
+      role, tag, type, form, field, editor,
+      name: clean(name),
+      shown: field ? '' : clean(shown || its.value),
+      href: its.href || '',
+      submits: ['button', 'input'].includes(tag) && /^(submit|image)$/.test(type) && Boolean(form),
+      url: tab.url(),
+    };
+    return { ...about, mark: JSON.stringify([idOf(handle), about]) };
+  }
+
+  function focused(entry) {
+    try {
+      const handle = entry.tab.querySelector(':focus');
+      return handle && entry.tab.nodeState(handle).tagName.toLowerCase() !== 'iframe' ? handle : null;
+    } catch { return null; }
+  }
+
+  // ── Acting ──
+  async function settle(entry, most = 4000) {
+    const until = performance.now() + most;
+    do { await later(60); } while (performance.now() < until && !entry.tab.isDisposed() && (entry.navigating || host.inFlight(entry)));
+    await later(60);
+  }
+  const press = (entry, spot) => {
+    touched = true;
+    entry.lastPress = { ...spot, hit: entry.tab.hitTest(spot.x, spot.y), at: performance.now() };
+    for (const tag of ['pointer-move', 'pointer-down', 'pointer-up']) host.send(entry, tag, { ...spot, button: 0 });
+  };
+  const key = (entry, name, modifiers = 0) => {
+    touched = true;
+    entry.lastPress = { key: { key: name, modifiers }, at: performance.now() };
+    for (const tag of ['key-down', 'key-up']) host.send(entry, tag, { key: name, modifiers });
+  };
+
+  /** Throws unless the agent may be on the page of `entry` right now. */
+  function here(entry) {
+    if (entry.tab.isDisposed()) throw refuse('The tab was closed.');
+    const url = entry.tab.url();
+    const problem = blank(url) ? null : problemAt(entry, url);
+    if (problem) throw refuse(`The tab is at a website the agent may not use. ${problem.text}`);
+  }
+
+  const about = (entry) => ({ tab: entry.id, url: entry.tab.url().slice(0, 2048), title: entry.tab.title().slice(0, 300) });
+
+  /** The result of an action, with what the person would have noticed besides. */
+  function report(entry, extra = {}) {
+    if (entry.left) throw refuse(`The page wanted to leave for another website and was stopped. ${entry.left}`);
+    here(entry);
+    const { dialogs, files } = entry;
+    entry.dialogs = [];
+    entry.files = [];
+    const opened = host.tabs().filter((item) => item.chat === entry.chat && item.fresh);
+    for (const item of opened) item.fresh = false;
+    return {
+      ...about(entry), ...extra,
+      ...(dialogs.length ? { dialogs } : {}),
+      ...(files.length ? { files, files_note: 'The website offered these files; the person can save them on the Browser page.' } : {}),
+      ...(opened.length ? { new_tabs: opened.map((item) => (problemAt(item, item.tab.url()) ? { tab: item.id } : about(item))) } : {}),
+      ...(host.robotCheck(entry.tab) ? { robot_check: 'This website wants to check that a person is here. Ask the person to do that on the Browser page of this agent, then read again.' } : {}),
+    };
+  }
+
+  /** The website asked a question during the press and got No; the person may still say Yes. */
+  function afterPress(entry, extra) {
+    const output = report(entry, extra);
+    const question = output.dialogs?.findLast(({ kind }) => kind === 'confirm');
+    if (!question) return { output };
+    entry.question = question;
+    return { output, ask: { mark: 'question', title: 'The website asks', text: `${siteName(entry.tab.url())}: ${question.message}`, yes: 'Yes', no: 'No' } };
+  }
+
+  const ask = (entry, title, why, mark, text = '') => ({
+    ask: { mark, title: title + '?', text: [`On ${siteName(entry.tab.url()) || 'this page'}.`, text && `Text: ${text.slice(0, 300)}`, `You are asked because ${why}.`].filter(Boolean).join('\n\n'), yes: 'Allow once', no: 'Don’t allow' },
+  });
+
+  async function open(call, entry) {
+    const url = String(call.args.url);
+    const problem = siteProblem(url, rules.get(call.session));
+    if (problem?.reason === 'ask') {
+      return { ask: { site: problem.site, title: `Let the agent use ${problem.site}?`, text: 'This includes its subdomains, and stays so on this device until you clear the browsing data.', yes: 'Allow', no: 'Don’t allow' } };
+    }
+    if (problem) throw refuse(problem.text);
+    const site = siteName(url);
+    const left = Math.ceil(((tired.get(site) ?? 0) - performance.now()) / 1000);
+    if (left > 0) throw refuse(`${site} asked for fewer requests. Wait ${left} seconds before opening it again.`);
+    const unused = !entry && host.tabs().find((item) => !item.chat && !item.navigating && blank(item.tab.url()));
+    const mine = entry || unused || host.newTab();
+    take(call, mine);
+    acting = mine;
+    const got = await host.open(mine, url);
+    if (!mine.tab.isDisposed()) await settle(mine, 3000);
+    if (got.status === 429) tired.set(site, performance.now() + WAIT_429);
+    if (got.problem) throw refuse(`${site} could not be opened (${got.problem}).`);
+    if (!got.ok && got.reason === 'navigation-failed' && !mine.left) throw refuse(`${site} could not be opened.`);
+    return { output: report(mine, { ...(got.status ? { status: got.status } : {}), ...(got.reason === 'timeout' ? { still_loading: 'The page was still loading; read it again in a moment.' } : {}) }) };
+  }
+
+  const actions = {
+    read(entry, { offset = 0 }) {
+      const text = read(entry);
+      const to = offset + PART;
+      return { output: report(entry, { text: text.slice(offset, to), next_offset: to < text.length ? to : null }) };
+    },
+    async scroll(entry, { dy = 600 }) {
+      const { width, height } = host.view();
+      host.send(entry, 'wheel', { x: width / 2, y: height / 2, deltaX: 0, deltaY: dy });
+      await settle(entry, 1500);
+      const at = entry.tab.evaluate('Math.round(scrollY)', { timeoutMs: 500 });
+      return { output: report(entry, { scroll_y: Number(at) || 0 }) };
+    },
+    async click(entry, { ref }, yes) {
+      const handle = find(entry, ref);
+      if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
+      const it = describe(entry, handle);
+      const why = reasonToAsk(it);
+      if (why && yes !== it.mark) return ask(entry, 'Press ' + said(it), why, it.mark);
+      press(entry, aim(entry, ref));
+      await settle(entry);
+      return afterPress(entry, { clicked: it.name || it.shown });
+    },
+    async type(entry, { ref, text = '', clear = true, submit = false }, yes) {
+      const handle = find(entry, ref);
+      if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
+      const it = describe(entry, handle);
+      if (secret(entry, handle, it.name)) throw refuse('Passwords, codes and card numbers are never typed by the agent here. Ask the person to type it on the Browser page of this agent.');
+      if (!it.field && !it.editor) throw refuse(`Control ${ref} is not a field to type in; use click.`);
+      // Typing starts with a press, and anything can call itself a text box.
+      const why = (submit && reasonToAsk(it, true)) || (it.editor && reasonToAsk(it)) || '';
+      if (why && yes !== it.mark) return ask(entry, `Type into ${said(it)}${submit ? ' and press Enter' : ''}`, why, it.mark, String(text));
+      press(entry, aim(entry, ref));
+      if (!entry.tab.focusNode(handle)) throw refuse(`Control ${ref} does not take text.`);
+      key(entry, ...(clear ? ['a', 2] : ['End']));
+      host.send(entry, 'insert-text', String(text));
+      if (submit) key(entry, 'Enter');
+      await settle(entry);
+      return afterPress(entry, { typed_into: it.name || it.role, submitted: submit });
+    },
+    async press(entry, { key: name, ref }, yes) {
+      if (!Object.hasOwn(PRESSES, name)) throw refuse(`There is no key ${name}. Keys: ${Object.keys(PRESSES).join(', ')}.`);
+      const handle = ref === undefined ? focused(entry) : find(entry, ref);
+      if (handle && !frameAllowed(entry, handle.frame)) throw refuse('The keyboard is in a part of the page from a website that is not allowed.');
+      const it = handle && describe(entry, handle);
+      const typing = Boolean(it?.field || it?.editor);
+      const why = name === 'Enter' || (name === 'Space' && !typing) ? reasonToAsk(it, typing) : '';
+      const mark = it?.mark ?? 'nothing';
+      if (why && yes !== mark) return ask(entry, `Press ${name}${it ? ' on ' + said(it) : ''}`, why, mark);
+      if (ref !== undefined && !entry.tab.focusNode(handle)) throw refuse(`Control ${ref} does not take the keyboard.`);
+      key(entry, ...PRESSES[name]);
+      await settle(entry);
+      return afterPress(entry, { pressed: name });
+    },
+  };
+
+  /** Makes `entry` the tab this chat works in, and shows it unless the person is busy in another. */
+  function take(call, entry) {
+    entry.chat = call.session;
+    entry.driver = 'agent';
+    entry.left = '';
+    current.set(call.session, entry);
+    if (performance.now() - host.personAt() > PERSON_MS) host.show(entry);
+  }
+
+  const mineOf = (session) => host.tabs().filter((entry) => entry.chat === session);
+  function pick({ session, args }) {
+    const mine = mineOf(session);
+    if (args.tab === undefined) return mine.includes(current.get(session)) ? current.get(session) : mine.at(-1);
+    const entry = mine.find((item) => item.id === args.tab);
+    if (!entry) throw refuse(`This chat has no tab ${args.tab}; tabs lists the ones it has.`);
+    return entry;
+  }
+
+  async function act(call, yes) {
+    const { session, args } = call;
+    if (args.action === 'tabs') {
+      return { output: { tabs: mineOf(session).map((entry) => ({ ...(blank(entry.tab.url()) || !problemAt(entry, entry.tab.url()) ? about(entry) : { tab: entry.id, not_allowed: true }), current: entry === pick({ session, args: {} }) })) } };
+    }
+    if (args.action === 'open') return open(call, null);
+    const entry = pick(call);
+    // Where the person went on by themselves stays theirs.
+    const theirs = entry?.driver === 'person' && !blank(entry.tab.url()) && problemAt(entry, entry.tab.url());
+    if (args.action === 'navigate') return open(call, theirs ? null : entry);
+    if (!entry) throw refuse('This chat has no page open here yet; open one with navigate.');
+    if (args.action === 'close') { if (theirs) here(entry); host.closeTab(entry); return { output: { closed: entry.id } }; }
+    if (!Object.hasOwn(actions, args.action)) throw refuse(`${args.action} is not available in the browser inside the app.`);
+    if (yes === 'question') {
+      const { question } = entry;
+      entry.question = null;
+      if (!question) throw refuse('The website no longer asks this.');
+      take(call, entry);
+      await host.answerYes({ tab: entry.id, ...question });
+      touched = true;
+      return { output: report(entry, { answered: `Yes to “${question.message}”` }) };
+    }
+    if (entry.navigating) await settle(entry, 10_000);
+    here(entry);
+    if (yes === undefined) entry.dialogs = [];
+    take(call, entry);
+    acting = entry;
+    return actions[args.action](entry, args, yes);
+  }
+
+  let line = Promise.resolve();
+  /**
+   * Does one call of the agent: { output }, or { error, started }, or { ask } when the person must
+   * agree first; then it comes again with `yes`, the question's `mark`. One at a time.
+   */
+  function run({ call, yes, agreed }) {
+    rules.set(call.session, { sites: call.sites ?? [], blocked: call.blocked ?? [], agreed: call.ask_sites ? agreed ?? [] : null });
+    const turn = line.then(async () => {
+      touched = false;
+      try { return await act(call, yes); }
+      catch (error) { return { error: error?.message || String(error), started: touched }; }
+      finally { acting = null; }
+    });
+    line = turn;
+    return turn;
+  }
+
+  /** Notes a file a website offered to `entry`, or to the tab the agent acts in. */
+  function offered({ name, size }, entry = acting) {
+    if (entry?.driver === 'agent') entry.files.push({ name, size });
+  }
+
+  return { run, began, mayVisit, offered };
+}

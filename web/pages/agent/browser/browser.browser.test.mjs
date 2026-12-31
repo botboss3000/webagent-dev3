@@ -1,7 +1,7 @@
 // Browser fixture: the Browser page of an agent inside the shell's own frame, with a stand-in for the
 // browser's worker (the real engine is not in the source tree). Checks what the person sees and what
 // reaches the worker: size, address bar, mouse, touch and typing, tabs, files, questions, leaving and
-// coming back, one browser at a time, and starting again. SHOTS=<folder> keeps pictures.
+// coming back, one browser at a time, starting again, and the agent's calls (agent-link.js). SHOTS=<folder> keeps pictures.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +18,8 @@ self.onmessage = ({ data }) => {
   if (data.type === 'start') {
     const paper = data.canvas.getContext('2d'); paper.fillStyle = '#ddd'; paper.fillRect(0, 0, 9999, 9999);
     if (data.agent === 'broken') return post('failed', { text: 'This server could not get the browser. Try again in a few minutes.' });
-    post('ready'); post('state', { state }); return;
+    // Like the real one, it takes a moment, in which the page gets its final size.
+    setTimeout(() => { post('ready'); post('state', { state }); }, 500); return;
   }
   if (data.type === 'input') return;
   const { id, name, args } = data;
@@ -28,6 +29,9 @@ self.onmessage = ({ data }) => {
     state = { ...state, url: args.url, title: 'A page', back: true }; post('state', { state });
   }
   if (name === 'newTab') { state = { ...state, tabs: [{ id: 1, title: 'A page with a very long title that does not fit', active: false }, { id: 2, title: '', active: true }] }; post('state', { state }); }
+  const { call, yes, agreed } = args || {};
+  if (name === 'agent') return post('done', { id, value: call.ask_sites && !agreed.length ? { ask: { site: 'site.example', title: 'Let the agent use site.example?', text: '', yes: 'Allow', no: 'No' } }
+    : call.args.ref === 1 && yes !== 'mark' ? { ask: { mark: 'mark', title: 'Press “Pay”?', text: 'On site.example.', yes: 'Allow once', no: 'No' } } : { output: { did: call.args.action } } });
   const value = { open: { ok: !args?.url?.includes('blocked'), reason: 'navigation-failed', problem: 'blocked' }, back: { ok: true }, save: { storage: { cookies: [] }, asChrome: [] }, file: { name: 'a.pdf', bytes: new Uint8Array([1, 2]) }, selection: 'marked text' }[name] ?? true;
   post('done', { id, value });
 };`;
@@ -38,15 +42,44 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <body><div class="app"><div class="shell-body"><main id="content"><header class="content-head"><h1 id="page-title"></h1></header><div class="content-body" id="page-body"></div></main></div></div>
 <script type="module" src="/boot.js"></script>`;
 const BOOT = `import { render } from '/web/pages/agent/page.js';
+import { linkAgentBrowser } from '/web/pages/agent/browser/agent-link.js';
 const agents = ['one', 'two', 'broken'].map((id) => ({ id, name: id, canManage: id === 'one', browserControl: true }));
+linkAgentBrowser({ userId: 'u', agents: () => agents });
+const chat = document.body.appendChild(document.createElement('div'));
+window.run = (agent, status) => {
+  chat.dispatchEvent(new CustomEvent('chat:session', { bubbles: true, detail: { session: { id: 's', agent_id: agent } } }));
+  chat.dispatchEvent(new CustomEvent('chat:runs', { bubbles: true, detail: { runs: [{ status }] } }));
+};
 window.told = [];
 new BroadcastChannel('told').onmessage = ({ data }) => window.told.push(data);
 window.leave = () => document.getElementById('page-body').replaceChildren();
 window.go = (id) => { window.leave(); render(document.getElementById('page-body'), { route: '/agents/' + id + '/browser', me: { user_id: 'u' }, agents }); };
 window.go('one');`;
 const types = { '.css': 'text/css', '.json': 'application/json', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
+// The app's side of the agent's calls: `work` gives what waits for the asking agent.
+const work = { waiting: [], asked: [], results: [], stopped: false };
+async function answerWork(step, req) {
+  const parts = [];
+  for await (const part of req) parts.push(part);
+  const agent = req.headers['x-browser-agent'];
+  const body = JSON.parse(Buffer.concat(parts));
+  if (step === 'ack') return work.stopped ? 409 : 200;
+  if (step === 'result') { work.results.push(body); return 200; }
+  work.asked.push(agent);
+  if (work.off) return { off: true };
+  await new Promise((done) => { setTimeout(done, 100); });
+  const at = work.waiting.findIndex((call) => call.agent === agent);
+  return { call: at < 0 ? null : work.waiting.splice(at, 1)[0] };
+}
 const server = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
+  if (pathname === '/api/v3/auth/me') { res.end('{"csrf_token":"t"}'); return; }
+  if (pathname.startsWith('/api/v3/browser/page/work')) {
+    const answer = await answerWork(path.basename(pathname), req);
+    res.statusCode = Number(answer) || 200;
+    res.end(JSON.stringify(answer));
+    return;
+  }
   const made = { '/': ['text/html', PAGE], '/boot.js': [types['.js'], BOOT], [WORKER]: [types['.js'], FAKE] }[pathname];
   try {
     if (made) { res.setHeader('content-type', made[0]); res.end(made[1]); return; }
@@ -80,7 +113,6 @@ try {
 
     await page.goto(base);
     await ready();
-    await says('Only you use this browser for now.');
     // The size is sent once more when the browser is ready: the page may have changed meanwhile.
     await told(() => {
       const { width, height } = document.querySelector('.agent-browser-stage').getBoundingClientRect();
@@ -167,6 +199,60 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Clear', exact: true }).click();
     await told(() => window.told.filter((item) => item.agent === 'one').length === 4);
     assert.equal(await page.evaluate(() => window.told.findLast((item) => item.type === 'start').saved?.storage), undefined);
+
+    // The agent's calls run in the same browser while a chat has a live run, with the page closed too.
+    const result = async () => { for (let i = 0; i < 100 && !work.results.length; i++) await page.waitForTimeout(50); return work.results.shift(); };
+    const card = page.getByRole('dialog');
+    const call = (args, more = {}) => { work.waiting.push({ id: 'c' + Math.random(), agent: 'one', session: 's', args, sites: ['site.example'], blocked: [], ask_sites: false, ...more }); };
+    await ready();
+    await page.evaluate(() => window.leave());
+    await page.waitForTimeout(300);
+    work.asked.length = 0;
+    await page.waitForTimeout(300);
+    assert.deepEqual(work.asked, [], 'nothing is asked for without a run');
+    await page.evaluate(() => window.run('one', 'running'));
+    call({ action: 'read' });
+    assert.deepEqual((await result()).output, { did: 'read' });
+    call({ action: 'click', ref: 1 });
+    await card.getByText('Press “Pay”?').waitFor();
+    await shot('agent-asks');
+    await card.getByRole('button', { name: 'No' }).click();
+    assert.match((await result()).error, /did not allow/);
+    call({ action: 'click', ref: 1 });
+    await card.getByRole('button', { name: 'Allow once' }).click();
+    assert.deepEqual((await result()).output, { did: 'click' });
+    // A run stopped while the person thought about it: nothing more happens.
+    const pressed = () => page.evaluate(() => window.told.filter((item) => item.args?.yes === 'mark').length);
+    const presses = await pressed();
+    call({ action: 'click', ref: 1 });
+    await card.waitFor();
+    work.stopped = true;
+    await card.getByRole('button', { name: 'Allow once' }).click();
+    await page.waitForTimeout(400);
+    work.stopped = false;
+    assert.deepEqual([await pressed(), work.results.length], [presses, 0]);
+    // On somebody else's agent each website is agreed to once, and kept.
+    call({ action: 'navigate' }, { ask_sites: true });
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    assert.deepEqual((await result()).output, { did: 'navigate' });
+    call({ action: 'navigate' }, { ask_sites: true });
+    assert.deepEqual((await result()).output, { did: 'navigate' });
+    assert.equal(await card.count(), 0);
+    // Another agent's call does not close the browser the person is looking at.
+    await page.evaluate(() => window.go('one'));
+    await page.locator('.agent-browser').waitFor();
+    await page.evaluate(() => { window.run('one', 'completed'); window.run('two', 'running'); });
+    await page.waitForTimeout(300);
+    call({ action: 'read' }, { agent: 'two' });
+    assert.match((await result()).error, /browser of another agent/);
+    // An agent with another browser is not asked for again until its next run.
+    work.off = true;
+    await page.waitForTimeout(400);
+    work.asked.length = 0;
+    await page.waitForTimeout(500);
+    assert.deepEqual(work.asked, []);
+    work.off = false;
+    await page.evaluate(() => window.run('two', 'completed'));
 
     // A browser that cannot start says why and can be tried again.
     await page.evaluate(() => window.go('broken'));

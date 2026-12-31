@@ -1,5 +1,6 @@
 //! Root adapter for Browser Control. The person's own browser: device linking, the extension's
-//! action queue for calls decided for it, and its sites and consents. The server browser:
+//! action queue for calls decided for it, and its sites and consents. The browser inside the app:
+//! the calls left for the person's open page (`webagent_browser_relay` hands them out). The server browser:
 //! authority for the worker's private browser, the user's vault values and saved site
 //! sign-ins for it, and reply attachments for its screenshots. Rules live in `webagent_browser`.
 //!
@@ -2046,10 +2047,9 @@ pub(crate) async fn execute(
         let refused = |why: &str| json!({"status":"denied","no_effect":true,"output":why});
         return match decided_browser(app, call).await? {
             Err(why) => Ok(refused(why)),
+            // The run's authority covers the call as the model made it, before it becomes the
+            // extension's or the page's action.
             Ok(access::browser_choice::Browser::Own) => {
-                // The run's authority covers the call as the model made it, before it becomes
-                // the extension's action.
-                use tools::native::NativeHost;
                 tools::native_host::Host(app)
                     .authorize(call, name, args, &cancel)
                     .await?;
@@ -2058,7 +2058,21 @@ pub(crate) async fn execute(
                     Err(why) => Ok(refused(&why)),
                 }
             }
-            Ok(_) => execute_server(app, call, name, args, cancel).await,
+            Ok(access::browser_choice::Browser::Page) => {
+                tools::native_host::Host(app)
+                    .authorize(call, name, args, &cancel)
+                    .await?;
+                match rules::page::action(name, args) {
+                    Ok(action) => Box::pin(page_action(app, call, &action, cancel)).await,
+                    Err(why) => Ok(refused(&why)),
+                }
+            }
+            Ok(access::browser_choice::Browser::Server) => {
+                execute_server(app, call, name, args, cancel).await
+            }
+            Ok(access::browser_choice::Browser::Unknown) => {
+                Ok(refused(access::browser_choice::UNKNOWN_REFUSAL))
+            }
         };
     }
     Ok(json!({"status":"failed","no_effect":true,"output":format!("{name} is not a browser tool")}))
@@ -2104,6 +2118,21 @@ async fn browser_status(
             }
         };
     }
+    if choice::effective(&visibility) == choice::Browser::Page {
+        let (user, agent) = (
+            host.actor().to_owned(),
+            host.session_agent_id(call.sid).await?,
+        );
+        let sites = page_sites(app, call.sid, &user, &agent, &visibility).await?;
+        let seen = app.store.get(&rules::page::seen(&user, &agent)).await?;
+        let open = seen.is_some_and(|seen| rules::page::is_open(&seen, now()));
+        let mut output = json!({"setting":setting,"browser":"page","app_page_open":open,
+            "sites":sites.view(&blocked_hosts(), true)});
+        if !open {
+            output["next_step"] = json!("Ask the person to keep the app open in their web browser, at this chat or at this agent's Browser page: the browser runs there.");
+        }
+        return Ok(json!({"status":"success","output":output}));
+    }
     let record = app.store.get(&key).await?.unwrap_or(Value::Null);
     let devices = device_list(&app.store, host.actor()).await?;
     let online: Vec<&Value> = devices.iter().filter(|d| d["online"] == true).collect();
@@ -2145,8 +2174,8 @@ async fn browser_status(
     Ok(json!({"status":"success","output":output}))
 }
 
-/// The browser `call` was decided for, when the chat still uses exactly that one: `server` or
-/// `own` on its pending call (`browser_choice::recorded`), else why it must not run. A call with no
+/// The browser `call` was decided for, when the chat still uses exactly that one, as recorded
+/// on its pending call (`browser_choice::recorded`), else why it must not run. A call with no
 /// pending record (a script step) runs only on the server browser, and only while the chat
 /// uses it.
 async fn decided_browser(
@@ -2334,44 +2363,134 @@ async fn extension_action(
             )
             .await?;
     }
+    let (result, doc) = outcome(
+        app,
+        call.sid,
+        &key,
+        access::browser_choice::Browser::Own,
+        &cancel,
+        "The browser extension did not pick up the action; it may have disconnected",
+    )
+    .await?;
+    if !whole && result["status"] == "success" {
+        remember_replied(app, &user, &opened_key, args, &doc).await?;
+    }
+    Ok(result)
+}
+
+/// The browser inside the app, on the device of the person in the chat, runs `args`: a Browser
+/// Control call decided for it and already authorized as the model made it (`execute`), turned
+/// into its action (`rules::page::action`). An open page of that person's app takes it
+/// (`webagent_browser_relay`); with none open nothing is done.
+async fn page_action(
+    app: &App,
+    call: tools::native::Call<'_>,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    use tools::native::NativeHost;
+    let host = tools::native_host::Host(app);
+    let user = host.actor().to_owned();
+    let agent = host.session_agent_id(call.sid).await?;
+    let visibility = host.ability_controls(call.sid).await?.1;
+    let sites = page_sites(app, call.sid, &user, &agent, &visibility).await?;
+    if let Some(why) = rules::page::refusal(args, &sites, &blocked_hosts()) {
+        return Ok(json!({"status":"denied","no_effect":true,"output":why}));
+    }
+    // One document per tool call: a retried call finds its earlier action instead of queuing it
+    // again. On an agent of somebody else the person agrees to each website, on their page.
+    let id = digest(&json!(["browser_page_action", call.sid, call.pending_id]));
+    let key = format!("{}{id}", rules::page::calls(&user, &agent));
+    if app.store.get(&key).await?.is_none() {
+        let ask_sites = needs_consent(&app.store, &user, &agent).await?;
+        app.store
+            .put(
+                &key,
+                &json!({"id":id,"session":call.sid,"args":args,"sites":sites.allow,"blocked":sites.block,
+                    "ask_sites":ask_sites,"state":"pending","created":now()}),
+            )
+            .await?;
+    }
+    let (mut result, doc) = outcome(
+        app,
+        call.sid,
+        &key,
+        access::browser_choice::Browser::Page,
+        &cancel,
+        PAGE_CLOSED,
+    )
+    .await?;
+    if matches!(doc["state"].as_str(), Some("pending" | "offered")) {
+        result["no_effect"] = json!(true);
+    }
+    Ok(result)
+}
+
+/// What a call gets when no page of the person's app took it.
+const PAGE_CLOSED: &str = "The browser inside the app runs on the person's own device and no open page of the app answered, so nothing was done. Ask them to keep the app open in their web browser, at this chat or at this agent's Browser page, then try again.";
+
+/// The websites the agent may use in the browser inside the app for this chat.
+async fn page_sites(
+    app: &App,
+    sid: &str,
+    user: &str,
+    agent: &str,
+    visibility: &Value,
+) -> Result<rules::OwnSites> {
+    let store = app.store.for_user(user).await?;
+    Ok(rules::page::sites(
+        &visibility["settings"][rules::SERVER_ABILITY],
+        &blocked_hosts(),
+        once_sites(&store, sid, agent).await?,
+    ))
+}
+
+/// Waits for the outcome of the queued action `key`, decided for `browser`: the tool's result
+/// and the action's last document. `unclaimed` is the answer when nothing took it in time.
+async fn outcome(
+    app: &App,
+    sid: &str,
+    key: &str,
+    browser: access::browser_choice::Browser,
+    cancel: &CancellationToken,
+    unclaimed: &str,
+) -> Result<(Value, Value)> {
     let mut ticks: u32 = 0;
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
-                let _ = withdraw(&app.store, &key).await;
-                return Ok(json!({"status":"failed","output":"Browser action cancelled"}));
+                let _ = withdraw(&app.store, key).await;
+                return Ok((json!({"status":"failed","output":"Browser action cancelled"}), Value::Null));
             }
             _ = tokio::time::sleep(TICK) => {}
         }
-        let Some(doc) = app.store.get(&key).await? else {
-            return Ok(
+        let Some(doc) = app.store.get(key).await? else {
+            return Ok((
                 json!({"status":"failed","output":"Browser action was dropped before it ran"}),
-            );
+                Value::Null,
+            ));
         };
-        // A switch to another browser stops an action the extension has not picked up yet;
-        // one it took reports its real result.
+        // A switch to another browser stops an action nothing has picked up yet; one that was
+        // taken reports its real result.
         ticks += 1;
         if ticks % RECHECK_TICKS == 0
             && matches!(doc["state"].as_str(), Some("pending" | "offered"))
             // A failed read or withdraw is tried again next tick, the action still queued.
-            && matches!(chat_browser(app, call.sid).await,
-                Ok(browser) if browser != access::browser_choice::Browser::Own)
-            && withdraw_unclaimed(app, &key).await.unwrap_or(false)
+            && matches!(chat_browser(app, sid).await, Ok(now) if now != browser)
+            && withdraw_unclaimed(app, key).await.unwrap_or(false)
         {
-            return Ok(json!({"status":"denied","no_effect":true,
-                "output":access::browser_choice::CHANGED_REFUSAL}));
+            return Ok((
+                json!({"status":"denied","no_effect":true,
+                "output":access::browser_choice::CHANGED_REFUSAL}),
+                doc,
+            ));
         }
         let at = now();
-        match doc["state"].as_str() {
+        let result = match doc["state"].as_str() {
             // Page text, titles and addresses come from outside: labelled like Browser
             // Control's results.
-            Some("replied") => {
-                if !whole {
-                    remember_replied(app, &user, &opened_key, args, &doc).await?;
-                }
-                return Ok(json!({"status":"success","output":doc["output"],
-                    "source_kind":"untrusted_browser_observation"}));
-            }
+            Some("replied") => json!({"status":"success","output":doc["output"],
+                "source_kind":"untrusted_browser_observation"}),
             Some("failed") => {
                 let error = doc["error"].as_str().unwrap_or("no detail");
                 let status = if doc["started"] == true {
@@ -2380,24 +2499,21 @@ async fn extension_action(
                     "failed"
                 };
                 // The error text can quote the page, so it is labelled like a result.
-                return Ok(json!({"status":status,"output":format!("Browser: {error}"),
-                    "source_kind":"untrusted_browser_observation"}));
+                json!({"status":status,"output":format!("Browser: {error}"),
+                    "source_kind":"untrusted_browser_observation"})
             }
             Some("pending" | "offered") if rules::stale(&doc, at) => {
-                let _ = withdraw(&app.store, &key).await;
-                return Ok(
-                    json!({"status":"failed","output":"The browser extension did not pick up the action; it may have disconnected",
-                        "source_kind":"untrusted_browser_observation"}),
-                );
+                let _ = withdraw(&app.store, key).await;
+                json!({"status":"failed","output":unclaimed,
+                        "source_kind":"untrusted_browser_observation"})
             }
             Some("claimed") if rules::stale(&doc, at) => {
-                return Ok(
-                    json!({"status":"uncertain","output":"The browser took the action but sent no result; read the page before acting again",
-                        "source_kind":"untrusted_browser_observation"}),
-                );
+                json!({"status":"uncertain","output":"The browser took the action but sent no result; read the page before acting again",
+                        "source_kind":"untrusted_browser_observation"})
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        return Ok((result, doc));
     }
 }
 
@@ -2465,16 +2581,20 @@ async fn withdraw_unclaimed(app: &App, key: &str) -> Result<bool> {
     Ok(unclaimed)
 }
 
-/// Remove an action no device has taken yet; a taken one stays for its result.
+/// Remove an action no device has taken yet; a taken one stays for its result, marked so that
+/// the app's page does not do it after the person took time to agree (`webagent_browser_relay`).
 async fn withdraw(store: &Store, key: &str) -> Result<()> {
-    if store
-        .get(key)
-        .await?
-        .is_some_and(|c| matches!(c["state"].as_str(), Some("pending" | "offered")))
-    {
-        store.delete(key).await?;
+    let Some(mut call) = store.get(key).await? else {
+        return Ok(());
+    };
+    match call["state"].as_str() {
+        Some("pending" | "offered") => store.delete(key).await,
+        Some("claimed") => {
+            call["cancelled"] = json!(true);
+            store.put(key, &call).await
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -2957,6 +3077,143 @@ mod tests {
         assert!(may_edit_sites(&app.store, "admin", "shared_default")
             .await
             .unwrap());
+    }
+
+    /// A call for the browser inside the app goes to that person's open page with that agent, is
+    /// done by one page only, and comes back labelled as something a website said.
+    #[tokio::test]
+    async fn the_persons_open_page_does_the_agents_call() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::enable_ability(&app, "browser_control").await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let token = Uuid::new_v4().to_string();
+        let generation =
+            app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
+        app.store
+            .put_account_doc(
+                &format!("auth:{}", digest(&json!(token))),
+                &json!({"user_id":"admin","generation":generation,"csrf":"c","expires":now()+3600}),
+            )
+            .await
+            .unwrap();
+        let ask = |path: &'static str, body: Value| {
+            let request = Request::post(format!("/api/v3/browser/page/work{path}"))
+                .header("cookie", format!("v3_session={token}"))
+                .header("x-csrf-token", "c")
+                .header("x-browser-agent", "shared_default")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let response = crate::api::router(app).oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                let value = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+                (status, value)
+            }
+        };
+        let page = json!({"page":"page-1"});
+        // The agent works in another browser: the page need not wait.
+        assert_eq!(ask("", page.clone()).await.1, json!({"off":true}));
+        let store = app.store.for_agent("shared_default").await.unwrap();
+        let mut settings = store.agent_abilities_for("shared_default").await.unwrap();
+        let revision = settings["revision"].as_u64().unwrap();
+        settings["settings"][rules::SERVER_ABILITY] =
+            json!({"browser":"page","allow_sites":"shop.example"});
+        store
+            .save_agent_abilities(&settings, revision)
+            .await
+            .unwrap();
+
+        let act = |pending_id: &'static str, args: Value| {
+            let (app, sid) = (app.clone(), sid.clone());
+            async move {
+                let call = tools::native::Call {
+                    sid: &sid,
+                    run_id: "run",
+                    generation: "",
+                    pending_id,
+                };
+                page_action(&app, call, &args, CancellationToken::new())
+                    .await
+                    .unwrap()
+            }
+        };
+        let elsewhere = json!({"action":"open","url":"https://other.example/"});
+        assert_eq!(act("p0", elsewhere).await["status"], "denied");
+
+        let open = json!({"action":"open","url":"https://shop.example/"});
+        let person = async {
+            let call = ask("", page.clone()).await.1["call"].clone();
+            assert_eq!(call["args"]["url"], "https://shop.example/");
+            assert_eq!(call["sites"], json!(["shop.example"]));
+            assert_eq!(call["ask_sites"], false, "their own agent");
+            let mine = json!({"page":"page-1","id":call["id"]});
+            let other = json!({"page":"page-2","id":call["id"]});
+            assert_eq!(
+                ask("/result", mine.clone()).await.0,
+                StatusCode::CONFLICT,
+                "not taken yet"
+            );
+            assert_eq!(ask("/ack", other.clone()).await.0, StatusCode::CONFLICT);
+            assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
+            assert_eq!(
+                ask("/ack", mine.clone()).await.0,
+                StatusCode::OK,
+                "still asked"
+            );
+            assert_eq!(ask("/result", other).await.0, StatusCode::CONFLICT);
+            let done = json!({"page":"page-1","id":call["id"],"output":{"tab":1}});
+            assert_eq!(ask("/result", done).await.0, StatusCode::OK);
+            assert_eq!(
+                ask("/ack", mine).await.0,
+                StatusCode::CONFLICT,
+                "answered already"
+            );
+        };
+        let (result, ()) = tokio::join!(act("p1", open.clone()), person);
+        assert_eq!(
+            (result["status"].as_str(), &result["output"]),
+            (Some("success"), &json!({"tab":1}))
+        );
+        assert_eq!(result["source_kind"], "untrusted_browser_observation");
+        // The same call again, after a restart of the loop, finds what was done.
+        assert_eq!(act("p1", open).await["output"], json!({"tab":1}));
+
+        // A page that failed after touching the website leaves the outcome open.
+        let person = async {
+            let call = ask("", page.clone()).await.1["call"].clone();
+            ask("/ack", json!({"page":"page-1","id":call["id"]})).await;
+            let failed = json!({"page":"page-1","id":call["id"],"error":"it broke","started":true});
+            assert_eq!(ask("/result", failed).await.0, StatusCode::OK);
+        };
+        let (result, ()) = tokio::join!(act("p2", json!({"action":"read"})), person);
+        assert_eq!(result["status"], "uncertain");
+
+        // The person stops the run while they are still being asked: the page may not go on.
+        let cancel = CancellationToken::new();
+        let call = tools::native::Call {
+            sid: &sid,
+            run_id: "run",
+            generation: "",
+            pending_id: "p3",
+        };
+        let click = json!({"action":"click","ref":1});
+        let person = async {
+            let call = ask("", page.clone()).await.1["call"].clone();
+            let mine = json!({"page":"page-1","id":call["id"]});
+            assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
+            cancel.cancel();
+            mine
+        };
+        let (result, mine) = tokio::join!(page_action(&app, call, &click, cancel.clone()), person);
+        assert_eq!(result.unwrap()["status"], "failed");
+        assert_eq!(ask("/ack", mine).await.0, StatusCode::CONFLICT);
     }
 
     /// Restricted credentials never answer the Allow site panel.

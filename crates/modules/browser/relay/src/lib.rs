@@ -1,7 +1,8 @@
 //! What the browser on an agent's Browser page needs from the server (docs/browser-page.md). The
 //! browser itself (the engine, the pages, the cookies) runs in the person's own tab; a web page
 //! cannot ask another website for its files, so each request comes here and goes on to that
-//! website. Bodies pass through unread. Only public addresses are reached, never this app, and
+//! website. Bodies pass through unread. The page also gets here what the agent asks of the browser
+//! ([`work`]). Only public addresses are reached, never this app, and
 //! only for a signed-in person whose agent has Browser Control, checked on every request.
 use axum::extract::{DefaultBodyLimit, Extension};
 use axum::http::{HeaderMap, StatusCode};
@@ -19,6 +20,7 @@ mod engine;
 mod hop;
 mod limiter;
 mod live;
+mod work;
 
 /// The ability whose people have the Browser page.
 pub const ABILITY: &str = webagent_browser::SERVER_ABILITY;
@@ -36,6 +38,9 @@ pub fn router() -> Router<App> {
             post(live::ticket).get(live::connect),
         )
         .route("/browser/page/engine/{name}", get(engine::file))
+        .route("/browser/page/work", post(work::wait))
+        .route("/browser/page/work/ack", post(work::ack))
+        .route("/browser/page/work/result", post(work::result))
         .layer(DefaultBodyLimit::max(MAX_REQUEST))
 }
 
@@ -74,14 +79,18 @@ fn person(app: &App) -> Result<&str, ApiError> {
         .ok_or_else(refused)
 }
 
+/// The agent a request names.
+fn agent_of(headers: &HeaderMap) -> Result<&str, ApiError> {
+    headers
+        .get(AGENT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(refused)
+}
+
 /// The person whose page sends this request, when they have the page with the agent it names.
 async fn admitted(app: &App, headers: &HeaderMap) -> Result<String, ApiError> {
     let user = person(app)?;
-    let agent = headers
-        .get(AGENT_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(refused)?;
-    match available(&app.store, user, agent).await {
+    match available(&app.store, user, agent_of(headers)?).await {
         Ok(true) => Ok(user.to_owned()),
         _ => Err(refused()),
     }

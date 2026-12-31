@@ -6,7 +6,7 @@ import { wearLook } from '../appearance/panel-look.js';
 /** Shows the dialog; resolves true when approved, false on Cancel, Escape or a page change.
  *  `text` may hold paragraphs separated by an empty line; `danger` makes the approving button red; `cancelLabel: null`
  *  leaves one button, for a message with nothing to refuse. `from` is the button or panel that asks: from
- *  inside a chat the dialog takes that chat's look, else the app's. */
+ *  inside a chat the dialog takes that chat's look, else the app's. An aborted `signal` answers for the person: refused. */
 export async function confirmDialog(options) {
   return (await show(options)) !== null;
 }
@@ -25,7 +25,7 @@ export function choiceDialog(options) {
 }
 
 // Resolves null when refused, else the field's text or the chosen value.
-function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null, choices = [[approveLabel, 'approve']], className = '', from = null }) {
+function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null, choices = [[approveLabel, 'approve']], className = '', from = null, signal = null }) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = ('confirm-dialog ' + className).trim();
@@ -69,10 +69,12 @@ function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Canc
     window.addEventListener('pointerdown', hold, true);
     window.addEventListener('keydown', hold, true);
     window.addEventListener('hashchange', leave);
+    signal?.addEventListener('abort', leave);
     dialog.addEventListener('close', () => {
       window.removeEventListener('pointerdown', hold, true);
       window.removeEventListener('keydown', hold, true);
       window.removeEventListener('hashchange', leave);
+      signal?.removeEventListener('abort', leave);
       dialog.remove();
       resolve(dialog.returnValue ? (input ? input.value.trim() : dialog.returnValue) : null);
     }, { once: true });

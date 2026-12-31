@@ -6,17 +6,34 @@ import { createBrowserView } from './view.js';
 
 let running = null;
 
-/** Shows this person's browser with the agent in `host`. */
-export async function renderBrowser(host, { agentId, userId }) {
-  await mountPageAssets(host, import.meta.url, { css: ['browser.css'] });
+/** This person's browser with the agent, started when it is not the one running: its view, or null
+ *  when another took its place meanwhile. */
+async function browserOf(agentId, userId) {
   const id = JSON.stringify([userId, agentId]);
   if (running?.id !== id) {
     const previous = running;
     running = { id, view: null };
     const mine = running;
     await previous?.view?.close();
-    if (running !== mine) return;
+    if (running !== mine) return null;
     mine.view = createBrowserView({ id, agent: agentId });
   }
-  if (running.view && host.isConnected) host.append(running.view.element);
+  return running.view;
+}
+
+/** The same for the agent itself (agent-link.js), which never takes the place of a browser the
+ *  person is looking at. */
+export async function browserForAgent(agentId, userId) {
+  const other = running?.id !== JSON.stringify([userId, agentId]) && running?.view;
+  if (other && other.element.isConnected) throw new Error('The person has the browser of another agent open. Ask them to open the Browser page of this agent.');
+  return browserOf(agentId, userId);
+}
+
+/** Shows this person's browser with the agent in `host`. */
+export async function renderBrowser(host, { agentId, userId }) {
+  await mountPageAssets(host, import.meta.url, { css: ['browser.css'] });
+  const view = await browserOf(agentId, userId);
+  if (!view || !host.isConnected) return;
+  host.append(view.element);
+  document.dispatchEvent(new CustomEvent('agent-browser:shown', { detail: { agentId, element: view.element } }));
 }

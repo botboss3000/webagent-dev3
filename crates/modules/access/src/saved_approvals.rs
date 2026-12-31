@@ -134,9 +134,9 @@ pub struct NewEntry<'a> {
     pub agent_id: &'a str,
     pub owner: &'a str,
     pub fingerprint: &'a str,
-    /// `Some("own")` for an approval given for the person's own browser; `None` otherwise
-    /// (`browser_choice::approval_name`). Only an own-browser entry records it, so entries saved
-    /// before it existed stay server entries.
+    /// `Some("own")` or `Some("page")` for an approval given for that browser; `None` otherwise
+    /// (`browser_choice::approval_name`). A server entry records none, so entries saved before
+    /// this existed stay server entries.
     pub browser: Option<&'a str>,
     pub created_ms: u64,
     /// Arguments left free whatever their length (`MESSAGE_ARGS` for messaging tools).
@@ -216,20 +216,19 @@ pub struct Call<'a> {
     pub settings: Settings,
 }
 
-/// The browser an entry was approved for: `own`, or `server` for every other entry, those
+/// The browser an entry was approved for: `own`, `page`, or `server` for every other entry, those
 /// saved before entries recorded it included.
 pub fn browser_of(entry: &Value) -> &str {
     entry["browser"].as_str().unwrap_or("server")
 }
 
-/// The permission name an entry was approved under: `own_<tool>` for an own-browser entry,
-/// so its lapse check (`view`) compares the own browser's permission.
+/// The permission name an entry was approved under: `own_<tool>` or `page_<tool>` for an entry
+/// of those browsers, so its lapse check (`view`) compares that browser's permission.
 pub fn permission_name(entry: &Value) -> String {
     let tool = entry["tool"].as_str().unwrap_or("");
-    if browser_of(entry) == "own" {
-        format!("own_{tool}")
-    } else {
-        tool.to_owned()
+    match browser_of(entry) {
+        browser @ ("own" | "page") => format!("{browser}_{tool}"),
+        _ => tool.to_owned(),
     }
 }
 
@@ -419,6 +418,10 @@ mod tests {
             "server does not match own"
         );
         assert!(matches(&own, &call(Some("own"))));
+        let page = saved(Some("page"));
+        assert!(matches(&page, &call(Some("page"))));
+        assert!(!matches(&page, &call(None)) && !matches(&own, &call(Some("page"))));
+        assert_eq!(permission_name(&page), "page_browser_input");
         assert!(matches(&server, &call(None)));
         // An entry saved before entries recorded a browser is a server entry.
         let mut older = server.clone();

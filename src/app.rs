@@ -1217,6 +1217,74 @@ async fn serve_http(
     stop.closed().await;
 }
 
+#[cfg(test)]
+mod serve_http_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A handler sees who connected and may take the connection over; a stop lets what is going
+    /// on finish and takes no new connections.
+    #[tokio::test]
+    async fn serves_requests_and_upgrades_until_it_is_stopped() {
+        use axum::routing::get;
+        let caller = |axum::extract::ConnectInfo(at): axum::extract::ConnectInfo<
+            std::net::SocketAddr,
+        >| async move { at.to_string() };
+        let echo = |mut request: axum::extract::Request| async move {
+            let near = request
+                .extensions_mut()
+                .remove::<hyper::upgrade::OnUpgrade>()
+                .unwrap();
+            tokio::spawn(async move {
+                let mut near = hyper_util::rt::TokioIo::new(near.await.unwrap());
+                let mut two = [0; 2];
+                near.read_exact(&mut two).await.unwrap();
+                near.write_all(&two).await.unwrap();
+            });
+            (
+                axum::http::StatusCode::SWITCHING_PROTOCOLS,
+                [("connection", "upgrade"), ("upgrade", "echo")],
+            )
+        };
+        let router = axum::Router::new()
+            .route("/", get(caller))
+            .route("/echo", get(echo));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let served = tokio::spawn(serve_http(listener, router, async move {
+            let _ = stopped.await;
+        }));
+
+        let mut plain = tokio::net::TcpStream::connect(at).await.unwrap();
+        let from = plain.local_addr().unwrap().to_string();
+        plain
+            .write_all(b"GET / HTTP/1.1\r\nhost: app\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        plain.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 ") && answer.ends_with(&from));
+
+        let mut live = tokio::net::TcpStream::connect(at).await.unwrap();
+        live.write_all(
+            b"GET /echo HTTP/1.1\r\nhost: app\r\nconnection: upgrade\r\nupgrade: echo\r\n\r\nhi",
+        )
+        .await
+        .unwrap();
+        let mut answer = String::new();
+        live.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 101 ") && answer.ends_with("\r\n\r\nhi"));
+
+        stop.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), served)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(tokio::net::TcpStream::connect(at).await.is_err());
+    }
+}
+
 // Root host state completes native adapters without teaching Engine authentication fields.
 #[derive(Clone)]
 struct EngineHostState {

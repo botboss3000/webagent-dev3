@@ -1,10 +1,11 @@
 # Browser Control
 
-Looks at and acts on web pages, in one of two browsers. Which one is the agent owner's choice (the Browser setting):
+Looks at and acts on web pages, in one of three browsers. Which one is the agent owner's choice (the Browser setting):
 
 - **Server** (the default): a private Chromium browser on the app's server. Everything below this section describes it, except that the own browser also follows this ability's allow and block lists (Site policy); there the app's own address and private hosts stay refused even when listed, and sites a person allowed through `request_site` do not apply.
 - **Own**: the browser of the person asking in this chat, through the browser extension they installed. It shows them what you do. Only `browser_read` and `browser_input` work there for now; signing in, saved sign-ins, the app sign-in, screenshots, scripts, previews, `browser_test` and `browser_record` are server browser only. Its sites: `browser_status` lists the ones it may open, refuses and blocks (`browser_read` `allowed_sites` answers for the server browser only). It is never used by automations, outside agents or visitors without an account. In a chat with several people it is always the browser of whoever sent the message being answered, never of the person who chose it.
-- **Both**: each chat starts with no browser. Call `browser_status` `use` with `browser` and a one-sentence `reason` the person sees; the person can switch in Chat options, and their choice wins until they let you choose again.
+- **Browser page**: a browser inside the app, on the device of the person asking; it needs no extension and shows on the agent's Browser page. It runs only while that person has the app open in their web browser. It takes the same `browser_read` and `browser_input` calls as the own browser, by `ref`, for the same people, and nothing else. Sites a person allowed through `request_site` do count here. The person is asked on their screen before a press that may pay, send, delete or change an account; passwords, codes and card numbers are never typed, so ask the person to fill those in on the Browser page.
+- **Both** (server or own): each chat starts with no browser. Call `browser_status` `use` with `browser` and a one-sentence `reason` the person sees; the person can switch in Chat options, and their choice wins until they let you choose again.
 
 When unsure which browser this chat uses, or whether the person's browser is ready, call `browser_status` first. Per-argument detail is in each tool's skill.
 
@@ -30,7 +31,7 @@ Later navigations to the site open it signed in. Captchas and push approvals on 
 
 ## Site policy
 
-The agent's Browser Control settings hold an allow list and a block list of hosts; each entry covers its subdomains. Only listed hosts open, the app's own address included; an empty allow list opens nothing. Sites the user approves through `request_site` open in the server browser only, for this conversation or all of that user's conversations with the agent, for at most 24 hours, while that tool stays on. `save_site` adds a site to the agent's list for every user (approval by default). Changes apply at the next browser call. `browser_read` `allowed_sites` lists them without starting a browser (in the own browser, `browser_status` does); check it before opening a site. A refusal lists them too. Blocked hosts are always refused. Links that lead outside the policy are refused before a click.
+The agent's Browser Control settings hold an allow list and a block list of hosts; each entry covers its subdomains. Only listed hosts open, the app's own address included; an empty allow list opens nothing. Sites the user approves through `request_site` open in the server browser and in the browser inside the app, never in the own browser, for this conversation or all of that user's conversations with the agent, for at most 24 hours, while that tool stays on. `save_site` adds a site to the agent's list for every user (approval by default). Changes apply at the next browser call. `browser_read` `allowed_sites` lists them without starting a browser (in the other two browsers, `browser_status` does); check it before opening a site. A refusal lists them too. Blocked hosts are always refused. Links that lead outside the policy are refused before a click.
 
 ## Tools
 

@@ -65,6 +65,13 @@ async fn a_browser_call_is_decided_for_the_chats_browser() {
             "{tool}"
         );
     }
+    // The browser inside the app: the stricter of the server's permission and the ceiling.
+    let page = with_browser(&visibility, "page", None);
+    for tool in access::browser_choice::SHARED_TOOLS {
+        let ceiling = access::browser_choice::own_ceiling(tool);
+        let expected = access::browser_choice::stricter(decide(&visibility, tool), ceiling);
+        assert_eq!(decide(&page, tool), expected, "{tool}");
+    }
     // The developer tools are off on the own browser whatever the server browser allows.
     assert_eq!(
         decide(&with_browser(&visibility, "own", None), "browser_test"),
@@ -109,7 +116,11 @@ async fn an_approval_counts_only_in_its_browser() {
     let server = visibility.clone();
     let own = with_browser(&visibility, "own", None);
     let both_own = with_browser(&visibility, "both", Some("own"));
+    let page = with_browser(&visibility, "page", None);
     let unknown = with_browser(&visibility, "both", None);
+    let (_, page_card) = offer(page.clone()).await;
+    assert_eq!(page_card["browser"], "page");
+    assert_eq!(page_card["remember"]["browser"], "page");
     let (_, server_card) = offer(server.clone()).await;
     let (_, own_card) = offer(own.clone()).await;
     assert_eq!(server_card["browser"], "server");
@@ -153,6 +164,10 @@ async fn an_approval_counts_only_in_its_browser() {
     assert!(
         !offer(server).await.0,
         "an own approval never answers a server call"
+    );
+    assert!(
+        !offer(page).await.0,
+        "nor one in the browser inside the app"
     );
     assert!(!offer(unknown).await.0);
 }

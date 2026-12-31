@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use webagent_browser::limits::Limits;
 
 /// The largest answer passed on, the wait for its first part, and the time for all of it.
@@ -165,6 +166,7 @@ pub(crate) async fn hop(
     body: Bytes,
 ) -> Result<Response, webagent_host_core::ApiError> {
     let user = admitted(&app, &headers).await?;
+    let stop = app.stop.clone();
     let limiter = shared();
     let Some(place) = limiter.place(&user, None) else {
         return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
@@ -183,26 +185,45 @@ pub(crate) async fn hop(
     let Some(wait) = limiter.ask(&user, url.host_str().unwrap_or(""), &limits) else {
         return Ok(failed("limit"));
     };
-    if !wait.is_zero() {
-        tokio::time::sleep(wait).await;
+    if !wait.is_zero()
+        && stop
+            .run_until_cancelled(tokio::time::sleep(wait))
+            .await
+            .is_none()
+    {
+        return Ok(failed("connect"));
     }
     let Some(client) = address::client() else {
         return Ok(failed("connect"));
     };
     limiter.spent(&user, body.len());
-    Ok(exchange(client, url, &ask, body, limiter.clone(), user, place).await)
+    let hold = Hold {
+        limiter: limiter.clone(),
+        user,
+        _place: place,
+        stop,
+    };
+    Ok(exchange(client, url, &ask, body, hold).await)
+}
+
+/// What one request keeps until its answer ended: the person's place among the requests going, and
+/// the app's stop signal, so that a restart does not wait for a slow website.
+pub(crate) struct Hold {
+    limiter: Limiter,
+    user: String,
+    _place: Place,
+    stop: CancellationToken,
 }
 
 /// Sends the request and passes the answer on as it arrives. The person's place is held, and the
-/// website's connection kept, until the answer ended or the person's browser went away.
+/// website's connection kept, until the answer ended, the person's browser went away or the app
+/// stops.
 pub(crate) async fn exchange(
     client: &reqwest::Client,
     url: reqwest::Url,
     ask: &Ask,
     body: Bytes,
-    limiter: Limiter,
-    user: String,
-    place: Place,
+    hold: Hold,
 ) -> Response {
     let method = match ask.method.as_str() {
         "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" => {
@@ -220,10 +241,12 @@ pub(crate) async fn exchange(
     if !body.is_empty() {
         request = request.body(body);
     }
-    let answer = match tokio::time::timeout(FIRST, request.send()).await {
-        Err(_) => return failed("timeout"),
-        Ok(Err(error)) => return failed(problem(&error)),
-        Ok(Ok(answer)) => answer,
+    let sent = tokio::time::timeout(FIRST, request.send());
+    let answer = match hold.stop.run_until_cancelled(sent).await {
+        None => return failed("connect"),
+        Some(Err(_)) => return failed("timeout"),
+        Some(Ok(Err(error))) => return failed(problem(&error)),
+        Some(Ok(Ok(answer))) => answer,
     };
     if answer
         .content_length()
@@ -233,26 +256,30 @@ pub(crate) async fn exchange(
     }
     let about = json!({"status": answer.status().as_u16(), "headers": passed(answer.headers())});
     let first = Bytes::from(frame(&about));
-    let state = (Some(first), answer, 0_usize, limiter, user, place);
+    let state = (Some(first), answer, 0_usize, hold);
     packet(Body::from_stream(futures_util::stream::try_unfold(
         state,
-        move |(first, mut answer, got, limiter, user, place)| async move {
+        move |(first, mut answer, got, hold)| async move {
             if let Some(first) = first {
-                return Ok(Some((first, (None, answer, got, limiter, user, place))));
+                return Ok(Some((first, (None, answer, got, hold))));
             }
-            let part = tokio::time::timeout_at(end, answer.chunk())
+            let next = tokio::time::timeout_at(end, answer.chunk());
+            let part = hold
+                .stop
+                .run_until_cancelled(next)
                 .await
+                .ok_or_else(|| std::io::Error::other("the app is stopping"))?
                 .map_err(|_| std::io::Error::other("no complete answer in time"))?
                 .map_err(|_| std::io::Error::other("the answer broke off"))?;
             let Some(part) = part else {
                 return Ok(None);
             };
-            limiter.spent(&user, part.len());
+            hold.limiter.spent(&hold.user, part.len());
             let got = got + part.len();
             if got > MAX_ANSWER {
                 return Err(std::io::Error::other("the answer is too long"));
             }
-            Ok(Some((part, (None, answer, got, limiter, user, place))))
+            Ok(Some((part, (None, answer, got, hold))))
         },
     )))
 }
@@ -267,6 +294,16 @@ mod tests {
         let mut packet = frame(ask);
         packet.extend_from_slice(body);
         packet.into()
+    }
+
+    fn hold(stop: &CancellationToken) -> Hold {
+        let limiter = Limiter::default();
+        Hold {
+            _place: limiter.place("a", None).unwrap(),
+            limiter,
+            user: "a".into(),
+            stop: stop.clone(),
+        }
     }
 
     /// Sends `ask` to a website on this computer that answers `answer`; gives back what the
@@ -286,17 +323,13 @@ mod tests {
             .build()
             .unwrap();
         let (ask, body) = unwrap(&wrap(&ask, body)).unwrap();
-        let limiter = Limiter::default();
-        let place = limiter.place("a", None).unwrap();
         let url = format!("http://site.example:{}/x", to.port());
         let response = exchange(
             &client,
             url.parse().unwrap(),
             &ask,
             body,
-            limiter,
-            "a".into(),
-            place,
+            hold(&CancellationToken::new()),
         )
         .await;
         let got = axum::body::to_bytes(response.into_body(), 10_000)
@@ -347,6 +380,46 @@ mod tests {
         .await;
         assert!(seen.contains("content-length: 5") && seen.ends_with("hello"));
         assert_eq!((about["status"].as_u64(), body.len()), (Some(200), 0));
+    }
+
+    #[tokio::test]
+    async fn a_stopping_app_does_not_wait_for_a_website() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = server.local_addr().unwrap();
+        let client = address::builder()
+            .resolve("site.example", to)
+            .build()
+            .unwrap();
+        let url: reqwest::Url = format!("http://site.example:{}/x", to.port())
+            .parse()
+            .unwrap();
+        // One website never answers, the other stops in the middle of its answer.
+        for answer in [
+            &b""[..],
+            b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nhalf",
+        ] {
+            let stop = CancellationToken::new();
+            let (ask, body) =
+                unwrap(&wrap(&json!({"method":"GET","url":"","headers":[]}), b"")).unwrap();
+            let site = async {
+                let (mut stream, _) = server.accept().await.unwrap();
+                let read = stream.read(&mut [0; 4096]).await.unwrap();
+                assert!(read > 0);
+                stream.write_all(answer).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                stop.cancel();
+                stream
+            };
+            let person = async {
+                let response = exchange(&client, url.clone(), &ask, body, hold(&stop)).await;
+                axum::body::to_bytes(response.into_body(), 10_000).await
+            };
+            let (_stream, got) =
+                tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(site, person) })
+                    .await
+                    .unwrap();
+            assert_eq!(got.is_ok(), answer.is_empty());
+        }
     }
 
     #[test]

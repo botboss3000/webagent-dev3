@@ -39,13 +39,17 @@ async function unpack(data, name) {
  * The network of one browser. `agent` names whose page this is; `onVisit(url, headers, bytes, type)`
  * sees each page a website answers and returns true when it kept it as a file instead; `onRefused()`
  * hears that the app itself no longer lets this person browse here; `log(text)` keeps a line.
+ * `mayVisit(url, from)` resolves false for a visit that must not be sent; `from` is the address
+ * that redirected to it.
  */
-export function createRelay({ agent, onVisit, onRefused, log }) {
+export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => true }) {
   let token = '';
   let reading = null;
   let quietUntil = 0;
   /** What came back for each visited address: { method, status, problem }. */
   const visits = new Map();
+  /** Which visited address redirected to an address that is not asked for yet. */
+  const redirects = new Map();
   /** The browser name last sent to each website; its live connections use the same. */
   const names = new Map();
   let lastName = '';
@@ -121,6 +125,12 @@ export function createRelay({ agent, onVisit, onRefused, log }) {
       throw new TypeError(problem);
     };
     init.signal?.throwIfAborted();
+    if (visit) {
+      const from = redirects.get(bare(url));
+      redirects.delete(bare(url));
+      // "No content" leaves the page that is showing.
+      if (!await mayVisit(url, from)) return new Response(null, { status: 204 });
+    }
     await turn(visit, init.signal);
     let answer;
     let bytes;
@@ -146,6 +156,8 @@ export function createRelay({ agent, onVisit, onRefused, log }) {
     }
     if (visit) {
       note(visits, bare(url), { method, status: meta.status, problem: '' });
+      const to = meta.status >= 300 && meta.status < 400 && list.get('location');
+      if (to) try { note(redirects, bare(new URL(to, url).href), url); } catch { /* not an address */ }
       // Kept as a file: "no content" leaves the page that is showing.
       if (meta.status < 300 && data.length && onVisit(url, list, data)) return new Response(null, { status: 204 });
     }

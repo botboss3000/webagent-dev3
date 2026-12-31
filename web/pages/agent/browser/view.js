@@ -4,9 +4,13 @@ import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/
 import { icon } from '../../../components/icon/icon.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
+import { agreedKey } from './agent-link.js';
+import { forget } from './store.js';
 
 const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
+/** How long the agent waits for a browser that is starting. */
+const START_MS = 60_000;
 const PROBLEMS = {
   blocked: 'This address can’t be opened here.',
   dns: 'No website was found at this address.',
@@ -43,8 +47,9 @@ const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (byte
 const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
 
 /**
- * A browser with everything around it: { element, close() }. `element` may leave the page and come
- * back; the browser goes on in between.
+ * A browser with everything around it: { element, agent(call, answer), close() }. `element` may
+ * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
+ * (agent.js `run`) once the browser is ready.
  */
 export function createBrowserView({ id, agent }) {
   const element = node('div', 'agent-browser');
@@ -137,11 +142,13 @@ export function createBrowserView({ id, agent }) {
   }
   again.addEventListener('click', start);
   clear.addEventListener('click', async () => {
-    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser.', approveLabel: 'Clear', danger: true });
+    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.', approveLabel: 'Clear', danger: true });
     if (!sure) return;
     files.replaceChildren();
     files.hidden = true;
     say('Clearing…');
+    const [userId, agentId] = JSON.parse(id);
+    await forget(agreedKey(agentId, userId));
     await client.clear();
   });
   client.addEventListener('ready', () => {
@@ -150,7 +157,7 @@ export function createBrowserView({ id, agent }) {
     measure();
     void run('size', size);
     if (restarted) say('The website stopped responding, so the browser was restarted.', true);
-    else say('Only you use this browser for now. The agent can’t work in it yet.');
+    else say('');
     restarted = false;
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
@@ -303,9 +310,33 @@ export function createBrowserView({ id, agent }) {
   typing.addEventListener('input', (event) => { if (!event.isComposing) sendTyped(); });
   typing.addEventListener('compositionend', sendTyped);
 
+  // ── The agent ──
+  const DOING = { open: 'opens a page', navigate: 'opens a page', read: 'reads the page', click: 'presses a control', type: 'types', press: 'presses a key', scroll: 'scrolls' };
+  const ready = () => new Promise((done, fail) => {
+    if (element.dataset.ready) { done(); return; }
+    if (!again.hidden) start(); // it failed before; the agent's call is another try
+    const timer = setTimeout(() => fail(new Error('The browser did not start in time. Try again.')), START_MS);
+    client.addEventListener('ready', () => { clearTimeout(timer); done(); }, { once: true });
+    client.addEventListener('failed', ({ detail }) => { clearTimeout(timer); fail(new Error(detail.text)); }, { once: true });
+  });
+  async function agentCall(call, { yes, agreed }) {
+    await ready();
+    element.dataset.agent = 'working';
+    say(`The agent ${DOING[call.args.action] || 'is working'}…`);
+    try {
+      const got = await client.call('agent', { call, yes, agreed });
+      say(got.ask ? 'The agent asks you something.' : '');
+      return got;
+    } catch {
+      // The worker ended under it, so nobody knows how far the website got.
+      throw Object.assign(new Error('The website stopped responding, so the browser was restarted. Open the page again.'), { started: true });
+    } finally { delete element.dataset.agent; }
+  }
+
   start();
   return {
     element,
+    agent: agentCall,
     async close() {
       watcher.disconnect();
       await client.close();

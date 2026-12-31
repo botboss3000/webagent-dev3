@@ -3,6 +3,7 @@
 // goes straight onto the page's canvas.
 import { createTinyBrowser, instantiate } from '../../../vendor/tinybrowser/engine.js';
 import { createRelay, hostOf } from './relay.js';
+import { createAgent, sameNode } from './agent.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
 
 const ENGINE = '/api/v3/browser/page/engine/';
@@ -28,10 +29,11 @@ let active = null;
 // ── Files a website offers: the page stays, the file waits here until the person saves it. ──
 const files = [];
 let nextFile = 1;
-function keepFile(name, bytes, url) {
+function keepFile(name, bytes, url, entry) {
   const file = { id: nextFile++, name, size: bytes.length, site: hostOf(url) };
   files.push({ ...file, bytes });
   while (files.length > MAX_FILES || files.reduce((sum, item) => sum + item.bytes.length, 0) > MAX_FILE_BYTES) files.shift();
+  agent.offered(file, entry);
   post('file', { file });
 }
 
@@ -59,6 +61,7 @@ async function start(message) {
       if (name) keepFile(name, bytes, url);
       return Boolean(name);
     },
+    mayVisit: agent.mayVisit,
   });
   browser = await createTinyBrowser({
     instantiate,
@@ -85,22 +88,28 @@ async function start(message) {
 
 // ── Tabs ──
 let nextTab = 1;
-function addTab(tab) {
+function addTab(tab, show = true) {
   const main = tab.frames().find((frame) => frame.parent === undefined)?.id ?? 0n;
-  const entry = { id: nextTab++, tab, navigating: 0 };
+  // `driver` is who acts in the tab, `chat` the chat whose agent opened it (agent.js).
+  const entry = { id: nextTab++, tab, main, navigating: 0, driver: 'person', chat: '', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '' };
   tab.addBinding(HAND_OVER);
   tab.addPreloadScript(KEEP_DOWNLOADS);
   tab.setEventListener(({ frame, event }) => {
     if (event.tag === 'binding' && event.val[0] === HAND_OVER) {
       const file = handOver(event.val[1]);
-      if (file) keepFile(file.name, file.bytes, tab.url());
+      if (file) keepFile(file.name, file.bytes, tab.url(), entry);
     }
-    if (event.tag === 'navigated' && frame === main) entry.arrived = true;
+    if (event.tag === 'navigation-began') agent.began(entry, frame, event.val);
+    if (event.tag === 'navigated' && frame === main) {
+      entry.arrived = true;
+      entry.refs = new Map();
+      entry.secrets.clear();
+    }
   });
   tab.setPromptHandler((prompt) => answerPrompt(entry, prompt));
   fit(tab);
   tabs.push(entry);
-  active = entry;
+  if (show) active = entry;
   touch();
   return entry;
 }
@@ -123,6 +132,8 @@ function closeTab(entry) {
  */
 function answerPrompt(entry, { kind, message, defaultValue }) {
   message = String(message).slice(0, 500);
+  const byAgent = entry.driver === 'agent';
+  if (byAgent && entry.dialogs.length < 10 && entry.answer?.message !== message) entry.dialogs.push({ kind, message, ...(kind === 'alert' ? {} : { answered: 'No' }) });
   if (kind === 'alert') {
     post('dialog', { tab: entry.id, kind, message });
     return { tag: 'accepted' };
@@ -132,7 +143,7 @@ function answerPrompt(entry, { kind, message, defaultValue }) {
     entry.answer = null;
     return { tag: 'accepted', ...(kind === 'prompt' ? { val: ready.text ?? '' } : {}) };
   }
-  const again = Boolean(entry.lastPress) && performance.now() - entry.lastPress.at < 2000;
+  const again = !byAgent && Boolean(entry.lastPress) && performance.now() - entry.lastPress.at < 2000;
   post('dialog', { tab: entry.id, kind, message, defaultValue, again });
   return { tag: 'dismissed' };
 }
@@ -178,7 +189,10 @@ async function loop() {
       wait = Math.min(wait, did.wait);
     }
     for (const opened of context.takeOpenedTabs()) {
-      if (tabs.length < MAX_TABS) addTab(opened.tab); else opened.tab.dispose();
+      if (tabs.length >= MAX_TABS) { opened.tab.dispose(); continue; }
+      const from = tabs.find((item) => item.tab.id === opened.opener) ?? active;
+      const entry = addTab(opened.tab, from === active);
+      if (from.driver === 'agent') Object.assign(entry, { driver: 'agent', chat: from.chat, fresh: true });
     }
     const now = performance.now();
     const rest = Math.max(40, paintCost * 2);
@@ -208,6 +222,7 @@ function tell() {
   const { tab } = active;
   const state = {
     url: tab.url(), title: tab.title(), back: tab.canGoBack(), forward: tab.canGoForward(),
+    agent: active.driver === 'agent',
     loading: active.navigating > 0 || browser.bridge.inFlightCount > 0,
     tabs: tabs.map((item) => ({ id: item.id, title: item.tab.isDisposed() ? '' : item.tab.title() || item.tab.url(), active: item === active })),
   };
@@ -264,7 +279,8 @@ async function openPage(entry, url) {
   const open = async () => {
     entry.host = '';
     nameFor(entry, host);
-    const got = await travel(entry, (options) => entry.tab.navigate(url, options));
+    entry.opening = url.split('#')[0];
+    const got = await travel(entry, (options) => entry.tab.navigate(url, options)).finally(() => { entry.opening = ''; });
     return { ...got, problem: got.ok ? '' : relay.visited(url)?.problem || '' };
   };
   entry.retried = url;
@@ -297,16 +313,23 @@ function send(entry, tag, val) {
   touch();
 }
 
+/** The person acts in a tab themselves: it is theirs until the agent's next call. */
+let personAt = -Infinity;
+function theirs(entry) {
+  entry.driver = 'person';
+  personAt = performance.now();
+  return entry;
+}
+
 function input({ tag, val }) {
   const entry = active;
   if (!entry || entry.tab.isDisposed()) return;
   const at = performance.now();
+  if (['pointer-down', 'key-down', 'insert-text'].includes(tag)) theirs(entry);
   if (tag === 'pointer-down') entry.lastPress = { x: val.x, y: val.y, hit: entry.tab.hitTest(val.x, val.y), at };
   if (tag === 'key-down') entry.lastPress = { key: val, at };
   send(entry, tag, val);
 }
-
-const sameNode = (a, b) => a.node === b.node && a.frame === b.frame && a.documentGeneration === b.documentGeneration;
 
 /** Repeats the press a website asked about, now with Yes ready; only on the very same thing. */
 async function answerYes({ tab, kind, message, text }) {
@@ -327,21 +350,39 @@ const SELECTION = `(() => { const e = document.activeElement;
     ? e.value.slice(e.selectionStart, e.selectionEnd) : String(getSelection()); })()`;
 
 const traverse = (by) => () => {
-  const entry = active;
+  const entry = theirs(active);
   return travel(entry, (options) => entry.tab.traverseHistory(by, options));
 };
 
+const agent = createAgent({
+  tabs: () => tabs,
+  newTab: () => {
+    if (tabs.length >= MAX_TABS) throw new Error(`Up to ${MAX_TABS} tabs can be open; close one first.`);
+    return addTab(context.createTab(), false);
+  },
+  closeTab,
+  show: (entry) => { active = entry; touch(); },
+  open: openPage,
+  send,
+  answerYes,
+  inFlight: (entry) => browser.bridge.inFlightFor(entry.tab.owner()),
+  robotCheck,
+  view: () => view,
+  personAt: () => personAt,
+});
+
 const commands = {
-  open: ({ url }) => openPage(active, url),
+  agent: agent.run,
+  open: ({ url }) => openPage(theirs(active), url),
   back: traverse(-1),
   forward: traverse(1),
-  reload: () => { const entry = active; return travel(entry, (options) => entry.tab.reload(options)); },
+  reload: () => { const entry = theirs(active); return travel(entry, (options) => entry.tab.reload(options)); },
   stop: () => { active.stopper?.abort(); active.tab.stopLoading(); touch(); },
   answerYes,
-  tab: ({ id }) => { active = tabs.find((item) => item.id === id) || active; touch(); },
+  tab: ({ id }) => { active = tabs.find((item) => item.id === id) || active; personAt = performance.now(); touch(); },
   newTab: () => {
     if (tabs.length >= MAX_TABS) throw new Error(`Up to ${MAX_TABS} tabs can be open.`);
-    addTab(context.createTab());
+    theirs(addTab(context.createTab()));
   },
   closeTab: ({ id }) => { const entry = tabs.find((item) => item.id === id); if (entry) closeTab(entry); },
   size: (size) => { view = size; for (const { tab } of tabs) fit(tab); touch(); },

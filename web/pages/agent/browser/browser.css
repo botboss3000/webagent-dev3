@@ -61,4 +61,5 @@
   font-size: 16px;
   resize: none;
 }
+.agent-browser[data-agent] .agent-browser-stage,
 .agent-browser:has(.agent-browser-typing:focus-visible) .agent-browser-stage { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -1,7 +1,7 @@
 ---
 status: living
-summary: The Browser page of an agent, a browser that runs in the person's own tab; what the server passes on, its limits, what is kept on the device, and how to update the engine
-covers: web/pages/agent/browser/*, crates/modules/browser/relay/src/*, web/vendor/tinybrowser/README.md
+summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, what the server passes on, its limits, what is kept on the device, and how to update the engine
+covers: web/pages/agent/browser/*, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
 ---
 
 # The Browser page of an agent
@@ -10,9 +10,9 @@ Agents → an agent → Browser (next to Artifacts) is a browser that runs insid
 extension is needed, and no browser runs on the server for it. The engine is
 [tinybrowser](https://www.npmjs.com/package/@tinybrowser/wasm) (WebAssembly, MIT licence).
 
-Everybody who has Browser Control with the agent sees the page. Visitors do not. At present only the person uses
-this browser, and the page says so: the agent's Browser Control tools work in the server browser or the person's own Chrome or Firefox
-([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)). **Planned:** letting the agent work in it.
+Everybody who has Browser Control with the agent sees the page. Visitors do not. The person can always use it. The
+agent works in it when Browser Control's Browser setting is **Browser page** (`page`); with another choice its tools drive the server browser
+or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)).
 
 ## Who does what
 
@@ -21,6 +21,8 @@ this browser, and the page says so: the agent's Browser Control tools work in th
 | Reading pages, their scripts, layout, painting, cookies, redirects, unpacking | The person's device: `worker.js`, a worker, so a heavy website does not freeze the app |
 | Address bar, tabs, picture, files, messages, mouse, touch and keyboard | `view.js` on the page |
 | Starting, watching and ending the worker | `client.js` |
+| The agent's calls: fetching them, asking the person, sending results | `agent-link.js`, once for the whole app |
+| Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
 | Asking a website for its files | The server: a web page may not read other websites, so each request goes through `crates/modules/browser/relay` |
 
 The relay passes answers on unread and as the website packed them. It keeps nothing and does not log addresses.
@@ -41,6 +43,50 @@ Every `hop` and every ticket names the agent in `x-browser-agent`, and the acces
 person (not a visitor, an outside agent or another credential) who may use the agent and has Browser Control there.
 Both `POST` routes need the request token; the live connection needs the app's own `Origin` and the ticket's person.
 A connection that is already open is not checked again; it ends with the page, or after 10 minutes without traffic.
+
+## The agent in this browser
+
+The run leaves a call for one person and one agent (`crates/modules/browser/src/page.rs`). An open page of the app that is signed in as
+that person takes it, does it in its own browser and sends the result. The routes, all `POST` under `/browser/page/work`, are
+checked like a `hop`:
+
+| Route | Does |
+| --- | --- |
+| `work` | Waits up to 25 seconds for the next call. `off` means the agent's setting is another browser. |
+| `work/ack` | Takes the call, so only one page does it. Asked again after the person agreed to something: refused when the run was stopped. |
+| `work/result` | The output (at most 200 KB), or an error with `started` when the website may already have been touched. |
+
+- The app asks for work only while a chat on the page has a live run with that agent, or its Browser page is shown. The browser then starts
+  by itself, also with the Browser page closed. With several app windows open, the one that worked last goes first.
+- Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
+  never used instead. A taken call without a result after two minutes is reported as uncertain.
+- For whom: a signed-in person in their own chat. Automations, webhooks, messages between agents, outside agents and visitors never use it.
+- Actions: `browser_read` tabs, open, navigate, read, scroll, close and `browser_input` click, type, press. A read lists the page as text with
+  a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`.
+- Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
+  typing, Off for the rest; there are no rows to set them yet. An approval for another browser does not count here.
+
+### Websites
+
+The agent opens only its allowed sites and those the person allowed through `request_site`, never a blocked one or the app itself. The rules come
+with each call and are checked in the worker at every action. Before a page in the agent's tab leaves for another website, by link, redirect, form or script, the
+visit is stopped before it is sent. A frame from another address may load for the page's sake; the agent neither sees nor
+presses it unless its website is allowed. On an agent that somebody else owns, the person also agrees to each website once
+(kept on the device, encrypted, until **Clear browsing data**).
+
+### The person stays in charge
+
+- A card asks before a press that may pay, send, delete or change an account, that sends a form, or whose control has no clear name. Enter in a text box asks too, except in a search
+  field and in a form that only looks something up. Typing works only in text boxes, never on a button. It shows the name
+  and, when they differ, the words painted on the control. It shows wherever the person is in the app and counts as No after 90 seconds. If the
+  control changed meanwhile, it asks again.
+- When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
+- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read.
+- Each chat has its own tabs. The person sees them and may use them; what they press or open there is theirs, and on a website the agent may
+  not use it sees nothing. The view does not change to the agent's tab within 10 seconds of the person using the browser.
+- A robot check is not worked around: the agent is told to ask the person. After "too many requests" it waits 30 seconds.
+
+Not available here: signing in from the vault, screenshots, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
 
 ## What can be reached
 
@@ -73,7 +119,7 @@ ask for a robot check first.
 ## While the page is not open
 
 The browser goes on while the person is in the chat or on another page of the app, and is there again on return. One
-runs at a time: opening the page of another agent closes the first and keeps its cookies. When the tab is hidden or the
+runs at a time: opening the page of another agent closes the first and keeps its cookies. An agent's call never closes a browser of another agent that is on screen; it is refused. When the tab is hidden or the
 phone is locked, the device may slow it down or stop it; it goes on, or starts again, when the person returns.
 A website that blocks the worker for 20 seconds is ended and the browser starts again, as it does when the engine breaks.
 
@@ -105,5 +151,6 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `browser.browser.test.mjs` (the page at desktop and phone size
-with a stand-in worker), and the tests in `crates/modules/browser/relay/src`.
+`web/pages/agent/browser/relay.test.mjs` (the way out), `agent-rules.test.mjs` (which presses ask, which websites open), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
+and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
+`the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.
