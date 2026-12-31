@@ -931,6 +931,44 @@
       "approved_by": "Browser merge A - extension",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "removed-bridge-saved-routes",
+      "hint": "Removed or renamed a bridge provider? Paired computers still have it in routes.json: both parse_routes on the server and validate_routes in the bridge program must ignore that route, or every other bridge there stops.",
+      "paths": [
+        "crates/modules/models/src/provider.rs"
+      ],
+      "evidence": [
+        "job:855e92d0"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "bridge-process-start-thread",
+      "hint": "Keeping a bridge harness process running between calls? Start it from a thread that lives as long as it does: each call has its own thread, and bubblewrap's --die-with-parent kills the process when the starting thread ends.",
+      "paths": [
+        "tools/harness-bridge/harness-bridge.py"
+      ],
+      "evidence": [
+        "job:bc87a41c"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
