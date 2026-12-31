@@ -77,7 +77,7 @@ presses it unless its website is allowed. On an agent that somebody else owns, t
 ### The person stays in charge
 
 - A card asks before a press that may pay, send, delete or change an account, that sends a form, or whose control has no clear name. Enter in a text box asks too, except in a search
-  field and in a form that only looks something up. Typing works only in text boxes, never on a button. It shows the name
+  field and in a form that only looks something up and whose button has a name. Typing works only in text boxes, never on a button. It shows the name
   and, when they differ, the words painted on the control. It shows wherever the person is in the app and counts as No after 90 seconds. If the
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.

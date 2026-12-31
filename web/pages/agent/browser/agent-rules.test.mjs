@@ -42,6 +42,11 @@ test('Enter in a field sends its form', () => {
   assert.ok(reasonToAsk(field({ unknown: true }), true));
   assert.ok(reasonToAsk({ ...field(null), tag: 'textarea' }, true), 'Enter sends the message on many chat websites');
   assert.ok(reasonToAsk({ ...field(null), tag: 'div', name: 'Message' }, true));
+  for (const tag of ['input', 'textarea']) {
+    const named = (its) => reasonToAsk({ ...field(form(its)), tag }, true);
+    assert.ok(named({ button: '' }), 'a form with no button, or one without a name');
+    assert.equal(named({ button: '', search: true }), '');
+  }
   assert.equal(reasonToAsk(field(form({ button: 'Go' })), true), '');
   assert.equal(reasonToAsk(field(form({ method: 'post', search: true })), true), '');
 });

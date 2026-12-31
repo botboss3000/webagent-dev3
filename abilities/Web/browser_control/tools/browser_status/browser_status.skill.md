@@ -12,6 +12,8 @@ browser_record) drive.
   opening a site there. On the server browser, `browser_read` `allowed_sites` lists them.
 - Under `page` the browser runs inside the app on the person's device: `status` gives `app_page_open`,
   whether the person has the app open so that it can work, a `next_step` when not, and its `sites`.
+  In the first seconds of a run it can still be false with the app open: try browser_read once, it waits for the page, before
+  you ask the person.
   It takes the same calls as the own browser, below, and never chooses another browser instead.
 - `use` with `browser` and `reason`: choose this chat's browser. Only under the `both` setting, and
   only until the person chooses it themselves in the chat; then it is refused until they pick

@@ -56,7 +56,7 @@ export function reasonToAsk(about, enter = false) {
     if (form?.search || about.role === 'searchbox' || about.type === 'search') return '';
     if (!form) return 'it is not clear what Enter will send';
     if (form.unknown) return 'it is in a part of the page from another address';
-    return form.method === 'post' || RISKY.test(form.button) ? 'it sends a form' : '';
+    return form.method === 'post' || !form.button || RISKY.test(form.button) ? 'it sends a form' : '';
   }
   if (!name && !shown) return 'the control has no name';
   if ([name, shown].some((text) => text.length <= 80 && RISKY.test(text))) return 'it may pay, send, delete or change an account';
