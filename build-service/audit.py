@@ -272,14 +272,56 @@ def _unmet(item):
 
 
 def _harmless(item):
-    """Whether a wanted change can wait: no real harm without it, or only a suspicion of one."""
-    return item.get("harm") == "none" or item.get("confidence") == "suspected"
+    """Whether a wanted change can wait: no real harm without it, only a suspicion of one, a docs page to correct, or a
+    fault that was there before the change (user, 12-31: neither ever holds a release)."""
+    return (item.get("harm") == "none" or item.get("confidence") == "suspected"
+            or bool(item.get("docs") or item.get("existing")))
 
 
 def _wanted(item):
     """One wanted change as a line for the builder: its harm, how sure the auditor is, and the fix."""
     about = ", ".join(str(item[key]) for key in ("harm", "confidence") if item.get(key) and item[key] != "none")
+    if item.get("existing"):
+        return "Was there before this change and is filed as an issue; do not fix it here: " + item["required_change"][:1200]
     return item["required_change"][:1200] + (" (" + about + ")" if about else "")
+
+
+# What an auditor may say about an entry of the issue tracker. Information for the builder, never a wanted change.
+ISSUE_RELATIONS = {"seen again": "is still there; not caused by this change", "fixed": "is fixed by this change",
+                   "worked on": "is being worked on elsewhere", "related": "is about the same code"}
+MAX_KNOWN_ISSUES = 3  # in one verdict: more would turn a review of one change into a list of other work
+KNOWN_ISSUES = "Related issues, for information only. Do not fix these in this release:"
+DOCS_FAULTS = ("false page", "false security page", "incomplete")
+
+
+def _validate_known(rows):
+    """A finding's known issues: entry number, how it relates and a short note."""
+    if not isinstance(rows, list) or not rows:
+        raise AuditError("known_issues must be a list of 1-%d issues" % MAX_KNOWN_ISSUES)
+    output = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) - {"entry", "relation", "note"}:
+            raise AuditError("each known issue takes only entry, relation and note")
+        if type(row.get("entry")) is not int or row["entry"] < 1:
+            raise AuditError("a known issue needs its entry number in the issue tracker")
+        if row.get("relation") not in ISSUE_RELATIONS:
+            raise AuditError("a known issue's relation must be one of: " + ", ".join(ISSUE_RELATIONS))
+        note = row.get("note")
+        if not isinstance(note, str) or not 1 <= len(note.strip()) <= 300:
+            raise AuditError("a known issue needs a note of 1-300 characters")
+        output.append({"entry": row["entry"], "relation": row["relation"], "note": note.strip()})
+    return output
+
+
+def known_issues(findings):
+    """The known issues a verdict names, each entry once, in order."""
+    return list({row["entry"]: row for item in findings for row in item.get("known_issues") or ()}.values())
+
+
+def known_issues_text(findings):
+    rows = known_issues(findings)
+    return "" if not rows else "\n".join([KNOWN_ISSUES] + [
+        "- issue #%d %s: %s" % (row["entry"], ISSUE_RELATIONS[row["relation"]], row["note"]) for row in rows])
 
 
 def _effective(stage, verdict, checked):
@@ -471,6 +513,19 @@ def _validate_findings(findings, criteria):
             if item["confidence"] not in CONFIDENCE:
                 raise AuditError("finding confidence must be one of: " + ", ".join(CONFIDENCE))
             row["confidence"] = item["confidence"]
+        if item.get("docs") is not None:
+            if item["docs"] not in DOCS_FAULTS:
+                raise AuditError("finding docs must be one of: " + ", ".join(DOCS_FAULTS))
+            if _docs_page(row["required_change"]) is None:
+                raise AuditError("a docs finding's required_change starts with the page: In docs/x.md, ...")
+            row["docs"] = item["docs"]
+        if item.get("existing") is not None:
+            if not isinstance(item["existing"], bool):
+                raise AuditError("finding existing must be a boolean")
+            if item["existing"]:
+                row["existing"] = True
+        if item.get("known_issues") is not None:
+            row["known_issues"] = _validate_known(item["known_issues"])
         question, choices = item.get("question"), item.get("choices")
         if question is not None or choices is not None:
             if not isinstance(question, str) or not 1 <= len(question.strip()) <= 200:
@@ -482,6 +537,8 @@ def _validate_findings(findings, criteria):
         output.append(row)
     if all(row["criterion"] == OTHER_FAULT for row in output):
         raise AuditError("a verdict needs a finding on at least one of the user's requests")
+    if len(known_issues(output)) > MAX_KNOWN_ISSUES:
+        raise AuditError("a verdict names at most %d known issues; keep those about the same fault or code" % MAX_KNOWN_ISSUES)
     return output
 
 
@@ -543,6 +600,14 @@ class AuditStore:
         self.db.execute("CREATE TABLE IF NOT EXISTS operator_notices(key TEXT PRIMARY KEY, posted_at REAL NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS docs_follow_ups(audit_id TEXT NOT NULL, page TEXT NOT NULL, "
                         "remarks TEXT NOT NULL, issue_entry INTEGER, created_at REAL NOT NULL, PRIMARY KEY(audit_id,page))")
+        # What a live release's audit said about the issue tracker: a known issue seen again or fixed, or an older fault
+        # to file. issue_entry is set once the app has written it there.
+        self.db.execute("CREATE TABLE IF NOT EXISTS issue_updates(audit_id TEXT NOT NULL, position INTEGER NOT NULL, "
+                        "kind TEXT NOT NULL, entry INTEGER, finding TEXT NOT NULL, issue_entry INTEGER, "
+                        "created_at REAL NOT NULL, PRIMARY KEY(audit_id,position))")
+        # The open issues about a docs page, as the app last reported them (docs_issues_reported).
+        self.db.execute("CREATE TABLE IF NOT EXISTS open_docs_issues(entry INTEGER PRIMARY KEY, page TEXT NOT NULL, "
+                        "task TEXT NOT NULL, detail TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS docs_names(page TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(page,name))")
         # Each time the audits stopped holding releases (check_pause), and why.
         self.db.execute("CREATE TABLE IF NOT EXISTS audit_pauses(at REAL NOT NULL, reason TEXT NOT NULL)")
@@ -1050,6 +1115,7 @@ class AuditStore:
         now = _now()
         with self.db:
             self._keep_docs_remarks(audit_id)
+            self._keep_issue_updates(audit_id)
             if late is None:  # no post-build stage any more: the audit is complete
                 self.db.execute("UPDATE audits SET state='complete',postbuild_verdict='skipped',job_id=COALESCE(?,job_id),"
                                 "updated_at=? WHERE id=?", (job_id, now, audit_id))
@@ -1071,11 +1137,64 @@ class AuditStore:
         for item in json.loads(last["findings"]) if last is not None else ():
             page = _docs_page(item["required_change"]) if _unmet(item) and _harmless(item) else None
             if page:
-                self._add_docs_remark(audit_id, page, item["required_change"], item.get("evidence") or "")
+                self._add_docs_remark(audit_id, page, item["required_change"], item.get("evidence") or "", item.get("docs"))
 
-    def _add_docs_remark(self, audit_id, page, change, evidence):
+    def _keep_issue_updates(self, audit_id):
+        """What the live release's last pre-build verdict says about the tracker: an issue seen again or fixed by it, and
+        each fault that was there before and has no entry yet. Only a live release changes the tracker."""
+        last = self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' "
+                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        findings = json.loads(last["findings"]) if last is not None else []
+        rows = [(row["relation"], row["entry"], row) for row in known_issues(findings)
+                if row["relation"] in ("seen again", "fixed")]
+        rows += [("new", None, item) for item in findings if item.get("existing") and _unmet(item)
+                 and not item.get("known_issues") and _docs_page(item["required_change"]) is None]
+        for position, (kind, entry, value) in enumerate(rows):
+            self.db.execute("INSERT OR IGNORE INTO issue_updates(audit_id,position,kind,entry,finding,created_at) "
+                            "VALUES(?,?,?,?,?,?)", (audit_id, position, kind, entry, json.dumps(value), _now()))
+
+    def pending_resolutions(self):
+        """The issues a live release fixed and the app still has to close."""
+        return [{"occurrence_id": row["audit_id"] + "!" + str(row["position"]), "entry": row["entry"],
+                 "note": _cut_bytes("Fixed by task " + str(row["task_id"]) + ", release job " + str(row["job_id"] or "")
+                                    + ", as its build audit " + row["audit_id"] + " found: "
+                                    + json.loads(row["finding"])["note"], 1500)}
+                for row in self.db.execute(
+                    "SELECT u.*,a.task_id,a.job_id FROM issue_updates u JOIN audits a ON a.id=u.audit_id "
+                    "WHERE u.kind='fixed' AND u.issue_entry IS NULL ORDER BY u.created_at,u.position")]
+
+    def docs_issues_reported(self, issues):
+        """Replace the open issues about docs pages with the app's list; malformed rows refuse the whole report."""
+        if not isinstance(issues, list) or len(issues) > 500:
+            raise AuditError("docs_issues takes a list of at most 500 issues")
+        rows = []
+        for item in issues:
+            if (not isinstance(item, dict) or set(item) != {"entry", "page", "task", "detail"}
+                    or type(item["entry"]) is not int or item["entry"] < 1
+                    or not all(isinstance(item[key], str) for key in ("page", "task", "detail"))
+                    or _docs_page(item["page"]) != item["page"]):
+                raise AuditError("each docs issue needs entry, page (docs/....md), task and detail")
+            rows.append((item["entry"], item["page"], item["task"][:200], _clip(item["detail"], 400)))
+        with self.db:
+            self.db.execute("DELETE FROM open_docs_issues")
+            self.db.executemany("INSERT OR REPLACE INTO open_docs_issues(entry,page,task,detail) VALUES(?,?,?,?)", rows)
+        return len(rows)
+
+    def docs_issues(self, paths, docs_root):
+        """The open issues about docs pages that describe these paths, or are among them. Reads only pages with an issue."""
+        paths = [p.removeprefix("v3/") for p in paths]
+        code = [p for p in paths if not p.startswith("docs/")]
+        found = []
+        for row in self.db.execute("SELECT * FROM open_docs_issues ORDER BY entry DESC").fetchall():
+            page = _pathlib.Path(docs_root) / row["page"].removeprefix("docs/")
+            if row["page"] in paths or (page.is_file() and any(
+                    _fnmatch.fnmatchcase(path, pattern) for pattern in _docs_covers(page) for path in code)):
+                found.append(dict(row))
+        return found
+
+    def _add_docs_remark(self, audit_id, page, change, evidence, fault=None):
         row = self.db.execute("SELECT remarks FROM docs_follow_ups WHERE audit_id=? AND page=?", (audit_id, page)).fetchone()
-        remarks = (json.loads(row["remarks"]) if row else []) + [{"change": change, "evidence": evidence}]
+        remarks = (json.loads(row["remarks"]) if row else []) + [{"change": change, "evidence": evidence, **({"docs": fault} if fault else {})}]
         self.db.execute("INSERT INTO docs_follow_ups(audit_id,page,remarks,created_at) VALUES(?,?,?,?) "
                         "ON CONFLICT(audit_id,page) DO UPDATE SET remarks=excluded.remarks",
                         (audit_id, page, json.dumps(remarks), _now()))
@@ -1760,7 +1879,14 @@ class AuditStore:
                   for item in sent["follow_ups"]]
         return lines, follow
 
-    def builder_text(self, audit_id, *, local=False, install=False, live_job=False, draft=False, limit=None):
+    def builder_text(self, audit_id, *, limit=None, **how):
+        """The send-back's text (_send_back_text), then the known issues its verdict names, when they still fit."""
+        text = self._send_back_text(audit_id, limit=limit, **how)
+        last = next((v for v in reversed(self.verdicts(audit_id)) if v["stage"] == "pre"), None) if text else None
+        about = known_issues_text(last["findings"]) if last and last["verdict"] == "revise" else ""
+        return text + "\n" + about if about and (limit is None or len(text) + len(about) < limit) else text
+
+    def _send_back_text(self, audit_id, *, local=False, install=False, live_job=False, draft=False, limit=None):
         """What the builder should do next about this audit's send-back, or "" when it holds nothing.
 
         limit None keeps the usual cuts; a limit shortens evidence and changes, then drops findings, until it fits.
@@ -2964,17 +3090,20 @@ class AuditStore:
                                          for item in sent["findings"] if item["status"] == "unproven"]
             if later:
                 lines += [FOLLOW_UPS] + later[:20]
-            return "\n".join(lines)
+            about = known_issues_text(latest["findings"])
+            return "\n".join(lines + ([about] if about else []))
         if latest is not None and latest["verdict"] == "ask" and latest["timed_out"]:
             return "not audited: the auditor gave no verdict and the user let the release go"
         if latest is None or latest["verdict"] != "pass":
             return ""
         if latest["timed_out"]:
             return "not audited: " + latest["findings"][0]["evidence"]
+        about = known_issues_text(latest["findings"])
         # A suspected harm comes first, so it is seen.
         wanted = sorted((item for item in latest["findings"] if _unmet(item)), key=lambda item: item.get("harm") in (None, "none"))
-        return "" if not wanted else "pre-build audit passed with follow-ups that do not hold the release:\n" + "\n".join(
-            "- [" + item["criterion"] + "] " + _wanted(item) for item in wanted[:20])
+        follow = [] if not wanted else ["pre-build audit passed with follow-ups that do not hold the release:\n" + "\n".join(
+            "- [" + item["criterion"] + "] " + _wanted(item) for item in wanted[:20])]
+        return "\n".join(follow + ([about] if about else []))
 
     def pause(self, now=None):
         """The active pause {at, reason, until}: while it lasts, no pre-build audit below the high tier holds a release."""
@@ -3174,6 +3303,11 @@ class AuditStore:
             if self._docs_ready(row["audit_id"], row["created_at"]):
                 pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + row["page"],
                                 "labels": [FEEDBACK_LABEL], "issue_request": _docs_issue(row)})
+        for row in self.db.execute(
+                "SELECT u.*,a.task_id,a.job_id FROM issue_updates u JOIN audits a ON a.id=u.audit_id "
+                "WHERE u.kind IN ('seen again','new') AND u.issue_entry IS NULL ORDER BY u.created_at,u.position").fetchall():
+            pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "!" + str(row["position"]),
+                            "labels": [FEEDBACK_LABEL], "issue_request": _issue_update(row)})
         return pending
 
     def _feedback_text(self, feedback_id, cause, area):
@@ -3196,6 +3330,14 @@ class AuditStore:
         on its first filing and mark the occurrence delivered. A numbered finding (AUDIT#NUMBER) keeps its entry."""
         if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
             raise AuditError("issue_entry must be a positive tracker entry number")
+        update = re.match(r"^(aud-[0-9a-f]+)!([0-9]+)$", occurrence_id) if isinstance(occurrence_id, str) else None
+        if update:
+            with self.db:
+                changed = self.db.execute("UPDATE issue_updates SET issue_entry=COALESCE(issue_entry,?) WHERE audit_id=? "
+                                          "AND position=?", (issue_entry, *update.groups())).rowcount
+            if not changed:
+                raise AuditError("unknown audit feedback occurrence")
+            return {"id": occurrence_id, "issue_entry": issue_entry}
         page = re.match(r"^(aud-[0-9a-f]+)#(docs/.+)$", occurrence_id) if isinstance(occurrence_id, str) else None
         if page:
             with self.db:
@@ -4005,15 +4147,19 @@ def review_guides(changed_paths):
 DOCS_SHOWN = 15  # Covering pages named in one brief; pages the change leaves alone come first.
 
 
-def docs_section(changed_paths, docs):
-    """The brief's lines on the docs pages covering a change; none for a docs-only change or when the pages could not
-    be listed (docs is None)."""
+def docs_section(changed_paths, docs, issues=()):
+    """The brief's lines on the docs pages covering a change, each with its open issues; none for a docs-only change or
+    when the pages could not be listed (docs is None)."""
+    known = {}
+    for item in issues:
+        known.setdefault(item["page"], []).append("open issue #%d" % item["entry"])
     paths = {p[3:] if p.startswith("v3/") else p for p in changed_paths or [] if isinstance(p, str)}
     if docs is None or all(path.endswith(".md") for path in paths):
         return []
     pages = sorted(docs, key=lambda page: page in paths)
     lines = ["", "## Docs that describe the changed code"]
     lines.extend("- " + page + (" (edited by this change)" if page in paths else " (not edited)")
+                 + ("; " + ", ".join(known[page]) if page in known else "")
                  for page in pages[:DOCS_SHOWN])
     if len(pages) > DOCS_SHOWN:
         lines.append("- and %d more pages" % (len(pages) - DOCS_SHOWN))
@@ -4033,7 +4179,7 @@ def session_link(record, session_name=""):
 
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
-                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), docs=None,
+                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), docs=None, docs_issues=(),
                     decisions=(), settled=(), late=None, session_name="", lessons=()):
     """The opening message for an auditor session: the role's instructions (none for a role whose agent has a mode),
     intent, change and evidence, then the raw request."""
@@ -4128,7 +4274,7 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     if guides:
         lines.extend(["", "## Guides for this change", "Read these with file_read before you judge; the change must follow them."])
         lines.extend("- " + guide for guide in guides)
-    lines.extend(docs_section(paths, docs))
+    lines.extend(docs_section(paths, docs, docs_issues))
     if evidence:
         lines.append("")
         lines.append("## Builder verification evidence")
@@ -4242,14 +4388,36 @@ def _docs_page(change):
     return name if name.startswith("docs/") and name.endswith(".md") else None
 
 
+def _issue_update(row):
+    """The tracker request for a known issue seen again, or for a fault that was there before a live change."""
+    item = json.loads(row["finding"])
+    where = "Audit " + row["audit_id"] + " of task " + str(row["task_id"]) + ", release job " + str(row["job_id"] or "")
+    if row["kind"] == "seen again":
+        return {"action": "occurrence", "entry": row["entry"], "note": _cut_bytes(where + ": " + item["note"], 2000)}
+    change = item["required_change"]
+    request = {
+        "action": "submit", "kind": "bug", "feature": _cut_bytes(item.get("area") or "General", 120),
+        "title": _cut_bytes(" ".join(change.split()), 200),
+        "symptom": _cut_bytes("A build audit found this fault; it was there before the audited change, which left it as it "
+                              "was.\nWhat must change: " + change, 8000),
+        "evidence": _cut_bytes(item.get("evidence") or "", 7600) + "\n" + where + ".",
+        "error_signature": "audit-existing:" + row["audit_id"] + ":" + str(row["position"]),
+    }
+    if item.get("harm") in ("security", "data loss"):
+        request["priority"] = "high"
+    return request
+
+
 def _docs_issue(row):
     """The tracker request for one page's docs remarks of a live release, each field inside the tracker's byte limits.
     The signature names the page, so a page has one open issue and later remarks are added to it."""
     remarks, page, job = json.loads(row["remarks"]), row["page"], str(row["job_id"] or "")
+    faults = {item.get("docs") for item in remarks}
+    priority = "high" if "false security page" in faults else "normal" if "false page" in faults else "low"
     tail = "\nAudit " + row["audit_id"] + ", release job " + job + ". If the page is right by now, close the entry and say so."
     evidence = "\n".join("- " + item["evidence"] for item in remarks if item["evidence"])
     return {
-        "action": "submit", "kind": "bug", "feature": "docs", "priority": "low",
+        "action": "submit", "kind": "bug", "feature": "docs", "priority": priority,
         "title": _cut_bytes("Docs page needs a correction: " + page, 200),
         "symptom": _cut_bytes("Task " + str(row["task_id"]) + " went live with these remarks on the page, none of which held "
                               "it.\nWhat must change:\n" + "\n".join("- " + item["change"] for item in remarks), 8000),

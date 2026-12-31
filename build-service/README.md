@@ -4919,6 +4919,21 @@ change related code without knowing. The broker tells each side:
   task begun after the release is skipped (it started on the new source). Housekeeping's one `tasks_snapshot()` read
   serves every job of the pass. The wake has no 5-task limit: every overlapping open task gets its note.
 
+## Open docs issues
+
+Advice only: it never holds, wakes or refuses anything (broker task `known-issues-broker`, 2026-12-31). When a docs page
+that describes a task's files (its `covers` front matter), or is one of them, has an open issue, these replies carry
+`docs_issues`: `begin` with `paths`, the task's first successful apply, and `preflight` (`docs_issue_brief` in `host.py`).
+
+- `issues`: at most 5, newest first, each with `entry` (the issue number), `page`, `task` (the broker task already on it,
+  or empty) and `detail`. `more` counts the rest.
+- `advice`: don't rely on the part the issue names, and correct it only if the change touches that part.
+
+The app reports the open issues with the signature `docs-page:PAGE` through the `v3_build_audit` action `docs_issues`; each
+report replaces the last one (table `open_docs_issues` in the audit store). Until an app that sends them is live (In
+progress, broker task `known-issues-app`), the table is empty and the field is absent. The auditor's brief marks the same
+pages with `open issue #N`.
+
 ## Stacked tasks
 
 Broker task `task-stacking` (2026-12-28). A task can build on another open task's unreleased work instead of redoing it:

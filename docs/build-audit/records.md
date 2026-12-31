@@ -256,7 +256,9 @@ fails stays pending and is retried on the next poll.
 builder. It never holds a release. Three sources, kept per audit and page in `docs_follow_ups`:
 
 - The auditor's remarks: harmless findings of the last pre-build verdict whose required change first names a page under
-  `docs/` (`_keep_docs_remarks`, `_docs_page`). A change that starts with code stays with the builder only.
+  `docs/` (`_keep_docs_remarks`, `_docs_page`). A change that starts with code stays with the builder only. A finding with
+  `docs` (`DOCS_FAULTS`: `false page`, `false security page`, `incomplete`) is always harmless to the broker
+  (`_harmless`), whatever harm it names, so it cannot hold a release.
 - Outdated names: once the release is live, the broker reads the pages it changed and the pages whose `covers` match its
   files, and lists the files and identifiers in backquotes that no source file has any more (`docs_index.outdated_names`).
   It skips planned pages and sections, and paragraphs that say a name is gone. Each name is reported once per page, ever, at most 20 per release
@@ -265,10 +267,24 @@ builder. It never holds a release. Three sources, kept per audit and page in `do
   (`docs_index.size_advice`), with advice to shorten it or split it by topic.
 
 The check runs in its own thread (`_docs_check` in `host.py`); a check lost in a restart holds the issues back for 10
-minutes at most. `pending_feedback` then returns one low-priority issue per page (feature `docs`, signature
-`docs-page:PAGE`). When every issue of the release has its number, an in-app builder gets them once in its chat, with the
+minutes at most. `pending_feedback` then returns one issue per page (feature `docs`, signature
+`docs-page:PAGE`), with the priority of its worst fault: a false security page `high`, a false page `normal`, anything else `low`. When every issue of the release has its number, an in-app builder gets them once in its chat, with the
 request to correct the pages in a docs-only release (`docs/build-audit/send-backs.md` "Messages in the builder chat", id `docs-aud-…`). A local operator reads the same text in
 `buildctl audit TASK`, field `docs_follow_ups`: `state` is `checking`, `filing`, `filed` or `none`.
+
+**Known issues.** A finding may carry `known_issues`, at most 3 different ones in a verdict (`MAX_KNOWN_ISSUES`), each
+`{entry, relation, note}`, and `existing: true` for a fault that was there before the change. Both are information: they
+never hold a release, and the builder reads them under "Do not fix these in this release" (`known_issues_text`). Only once
+the release is live does the tracker change (table `issue_updates`, `_keep_issue_updates`):
+
+- `seen again`: `pending_feedback` returns an occurrence for that issue.
+- `fixed`: `pending_resolutions` lists it, and `pending` returns it as `resolved_issues`, for the app to close.
+- `worked on` and `related`: nothing is filed.
+- An `existing` fault without a known issue becomes a new issue.
+
+Each update has the occurrence id `AUDIT!N` and is settled with `feedback_filed`. The auditor's tool and instructions
+that send these fields, and the app part that closes issues, are In progress (broker tasks `known-issues-app` and
+`known-issues-rules`).
 
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`), `tests/test_docs_remarks.py`.

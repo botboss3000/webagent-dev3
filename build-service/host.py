@@ -963,6 +963,10 @@ THEN_RELEASE_KINDS = ("test", "check", "combined", "ui_test")
 THEN_RELEASE_GRACE_SECONDS = 300
 # README "Release when live": trial, drain, install and health test of a broker install, on top of its two
 # park_after_minutes waits (gap and install-queue front), before a release-when-live order ends by the clock.
+DOCS_ISSUES_SHOWN = 5
+DOCS_ISSUE_ADVICE = ("These docs pages describe files you change and have an open issue. Do not rely on the part the issue names. "
+                     "Correct it only if your change touches that part; otherwise leave it, nothing waits for it. "
+                     "A `task` means someone is already on it.")
 _ORDER_MARK = threading.local()  # the release order whose finish this thread sends (_install_release_submit)
 INSTALL_RELEASE_SETTLE_SECONDS = 60  # README "Release when live": unconfirmed live install, checked again after this
 # #790: an install asks its audit gate before it holds the queue (again every 30 s while the audit runs); this long after
@@ -9655,6 +9659,17 @@ class Broker:
         paths = {s[5:] for s in [*value["scopes"], *value["requested"]] if s.startswith("path:")}
         paths.update(p for r in (item.get("applies") or {}).values() if r.get("status") == "success" for p in r.get("paths") or ())
         return paths | set((item.get("queued_patch") or {}).get("paths") or ())
+
+    def docs_issue_brief(self, paths):
+        """{"docs_issues": ...} for a reply when a docs page describing these paths has an open issue, else {}. Advice only:
+        it never holds or wakes anything (README "Open docs issues")."""
+        try:
+            found = self.audit.docs_issues(sorted(paths or ()), SOURCE / "docs")
+        except Exception as error:  # noqa: BLE001 - advice; never turn a begin, apply or preflight into an error
+            broker_log("docs issue brief failed: " + type(error).__name__)
+            return {}
+        return {"docs_issues": {"advice": DOCS_ISSUE_ADVICE, "issues": found[:DOCS_ISSUES_SHOWN],
+                                **({"more": len(found) - DOCS_ISSUES_SHOWN} if len(found) > DOCS_ISSUES_SHOWN else {})}} if found else {}
 
     def overlap_brief(self, paths, exclude_key=None, item=None, tasks=None, created_before=None,
                       limit=scheduler_module.ownership.OVERLAP_TASKS):
@@ -20550,10 +20565,15 @@ class Broker:
         when they cannot be listed."""
         try:
             module = audit_sibling()
-            return {"guides": module.review_guides(paths), "docs": module.docs_covering(paths, SOURCE / "docs")}
+            found = {"guides": module.review_guides(paths), "docs": module.docs_covering(paths, SOURCE / "docs")}
         except Exception as error:  # noqa: BLE001
             broker_log("audit guides not listed: " + type(error).__name__)
             return {"guides": [], "docs": None}
+        try:
+            found["docs_issues"] = self.audit.docs_issues(paths, SOURCE / "docs")
+        except Exception as error:  # noqa: BLE001
+            broker_log("open docs issues not listed: " + type(error).__name__)
+        return found
 
     def _audit_read_inside(self, tree, parts, shown):
         """The bytes of one plain file inside a draft. The broker reads as root and a builder can change its draft at any
@@ -21866,7 +21886,12 @@ class Broker:
                     "verdicts": verdicts, "open_audits": open_audits, "closed_cards": closed_cards,
                     "running": self.audit.running_launches() + report_running,
                     "ended_chats": self.audit.ended_chats(),
-                    "builder_notes": self._audit_builder_notes(owners)}
+                    "builder_notes": self._audit_builder_notes(owners),
+                    "resolved_issues": self.audit.pending_resolutions()}
+        if action == "docs_issues":
+            if set(args) != {"action", "issues"}:
+                raise ValueError("docs_issues takes issues")
+            return {"stored": self.audit.docs_issues_reported(args["issues"])}
         if action == "report_view":
             if set(args) - {"action", "since"} or not isinstance(args.get("since", 0), (int, float)):
                 raise ValueError("report_view takes an optional since, in seconds")
@@ -23381,6 +23406,7 @@ class Broker:
                         overlaps = self.overlap_brief(self._task_paths(item) | set(paths), item["key"], item)
                         if overlaps:
                             receipt["overlaps"] = overlaps
+                        receipt.update(self.docs_issue_brief(self._task_paths(item) | set(paths)))
                     if isolated:
                         stopped = self._stop_stale_checks(item, tree, request_id, paths)
                         if stopped:
@@ -23618,6 +23644,7 @@ class Broker:
                         # Broker installs: the install-conflict advice is added by handle() after the lock (_install_conflict).
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
+                                **self.docs_issue_brief(plan["changed_paths"]),
                                 **({"advice": tests_again} if (tests_again := page_test_advice(plan["changed_paths"])) else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     **({"guard_tests": guards} if (guards := scheduler_module.guard_tests(plan["changed_paths"])) else {}),
@@ -23699,7 +23726,7 @@ class Broker:
                             self._save_work()
                         overlaps = self.overlap_brief(intended, item["key"], item) if intended else []
                         return {"task_id": task_id, "status": item["status"],
-                                **({"overlaps": overlaps} if overlaps else {}),
+                                **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                                 "open_count": len(self._open_work()),
                                 "workspace_path": item.get("workspace_path"),
                                 "workspace_inputs_sha256": digest, **session_notice(item),
@@ -23751,7 +23778,7 @@ class Broker:
                     overlaps = self.overlap_brief(intended, key, item) if intended else []
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
                             **({"stacked_on": on} if on is not None else {}),
-                            **({"overlaps": overlaps} if overlaps else {}),
+                            **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                             "workspace_path": item.get("workspace_path"),
                             "workspace_inputs_sha256": item.get("base_inputs_sha256"), **session_notice(item),
                             **({"audit": audit_view} if audit_view else {}),

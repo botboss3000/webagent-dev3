@@ -255,7 +255,7 @@ The brief's "Docs that describe the changed code" (`docs_section`) names up to 1
 
 ## Docs check before a release
 
-The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (`docs/build-audit/records.md` "Feedback filing" "Small docs corrections"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs".
+The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (`docs/build-audit/records.md` "Feedback filing" "Small docs corrections"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs". In progress (broker task `known-issues-rules`): a docs fault never holds a release; it becomes an issue instead (`docs/build-audit/records.md` "Small docs corrections").
 
 Limits: a page without `covers` is not named, so the auditor only finds it by searching. A builder who releases a doc separately, or leaves a page alone that seems to need an edit, says so in a recorded decision or the evidence. A late audit gets the same list but reports only proven harm.
 

@@ -195,6 +195,17 @@ class HandlerTests(unittest.TestCase):
                           "two-apply-2", path="ui/main-panel/shared/more.css")
         self.assertNotIn("overlaps", again)
 
+    def test_open_docs_issues_are_named_on_begin_first_apply_and_preflight(self):
+        rows = [{"entry": n, "page": "docs/a.md", "task": "", "detail": "wrong limit"} for n in range(1, 8)]
+        with unittest.mock.patch.object(self.broker.audit, "docs_issues", return_value=rows) as found:
+            begun = self.begin("task-docs", paths=["ui/main-panel/shared/page.css"])
+            self.assertEqual((len(begun["docs_issues"]["issues"]), begun["docs_issues"]["more"]), (5, 2))
+            self.assertIn("only if your change touches that part", begun["docs_issues"]["advice"])
+            self.assertIn("docs_issues", self.edit("task-docs", begun, "docs-apply-1"))
+            self.assertIn("docs_issues", self.call("v3_build_work", {"action": "preflight", "task_id": "task-docs"}))
+            found.side_effect = OSError("no page")
+            self.assertNotIn("docs_issues", self.begin("task-more", paths=["ui/main-panel/shared/page.css"]))
+
 
 if __name__ == "__main__":
     unittest.main()
