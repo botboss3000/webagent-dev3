@@ -39,8 +39,9 @@ one small fault, while the pre-build auditor checked the same pages before the r
   (comma-separated globs, `*` crossing `/`; read by `_docs_covers` and matched by `docs_covering` in
   `build-service/audit.py`). Which docs have it: **Planned 2** below.
 - **Audit pipeline.** The Build Auditor judges against a frozen intent record
-  (`docs/build-audit.md`). The pre-build auditor is told which pages cover a change and holds a
-  release that makes one false ("Docs check before a release").
+  (`docs/build-audit.md`). The pre-build auditor is told which pages cover a change and names
+  each page the release makes false, which becomes an issue once the release is live and never holds it ("Docs check
+  before a release").
 
 ## Planned 1: docs enforcement
 

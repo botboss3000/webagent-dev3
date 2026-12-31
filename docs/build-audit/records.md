@@ -284,9 +284,7 @@ the release is live does the tracker change (table `issue_updates`, `_keep_issue
 Every pre-build verdict of the release counts, because a repeat audit does not raise a thing twice; the newest one that names
 an issue, or an older fault in the same file, decides. A late audit's verdict is kept the same way when it comes in.
 
-Each update has the occurrence id `AUDIT!N` and is settled with `feedback_filed`. The auditor's tool and instructions
-that send these fields, and the app part that closes issues, are In progress (broker tasks `known-issues-app` and
-`known-issues-rules`).
+Each update has the occurrence id `AUDIT!N` and is settled with `feedback_filed`.
 
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`), `tests/test_docs_remarks.py`.

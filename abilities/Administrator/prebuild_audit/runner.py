@@ -52,6 +52,12 @@ CONFIDENCE = ("proven", "suspected")
 HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
 
 
+DOCS_FAULTS = ("false page", "false security page", "incomplete")
+DOCS_CHANGE = re.compile(r"(?:In )?`?(?:v3/)?docs/[^\s`]+\.md\b")
+ISSUE_RELATIONS = ("seen again", "fixed", "worked on", "related")
+MAX_KNOWN_ISSUES = 3
+
+
 def _findings(items, ids):
     if not isinstance(items, list) or not items:
         raise Invalid("a verdict needs at least one finding")
@@ -98,6 +104,23 @@ def _findings(items, ids):
             if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
                 raise Invalid("a finding with a cause needs an area of 1-120 characters")
             row["cause"], row["area"] = cause, area.strip()
+        docs, existing = item.get("docs"), item.get("existing")
+        if docs is not None:
+            if docs not in DOCS_FAULTS:
+                raise Invalid("finding docs must be one of: " + ", ".join(DOCS_FAULTS))
+            if not DOCS_CHANGE.match(change.strip()):
+                raise Invalid("a docs finding's required_change starts with the page: In docs/x.md, ...")
+            row["docs"] = docs
+        if existing is not None:
+            if not isinstance(existing, bool):
+                raise Invalid("finding existing must be a boolean")
+            if existing:
+                if row["verdict"] in ("met", "out of scope") or not change.strip():
+                    raise Invalid("an older fault (existing: true) needs the verdict partly, not met or unclear and a "
+                                  "required_change, so the broker can file it")
+                row["existing"] = True
+        if item.get("known_issues"):  # left null or empty counts as not sent
+            row["known_issues"] = _known_issues(item["known_issues"])
         row["tests"] = _tests(item.get("tests"))
         question, choices = item.get("question"), item.get("choices")
         if question is not None or choices is not None:
@@ -111,6 +134,26 @@ def _findings(items, ids):
         output.append(row)
     if all(row["criterion"] == OTHER for row in output):
         raise Invalid("a verdict needs a finding on at least one of the user's requests")
+    if len({known["entry"] for row in output for known in row.get("known_issues", ())}) > MAX_KNOWN_ISSUES:
+        raise Invalid("a verdict names at most %d known issues; keep those about the same fault or code" % MAX_KNOWN_ISSUES)
+    return output
+
+
+def _known_issues(rows):
+    """Entries of the issue tracker a finding names, as information for the builder."""
+    if not isinstance(rows, list):
+        raise Invalid("known_issues must be a list of 1-%d issues" % MAX_KNOWN_ISSUES)
+    output = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"entry", "relation", "note"}:
+            raise Invalid("each known issue needs exactly entry, relation and note")
+        if type(row["entry"]) is not int or row["entry"] < 1:
+            raise Invalid("a known issue's entry is its number in the issue tracker")
+        if row["relation"] not in ISSUE_RELATIONS:
+            raise Invalid("a known issue's relation must be one of: " + ", ".join(ISSUE_RELATIONS))
+        if not isinstance(row["note"], str) or not 1 <= len(row["note"].strip()) <= 300:
+            raise Invalid("a known issue needs a note of 1-300 characters")
+        output.append({**row, "note": row["note"].strip()})
     return output
 
 

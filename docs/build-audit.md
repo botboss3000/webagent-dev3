@@ -256,13 +256,17 @@ The brief's "Docs that describe the changed code" (`docs_section`) names up to 1
 
 ## Docs check before a release
 
-The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (`docs/build-audit/records.md` "Feedback filing" "Small docs corrections"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs". In progress (broker task `known-issues-rules`): a docs fault never holds a release; it becomes an issue instead (`docs/build-audit/records.md` "Small docs corrections").
+The pre-build auditor also checks the docs: it compares the pages the brief lists, and any doc edit, with the finished code. A docs fault never holds a release (user, 2026-12-31). The finding names its kind in `docs`, and once the release is live the broker files it as an issue: a false security page `high`, a false page `normal`, an incomplete page or a new back-end area no page describes `low` (`docs/build-audit/records.md` "Feedback filing" "Small docs corrections"). Real harm in a page, such as a password, still holds it. Later tasks that change the described code see the open issue (`build-service/README.md` "Open docs issues"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs".
 
 Limits: a page without `covers` is not named, so the auditor only finds it by searching. A builder who releases a doc separately, or leaves a page alone that seems to need an edit, says so in a recorded decision or the evidence. A late audit gets the same list but reports only proven harm.
 
+## Known issues
+
+After it found a fault the auditor searches the issue tracker for it (`issue_read`) and may name at most 3 entries in its verdict, and it marks a fault that was there before the change as `existing`. Both are information: they hold nothing and the builder is told not to fix them in this release. Once the release is live the tracker follows (`docs/build-audit/records.md` "Known issues"). The rules are in the `prebuild_audit` skill, "Known issues and older faults".
+
 ## Components check before a release
 
-`docs/ui-components.md` covers `web/**`, so the brief lists it for every interface change, and the pre-build auditor checks the change against it: making by hand what a component marked "Standard" there already does, or adding a shared component without its inventory entry and live example, holds the release like a docs page made false. The same for a component marked "Being built", or a hand-made part that was there before, is a follow-up. A component starts to hold releases when its row in that page changes to "Standard"; the broker needs no change. The rules are in the `prebuild_audit` skill, "Checking the components".
+`docs/ui-components.md` covers `web/**`, so the brief lists it for every interface change, and the pre-build auditor checks the change against it: making by hand what a component marked "Standard" there already does, or adding a shared component without its inventory entry and live example, holds the release. The same for a component marked "Being built", or a hand-made part that was there before, is a follow-up. A component starts to hold releases when its row in that page changes to "Standard"; the broker needs no change. The rules are in the `prebuild_audit` skill, "Checking the components".
 
 ## Brand check before a release
 

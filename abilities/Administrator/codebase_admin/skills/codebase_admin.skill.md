@@ -80,8 +80,8 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   file). An optional flat `covers:` key lists the code paths a doc describes
   (comma-separated globs, `*` crosses `/`). Give every page about current code one, limited to the
   files whose change could make it wrong. The pre-build auditor is shown the pages covering a change
-  and sends back a release that makes one false (`docs/build-audit.md` "Docs check before a
-  release"): correct the page in the same task, or record a decision naming the task that releases
+  and names a page the release makes false; that never holds the release, it becomes an issue once the release is live
+  (`docs/build-audit.md` "Docs check before a release"). Correct the page in the same task, or record a decision naming the task that releases
   it. When a change edits a doc, update its front matter in the same patch.
 - A docs page says what a feature does, why, its limits and, in a last section "Where the code is",
   one bullet per file with its path and function names. Leave out line numbers, pasted code beyond a
@@ -91,7 +91,7 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   once, in plain short sentences, and cut outdated or repeated text where you edit. Aim to stay under
   30 KB (about 7,500 tokens); split a larger page by topic. After a release the build auditor may
   send you small docs corrections with issue numbers: make them in one docs-only release, then close
-  the issues (`docs/build-audit.md` "Small docs corrections"). New
+  the issues (`docs/build-audit/records.md` "Small docs corrections"). New
   bugs, improvements and friction go to the Issue tracker (`issue_write`, skill
   `issue_reporting`), not to new files under `docs/improvements/`. That folder is a
   legacy backlog the tracker replaced; when a task moves one of its topics into the
