@@ -349,6 +349,7 @@ def live_profile(stable=False):return "stable"if stable else"release"
 TEST_RG_URL="https://github.com/BurntSushi/ripgrep/releases/download/13.0.0/ripgrep-13.0.0-x86_64-unknown-linux-musl.tar.gz"
 TEST_RG_MEMBER="ripgrep-13.0.0-x86_64-unknown-linux-musl/rg"
 TEST_RG_LOCK=threading.Lock()
+EARLY_RETRY_SECONDS=15  # how often early work without a place asks for one again (Executor.early)
 TEST_RG_MISSING="ripgrep is missing in this test step (the broker is fetching it); tests that need it skip themselves.\n"
 TEST_RG_SHA256="4ef156371199b3ddac1bf584e0e52b1828279af82e4ea864b4d9c816adb5db40"
 MOLD_VERSION="1.10.1+dfsg-1"
@@ -736,14 +737,25 @@ class Executor:
     def test_tmpfs_args(phase):
         """Test databases live in tempdirs; keep /tmp in RAM so their per-commit fsyncs do
         not queue behind the parallel release compile's disk writes. Exec stays allowed:
-        component tests run service binaries copied into a tempdir."""
-        return ["--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"]if phase=="test"else[]
+        component tests run service binaries copied into a tempdir. An engine component's tests run in its
+        plugin_compile step (12-31, ea10f6da: 485 s there at a third of one processor, waiting for the disk;
+        200 of those tests took 133 s, and 45 s in the main suite)."""
+        return ["--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"]if phase in {"test","plugin_compile"}else[]
     @staticmethod
     def incremental(job,profile):
         """Incremental only for a dev engine job's own engine phases; every phase sharing its target must agree,
         since a 0-to-1 switch rebuilds every workspace crate. Snapshots, components, plugins, checks and
         stable releases stay non-incremental."""
         return "1"if job.get("cargo_incremental")is True and profile.startswith("engine:rust1.90:")else"0"
+    def early(self,wait=0):
+        """True while this thread's work is ahead of its usual step, after waiting up to `wait` seconds for the release to
+        need it (job_context.early_wanted); from then on it is ordinary work. Raises EarlyDeferred once it was stopped
+        (early_stop)."""
+        context=getattr(self.runner,"job_context",None);stop=getattr(context,"early_stop",None)
+        if stop is None:return False
+        if context.early:context.early=not context.early_wanted.wait(wait)
+        if stop.is_set():raise self.resources.EarlyDeferred("Early work stopped")
+        return context.early
     def stop_early(self,job):
         """Kill this job's early (beside-the-compile) phase containers; their phases fail and the work is redone
         at its usual step. Never raises: a container already gone needs nothing."""
@@ -1006,13 +1018,14 @@ class Executor:
         output.mkdir(parents=True,exist_ok=True)
         cap=compiler_cap(job.get("compiler_memory_cap"))if phase in {"compile_test","compile_release","compile_linked","plugin_compile","plugin_test"}and kind in {"engine","plugin"}else None
         if cap is not None and not self.resources.enabled:raise ValueError("Compiler cap requires enforced resource admission")
-        # Early work (beside the release compile) runs at the compile's low CPU weight with fewer jobs, never waits for
-        # a place, and stops when its own flag is set; it is then redone at its usual step.
-        early=bool(getattr(self.runner.job_context,"early",False))
-        stop=getattr(self.runner.job_context,"early_stop",None)
-        if early and stop is not None and stop.is_set():raise self.resources.EarlyDeferred("Early work stopped")
-        admission_started=time.monotonic()
-        self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap,early=early)
+        # Early work (beside the release compile) runs at the compile's low CPU weight with fewer jobs and takes a place
+        # only when one is free. Without one the step itself waits, so nothing prepared for it is done again; once the
+        # release needs the result it is an ordinary step.
+        early=self.early()
+        while True:
+            admission_started=time.monotonic()
+            try:self.resources.enter(name,job,phase,profile,kind,timeout=timeout,hard_cap=cap,early=early);break
+            except self.resources.EarlyDeferred:early=self.early(EARLY_RETRY_SECONDS)
         admission_seconds=time.monotonic()-admission_started;mark("admitted")
         # Checks budget only execution: queued time for a slot is added to the job's wait total.
         with self.job_lock():job["admission_wait_seconds"]=round(job.get("admission_wait_seconds",0)+admission_seconds,3)
@@ -2042,6 +2055,9 @@ class Executor:
             if any(cargo.iterdir()):
                 cargo.rename(output/("previous-cargo-"+uuid.uuid4().hex));cargo.mkdir()
         validated=False
+        # Early work leaves a missing download to the release's own dependency step, which needs the lock below.
+        early=self.early()
+        while early and not destination.exists():early=self.early(EARLY_RETRY_SECONDS)
         with self.runner.plugin_build_lock("dependencies-"+key):
             if destination.is_symlink():raise ValueError("Shared dependency cache symlink")
             if destination.exists():

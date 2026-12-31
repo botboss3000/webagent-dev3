@@ -1067,6 +1067,7 @@ def checkout_matches(root, after_blob, changed, validate, standalone=False):
 WEB_STAMPED = ("v3/web/index.html", "v3/web/embed/embed.html")
 WEB_VERSION_FILE = "v3/web/shell/version.js"
 _WEB_REFERENCE = re.compile(rb"(/web/[A-Za-z0-9._/-]+)\?v=[A-Za-z0-9._-]*")
+_PAGE_STAMP = re.compile(rb"(/web/[A-Za-z0-9._/-]+)\?v=[a-f0-9]{12}(?![A-Za-z0-9._-])")
 _WEB_VERSION = re.compile(rb"(WEB_ASSET_VERSION\s*=\s*')[^']*(')")
 
 
@@ -1133,8 +1134,8 @@ def stamp_web_assets(files):
 
 def web_unstamper(web):
     """A function (path under web, bytes) -> the bytes before stamp_web_assets' module stamps:
-    import stamps removed, WEB_ASSET_VERSION back to its 'dev' placeholder. Identity when the
-    tree carries no stamp. The release-wide version changes with any web file, so stamped bytes
+    import stamps removed, WEB_ASSET_VERSION and the stamps in the release pages (WEB_STAMPED) back to
+    their 'dev' placeholder. Identity when the tree carries no stamp. The release-wide version changes with any web file, so stamped bytes
     of every module move on any web change; fixture runs and their traces use the plain bytes."""
     web = Path(web)
     found = _WEB_VERSION.search((web / "shell/version.js").read_bytes()) if (web / "shell/version.js").is_file() else None
@@ -1144,6 +1145,8 @@ def web_unstamper(web):
     stamp = re.compile(rb"(\.js)\?v=" + version + rb"(['\"`])")
     def plain(rel, data):
         rel = PurePosixPath(rel)
+        if "v3/web/" + rel.as_posix() in WEB_STAMPED:
+            return _PAGE_STAMP.sub(rb"\1?v=dev", data)
         if rel.suffix != ".js" or rel.parts[0] == "vendor":
             return data
         data = stamp.sub(rb"\1\2", data)
@@ -1152,12 +1155,15 @@ def web_unstamper(web):
 
 
 def unstamp_web_tree(web):
-    """Undo the module import stamps (_stamp_imports) in a copied web/ tree. UI fixtures load
-    modules by plain paths, so stamped imports there would load a second copy of each."""
+    """Undo the module import stamps (_stamp_imports) and the page stamps in a copied web/ tree. UI fixtures
+    load modules by plain paths, so stamped imports there would load a second copy of each. A page stamp moves
+    with every release that changes a file the page names, so a page test passed early in a build never counted
+    at its end (12-31, ea10f6da: 15 tests, 7 min, over stamps alone)."""
     web = Path(web)
     plain = web_unstamper(web)
-    # Every module, and last shell/version.js, which the unstamper reads its version from.
-    paths = sorted(web.rglob("*.js"), key=lambda p: p == web / "shell/version.js")
+    # The pages, every module, and last shell/version.js, which the unstamper reads its version from.
+    pages = [web / name.removeprefix("v3/web/") for name in WEB_STAMPED]
+    paths = pages + sorted(web.rglob("*.js"), key=lambda p: p == web / "shell/version.js")
     for path in paths:
         if path.is_symlink() or not path.is_file():
             continue

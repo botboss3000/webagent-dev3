@@ -125,6 +125,21 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual((self.scheduler.rows["suite"]["cpu_millis"],self.scheduler.rows["release"]["cpu_millis"]),(1000+5933,100+2966))
             self.assertEqual(self.scheduler.cpu_floor("plugin_compile"),100)
 
+    def test_plugins_built_early_leave_the_processor_to_their_own_releases_compile(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            self.scheduler.policy.update(cpu_budget_millis=10000,cpu_priority="broker",cpu_floor_millis={"default":100})
+            self.scheduler.cpu_budget=10
+            self.phase("release","compile_release");rows=self.scheduler.rows
+            rows["early"]={**rows["release"],"phase":"plugin_compile","early":True}
+            self.scheduler.rebalance_cpu()
+            self.assertEqual((rows["release"]["cpu_millis"],rows["early"]["cpu_millis"]),(100+7840,100+1960))
+            self.scheduler.release_priority=lambda:{**m.PRIORITY_OFF,"weight":8,"other_release_weight":4};rows["release"]["release"]=rows["early"]["release"]=True
+            self.scheduler.rebalance_cpu();self.assertLess(rows["early"]["cpu_millis"]*8,rows["release"]["cpu_millis"])
+            # Beside another release's compile, and once its own has ended, it has an ordinary share.
+            rows["release"]["job_id"]="another";self.scheduler.rebalance_cpu()
+            self.assertEqual(rows["release"]["cpu_millis"],rows["early"]["cpu_millis"])
+
     def release_and_checks(self,priority):
         """One running release compile beside three check test phases that have run for an hour."""
         self.scheduler.policy.update(cpu_budget_millis=10000,cpu_priority="broker",cpu_phase_weights={"test":2},

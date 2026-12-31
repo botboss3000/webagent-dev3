@@ -477,7 +477,7 @@ def load(path=None,newer_keys=True):
 # Which settings a running broker takes from the edited file (README "Live settings"; host.py Broker.adopt_settings).
 # Read once when a step starts or at each decision, so a change between two steps is harmless.
 ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","max_parked","max_ui_preparations",
- "memory_pressure_percent","memory_pressure_headroom_factor","reserve_bytes","reserve_percent","cargo_build_jobs","early_confined_jobs",
+ "memory_pressure_percent","memory_pressure_headroom_factor","reserve_bytes","reserve_percent","cargo_build_jobs","early_confined","early_confined_jobs",
  "ui_test_concurrency","page_test_lanes","page_tests_follow_live","release_cpu_shares","cpu_floor_millis","cpu_phase_weights","phase_pids_limit","test_skip_shadow",
  "warm_target_cold_rebuild_days","warm_check_targets","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch",
  "rollback_keep_releases","rollback_keep_archives","disk_image_max_age_seconds","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds",
@@ -489,7 +489,7 @@ ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","
  "install_safety","production","checks_wait_for_sidekick","checks_sidekick_wait_minutes","filtered_tests_on_sidekick"})
 # One job must see one value from start to end (thread counts are part of a kept test result's identity, the others say
 # where its compile folder comes from and goes back to): taken over at a moment when no job runs.
-IDLE_KEYS=frozenset({"test_threads","suite_side_threads","warm_target_in_place","early_confined"})
+IDLE_KEYS=frozenset({"test_threads","suite_side_threads","warm_target_in_place"})
 # scheduler.sidekick: which machine it is, and with which key, only changes with a restart; its other values are live.
 SIDEKICK_FIXED=frozenset({"enabled","host","user","key","known_hosts"})
 # What the root resource helper takes over itself, from the same file (resource_control.Control.refresh).

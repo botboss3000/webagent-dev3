@@ -92,6 +92,33 @@ class WebAssetStampTests(unittest.TestCase):
             self.assertEqual((Path(folder) / "v3/web/c/c.js").read_bytes(), files["v3/web/c/c.js"][1])
             self.assertEqual((Path(folder) / "v3/web/shell/version.js").read_bytes(), files["v3/web/shell/version.js"][1])
 
+    def test_ui_fixture_copy_and_saved_passes_ignore_page_stamps(self):
+        """12-31 ea10f6da: the stamps in index.html alone made 15 page tests run again at the end of the release."""
+        def unstamped(files):
+            with tempfile.TemporaryDirectory() as folder:
+                web = Path(folder) / "v3/web"
+                for name, (_, data) in files.items():
+                    path = Path(folder) / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                    path.chmod(0o444)
+                plain = release.web_unstamper(web)
+                compared = {name: plain(name.removeprefix("v3/web/"), (Path(folder) / name).read_bytes()) for name in release.WEB_STAMPED}
+                release.unstamp_web_tree(web)
+                self.assertEqual({name: (Path(folder) / name).read_bytes() for name in release.WEB_STAMPED}, compared)
+                return compared
+        page = b'<script src="/web/shell/shell.js?v=dev"></script><a href="/web/gone.js?v=7">'
+        source = self.files()
+        source["v3/web/shell/shell.js"] = (0o644, b"import './version.js';\n")
+        for name in release.WEB_STAMPED:
+            source[name] = (0o644, page)
+        stamped = release.stamp_web_assets(source)
+        self.assertNotEqual(stamped["v3/web/index.html"][1], page)
+        self.assertEqual(unstamped(stamped), unstamped(source))
+        self.assertEqual(unstamped(stamped)["v3/web/index.html"], page, "a stamp the release did not set stays")
+        source["v3/web/index.html"] = (0o644, page + b"<p>")
+        self.assertNotEqual(unstamped(release.stamp_web_assets(source)), unstamped(stamped), "a real change still differs")
+
 
 if __name__ == "__main__":
     unittest.main()

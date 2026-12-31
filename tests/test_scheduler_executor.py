@@ -683,6 +683,42 @@ class SharedDependencyTests(unittest.TestCase):
         self.assertEqual(a["dependency_cache"]["key"],b["dependency_cache"]["key"])
         self.assertEqual(b["dependency_cache"]["decision"],"hit");self.assertFalse(any(network for _,network in self.calls))
         self.assertNotIn("compiler_artifact_reuse",b)
+    def early(self):
+        """This thread's work as host._start_early marks it; no pause between two requests for a place."""
+        import threading
+        from unittest.mock import patch
+        class EarlyDeferred(Exception):pass
+        self.runner.job_context=types.SimpleNamespace(early=True,early_stop=threading.Event(),early_wanted=threading.Event())
+        self.worker.resources=types.SimpleNamespace(EarlyDeferred=EarlyDeferred)
+        pause=patch.object(module,"EARLY_RETRY_SECONDS",.001);pause.start();self.addCleanup(pause.stop)
+        return self.runner.job_context
+    def test_an_early_step_without_a_place_waits_where_it_is(self):
+        # Audit of early-steps, 12-31: starting the build again for each refusal left a registry copy behind every time.
+        self.worker.dependencies({"job_id":"a"},self.source,self.output(),prepare=True)
+        context=self.early();del self.worker.phase;tried=[]
+        class Entered(RuntimeError):pass
+        self.runner.compiler_runtime=lambda job:{"image":"sha256:"+"7"*64};self.worker.config.update(instance="dev",service_uid=1,service_gid=1)
+        def enter(name,job,phase,*args,early,**kwargs):
+            tried.append((name,early))
+            if len(tried)==3:context.early_wanted.set()
+            if early:raise self.worker.resources.EarlyDeferred("no place")
+            raise Entered("admitted")
+        self.worker.resources.enter=enter;job={"job_id":str(uuid.uuid4())};output=self.output()
+        with self.assertRaisesRegex(ValueError,"admitted"):self.worker.dependencies(job,self.source,output,prepare=True)
+        self.assertEqual([early for _,early in tried],[True,True,True,False],"an ordinary step once the release needs it")
+        self.assertEqual(len({name for name,_ in tried}),1);self.assertEqual(list(output.glob("previous-cargo-*")),[])
+        self.assertEqual([row["phase"]for row in job["phase_timings"]],["dependency"]);self.assertEqual(job["active_phases"],[])
+        context.early=True;context.early_wanted.clear();context.early_stop.set()
+        with self.assertRaises(self.worker.resources.EarlyDeferred):self.worker.dependencies(job,self.source,self.output(),prepare=True)
+    def test_early_work_leaves_a_missing_download_to_the_release(self):
+        import contextlib,threading
+        context=self.early();context.early_wanted.wait=lambda wait=0:self.fetched.wait(wait)and False;self.fetched=threading.Event()
+        locked=[];self.runner.plugin_build_lock=lambda key:locked.append(key)or contextlib.nullcontext()
+        job={"job_id":"early"};output=self.output();done=threading.Thread(target=self.worker.dependencies,args=(job,self.source,output),kwargs={"prepare":True});done.start()
+        time.sleep(.05);self.assertEqual((locked,self.calls),([],[]),"neither the lock nor the network")
+        other=module.Executor(types.SimpleNamespace(plugin_build_lock=self.runner.plugin_build_lock,resource_progress=lambda job:None),None,self.worker.config);other.phase=self.worker.phase
+        other.dependencies({"job_id":"release"},self.source,self.output(),prepare=True);done.join(10)
+        self.assertFalse(done.is_alive());self.assertEqual(job["dependency_cache"]["decision"],"hit");self.assertEqual(sum(network for _,network in self.calls),1)
     def test_ordinary_miss_fails_before_network_or_compilation(self):
         job={"job_id":str(uuid.uuid4())}
         with self.assertRaisesRegex(ValueError,"check=dependencies"):self.worker.dependencies(job,self.source,self.output())

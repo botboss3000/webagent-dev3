@@ -539,7 +539,7 @@ step, and the broker takes it over at once. A hand edit of the file is taken ove
 - **live** (`ADOPT_KEYS`, `RESOURCE_KEYS` and the values of `sidekick` other than its machine and key): used at the next
   decision or the next step; a step that runs keeps what it started with. CPU and memory policy needs the root
   helper's agreement, and higher `cpu_floor_millis` values wait until the steps running now fit in the CPU budget.
-- **between jobs** (`IDLE_KEYS`: `test_threads`, `suite_side_threads`, `warm_target_in_place`, `early_confined`): one job
+- **between jobs** (`IDLE_KEYS`: `test_threads`, `suite_side_threads`, `warm_target_in_place`): one job
   must see one value, so the broker takes them over at the first moment when no job runs and no release is parked for
   its audit or waits to build again after it (or at a restart).
 - **restart**: everything else (accounts, paths, containers, `mode`, `container_capacity`, `board`, the RAM packaging
@@ -1526,7 +1526,9 @@ that names a release file also gets `?v=` plus `WEB_ASSET_VERSION`, so the serve
 modules as immutable and a warm load revalidates none of them; one stamp for every module
 keeps a module reached along two paths a single instance. Module URLs built at run time
 use `stampedModule()` from `web/shell/version.js` to carry the same stamp. Only the frozen copy is stamped, and
-the shell check below compares `/app` with that stamped copy.
+the shell check below compares `/app` with that stamped copy. Page tests run on a copy with every one of these
+stamps undone, in the scripts and in the two pages (`release.ui_test_mount`), and their saved passes compare the same
+plain bytes. A pass from early in a build therefore still counts at its last page test step when only stamps moved.
 
 The page stamps are taken last, from the bytes actually served (after the import stamps and
 `WEB_ASSET_VERSION`). A JavaScript file whose source is unchanged still gets new import stamps
@@ -1828,6 +1830,16 @@ A release that reuses kept output checks and copies it in a separate process (`t
 against its recorded hash, then the test manifest, then the copy. As a broker thread this took about 41 s beside other
 broker work, alone about 4 s. A changed, added, missing or linked file fails the release as before. When the process
 fails, is killed or takes over 600 s, its partial copy is deleted and the release compiles and tests itself.
+
+### Components and plugins beside the compile
+
+With `scheduler.early_confined` (on since 2026-12-31, live) a `build_deploy` builds its engine components and ability
+plugins beside the release compile instead of after the main tests. They take a place only when one is free; without one
+the step itself waits and asks again every 15 s (`Executor.early`), so nothing prepared for it is copied again. They get a
+small processor share while their own release's compile runs and a release's share after it. A download still missing is
+left to the release's own dependency step. When the release reaches `preparing_plugins`, unfinished work goes on as the
+release's ordinary steps; work that failed or used other source is built there anew. A component's own tests run with
+`/tmp` in memory, like the main suite: waiting for the disk took them 6 to 8 minutes at a third of one processor.
 
 ## Engine component reuse keys
 

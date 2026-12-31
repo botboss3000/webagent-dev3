@@ -15,7 +15,6 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 |---|---|---|---|
 | [Early release work beside a check](#early-release-work-beside-a-check) | `early_release_work: on` | `off` | Slower in its one trial |
 | [Early release work for the next release](#early-release-work-for-the-next-release) | `early_release_work: stacked` | `off` | Missed the pass bar twice |
-| [Ability components beside the compile](#ability-components-beside-the-compile) | `early_confined` | `false` | Never tried |
 | [Merge wait](#merge-wait) | `merge_wait_seconds` | `0` | Never tried |
 | [Sleep when idle](#sleep-when-idle) | `idle_sleep_minutes` | `0` (records only) | New 12-26, recording before it is switched on |
 | [Test-skip recording](#test-skip-recording) | `test_skip_shadow` | `false` | Two releases recorded, too few |
@@ -62,19 +61,6 @@ All settings are under `scheduler` unless a file is named.
 
 All trial numbers: `work/broker-monitoring/early-release-stage2-trial.md`. How it works:
 `build-service/README.md` "Early release work".
-
-## Ability components beside the compile
-
-| | |
-|---|---|
-| Setting, live value | `scheduler.early_confined` `false`; `scheduler.early_confined_jobs` 4 has no effect while it is off |
-| Intent | Build changed ability components while the app compiles instead of after the images. Expected: about 600 s saved on a release that rebuilds a component like `7d7b1e05`, 0 s on one that reuses them like `38e8ca73` (`work/broker-monitoring/broker-speed-2-notes.md`) |
-| Measured | Not measured. No receipt has the step `early_confined_artifacts`. In `7d7b1e05` the two component builds took 218 and 110 s |
-| Pass bar | Whole release shorter, and the app compile grows by less than 10 % of what is saved (`work/broker-monitoring/post-compile-review.md`) |
-| Why it is off | The proof run was never made |
-| Cost when on | Takes processor time beside the app compile, at the lowest share and with 4 jobs. The effect on the compile is not measured |
-| Worth a trial if | A release really rebuilds a component; run the same inputs with the setting on and off. Unchanged components are reused, so first count how often one is rebuilt (not measured) |
-| Waits for a user decision | No, for a proof run |
 
 ## Merge wait
 

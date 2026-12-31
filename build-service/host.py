@@ -24926,13 +24926,17 @@ class Broker:
         if (job.get("release_root") and getattr(getattr(self, "scheduler", None), "mode", None) == "enforce"
                 and executor.tuning("early_confined", False)):
             # Engine components and ability plugins compile from the frozen release source in their own caches and
-            # never read the release binary: run them beside the release compile at its low CPU weight. They never
-            # wait for a place, are parked first, and any doubt sends the work back to preparing_plugins.
+            # never read the release binary: run them beside the release compile, which goes first (rebalance_cpu). They
+            # take a place only when one is free, else that step waits (executor.early); once the release reaches
+            # preparing_plugins (wanted) they go on as its ordinary steps. They are parked first, and any doubt sends
+            # the work back to that step.
             stop = threading.Event()
+            wanted = threading.Event()
             root = job["release_root"]
             def confined():
                 self.runner.job_context.early = True
                 self.runner.job_context.early_stop = stop
+                self.runner.job_context.early_wanted = wanted
                 try:
                     with host_phase(job, "early_confined_artifacts"):
                         return self._build_confined(job)
@@ -24943,7 +24947,7 @@ class Broker:
                 except Exception as error:
                     record("confined", error)
                     raise
-            early["confined"] = (executor.background(confined, "early-confined-artifacts"), stop, root)
+            early["confined"] = (executor.background(confined, "early-confined-artifacts"), stop, root, wanted)
         return early
 
     def _follow_live_ui(self, job, blob, settled):
@@ -24984,7 +24988,11 @@ class Broker:
         (build them now, as without early work: it only cost time)."""
         if started is None:
             return None
-        handle, _, root = started
+        handle, stop, root, wanted = started
+        if job.get("release_root") != root:  # built from other source: end it instead of waiting for it
+            stop.set()
+            self.runner.executor.stop_early(job)
+        wanted.set()
         try:
             result = handle.result()
         except PermissionError:
@@ -25005,6 +25013,7 @@ class Broker:
         confined = early.pop("confined", None)
         if confined is not None:
             confined[1].set()
+            confined[3].set()
             self.runner.executor.stop_early(job)
         getattr(self.runner, "join_browser", lambda job: None)(job)
         results = {}

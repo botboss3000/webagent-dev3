@@ -993,6 +993,29 @@ class EarlyBuildWorkTests(unittest.TestCase):
         self.assertEqual(broker._start_early({"job_id":str(uuid.uuid4()),"operation":"deploy"},b"blob"),{})
         early=broker._start_early({"job_id":str(uuid.uuid4()),"operation":"build_deploy"},b"blob")
         self.assertEqual(set(early),{"rollback"});broker._join_early({},early);self.assertEqual(prewarmed,[])
+    def confined(self,build):
+        """A release that builds its plugins early; build(attempt) stands for the component builds."""
+        import types
+        host=fixtures.host;broker,_,_=self.broker(ui_enabled=False);tries=[]
+        broker._join_confined=host.Broker._join_confined.__get__(broker)
+        broker.resources=types.SimpleNamespace(EarlyDeferred=host.resource_module.EarlyDeferred)
+        broker.scheduler=types.SimpleNamespace(mode="enforce");broker.runner.executor.config={"scheduler":{"early_confined":True}}
+        broker.runner.executor.stop_early=lambda job:None;broker.runner.job_context=threading.local()
+        def built(job):tries.append(1);return build(len(tries))
+        broker._build_confined=built
+        return broker,{"job_id":str(uuid.uuid4()),"operation":"build_deploy","release_root":"/frozen"},tries
+    def test_early_plugins_are_joined_and_ended_when_unwanted_or_from_other_source(self):
+        host=fixtures.host;EarlyDeferred=host.resource_module.EarlyDeferred
+        def waits(attempt):
+            self.assertTrue(broker.runner.job_context.early_wanted.wait(30),"joining or ending wakes a waiting step")
+            if broker.runner.job_context.early_stop.is_set():raise EarlyDeferred("stopped")
+            return ["engine"],["ability"]
+        broker,job,tries=self.confined(waits);early=broker._start_early(job,b"blob")
+        self.assertEqual(broker._join_confined(job,early.pop("confined")),(["engine"],["ability"]));self.assertEqual(len(tries),1)
+        broker,job,_=self.confined(waits);early=broker._start_early(job,b"blob");job["release_root"]="/rebased"
+        self.assertIsNone(broker._join_confined(job,early.pop("confined")),"other source: built at the usual step")
+        broker,job,_=self.confined(waits);early=broker._start_early(job,b"blob");handle=early["confined"][0]
+        broker._join_early(job,early,needed=False);self.assertIsNone(handle.result());self.assertNotIn("confined",job.get("early_work",{}))
     def test_failed_early_work_is_recorded_not_raised(self):
         broker,exported,prewarmed=self.broker(fail_export=True)
         job={"job_id":str(uuid.uuid4()),"operation":"build_deploy"}

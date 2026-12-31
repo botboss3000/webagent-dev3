@@ -413,7 +413,11 @@ class Resources:
         extra=max(0,min(self.cpu_capacity(),max(reserved,int(self.cpu_budget*1000)))-reserved)
         # cpu_phase_weights multiplies a phase's share of the spare budget (unlisted phases weigh 1).
         phase_weights=self.policy.get("cpu_phase_weights")or{}
+        def yields(row):
+            """Plugins built early leave the processor to their own release's compile, and get a release's share after it."""
+            return bool(row.get("early"))and any(r["job_id"]==row["job_id"]and r["phase"]=="compile_release"for r in running.values())
         def weight(row):
+            if yields(row):return .25
             age=min(2,int((self.clock()-row["started"])/900))
             if check(row):return(1+max(0,row["priority"]))*phase_weights.get(row["phase"],1)
             rank=(first["weight"]if row.get("release")else first["other_release_weight"])if first else 1

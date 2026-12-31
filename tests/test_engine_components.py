@@ -422,7 +422,8 @@ class EngineTests(unittest.TestCase):
             self.assertEqual([],executor.Executor.open_files_args(phase))
         self.assertIn('*self.open_files_args(phase),"--security-opt"',(ROOT/"build-service/executor.py").read_text())
     def test_only_rust_test_phases_keep_tmp_in_ram_with_exec(self):
-        self.assertEqual(executor.Executor.test_tmpfs_args("test"),["--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"])
+        for phase in ("test","plugin_compile"):  # plugin_compile runs an engine component's own tests
+            self.assertEqual(executor.Executor.test_tmpfs_args(phase),["--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"])
         for phase in ("compile_test","compile_linked","compile_release","linked_smoke","live_smoke","dependency"):
             self.assertEqual(executor.Executor.test_tmpfs_args(phase),[])
     def test_suite_gate_runs_parallel_and_single_tests_stay_serial(self):
