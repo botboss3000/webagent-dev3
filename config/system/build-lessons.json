@@ -829,6 +829,25 @@
       "approved_by": "Browser settings build",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-scoped-store",
+      "hint": "Reading or saving an agent's levels or records? Use the agent-scoped calls (CapabilityStore capability_levels/save_capability_level, or store.for_agent(id)), not store.access_repository(): it fails with Agent storage scope mismatch.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "Agent storage scope mismatch"
+      ],
+      "evidence": [
+        "job:c9e7b3bc"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
