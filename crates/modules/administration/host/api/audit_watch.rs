@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use webagent_accounts_host::AccountsStore;
 use webagent_administration::dashboard::DASHBOARD_SESSION;
 
+mod known_issues;
+
 /// Polls in a row with the build status unavailable before the watch logs an error: about two
 /// minutes. Shorter gaps are a broker restart (an install) and log a warning (#403). A lasting
 /// outage is also filed by the broker-failures watch (`broker not answering`).
@@ -56,11 +58,12 @@ pub(crate) async fn watch(app: App) {
     let mut refused = HashMap::new();
     // When each launch's chat first failed to start for another reason (`LATER_FOR`).
     let mut stuck = HashMap::new();
+    let mut docs = known_issues::DocsReport::default();
     loop {
         if app.stop.is_cancelled() {
             break;
         }
-        let polled = tick(&app, &mut refused, &mut stuck).await;
+        let polled = tick(&app, &mut refused, &mut stuck, &mut docs).await;
         forget_streaks_after(&polled, &mut refused, &mut stuck);
         match polled {
             Ok(()) => unavailable = 0,
@@ -107,6 +110,7 @@ async fn tick(
     app: &App,
     refused: &mut HashMap<String, Instant>,
     stuck: &mut HashMap<String, Instant>,
+    docs: &mut known_issues::DocsReport,
 ) -> anyhow::Result<()> {
     if webagent_administration::broker_sleep::asleep(&app.build_socket) {
         return Ok(()); // it sleeps only with nothing pending here, and a request would wake it
@@ -161,6 +165,16 @@ async fn tick(
             // The occurrence stays pending on the broker; the next poll files it again.
             tracing::warn!(%error, "Build audit feedback filing deferred");
         }
+    }
+    for item in page["resolved_issues"].as_array().into_iter().flatten() {
+        if let Err(error) = known_issues::resolve_fixed(&caller, item).await {
+            // The broker lists it until it is settled; the next poll closes it again.
+            tracing::warn!(%error, "Issue fixed by a release not closed");
+        }
+    }
+    if let Err(error) = known_issues::report_docs_issues(&caller, docs).await {
+        // The broker keeps the last list; the next read, a minute later, sends it again.
+        tracing::warn!(%error, "Open docs issues not reported");
     }
     // Send-backs, dispute results and answered finding questions for in-app builders (R3a).
     for note in page["builder_notes"]
@@ -599,7 +613,7 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
     let user = app.store.current_user_id();
     let entry = if args.action == "occurrence" {
         let entry = args.entry.unwrap_or_default();
-        tracker
+        let noted = tracker
             .occurrence(
                 entry,
                 args.note.as_deref().unwrap_or(""),
@@ -607,8 +621,11 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
                 "",
                 user,
             )
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("No Issue is numbered {entry}"))?;
+            .await?;
+        if noted.is_none() {
+            // An auditor can name a number nobody has: settle it, a retry would never end.
+            tracing::warn!(entry, "Audit feedback names an Issue that does not exist");
+        }
         entry
     } else {
         submit_feedback(&tracker, &args, user).await?

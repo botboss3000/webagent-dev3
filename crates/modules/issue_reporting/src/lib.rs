@@ -2634,6 +2634,33 @@ impl Issues {
         Ok(json!({"entries": entries, "limit": TABLE_LIMIT}))
     }
 
+    /// The unsolved entries about one docs page each (signature `docs-page:docs/PAGE.md`, a plain path: the broker
+    /// refuses the whole list for one odd page), newest
+    /// first: `entry`, `page`, the claiming `task` ("" when none) and the start of the text.
+    pub async fn docs_page_issues(&self) -> Result<Value> {
+        let rows = sqlx::query(
+            "SELECT id,substr(error_signature,11) AS page,claimed_task,substr(body,1,400) AS detail
+             FROM entries WHERE error_signature GLOB 'docs-page:docs/*.md'
+                 AND substr(error_signature,11) NOT GLOB '*[^A-Za-z0-9_./*-]*'
+                 AND error_signature NOT GLOB '*/.*' AND error_signature NOT GLOB '*//*'
+                 AND status IN ('open','in_progress','unverified')
+             ORDER BY id DESC LIMIT 500",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "entry": row.get::<i64, _>("id"),
+                    "page": row.get::<String, _>("page"),
+                    "task": row.get::<String, _>("claimed_task"),
+                    "detail": row.get::<String, _>("detail"),
+                })
+            })
+            .collect())
+    }
+
     /// File `found`, a problem the app detected in session `sid`. Its key is `place` plus the
     /// cause derived from `cause`, and the entry with that key takes it: a live or parked one
     /// counts it, a fixed one comes back open with a comment naming the old fix, and one
@@ -5276,5 +5303,56 @@ mod tests {
             .unwrap()
             .contains("already resolved"));
         assert!(reasons[1]["reason"].as_str().unwrap().contains("No entry"));
+    }
+
+    #[tokio::test]
+    async fn docs_page_issues_lists_only_unsolved_docs_pages() {
+        let folder = tempfile::tempdir().unwrap();
+        let tracker = Issues::open(folder.path()).await.unwrap();
+        let mut entries = Vec::new();
+        for (title, signature) in [
+            ("Limit is wrong", "docs-page:docs/a.md"),
+            ("Old name in use", "docs-page:docs/deep/b.md"),
+            ("Something else", "docs-remark:aud-1#1"),
+            ("Two pages", "docs-page:docs/a.md and docs/c.md"),
+            ("Odd path", "docs-page:docs//d.md"),
+        ] {
+            let args: WriteArgs = serde_json::from_value(json!({
+                "action": "submit", "kind": "bug", "feature": "docs", "title": title,
+                "symptom": title, "evidence": "Audit", "error_signature": signature,
+            }))
+            .unwrap();
+            let filed = tracker.submit(&args, "", "admin").await.unwrap().unwrap();
+            entries.push(filed["entry"].as_i64().unwrap());
+        }
+        tracker
+            .claim(&entries[..1], "task-a", "admin")
+            .await
+            .unwrap();
+        let found = tracker.docs_page_issues().await.unwrap();
+        assert_eq!(found[0]["page"], "docs/deep/b.md");
+        assert_eq!(
+            (&found[1]["page"], &found[1]["task"]),
+            (&json!("docs/a.md"), &json!("task-a"))
+        );
+        assert!(found[1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Limit is wrong"));
+        assert_eq!(found.as_array().unwrap().len(), 2);
+        tracker
+            .resolve(&entries[..1], "resolved", "", "done")
+            .await
+            .unwrap();
+        assert_eq!(
+            tracker
+                .docs_page_issues()
+                .await
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
