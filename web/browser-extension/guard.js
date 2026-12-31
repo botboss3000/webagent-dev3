@@ -5,7 +5,7 @@
 // Every action this version knows (0.13.0): anything else is refused before the extension does
 // anything in a tab, so a server that sends a newer action learns that at once.
 export const ACTIONS = new Set(['tabs', 'open', 'navigate', 'close', 'read', 'screenshot', 'click', 'type', 'press',
-  'wait_for', 'hover', 'wheel', 'scroll', 'touch', 'pinch']);
+  'wait_for', 'hover', 'wheel', 'scroll', 'touch', 'pinch', 'describe']);
 
 // The only DevTools Protocol commands the extension sends. Nothing here reads cookies or
 // storage, attaches to other targets, or reaches browser-wide state.
@@ -62,7 +62,198 @@ export function overlayGate(blocked) {
   // Blocked-site entries never stop the overlay or the take-over watch (0.14.0).
   blocked = (blocked || []).filter(entry => !String(entry).startsWith(BLOCKED_MARK));
   const allowed = `!(${forbiddenHostIn.toString()})(location, ${JSON.stringify(blocked)}, ${JSON.stringify(PRIVATE_SUFFIXES)})`;
-  return `if (window !== window.top) { if (${allowed}) (${frameWatch.toString()})(); } else if (${allowed}) `;
+  return `if (${allowed}) (${inputGuard.toString()})();\n`
+    + `if (window !== window.top) { if (${allowed}) (${frameWatch.toString()})(); } else if (${allowed}) `;
+}
+
+// A bound input's refusals (B4, 0.17.0). The server reads the answer from the result's `answer`
+// (core.js): `changed` describes and decides again; `not_armed` is never sent unguarded, so the
+// person does it themselves. Both start with their answer, as page.js (Firefox) gives them.
+export const INPUT_CHANGED = 'changed: the target is not the element described, or the page around it changed; nothing more was sent. Describe it again';
+export const INPUT_PRESSED = 'changed: the press reached the control and the page changed under it, so the rest was not let through; read the page to see what it opened';
+export const INPUT_GUARD_LOST = 'not_armed: the guard of this input ended partway through it, so the rest was not sent; part of it went, so read the page to see what it did';
+export const INPUT_NOT_ARMED = 'not_armed: the input cannot be guarded here (a frame of another process, a closed part of the page, or a page without the extension\'s script); nothing was sent. Ask the person to do it themselves';
+// The answer a failed input's message gives, if any.
+export const inputAnswer = message => /^(changed|not_armed): /.exec(String(message || ''))?.[1] ?? null;
+
+// describe's arguments (B4): a target ({ref}, {x, y} in window pixels, {focused: true} or
+// {dialog: true}) and the server's nonce for the digests. Null when they are fine.
+const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
+export const NO_DIALOG = 'No dialog is open: this extension answers page dialogs itself (an alert is closed, confirm and prompt are cancelled, "leave this page?" is declined), so there is none to describe';
+export function describeRefusal({target, nonce} = {}) {
+  if (typeof nonce !== 'string' || !NONCE.test(nonce)) return 'describe needs a nonce: 16 to 128 letters, digits, - or _';
+  if (!target || typeof target !== 'object') return 'describe needs a target: {ref}, {x, y}, {focused: true} or {dialog: true}';
+  if (target.dialog === true) return NO_DIALOG;
+  if (target.ref != null) return Number.isSafeInteger(target.ref) ? null : 'describe target ref must be a ref from the latest read';
+  if (target.focused === true) return null;
+  if (Number.isFinite(target.x) && Number.isFinite(target.y)) return null;
+  return 'describe needs a target: {ref}, {x, y}, {focused: true} or {dialog: true}';
+}
+
+// An input's `expect` (B4): the digest describe gave, its nonce, the tab and the input's kind
+// (the action's own name). Null when there is none or it is fine; the tab is checked once known.
+export const BOUND_ACTIONS = new Set(['click', 'touch', 'press', 'type']);
+export function expectRefusal(expect, action) {
+  if (expect == null) return null;
+  if (!BOUND_ACTIONS.has(action)) return `expect is only taken by click, touch, press and type, not ${action}`;
+  if (typeof expect !== 'object' || typeof expect.nonce !== 'string' || !NONCE.test(expect.nonce)
+    || typeof expect.digest !== 'string' || !/^[0-9a-f]{64}$/.test(expect.digest) || !Number.isSafeInteger(expect.tab)) {
+    return 'expect needs digest (64 hex digits), nonce and tab from describe';
+  }
+  if (expect.kind !== action) return `expect is for a ${String(expect.kind).slice(0, 20)} input, not ${action}`;
+  if (expect.with_nearby != null && typeof expect.with_nearby !== 'boolean') return 'expect.with_nearby must be true or false';
+  return null;
+}
+
+// The input guard (B4, 0.17.0), in the overlay world of every frame the overlay script reaches, from
+// the start of each document loaded after the tab was attached. Its capture listeners on window come
+// before the page's own scripts. Armed by the extension for one input bound to a described element
+// (describe.js keeps it by nonce, with the element the input really activates), it judges every
+// event of that input; one it refuses is cancelled before the page sees it (preventDefault,
+// stopImmediatePropagation), with every later event of the input, which then ends as `changed`:
+// - pointer, mouse, touch and click: for the element, inside it, one of its labels, or (a label) its
+//   control. Clicks the browser makes itself are allowed: the form's default button during the
+//   agent's Enter, and a radio of the same group during an arrow key;
+// - a key: for the element or the focused element; its keyup and keypress wherever focus went;
+// - beforeinput: where typed text lands, the element itself;
+// - submit: the element's own form. change and input follow from the others (a field left behind
+//   fires change on blur) and are not judged by their target;
+// - the element's plain digest (describe.js, without nearby) is computed again at the first press,
+//   the first key, every click, and a submit no earlier event of the input checked, so a link whose
+//   address changes on hover is refused.
+// Each event is judged by when it happened (event.timeStamp): the agent's input falls in the window
+// the extension opens before each event it sends (`ms`). An event late from a busy page is still
+// judged by the window it falls in, after that window closed too. Any other trusted event is the
+// person's own: never cancelled, it ends the guard (they take over, as the bar's watch sees). Events
+// the page makes itself (not trusted) are not input and pass. Unarmed after `ms` with nothing sent.
+export function inputGuard(ms = 2000, types = ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend',
+  'click', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'submit', 'change'], win = window) {
+  if (win.__webagentArm) return;
+  const PRESS = new Set(['pointerdown', 'mousedown', 'touchstart']);
+  const POINTER = new Set([...PRESS, 'pointerup', 'mouseup', 'touchend', 'click']);
+  // The newest input first; older ones are kept so late events of theirs are still judged by them.
+  let inputs = [], timer = null;
+  const ended = new Map();
+  const current = () => inputs[0] && !inputs[0].ended ? inputs[0] : null;
+  const end = (input, result) => {
+    if (!input || input.ended) return;
+    input.ended = result;
+    ended.set(input.nonce, result);
+    while (ended.size > 20) ended.delete(ended.keys().next().value);
+    if (input === inputs[0]) clearTimeout(timer);
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    const input = current();
+    if (!input) return;
+    timer = setTimeout(() => { if (Date.now() >= input.until) end(input, input.blocked ? 'changed' : 'expired'); else schedule(); },
+      Math.max(10, input.until - Date.now() + 5));
+  };
+  const within = (node, el) => { for (let n = node; n; n = n.parentNode || n.host) if (n === el) return true; return false; };
+  const focused = doc => { let a = doc.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
+  const elementsOf = form => {
+    try { return [...Object.getOwnPropertyDescriptor(win.HTMLFormElement.prototype, 'elements').get.call(form)]; } catch { return [...(form.elements || [])]; }
+  };
+  const isSubmit = f => (f.tagName === 'BUTTON' && (f.type || 'submit') === 'submit') || (f.tagName === 'INPUT' && (f.type === 'submit' || f.type === 'image'));
+  const unchanged = (input, addressOnly = false) => {
+    const fresh = win.__webagentDescribe?.recheck(input.el.deref(), input.nonce, input.extra, false);
+    if (!fresh?.same || fresh.address !== input.address) return false;
+    if (addressOnly) return true;
+    const ok = fresh.plain === input.digest;
+    if (ok) input.checked = true;
+    return ok;
+  };
+  const holds = (input, event) => {
+    const el = input.el.deref();
+    if (!el || !el.isConnected) return false;
+    const type = event.type, target = event.composedPath?.()[0] || event.target;
+    const form = el.form || el.closest?.('form') || null;
+    if (type === 'change' || type === 'input') return true;
+    // A page's click handler often renames its button ("Sending…") before the submit: its name and text
+    // are checked again only when no earlier event of this input was; where it goes, always.
+    if (type === 'submit') return !!form && target === form && unchanged(input, input.checked);
+    if (POINTER.has(type)) {
+      const ok = within(target, el) || [...(el.labels || [])].some(label => within(target, label))
+        || (el.tagName === 'LABEL' && !!el.control && within(target, el.control))
+        || (type === 'click' && input.enter && !!form && target === elementsOf(form).find(isSubmit))
+        || (type === 'click' && input.arrow && el.type === 'radio' && target?.type === 'radio' && target.name === el.name && target.form === el.form);
+      if (!ok) return false;
+      if (type === 'click' || (PRESS.has(type) && !input.pressed)) {
+        input.pressed = true;
+        const ok = unchanged(input);
+        if (ok && PRESS.has(type)) input.arrived = true;
+        return ok;
+      }
+      return true;
+    }
+    if ((type === 'keyup' || type === 'keypress') && input.keys.has(event.code || event.key)) return true;
+    const active = focused(el.ownerDocument);
+    if (!within(target, el) && !(active && within(active, el))) return false;
+    if (type === 'keydown') {
+      if (!input.keyed && !unchanged(input)) return false;
+      input.keyed = true;
+      input.arrived = true;
+      input.keys.add(event.code || event.key);
+      if (event.key === 'Enter') input.enter = true;
+      if (/^Arrow/.test(event.key || '')) input.arrow = true;
+    }
+    return true;
+  };
+  const judge = event => {
+    if (!inputs.length || !event.isTrusted) return;
+    const at = Date.now() - (performance.now() - event.timeStamp);
+    const input = inputs.find(one => at >= one.from - 5 && at <= one.until + 5);
+    if (!input) { const now = current(); end(now, 'person'); if (now) now.until = Math.min(now.until, Date.now()); return; }
+    if (!input.blocked && holds(input, event)) return;
+    // Told at once as well: a click that leads to a new page takes this world with it.
+    if (!input.blocked) { try { win.__webagentUser?.('guard-changed:' + input.nonce); } catch { /* no signal here */ } }
+    input.blocked = true;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of types) win.addEventListener(type, judge, true);
+  Object.defineProperty(win, '__webagentArm', {value: Object.freeze({
+    // Armed for the element described with `nonce`, whose plain digest is `digest` (`extra` as
+    // describe had it); 'changed' when it is no longer on the page.
+    arm(nonce, digest, extra, address) {
+      const el = win.__webagentMarks?.get(nonce)?.deref();
+      if (!el || !el.isConnected) return 'changed';
+      // The input it replaces is over: its window closes now, so nothing later is judged by it.
+      const old = current();
+      end(old, 'replaced');
+      if (old) old.until = Math.min(old.until, Date.now());
+      const now = Date.now();
+      inputs = [{nonce, el: new WeakRef(el), digest, extra, address, arrived: false, from: now, until: now + ms, blocked: false, ended: null,
+        keys: new Set(), checked: false, pressed: false, keyed: false, enter: false, arrow: false}, ...inputs].slice(0, 3);
+      schedule();
+      return 'armed';
+    },
+    // Right before each event the extension sends: the window is pushed on. 'armed' or 'changed'
+    // (an event was cancelled; the rest are cancelled too) means the guard is there; anything else
+    // ('person', 'expired', 'not_armed') that it is not.
+    push(nonce) {
+      const input = inputs[0];
+      if (!input || input.nonce !== nonce) return ended.get(nonce) || 'not_armed';
+      // The person took over: the window opens again only for the release the driver still sends,
+      // and done() closes it right after.
+      if (input.ended === 'person') { input.until = Date.now() + ms; return 'person'; }
+      if (input.ended) return input.ended;
+      input.until = Math.max(input.until, Date.now() + ms);
+      schedule();
+      return input.blocked ? 'changed' : 'armed';
+    },
+    // After the input's last event: 'done', 'changed' or 'person', and disarmed. Its window closes
+    // now: events stamped later are not this input's.
+    done(nonce) {
+      const input = inputs.find(one => one.nonce === nonce);
+      if (!input) return ended.get(nonce) || 'not_armed';
+      input.until = Math.min(input.until, Date.now());
+      // 'pressed': refused after the press reached the element (a menu that opens on press).
+      const result = input.blocked ? (input.arrived ? 'pressed' : 'changed') : input.ended === 'person' ? 'person' : 'done';
+      end(input, result);
+      return result;
+    },
+  })});
 }
 
 // The take-over watch of a child frame (Chrome, 0.13.0): no bar, only the person's trusted pointer,

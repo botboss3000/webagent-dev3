@@ -6,7 +6,7 @@ import {dialogAnswer} from './guard.js';
 import {settleLoad} from './settle.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const FILES = ['probe.js', 'page.js', 'overlay.js'];
+const FILES = ['probe.js', 'describe.js', 'page.js', 'overlay.js'];
 // Every script runs at once (injectImmediately), also in a page still loading: Firefox otherwise
 // holds it until the document is idle, so a read during loading would not answer at all.
 // dialogs.js goes only where the core allows changing the page's own world (pageWorld: a site
@@ -32,7 +32,7 @@ const LOADING = 'The agent tab is still loading, or its page shows a dialog the 
 const STUCK = 'The agent tab is not answering, probably because the page shows a dialog the extension cannot close in Firefox; ask the person to close it in that tab, then read the page again';
 
 // Methods that change nothing on the page, so a call that failed may simply run again.
-const REPEATABLE = new Set(['readyState', 'loadState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes']);
+const REPEATABLE = new Set(['readyState', 'loadState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes', 'describe', 'recheck']);
 // A page that does not answer in this time is stuck, most likely on a dialog the extension
 // cannot close in Firefox (one shown before dialogs.js ran, or "leave this page?").
 const STUCK_MS = 10000;
@@ -75,7 +75,7 @@ async function inPage(tabId, method, ...args) {
       return reply?.value;
     } catch (error) {
       const message = String(error?.message || error);
-      if (!REPEATABLE.has(method) || /no longer on the page|not answering|still loading/.test(message) || attempt >= 3) throw new Error(message);
+      if (!REPEATABLE.has(method) || /no longer on the page|not answering|still loading|^(changed|not_armed): /.test(message) || attempt >= 3) throw new Error(message);
       await sleep(150);
     }
   }
@@ -162,6 +162,10 @@ async function shot(tabId, allowed) {
 const SHOT_WAIT_MS = 10000;
 const SHOT_HIDDEN = 'the window is minimised or hidden, so the page is not drawn; ask the person to show it';
 
+// Per tab: the binding of the input under way (B4), {target, expect, extra}; page.js checks it in
+// the same task as each of the input's events.
+const bound = new Map();
+
 export const driver = {
   name: 'Firefox',
   init({showsOverlay, pageWorld, paused, markEffect}) {
@@ -169,7 +173,7 @@ export const driver = {
     mayRun = showsOverlay;
     isPaused = paused;
     pageWorldAllowed = pageWorld;
-    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); waited.delete(tabId); loadingTabs.delete(tabId); });
+    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); bound.delete(tabId); waited.delete(tabId); loadingTabs.delete(tabId); });
     // A new page in an agent tab gets the overlay at once, so the user's take-over is seen
     // before the agent's next action. Firefox has no new-document hook: from 'loading' on, the
     // scripts are offered again every LOADING_EVERY_MS until the tab is complete (each document
@@ -225,11 +229,19 @@ export const driver = {
   point: (tabId, ref) => inPage(tabId, 'point', ref),
   // Firefox's input is page events in the top document: without a ref it never reaches a frame.
   frameAt: (tabId, ref) => ref == null ? null : inPage(tabId, 'frameAt', ref),
-  click: (tabId, ref) => inPage(tabId, 'click', ref),
+  describe: (tabId, target, nonce, extra) => inPage(tabId, 'describe', target, nonce, extra),
+  // Checked at once too, so a target that already changed is refused before the input starts.
+  async bind(tabId, target, expect, extra) {
+    bound.delete(tabId);
+    await inPage(tabId, 'recheck', {target, expect, extra});
+    bound.set(tabId, {target, expect, extra});
+  },
+  async unbind(tabId) { bound.delete(tabId); return 'done'; },
+  click: (tabId, ref) => inPage(tabId, 'click', ref, bound.get(tabId) ?? null),
   // Page events only (page.js): said so in the result.
   hover: async (tabId, ref) => { await inPage(tabId, 'hover', ref); return {synthetic: true}; },
   // A tap as page events (page.js touch). Firefox has no pinch for extensions: core.js refuses it.
-  touch: async (tabId, ref) => ({synthetic: true, handled: (await inPage(tabId, 'touch', ref))?.handled === true}),
+  touch: async (tabId, ref) => ({synthetic: true, handled: (await inPage(tabId, 'touch', ref, bound.get(tabId) ?? null))?.handled === true}),
   pinch: null,
   async wheel(tabId, ref, target, dx, dy) {
     const {cancelled} = await inPage(tabId, 'wheel', ref, dx, dy);
@@ -238,8 +250,8 @@ export const driver = {
   },
   focus: (tabId, ref) => inPage(tabId, 'focus', ref),
   prepareType: async (tabId, ref, clear) => await inPage(tabId, 'prepareType', ref, clear) === true,
-  insertText: (tabId, text) => inPage(tabId, 'insertText', text),
-  key: (tabId, name) => inPage(tabId, 'key', name),
+  insertText: (tabId, text) => inPage(tabId, 'insertText', text, bound.get(tabId) ?? null),
+  key: (tabId, name) => inPage(tabId, 'key', name, bound.get(tabId) ?? null),
   scrollY: tabId => inPage(tabId, 'scrollY'),
   middle: async () => null,
   async scroll(tabId, dy) {

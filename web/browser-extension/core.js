@@ -9,7 +9,7 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {ACTIONS, ANY_SITE, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+import {ACTIONS, ANY_SITE, INPUT_CHANGED, INPUT_PRESSED, describeRefusal, expectRefusal, inputAnswer, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal, blockedSites} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
@@ -18,7 +18,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.16.0';
+const VERSION = '0.17.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -289,6 +289,11 @@ async function run(link, call) {
   } catch (error) {
     // started=false only when proven (#810): nothing that can leave an effect was sent for this call.
     body = {id: call.id, error: String(error.message || error), started: error.started === true || effects.started(call.id)};
+    // A bound input's answer (B4): changed or not_armed.
+    const answer = inputAnswer(body.error);
+    if (answer) body.answer = answer;
+    // The press arrived before the page changed under it (a menu that opens on press).
+    if (String(body.error || '') === INPUT_PRESSED) body.pressed = true;
   } finally {
     effects.end();
   }
@@ -876,6 +881,9 @@ async function actIn(args, rules) {
   // Refused before anything happens in a tab: an action this version does not know (a newer
   // server's), and what this browser or these arguments cannot do.
   if (!ACTIONS.has(action)) throw failure(`Unknown action ${action}: this extension (version ${VERSION}) does not know it; it needs updating`);
+  // describe's target and nonce, and an input's `expect` (B4), before anything happens in a tab.
+  const badArgs = action === 'describe' ? describeRefusal(args) : expectRefusal(args.expect, action);
+  if (badArgs) throw failure(badArgs);
   if (action === 'pinch' && !driver.pinch) throw failure(`${driver.name} gives extensions no two-finger gestures, so pinch is not available here`);
   if (action === 'touch' && args.ref == null) throw failure('touch needs a ref from the latest read');
   if (action === 'pinch' && !(Number(args.scale) >= 0.25 && Number(args.scale) <= 4)) {
@@ -912,6 +920,7 @@ async function actIn(args, rules) {
   // Every action but navigate and close needs a page that loaded (the error page answers nothing).
   if (action !== 'navigate' && action !== 'close') await refuseIfFailed(current.id, rules);
   const tab = await guard(current.id, action, rules);
+  if (args.expect && args.expect.tab !== tab.id) throw failure(`expect is for tab ${args.expect.tab}, not tab ${tab.id}; describe in this tab first`);
   if (action === 'close') {
     await driver.detach(tab.id);
     effects.mark();
@@ -982,6 +991,37 @@ async function actIn(args, rules) {
   }
   // A ref names a control of the agent's latest read of this tab, and nothing else: an older
   // read's ref may name another element now (Chrome reuses node ids across pages).
+  const fromRead = ref => {
+    if (ref != null && !labels.get(tab.id)?.has(ref)) throw failure(`ref ${ref} is not on the page as last read; read again`);
+  };
+  if (action === 'describe') {
+    const {target} = args;
+    fromRead(target.ref);
+    // Covered as the input would find it: probe.js aims at the control as a click does.
+    let covered = false;
+    if (target.ref != null) {
+      const aimed = await driver.point(tab.id, target.ref);
+      covered = !!(aimed.covered || aimed.hidden);
+    }
+    const here = await still();
+    const found = await driver.describe(tab.id, target, args.nonce, {tab: tab.id, top: here.url, covered});
+    return {...found, tab: tab.id};
+  }
+  // A bound input (B4, `expect` from describe): checked last before the input, then guarded
+  // through all its events (driver bind/unbind); without `expect` the input goes as before.
+  const bindTo = async target => {
+    if (!args.expect) return;
+    const here = await still();
+    await driver.bind(tab.id, target, args.expect, {tab: tab.id, top: here.url});
+  };
+  const unbound = async () => {
+    if (!args.expect) return {};
+    const ended = await driver.unbind(tab.id);
+    if (ended === 'person') throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
+    if (ended === 'pressed') throw failure(INPUT_PRESSED);
+    if (ended !== 'done') throw failure(INPUT_CHANGED);
+    return {answer: 'done'};
+  };
   if (args.ref != null && !labels.get(tab.id)?.has(args.ref)) {
     throw failure(`ref ${args.ref} is not on the page as last read; read again`);
   }
@@ -997,22 +1037,37 @@ async function actIn(args, rules) {
     const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target), here.url, rules.sites, 'click', rules.blocked);
     if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
     const before = await startWatch(tab.id, rules);
+    let answer;
     try {
+      await bindTo({ref: args.ref});
       await driver.click(tab.id, args.ref, target);
+      answer = await unbound();
     } catch (error) {
       throw failure(String(error.message || error), error.started === true);
+    } finally {
+      if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
     await overlay('ripple', target.x, target.y).catch(() => {});
-    return {...await afterAction(tab.id, rules, before, `click ${args.ref}`), clicked: label};
+    return {...await afterAction(tab.id, rules, before, `click ${args.ref}`), clicked: label, ...answer};
   }
   if (action === 'type') {
     await pointAt(tab.id, args.ref, 'Typing into ' + label);
-    // The driver focuses the control, selects what is there to replace it, and says whether
-    // it is a password field (checked out of the page scripts' reach).
-    const secret = await driver.prepareType(tab.id, args.ref, args.clear !== false);
-    const before = await startWatch(tab.id, rules);
-    let typed = '';
+    // A bound input is checked before the focus too, so a target that changed is refused untouched;
+    // the binding is let go of on every way out.
+    let secret, before;
     try {
+      await bindTo({ref: args.ref});
+      // The driver focuses the control, selects what is there to replace it, and says whether
+      // it is a password field (checked out of the page scripts' reach).
+      secret = await driver.prepareType(tab.id, args.ref, args.clear !== false);
+      before = await startWatch(tab.id, rules);
+    } catch (error) {
+      if (args.expect) await driver.unbind(tab.id).catch(() => {});
+      throw error;
+    }
+    let typed = '', answer;
+    try {
+      await bindTo({ref: args.ref});
       // A few characters at a time, so the user can follow the typing.
       for (const chunk of args.text.match(/[\s\S]{1,4}/g) || []) {
         await overlay('expect', 400);
@@ -1023,24 +1078,43 @@ async function actIn(args, rules) {
         await sleep(25);
       }
       if (args.submit) { await still(); await key(tab.id, 'Enter'); }
+      answer = await unbound();
     } catch (error) {
       throw failure(String(error.message || error), error.started === true);
+    } finally {
+      if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
     await overlay('box', null);
     return {...await afterAction(tab.id, rules, before, `type ${args.ref} ${args.submit === true}`, true),
-      typed_into: label, submitted: args.submit === true};
+      typed_into: label, submitted: args.submit === true, ...answer};
   }
   if (action === 'press') {
-    if (args.ref != null) {
-      await pointAt(tab.id, args.ref, `Pressing ${args.key} on ${label}`);
-      await driver.focus(tab.id, args.ref);
-    } else {
-      await overlay('caption', 'Pressing ' + args.key);
+    let before;
+    try {
+      if (args.ref != null) {
+        await pointAt(tab.id, args.ref, `Pressing ${args.key} on ${label}`);
+        await bindTo({ref: args.ref});
+        await driver.focus(tab.id, args.ref);
+      } else {
+        await overlay('caption', 'Pressing ' + args.key);
+      }
+      await still();
+      before = await startWatch(tab.id, rules);
+    } catch (error) {
+      if (args.expect) await driver.unbind(tab.id).catch(() => {});
+      throw error;
     }
-    await still();
-    const before = await startWatch(tab.id, rules);
-    try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), error.started === true); }
-    return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key};
+    let answer;
+    try {
+      await bindTo(args.ref != null ? {ref: args.ref} : {focused: true});
+      await key(tab.id, args.key);
+      answer = await unbound();
+    } catch (error) {
+      throw failure(String(error.message || error), error.started === true);
+    } finally {
+      if (args.expect) await driver.unbind(tab.id).catch(() => {});
+    }
+    return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key, ...answer};
   }
   if (action === 'wait_for') return waitFor(tab, args, rules, overlay);
   if (['hover', 'wheel', 'touch', 'pinch'].includes(action)) {
@@ -1073,16 +1147,20 @@ async function actIn(args, rules) {
     }
     await overlay('expect', 800);
     const before = await startWatch(tab.id, rules);
-    let done;
+    let done, answer;
     try {
+      if (action === 'touch') await bindTo({ref: args.ref});
       done = action === 'hover' ? await driver.hover(tab.id, args.ref, target)
         : action === 'touch' ? await driver.touch(tab.id, args.ref, target)
           : action === 'pinch' ? await driver.pinch(tab.id, args.ref, target, Number(args.scale))
             : await driver.wheel(tab.id, args.ref, target, dx, dy);
+      if (action === 'touch') answer = await unbound();
     } catch (error) {
       throw failure(String(error.message || error), error.started === true);
+    } finally {
+      if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
-    const result = {...await afterAction(tab.id, rules, before, `${action} ${args.ref}`)};
+    const result = {...await afterAction(tab.id, rules, before, `${action} ${args.ref}`), ...answer};
     if (action === 'touch') {
       result.tapped = label;
       if (done.handled) result.note = 'Firefox: the tap was page events, and the page handled the touch itself (it cancelled it), so no click followed';

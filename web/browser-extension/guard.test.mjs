@@ -159,8 +159,8 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.16.0', browser);
-    // The version the server is told is this code's own, equal to both manifests (0.16.0).
+    assert.equal(manifest.version, '0.17.0', browser);
+    // The version the server is told is this code's own, equal to both manifests (0.17.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
   assert.doesNotMatch(source, /VERSION = chrome\.runtime\.getManifest/);
@@ -544,20 +544,27 @@ test('a pinch is checked along its fingers\' whole path, which reaches past what
 test('a child frame only watches for the person\'s input and reports it with its time', () => {
   const watch = (href, top) => {
     const listeners = {}, sent = [];
-    const win = {addEventListener: (type, fn, capture) => { listeners[type] = {fn, capture}; },
+    // Each type's listeners in order; the input guard's (B4, 0.17.0) come first, in every frame.
+    const win = {addEventListener: (type, fn, capture) => { (listeners[type] ??= []).push({fn, capture}); },
       __webagentUser: payload => sent.push(payload)};
     win.top = top ? win : {};
     new Function('location', 'window', 'mark', `${overlayGate(APP)}{ mark(); }`)(new URL(href), win, () => sent.push('bar'));
     return {listeners, sent, win};
   };
+  const GUARDED = ['beforeinput', 'change', 'click', 'input', 'keydown', 'keypress', 'keyup', 'mousedown', 'mouseup',
+    'pointerdown', 'pointerup', 'submit', 'touchend', 'touchstart'];
   const frame = watch('https://shop.example/pay', false);
-  assert.deepEqual(Object.keys(frame.listeners).sort(), ['keydown', 'pointerdown', 'wheel']);
-  assert.ok(Object.values(frame.listeners).every(l => l.capture === true));
-  frame.listeners.pointerdown.fn({isTrusted: false, timeStamp: performance.now()});
+  assert.deepEqual(Object.keys(frame.listeners).sort(), [...GUARDED, 'wheel'].sort());
+  assert.ok(Object.values(frame.listeners).flat().every(l => l.capture === true));
+  // The frame watch: one more listener for pointerdown, keydown and wheel, after the guard's.
+  const own = type => frame.listeners[type].at(-1).fn;
+  assert.deepEqual(Object.entries(frame.listeners).filter(([, list]) => list.length === 2)
+    .map(([type]) => type).sort(), ['keydown', 'pointerdown']);
+  own('pointerdown')({isTrusted: false, timeStamp: performance.now()});
   assert.deepEqual(frame.sent, []);
   const now = Date.now();
   // Stamped 1.5 s before it is handled (a busy page): the report says when it happened.
-  frame.listeners.keydown.fn({isTrusted: true, timeStamp: performance.now() - 1500});
+  own('keydown')({isTrusted: true, timeStamp: performance.now() - 1500});
   assert.equal(frame.sent.length, 1);
   assert.match(frame.sent[0], /^frame-input:\d+$/);
   const at = Number(frame.sent[0].split(':')[1]);
@@ -565,10 +572,11 @@ test('a child frame only watches for the person\'s input and reports it with its
   // The app's own pages and private hosts get no watch either.
   assert.deepEqual(Object.keys(watch('https://dev.webagent.live/app', false).listeners), []);
   assert.deepEqual(Object.keys(watch('http://127.0.0.1/', false).listeners), []);
-  // The top page gets the bar, not the frame watch.
+  // The top page gets the bar (and the guard), not the frame watch.
   const top = watch('https://shop.example/', true);
   assert.deepEqual(top.sent, ['bar']);
-  assert.deepEqual(Object.keys(top.listeners), []);
+  assert.deepEqual(Object.keys(top.listeners).sort(), GUARDED);
+  assert.ok(Object.values(top.listeners).every(list => list.length === 1));
 });
 
 test('a frame report inside the input the agent announced is the agent\'s; any other is the person\'s', () => {
@@ -695,7 +703,7 @@ test('blocked-site entries never stop the overlay or the take-over watch', () =>
   const gate = overlayGate(['app.example', BLOCKED_MARK + 'admin.shop.example']);
   assert.doesNotMatch(gate, /admin\.shop\.example/);
   assert.match(gate, /app\.example/);
-  const run = host => { const win = {}; win.top = win;
+  const run = host => { const win = {addEventListener() {}}; win.top = win;
     return new Function('location', 'window', `let shown = false; ${gate}{ shown = true; } return shown;`)({hostname: host, protocol: 'https:'}, win); };
   assert.equal(run('shop.example'), true);
   assert.equal(run('admin.shop.example'), true);
@@ -764,14 +772,20 @@ test('started=false only when proven: nothing that can leave an effect was sent 
 
 test('every DevTools command the Chrome driver sends is either listed as leaving no effect or marks the call first', () => {
   const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
-  const sent = new Set([...cdp.matchAll(/cdp\(tabId, '([A-Za-z.]+)'/g)].map(m => m[1]));
+  // Whatever names the tab (tabId, source.tabId for the dialog answer), 0.17.0.
+  const sent = new Set([...cdp.matchAll(/cdp\([\w.]+, '([A-Za-z.]+)'/g)].map(m => m[1]));
   const effects = [...sent].filter(m => !NO_EFFECT_COMMANDS.has(m)).sort();
   assert.deepEqual(effects, ['DOM.focus', 'Input.dispatchKeyEvent', 'Input.dispatchMouseEvent', 'Input.dispatchTouchEvent',
-    'Input.insertText', 'Input.synthesizePinchGesture', 'Page.navigate']);
+    'Input.insertText', 'Input.synthesizePinchGesture', 'Page.handleJavaScriptDialog', 'Page.navigate']);
+  // Every command the driver sends is one the scan saw: sendCommand appears only in the helper.
+  assert.equal(cdp.match(/chrome\.debugger\.sendCommand/g).length, 1);
+  assert.deepEqual([...sent].filter(m => !COMMANDS.has(m)), []);
   for (const m of NO_EFFECT_COMMANDS) assert.ok(COMMANDS.has(m), m);
   // The mark comes before the send, inside the one helper every command goes through.
-  const helper = cdp.slice(cdp.indexOf('async function cdp('), cdp.indexOf('\n}\n', cdp.indexOf('async function cdp(')));
-  assert.ok(helper.indexOf('effect();') < helper.indexOf('chrome.debugger.sendCommand'));
+  const helper = cdp.slice(cdp.indexOf('function sendInput('), cdp.indexOf('\n}\n', cdp.indexOf('function sendInput(')));
+  assert.ok(helper.indexOf('effect();') >= 0 && helper.indexOf('effect();') < helper.indexOf('chrome.debugger.sendCommand'));
+  // Every command passes the list check in cdp() first; sendInput is called only from there.
+  assert.equal(cdp.match(/sendInput\(/g).length, 4);
   // Runtime calls that change a field mark themselves.
   const prepare = cdp.slice(cdp.indexOf('async function prepareType('));
   assert.ok(prepare.indexOf('effect();') < prepare.indexOf("'Runtime.callFunctionOn'"));

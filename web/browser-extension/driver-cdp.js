@@ -1,7 +1,8 @@
 // Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
-import {COMMANDS, NO_EFFECT_COMMANDS, addWindow, blockedSite, pinchReach, pinchWay, dialogAnswer, hostOf, overlayGate, frameInputIsPerson} from './guard.js';
+import {COMMANDS, NO_EFFECT_COMMANDS, addWindow, blockedSite, pinchReach, pinchWay, dialogAnswer, hostOf, overlayGate, frameInputIsPerson,
+  INPUT_CHANGED, INPUT_GUARD_LOST, INPUT_NOT_ARMED} from './guard.js';
 import {settleLoad} from './settle.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
@@ -24,19 +25,39 @@ const failure = message => new Error(message);
 const attached = new Set();
 // Dialogs answered in each tab since its last action result (A2).
 const dialogs = new Map();
-let overlaySource, probeSource;
+let overlaySource, probeSource, describeSource;
 // Per tab: the overlay script behind its forbidden-host gate (overlayGate in guard.js).
 const gated = new Map();
 
 async function cdp(tabId, method, params = {}) {
   if (!COMMANDS.has(method)) throw failure(`DevTools command ${method} is not allowed`);
+  // An input bound to a described element (B4): the guard's window is opened before each event.
+  if (method.startsWith('Input.') && guarded.has(tabId)) {
+    // An event that lets go of a press (release, touch end, key up) is always sent, so nothing stays
+    // held down; the guard cancels its effect where it was refused, and the input stops after it.
+    const stop = await guardEvent(tabId, method, params);
+    if (stop) { await sendInput(tabId, method, params); throw stop; }
+    const bound = guarded.get(tabId);
+    const result = await sendInput(tabId, method, params);
+    if (bound) {
+      if (/^(mousePressed|touchStart|keyDown|rawKeyDown)$/.test(params.type)) bound.down += 1;
+      if (/^(mouseReleased|touchEnd|touchCancel|keyUp)$/.test(params.type)) bound.down = Math.max(0, bound.down - 1);
+      bound.sent = true;
+    }
+    return result;
+  }
   // Marked before it is sent (#810): any command not known to leave no effect counts.
+  return sendInput(tabId, method, params);
+}
+
+function sendInput(tabId, method, params) {
   if (!NO_EFFECT_COMMANDS.has(method)) effect();
   return chrome.debugger.sendCommand({tabId}, method, params);
 }
 
 async function detach(tabId) {
   attached.delete(tabId);
+  guarded.delete(tabId);
   gated.delete(tabId);
   await chrome.debugger.detach({tabId}).catch(() => {});
 }
@@ -51,6 +72,7 @@ async function attach(tabId, blocked = []) {
   attached.add(tabId);
   overlaySource ??= await (await fetch(chrome.runtime.getURL('overlay.js'))).text();
   probeSource ??= await (await fetch(chrome.runtime.getURL('probe.js'))).text();
+  describeSource ??= await (await fetch(chrome.runtime.getURL('describe.js'))).text();
   await cdp(tabId, 'Page.enable');
   await cdp(tabId, 'Runtime.enable');
   // Only the overlay's own world sees the take-over signal and the overlay controls, so page
@@ -519,15 +541,19 @@ async function insertText(tabId, text) {
   select.typed += text;
   // It may change the drop-down's value: an effect (#810).
   effect();
+  const bound = guarded.get(tabId);
   const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: select.objectId, returnByValue: true,
-    functionDeclaration: `function(typed){
+    functionDeclaration: `function(typed, nonce){
+      // A bound input (B4): only the described drop-down, checked in the same task as the change.
+      if (nonce && window.__webagentDescribe?.marked(nonce) !== this) return 'changed';
       const want = typed.replace(/\\s+/g, ' ').trim().toLowerCase();
       const option = [...this.options].find(o => o.textContent.replace(/\\s+/g, ' ').trim().toLowerCase().startsWith(want));
       if (!option) return false;
       if (!option.selected) { this.value = option.value;
         this.dispatchEvent(new Event('input', {bubbles: true})); this.dispatchEvent(new Event('change', {bubbles: true})); }
       return true; }`,
-    arguments: [{value: select.typed}]});
+    arguments: [{value: select.typed}, {value: bound?.nonce ?? null}]});
+  if (result.value === 'changed') throw bindRefusal('changed', INPUT_CHANGED);
   if (result.value !== true) throw failure(`No option of this drop-down starts with "${select.typed}"`);
 }
 
@@ -727,6 +753,167 @@ async function read(tabId, {peek = false, blocked = []} = {}) {
   return {lines, names};
 }
 
+// ---- Describe and bound input (B4, 0.17.0) ------------------------------------------------
+
+// Per tab: the input guard armed for the input under way, {contextId, nonce} (guard.js inputGuard).
+const guarded = new Map();
+// Nonces whose guard cancelled an event, as its signal told (the page may be gone when asked).
+const cancelled = new Set();
+const bindRefusal = (answer, message) => Object.assign(failure(message), {answer});
+
+// The element a describe or a bound input aims at, as an object in the overlay world of its own
+// frame: {object, contextId}, or {cross: true} for one in a frame of another process (or a frame
+// the overlay may not run in), whose events the guard cannot see. `target`: {ref}, {x, y} (window
+// point) or {focused: true}.
+async function targetIn(tabId, target) {
+  let backendNodeId, covered = false;
+  if (target.ref != null) {
+    await sameDocument(tabId, target.ref);
+    backendNodeId = target.ref;
+  } else if (target.focused) {
+    const found = await focusedNode(tabId);
+    if (found.cross) return found;
+    backendNodeId = found.backendNodeId;
+  } else {
+    const {result: scrolled} = await inWorld(tabId, '[scrollX, scrollY]');
+    const [sx, sy] = scrolled?.value || [0, 0];
+    const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(target.x + sx), y: Math.round(target.y + sy)});
+    if (await ownOverlay(tabId, hit.backendNodeId)) return {cross: false, covered: true, none: true};
+    backendNodeId = hit.backendNodeId;
+    const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId}).catch(() => ({node: {}}));
+    // A frame element whose document is not in this process's reach.
+    if (/^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL)$/.test(node.nodeName || '')) {
+      const inner = node.frameId && await contextOf(tabId, node.frameId);
+      if (!inner) return {cross: true};
+    }
+  }
+  const own = await ownWorld(tabId, backendNodeId);
+  return own ? {...own, covered} : {cross: true};
+}
+
+// The overlay world of a frame, with describe.js in it; null when the frame is not reachable.
+async function contextOf(tabId, frameId) {
+  try {
+    const {executionContextId: contextId} = await cdp(tabId, 'Page.createIsolatedWorld', {frameId, worldName: WORLD});
+    await cdp(tabId, 'Runtime.evaluate', {expression: describeSource, contextId});
+    return contextId;
+  } catch {
+    return null;
+  }
+}
+
+// The node resolved in the overlay world of the frame it belongs to (the top document's first).
+async function ownWorld(tabId, backendNodeId) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  const frames = [frameTree.frame.id];
+  const walk = tree => { for (const child of tree.childFrames || []) { frames.push(child.frame.id); walk(child); } };
+  walk(frameTree);
+  for (const frameId of frames) {
+    const contextId = await contextOf(tabId, frameId);
+    if (!contextId) continue;
+    try {
+      const {object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId, executionContextId: contextId});
+      if (object?.objectId) return {object, contextId};
+    } catch { /* the node lives in another frame */ }
+  }
+  return null;
+}
+
+// The focused element: the innermost frame of this process whose document has focus, or a frame of
+// another process when the focus is inside one.
+async function focusedNode(tabId) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  const frames = [];
+  const walk = (tree, depth) => { frames.push([tree.frame.id, depth]); for (const child of tree.childFrames || []) walk(child, depth + 1); };
+  walk(frameTree, 0);
+  frames.sort((a, b) => b[1] - a[1]);
+  for (const [frameId] of frames) {
+    const contextId = await contextOf(tabId, frameId);
+    if (!contextId) continue;
+    const {result} = await cdp(tabId, 'Runtime.evaluate', {contextId, expression: `(() => {
+      if (!document.hasFocus() && window !== window.top) return null;
+      let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+      return a; })()`}).catch(() => ({}));
+    if (!result?.objectId) continue;
+    const {node} = await cdp(tabId, 'DOM.describeNode', {objectId: result.objectId});
+    // The top document's focus on a frame element whose inside was not found above: another process.
+    if (/^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL)$/.test(node.nodeName || '')) return {cross: true};
+    return {backendNodeId: node.backendNodeId};
+  }
+  return {cross: true};
+}
+
+const DESCRIBE = `function(nonce, extra){ return window.__webagentDescribe.describe(this, nonce, extra); }`;
+const RECHECK = `function(nonce, extra, withNearby){ return window.__webagentDescribe.recheck(this, nonce, extra, withNearby); }`;
+
+// What the target would hit (describe.js), with the input's own reach: covered (the aim found
+// something over it, or the agent's bar), and a frame of another process, which cannot be guarded.
+// `extra`: {tab, top, covered}.
+async function describe(tabId, target, nonce, extra) {
+  const found = await targetIn(tabId, target);
+  if (found.cross || found.none) {
+    // Nothing of such a frame is read; the input it would need is refused (bind), so the person does it.
+    return {description: {armable: false, covered: !!(extra.covered || found.covered), cross_origin_frame: !!found.cross},
+      digest: null, digest_nearby: null};
+  }
+  const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: found.object.objectId, returnByValue: true,
+    functionDeclaration: DESCRIBE, arguments: [{value: nonce}, {value: {...extra, covered: !!(extra.covered || found.covered)}}]});
+  if (!result?.value) throw failure('The target could not be described; read the page again');
+  return result.value;
+}
+
+// The bound input's own check, last before it (B4): the same element as described, with the same
+// digest, then the guard armed in its frame. Refused with nothing sent otherwise.
+async function bind(tabId, target, expect, extra) {
+  guarded.delete(tabId);
+  const found = await targetIn(tabId, target);
+  if (found.cross || found.none) throw bindRefusal('not_armed', INPUT_NOT_ARMED);
+  const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: found.object.objectId, returnByValue: true,
+    functionDeclaration: RECHECK, arguments: [{value: expect.nonce}, {value: extra}, {value: expect.with_nearby === true}]});
+  const fresh = result?.value;
+  if (!fresh?.same || fresh.digest !== expect.digest) throw bindRefusal('changed', INPUT_CHANGED);
+  const {result: armed} = await cdp(tabId, 'Runtime.evaluate', {contextId: found.contextId, returnByValue: true,
+    expression: `window.__webagentArm?.arm(${JSON.stringify(expect.nonce)}, ${JSON.stringify(fresh.plain)}, ${JSON.stringify(extra)}, ${JSON.stringify(fresh.address)}) ?? 'not_armed'`});
+  if (armed?.value === 'changed') throw bindRefusal('changed', INPUT_CHANGED);
+  if (armed?.value !== 'armed') throw bindRefusal('not_armed', INPUT_NOT_ARMED);
+  guarded.set(tabId, {contextId: found.contextId, nonce: expect.nonce, objectId: found.object.objectId, down: 0, sent: false});
+}
+
+// The bound input is over: 'done', 'changed' when the guard cancelled one of its events ('pressed' when
+// that came after its press reached the element), or 'person'.
+async function unbind(tabId) {
+  const bound = guarded.get(tabId);
+  guarded.delete(tabId);
+  if (!bound) return 'done';
+  const {result} = await cdp(tabId, 'Runtime.evaluate', {contextId: bound.contextId, returnByValue: true,
+    expression: `window.__webagentArm?.done(${JSON.stringify(bound.nonce)}) ?? 'not_armed'`}).catch(() => ({}));
+  const signalled = cancelled.delete(bound.nonce);
+  if (result?.value === 'pressed') return 'pressed';
+  if (signalled || result?.value === 'changed') return 'changed';
+  // The person's own input during it; otherwise done (the page may have left with the input).
+  return result?.value === 'person' ? 'person' : 'done';
+}
+
+// Before each event of a bound input: the guard's window opened. An event that ends a press already
+// sent (release, touch end, key up) still goes after a cancelled one, so nothing stays held down;
+// the guard cancels it too. A person's own input meanwhile stops the input as a take-over does.
+// Returns the error to stop with once this ending event is sent; throws when nothing is to be sent.
+async function guardEvent(tabId, method, params) {
+  const bound = guarded.get(tabId);
+  const {result} = await cdp(tabId, 'Runtime.evaluate', {contextId: bound.contextId, returnByValue: true,
+    expression: `window.__webagentArm?.push(${JSON.stringify(bound.nonce)}) ?? 'not_armed'`}).catch(() => ({}));
+  const state = result?.value;
+  if (state === 'armed') return null;
+  const ending = bound.down > 0 && ['mouseReleased', 'touchEnd', 'touchCancel', 'keyUp'].includes(params.type);
+  if (state === 'changed') { if (ending) return null; throw bindRefusal('changed', INPUT_CHANGED); }
+  guarded.delete(tabId);
+  const stop = state === 'person'
+    ? failure('The user took over this browser window. Wait until they hand control back, then read the page again.')
+    : bindRefusal('not_armed', bound.sent ? INPUT_GUARD_LOST : INPUT_NOT_ARMED);
+  if (ending) return stop;
+  throw stop;
+}
+
 export const driver = {
   name: 'Chrome',
   init({userSignal, paused, markEffect}) {
@@ -734,7 +921,7 @@ export const driver = {
     if (markEffect) effect = markEffect;
     chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
     chrome.tabs.onRemoved.addListener(tabId => {
-      attached.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
+      attached.delete(tabId); guarded.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
     });
     chrome.debugger.onEvent.addListener(async (source, method, params) => {
       if (method === 'Page.javascriptDialogOpening') {
@@ -746,6 +933,12 @@ export const driver = {
         return;
       }
       if (method !== 'Runtime.bindingCalled' || params.name !== '__webagentUser') return;
+      // The input guard cancelled an event of a bound input (B4); not the person's take-over.
+      if (String(params.payload).startsWith('guard-changed:')) {
+        cancelled.add(String(params.payload).slice('guard-changed:'.length));
+        while (cancelled.size > 50) cancelled.delete(cancelled.values().next().value);
+        return;
+      }
       if (String(params.payload).startsWith('frame-input:')) {
         if (frameInputIsPerson(params.payload, announced.get(source.tabId))) userSignal(source.tabId, 'took-over');
         return;
@@ -762,6 +955,7 @@ export const driver = {
     return taken;
   },
   attached: tabId => attached.has(tabId),
+  describe, bind, unbind,
   attach, detach, overlay, settle, loadError, documentId, watch, changes, navigate, read, point, frameAt, click, hover, wheel, touch, pinch, focus,
   scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll, shot,
 };

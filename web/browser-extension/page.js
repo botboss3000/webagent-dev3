@@ -211,12 +211,65 @@
       ...(Kind === PointerEvent ? {pointerId: 1, pointerType: 'mouse', isPrimary: true} : {})}));
   }
 
-  function click(ref) {
+  // ---- Describe and bound input (B4, 0.17.0) ----
+  // Firefox's input is page events this script sends itself, so its check runs in the same task as
+  // the input (describe.js recheck, then the events, with no wait between): the page has no turn to
+  // swap the element in between. Each input method takes the binding as its last argument.
+  const CHANGED = 'changed: the target is not the element described, or the page around it changed; nothing more was sent. Describe it again';
+  const NOT_ARMED = 'not_armed: the input cannot be guarded here (a frame of another process, a closed part of the page, or a page without the extension\'s script); nothing was sent. Ask the person to do it themselves';
+  const within = (node, el) => { for (let n = node; n; n = n.parentNode || n.host) if (n === el) return true; return false; };
+  function targetOf(target) {
+    if (target.ref != null) return element(target.ref);
+    if (target.focused) {
+      const el = focused();
+      return el && FRAMES.test(el.tagName) ? {cross: true} : el || document.body;
+    }
+    const hit = document.elementFromPoint(target.x, target.y);
+    if (!hit || hit.closest('webagent-overlay')) return {none: true};
+    return FRAMES.test(hit.tagName) ? {cross: true} : hit;
+  }
+  function describe(target, nonce, extra) {
+    const el = targetOf(target);
+    if (el.cross || el.none) {
+      return {description: {armable: false, covered: !!(extra.covered || el.none), cross_origin_frame: !!el.cross}, digest: null, digest_nearby: null};
+    }
+    return window.__webagentDescribe.describe(el, nonce, {...extra, same_task: true});
+  }
+  // Throws unless the element the input goes to is (inside) the one described, unchanged. The full
+  // digest is checked before the input's first event; later events of it (typed chunks) need the same
+  // element, and a submitting Enter also the same plain digest, as the text around may change with
+  // the typing (a character counter).
+  const begun = new Map();
+  function checkBound(bound, into, submitting = false) {
+    if (!bound) return;
+    const el = targetOf(bound.target);
+    if (el.cross || el.none) throw new Error(NOT_ARMED);
+    const {expect} = bound, D = window.__webagentDescribe;
+    const started = begun.get(expect.nonce);
+    const fresh = D.recheck(el, expect.nonce, {...bound.extra, same_task: true}, !started && expect.with_nearby === true);
+    const target = D.marked(expect.nonce);
+    if (!fresh.same || (into && !within(into, target))) throw new Error(CHANGED);
+    if (started ? submitting && fresh.plain !== started : fresh.digest !== expect.digest) throw new Error(CHANGED);
+    if (!started) begun.set(expect.nonce, fresh.plain);
+    while (begun.size > 20) begun.delete(begun.keys().next().value);
+  }
+
+  // After the aim (point() aims again): the element the events go to is the marked one, inside it, its
+  // label or (a label) its control.
+  function usedBound(bound, el) {
+    if (!bound) return;
+    const mark = window.__webagentDescribe.marked(bound.expect.nonce);
+    if (!mark || !(within(el, mark) || el.control === mark || [...(mark.labels || [])].includes(el))) throw new Error(CHANGED);
+  }
+
+  function click(ref, bound) {
+    checkBound(bound);
     const {x, y, covered, inner, hidden} = point(ref);
     // The control itself, or the single control that fills it (probe.js aim).
     const el = window.__webagentProbe.chosen(element(ref));
     // core.js refuses these before clicking; the page may have moved since.
     if (covered || inner || hidden) throw new Error('The control is covered or has moved; read the page again');
+    usedBound(bound, el);
     for (const type of ['pointerover', 'mouseover', 'pointerdown', 'mousedown']) mouse(el, type, x, y);
     if (typeof el.focus === 'function') el.focus({preventScroll: true});
     for (const type of ['pointerup', 'mouseup']) mouse(el, type, x, y);
@@ -228,10 +281,12 @@
   // Firefox can make them, then, as a browser does after a tap the page did not cancel, the mouse
   // events and click() for the browser's own activation. A page that cancels touchstart or
   // touchend has handled the tap itself: nothing more is sent, so its action does not run twice.
-  function touch(ref) {
+  function touch(ref, bound) {
+    checkBound(bound);
     const {x, y, covered, inner, hidden} = point(ref);
     const el = window.__webagentProbe.chosen(element(ref));
     if (covered || inner || hidden) throw new Error('The control is covered or has moved; read the page again');
+    usedBound(bound, el);
     const view = el.ownerDocument.defaultView;
     const pointer = type => el.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true,
       clientX: x, clientY: y, button: 0, buttons: type === 'pointerdown' ? 1 : 0, view, pointerId: 2,
@@ -330,9 +385,10 @@
 
   // Typed text: the editing command where the control takes it (the page sees the same
   // beforeinput/input events as from typing), otherwise the value plus an input event.
-  function insertText(text) {
+  function insertText(text, bound) {
     const el = focused();
     if (!el) throw new Error('No control has focus; type with a ref');
+    checkBound(bound, el);
     if (el.tagName === 'SELECT') {
       // Typed text picks the first option it starts, counting every chunk since prepareType.
       const typed = (choosing.get(el) || '') + text;
@@ -364,8 +420,9 @@
 
   // A key: the page gets keydown/keyup, and when it does not cancel the keydown, the key's usual
   // effect follows (submit, newline, delete, focus move, activation or scrolling).
-  function key(name) {
+  function key(name, bound) {
     const el = focused() || document.body;
+    checkBound(bound, el, name === 'Enter');
     const keyName = name === 'Space' ? ' ' : name;
     const init = {key: keyName, code: name, bubbles: true, cancelable: true, composed: true};
     const go = el.dispatchEvent(new KeyboardEvent('keydown', init));
@@ -452,6 +509,7 @@
     },
     takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },
     takePopups: () => { const taken = popups; popups = 0; return taken; },
-    read, point, frameAt, click, touch, hover, wheel, focus, prepareType, insertText, key, scroll,
+    read, point, frameAt, click, touch, hover, wheel, focus, prepareType, insertText, key, scroll, describe,
+    recheck: bound => { begun.delete(bound.expect.nonce); checkBound(bound); begun.delete(bound.expect.nonce); return true; },
   };
 })();

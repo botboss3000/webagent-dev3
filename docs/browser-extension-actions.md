@@ -1,7 +1,7 @@
 ---
 status: spec
-summary: Browser Extension actions: clicks and their results, new tabs, page dialogs, reads while loading, unmarked controls and modals
-covers: web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/read.test.mjs, web/browser-extension/probe.browser.test.mjs
+summary: Browser Extension actions: clicks and their results, new tabs, page dialogs, reads while loading, unmarked controls and modals, describe and bound input
+covers: web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/describe.js, web/browser-extension/guard.js, web/browser-extension/core.js, web/browser-extension/read.test.mjs, web/browser-extension/probe.browser.test.mjs, web/browser-extension/describe.test.mjs, web/browser-extension/describe.browser.test.mjs, web/browser-extension/driver.test.mjs
 ---
 
 # Browser Extension actions
@@ -50,31 +50,6 @@ How the extension carries out the agent's actions. Overview, linking and version
   Firefox every child frame (it puts the overlay into the top document only). The person takes over
   with the Take over button on the bar or in the extension's popup (0.14.0), or by clicking, typing
   or turning the wheel anywhere in the page outside the frame.
-- Take over (0.14.0): the bar shows a Take over button while the agent works and Hand back while the
-  person has control; the extension's popup shows the same pair, with a line in plain words saying
-  what each shown button does. Only the person's own click on the bar counts (`isTrusted`), and the
-  popup's `take-over` message is accepted only from the popup page, as `hand-back` is. Both take the
-  same path as the person's own input (`setPaused`), so the action under way stops before its next
-  input: every real input in Chrome checks for a take-over right after its announcement, which on a
-  busy page may wait (a click between its move and its press; never between a press and its
-  release), and typing checks before every few characters. The next action is refused until hand-back,
-  also when the agent has no tab open yet. The bar lets clicks through to the page everywhere except
-  on its buttons (`pointer-events` only on them); at phone width or with a touch pointer its buttons
-  are at least 44 px high and the bar sits closer to the edge, and in the popup they stack full
-  width. Buttons have no native tap wash, a pressed state and a keyboard focus outline.
-  The bar makes way for the agent: it moves to the top edge when it would lie over the box about
-  to be used (`clear` in overlay.js), and back when the next one is under it there. That happens
-  before every hit test that decides where input lands, so the test sees the page and not the bar:
-  in `aim` (probe.js), in `pointInFrame` for a control in a same-process frame, and in `frameAt`
-  for every Chrome input point (a frame in another process aimed at by its box centre, a wheel or
-  pinch at the window's middle, and a pinch's whole finger path at once). A hit that is still the
-  bar's own (`ownOverlay`) is never read as the top page: the input is refused, naming the agent's
-  own bar. Right before the input the bar is asked again and must stay put; if it would move there,
-  nothing is sent. Its buttons are never switched off, so the person's click on them never reaches
-  the page. `scroll` gets the same frame check at the window's middle as a wheel without a ref
-  (0.14.0; before, a frame there got its wheel unchecked).
-  Firefox has no real pointer input (page events go straight to the element), so the bar is never
-  in its way.
 - Covered controls: before a click both drivers look for a point where the control itself is topmost
   (`elementFromPoint`, open shadow roots included). The hit counts when it is the control, inside it or
   inside its own label, with no other control in between (a link, button, field, drop-down, summary or
@@ -216,4 +191,83 @@ How the extension carries out the agent's actions. Overview, linking and version
   top of it (an option list or date picker added to the end of the page) are read with it. Frames
   are read whole.
 - In 0.10.0 the Firefox take-over overlay reached a new page only once it had loaded; 0.11.0 fixes
-  this (below).
+  this ([take-over and safety checks](browser-extension-takeover.md)).
+
+## Describe and bound input (0.17.0)
+
+The extension's half of the check before pay, send, delete and account-access inputs. The server's half
+(its rules, the card, when it holds an input) is separate and not described here.
+
+- `describe {target, nonce}` reports what an input would hit, never what anyone wrote. The target is `{ref}`
+  from the latest read, a window point `{x, y}` or `{focused: true}`. `{dialog: true}` is refused: the extension
+  answers page dialogs itself (0.9.0), so none is ever open.
+- The element described is the one the input really activates (describe.js `activator`): the control filling
+  a wrapper when the aim chose it (probe.js; a ref is aimed before it is described), else the nearest control
+  around the target (button, link, summary, field, a control role), and a label's own control. A span inside a
+  submit button is described, checked and guarded as that button; a clickable card holding a link, clicked on
+  the card, is the card.
+- The answer:
+  - `armable`, `covered` (the aim found something over the control), `cross_origin_frame`;
+  - `frame_origin`, `url` (origin and path only), `editable`, `search_field`, `select`;
+  - `tag`, `role`, `type`, `name` (up to 120 characters), `text` (200), `name_raw_differs` (the label hides
+    invisible or look-alike characters), `icon_only`, `script` (the sorted Unicode script names present);
+  - `submits`, `submit_name` (for a field whose Enter submits: the label of the form's default button, whose
+    own `formaction` and `formmethod` are then the form's address and method, as is `search_field`; "" else),
+    `form` (`action_host`, `action_path`, `method`, `field_types`: types and autocomplete values only),
+    `link` (host and path), `nearby` (300: the nearest dialog, form part, row or section holding more than the
+    target's own text);
+  - `digest` and `digest_nearby`: SHA-256 of the nonce and the canonical JSON (keys sorted, no spaces, NFC text,
+    whitespace collapsed, the same limits) of the tab, the tab's and the frame's full addresses, the link and
+    form action with query and fragment, the method, field types, `submits`, `submit_name`, tag, role, type, name and text, and
+    for `digest_nearby` the nearby text too. Full addresses go only into the digests.
+  - Never in `name`, `text`, `nearby` or a digest: field values and what is written in an editable area, a
+    text area or a text box, also when reached through a label or `aria-labelledby` (describe.js
+    `shownText`). An editable area's name comes from its label, `aria-label` or title. Text is joined as the
+    page shows it: inline pieces stay one word ("De<b>lete</b>" is "Delete"), boxes and line breaks are spaced.
+- An input that carries `expect {digest, nonce, tab, kind, with_nearby}` (click, touch, press and type; `kind` is
+  the action's name) is bound: right before it, and for type and press before the focus too, the target is
+  described again with the same nonce. It must be the same element (held by nonce in the extension's own script
+  world, nothing written into the page) with the same digest, or nothing is sent. Without `expect` the input
+  goes as before. The binding is let go of on every way out of the action.
+- Chrome: then the input guard (guard.js `inputGuard`) is armed in the element's own frame. It runs in the overlay
+  world of every frame the overlay reaches, from the start of each document, so its capture listeners come before
+  the page's own scripts. It judges each event of the input by when it happened, against the 2-second window the
+  driver opens before every event it sends (an event late from a busy page is judged by its own window, also
+  after it closed):
+  - pointer, mouse, touch and click: on the element, its labels or (a label) its control; the browser's own
+    click on the form's default button during the agent's Enter, and on a radio of the group during an arrow key;
+  - keys: the element or the focused element, and a key's own keyup or keypress wherever focus went (Tab);
+  - submit: the element's own form; change and input follow from the rest (a field left behind fires change)
+    and are not judged by where they land;
+  - the element's plain digest (without nearby) again at the first press, the first key, every click, and a
+    submit no earlier event of the input checked (a click handler that renames its button to "Sending…" still
+    submits), and where a submit goes (form address, method, field types) at every submit: a link whose
+    address changes on hover is refused.
+  Any other event is cancelled before the page sees it, with every later event of the input. A release, touch end
+  or key up is always sent once its press went, so nothing stays held down, and the guard cancels it when it was
+  refused. A trusted event outside every window is the person's own, never cancelled, and stops the input as a
+  take-over does. An input's window closes when it ends in any way, also when the next one replaces it, so the
+  person's next click or key, and an input without `expect`, are never judged by it; after a take-over it
+  opens again only for the release still sent.
+- Firefox: page.js checks and sends in one task, so the page cannot swap the element in between. The full digest
+  is checked before the input's first event; later chunks of typing need the same element, and a submitting
+  Enter also the same plain digest (a character counter nearby may change while typing).
+- The answer is `answer: "done"` in the result, or an error starting `changed:` or `not_armed:` with
+  `answer` set and `started` as for any refusal (true when the press already went). `changed`: describe and
+  decide again. `changed` with `pressed: true` (Chrome): the press reached the control and the page changed
+  under it (a menu that opens on press and covers the page), so the release was refused; read the page. `not_armed`: the input cannot be guarded (a frame of another process, a target in a closed shadow
+  root, a page without the extension's script) and is never sent, or its guard ended partway, which the message
+  says; the person does it.
+- Limits: a page loaded before the extension attached registered its own window listeners first, which see an
+  event before the guard cancels it (its other handlers do not); the check before the input still runs. A
+  framework that replaces the node gives `changed`. The person's own input inside the agent's window is judged as
+  the agent's, as for take-over. A control whose own name or text changes when it is pressed, before its click,
+  is refused at the click.
+- Tested (0.17.0): node suites (digest, canonical form, the guard's rules and the browser's follow-up events,
+  argument checks, the real Chrome driver against a stand-in); in Chromium with the real driver
+  (`describe.browser.test.mjs`, 27 checks): unchanged, swapped before the input and between press and release,
+  price changed, covered, a frame of another process, a drop-down, the person clicking while armed, no `expect`,
+  a page loaded before attaching, the review cases (typing then clicking, Enter and Tab, labels, a span in a
+  button, a wrapper, editable areas, a link changed on hover, a busy page, a take-over between press and
+  release, a card holding a link, labels split over inline tags, input after a finished bound one, Enter's
+  default button, a menu that opens on press) and a whole form with every input bound; Firefox's page.js checks in a page.
