@@ -89,6 +89,7 @@
   "authorship_gate": "report",
   "merge_queued_releases": false,
   "merge_max_members": 4,
+  "check_merge_max_members": 3,
   "merge_precheck": false,
   "merge_light_max_members": 2,
   "merge_unchecked_max_members": 2,
@@ -127,7 +128,21 @@
   "check_reactions": {
     "hints": true,
     "reuse_passed": true,
-    "split_areas": 5
+    "affected_tests": true,
+    "split_areas": 5,
+    "more_time_percent": 50
+  },
+  "failed_release_hold": {
+    "hold_minutes": 30,
+    "audit_hold_minutes": 240,
+    "reminder_minutes": 5,
+    "tries": 3
+  },
+  "build_settings_max": {
+    "more_minutes": 30,
+    "extra_tries": 2,
+    "early_audit": true,
+    "build_alone": true
   },
   "audit_timing": {
     "mode": "auto",

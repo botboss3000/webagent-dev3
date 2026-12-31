@@ -99,11 +99,12 @@ class WarmCheckTargetTests(unittest.TestCase):
     def pool(self):
         return self.worker.warm_check_pool()
 
-    def check(self, source, task="task-a", parts=("compile:default", "test:answer"), cargo=None, older=(), case=None):
-        """One combined check on source (relative path -> text). older: files given an mtime older than every object."""
+    def check(self, source, task="task-a", parts=("compile:default", "test:answer"), cargo=None, older=(), case=None, single=None):
+        """One combined check (single: that one check task instead, test with the filter "answer") on source (relative path -> text). older: files given an mtime older than every object."""
         self.files = dict(source); case = case if case is not None else {}
         cargo = cargo or FakeCargo(case)
         job = {"job_id": str(uuid.uuid4()), "task_id": task, "check_parts": list(parts)}
+        if single: job = {"job_id": job["job_id"], "task_id": task, **({"test_filter": "answer"} if single == "test" else {})}
         def extract(root, blob):
             for name, text in source.items():
                 path = root / "v3" / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text(text)
@@ -124,7 +125,7 @@ class WarmCheckTargetTests(unittest.TestCase):
                 patch.object(self.worker, "sidekick_compile_check", return_value=None), \
                 patch.object(self.worker, "phase", side_effect=cargo):
             try:
-                self.worker.combined_check(job, b"snapshot", 600, extract); error = None
+                self.worker.check(job, b"snapshot", single or "combined", 600, extract); error = None
             except RuntimeError as raised:
                 error = raised
         return job, case, cargo, error
@@ -297,7 +298,7 @@ class WarmCheckTargetTests(unittest.TestCase):
             self.worker.warm_check_take(job, b"snapshot", source, output)
             self.assertLess(time.monotonic() - started, 5)
         decisions = [job["warm_check_target"].get("decision") for job in jobs]
-        self.assertEqual(["used", "cold", "unavailable"], decisions)
+        self.assertEqual(["used", "used", "unavailable"], decisions)                            # the first from a copy
         self.assertEqual("no_folder_free", jobs[2]["warm_check_target"]["reason"])
         self.assertEqual({"1", "2"}, {jobs[0]["warm_check_target"]["folder"], jobs[1]["warm_check_target"]["folder"]})
         self.assertFalse((outputs[2] / "target").exists())                                     # cold, as before
@@ -320,6 +321,54 @@ class WarmCheckTargetTests(unittest.TestCase):
         job, _, _, _ = self.check(SOURCE_A, task="task-a")
         self.assertEqual(folders["task-a"], job["warm_check_target"]["folder"])
         self.assertTrue(job["warm_check_target"]["same_task"])
+
+    def test_a_task_without_a_folder_starts_from_a_copy_and_leaves_the_other_tasks_folder(self):
+        self.check(SOURCE_A, task="task-a")
+        before = self.worker.warm_inventory(self.kept("1"))
+        job, _, _, error = self.check({**SOURCE_A, "src/lib.rs": "pub fn answer() -> u32 { 2 }"}, task="task-b")
+        self.assertIsNone(error); record = job["warm_check_target"]
+        self.assertEqual(("used", "1", "2", False, "adopted"), tuple(record[k] for k in ("decision", "copied_from", "folder", "same_task", "returned")))
+        self.assertNotIn("reason", record)
+        self.assertEqual(before, self.worker.warm_inventory(self.kept("1")))
+        again, _, _, _ = self.check(SOURCE_A, task="task-a")
+        self.assertEqual(("1", True), (again["warm_check_target"]["folder"], again["warm_check_target"]["same_task"]))
+        self.assertEqual([], self.worker.warm_check_copying)
+
+    def test_with_every_place_taken_the_folder_unused_longest_goes(self):
+        for task in ("task-a", "task-b"): self.check(SOURCE_A, task=task); time.sleep(0.01)
+        job, _, _, _ = self.check(SOURCE_A, task="task-c")
+        self.assertEqual(("used", "1", "task-a"), tuple(job["warm_check_target"][k] for k in ("decision", "folder", "last_task_id")))
+
+    def test_a_failed_or_cancelled_copy_compiles_cold_and_frees_both_folders(self):
+        self.check(SOURCE_A, task="task-a")
+        with patch.object(self.worker, "warm_copy", return_value=False):
+            job, case, _, error = self.check(SOURCE_A, task="task-b")
+        self.assertIsNone(error); record = job["warm_check_target"]
+        self.assertEqual(("cold", "adopted"), (record["decision"], record["returned"])); self.assertIn("copy incomplete", record["copy_error"])
+        self.assertTrue(self.kept("1").is_dir()); self.assertEqual([], self.worker.warm_check_copying)
+
+    # --- single checks ----------------------------------------------------------------------------------------------
+    def test_a_filtered_check_and_a_compile_check_use_the_tasks_folder(self):
+        self.check(SOURCE_A, single="test")
+        changed = {**SOURCE_A, "src/lib.rs": "pub fn answer() -> u32 { 2 }"}
+        job, case, cargo, error = self.check(changed, single="test")
+        self.assertIsNone(error); record = job["warm_check_target"]
+        self.assertEqual(("used", True, "passed", "copied_executables", "adopted"), tuple(record[k] for k in ("decision", "same_task", "audit", "tests", "returned")))
+        self.assertEqual(hashlib.sha256("".join(changed[f] for f in UNITS["app"][4]).encode()).hexdigest(), case["result"])
+        self.assertFalse((self.kept() / "debug/deps/written-by-a-test").exists())
+        job, _, _, error = self.check(changed, single="check")
+        self.assertIsNone(error)
+        self.assertEqual(("used", "adopted"), (job["warm_check_target"]["decision"], job["warm_check_target"]["returned"]))
+
+    def test_a_single_check_gives_its_place_back_however_it_ends(self):
+        failed = RuntimeError("test tests::answer ... FAILED"); failed.exit_code = 101
+        for copies in (True, False):
+            with patch.object(self.worker, "retain_test_manifest", **({"wraps": self.worker.retain_test_manifest} if copies
+                              else {"side_effect": ValueError("no copies")})):
+                job, _, _, error = self.check(SOURCE_A, single="test", cargo=FakeCargo({}, fail={"test": failed}))
+            self.assertIsNotNone(error); self.assertEqual({}, self.worker.warm_check_owners)
+            self.assertFalse(list(self.pool().glob("*/in-use.json")))
+            self.assertEqual("adopted" if copies else "discarded", job["warm_check_target"]["returned"])
 
     # --- damage ----------------------------------------------------------------------------------------------------
     def test_a_leftover_marker_or_a_changed_inventory_starts_cold(self):
@@ -352,13 +401,13 @@ class WarmCheckTargetTests(unittest.TestCase):
         self.assertFalse(self.kept().exists())                                                # idle folder dropped for space
 
     # --- configuration ------------------------------------------------------------------------------------------------
-    def test_setting_is_off_by_default_and_bounded_by_max_rust_checks(self):
+    def test_setting_is_off_by_default_and_bounded(self):
         defaults = json.loads((Path(__file__).parents[1] / "build-service/scheduler-defaults.json").read_text())
         self.assertEqual(0, defaults["warm_check_targets"])
         self.assertEqual(0, module.Executor(types.SimpleNamespace(), None, {"state_root": str(self.root), "scheduler": {}}).warm_check_count())
         source = (Path(__file__).parents[1] / "build-service/config.py").read_text()
         self.assertIn('"warm_check_targets"', source)
-        self.assertIn('policy.get("warm_check_targets",0)<=policy.get("max_rust_checks",4)', source)
+        self.assertIn('policy.get("warm_check_targets",0)<=32', source)
 
 
 if __name__ == "__main__":

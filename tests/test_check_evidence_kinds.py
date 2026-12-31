@@ -103,6 +103,32 @@ class EvidencePerKindTests(unittest.TestCase):
                              (5, "wd-pass1", "test", self.GREEN))()
         self.assertEqual(["wd-red01"], self.broker.jobs[result["job_id"]]["evidence_choice"]["outweighed_failed"])
 
+    def test_an_affected_only_pass_is_compile_evidence_and_never_hides_a_wider_failure(self):
+        part = {**self.GREEN, "affected_tests": {"scope": "affected", "packages": ["shop"], "left_for_release": ["chat"]}}
+        result = self.finish("affected-pass", (5, "affected", "test", part))()
+        evidence = self.broker.jobs[result["job_id"]]["check_evidence"]
+        self.assertEqual(("compile", True, True), (evidence["route"], evidence["tests_compiled"], evidence["affected_tests_only"]))
+        # Its task made a merged build fail before: only the full tests let it merge again, also when the pass was reused
+        # from a receipt that names no packages (executor.single_check).
+        for label, tests, merges in (("affected-struck", {"scope": "affected", "packages": [], "left_for_release": []}, False),
+                                     ("full-struck", {"scope": "full", "reason": "shared build file"}, True)):
+            finish = self.finish(label, (5, label[:8], "test", {**self.GREEN, "affected_tests": tests}))
+            task = self.broker.jobs[label[:8]]["task_id"]
+            self.broker.jobs["old-" + label] = {"job_id": "old-" + label, "operation": "build_deploy", "status": "failed", "task_id": task,
+                                                "merge_blamed": "group-1", "finished_at": 1, "created_at": 1}
+            job = self.broker.jobs[finish()["job_id"]]
+            self.assertEqual("group-1", job["merge_strike"])
+            self.assertEqual("test" if merges else "compile", job["check_evidence"]["route"])
+            self.assertEqual(merges, qm.host.scheduler_module.merge_checked(job, 4))
+        # A full suite on these inputs is preferred, although older.
+        result = self.finish("affected-full", (30, "fullpass", "test", self.GREEN), (5, "affecte2", "test", part))()
+        evidence = self.broker.jobs[result["job_id"]]["check_evidence"]
+        self.assertEqual(("fullpass", "test"), (evidence["job_id"], evidence["route"]))
+        # A failure of the same selection is outweighed, one of the full suite is not.
+        self.finish("affected-same", (30, "affe-red", "test", {**part, **self.RED}), (5, "affecte3", "test", part))()
+        with self.assertRaisesRegex(ValueError, "full-red .*failed on these inputs"):
+            self.finish("affected-over-full", (30, "full-red", "test", self.RED), (5, "affecte4", "test", part))()
+
 
 if __name__ == "__main__":
     unittest.main()

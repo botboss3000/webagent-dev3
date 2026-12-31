@@ -195,7 +195,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    (`GATE_CHANCE_FILES`), a hung test, a file that does not import and a test file the task changed are never chance. Such a check
    leaves no `python_gate_proof`. Case (12-27, #750): release e43f91e0 failed on one such test, so its good install was undone
    and the queue stood for half an hour.
-   An unfiltered `check=test` is release-grade evidence (`finish --if-checked`, merged releases), so it tests
+   An unfiltered `check=test` runs the tests its change can affect ("Affected tests"); the release runs them all. It tests
    the way a release does (`executor.evidence_test`): on the sidekick when it is free, the release's test half
    there (test compile on its warm target, the suite in lanes at `test_threads` / `suite_side_threads`, the
    core-features and live-feature compile checks beside the suite); otherwise here, the release's test compile
@@ -508,11 +508,13 @@ compare stage times. The build-speed keys:
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `filtered_test_threads` | 8 | 1–64 | Tests a filtered check (`test_filter`, `test:<filter>`) runs at once; a test that fails is run again alone before it counts. 1 runs them one by one, without that rerun. Live. |
 | `filtered_tests_on_sidekick` | true | true/false | Filtered tests, busy-time combined checks, and `clippy` and `crate` checks use the sidekick ("Filtered tests on the sidekick"). Live. |
-| `check_reactions` | see right | | Speed hints and reused check results (section of that name): `hints` (true), `reuse_passed` (true), `split_areas` (5, 2–100: from how many separate areas a change gets the split hint). Live. |
+| `check_reactions` | see right | | Speed hints and reused check results (section of that name): `hints` (true), `reuse_passed` (true), `affected_tests` (true; section "Affected tests"), `split_areas` (5, 2–100: from how many separate areas a change gets the split hint), `more_time_percent` (50, 0–100: extra time for a check or page test run that still reports progress at its limit, 0 = none). Live. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
+| `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
+| `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
 
 How the split works: each running step gets its floor, and the rest of the budget
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
@@ -1311,7 +1313,7 @@ Data for explaining a slow build stays in the job:
   and `cpu_limits` ([seconds after the step's start, limit] for each of the last 128 limits it was given), with
   `cpu_seconds`, the processor time its containers had used at their last reading.
 - `ui_test_usage` (last 16 UI test runs of a job, check or release): `where` it ran (`server` or `sidekick`; a sidekick
-  run that did not count has a `reason`, and no processor limits or load), seconds, `cpu_seconds`, how many test files
+  run with failing tests, or that did not count, has a `reason`; it has no processor limits or load; `waited_seconds` for its slot), seconds, `cpu_seconds`, how many test files
   ran at once (`files_at_once`), the processor limits it was given (`cpu_limits`, as for a step), whether it passed, and the server load at its start and end.
 - `cargo_timings.summaries` keeps, per `--timings` report: rebuilt, reused and total units, the CPUs Cargo
   saw, total time and the 20 slowest units. The HTML reports are still pruned with the execution output.
@@ -1738,18 +1740,21 @@ binaries are built exactly as before.
 
 ## Warm check folders (off by default)
 
-`scheduler.warm_check_targets` (default `0`, at most `max_rust_checks`) keeps up to that
-many Cargo targets for combined checks under `<state_root>/check-targets/<recipe key>/<n>/`.
+`scheduler.warm_check_targets` (default `0`, at most 32) keeps up to that
+many Cargo targets for checks under `<state_root>/check-targets/<recipe key>/<n>/`.
 With `0` every check compiles cold in its own empty target, as it always has (197 registry
-and 83 workspace crates, 210-374 s on the server, 12-21). Only `buildctl check --part ...`
-(combined checks) uses the folders, and only for their server compiles: the test build,
-compile:default's own command, and compile:live, compile:core and compile:stable when the sidekick does not
-take them.
-Standalone checks, the sidekick (already warm) and releases are unchanged.
+and 83 workspace crates, 210-374 s on the server, 12-21). Used by the server compiles of
+combined checks (`buildctl check --part ...`: the test build, compile:default's own command, and compile:live,
+compile:core and compile:stable when the sidekick does not take them), of filtered test checks and of
+`--check check`. A full `--check test` (its doctests write into the target), lints, the sidekick (already warm) and
+releases do not use them. Set it to about the number of tasks that check Rust in a day, so each keeps its own.
 
 - **Take** (`warm_check_take`): a free folder is renamed into the check's
-  `output/target`. The same task's last folder is preferred, then the most recently
-  returned one. A check never waits: with every folder busy it compiles cold
+  `output/target`. The same task's last folder is preferred. A task without one gets an
+  empty place, filled with a copy of the most recently returned folder (`warm_check_seed`, at the disk pace of the
+  warm target's copy: `copied_from`, `copy_seconds`; a failed copy, `copy_error`, compiles cold), so the task that
+  owns that folder keeps it. With every place taken it gets the folder unused longest. Test build measured 12-30:
+  2.9 min in the task's own folder, 5.5 in another task's, 11.6 cold. A check never waits: with every folder busy it compiles cold
   (`warm_check_target.decision: unavailable, reason: no_folder_free`).
 - **Same rules as the release's warm target**: source mtimes follow the folder's own
   record of the last build there (`warm_sources`: byte-identical files keep their mtime,
@@ -1783,11 +1788,11 @@ Standalone checks, the sidekick (already warm) and releases are unchanged.
   (`dropped_for_disk`); otherwise the check compiles cold (`reason: disk_below_floor`).
 - **Receipt**: `warm_check_target` with `decision` (used, cold, unavailable), `reason`,
   `folder`, `builds`, `last_job_id`, `last_task_id`, `same_task`, `age_seconds`,
-  `take_seconds`, `prepare_seconds`, `mtimes_restored`, `files_newer`,
+  `copied_from`, `copy_seconds`, `copy_error`, `take_seconds`, `prepare_seconds`, `mtimes_restored`, `files_newer`,
   `stale_units_removed`, `audit`, `audited` (fresh units per compile), `tests`
   (copied_executables or in_target), `returned` (adopted or discarded), `return_reason`,
   `size_bytes`, `return_seconds`.
-- **Disk**: about 6-8 GB per folder (debug deps, no incremental state; checks stay
+- **Disk**: about 2.5 GB per folder, at most 4.1 GB seen (12-30; debug deps, no incremental state; checks stay
   non-incremental).
 - **Tests**: `tests/test_warm_check_target.py` (real folders, a fake Cargo that decides
   freshness by file times as Cargo does, the real `combined_check`).
@@ -2118,10 +2123,13 @@ that began: that is not a sidekick fault, so it neither pauses the sidekick nor 
 **Page tests on the sidekick.** Off by default: `buildctl sidekick ui-on|ui-off` (live, in `state.json` as `ui`). On,
 each page test run (`Runner.index_command`, for a check or a release) is first offered to the sidekick
 (`Executor.sidekick_ui`; its verbs `load-ui-image`, `ui` and `ui-result`): the same image by ID, the UI trees checked by digest, the same
-isolation, limits and files at once (`release.ui_test_command`). It needs no hold: page tests have one slot of their
-own (`ui.lock`), so they run beside a Rust test half, and a second run at the same time runs here. Only a clean pass
-counts. After failing tests, a taken slot, low disk or any fault, the same run is done here, so the sidekick never fails
-a page test. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
+isolation and limits (`release.ui_test_command`). It needs no hold: page tests have slots of their own (each with its own
+lock and source folder), so they run beside a Rust test half. Live values of `scheduler.sidekick`: `page_tests_max` (runs
+at once, 1–3, default 1), `page_test_files` (files at once in each, 1–8, default as here) and `page_tests_wait_seconds`
+(0–900, default 120: how long a run waits for a taken slot, only while this server works on another job; else it runs
+here at once). A clean pass counts. After failing tests the files that passed there count too (each with its own trace)
+and only the rest run here, so the sidekick never fails a page test. After a taken slot, low disk or any fault the whole run is
+done here. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
 sidekick status`; `ui-on` clears the pause). The job's `ui_test_usage` says where each run went and why one came back.
 
 **Sync.** `sidekick.py` ships in the broker release (install list) and reaches the sidekick
@@ -2327,9 +2335,9 @@ What a verdict does to the queue:
   pre-build revise says `none`, the release passes and the changes are its follow-ups. A finding without `harm` counts
   as harmful.
 - **A release sent back keeps its place.** The broker ends a queued release as soon as its audit asks for a change
-  (`ended_by_audit`), so its builder need not cancel it. Finished again within `AUDIT_PLACE_SECONDS` (4 h), its new job
-  takes over the old one's queue place (`_audit_kept_place`), until `AUDIT_PLACE_LIMIT` (8 h) after it first queued.
-  A release that its builder cancelled or that failed its own build starts at the back as before.
+  (`ended_by_audit`), so its builder need not cancel it. Finished again within `failed_release_hold.audit_hold_minutes` (4 h), its new job
+  takes over the old one's queue place, as after a failure ("A failed release keeps its place"), without costing a try.
+  A release that its builder cancelled starts at the back.
 - **A second audit is short.** Its brief lists what the last one asked for and the files changed since the version
   that was judged (`audit_judged` on the task), and asks for nothing new about unchanged parts unless it is harm.
 - **A question for the user holds only its own release.** It waits in the queue without a time limit, not in a build
@@ -3129,6 +3137,43 @@ verified compiler artifacts. When the window ends without a reopen, or the
 heartbeat lapses and the task orphans, housekeeping drops every claim and queued
 request (the task returns to `waiting`; a later reopen reacquires on apply).
 
+### A failed release keeps its place
+
+A release that failed, or that its audit sent back, before any deployment effect gives up its build slot at once but
+keeps its place in the queue for the fix (`held_place`, `Broker._kept_place`). Finished again on the same task (`reopen`,
+edit, `finish`) while the hold lasts, the new job gets the old queue key: whatever was ahead of the old job is still
+ahead, and nobody waits for a kept place meanwhile. It is the broker's own order, not a queue move. The new job runs
+every gate and the audit again; what did not change is reused only by the existing proofs (kept compile, recorded page
+test passes, a check on the same inputs). A cancelled, uncertain or interrupted release keeps nothing.
+
+`scheduler.failed_release_hold` (live): `hold_minutes` (30, 0-480; 0 turns it off), `audit_hold_minutes` (240, 0-480, for a
+send-back), `reminder_minutes` (5, 0-480; 0 sends none), `tries` (3, 0-20: how many failures in a row may keep the place;
+send-backs do not count). No place is kept past `PLACE_LIMIT` (8 h) after the release first queued.
+
+The owner gets a waking board note (`Broker._place_holds`, as the release ends and on the 60 s tick): the failure line, up
+to five failing tests and how long the place is kept (a send-back's findings come by the audit's own note); one reminder
+while nobody has reopened the task; and one when the place is lost, after which the fix queues normally. The failed job
+carries `place_hold` (`until`, `tries_left`, `reminded_at`, `ended`), so a restart repeats nothing; the new job carries
+`kept_place` (`from`, `tries`).
+
+### Settings for one build
+
+`buildctl build-settings TASK --reason TEXT [--more-minutes N] [--extra-tries N] [--early-audit yes|no]
+[--build-alone yes|no]` (`build_work action=build_settings`) lets a session adjust its own task's build only:
+
+- `more_minutes`: added to the time limits of its checks, page tests, broker tests and release steps.
+- `extra_tries`: more failures that keep the queue place, also after the tries ran out while the hold lasts.
+- `early_audit`: its audit starts once the code compiled, whatever `audit_timing` would say. A check whose audit cannot
+  start yet (no user request stored, or `audit_checks` off) still waits.
+- `build_alone`: its release never joins a merged build. A merged build uses the normal limits.
+
+They hold for the task's queued and next jobs until its release is done, not for a job that already runs; `0` or `no`
+takes one back. None skips a test or an audit, moves the queue, or changes memory or CPU. The most each may be is
+`scheduler.build_settings_max` (live, changed only in the settings: `more_minutes` 30, 0-120; `extra_tries` 2, 0-10;
+`early_audit` true; `build_alone` true); a higher value is refused, and a maximum lowered later cuts the next job's. The
+job record, the progress view and the Builds dashboard row carry `build_settings` with the reason; the monitor line
+names them. The Builds page does not draw them yet, and in-app agents have no action for them.
+
 A completed release whose closeout (commit the released files, then
 `release_claims` with that commit) failed keeps its claims so `abandon` can
 retry the closeout. One that a broker restart cut off (no result on the receipt) is finished once at the next start
@@ -3760,6 +3805,35 @@ A check request is answered from what the broker already knows (`scheduler.check
   filter that names nothing but "tests" (`broad_test_filter`), Rust changed and the task has no finished compile yet, or the
   change touches `split_areas` or more separate module crates, page folders or abilities. The last two are shown once per
   task. A hint never changes, delays or refuses the check. The wording is in `host.py`; the user approves each change to it.
+- **More time** (`more_time_percent`, `Runner.more_time`): a check, or a release's page test run, that reaches its time limit
+  and printed something in the last 180 seconds goes on once for that share of the limit. The job keeps it in `more_time`. A silent
+  run stops at its limit as before. A run on the sidekick keeps the limit it was sent with.
+
+### Affected tests
+
+An unfiltered `check=test` runs only the test programs its change can affect (`scheduler.check_reactions.affected_tests`,
+default `true`, live; `false` runs the full suite). A release, a merged build and the ahead-of-time checks always run
+the full suite, so nothing goes live untested. The whole workspace's test build, the documentation tests and the
+core-features and live compile checks still run in the check. How the packages are found (`Executor.affected_packages`, from Cargo's
+own metadata and the captured source):
+
+- A changed `.rs` file or crate `Cargo.toml` under `crates/`, `src/` or `tests/`: its package and every package that depends on
+  it, directly or not, through normal, development or build dependencies, or that names one of its programs.
+- Any other file (docs, configuration, pages, abilities): its own package, every package whose source (whole-line comments left out)
+  names the file or its top folder, every package that lists folders and knows where the source tree is, and everything that
+  depends on those.
+- The full suite runs when that cannot be shown: a shared build file (root `Cargo.toml`, `Cargo.lock`, root `build.rs`,
+  `Dockerfile`, `.cargo/`), a file nothing names, unreadable metadata, unknown changed files.
+
+On the 12-30 source (95 packages): a change in `engine` runs 24, in `storage` 53, in root `src/` 1; a documentation file adds up to about
+60. The top-level package depends on nearly everything and is the longest test program, so it runs almost every time.
+
+The job and the check result carry `affected_tests`: `scope` (`affected` or `full`), `packages`, `left_for_release`,
+`file_readers` (which packages can read a changed other file) or the `reason` for a full run, and the log says it in one sentence.
+Such a pass is release evidence of the compile route (`check_evidence.route: compile`, `affected_tests_only`), it is preferred
+only after a full suite, never outweighs a failure of a wider run, does not lift a `merge_strike`, and is reused only
+for the same source and the same changed files. The job that reuses it carries the first job's `affected_tests` (when that receipt
+has none, it counts as `affected`). The release's record of passed test programs never learns from it.
 
 ### Combined checks
 
@@ -3772,7 +3846,7 @@ or build_work `check` with `check=combined` and `parts=[...]`. Parts: `dependenc
 linked-context,stable-abilities`, the root without server-bins), `compile:stable` (what `rebuild --mode stable` compiles: `--workspace
 --no-default-features --features webagent-v3/live-context,webagent-v3/stable-abilities`, no `dev-boundaries`, type-checked without
 the stable profile's optimization and thin LTO), `test:<filter>` (a bounded filter as `check=test` takes it), 1-16, each once. An unfiltered suite stays its own
-`check=test` (release-grade evidence, run the way a release runs it). Needs enforced resource admission; each compile
+`check=test` ("Affected tests"). Needs enforced resource admission; each compile
 or test part gets the budget a single check of its kind gets (`check_compile_minutes`, or a shorter `timeout_seconds`, x parts, at most 3600 s).
 
 Inside the job (`Executor.combined_check`): the dependency step once; ONE `cargo test --locked --offline --no-run`
@@ -3803,6 +3877,35 @@ release runs the core check itself either way. `compile:stable` is never require
 feature set, so a break there cannot reach one; it is there to find the break before the next stable release does. `compile:live` and
 `compile:core` leave `dev-boundaries` off as well; what `compile:stable` adds is the linked ability crates together with the
 Administrator pack, the local worker and the helper binaries. Test parts are filtered, so never release evidence on their own. A newer queued combined check supersedes an older one only with the same parts.
+
+### Checks of several sessions together
+
+`scheduler.check_merge_max_members` (default 3, 1 to 6, read live; 1 is off). When a Rust check's turn comes after a
+wait and no other check could start beside it (the `max_rust_checks` or `max_phases` places are full with it), it takes
+the next waiting checks of other tasks along. A group job (`check_task: check_group`) lays the captured drafts over the
+current source one after another (`_merge_candidate`, as merged releases do), builds once, and runs each check's own
+test filters and compile parts on that build (`Executor.combined_check`). Nobody waits for a group to form.
+
+- **Who joins**: filtered `check=test`, `check=check` and `check=combined`, one per task, in queue order, 16 parts in all,
+  with the same compiler memory cap. Never: a full suite or a filter as broad as one, lints, page and Python checks, a
+  published-source check, a check held by a pause or an install, one that already failed in a group. A draft that
+  does not fit onto the others is left out for its own turn. A filtered test check that finds the sidekick free runs
+  there alone at once.
+- **Places**: every check in it stays `queued` at its own place, with `waiting_reason` "is being checked together with ...". Cancelling
+  or superseding one stops only that one; the group stops when none is left. A stop (a release needs the memory, a
+  broker install, a restart) gives all of them back to the queue and they may be grouped again. Stopped for a release, each gets
+  that stop in its own `preemptions` and waits, like a check stopped alone, until the release switches or has ended.
+- **Passed**: a check whose own parts all passed ends `completed`, after its draft and authority are compared as at the end of any check.
+  Its record says with whom: `check_group {job_id, with, inputs_sha256, parts}`, `checked_together` in the result and
+  "passed together with" in `reason`. `finish` takes it as check evidence (`check_evidence.passed_together_with`). It gets no
+  certificate for its own inputs, and the release still runs its own full tests.
+- **Failed**: a check whose parts passed still passes. A compile error ends one check only when it is certain: everything the failing
+  crates are built from is the same in the shared source as in that one draft. Every other check whose parts did not
+  pass runs alone at its own place (`check_alone`), a failed test always. `check_group_history` keeps why.
+- **Numbers**: the group is its own kind of check in the usual times. A check that ended in it counts from the group's start;
+  that is written with its final status, so its own time limit and `then_release` never see the group's longer run.
+
+Tests: `tests/test_check_groups.py`.
 
 ### Edited-waiter acquisition reconciliation
 
@@ -4315,7 +4418,7 @@ done).
 
 Lighter route (user decision 12-20): `finish --if-checked` (and build_work `finish` with `if_checked`) also
 accepts a passed default or live compile check (`check=check`) on the exact inputs; its `check_evidence.route` is
-`compile` (a full `check=test` or `ui_test` gives `test`) and the finish reply says `check_route`. Default and live
+`compile` (a full-suite `check=test` or `ui_test` gives `test`; one that ran only the affected tests gives `compile`) and the finish reply says `check_route`. Default and live
 compile checks also type-check test targets (`cargo check --tests`, about +55 s on the server; the core check is
 unchanged) and record `tests_compiled: true`; only such a check gives the compile route, and its evidence carries the
 flag. An older compile check is refused with a request to run `check=check` again (FIRST MERGE 12-20: a compile
@@ -4338,7 +4441,7 @@ check, so the compile-route limit is the larger of the two settings. Such a memb
 group's `merge_route` when it holds one, is `unchecked`, counted on its own in `merge-stats.json`.
 
 One strike (user request 12-25): when a merged build's failure is pinned on one release (`merge_blamed` on its receipt),
-the next release of the same task carries `merge_strike` and builds alone unless a full `check=test` passed on its exact
+the next release of the same task carries `merge_strike` and builds alone unless a full-suite `check=test` (not only the affected tests) passed on its exact
 inputs; a compile check is not enough. Cause: on 12-25 `designer-server`, untested on its final inputs, failed two merged
 builds in a row and delayed an innocent release each time.
 

@@ -70,7 +70,7 @@ MERGE_PER_SESSION=2
 MERGE_GROUP_OWNER="broker-merge"
 # A release carrying any of these builds alone: its own parked, retry, rebuild or decision path stays as it is.
 MERGE_BLOCKERS=("audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
-    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked")
+    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked","build_alone")
 # How the refusal of an idle task's heartbeat begins; buildctl beat() ends its loop on it.
 HEARTBEAT_ENDED="This task is no longer kept alive"
 
@@ -470,6 +470,7 @@ def audit_load(jobs,active,now):
     waits=[now-(job.get("queue_created_at")or job.get("created_at")or now)for job in jobs
            if job.get("status")=="queued"and job.get("job_id")not in active
            and(job.get("operation")in("build","build_deploy")or rust_check(job))
+           and not job.get("check_group")  # it runs with other checks now
            and not str(job.get("waiting_reason")or"").startswith("waits for the build audit")]
     return len(waits),max(waits,default=0)
 def audit_busy(settings,count,longest):

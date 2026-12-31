@@ -1116,7 +1116,7 @@ class DeployHoldTests(unittest.TestCase):
         old = {"job_id": "old", "task_id": "t", "operation": "build_deploy", "created_at": now - 50, "status": "queued",
                "audit_id": self.aid}
         self.broker.jobs, self.broker.active_jobs = {"old": old}, set()
-        place = lambda operation="build_deploy": host.Broker._audit_kept_place(self.broker, "t", operation)
+        place = lambda operation="build_deploy": {k: v for k, v in host.Broker._kept_place(self.broker, "t", operation).items() if k != "kept_place"}
         self.revise("security")
         self.assertEqual(place(), {})  # still queued
         host.Broker._audit_mark_passed(self.broker)
@@ -1128,9 +1128,9 @@ class DeployHoldTests(unittest.TestCase):
         # Sent back twice: still the first place, also after the user moved it.
         old.update(queue_key=5.0, queued_since=now - 500)
         self.assertEqual(place(), {"queue_key": 5.0, "queued_since": now - 500})
-        # Its builder's cancel, its own compile failure after a revise, a late finish or endless rounds lose it.
-        for change in ({"status": "cancelled", "ended_by_audit": None}, {"ended_by_audit": None}, {"status": "completed"},
-                       {"finished_at": now - host.AUDIT_PLACE_SECONDS - 1}, {"queued_since": now - host.AUDIT_PLACE_LIMIT - 1}):
+        # Its builder's cancel, a late finish or endless rounds lose it (its own failure: test_keep_place.py).
+        for change in ({"status": "cancelled", "ended_by_audit": None}, {"status": "completed"},
+                       {"finished_at": now - 4 * 3600 - 1}, {"queued_since": now - host.PLACE_LIMIT - 1}):
             self.broker.jobs = {"old": {**old, **change}}
             self.assertEqual(place(), {}, change)
 

@@ -515,7 +515,17 @@ def step_table(progress):
 
 def status_line(progress):
     """One line above the tables: what runs now, or what a queued job waits behind, and the time left."""
-    return status_head(progress) + ("" if progress.get("status") == "queued" else detail_clause(progress)) + audit_clause(progress)
+    return status_head(progress) + ("" if progress.get("status") == "queued" else detail_clause(progress)) + audit_clause(progress) + own_clause(progress)
+
+
+def own_clause(progress):
+    """What this build's own session set for it, and the queue place it keeps after a failure."""
+    chosen, hold = progress.get("build_settings") or {}, progress.get("place_hold") or {}
+    text = "; set by its session: " + ", ".join(k.replace("_", " ") + ("" if v is True else " " + str(v)) for k, v in chosen.items()
+                                                if k not in ("reason", "at")) + " (" + str(chosen.get("reason"))[:120] + ")" if chosen else ""
+    if progress.get("status") == "failed" and hold.get("until") and not hold.get("ended"):
+        text += "; its queue place is kept until " + time.strftime("%H:%M", time.localtime(hold["until"]))
+    return text
 
 
 def audit_clause(progress):
@@ -1056,6 +1066,14 @@ def main():
     stack_alone = commands.add_parser("stack-alone", help="release a stacked task alone: its release stops waiting for the task "
                                       "it is stacked on and applies only its own changes")
     stack_alone.add_argument("task_id")
+    settings_for = commands.add_parser("build-settings", help="settings for this task's own build only, with a reason (README "
+                                       "\"Settings for one build\"); 0 or no takes one back")
+    settings_for.add_argument("task_id")
+    settings_for.add_argument("--reason", required=True)
+    settings_for.add_argument("--more-minutes", type=int, help="added to the time limits of its checks and release")
+    settings_for.add_argument("--extra-tries", type=int, help="more failed releases that keep the queue place")
+    settings_for.add_argument("--early-audit", choices=("yes", "no"), help="start its audit once the code compiled")
+    settings_for.add_argument("--build-alone", choices=("yes", "no"), help="never merge its release with others")
     begin.add_argument("--purpose-file", help="the user's request in their own words (a file, or - for standard input); other "
                        "tasks' overlap briefs show it while this task is open")
     audit = commands.add_parser("audit", help="this operator task's build audit: verdicts, questions and missing evidence")
@@ -1323,6 +1341,10 @@ def main():
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="stack-alone":
         print(json.dumps(call("build_work",{"action":"stack_alone","task_id":args.task_id}),sort_keys=True));return 0
+    if args.command=="build-settings":
+        chosen={k:v for k,v in(("more_minutes",args.more_minutes),("extra_tries",args.extra_tries))if v is not None}
+        chosen.update({k:v=="yes"for k,v in(("early_audit",args.early_audit),("build_alone",args.build_alone))if v is not None})
+        print(json.dumps(call("build_work",{"action":"build_settings","task_id":args.task_id,"reason":args.reason,**chosen}),sort_keys=True));return 0
     if args.command=="check-release-cancel":
         print(json.dumps(call("build_work",{"action":"check_release_cancel","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="ui-waive":

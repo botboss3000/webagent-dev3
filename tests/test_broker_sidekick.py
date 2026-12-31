@@ -405,11 +405,34 @@ class PageTestTests(unittest.TestCase):
         self.assertNotIn(helper.LABEL+"="+self.JOB,create)  # a job hold's clean-up never ends a page test run
         self.assertIn(helper.READ_UI_TRACES.replace('"',""),(SERVICE/"host.py").read_text().replace('"\n                  "',"").replace('"',""))
     def test_failing_tests_and_a_taken_slot_run_here_and_pause_nothing(self):
-        self.code=1;reply,usage=self.offer();self.assertIsNone(reply);self.assertEqual(usage["reason"],"tests failed")
+        self.code=1;reply,usage=self.offer();self.assertEqual(usage["reason"],"tests failed");self.assertFalse(usage["passed"])
+        self.assertEqual((reply.exit_code,reply.ui_traces),(1,'[{"test":"t"}]'))  # the caller keeps what passed
+        self.assertEqual(list(helper.UI_RESULTS.iterdir()),[]);del reply
         import gc;gc.collect()  # the first run's process has ended on a real sidekick, and its slot with it
-        self.code=0;guard=helper.ui_slot();reply,usage=self.offer();guard.close()
+        self.code=0;guard,_,_=helper.ui_slot();reply,usage=self.offer();guard.close()
         self.assertIsNone(reply);self.assertIn("slot busy",usage["reason"]);self.assertFalse(self.w.sidekick_state().get("ui_paused_until"))
         self.assertIsNotNone(self.offer()[0])
+    def test_two_runs_share_the_sidekick_with_their_own_slot_and_files_at_once(self):
+        settings={**SETTINGS,"enabled":True,"page_tests_max":2,"page_test_files":3}
+        with unittest.mock.patch.object(self.w,"sidekick",return_value=settings):
+            guard,_,_=helper.ui_slot();reply,usage=self.offer();guard.close()
+        self.assertIsNotNone(reply);self.assertEqual(usage["files_at_once"],3)
+        create=next(a for a in self.docker if a[:2]==["docker","create"]);ran=next(a for a in self.docker if a[1]=="exec"and"--test"in a)
+        self.assertIn("--test-concurrency=3",ran);self.assertEqual(create[create.index("--memory")+1],"3g")
+        self.assertIn("broker-sidekick.ui.slot=1",create);self.assertTrue(any("source-1,dst=/candidate"in a for a in create))
+        self.assertFalse(helper.UI_SOURCE.exists())  # the other run's files are untouched
+        removed=[a for a in self.docker if a[:3]==["docker","ps","-aq"]];self.assertEqual(removed[-1][-1],"label=broker-sidekick.ui.slot=1")
+    def test_a_taken_slot_is_waited_for_only_while_this_server_is_busy(self):
+        waits=[];guard=[helper.ui_slot()[0]]
+        def wait(seconds):waits.append(seconds);guard[0].close();return False
+        self.w.runner.job_context.event=types.SimpleNamespace(wait=wait,is_set=lambda:False)
+        self.w.runner.resources=types.SimpleNamespace(load_snapshot=lambda:{"phases":["cccccccc:ui_test:1000"]})
+        self.assertIsNone(self.offer()[0]);self.assertEqual(waits,[])  # only this job's own step: it runs here at once
+        self.w.runner.resources.load_snapshot=lambda:{"phases":["dddddddd:compile_test:9000"]}
+        reply,usage=self.offer();self.assertIsNotNone(reply);self.assertEqual(waits,[10]);self.assertIn("waited_seconds",usage)
+        guard=[helper.ui_slot()[0]];self.w.runner.job_context.event.wait=lambda s:True  # cancelled while it waits
+        with self.assertRaises(PermissionError):self.offer()
+        guard[0].close()
     def test_a_fault_runs_here_and_pauses_only_page_tests(self):
         self.oom=True;reply,usage=self.offer();self.assertIsNone(reply);self.assertFalse(usage["passed"]);self.assertIn("out of memory",usage["reason"])
         self.oom=False;calls=len(self.raw);self.assertIsNone(self.offer()[0]);self.assertEqual(len(self.raw),calls)

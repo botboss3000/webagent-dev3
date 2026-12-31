@@ -32,7 +32,7 @@ INSTALLER_SOURCE=WORK/"installer-source";INSTALLER_CACHE=STATE/"installer-cache"
 LOCK=STATE/"job.lock";STATUS=STATE/"status.json";PRUNE=STATE/"prune.json";ACCEPTING=STATE/"accepting.json"
 VERSION=8
 UI_SOURCE=STATE/"ui"/"source";UI_RESULTS=STATE/"ui"/"results";UI_LOCK=STATE/"ui.lock"
-UI_TAG="broker-sidekick-ui";UI_LABEL="broker-sidekick.ui"
+UI_SLOTS=3;UI_TAG="broker-sidekick-ui";UI_LABEL="broker-sidekick.ui"
 UI_ARGUMENT=re.compile(r"--experimental-vm-modules|--test|--test-concurrency=[1-8]|--test-name-pattern=\^.{1,2000}|/candidate/v3/(?:ui|web)/[A-Za-z0-9_./@+-]{1,400}",re.S)
 READ_UI_TRACES=("const fs=require('fs');const out=[];try{for(const f of fs.readdirSync('/tmp/ui-trace'))"
     "out.push(JSON.parse(fs.readFileSync('/tmp/ui-trace/'+f,'utf8')))}catch{}process.stdout.write(JSON.stringify(out))")  # host.py's own
@@ -433,38 +433,42 @@ def run_installers(job,request,timeout):
     sys.stdout.flush();sys.exit(code)
 
 
-def ui_slot():
-    """The one page test slot, held until this process ends. Exit 4: taken (or the disk is low), so the server runs
-    these tests itself. A container left by a run that was killed is removed first."""
-    STATE.mkdir(parents=True,exist_ok=True);guard=open(UI_LOCK,"a")
-    try:fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except BlockingIOError:fail("page test slot busy",4)
+def ui_slot(count=1):
+    """A free page test slot of `count`, held until this process ends: (its lock, its number, its source folder). Exit 4:
+    all taken (or the disk is low), so the server runs these tests itself. A container left in this slot by a run that
+    was killed is removed first."""
+    STATE.mkdir(parents=True,exist_ok=True)
+    for slot in range(count):
+        guard=open(UI_LOCK if slot==0 else UI_LOCK.with_name("ui-%d.lock"%slot),"a")
+        try:fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+        except BlockingIOError:guard.close()
+    else:fail("page test slot busy",4)
     if not accepting():fail("switched off on the sidekick",4)
     if free_bytes()<settings()["min_free_bytes"]:fail("disk below the free space floor",4)
-    names=run(["docker","ps","-aq","--filter","label="+UI_LABEL]).stdout.split()
+    names=run(["docker","ps","-aq","--filter","label=%s.slot=%d"%(UI_LABEL,slot)]).stdout.split()
     if names:run(["docker","rm","-f",*names],timeout=120)
-    return guard
+    return guard,slot,UI_SOURCE if slot==0 else UI_SOURCE.with_name("source-%d"%slot)
 
 
 def cmd_load_ui_image(args):
     image,=args
     if not IMAGE.fullmatch(image):fail("image id")
-    guard=ui_slot()
+    guard,_,_=ui_slot(UI_SLOTS)
     loaded=subprocess.run(["docker","load"],stdin=sys.stdin.buffer,capture_output=True,text=True,timeout=1800)
     if loaded.returncode:fail("docker load failed: "+loaded.stderr)
     if image_present(image):keep_image(image,UI_TAG)
     print(json.dumps({"present":image_present(image)}));guard.close()
 
 
-def ui_create(name,job,image,user,files):
+def ui_create(name,job,image,user,files,slot,source):
     """The server's page test container (release.ui_test_command), kept open so its traces can be read after the run."""
-    return ["docker","create","--name",name,"--label",UI_LABEL+"="+job,"--cpu-shares","4096","--memory-swap","%dg"%files,
+    return ["docker","create","--name",name,"--label",UI_LABEL+"="+job,"--label","%s.slot=%d"%(UI_LABEL,slot),"--cpu-shares","4096","--memory-swap","%dg"%files,
         "--network","none","--init","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--user",user,
         "--memory","%dg"%files,"--pids-limit",str(256*files),"--cpus",str(files),"--shm-size","%dm"%(256*files),
         "--tmpfs","/tmp:rw,size=%dm,mode=1777"%(512*files),"--env","HOME=/tmp","--env","NODE_PATH=/opt/ui-tests/node_modules",
         "--env","PLAYWRIGHT_MODULE=/opt/ui-tests/playwright-entry.cjs","--env","CHROMIUM_PATH=/opt/ui-tests/chromium",
         "--env","BROWSER_EXECUTABLE=/opt/ui-tests/chromium","--env","NODE_OPTIONS=--require=/candidate/.ui-trace.cjs",
-        "--mount","type=bind,src=%s,dst=/candidate,readonly"%UI_SOURCE,"--workdir","/candidate/v3","--entrypoint","sleep",image,"infinity"]
+        "--mount","type=bind,src=%s,dst=/candidate,readonly"%source,"--workdir","/candidate/v3","--entrypoint","sleep",image,"infinity"]
 
 
 def ui_counters(name,root=Path("/sys/fs/cgroup")):
@@ -480,19 +484,21 @@ def ui_counters(name,root=Path("/sys/fs/cgroup")):
 
 def cmd_ui(args):
     """One page test run, args JOB RUN TIMEOUT. stdin: a JSON line {"image", "user", "files_at_once", "arguments" (node's),
-    "sha256" (of the tree)}, then a tar of the UI trees. stdout: node's output. Exit 0 passed, 1 tests failed, 4 slot
-    taken, anything else a fault of this machine. After a pass, `ui-result RUN` has the traces."""
+    "sha256" (of the tree), "slots" (runs at once, 1 when absent)}, then a tar of the UI trees. stdout: node's output. Exit 0 passed, 1 tests failed, 4 slot
+    taken, anything else a fault of this machine. After a pass or failing tests, `ui-result RUN` has the traces."""
     job,name_part,timeout=args
     if not JOB.fullmatch(job)or not re.fullmatch(r"[a-f0-9]{32}",name_part)or not timeout.isdigit():fail("ui run")
-    guard=ui_slot();request=json.loads(sys.stdin.buffer.readline(1024*1024))
+    request=json.loads(sys.stdin.buffer.readline(1024*1024));slots=request.get("slots",1)
+    if type(slots)is not int or not 1<=slots<=UI_SLOTS:fail("ui request")
+    guard,slot,source=ui_slot(slots)
     image,user,files,arguments=(request.get(k)for k in("image","user","files_at_once","arguments"))
     if(not isinstance(image,str)or not IMAGE.fullmatch(image)or not isinstance(user,str)or not re.fullmatch(r"[1-9][0-9]{2,5}:[1-9][0-9]{2,5}",user)
        or type(files)is not int or not 1<=files<=8 or not isinstance(arguments,list)or not arguments
        or not all(isinstance(a,str)and UI_ARGUMENT.fullmatch(a)and(".."not in a.split("/")or a.startswith("--"))for a in arguments)):fail("ui request")
     if not image_present(image):fail("page test image missing",3)
     keep_image(image,UI_TAG)
-    if sync_source(sys.stdin.buffer,UI_SOURCE)["sha256"]!=request.get("sha256"):fail("page test tree differs from the server's",3)
-    for folder in(UI_SOURCE,*UI_SOURCE.rglob("*")):
+    if sync_source(sys.stdin.buffer,source)["sha256"]!=request.get("sha256"):fail("page test tree differs from the server's",3)
+    for folder in(source,*source.rglob("*")):
         if folder.is_dir()and not folder.is_symlink():folder.chmod(0o755)
     UI_RESULTS.mkdir(parents=True,exist_ok=True)
     for old in UI_RESULTS.iterdir():
@@ -500,7 +506,7 @@ def cmd_ui(args):
     name="broker-sidekick-ui-"+name_part
     deadline=time.monotonic()+int(timeout);parent=os.getppid()
     try:
-        created=run(ui_create(name,job,image,user,files))
+        created=run(ui_create(name,job,image,user,files,slot,source))
         if created.returncode or run(["docker","start",name]).returncode:fail("container start failed: "+created.stderr,3)
         tests=subprocess.Popen(["docker","exec",name,"node",*arguments],stdin=subprocess.DEVNULL,stdout=sys.stdout.buffer,stderr=subprocess.STDOUT)
         while tests.poll()is None:
@@ -511,9 +517,10 @@ def cmd_ui(args):
         counters=ui_counters(name)
         if counters is None:fail("container counters unreadable",3)
         if counters["oom"]:fail("page tests ran out of memory",3)
-        if tests.returncode:sys.exit(1 if tests.returncode==1 else 3)
+        if tests.returncode not in(0,1):sys.exit(3)
         traces=run(["docker","exec",name,"node","-e",READ_UI_TRACES],timeout=30)
         write_json(UI_RESULTS/name_part,{"traces":traces.stdout if traces.returncode==0 else None,"cpu_seconds":counters["cpu_seconds"]})
+        if tests.returncode:sys.exit(1)
     finally:run(["docker","rm","-f",name],timeout=120)
     guard.close()
 

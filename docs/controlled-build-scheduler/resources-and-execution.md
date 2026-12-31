@@ -54,16 +54,39 @@ Page tests (12-30): only files without a recorded pass on identical inputs run, 
 are recorded before the next starts, so a run that reaches its time limit leaves only the rest for the next attempt. A
 test keeps its passes on the newest 12 versions of the files it reads, so a draft's check does not cost the live source
 its pass. Failing tests are named together at the end, rerun once, and any files the time limit left run after that.
+On the sidekick (`buildctl sidekick ui-on`) up to `scheduler.sidekick.page_tests_max` runs go side by side; when tests fail
+there, the files that passed count and only the rest run on this server. A check or page test run that still reports progress at its
+time limit goes on once for `scheduler.check_reactions.more_time_percent` of it.
 Details: `build-service/README.md` "Cross-release UI fixture reuse".
 
-Kept check folders (`scheduler.warm_check_targets`, default 0, at most `max_rust_checks`, live value 2):
-combined checks rename a kept Cargo target into place for their server compiles instead of compiling cold in an
-empty one (group K trial: about 150 s with one root file changed, against 223 s cold). The freshness audit accepts
-units an earlier compile of the same check built. Standalone checks, the sidekick and releases are unchanged.
+Affected tests (`scheduler.check_reactions.affected_tests`, default on, read live): an unfiltered `check=test` runs only the
+tests of packages its change can affect: those owning a changed Rust file, those whose source names a changed other file or
+its folder or lists folders, and everything depending on them. A shared build file, or a file nothing names, runs the
+full suite. The check's `affected_tests` lists what ran and what was left. A release and a merged build always run the full
+suite, and such a check counts as compile evidence only. Details: `build-service/README.md` "Affected tests".
+
+Kept check folders (`scheduler.warm_check_targets`, default 0, at most 32; the live value is in the settings file):
+combined checks, filtered test checks and `--check check` rename a kept Cargo target into place for their server
+compiles instead of compiling cold in an empty one (group K trial: about 150 s with one root file changed, against
+223 s cold). Each task keeps its own folder; a task without one starts from a copy of the most recently returned
+folder while a place is empty, else takes the one unused longest. The freshness audit accepts
+units an earlier compile of the same check built. Full test checks, lints, the sidekick and releases do not use them.
+
+Checks of several sessions together (`scheduler.check_merge_max_members`, default 3, 1 to 6, 1 is off, read live): when a Rust
+check starts after a wait and no other could start beside it, waiting checks of other tasks join it. Their drafts are
+laid over the current source, built once, and each check gets its own verdict. A pass is check evidence for `finish`,
+never a certificate for the draft alone, and the release still runs all tests. Checks a failure is not proved against run alone at
+their own queue place. Full suites and lints never join. Details: `build-service/README.md` "Checks of several sessions together".
 
 Ahead-of-time check (`scheduler.merge_precheck`, default off, live value on, read live, only while merging is on): while a Rust
 build holds the slot, the set that would start next is checked on the sidekick, or on this server while the sidekick is off (`scheduler.merge_precheck_here`, default on, live value off); a failure pinned on one member
 fails that member before the set starts, a pass enters the test-pass ledger, and a start never waits for it.
+
+A failed release (`scheduler.failed_release_hold`, live): it frees its build slot and keeps its queue place for its fix, 30 minutes
+and 3 failures in a row by default (`Broker._kept_place`). Its owner gets the error, one reminder and word of a lost place as
+waking notes. One build's owner can set more time, another try, an early audit or building alone, with a reason, within
+`scheduler.build_settings_max` (`Broker.build_settings`). Details: `build-service/README.md` "A failed release keeps its
+place" and "Settings for one build".
 
 Broker test gate: a `host_service_deploy` runs every broker test file that reaches a changed `build-service` module in
 its own phase, `broker_tests`. A passed `python_test` check of the same task on byte-identical inputs that ran every

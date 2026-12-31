@@ -2,7 +2,7 @@
 import hashlib
 import importlib.util,os,stat,tempfile,time,types,unittest,uuid,json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock,patch
 import test_admin_build as fixtures
 def module(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -2293,6 +2293,13 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             with patch.dict(fixtures.host.CONFIG["scheduler"],{"check_reactions":{"reuse_passed":False}}):
                 third=self.call("build_work",{**args,"request_id":"third-request"})
             self.assertNotEqual(third["job_id"],first["job_id"]);self.assertNotIn("reused",third)
+            # A result of only the affected tests answers while that setting is on, not once it is off.
+            end(self.broker.jobs[third["job_id"]],"completed")
+            self.broker.jobs[third["job_id"]]["affected_tests"]={"scope":"affected"}
+            self.assertTrue(self.call("build_work",{**args,"request_id":"affected-on"})["reused"])
+            with patch.dict(fixtures.host.CONFIG["scheduler"],{"check_reactions":{"affected_tests":False}}):
+                whole=self.call("build_work",{**args,"request_id":"affected-off"})
+            self.assertNotIn("reused",whole);end(self.broker.jobs[whole["job_id"]],"cancelled")
             end(self.broker.jobs[third["job_id"]],"failed")
             fourth=self.call("build_work",{**args,"request_id":"fourth-request"})
             self.assertEqual(self.broker.jobs[fourth["job_id"]]["status"],"running")
@@ -4232,6 +4239,27 @@ class LiveFileRoutingTests(unittest.TestCase):
   self.assertEqual(refusal,"Ability file is invalid: abilities/Core/demo/skills/extra.skill.md: front matter missing: the file must start with a line containing only ---")
   good="---\nid: extra\ntitle: Extra\nwhen_to_use: Use it.\ndefault_mode: on_request\n---\nBody.\n"
   self.assertIsNone(self.plan({"abilities/Core/demo/skills/extra.skill.md":good})["refusal"])
+
+class MoreTimeTests(unittest.TestCase):
+ """A run that still reports progress at its time limit goes on once (scheduler.check_reactions more_time_percent)."""
+ def run_command(self,script,percent=50,timeout=2,quiet=1.5,**job):
+  host=fixtures.host;runner=host.Runner.__new__(host.Runner);runner.cancel=fixtures.host.threading.Event();runner.secrets=[];runner.source="/"
+  job={"job_id":"1"*8+"-1111-4111-8111-"+"1"*12,"operation":"check","check_task":"test","lease_until":0,**job}
+  runner.job_context=types.SimpleNamespace(job=job,event=None,observation_scope={"phase":"test","recipe":"r","kind":"test","target":"t"})
+  config={**host.CONFIG,"scheduler":{**host.CONFIG.get("scheduler",{}),"check_reactions":{"more_time_percent":percent}}}
+  with patch.object(host,"CONFIG",config),patch.object(host,"MORE_TIME_QUIET_SECONDS",quiet),patch.object(host,"CommandObservation",MagicMock()):
+   try:return job,runner.command(["sh","-c",script],timeout=timeout)
+   except TimeoutError as error:return job,error
+ def test_progress_at_the_limit_earns_one_extension(self):
+  job,result=self.run_command("for i in 1 2 3 4 5;do echo $i;sleep .5;done",percent=100)
+  self.assertEqual("1\n2\n3\n4\n5\n",result);self.assertEqual((2,2),(job["more_time"]["seconds"],job["more_time"]["after_seconds"]))
+  self.assertGreater(job["lease_until"],0)
+  job,result=self.run_command("while :;do echo x;sleep .2;done",timeout=1)  # once only
+  self.assertIsInstance(result,TimeoutError);self.assertIn("after 2s",str(result));self.assertEqual(1,job["more_time"]["seconds"])
+ def test_a_silent_run_a_release_compile_and_the_setting_off_stop_at_the_limit(self):
+  for script,percent,extra in(("echo x;exec sleep 9",50,{}),("while :;do echo x;sleep .2;done",0,{}),("while :;do echo x;sleep .2;done",50,{"operation":"build_deploy","phase":"testing"})):
+   job,result=self.run_command(script,percent,1,.5,**extra)
+   self.assertIsInstance(result,TimeoutError);self.assertNotIn("more_time",job)
 
 class CommandObservationTests(unittest.TestCase):
  def test_stream_redaction_all_byte_boundaries(self):

@@ -205,6 +205,7 @@ UI_TEST_EVIDENCE_KEEP = 4096
 UI_TRACES_PER_TEST = 12
 UI_TRACE_KEEP = 6144
 # Page-test files per container run. The passes of a finished run are kept, so a time-out only leaves the rest.
+MORE_TIME_QUIET_SECONDS = 180  # a run silent for longer than this at its time limit is not progressing (Runner.more_time)
 UI_TEST_BATCH = 40
 # Part of every reuse key beside the container command and the tracer: raise it when what the container sees
 # (release.ui_test_mount) or what counts as a pass (Runner.validate_selected_tests) changes.
@@ -392,10 +393,29 @@ BUILD_AUDITOR="build_auditor"
 AUDIT_RELEASED=("deployed","postbuilding","second_review","complete")
 # A pass sent again sooner than this came from the same model step, before any tool result.
 AUDIT_CONFIRM_SECONDS=5
-# A release sent back by its audit keeps its place in the queue when it is finished again within this time.
-# and at most AUDIT_PLACE_LIMIT after it first queued, whatever the number of rounds.
-AUDIT_PLACE_SECONDS=4*3600
-AUDIT_PLACE_LIMIT=8*3600
+# A release that failed or was sent back keeps its queue place for its fix (scheduler.failed_release_hold), at most this
+# long after it first queued, whatever the number of rounds.
+PLACE_LIMIT=8*3600
+def policy_group(name):
+    """A group of scheduler settings as it is now: the installation's values over the reviewed defaults."""
+    policy=CONFIG.get("scheduler",{}).get(name)
+    return{**_config_module.scheduler_defaults()[name],**(policy if isinstance(policy,dict)else{})}
+def more_seconds(job):
+    """Extra time the owner gave this one build (README "Settings for one build")."""
+    return 60*int(((job or{}).get("build_settings")or{}).get("more_minutes")or 0)
+def held_place(job):
+    """The queue place a release keeps for its fix (README "A failed release keeps its place"): {until, tries_left}, or
+    why it has none. Only a release that failed on its own or was sent back, before any deployment effect."""
+    if(not job or job.get("operation")not in RELEASE_OPERATIONS or job.get("status")!="failed"or job.get("effects_started")
+       or job.get("cancel_request")or job.get("revoked")):return"no failed release"
+    settings=policy_group("failed_release_hold");since=job.get("queued_since")or job.get("created_at")or 0
+    minutes=settings["audit_hold_minutes"if job.get("ended_by_audit")else"hold_minutes"]
+    until=min((job.get("finished_at")or 0)+60*minutes,since+PLACE_LIMIT)
+    # Fixes asked for by the audit are not counted as tries, as before.
+    left=settings["tries"]+int((job.get("build_settings")or{}).get("extra_tries")or 0)-((job.get("kept_place")or{}).get("tries")or 0)
+    if not job.get("ended_by_audit")and left<=0:return"its tries are used up"
+    if not minutes or time.time()>=until:return"the hold time ended"
+    return{"until":until,"tries_left":left}
 # Report-only auditors running at once; the others wait their turn, up to REPORT_WAIT_SECONDS, so a burst of releases
 # never takes the app's run slots (about 20 runs at once starved its database, 11-21).
 REPORT_AUDITORS=2
@@ -3190,6 +3210,18 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def disk_finish(self,name,measured_bytes=0):
         """Release exact phase demand; output footprints conservatively calibrate the same recipe."""
         if getattr(self,"retention_enabled",False):return self.resource_request({"operation":"disk_finish","container":name,"measured_bytes":measured_bytes})
+    def more_time(self,job,timeout,last_output):
+        """Extra seconds, once per job, for a check or page test run that reaches its time limit while it still reports
+        progress (scheduler.check_reactions more_time_percent of that limit, 0 = off); else 0. Kept in job["more_time"]."""
+        if not job or job.get("revoked")or job.get("more_time")or not(job.get("operation")=="check"or job.get("phase")=="frontend_tests"):return 0
+        percent=Broker._check_reactions()["more_time_percent"]
+        if not percent or time.monotonic()-last_output>MORE_TIME_QUIET_SECONDS:return 0
+        extra=max(1,int(timeout*percent/100))
+        job["more_time"]={"seconds":extra,"after_seconds":int(timeout),"phase":job.get("phase"),"reason":"still reporting progress at its time limit"}
+        if "lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+extra+120)
+        if hasattr(self.job_context,"uncounted"):self.job_context.uncounted+=extra
+        getattr(self,"resource_progress",lambda _:None)(job)
+        return extra
     def command(self, argv, stdin=None, timeout=3600, output_file=None, private_raw=False, errors_file=None):
         # errors_file keeps error output out of output_file; its text is in the failure as usual.
         # Explicit arguments only; the model never supplies argv. Environment
@@ -3238,6 +3270,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             writer = threading.Thread(target=feed, daemon=True)
             writer.start()
             deadline = time.monotonic() + timeout
+            last_output = time.monotonic()
             import select
             try:
                 while True:
@@ -3252,6 +3285,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         raise error
                     phase=getattr(self.job_context,"phase_container",None)
                     paused=self.resources.elapsed_pause(phase)if phase and hasattr(self,"resources")else 0
+                    if time.monotonic() > deadline+paused and (extra := self.more_time(job, timeout, last_output) if observer is not None else 0):
+                        timeout += extra; deadline += extra
                     if time.monotonic() > deadline+paused:
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
@@ -3274,6 +3309,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         data = os.read(proc.stdout.fileno(), 65536)
                         if not data:
                             break
+                        last_output = time.monotonic()
                         if output_file is not None:
                             output_file.write(data)
                         else:
@@ -3586,8 +3622,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         release.write_source_receipt(destination,job_id,context_digest(blob)[0])
         return destination
 
-    def index_command(self,arguments,timeout=120,kind="ui_test",traces=False):
+    def index_command(self,arguments,timeout=120,kind="ui_test",traces=False,elsewhere=True):
         """Run UI tests in a measured, attributable, bounded container.
+
+        With traces and elsewhere the sidekick is asked first. Tests that fail there raise its error with
+        ran_elsewhere set: the caller keeps the files that passed and runs the rest here (elsewhere=False).
 
         With traces, return (output, fixture read traces or None); traces need the measured container."""
         resources=getattr(self,"resources",None)
@@ -3600,14 +3639,16 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if kind!="ui_test"or arguments[entry+1]!="node":raise ValueError("Fixed protected verification recipe required")
         phase="ui_test"
         image=arguments[entry+2];program=arguments[entry+3:]
-        if traces:
+        if traces and elsewhere:
             # A sidekick attempt does not use up the lease: the run here gets the time that was left before it.
             lease_left=job["lease_until"]-time.time()if "lease_until"in job else None
             attempt=time.monotonic()
             remote=self.executor.sidekick_ui(job,arguments,timeout)
-            if remote is not None:return remote
+            failed=isinstance(remote,Exception)
+            if remote is not None and not failed:return remote
             if lease_left is not None and not job.get("revoked"):job["lease_until"]=max(job["lease_until"],time.time()+lease_left)
             self.job_context.uncounted=getattr(self.job_context,"uncounted",0.0)+time.monotonic()-attempt
+            if failed:remote.ran_elsewhere=True;raise remote
         name="webagent-build-"+CONFIG["instance"]+"-"+uuid.UUID(job["job_id"]).hex+"-"+phase+"-"+uuid.uuid4().hex[:8]
         cpus=arguments[arguments.index("--cpus")+1]if "--cpus"in arguments else"1"
         # A parallel run's memory is measured apart from serial runs (serial keeps its existing profile).
@@ -4110,7 +4151,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             waived_ids={(w["test"],w["name"])for w in waivers}
             # One time limit for all runs together. It moves later only by what index_command says did not count: a wait
             # for room, or a sidekick attempt without a result. Never by the lease, which the app renews on its own.
-            limit=self.ui_test_timeout(pending);deadline=time.monotonic()+limit
+            more=more_seconds(job);limit=self.ui_test_timeout(pending)+more;deadline=time.monotonic()+limit
             try:
                 for start in range(0,len(pending),UI_TEST_BATCH):
                     batch=pending[start:start+UI_TEST_BATCH];left=deadline-time.monotonic()
@@ -4118,8 +4159,20 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     try:
                         if start and left<30:
                             raise TimeoutError("fixed build task timeout after %ds; stage %s"%(limit,(job or {}).get("phase")or"ui_test"))
-                        try:reply=self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,batch,concurrency),
-                            timeout=min(self.ui_test_timeout(batch),left)if start else self.ui_test_timeout(batch),kind="ui_test",traces=True)
+                        def run(files,**where):
+                            left=deadline+self.job_context.uncounted-time.monotonic()
+                            return self.index_command(release.ui_test_command(mount,image,CONFIG["app_uid"],CONFIG["app_gid"],names,files,concurrency),
+                                timeout=min(self.ui_test_timeout(files)+more,max(30,left))if start else self.ui_test_timeout(files)+more,kind="ui_test",traces=True,**where)
+                        try:
+                            try:reply=run(batch)
+                            except RuntimeError as error:
+                                if not getattr(error,"ran_elsewhere",False):raise
+                                # Tests failed on the sidekick: the files that passed there count, only the rest run here.
+                                there={f for f,_ in ui_publication_module.failing_tests(str(error))}
+                                if there and not probe and not names and Runner.ui_summary_complete(str(error)):
+                                    settle([t for t in batch if t not in there],getattr(error,"ui_traces",None),set(),True)
+                                    batch=[t for t in batch if fixtures[t]["status"]!="passed"]
+                                reply=run(batch,elsewhere=False)
                         finally:
                             deadline+=self.job_context.uncounted
                     except TimeoutError as error:
@@ -6547,6 +6600,14 @@ class Broker:
                         self.resources.release_dead(job["job_id"], "Early release job ended by a broker restart; its containers were removed")
                     job.update(status="cancelled", phase="finished", finished_at=time.time(),
                                reason="broker restarted; an ahead-of-time check is never replayed")
+                    self._save(job)
+                    continue
+                if job.get("check_task") == "check_group" and job["status"] in ("queued", "running"):
+                    # Its members are still queued at their own places; their claims on it end with it (_check_group_of).
+                    if self._remove_job_containers(job["job_id"]):
+                        self.resources.release_dead(job["job_id"], "Checks run together ended by a broker restart; the containers were removed")
+                    job.update(status="cancelled", phase="finished", finished_at=time.time(),
+                               reason="broker restarted; the checks in it kept their queue places and start again")
                     self._save(job)
                     continue
                 if job.get("merge_members") and job["status"] in ("queued", "running") and not job.get("effects_started"):
@@ -9117,7 +9178,8 @@ class Broker:
                     reason = "the check's lease lapsed (its session stopped renewing it)"
                 # A page test check has no time limit of its own: its lease covers its runs, here and on the sidekick.
                 elif (job.get("status") == "running" and job.get("started_at") and job.get("check_task") != "ui_test"
-                      and now > job["started_at"] + job.get("check_timeout", 600)
+                      and now > job["started_at"] + job.get("check_timeout", 600) + more_seconds(job)
+                      + (job.get("more_time") or {}).get("seconds", 0)
                       + job.get("admission_wait_seconds", 0) + THEN_RELEASE_GRACE_SECONDS):
                     reason = "the check ran past its own time limit"
                 else:
@@ -10249,7 +10311,7 @@ class Broker:
             timeout = job.get("check_timeout") or max(60, int(job.get("lease_until", 0) - job.get("created_at", 0)) - 120)
         job["revoked"] = False
         # Keeps the queue lease it was given (QUEUED_CHECK_SECONDS for local callers); the run window starts at start.
-        job["lease_until"] = max(job.get("lease_until", 0), time.time() + (UI_TEST_SECONDS if task == "ui_test" else timeout) + 120)
+        job["lease_until"] = max(job.get("lease_until", 0), time.time() + (UI_TEST_SECONDS if task == "ui_test" else timeout) + more_seconds(job) + 120)
         event = self.job_cancellations.setdefault(job["job_id"], threading.Event())
         self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
         self._save(job)
@@ -10792,6 +10854,7 @@ class Broker:
                     view["phase_history"] = job.get("phase_history", [])[-32:]
                     if job.get("audit_timing"):
                         view["audit_timing"] = dict(job["audit_timing"])
+                    view.update({key: dict(job[key]) for key in self.BUILD_VIEW if job.get(key)})
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
                         view["waiting_checked_at"] = job.get("waiting_checked_at")
@@ -10983,6 +11046,7 @@ class Broker:
         the broker lock; page reads such as the Builds dashboard no longer run it on every call."""
         with self.lock:
             self.scheduler.housekeeping()
+        self._place_holds()
 
     # Prepare a release's start outside the broker lock (#468). Tests that need a start in the same call switch it off.
     prepare_starts = True
@@ -11178,8 +11242,9 @@ class Broker:
         held=bool(self._show_queue_hold())
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:
             owners=self._install_owner_times();full="waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"]
+            self._check_group_sweep()
             for job in self.jobs.values():
-                if job["status"]!="queued" or job["job_id"] in self.active_jobs or held:continue
+                if job["status"]!="queued" or job["job_id"] in self.active_jobs or held or self._check_group_of(job):continue
                 if job["operation"]=="check":
                     # A check names its install hold, else the full slots: an ended hold's text must not stay (#411,
                     # 12-23: 33257171 kept "held by the broker install" while every slot was in use).
@@ -11202,7 +11267,9 @@ class Broker:
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
         reserved=set()
         wants=None  # (running jobs, whether a release is due) for the release_slots rule below
+        self._check_group_sweep()
         for job in pending:
+            if self._check_group_of(job):continue  # runs with other checks now (README "Checks of several sessions together")
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
             # A restart still requeues a running check, but no new one starts while an install is pending or drains.
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
@@ -11210,7 +11277,7 @@ class Broker:
                 if reason:
                     job["waiting_reason"]=reason;continue
                 # The hold is over: its text must not outlive it (the Steward reads it as a current wait).
-                job.pop("waiting_reason",None)
+                waited=job.pop("waiting_reason",None)
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
@@ -11225,6 +11292,9 @@ class Broker:
                 if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                     # Its wait has a name too, e.g. the Rust check pool (max_rust_checks) in use.
                     job["waiting_reason"]=self._scope_reason(job,pending);continue
+                if waited and self._check_group_start(job,pending):
+                    if len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
+                    continue
                 call=self.check_runs.pop(job["job_id"])
                 self.active_jobs.add(job["job_id"]);self.active=next(iter(self.active_jobs),None)
                 job.update(status="running",phase="checking_source",started_at=time.time())
@@ -12182,7 +12252,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -12971,9 +13041,8 @@ class Broker:
         merged, union, base_entries = live, set(), release.entries(live, context_digest)
         current, seen, live_files = checkout, set(), release.entries(live, context_digest)
         for member in members:
-            folder = self.state / member["job_id"]
-            own_base = (folder / "base.tar").read_bytes()
-            merged, paths = release.candidate(own_base, (folder / "task.tar").read_bytes(), merged, context_digest,
+            own_base, own_task = self._merge_sources(member)
+            merged, paths = release.candidate(own_base, own_task, merged, context_digest,
                                               allow_empty=True, checkout=current)
             # Live files (docs, config, ability Markdown and JSON) come from `checkout`: from the second member on that is
             # the merge so far, which already holds the checkout's bytes. The checkout itself undid earlier members' (#558).
@@ -13000,10 +13069,16 @@ class Broker:
         merged, union = self._docs_index_candidate(merged, sorted(union))
         return merged, union, base_entries
 
+    def _merge_sources(self, member):
+        """(base, task) archives of a member: a release's own files, or the draft a check captured (_check_group_merge)."""
+        if "sources" in member:
+            return member["sources"]
+        folder = self.state / member["job_id"]
+        return (folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes()
+
     def _merge_changed(self, member):
         """The paths a member changes against its own base."""
-        folder = self.state / member["job_id"]
-        base, task = (release.entries((folder / name).read_bytes(), context_digest) for name in ("base.tar", "task.tar"))
+        base, task = (release.entries(blob, context_digest) for blob in self._merge_sources(member))
         return {path for path in set(base) | set(task) if release.source_differs(base.get(path), task.get(path))}
 
     def _merge_complete(self, members, live, checkout, merged):
@@ -13019,8 +13094,7 @@ class Broker:
             again = release.merge_lines(base.get(path), task.get(path), files.get(path))
             return again is not None and not release.source_differs(again, files.get(path))
         for member in members:
-            folder = self.state / member["job_id"]
-            blobs = [(folder / name).read_bytes() for name in ("base.tar", "task.tar")]
+            blobs = self._merge_sources(member)
             alone, paths = release.candidate(*blobs, live, context_digest, allow_empty=True, checkout=checkout)
             own = release.entries(alone, context_digest)
             lost = [path for path in paths if path not in skip and release.source_differs(own.get(path), files.get(path))]
@@ -13073,6 +13147,286 @@ class Broker:
     # the exact set; one applies only when live source equals its base. Stale or inconclusive verdicts never apply.
     PRECHECK_SECONDS = 30
     PRECHECK_VERDICTS = 32
+    # ---- Checks of several sessions together (README "Checks of several sessions together") ------------------------
+    # The members stay queued at their own places while one group job (check_task "check_group") runs, so a restart, a
+    # stop for a release or a failure costs nobody their turn. Only a decided verdict ends a member (_execute_check).
+
+    def _check_group_of(self, job):
+        """The running group a queued check is in, else None; a claim whose group has ended is dropped here."""
+        mine = job.get("check_group")
+        if not mine or job.get("status") != "queued":
+            return None
+        group = self.jobs.get(mine["job_id"])
+        if group is not None and group.get("status") == "running" and mine["job_id"] in self.active_jobs:
+            return group
+        self._check_group_free(job, "the shared check ended without a result")
+        return None
+
+    def _check_group_free(self, job, reason, alone=False):
+        """Back to its own turn. alone: it does not join another group."""
+        mine = job.pop("check_group", None)
+        if mine:
+            job.setdefault("check_group_history", []).append({**mine, "ended": reason[:300], "runs_alone": alone})
+            del job["check_group_history"][:-5]
+        if alone:
+            job["check_alone"] = True
+        job.pop("waiting_reason", None)
+        self._save(job)
+
+    def _check_group_sweep(self):
+        """Stop a group none of whose members waits for it any more (all cancelled or superseded)."""
+        for key in list(self.active_jobs):
+            group = self.jobs.get(key) or {}
+            if group.get("check_task") == "check_group" and group.get("status") == "running" and not any(
+                    self._check_group_of(self.jobs[m]) is group for m in group["check_group_members"] if m in self.jobs):
+                self.job_cancellations.setdefault(key, threading.Event()).set()
+
+    @staticmethod
+    def _check_group_parts(job):
+        """What a check asks for as parts of a combined check, or None when it must run on its own: full suites (also a
+        filter as broad as one), lints and every kind that compiles no Rust."""
+        kind, name = job.get("check_task"), job.get("test_filter")
+        if job.get("operation") != "check" or job.get("check_source") == "published":
+            return None
+        parts = (["test:" + name] if kind == "test" and name else ["compile:" + (job.get("feature_profile") or "default")]
+                 if kind == "check" else list(job.get("check_parts") or ()) if kind == "combined" else [])
+        if not parts or any(part.startswith("test:") and broad_test_filter(part[5:]) for part in parts):
+            return None
+        return parts
+
+    def _check_group_start(self, head, pending):
+        """Start head together with checks that wait behind it, when none of them could start beside it. True when a group
+        started. Chosen by the records only; the drafts are merged off the lock (_check_group_run). Caller holds self.lock."""
+        size = (self._merge_settings() or {}).get("check_merge_max_members", 3)
+        mine = self._check_group_parts(head)
+        if (type(size) is not int or size < 2 or mine is None or head.get("check_alone") or self.scheduler.mode != "enforce"
+                or not self.resources.enabled or self._authority_ended(head) or self._sidekick_takes(head)):
+            return False
+        active = [self.jobs[key] for key in self.active_jobs if key in self.jobs]
+        policy = CONFIG["scheduler"]
+        if (sum(map(scheduler_module.rust_check, active)) + 1 < policy.get("max_rust_checks", 4)
+                and len(self.active_jobs) + 1 < policy["max_phases"]):
+            return False  # the next check has a place of its own
+        members, parts = [head], list(mine)
+        for job in pending:
+            if len(members) >= size:
+                break
+            theirs = self._check_group_parts(job) if job is not head and job.get("status") == "queued" else None
+            if (theirs is None or job.get("check_alone") or job["job_id"] in self.active_jobs or self._check_group_of(job)
+                    or job.get("task_id") in {m.get("task_id") for m in members}
+                    or job.get("compiler_memory_cap") != head.get("compiler_memory_cap")
+                    or len({*parts, *theirs}) > executor_module.COMBINED_PARTS_LIMIT or self._check_held(job)):
+                continue
+            if job["job_id"] not in self.check_runs and not self._restore_queued_check(job):
+                continue
+            try:
+                self._lease(job)
+            except (ValueError, PermissionError):
+                continue  # ended, with its own reason, at its own turn
+            members.append(job)
+            parts += [part for part in theirs if part not in parts]
+        if len(members) < 2:
+            return False
+        now, identity, event = time.time(), str(uuid.uuid4()), threading.Event()
+        timeout = min(3600, sum(self.check_runs[m["job_id"]][6] for m in members))
+        group = {"job_id": identity, "request_key": "check-group-" + identity, "operation": "check", "check_task": "check_group",
+                 "status": "running", "phase": "checking_source", "created_at": now, "started_at": now, "task_id": None,
+                 "user_id": scheduler_module.MERGE_GROUP_OWNER, "workspace": scheduler_module.MERGE_GROUP_OWNER,
+                 "isolated": False, "images": {}, "log": "", "lease_until": now + 2 * timeout + 600, "access_fingerprint": "0" * 64,
+                 "revoked": False, "phase_history": [{"phase": "checking_source", "at": now}], "check_timeout": timeout,
+                 "compiler_memory_cap": head.get("compiler_memory_cap"),
+                 # The download step only when every member may run it itself.
+                 "dependency_fetch_allowed": all(m.get("dependency_fetch_allowed") for m in members),
+                 "check_group_members": [m["job_id"] for m in members],
+                 "summary": "Checks of %d tasks on one build: %s" % (len(members), ", ".join(str(m.get("task_id")) for m in members))}
+        for member in members:
+            others = [str(m.get("task_id")) for m in members if m is not member]
+            member["check_group"] = {"job_id": identity, "with": others, "started_at": now}
+            member["waiting_reason"] = "is being checked together with %s (job %s)" % (", ".join(others), identity[:8])
+            self._save(member)
+        self.jobs[identity] = group
+        self.requests[group["request_key"]] = identity
+        self.job_cancellations[identity] = event
+        self.active_jobs.add(identity)
+        self.active = next(iter(self.active_jobs), None)
+        self._save(group)
+        self.pool.submit(self._check_group_run, group, [(m, self.check_runs[m["job_id"]]) for m in members], timeout, event)
+        return True
+
+    def _sidekick_takes(self, job):
+        """A filtered test check that finds the sidekick free runs there at once, on its warm folder: faster alone."""
+        executor = getattr(self.runner, "executor", None)
+        if job.get("check_task") != "test" or not hasattr(executor, "tests_for_sidekick"):
+            return False
+        if any((other.get("sidekick") or {}).get("decision") == "started" and other.get("status") == "running"
+               for other in self.jobs.values()):
+            return False
+        try:
+            return bool(executor.tests_for_sidekick({"job_id": job["job_id"], "task_id": job.get("task_id")}))
+        except Exception:  # noqa: BLE001 - only a choice of order
+            return False
+
+    def _check_group_merge(self, members):
+        """(members that fit, merged source): each captured draft laid over the current source and the drafts before it.
+        A draft that conflicts is left out for its own turn. members: records with their sources."""
+        live, checkout = self._current_release_blob(), self._checkout_live()
+        with contextlib.suppress(Exception):
+            return members, self._merge_candidate(members, live, checkout)[0]
+        fitting, merged = [], None
+        for member in members:
+            try:
+                merged = self._merge_candidate([*fitting, member], live, checkout)[0]
+                fitting.append(member)
+            except Exception:  # noqa: BLE001 - a conflict (or anything else) leaves only this draft out
+                continue
+        return fitting, merged
+
+    def _check_group_run(self, group, calls, timeout, event):
+        """Merge the drafts, run every member's parts on one build, then give each member its own verdict or its turn."""
+        fitting, merged, decided, error, stopped = [], None, False, None, False
+        members = []
+        try:
+            for job, call in calls:
+                members.append({"job_id": job["job_id"], "task_id": job.get("task_id"), "parts": self._check_group_parts(job),
+                                "sources": ((call[2] / "baseline.tar").read_bytes(), call[3])})
+            fitting, merged = self._check_group_merge(members)
+            if len(fitting) < 2:
+                raise ValueError("the drafts do not fit together")
+            with self.lock:
+                self._lease(group)
+                if event.is_set():
+                    raise PermissionError("stopped before it started")
+                group["inputs_sha256"] = context_digest(merged)[0]
+                group["check_parts"] = list(dict.fromkeys(part for m in fitting for part in m["parts"]))
+                kept = [m["job_id"] for m in fitting]
+                for job, _call in calls:
+                    if self._check_group_of(job) is not group:
+                        continue
+                    if job["job_id"] not in kept:
+                        self._check_group_free(job, "its draft does not fit onto the others", alone=True)
+                    else:
+                        job["check_group"].update(inputs_sha256=group["inputs_sha256"],
+                                                  **{"with": [str(m["task_id"]) for m in fitting if m["job_id"] != job["job_id"]]})
+                        self._save(job)
+                group["check_group_members"] = kept
+                self._save(group)
+                if len(kept) < len(calls):
+                    self._start_next()
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job, self.runner.job_context.event = group, event
+            log = self.runner.executor.check(group, merged, "combined", timeout, lambda path, blob: release.extract(path, blob, context_digest))
+            decided = True
+        except PermissionError as caught:
+            error, stopped, log = caught, True, ""
+        except Exception as caught:  # noqa: BLE001 - judged per member below
+            # Only the run that finished every part it could says which passed (combined_check).
+            error, decided = caught, getattr(caught, "parts_decided", False) is True
+            stopped, log = event.is_set(), str(caught)
+        finally:
+            if hasattr(self.runner, "job_context"):
+                self.runner.job_context.job = self.runner.job_context.event = None
+        blamed, excerpt = None, ""
+        if decided and error is not None and not stopped:
+            with contextlib.suppress(Exception):
+                blamed, excerpt = self._check_group_pinned(fitting, merged, str(error))
+        rows = {row["part"]: row for row in group.get("check_parts_result") or ()} if decided else {}
+        reason = ("stopped: " if stopped else "the shared run failed: ") + scrub(str(error), self.runner.secrets)[-200:]
+        ended, report = [], []
+        with self.lock:
+            stopped_for = group.pop("preempt_requeue", None) if stopped else None
+            for job, call in calls:
+                member = next((m for m in fitting if m["job_id"] == job["job_id"]), None)
+                if member is None or self._check_group_of(job) is not group:
+                    continue  # cancelled, superseded or given back meanwhile
+                mine = [rows[part] for part in member["parts"] if part in rows]
+                passed = decided and len(mine) == len(member["parts"]) and all(r["status"] in ("passed", "reused") for r in mine)
+                if self.check_runs.get(job["job_id"]) is not call:
+                    self._check_group_free(job, "its draft moved meanwhile")
+                elif not passed and job["job_id"] != blamed:
+                    # A stop says nothing about the change; anything else that was not proved is answered by its own run.
+                    self._check_group_free(job, reason, alone=not stopped or bool(group.get("cancel_request")))
+                else:
+                    self.check_runs.pop(job["job_id"])
+                    self.active_jobs.add(job["job_id"])
+                    # Its own share of the output only: the rest may name another session's files.
+                    mine = [r if r["status"] in ("passed", "reused") else {**r, "reason": "see the log"} for r in mine]
+                    job["check_group"].update(outcome="passed" if passed else "failed", parts=[dict(r) for r in mine])
+                    job.pop("waiting_reason", None)
+                    # Its own clock starts here: the shared run's start is written with the final status, so its release
+                    # is not ended as "past its time limit" meanwhile.
+                    job.update(status="running", phase="checking_source", started_at=time.time())
+                    ended.append((job, call, mine, None if passed else excerpt))
+                    report.append("%s %s" % (job.get("task_id"), "passed" if passed else "failed"))
+                    continue
+                if stopped_for:
+                    # As for a check stopped alone (#422): started again at once, the same release would stop it again.
+                    job.setdefault("preemptions", []).append({**stopped_for, "phase": group.get("phase")})
+                    self._save(job)
+                if self.jobs[job["job_id"]].get("status") == "queued":
+                    report.append("%s gets its own turn" % job.get("task_id"))
+            now = time.time()
+            group.update(status="cancelled" if stopped else "completed" if error is None else "failed", phase="finished", finished_at=now,
+                         log=scrub(log, self.runner.secrets)[-MAX_LOG:],
+                         reason=("; ".join(report) or "no check waited for it any more") + ("" if error is None else ". " + reason))
+            group.pop("preempt_requeue", None)
+            group["phase_history"].append({"phase": "finished", "at": now})
+            self.job_cancellations.pop(group["job_id"], None)
+            self.active_jobs.discard(group["job_id"])
+            self.active = next(iter(self.active_jobs), None)
+            self._save(group)
+        self._reconcile_ended(group)
+        # Outside the lock, like any other check's end: the draft is compared once more, then the result is recorded.
+        for job, call, mine, failure in ended:
+            self._execute_check(*call, together={"rows": mine, "error": failure, "started_at": group["started_at"]})
+        with self.lock:
+            self._start_next()
+
+    def _check_group_pinned(self, members, merged, text):
+        """(job ID, its share of the output) of the one member whose own check would certainly end in this compile error, else (None, ""): every file the failing crates
+        can be built from (they, what they depend on, shared and unowned files) is the same in the merged source as in
+        its own draft. A failed test is never pinned: tests may read anything."""
+        if failure_fields(RuntimeError(text)).get("failure_kind") != "compile":
+            return None, ""
+        files = release.entries(merged, context_digest)
+        crates = scheduler_module.merge_crates(files)
+        failed = scheduler_module.merge_failed_packages(text, None, crates)
+        needed, stack = set(), list(failed)
+        while stack:
+            name = stack.pop()
+            if name in crates and name not in needed:
+                needed.add(name)
+                stack.extend(crates[name]["deps"])
+        if not needed:
+            return None, ""
+        folders = sorted(((crate["dir"] + "/", name) for name, crate in crates.items()), key=lambda f: -len(f[0]))
+        def counts(path):
+            if path.startswith(("v3/docs/", "v3/web/")) or path.endswith(".md"):
+                return False
+            owner = next((name for folder, name in folders if path.startswith(folder)), None)
+            return owner in needed or owner is None or crates[owner]["dir"] == "v3" and not path.endswith(".rs")
+        same = []
+        for member in members:
+            own = release.entries(member["sources"][1], context_digest)
+            if not any(counts(path) and release.source_differs(own.get(path), files.get(path))
+                       for path in set(own) | set(files) if not release.inspection_path(path)):
+                same.append(member["job_id"])
+        if len(same) != 1:
+            return None, ""
+        hidden = [path for m in members if m["job_id"] != same[0] for path in self._merge_changed(m)]
+        return same[0], scheduler_module.merge_excerpt(text, "compile", failed, crates, hidden=hidden)
+
+    def _check_group_result(self, job, together):
+        """The log of a check that ran with others, or its failure. Never a certificate: its exact inputs were not run."""
+        rows = [dict(row) for row in together["rows"]]
+        note = "Checked together with %s on one build of all these drafts over the current source (job %s)." % (
+            ", ".join(job["check_group"]["with"]), job["check_group"]["job_id"])
+        if job["check_task"] == "combined":
+            job["check_parts_result"] = rows
+        elif job["check_task"] == "check":
+            job["tests_compiled"] = rows[0].get("tests_compiled") is True if rows else False
+        if together["error"] is not None:
+            raise RuntimeError(note + "\n" + together["error"])
+        return "\n".join([note, *("Part %s: %s" % (row["part"], row["status"]) for row in rows)]) + "\n"
 
     @staticmethod
     def _precheck_base(blob):
@@ -18010,6 +18364,8 @@ class Broker:
             settings=self._check_reactions();same=None
             if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}and source=="draft"and not then_release and not fmt_write:
                 same=self._same_check(task_id,request_signature,trusted,workspace)
+                # A result of only the affected tests does not answer once that setting is off: the full suite was asked for.
+                if same and(same.get("affected_tests")or{}).get("scope")=="affected"and not settings["affected_tests"]:same=None
                 if same and settings["reuse_passed"]and same["status"]=="completed"and same.get("check_result"):
                     return {**same["check_result"],"reused":True,"note":SAME_CHECK_HINT+" It passed as job "+same["job_id"]+"; nothing ran again."
                             +(" "+", ".join(sorted(finish_args))+" sent with it were not kept: send them with finish."if finish_args else"")}
@@ -18040,6 +18396,7 @@ class Broker:
                 "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts,"core_part_required":True}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"fmt_write":True}if fmt_write else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
+            self._apply_build_settings(item,job)
             superseded=self._take_check_place(job)
             if then_release:
                 # The caller as it is now: the broker submits the finish under exactly this identity, and only while the
@@ -18182,21 +18539,24 @@ class Broker:
         return "".join("Ability %s: %s\n"%(row["package"],"reused its verified build (unchanged inputs)"if row.get("reused")
                        else"tests passed and release build compiled")for row in outputs)
 
-    def _execute_check(self,job,item,root,blob,before,task,timeout,event):
-        """Execute a captured check outside coordination; interrupted jobs require an explicit new request."""
+    def _execute_check(self,job,item,root,blob,before,task,timeout,event,together=None):
+        """Execute a captured check outside coordination; interrupted jobs require an explicit new request. together: the
+        result it got in a run with other checks (_check_group_run); then only the draft and the authority are checked."""
         job_id=job["job_id"];task_id=job["task_id"]
         with self.lock:
             job.update(status="running",phase="checking_source",started_at=time.time());self._save(job)
+        more=more_seconds(job)if task!="test_group"else 0;timeout+=more
         try:
             self._lease(job)
             # The queue wait had its own lease; the run window starts now. It only narrows the lease, and a
             # test group keeps the one that covers every repetition.
-            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(UI_TEST_SECONDS if task=="ui_test"else timeout)+120)
+            if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(UI_TEST_SECONDS+more if task=="ui_test"else timeout)+120)
             if event.is_set():raise PermissionError("Check cancelled before execution")
             if root is not None and context_digest(swap_safe_snapshot(root,TASK_CONTEXT))[0]!=before:
                 raise ValueError("Task changed before check execution"+self._changed_since(blob,swap_safe_snapshot(root,TASK_CONTEXT)))
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=job;self.runner.job_context.event=event
-            if task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
+            if together is not None:log=self._check_group_result(job,together)
+            elif task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
             elif task=="ui_test":
                 # Same fixture run as a release's early UI tests, never followed by publication;
                 # its own fixture timeout (at most UI_TEST_SECONDS) applies, which the lease above covers.
@@ -18336,13 +18696,16 @@ class Broker:
                     status="failed";log+="Formatting was not written into the draft: "+scrub(str(error))[:300]+"\n"
             job.pop("fmt_written",None)
             if after!=before:status="stale"
-            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
+            if together is not None:job["started_at"]=together["started_at"]
+            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"+("; passed together with "+", ".join(job["check_group"]["with"])if together is not None else"")if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
             if status=="cancelled"and self._audit_sent_back(job):
                 job.update(reason=log,audit_gate=job["audit_send_back"],ended_by_audit=True)
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
             job["check_result"]={"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":job.get("feature_profile","default"),"status":status,"inputs_sha256":after,"log_excerpt":scrub(log)[-4096:],
+                **({"checked_together":{"job_id":job["check_group"]["job_id"],"with":job["check_group"]["with"]}}if together is not None else{}),
                 **({"test_group_result":job["test_group_result"]}if "test_group_result"in job else{}),
                 **({"parts":job["check_parts_result"]}if "check_parts_result"in job else{}),
+                **({"affected_tests":job["affected_tests"]}if "affected_tests"in job else{}),
                 **({"source":job["check_source"],"probe":True}if job.get("check_source")=="published" else {})}
             job.setdefault("phase_history",[]).append({"phase":"finished","at":job["finished_at"]})
             self._save(job);self.job_cancellations.pop(job_id,None)
@@ -18375,7 +18738,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","build_settings","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -19109,20 +19472,137 @@ class Broker:
         store.finish_launches(audit_id, "prebuild", "finished")
         return {"result": {**result, "cards_for_user": []}, "audit": store.snapshot(audit_id)}
 
-    def _audit_kept_place(self, task_id, operation):
-        """The queue place of a release that its audit ended (ended_by_audit, set only where the broker does so), for the job that replaces it: a requested
-        change costs the fix, not the wait already done (12-23: 26 releases started again at the back of the queue)."""
+    def _kept_place(self, task_id, operation):
+        """The queue place of a release that failed or was sent back, for the job that replaces it: a fix costs the fix,
+        not the wait already done (12-23: 26 releases started again at the back of the queue). The key stays, so whatever
+        was ahead of the old job is still ahead of the new one; until then nothing waits for the place."""
         prior = max((job for job in self.jobs.values() if job.get("task_id") == task_id
                      and job.get("operation") in RELEASE_OPERATIONS), key=lambda job: job.get("created_at") or 0, default=None)
-        if (prior is None or not prior.get("ended_by_audit") or prior.get("status") != "failed"
-                or time.time() - (prior.get("finished_at") or 0) > AUDIT_PLACE_SECONDS):
+        if not isinstance(held_place(prior), dict):
             return {}
         since = prior.get("queued_since") or prior.get("created_at") or 0
-        if time.time() - since > AUDIT_PLACE_LIMIT:
-            return {}
+        tries = (prior.get("kept_place") or {}).get("tries", 0) + (0 if prior.get("ended_by_audit") else 1)
         same_lane = (operation in HOT_OPERATIONS) == (prior.get("operation") in HOT_OPERATIONS)
         return {"queued_since": since, "queue_key": scheduler_module.queue_key(
-            prior if same_lane else {"created_at": since, "operation": operation}, HOT_OPERATIONS)}
+            prior if same_lane else {"created_at": since, "operation": operation}, HOT_OPERATIONS),
+            "kept_place": {"from": prior["job_id"], "tries": tries}}
+
+    PLACE_NOTE_SECONDS = 900  # a failure older than this when first seen (an install, a long stop) wakes nobody
+
+    def _place_holds(self):
+        """Tell each owner once that its failed release keeps its place and why it failed, once more when nobody took it
+        up, and once when the place is lost. The record is on the job (place_hold), so a restart repeats nothing. An
+        audit's findings reach the owner by the audit's own note. Runs as a release ends and on the 60 s tick."""
+        with self.lock:
+            notes, now = [], time.time()
+            for item in self.work.values():
+                failed = item.get("failed_jobs") or [None]
+                if item.get("mode") != "isolated" or item.get("status") not in ("open", "closed"):
+                    continue
+                job = self.jobs.get(item.get("job_id") if item["status"] == "closed" else failed[-1])
+                if (not job or job.get("operation") not in RELEASE_OPERATIONS or job.get("status") != "failed" or job.get("effects_started")
+                        or (job.get("place_hold") or {}).get("ended")):
+                    continue
+                hold, told, label = held_place(job), job.get("place_hold"), "Release " + job["job_id"][:8]
+                settings, age = policy_group("failed_release_hold"), now - (job.get("finished_at") or 0)
+                remind = 60 * settings["reminder_minutes"]
+                fix = "; fix it on this task (reopen, edit, finish)"
+                if told is None:
+                    if age > self.PLACE_NOTE_SECONDS or not settings["audit_hold_minutes" if job.get("ended_by_audit") else "hold_minutes"]:
+                        continue
+                    why = scrub(str(job.get("failure_line") or job.get("reason") or "no reason recorded"), self.runner.secrets)[:500]
+                    tests = ", ".join(str(name)[:80] for name in (job.get("failing_tests") or [])[:5])
+                    text = label + " failed: " + why + (". Failing tests: " + tests if tests else "")
+                    if isinstance(hold, dict):
+                        job["place_hold"] = {**hold, "told_at": now}
+                        text += (". It keeps its queue place for %d min%s; other builds go on meanwhile." % (max(1, round((hold["until"] - now) / 60)), fix))
+                    else:
+                        job["place_hold"] = {"ended": hold, "told_at": now}
+                        text += ". Its queue place is not kept: " + hold + fix + " and it queues normally."
+                    if not job.get("ended_by_audit"):
+                        notes.append((job["task_id"], text))
+                elif not isinstance(hold, dict):
+                    told.update(ended=hold)
+                    notes.append((job["task_id"], label + "'s queue place is no longer kept: " + hold + ". Its fix queues normally."))
+                else:
+                    told.update(hold)  # the settings, or another try, may have changed it
+                    if item["status"] == "closed" and remind and age >= remind and not told.get("reminded_at"):
+                        told["reminded_at"] = now
+                        notes.append((job["task_id"], "Reminder: " + label.lower() + " failed %d min ago and nobody has reopened the task. Its queue place is kept for %d min more%s."
+                                      % (age // 60, max(1, round((hold["until"] - now) / 60)), fix)))
+                    else:
+                        continue
+                self._save(job)
+        for task, text in notes:
+            self._post_note(task, "Automatic: " + text)
+
+    # What an owner may set for its own build, and nothing else (README "Settings for one build").
+    BUILD_VIEW = ("build_settings", "place_hold", "kept_place")  # what a job's reader sees of both
+    BUILD_SETTINGS = ("more_minutes", "extra_tries", "early_audit", "build_alone")
+
+    def _apply_build_settings(self, item, job):
+        """Put the task's own settings on one of its jobs, never above what the installation allows now."""
+        most, chosen = policy_group("build_settings_max"), item.get("build_settings")
+        job.pop("build_settings", None)
+        job.pop("build_alone", None)
+        if not chosen:
+            return
+        values = {key: min(chosen[key], most[key]) for key in self.BUILD_SETTINGS if chosen.get(key) and most[key]}
+        if values:
+            job["build_settings"] = {**values, "reason": chosen["reason"], "at": chosen["at"]}
+            if values.get("build_alone") and job.get("operation") == "build_deploy":
+                job["build_alone"] = True
+
+    def build_settings(self, args, trusted, workspace):
+        """The owner's settings for its own build: more time, another try, an early audit, or building alone, with a
+        reason. They never skip a test or an audit, move the queue, or give the build more memory or CPU."""
+        if set(args) - {"action", "task_id", "reason", "request_id", *self.BUILD_SETTINGS}:
+            raise ValueError("build_settings takes task_id, reason and any of " + ", ".join(self.BUILD_SETTINGS))
+        task_id, reason, asked = args.get("task_id"), args.get("reason"), {key: args[key] for key in self.BUILD_SETTINGS if key in args}
+        if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+            raise ValueError("Bounded task ID required")
+        if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 300:
+            raise ValueError("build_settings needs a reason (3-300 characters)")
+        if not asked:
+            raise ValueError("name at least one of " + ", ".join(self.BUILD_SETTINGS))
+        most = policy_group("build_settings_max")
+        for key, value in asked.items():
+            if type(value) is not type(most[key]) or value < 0:
+                raise ValueError(key + (" must be true or false" if type(most[key]) is bool else " must be a whole number from 0"))
+            if value > most[key]:
+                raise ValueError(key + " is limited to " + json.dumps(most[key]) + " here (scheduler.build_settings_max, set by an administrator)")
+        with self.lock:
+            item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
+            if not item or not self._owned(item, trusted, workspace):
+                raise ValueError("task_id not registered in this session; a build's settings are its own session's to change")
+            if item.get("mode") != "isolated" or item.get("status") not in ("open", "closed"):
+                raise ValueError("the task has no build to set anything for")
+            chosen = {**(item.get("build_settings") or {}), **asked}
+            chosen = {key: chosen[key] for key in self.BUILD_SETTINGS if chosen.get(key)}
+            if chosen:
+                item["build_settings"] = {**chosen, "reason": scrub(reason.strip(), self.runner.secrets), "at": time.time()}
+            else:
+                item.pop("build_settings", None)
+            self._save_work()
+            applied, running = [], []
+            for job in self.jobs.values():
+                if self.check_key(job) != item.get("key") or job.get("operation") not in {*RELEASE_OPERATIONS, "check"}:
+                    continue
+                failed = job["job_id"] in (item.get("job_id"), (item.get("failed_jobs") or [None])[-1]) and job.get("status") == "failed"
+                if job.get("status") == "queued" or failed:
+                    before = more_seconds(job)
+                    self._apply_build_settings(item, job)
+                    if job["status"] == "queued" and job.get("operation") == "check" and job.get("lease_until", 0) > time.time():
+                        job["lease_until"] += max(0, more_seconds(job) - before)
+                    if failed and (job.get("place_hold") or {}).get("ended") and isinstance(held_place(job), dict):
+                        job["place_hold"] = {**held_place(job), "told_at": time.time()}  # another try gave the place back
+                    self._save(job)
+                    applied.append(job["job_id"])
+                elif job.get("status") in ("running", "parked"):
+                    running.append(job["job_id"])
+        return {"task_id": task_id, "build_settings": item.get("build_settings"), "most": most, "applied_to": applied,
+                **({"unchanged_running": running} if running else {}),
+                "note": "They hold for this task's queued and next checks and release, not for one that already runs."}
 
     def _audit_install_gate(self, args, trusted):
         """Whether a broker install may go live (lifecycle.py trial asks before anything stops or drains): starts the
@@ -20200,8 +20680,7 @@ class Broker:
 
     def _audit_timing_settings(self):
         """scheduler.audit_timing as it is now: the installation's values over the reviewed defaults."""
-        policy = CONFIG.get("scheduler", {}).get("audit_timing")
-        return {**_config_module.scheduler_defaults()["audit_timing"], **(policy if isinstance(policy, dict) else {})}
+        return policy_group("audit_timing")
 
     def _audit_when(self):
         """("early" or "late", why) for an audit timed now. Every queue pass looks, so calm_minutes counts from the last
@@ -20217,6 +20696,8 @@ class Broker:
         with self.lock:
             if "audit_timing" not in job:
                 when, why = self._audit_when()
+                if (job.get("build_settings") or {}).get("early_audit"):
+                    when, why = "early", "its owner asked for it: " + job["build_settings"]["reason"]
                 if job.get("operation") == "check":
                     if not self._audit_timing_settings()["audit_checks"]:
                         when, why = "late", "checks start no audit (audit_checks is off)"
@@ -21619,6 +22100,8 @@ class Broker:
             if set(args)-{"action","task_id","task_key","reason","request_id"}:
                 raise ValueError("stack_alone takes task_id (an administrator also task_key, reason, request_id)")
             return self.stack_alone(args.get("task_id"),trusted,workspace,args.get("task_key"),args.get("reason"))
+        if name in("build_work","v3_build_work")and args.get("action")=="build_settings":
+            return self.build_settings(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check_release_cancel":
             if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
             return self.then_release_cancel(args.get("task_id"),trusted,workspace)
@@ -23054,7 +23537,9 @@ class Broker:
                            and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))]
                     if latest is not None and latest not in own:
                         own.append(latest)
-                    own.sort(key=lambda j: (rank.get(j.get("check_task"), 9), -(j.get("created_at") or 0)))
+                    # A check that ran only the affected tests stands behind a full suite or full ui_test.
+                    affected_only = lambda j: (j.get("affected_tests") or {}).get("scope") == "affected"
+                    own.sort(key=lambda j: (1.5 if affected_only(j) else rank.get(j.get("check_task"), 9), -(j.get("created_at") or 0)))
                     # A passed page-test check proves the pages, not Rust: with Rust files changed it is skipped here, so a
                     # valid compile or test check can still qualify (review 12-22).
                     own_base = (folder / "baseline.tar").read_bytes()
@@ -23114,6 +23599,8 @@ class Broker:
                                     return False
                             except TypeError:
                                 return False
+                            if affected_only(passed) and passed["affected_tests"] != failed.get("affected_tests"):
+                                return False
                             return all(wider(passed.get(key), failed.get(key))
                                        for key in ("test_filter", "python_test_selection", "ui_test_selection"))
 
@@ -23144,9 +23631,11 @@ class Broker:
                             raise first_error or ValueError("finish --if-checked refused: no check on these inputs qualifies.")
                         task_kind = check_job.get("check_task")
                         check_evidence = {"job_id": check_job["job_id"], "check_task": task_kind,
-                                          "route": "compile" if task_kind in ("check", "combined") else "test",
-                                          **({"tests_compiled": True} if task_kind in ("check", "combined") else {}),
+                                          "route": "compile" if task_kind in ("check", "combined") or affected_only(check_job) else "test",
+                                          **({"tests_compiled": True} if task_kind in ("check", "combined") or affected_only(check_job) else {}),
+                                          **({"affected_tests_only": True} if affected_only(check_job) else {}),
                                           "status": "passed", "inputs_sha256": current, "checked_inputs_sha256": check_job.get("inputs_sha256"),
+                                          **({"passed_together_with": check_job["check_group"]["with"]} if check_job.get("check_group") else {}),
                                           "selection": check_job.get("ui_test_selection") if task_kind == "ui_test" else None}
                     except ValueError as missing:
                         if strict:
@@ -23268,7 +23757,7 @@ class Broker:
                         item["audit_for"] = "release"
                         # The auditor works while the release waits its turn; a refusal here seals no job.
                         self._audit_begin(audit_id, change, current_changed, plan["operation"])
-                    kept_place = self._audit_kept_place(task_id, plan["operation"]) if audit_id and config else {}
+                    kept_place = self._kept_place(task_id, plan["operation"])
                     job_id = str(uuid.uuid4())
                     private = self.state / job_id
                     private.mkdir(mode=0o700)
@@ -23302,6 +23791,7 @@ class Broker:
                     job.update(ownership_id=item["key"],ownership_epoch=item.get("ownership_epoch"),source_generation=item.get("source_generation",0),
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
+                    self._apply_build_settings(item,job)
                     if check_evidence is not None:job["check_evidence"]=check_evidence
                     job["evidence_choice"]=evidence_choice
                     strike=scheduler_module.merge_strike(item["task_id"],list(self.jobs.values()))
@@ -23417,6 +23907,7 @@ class Broker:
                 value["progress_note"] = progress_note(job)
                 if job.get("audit_timing"):
                     value["audit_timing"] = dict(job["audit_timing"])
+                value.update({key: dict(job[key]) for key in self.BUILD_VIEW if job.get(key)})
                 if job.get("status") == "queued":
                     value["queue"] = self._queue_block(job)
                     # Why it has not started (an install hold, a gap wait, ...): the monitor's queue line shows it.
@@ -23756,14 +24247,14 @@ class Broker:
             part, why = self._gate_proof(job, targets)
             if part is None:
                 job["python_gate_choice"] = {"source": "ran", "files": len(targets), "reason": reason + "; " + why}
-                job["python_gate"] = self.python_test_check(job, Path(job["release_root"]), targets, 540, gate=True)
+                job["python_gate"] = self.python_test_check(job, Path(job["release_root"]), targets, 540 + more_seconds(job), gate=True)
             else:
                 proof = part["python_gate_proof"]
                 reused = [t for t in targets if t not in GATE_WHOLE_TREE]
                 job["python_gate_choice"] = {"source": "check_part", "job_id": part["job_id"], "files": len(reused), "inputs": proof["inputs"],
                                              "ran_again": [t for t in targets if t in GATE_WHOLE_TREE] + [t for t in proof["whole"] if t.split(".")[0] in reused]}
                 job["python_gate"] = "Reused python_test check %s for %d gate files: nothing they can read changed. " % (part["job_id"], len(reused)) \
-                    + (self.python_test_check(job, Path(job["release_root"]), targets, 540, gate=True, proof=proof)
+                    + (self.python_test_check(job, Path(job["release_root"]), targets, 540 + more_seconds(job), gate=True, proof=proof)
                        if job["python_gate_choice"]["ran_again"] else "")
             job["python_gate_choice"]["seconds"] = round(time.monotonic() - started, 1)
 
@@ -24372,6 +24863,9 @@ class Broker:
                 # The deferred draft re-merge needs no build slot (12-21: it ran inside fa5cca1b's 31 s finish_to_free, its
                 # overlap notes at 11:25:48), so it runs once the slot is free and the next job had its start.
                 self._after_publication_work(job)
+                if job["status"] == "failed":
+                    try:self._place_holds()
+                    except Exception as error:broker_log("place notes deferred: " + type(error).__name__)  # noqa: BLE001 - the 60 s tick
 
     def _check_health_and_browser(self, job):
         """The API and loop health checks, with the browser moving to the new API image beside them (B5).

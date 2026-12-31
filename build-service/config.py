@@ -49,7 +49,7 @@ def idle_sleep(policy):
   raise ValueError("Invalid scheduler policy: idle_sleep_minutes is 0 or 5-1440, idle_wake_minutes 15-1440")
  return after,longest
 # Read live at each decision (host.py Broker._merge_policy, Broker._uncertain_policy), so a live edit never needs a broker restart.
-LIVE_KEYS={"merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","early_release_work","early_release_wait_seconds","idle_sleep_minutes","idle_wake_minutes"}|UNCERTAIN_KEYS
+LIVE_KEYS={"check_merge_max_members","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","early_release_work","early_release_wait_seconds","idle_sleep_minutes","idle_wake_minutes"}|UNCERTAIN_KEYS
 # The release in the compile slot comes first (build-service/README.md "Release priority"). Three ranks in
 # Resources.rebalance_cpu while any release runs: a Rust release's phases weigh `weight`, other releases' phases
 # (UI, plugin, host) `other_release_weight`, checks their plain weight without the age bonus and at least
@@ -140,6 +140,11 @@ STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400)
 AUDIT_TIMING_MODES=("auto","early","late")
 AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"calm_minutes":(0,1440)}
 AUDIT_TIMING_SWITCHES=frozenset({"audit_checks","stop_on_send_back"})
+# The queue place a failed release keeps for its fix (README "A failed release keeps its place") and the most one build's
+# owner may set for it (README "Settings for one build"). Config: build-service/scheduler-defaults.json.
+FAILED_HOLD_LIMITS={"hold_minutes":(0,480),"audit_hold_minutes":(0,480),"reminder_minutes":(0,480),"tries":(0,20)}
+BUILD_SETTINGS_LIMITS={"more_minutes":(0,120),"extra_tries":(0,10)}
+BUILD_SETTINGS_SWITCHES=frozenset({"early_audit","build_alone"})
 # Allowed range of each install safety setting (trial_ui_fixture is a web/ or ui/ fixture path). Config: build-service/scheduler-defaults.json -> install_safety.
 INSTALL_SAFETY_LIMITS={"trial_ui_fixture":(0,0),"trial_timeout_seconds":(60,3600),"rollback_window_seconds":(600,7*86400),
  "rollback_min_tasks":(2,10),"unreleased_limit_seconds":(1800,7*86400),"decision_hold_seconds":(0,3600),
@@ -164,7 +169,7 @@ def ignored_keys(value):
 # Computed by validate() from the service and source accounts, never read from the file.
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 # Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
-SCHEDULER_KEYS=frozenset({"filtered_tests_on_sidekick","check_reactions","filtered_test_threads","queue_pause_minutes","audit_timing","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
+SCHEDULER_KEYS=frozenset({"failed_release_hold","build_settings_max","check_merge_max_members","filtered_tests_on_sidekick","check_reactions","filtered_test_threads","queue_pause_minutes","audit_timing","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
 # Unknown scheduler keys a lenient validate let through in this process (load() names them once).
 NEWER_KEYS_SEEN=set()
 def validate(value,newer_keys=()):
@@ -286,8 +291,8 @@ def validate(value,newer_keys=()):
  if type(policy.get("warm_target_in_place",False))is not bool:raise ValueError("Invalid scheduler policy: warm_target_in_place")
  if type(policy.get("warm_target_cold_rebuild_days",7))is not int or not 1<=policy.get("warm_target_cold_rebuild_days",7)<=90:raise ValueError("Invalid scheduler policy: warm_target_cold_rebuild_days")
  # Kept compile folders for checks (executor.warm_check_take): 0 (default) is off and every check compiles cold as
- # before; N keeps up to N folders, never more than checks can run at once (max_rust_checks).
- if type(policy.get("warm_check_targets",0))is not int or not 0<=policy.get("warm_check_targets",0)<=policy.get("max_rust_checks",4):raise ValueError("Invalid scheduler policy: warm_check_targets")
+ # before; N keeps up to N folders, one per recently checked task (about 2.5-4 GB each).
+ if type(policy.get("warm_check_targets",0))is not int or not 0<=policy.get("warm_check_targets",0)<=32:raise ValueError("Invalid scheduler policy: warm_check_targets")
  # README "Early release work" (trial): "off" (default), "on" (stage 1, beside a then_release check) or "stacked"
  # (stage 2, for the release queued behind a running one); a release waits at most early_release_wait_seconds for
  # a running early job on its own inputs (0: never waits).
@@ -301,14 +306,16 @@ def validate(value,newer_keys=()):
  # "remote_tests" is its name before the rename, still accepted so existing installation files load.
  for name in ("sidekick","remote_tests"):
   remote=policy.get(name,{"enabled":False})
-  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts","compile_ahead"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
+  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts","compile_ahead","page_tests_max","page_test_files","page_tests_wait_seconds"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
   # Compile ahead of the next release on the sidekick (executor.compile_ahead, host._ahead_tick): "off" (default),
   # "observe" (compile ahead and compare, never adopt) or "on" (adopt an identical-key result).
   if remote.get("compile_ahead","off")not in("off","observe","on"):raise ValueError("Invalid broker sidekick policy: compile_ahead")
   if remote["enabled"]and(not re.fullmatch(r"[A-Za-z0-9.-]{1,253}",str(remote.get("host","")))or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}",str(remote.get("user","")))
       or not all(isinstance(remote.get(k),str)and re.fullmatch(r"/etc/webagent/[A-Za-z0-9_./-]+",remote[k])and".."not in remote[k]for k in ("key","known_hosts"))):
    raise ValueError("Broker sidekick policy requires a host, a user and protected key paths under /etc/webagent")
-  for key,low,high in (("pause_seconds",60,86400),("max_failures",1,20),("release_retry_seconds",10,3600),("release_retry_attempts",1,1000)):
+  for key,low,high in (("pause_seconds",60,86400),("max_failures",1,20),("release_retry_seconds",10,3600),("release_retry_attempts",1,1000),
+      # Page tests there: runs at once, files at once in each (absent: as on this server), wait for a slot while this server is busy.
+      ("page_tests_max",1,3),("page_test_files",1,8),("page_tests_wait_seconds",0,900)):
    if key in remote and(type(remote[key])is not int or not low<=remote[key]<=high):raise ValueError("Invalid broker sidekick policy: "+key)
  # Production releases (production.py): build on the sidekick or the main server, and the
  # main-server build's CPU and memory share.
@@ -336,10 +343,20 @@ def validate(value,newer_keys=()):
  for key in AUDIT_TIMING_SWITCHES:
   if type(timing.get(key,True))is not bool:raise ValueError("Invalid audit_timing policy: "+key)
  policy["audit_timing"]=timing
+ for name,limits,switches in(("failed_release_hold",FAILED_HOLD_LIMITS,()),("build_settings_max",BUILD_SETTINGS_LIMITS,BUILD_SETTINGS_SWITCHES)):
+  group=policy.get(name,{})
+  if not isinstance(group,dict)or set(group)-set(limits)-set(switches):raise ValueError("Invalid "+name+" policy")
+  group={**scheduler_defaults()[name],**group}
+  for key,(low,high) in limits.items():
+   if type(group[key])is not int or not low<=group[key]<=high:raise ValueError("Invalid "+name+" policy: "+key)
+  for key in switches:
+   if type(group[key])is not bool:raise ValueError("Invalid "+name+" policy: "+key)
+  policy[name]=group
  reactions=policy.get("check_reactions",{})
- if not isinstance(reactions,dict)or set(reactions)-{"hints","reuse_passed","split_areas"}:raise ValueError("Invalid check_reactions policy")
+ if not isinstance(reactions,dict)or set(reactions)-{"hints","reuse_passed","affected_tests","split_areas","more_time_percent"}:raise ValueError("Invalid check_reactions policy")
  reactions={**scheduler_defaults()["check_reactions"],**reactions}
- if any(type(reactions[key])is not bool for key in("hints","reuse_passed"))or type(reactions["split_areas"])is not int or not 2<=reactions["split_areas"]<=100:
+ if any(type(reactions[key])is not bool for key in("hints","reuse_passed","affected_tests"))or type(reactions["split_areas"])is not int or not 2<=reactions["split_areas"]<=100\
+    or type(reactions["more_time_percent"])is not int or not 0<=reactions["more_time_percent"]<=100:
   raise ValueError("Invalid check_reactions policy")
  policy["check_reactions"]=reactions
  # Merged releases (build-service/README.md "Merged releases"): off unless exactly true; 1 member turns merging off too.
@@ -347,6 +364,8 @@ def validate(value,newer_keys=()):
  if type(policy.get("early_confined",False))is not bool:raise ValueError("Invalid scheduler policy: early_confined")
  if type(policy.get("merge_precheck",False))is not bool:raise ValueError("Invalid scheduler policy: merge_precheck")
  if type(policy.get("merge_same_files",True))is not bool:raise ValueError("Invalid scheduler policy: merge_same_files")
+ # README "Checks of several sessions together": the most waiting checks one build answers; 1 is off.
+ if type(policy.get("check_merge_max_members",3))is not int or not 1<=policy.get("check_merge_max_members",3)<=6:raise ValueError("Invalid scheduler policy: check_merge_max_members")
  if type(policy.get("merge_precheck_here",True))is not bool:raise ValueError("Invalid scheduler policy: merge_precheck_here")
  if type(policy.get("merge_shared_build_files",False))is not bool:raise ValueError("Invalid scheduler policy: merge_shared_build_files")
  # README "Merge wait": 0 (off) or at most 900 s a lone release may wait for a declared release-when-passed check.
@@ -454,7 +473,7 @@ ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","
  "install_release_grace_seconds","install_drain_seconds","park_after_minutes","orphan_after_seconds","closeout_grace_seconds",
  "registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","retention_days",
  "check_reactions","filtered_test_threads","queue_pause_minutes","slow_hold_seconds","slow_hold_report_gap_seconds","candidate_tasks","cancelled_draft_keep_seconds","page_release_keep_seconds",
- "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward","audit_timing",
+ "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward","audit_timing","failed_release_hold","build_settings_max",
  "install_safety","production","checks_wait_for_sidekick","checks_sidekick_wait_minutes","filtered_tests_on_sidekick"})
 # One job must see one value from start to end (thread counts are part of a kept test result's identity, the others say
 # where its compile folder comes from and goes back to): taken over at a moment when no job runs.

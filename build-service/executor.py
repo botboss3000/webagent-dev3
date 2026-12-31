@@ -151,6 +151,8 @@ SUITE_MARK="@@sidekick-step-passed "
 # passes) run one after another beside it with suite_side_threads (0 runs the suite in one lane, as before).
 # Its step is the script's last, so the pass markers and the one-rerun rule keep naming the right executable.
 SUITE_LANE_STEMS=("webagent_v3",)
+# Files every package is built from: a change to one can affect any test (affected_tests).
+SHARED_BUILD_FILES=("Cargo.toml","Cargo.lock","build.rs","Dockerfile","rust-toolchain","rust-toolchain.toml",".cargo/")
 SUITE_SIDE_THREADS=3
 # Test-skip shadow mode (README "Test-skip shadow mode"): the suite records, per test executable, which
 # workspace files it opened, checked or listed, with this LD_PRELOAD shim compiled in the test container (the
@@ -774,6 +776,8 @@ class Executor:
         """Expose bounded phase timing and current work without command text or private paths.
 
         sidekick (from sidekick_test_half) runs the container on the broker sidekick instead of here."""
+        # A release's owner may give its own build more time (README "Settings for one build"); a check's limit holds it already.
+        if job.get("operation")!="check":timeout+=60*int((job.get("build_settings")or{}).get("more_minutes")or 0)
         started=time.monotonic();wall=time.time();token=uuid.uuid4().hex;outcome="failed";report={}
         load_start=None if sidekick else self.load_snapshot()
         job["active_verification"]={"id":token,"phase":phase,"recipe":profile,"started_at":time.time()}
@@ -1132,8 +1136,10 @@ class Executor:
         return value
     def sidekick_ui(self,job,arguments,timeout):
         """One page test run (the docker arguments of release.ui_test_command) on the sidekick: (output, traces) after a
-        clean pass, else None and the caller runs the same tests here. It takes no job hold: the sidekick has a slot of
-        its own for page tests, so a run goes there beside a Rust test half, and a second one at the same time runs here.
+        clean pass; the error, with its traces in ui_traces, when tests failed (the caller keeps the files that passed and
+        runs the rest here); else None and the caller runs the same tests here. It takes no job hold: page tests have
+        slots of their own there (scheduler.sidekick page_tests_max), so a run goes there beside a Rust test half. With
+        every slot taken it waits up to page_tests_wait_seconds, but only while this server is busy with other work.
         A fault of the sidekick pauses only its page tests; failing tests and a taken slot pause nothing."""
         state=self.sidekick_state()
         settings=self.sidekick({"release_mode":job.get("release_mode")},state)
@@ -1141,7 +1147,9 @@ class Executor:
         entry=arguments.index("--entrypoint");image=arguments[entry+2]
         value=lambda flag:arguments[arguments.index(flag)+1]
         mount=Path(re.fullmatch(r"type=bind,src=([^,]+),dst=/candidate,readonly",value("--mount"))[1])
-        record={"where":"sidekick","files_at_once":int(value("--cpus")),"passed":False};started=time.monotonic()
+        program=list(arguments[entry+3:]);files=settings.get("page_test_files")or int(value("--cpus"))
+        program=["--test-concurrency=%d"%files if a.startswith("--test-concurrency=")else a for a in program]
+        record={"where":"sidekick","files_at_once":files,"passed":False};started=time.monotonic();run=None
         context=self.runner.job_context;outer=getattr(context,"observation_scope",None)
         try:
             if image not in self.sidekick_sync(settings,record).get("images",[]):
@@ -1151,10 +1159,18 @@ class Executor:
                 if saver.returncode or not loaded.get("present"):raise ValueError("Page test image transfer to the sidekick failed")
                 record["image_transferred"]=True
             tree,sha=self.sidekick_tree(mount);run=uuid.uuid4().hex
-            request=json.dumps({"image":image,"user":value("--user"),"files_at_once":record["files_at_once"],"arguments":arguments[entry+3:],"sha256":sha})
+            request=json.dumps({"image":image,"user":value("--user"),"files_at_once":files,"arguments":program,"sha256":sha,"slots":settings.get("page_tests_max",1)})
             # As in index_command: only the run before publication marks the job's progress.
             if job.get("phase")=="frontend_tests":context.observation_scope={"phase":"ui_test","recipe":"sidekick:"+image,"kind":"ui_test","target":"ui-fixtures"}
-            try:output=self.runner.command(self.sidekick_argv(settings,"ui",job["job_id"],run,str(int(timeout))),stdin=request.encode()+b"\n"+tree,timeout=int(timeout)+120)
+            give_up=time.monotonic()+settings.get("page_tests_wait_seconds",120)
+            try:
+                while True:
+                    try:output=self.runner.command(self.sidekick_argv(settings,"ui",job["job_id"],run,str(int(timeout))),stdin=request.encode()+b"\n"+tree,timeout=int(timeout)+120);break
+                    except RuntimeError as error:
+                        if getattr(error,"exit_code",None)!=4 or"slot busy"not in str(error)or time.monotonic()>=give_up or not self.server_busy(job):raise
+                        stop=getattr(context,"event",None)or threading.Event()
+                        if stop.wait(10):raise PermissionError("host job stop requested while waiting for the sidekick's page test slot")from error
+                        record["waited_seconds"]=round(time.monotonic()-started,1)
             finally:context.observation_scope=outer
             # The pass is proven here; as on the server, traces that cannot be read only forgo traced reuse.
             record["passed"]=True
@@ -1165,7 +1181,13 @@ class Executor:
             return output,result.get("traces")
         except PermissionError:raise
         except Exception as error:
-            record["reason"]="tests failed"if getattr(error,"exit_code",None)==1 else str(error)[-300:]
+            if getattr(error,"exit_code",None)==1:
+                record["reason"]="tests failed"
+                try:error.ui_traces=self.sidekick_json(settings,"ui-result",run).get("traces")
+                except PermissionError:raise
+                except Exception:error.ui_traces=None
+                return error
+            record["reason"]=str(error)[-300:]
             if self.sidekick_infrastructure(error):
                 until=time.time()+int(settings.get("pause_seconds",1800))
                 try:self.sidekick_update_state(lambda live:live.update(ui_paused_until=until,ui_last_error=str(error)[-300:]))
@@ -1174,6 +1196,10 @@ class Executor:
         finally:
             record["seconds"]=round(time.monotonic()-started,1)
             job["ui_test_usage"]=[*job.get("ui_test_usage",[]),record][-16:]
+    def server_busy(self,job):
+        """True while a step of another job runs on this server: then waiting for the sidekick beats starting here."""
+        load=getattr(getattr(self.runner,"resources",None),"load_snapshot",None)
+        return any(not str(p).startswith(str(job["job_id"])[:8])for p in((load()if load else{}).get("phases")or[]))
     @staticmethod
     def sidekick_test_failure(error):
         """The failing test names and first panic line when the error is a finished test result (not a
@@ -2444,6 +2470,10 @@ class Executor:
     def check(self,job,blob,task,timeout,extract):
         """Use the same attributable recipes for bounded foreground checks and release compilation."""
         if task=="combined":return self.combined_check(job,blob,timeout,extract)
+        try:return self.single_check(job,blob,task,timeout,extract)
+        except BaseException as error:self.warm_check_return(job,error);raise
+        finally:self.warm_check_return(job,None)
+    def single_check(self,job,blob,task,timeout,extract):
         profile=check_profile(job.get("feature_profile"));argv=None if task=="dependencies"or task in LINT_TASKS else check_argv(task,profile)
         # The executor's own hash is in every certificate binding, so a reused result was made with this same command.
         if task=="check"and profile in CHECK_TESTS_PROFILES:job["tests_compiled"]=True
@@ -2456,10 +2486,19 @@ class Executor:
         binding=None;key=None
         # fmt_write's result is the formatted text it hands back, which a reused certificate does not carry.
         if task!="dependencies"and not job.get("fmt_write"):
-            binding=self.verification_binding(job,blob,task,profile);key,cached=self.cached_check_result(binding)
+            binding=self.verification_binding(job,blob,task,profile)
+            # A result of only the affected tests is reused only for the same change, never as a full suite's.
+            if task=="test"and not job.get("test_filter")and (self.tuning("check_reactions",None)or{}).get("affected_tests",True):
+                binding["affected_tests_of"]=sorted(job.get("changed_paths")or[])
+                job["affected_tests"]={}  # the live setting is read once: evidence_test_run follows what the binding says
+            key,cached=self.cached_check_result(binding)
             job["verification_cache"]={"decision":"hit"if cached else"miss","key":key,"reason":"exact_source_recipe_profile_and_fixture_binding"if cached else"no_completed_matching_certificate"}
             if cached:
                 job["verification_cache"]["source_job_id"]=cached["job_id"]
+                if"affected_tests"in job:
+                    # What that check ran, never more: a receipt that does not say so counts as the affected tests only.
+                    job["affected_tests"]=dict(self.job_record(cached["job_id"]).get("affected_tests")or{"scope":"affected","packages":[],"left_for_release":[]})
+                    job["evidence_check"]={"tests":"affected"if job["affected_tests"].get("scope")!="full"else"release_suite","reused_from":cached["job_id"]}
                 getattr(self.runner,"resource_progress",lambda _:None)(job)
                 return "Reused completed verification from "+cached["job_id"]+"; no compiler or tests executed for this receipt.\n"+cached["log"]
         if task in LINT_TASKS:
@@ -2480,7 +2519,7 @@ class Executor:
             # A full check=test is release-grade evidence: it tests the way a release does (evidence_test).
             if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+timeout+120)
             log+=self.evidence_test(job,blob,application,output,source,before)
-            job["evidence_check"]={"tests":"release_suite","sidekick":(job.get("sidekick")or{}).get("decision"),"live_compile":"passed","core_compile":"passed"}
+            job["evidence_check"]={"tests":"affected"if(job.get("affected_tests")or{}).get("scope")=="affected"else"release_suite","sidekick":(job.get("sidekick")or{}).get("decision"),"live_compile":"passed","core_compile":"passed"}
             if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
             self.record_check_result(job,binding,key,log)
             return log
@@ -2507,11 +2546,19 @@ class Executor:
             return log
         remaining=max(1,left())
         remote=self.sidekick_compile_check(job,application,output,argv,recipe,remaining)if task=="check"else None
-        log+=remote if remote is not None else self.phase(job,"compile_test","engine",application,output,argv,recipe,remaining)
+        if remote is not None:log+=remote
+        else:
+            # A kept check folder (README "Warm check folders") for this compile, as in a combined check.
+            # Full test checks compile cold: their doctests would write into the folder.
+            # check() gives the folder back on every way out.
+            if task=="check"or job.get("test_filter"):self.warm_check_take(job,blob,source,output)
+            log+=self.warm_check_compile(job,application,output,argv,recipe,"test_build",max(1,left()))
+            runner=self.warm_check_tests(job,output,"test_build")if task=="test"else None
         if task=="test":
+            run_argv=(lambda argv:self.warm_check_test_argv(runner,argv))if runner is not None else(lambda argv:argv)
             selected=test_filter(job.get("test_filter"))
             listed=selected.split(",")if selected else[]
-            threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS);runtime=test_run_argv(selected,threads)
+            threads=self.tuning("filtered_test_threads",FILTERED_TEST_THREADS);runtime=run_argv(test_run_argv(selected,threads))
             # A compile slowed by other jobs can use the whole check budget, which left the test run
             # a 1-2 s budget and a cancel ("authorization expired") while it waited for the engine.
             # The run keeps at least half the budget, and the check's authority covers it.
@@ -2525,7 +2572,7 @@ class Executor:
                 # Tests run side by side can disturb each other (shared statics); a failure counts
                 # only if it also fails alone, so rerun just those, one at a time, once.
                 budget=max(left(),60)
-                try:log+=self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",budget)
+                try:log+=self.phase(job,"test","test",application,output,run_argv(test_run_argv(selected,1,failed)),"engine:rust1.90:test",budget)
                 except TimeoutError as again:
                     if self.no_turn(again):raise error from again  # no turn for the run alone: the first failure stands
                     raise
@@ -2733,6 +2780,7 @@ class Executor:
         if bad:
             error=RuntimeError(failure_log_excerpt(log)+"\nFailed parts: "+", ".join(row["part"]+" ("+row["status"]+")"for row in bad))
             error.failed_tests=[name for row in bad for name in row.get("failing_tests",[])]
+            error.parts_decided=True  # every other part has its own verdict (checks run together read it)
             raise error
         return log
 
@@ -2877,6 +2925,8 @@ class Executor:
         beside it); otherwise here, the release's own test compile and lane suite with both compile checks beside
         it. A failing test gets the one re-run alone; a suite failure is reported before a compile-check failure.
         Raises on any failure; returns the log."""
+        job["affected_tests"]=self.affected_tests(job,application,output)if "affected_tests"in job else\
+            {"scope":"full","reason":"scheduler.check_reactions.affected_tests is off"}
         logs="";claimed=self.sidekick_for_check(job);sidekick,state=claimed if claimed else(None,{})
         if not claimed and(job.get("sidekick")or{}).get("reason"):
             logs+="Broker sidekick not used ("+job["sidekick"]["reason"][:200]+"); the check tests here.\n"
@@ -2950,7 +3000,85 @@ class Executor:
         counts=Executor.suite_totals(suite)
         if not any(counts):raise ValueError("Suite executed no tests")
         job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
-        return logs+suite
+        return logs+suite+self.affected_line(job["affected_tests"])
+    @staticmethod
+    def affected_line(affected):
+        """The check's own plain sentence on which tests it ran."""
+        if affected["scope"]!="affected":return "\nThe full test suite ran: "+affected["reason"]+".\n"
+        return ("\nOnly the tests this change can affect ran: %d of %d packages, and every documentation test. The other %d packages' tests "
+                "were left for the release, which runs the full suite before anything goes live.\n"
+                %(len(affected["packages"]),len(affected["packages"])+len(affected["left_for_release"]),len(affected["left_for_release"])))
+    def affected_tests(self,job,application,output):
+        """Which packages' tests an unfiltered check=test runs (README "Affected tests"): {"scope":"affected","packages",
+        "left_for_release"} or {"scope":"full","reason"}. Packages owning a changed Rust file, packages that can read a
+        changed other file, and everything depending on either. Whatever cannot be placed runs the full suite. For
+        checks only: a release never sets job["affected_tests"], and affected_rows ignores it on any other job."""
+        full=lambda reason:{"scope":"full","reason":reason}
+        if job.get("operation")!="check"or job.get("check_task")!="test"or job.get("check_source"):return full("not a check of a task's own change")
+        changed=job.get("changed_paths")
+        if not changed:return full("the changed files are not known")
+        try:packages,readers=self.affected_packages(changed,self.metadata_receipt(output/"dependency-metadata.json"),application)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError)as error:return full("the affected packages could not be worked out: "+str(error)[:200])
+        run=sorted(name for name,hit in packages.items()if hit);left=sorted(name for name,hit in packages.items()if not hit)
+        if not run:return full("no package's tests are tied to the changed files")
+        if not left:return full("the change can affect every package")
+        return {"scope":"affected","packages":run,"left_for_release":left,**({"file_readers":readers}if readers else{})}
+    @staticmethod
+    def affected_packages(changed,metadata,application):
+        """({package id: affected?}, {changed file: packages that can read it}). ValueError when a file has no provable reach."""
+        folder=lambda path:posixpath.relpath(path,"/build").removeprefix(".")
+        local={folder(posixpath.dirname(p["manifest_path"])):p for p in metadata["packages"]if p.get("source")is None}
+        if ""not in local or any(d.startswith("..")for d in local):raise ValueError("a package outside the application")
+        users={d:set()for d in local}
+        for d,package in local.items():
+            # Normal, development and build dependencies alike; a path crate outside the workspace has users but no tests here.
+            for dependency in package["dependencies"]:
+                if dependency.get("path"):users.setdefault(folder(dependency["path"]),set()).add(d)
+        def reach(start):
+            seen=set(start);queue=list(seen)
+            while queue:
+                for user in users.get(queue.pop(),()):
+                    if user not in seen:seen.add(user);queue.append(user)
+            return seen
+        owner=lambda name:max((d for d in users if not d or name.startswith(d+"/")),key=len)
+        text={d:[]for d in users}
+        for path in application.rglob("*.rs"):
+            name=path.relative_to(application).as_posix()
+            if name.startswith(("target/",".git/"))or path.is_symlink():continue
+            text[owner(name)].append("\n".join(line for line in path.read_text(errors="replace").split("\n")if not line.lstrip().startswith("//")))
+        text={d:"\n".join(parts)for d,parts in text.items()}
+        # A package that starts another one's program needs it as it needs a library.
+        for d,package in local.items():
+            for target in package.get("targets",[]):
+                if target.get("kind")==["bin"]and d:users[d]|={u for u,body in text.items()if u!=d and '"'+target["name"]+'"'in body}
+        # Folder listings started from the source tree can meet any file without naming it.
+        listing=re.compile(r"read_dir\(|walkdir|WalkDir|ignore::|\bglob\(|ls-files|ls-tree")
+        lists={d for d in reach({d for d,body in text.items()if listing.search(body)})if "CARGO_MANIFEST_DIR"in text[d]or '"/build'in text[d]}
+        hit=set();readers={}
+        for path in changed:
+            name=path.removeprefix("v3/")
+            if name==path or not name or ".."in name.split("/"):raise ValueError(path+" is outside the application")
+            if any(name==shared or shared.endswith("/")and name.startswith(shared)for shared in SHARED_BUILD_FILES):raise ValueError(name+" is a shared build file")
+            home=owner(name)
+            if name.endswith((".rs","/Cargo.toml"))and(home or name.startswith(("src/","tests/")))and name.startswith(("crates/","src/","tests/")):hit.add(home);continue
+            # Read at run time or included at compile time: by its own package, by whoever names the file or its top folder.
+            top,base=name.split("/")[0],posixpath.basename(name)
+            found={d for d,body in text.items()if base in body or any(mark in body for mark in('"'+top+'"','"'+top+"/","/"+top+"/","/"+top+'"'))}|lists
+            if home:found.add(home)
+            if not found:raise ValueError("nothing shows which tests read "+name)
+            readers[name]=sorted(local[d]["name"]for d in found if d in local);hit|=found
+        hit=reach(hit)
+        tested={d:p for d,p in local.items()if any(t.get("test")for t in p.get("targets",[]))}
+        return {p["name"]:d in hit for d,p in tested.items()},readers
+    @staticmethod
+    def affected_rows(job,rows,metadata):
+        """The suite's test executables, without those this check leaves for the release (affected_tests). Everything
+        for any other job, and when an executable's package is unknown."""
+        affected=(job or{}).get("affected_tests")or{}
+        if affected.get("scope")!="affected"or job.get("operation")!="check"or job.get("check_task")!="test":return rows
+        names={p.get("id"):p.get("name")for p in metadata.get("packages",[])}
+        left=set(affected["left_for_release"])
+        return [row for row in rows if names.get(row.get("package_id"))not in left]
     def merge_precheck(self,job,blob,extract,settings,state):
         """Ahead-of-time check of the next merged source (README "Merged releases", setting merge_precheck): on the
         sidekick only, while a build holds this server's slot. The caller has already claimed the sidekick (settings,
@@ -4520,7 +4648,8 @@ class Executor:
                 for path in (pool.parent,pool):
                     if path.is_symlink():raise ValueError("Check folder symlink")
                 pool.mkdir(mode=0o700,parents=True,exist_ok=True)
-                busy={own["folder"]for own in owners.values()}
+                copying=self.__dict__.setdefault("warm_check_copying",[])
+                busy={own["folder"]for own in owners.values()}|set(copying)
                 # Pools of another compiler recipe can never be warm again.
                 for other in pool.parent.iterdir():
                     if other!=pool and other.is_dir()and not other.is_symlink()and not any(own["folder"].parent==other for own in owners.values()):
@@ -4532,16 +4661,22 @@ class Executor:
                 free=[folder for folder in folders if folder not in busy and not folder.is_symlink()]
                 if not free:record.update(decision="unavailable",reason="no_folder_free");return False
                 states={folder:self.warm_read(folder/"state.json")for folder in free}
-                # Same task first (its own last check: the smallest rebuild), then the most recently returned folder.
-                chosen=max(free,key=lambda f:(states[f].get("last_task_id")==job.get("task_id")and(f/"target").is_dir(),
-                    (f/"target").is_dir(),states[f].get("returned_at")or 0))
+                # Same task first (its own last check: the smallest rebuild: 2.9 min against 5.5 in another task's folder
+                # and 11.6 cold, 12-30). A task without one gets an empty place, filled with a copy of the most recently
+                # returned folder; with every place taken, the one unused longest.
+                filled=[f for f in free if(f/"target").is_dir()];used=lambda f:states[f].get("returned_at")or 0
+                mine=[f for f in filled if states[f].get("last_task_id")==job.get("task_id")];empty=[f for f in free if f not in filled]
+                chosen=max(mine,key=used)if mine else empty[0]if empty else min(filled,key=used)
+                donor=max(filled,key=used)if not mine and empty and filled else None
                 floor=int(self.tuning("disk_min_free_bytes",5*1024**3))
                 need=max([int(s.get("size_bytes")or 0)for s in states.values()]+[WARM_CHECK_FOLDER_BYTES])
                 dropped=[]
                 # Kept folders count toward the disk floor: idle ones go first, least recently used first.
                 for idle in sorted(free,key=lambda f:states[f].get("returned_at")or 0):
                     if shutil.disk_usage(pool).free-floor>=need:break
-                    if idle!=chosen and (idle/"target").exists():shutil.rmtree(idle/"target");dropped.append(idle.name)
+                    if idle not in(chosen,donor)and (idle/"target").exists():shutil.rmtree(idle/"target");dropped.append(idle.name)
+                # No room for a copy: take the donor itself, as before there were copies.
+                if donor is not None and shutil.disk_usage(pool).free-floor<need:chosen,donor=donor,None
                 if dropped:record["dropped_for_disk"]=dropped
                 if shutil.disk_usage(pool).free-floor<need:
                     if (chosen/"target").exists():shutil.rmtree(chosen/"target")
@@ -4558,6 +4693,8 @@ class Executor:
                 self.warm_write(marker,{"job_id":job["job_id"],"taken_at":time.time()})
                 own=owners[job["job_id"]]={"folder":chosen,"output":output,"taken":reason is None,"audit":"passed","seen_by_tests":False,
                     "created_at":state["created_at"]if reason is None else time.time(),"builds":state.get("builds",0)if reason is None else 0}
+                if donor is not None and reason=="no_warm_target":copying.append(donor)
+                else:donor=None
                 record.update(folder=chosen.name,folders=count)
                 if reason is None:
                     os.rename(target,output/"target")
@@ -4569,8 +4706,14 @@ class Executor:
                         elif stale.exists():stale.unlink()
                     record.update(decision="cold",reason=reason)
             # Outside the lock: hash the source and give each file its mtime (warm_sources), drop stale units.
-            prepared=time.monotonic()
-            recorded=self.warm_read(chosen/"sources.json")if own["taken"]else{}
+            prepared=time.monotonic();records=chosen
+            if donor is not None:
+                try:
+                    if self.warm_check_seed(job,donor,output/"target",own,record):records=donor
+                    recorded=self.warm_read(records/"sources.json")if own["taken"]else{}
+                finally:
+                    with self.target_lock():copying.remove(donor)
+            else:recorded=self.warm_read(chosen/"sources.json")if own["taken"]else{}
             restored,newer,own["sources"]=self.warm_sources(source,recorded,output/"target"if own["taken"]else None)
             own["changed"]={path for path,(digest,_)in own["sources"].items()if not(isinstance(recorded.get(path),list)and recorded[path][:1]==[digest])}
             stale=self.drop_stale_units(output/"target",self.runner.execution_entries(blob))if own["taken"]else 0
@@ -4584,6 +4727,24 @@ class Executor:
             record.update(decision="unavailable",reason="error: "+type(error).__name__+": "+str(error)[:200])
             return False
         finally:record["take_seconds"]=round(time.monotonic()-started,3)
+    def warm_check_seed(self,job,donor,target,own,record):
+        """Fill this check's target with a copy of another task's idle folder at the disk pace of warm_copy, so that task
+        keeps its own. True when copied; anything doubtful (damage, age, a cancelled check) leaves the check cold."""
+        state=self.warm_read(donor/"state.json");began=time.monotonic()
+        cancel=getattr(getattr(self.runner,"job_context",None),"event",None)or threading.Event()
+        try:
+            if(donor/"in-use.json").exists()or not isinstance(state.get("created_at"),(int,float))\
+               or time.time()-state["created_at"]>self.tuning("warm_target_cold_rebuild_days",7)*86400:return False
+            files=self.warm_read(donor/"inventory.json").get("files")
+            if self.warm_inventory(donor/"target")!=files or not self.warm_copy(donor/"target",target,cancel)or self.warm_inventory(target)!=files:
+                raise ValueError("copy incomplete")
+        except (OSError,ValueError)as error:
+            shutil.rmtree(target,ignore_errors=True);record["copy_error"]=(type(error).__name__+": "+str(error))[:200];return False
+        own.update(taken=True,created_at=state["created_at"],builds=state.get("builds",0))
+        record.pop("reason",None)
+        record.update(decision="used",builds=own["builds"],last_job_id=state.get("last_job_id"),last_task_id=state.get("last_task_id"),same_task=False,
+            copied_from=donor.name,copy_seconds=round(time.monotonic()-began,3),age_seconds=round(time.time()-state["created_at"]))
+        return True
     def warm_check_argv(self,job,argv,name):
         """argv unchanged unless this check owns a folder; then the cargo command also writes Cargo's JSON messages to
         /output/cargo-messages/<name>.json (reporting only, as warm_argv: same flags, profile and features; rendered
@@ -4862,9 +5023,11 @@ class Executor:
         if ledger.is_symlink():raise ValueError("Test pass ledger symlink")
         ledger.mkdir(mode=0o700,exist_ok=True)
         run,skipped=[],[]
-        for row in manifest.get("tests",[]):
+        for row in self.affected_rows(job,manifest.get("tests",[]),metadata):
             directory=directories.get(row.get("package_id"),"")
-            if not directory.startswith("/build")or ".."in directory.split("/")or not re.fullmatch(r"tests/[a-z0-9_]+-[a-f0-9]{16}",row.get("file","")):return full
+            if not directory.startswith("/build")or ".."in directory.split("/")or not re.fullmatch(r"tests/[a-z0-9_]+-[a-f0-9]{16}",row.get("file","")):
+                if(job.get("affected_tests")or{}).get("scope")=="affected":job["affected_tests"]={"scope":"full","reason":"a test program could not be placed"}
+                return full
             key=self.test_pass_key(blob,row,runtime,support)
             entry={"file":row["file"],"directory":directory,"key":key}
             (skipped if not run_all and (ledger/(key+".json")).is_file()else run).append(entry)
@@ -4903,7 +5066,7 @@ class Executor:
         metadata=self.metadata_receipt(metadata_path)
         directories={p.get("id"):posixpath.dirname(p.get("manifest_path",""))for p in metadata.get("packages",[])if p.get("source")is None}
         run=[]
-        for row in sorted(rows,key=lambda r:r["file"]):
+        for row in sorted(self.affected_rows(job,rows,metadata),key=lambda r:r["file"]):
             directory=directories.get(row.get("package_id"),"")
             if not directory.startswith("/build")or ".."in directory.split("/")or not re.fullmatch(r"tests/[a-z0-9_]+-[a-f0-9]{16}",row["file"]):return full
             run.append({"file":row["file"],"directory":directory})

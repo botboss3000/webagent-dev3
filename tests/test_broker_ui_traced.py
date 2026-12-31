@@ -279,6 +279,24 @@ class BatchTests(unittest.TestCase):
         self.assertEqual("test", host.failure_fields(caught.exception)["failure_kind"])
         self.assertEqual([self.names[0], self.names[5]], self.case.run_tests()["executed_tests"])
 
+    def test_files_that_passed_on_the_sidekick_count_and_only_the_rest_run_here(self):
+        def there(name, traced):
+            error = self.failure(name, traced)
+            error.ran_elsewhere = True
+            return error
+        self.plan = [there(self.names[0], self.names[:2])]
+        proof = self.case.run_tests()
+        self.assertEqual("passed", proof["status"])
+        self.assertEqual([self.names[:2], self.names[:1], self.names[2:4], self.names[4:]], self.ran)
+        # A file without a trace of its own is not proven: it runs here too. A failure here is the one that counts.
+        self.case.write({"v3/ui/a.js": "export const a=2;"})
+        self.ran.clear()
+        self.plan = [there(self.names[0], self.names[:1]), self.failure(self.names[0], self.names[:2])]
+        with self.assertRaises(RuntimeError) as caught:
+            self.case.run_tests()
+        self.assertEqual([self.names[:2]] * 2, self.ran[:2])
+        self.assertFalse(getattr(caught.exception, "ran_elsewhere", False))
+
     def test_time_out_after_a_failure_names_the_failure_and_the_files_left(self):
         self.plan = [self.failure(self.names[1], self.names[:2]), self.late()]
         with self.assertRaises(RuntimeError) as caught:
