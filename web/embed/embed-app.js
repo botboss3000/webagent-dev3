@@ -382,10 +382,14 @@ const VISIT_KEY = 'webagent.widget.session:' + agentId + ':' + hostOrigin;
 root.addEventListener('chat:session', (event) => {
   try { sessionStorage.setItem(VISIT_KEY, event.detail?.session?.id || ''); } catch { /* storage blocked */ }
 });
-/** This visit's conversation from `items`, else by its id: a new one without a message yet is in no list. */
-async function visitedSession(items) {
+/** This visit's conversation. */
+function visitedSession(items) {
   let id = '';
   try { id = sessionStorage.getItem(VISIT_KEY) || ''; } catch { /* storage blocked */ }
+  return chatOf(items, id);
+}
+/** Chat `id` of this agent from `items`, else by its id: a new one without a message yet is in no list. */
+async function chatOf(items, id) {
   const listed = items.find((item) => item.id === id);
   if (listed || !id) return listed;
   const data = await request('/sessions/' + encodeURIComponent(id) + '?view=summary').catch(() => null);
@@ -429,7 +433,8 @@ async function openOwnChat() {
   await root.attachChat(await landingChat((await activeChats()).filter((item) => item.shared !== true)));
 }
 
-async function connected(value) {
+/** `joined`: the chat to open for somebody who joined it by a link made on this website. */
+async function connected(value, joined = '') {
   clearAssets();
   adopt(value);
   await drawForLevel(value.web_chat);
@@ -439,7 +444,7 @@ async function connected(value) {
   mainChatId = main?.session_id || null;
   const items = await activeChats();
   const wanted = params.get('session_id');
-  await root.attachChat(items.find((item) => item.id === wanted) || await visitedSession(items) || await landingChat(items));
+  await root.attachChat(items.find((item) => item.id === wanted) || await chatOf(items, joined) || await visitedSession(items) || await landingChat(items));
   // Closed on the page before this one: it goes on where it was.
   if (!windowOpen()) closedChat.resume(root.dataset.session || '');
   note('');
@@ -486,17 +491,19 @@ const signIn = guard(async (register = false) => {
     const abort = new AbortController();
     const finish = () => { abort.abort(); authBusy = false; };
     let code = '';
+    let joined = '';
     authWatch = watchAuthorization({
       redeem: () => (code
         ? publicRequest('/embed/redeem', { challenge_id: challenge.challenge_id, code_verifier: verifier, redeem_code: code })
         : Promise.reject(Error('Connect was not finished.'))),
-      connected: async (value) => { finish(); opened.close(); await connected(value); },
+      connected: async (value) => { finish(); opened.close(); await connected(value, joined); },
       ended: (error) => { finish(); opened.close(); note('Sign-in ended. Type /login to try again. ' + (error.message || '')); },
       isClosed: () => opened.closed,
       isExpired: () => Date.now() / 1000 >= challenge.expires_at,
     });
-    window.addEventListener('message', connectListener(opened, location.origin, challenge.challenge_id, (value) => {
+    window.addEventListener('message', connectListener(opened, location.origin, challenge.challenge_id, (value, session) => {
       code = value;
+      joined = session;
       void authWatch.complete();
     }), { signal: abort.signal });
     opened.location = '/app?embed_auth=' + (register ? 'signup' : 'connect');
@@ -507,6 +514,19 @@ const signIn = guard(async (register = false) => {
     throw error;
   }
 });
+
+/** The Connect card for somebody who joined a chat by a link made on this website and came back to it. */
+function connectJoined() {
+  // Connecting replaces the guest this browser keeps for the website, and a guest has no password to come back with.
+  const kept = identity?.is_guest || readKey(SITE_GUEST_KEY);
+  openWidgetSignIn(root, {
+    title: 'Go on with the chat you joined',
+    label: 'Connect',
+    message: `Connect in a secure window on ${location.host}, and the chat opens here.`
+      + (kept ? ' If you chatted on this website before as another guest, those chats won’t open here any more.' : ''),
+    signIn: () => signIn(),
+  });
+}
 
 function login(command = 'login') {
   const register = command === 'signup';
@@ -618,6 +638,12 @@ async function action(command, args) {
     setPageContext('');
     // The visitor pressed a bubble: they read in the chat why nothing was sent.
     return useSuggestion(args.id).catch((error) => { noteError(error); throw error; });
+  }
+  // Back from the join page: only shows the Connect card. An answer still on its way would draw the chat over it.
+  if (command === 'connectJoined') {
+    await refreshing?.catch(() => {});
+    connectJoined();
+    return { shown: true };
   }
   if (command === 'dismissNoted') { closedChat.dismissed(); return { dismissed: true }; }
   if (command === 'dismissSuggestion') {

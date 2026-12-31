@@ -55,7 +55,7 @@ async function serve(request, response) {
   if (url.pathname.startsWith('/api/')) {
     apiCalls.push(`${request.method} ${url.pathname}`);
     if (url.pathname === '/api/v3/auth/setup-status') return json(200, { initialized: true });
-    if (url.pathname === '/api/v3/auth/me') return json(200, { user: 'member-1', display_name: 'Member One', role: 'user', csrf_token: 'csrf-1' });
+    if (url.pathname === '/api/v3/auth/me') return json(200, { user: 'member-1', user_id: 'm1', display_name: 'Member One', role: 'user', csrf_token: 'csrf-1' });
     if (url.pathname.startsWith('/api/v3/embed/challenges/')) {
       return json(200, { agent: { id: 'agent-1', name: 'Helper' }, origin: 'https://site.example', expires_at: Math.floor(Date.now() / 1000) + 300 });
     }
@@ -99,6 +99,9 @@ for (const view of [{ name: 'phone, light', viewport: { width: 390, height: 844 
     const opener = await context.newPage();
     opener.setDefaultTimeout(8000);
     await opener.goto(`${origin}/opener.html`);
+    // On the phone the person comes from the join page; on the desktop the kept chat is another website's.
+    const website = view.viewport.width < 800 ? 'https://site.example' : 'https://other.example';
+    await opener.evaluate(async (site) => (await import('/web/shell/website-return.js')).keepReturn({ user: 'm1', agent: 'agent-1', origin: site, session: 's9' }), website);
     const [popup] = await Promise.all([
       opener.waitForEvent('popup'),
       opener.evaluate(() => { window.popup = window.open('/app?embed_auth=connect', '_blank', 'popup'); }),
@@ -122,7 +125,7 @@ for (const view of [{ name: 'phone, light', viewport: { width: 390, height: 844 
     const got = await opener.evaluate(() => window.got);
     assert.deepEqual(got, [
       { origin, data: { namespace: NAMESPACE, type: 'ready' } },
-      { origin, data: { namespace: NAMESPACE, type: 'authorized', challenge_id: 'ch-1', redeem_code: 'code-1' } },
+      { origin, data: { namespace: NAMESPACE, type: 'authorized', challenge_id: 'ch-1', redeem_code: 'code-1', ...(view.viewport.width < 800 && { session_id: 's9' }) } },
     ]);
     assert.equal(await popup.getByText(HINT).count(), 0);
     assert.deepEqual(errors, []);

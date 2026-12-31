@@ -33,6 +33,8 @@ async function onWebsite({ width, state = {} }, body) {
     if (at.endsWith('/descriptor')) return [200, { ...DESCRIPTOR, ...server.descriptor }];
     if (at.endsWith('/access-mode')) return [200, { guest_access: true }];
     if (at.endsWith('/resume')) return [200, { token: 'fixture', resume_token: 'returning', expires_at: Date.now() / 1000 + 3600, user: { user_id: server.user, is_guest: true } }];
+    if (at === '/embed/redeem') server.redeemed = { challenge_id: sent.challenge_id, redeem_code: sent.redeem_code };
+    if (server.answers?.[at]) return [200, server.answers[at]];
     if (at.endsWith('/main-chat/open')) return [200, {}];
     if (at === '/sessions') return [200, { sessions: [...(server.gone ? [] : [{ id: 's1', agent_id: 'a', title: 'Order 1042', shared: server.shared === true }]), own] }];
     if (at === '/sessions/s2') return [200, { session: own, messages: [{ id: 'n1', seq: 1, role: 'user', content: 'A question of mine', created_at: 1766740000 }], first_seq: 1, last_seq: 1, runs: [], access: { can_send: true, can_control: true, can_manage_queue: true } }];
@@ -315,6 +317,34 @@ test('a suggestion the website uses sends its own text; what the visitor typed a
     assert.equal(server.sent.length, 2);
   });
 });
+
+for (const width of [360, 1280]) {
+  test(`${width}px: back from the join page the chat opens with Connect, and the joined chat opens after it`, async () => {
+    const connected = { token: 'joined', resume_token: 'joined-here', expires_at: Date.now() / 1000 + 3600, user: { user_id: 'gus', is_guest: true } };
+    const answers = { '/embed/a/challenge': { challenge_id: 'ch-1', expires_at: Date.now() / 1000 + 300 }, '/embed/redeem': connected };
+    await onWebsite({ width, state: { answers } }, async ({ page, context, frame, attached, shot, press, server }) => {
+      // The app's Connect window, for somebody who joined s2 by a link made here.
+      await page.context().route('**/app?embed_auth=connect', (route) => route.fulfill({ contentType: 'text/html', body: `<script>
+        const say = (data) => opener.postMessage({ namespace: 'webagent.widget.auth', ...data }, location.origin);
+        addEventListener('message', (event) => { if (event.data.type === 'challenge') say({ type: 'authorized', challenge_id: event.data.challenge_id, redeem_code: 'code-1', session_id: 's2' }); });
+        say({ type: 'ready' });</script>` }));
+      const address = page.url();
+      await page.goto('about:blank');
+      await page.goto(address + '?from=chat#chat-connect');
+      await frame.getByText('Go on with the chat you joined').waitFor();
+      assert.equal(page.url(), address + '?from=chat', 'the mark leaves the address');
+      await attached();
+      assert.equal(await frame.getByText('Go on with the chat you joined').isVisible(), true, 'the chat drawn meanwhile keeps the card');
+      // Connecting replaces the guest this browser keeps for the website, so the card says it first.
+      const loss = frame.getByText('those chats won’t open here any more');
+      assert.equal(await loss.isVisible(), true, 'a kept guest is told before Connect');
+      await shot('back-from-joining');
+      await press(frame.getByRole('button', { name: 'Connect', exact: true }));
+      await attached('s2');
+      assert.deepEqual(server.redeemed, { challenge_id: 'ch-1', redeem_code: 'code-1' });
+    });
+  });
+}
 
 test('a pill on a website opens the chat and takes no text on the website\'s page', async () => {
   const widget = { ...DESCRIPTOR.widget, launcher: { ...DESCRIPTOR.widget.launcher, mode: 'pill', shape: 'pill' } };

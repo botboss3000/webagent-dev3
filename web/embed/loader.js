@@ -171,7 +171,11 @@
   onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher?.setProfile(fresh)};
   // A side panel opens by itself when the visitor left it open, or on their first page when the owner chose that and it hides nothing.
   settled=true;
-  if(box){show({focus:false}).catch(()=>{});notify('layout',{layout:'inline',open:true})}
+  // Back from the app's join page (web/shell/website-return.js): the chat opens with its Connect card, and the mark leaves the address.
+  if(location.hash==='#chat-connect'){
+   history.replaceState(history.state,'',location.pathname+location.search);
+   show().then(()=>command('connectJoined')).catch(error=>notify('error',{message:error.message}));if(box)notify('layout',{layout:'inline',open:true});
+  }else if(box){show({focus:false}).catch(()=>{});notify('layout',{layout:'inline',open:true})}
   else if(shell.isPanel()&&(visit.open??(profile.panel.start_open===true&&shell.pushes())))show({focus:false}).catch(()=>{});else makeRoom(null);
   return descriptor;
  })();

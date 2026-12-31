@@ -90,6 +90,14 @@ try{
   // A guest limit saved on Members meanwhile: the conflict, then a second Save keeps it beside the edited websites.
   await page.evaluate(()=>{stub.embed={...stub.embed,revision:stub.embed.revision+1,config:{...stub.embed.config,new_guests_per_day:5}};});
   await card('Your website').getByRole('textbox',{name:'Allowed websites'}).fill('https://example.com\nhttps://shop.example');
+  const pages=card('Your website').getByRole('textbox',{name:'Return pages'});
+  for(const [text,why] of [['https://shop.example.evil.test/','The return page https://shop.example.evil.test/ is not on an allowed website.'],['https://shop.example/#a','The return page https://shop.example/#a can’t contain #.'],['https://shop.example/a\nhttps://shop.example/b','https://shop.example has more than one return page.']]){
+   await pages.fill(text);await page.getByText(why).first().waitFor();
+  }
+  assert.equal(await page.evaluate(()=>stub.puts.length),2,'a refused return page is not sent');
+  await pages.fill('https://shop.example/help');
+  await fits();
+  if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'embedding-return-'+where+'.png')});
   await save();
   await page.getByText(/changed elsewhere meanwhile/).first().waitFor();
   await save();
@@ -97,6 +105,7 @@ try{
   const kept=(await page.evaluate(()=>stub.puts))[2].body.config;
   assert.equal(kept.new_guests_per_day,5,'the guest limit saved elsewhere is kept');
   assert.deepEqual(kept.allowed_origins,['https://example.com','https://shop.example']);
+  assert.deepEqual(kept.return_pages,['https://shop.example/help']);
   assert.deepEqual(errors,[],where);
   await context.close();
  }

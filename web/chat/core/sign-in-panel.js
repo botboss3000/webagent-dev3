@@ -64,10 +64,10 @@ function showCard(surface, { title, message, body = null, actions = [] }) {
 }
 
 /** The website widget's card. It holds no password field: `signIn` opens the popup at the app's address. */
-export function openWidgetSignIn(surface, { agent, message, identity = '', register = false, signIn, guest = null }) {
-  const label = register ? 'Create account' : 'Sign in';
+export function openWidgetSignIn(surface, { agent, message, identity = '', register = false, signIn, guest = null,
+  label = register ? 'Create account' : 'Sign in', title = register ? `Create an account for ${agent}` : `Sign in to ${agent}` }) {
   const card = showCard(surface, {
-    title: register ? `Create an account for ${agent}` : `Sign in to ${agent}`,
+    title,
     message: identity ? `Signed in as ${identity}. ${message}` : message,
     actions: [{ label, kind: 'approve', run: signIn }, ...(guest ? [{ label: 'Continue as guest', run: guest }] : [])],
   });

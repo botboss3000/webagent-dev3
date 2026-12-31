@@ -101,7 +101,7 @@ test('Connect messages count only from the expected window on this origin',async
 test('the widget frame answers only its own popup and takes only its own challenge\'s code',async()=>{
  const {HANDOFF,connectListener}=await moduleAt('../../embed/auth-handoff.js');const origin='https://dev.example',sent=[],codes=[];
  const popup={postMessage:(data,target)=>sent.push([data,target])},other={postMessage:()=>assert.fail('another window')};
- const listen=connectListener(popup,origin,'ch-1',(code)=>codes.push(code));
+ const listen=connectListener(popup,origin,'ch-1',(...given)=>codes.push(given.join(' ')));
  listen({data:{namespace:HANDOFF,type:'ready'},source:other,origin});
  listen({data:{namespace:HANDOFF,type:'ready'},source:popup,origin:'https://evil.example'});
  assert.deepEqual(sent,[],'only the popup on this origin is answered');
@@ -112,7 +112,9 @@ test('the widget frame answers only its own popup and takes only its own challen
  listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-1'},source:popup,origin});
  assert.deepEqual(codes,[],'another challenge, another window or no code');
  listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-1',redeem_code:'code-1'},source:popup,origin});
- assert.deepEqual(codes,['code-1']);
+ assert.deepEqual(codes,['code-1 ']);
+ listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-1',redeem_code:'code-2',session_id:'s9'},source:popup,origin});
+ assert.deepEqual(codes,['code-1 ','code-2 s9'],'the chat somebody joined goes along');
 });
 
 test('launcher corner configuration dispatches scoped actions and pickup without opening chat',async()=>{

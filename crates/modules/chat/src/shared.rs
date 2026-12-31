@@ -71,6 +71,8 @@ pub struct NewLink<'a> {
     pub max_joins: u32,
     /// Whether they see the whole chat or only the part from joining.
     pub whole_history: bool,
+    /// The website whose chat the link is made in; empty for one made in the app.
+    pub origin: &'a str,
 }
 impl<'a> NewLink<'a> {
     /// A link for one person that shows the whole chat.
@@ -80,6 +82,7 @@ impl<'a> NewLink<'a> {
             ttl,
             max_joins: 1,
             whole_history: true,
+            origin: "",
         }
     }
 }
@@ -93,6 +96,8 @@ pub struct Invitation {
     pub whole_history: bool,
     pub max_joins: i64,
     pub places_left: i64,
+    /// The website whose chat the link was made in; empty for one made in the app.
+    pub origin: String,
 }
 
 /// A limit that stops a link from being made or used; its text is for the person.
@@ -148,7 +153,7 @@ async fn link_of(
     if token.len() != 64 {
         return Ok(None);
     }
-    Ok(sqlx::query(&format!("SELECT id,session_id,issuer_id,whole_history,max_joins,revoked,expires_at,{JOINS} AS joins,(redeemed_by IS ? OR EXISTS(SELECT 1 FROM shared_invitation_uses u WHERE u.invitation_id=i.id AND u.user_id=?)) AS used,EXISTS(SELECT 1 FROM shared_participants p WHERE p.session_id=i.session_id AND p.user_id=?) AS inside FROM shared_invitations i WHERE token_hash=?"))
+    Ok(sqlx::query(&format!("SELECT id,session_id,issuer_id,whole_history,origin,max_joins,revoked,expires_at,{JOINS} AS joins,(redeemed_by IS ? OR EXISTS(SELECT 1 FROM shared_invitation_uses u WHERE u.invitation_id=i.id AND u.user_id=?)) AS used,EXISTS(SELECT 1 FROM shared_participants p WHERE p.session_id=i.session_id AND p.user_id=?) AS inside FROM shared_invitations i WHERE token_hash=?"))
         .bind(user)
         .bind(user)
         .bind(user)
@@ -165,6 +170,7 @@ async fn link_of(
                     whole_history: row.get("whole_history"),
                     max_joins,
                     places_left: (max_joins - row.get::<i64, _>("joins")).max(0),
+                    origin: row.get("origin"),
                 },
                 revoked: row.get("revoked"),
                 expires_at: row.get("expires_at"),
@@ -239,7 +245,7 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             "CREATE TABLE IF NOT EXISTS shared_sessions(session_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,agent_id TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS shared_sessions_agent ON shared_sessions(agent_id);
  CREATE TABLE IF NOT EXISTS shared_participants(session_id TEXT NOT NULL,user_id TEXT NOT NULL,joined_at INTEGER NOT NULL,PRIMARY KEY(session_id,user_id));
- CREATE TABLE IF NOT EXISTS shared_invitations(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,issuer_id TEXT NOT NULL,request_id TEXT NOT NULL,expires_at INTEGER NOT NULL,requested_ttl INTEGER NOT NULL,redeemed_by TEXT,revoked INTEGER NOT NULL DEFAULT 0,max_joins INTEGER NOT NULL DEFAULT 1,whole_history INTEGER NOT NULL DEFAULT 1,created_at INTEGER NOT NULL DEFAULT 0,UNIQUE(session_id,issuer_id,request_id));
+ CREATE TABLE IF NOT EXISTS shared_invitations(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,issuer_id TEXT NOT NULL,request_id TEXT NOT NULL,expires_at INTEGER NOT NULL,requested_ttl INTEGER NOT NULL,redeemed_by TEXT,revoked INTEGER NOT NULL DEFAULT 0,max_joins INTEGER NOT NULL DEFAULT 1,whole_history INTEGER NOT NULL DEFAULT 1,created_at INTEGER NOT NULL DEFAULT 0,origin TEXT NOT NULL DEFAULT '',UNIQUE(session_id,issuer_id,request_id));
  CREATE TABLE IF NOT EXISTS shared_invitation_uses(invitation_id TEXT NOT NULL,user_id TEXT NOT NULL,used_at INTEGER NOT NULL,PRIMARY KEY(invitation_id,user_id));",
         )
         .execute(self.app_pool)
@@ -251,11 +257,15 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         Ok(())
     }
 
-    /// Adds what a links table made before group links lacks. Its rows stay valid: links for one
-    /// person that show the whole chat.
+    /// Adds what an older links table lacks. Its rows stay valid: links for one person that show the
+    /// whole chat, made in the app.
     async fn invitation_columns(&self) -> Result<()> {
-        const COLUMNS: [(&str, i64); 3] =
-            [("max_joins", 1), ("whole_history", 1), ("created_at", 0)];
+        const COLUMNS: [(&str, &str); 4] = [
+            ("max_joins", "INTEGER NOT NULL DEFAULT 1"),
+            ("whole_history", "INTEGER NOT NULL DEFAULT 1"),
+            ("created_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("origin", "TEXT NOT NULL DEFAULT ''"),
+        ];
         const PRESENT: &str = "SELECT name FROM pragma_table_info('shared_invitations')";
         let present: Vec<String> = sqlx::query_scalar(PRESENT).fetch_all(self.app_pool).await?;
         if COLUMNS
@@ -267,10 +277,10 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         // Read again under the writer's lock: another process may be adding them now.
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         let present: Vec<String> = sqlx::query_scalar(PRESENT).fetch_all(&mut *tx).await?;
-        for (name, default) in COLUMNS {
+        for (name, kind) in COLUMNS {
             if !present.iter().any(|p| p == name) {
                 sqlx::query(&format!(
-                    "ALTER TABLE shared_invitations ADD COLUMN {name} INTEGER NOT NULL DEFAULT {default}"
+                    "ALTER TABLE shared_invitations ADD COLUMN {name} {kind}"
                 ))
                 .execute(&mut *tx)
                 .await?;
@@ -573,7 +583,7 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             )
         };
         let token = link_token(&secret, &id, sid, issuer, request, expires)?;
-        sqlx::query("INSERT OR IGNORE INTO shared_invitations(id,session_id,token_hash,issuer_id,request_id,expires_at,requested_ttl,max_joins,whole_history,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        sqlx::query("INSERT OR IGNORE INTO shared_invitations(id,session_id,token_hash,issuer_id,request_id,expires_at,requested_ttl,max_joins,whole_history,created_at,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
             .bind(&id)
             .bind(sid)
             .bind(token_hash(&token))
@@ -584,6 +594,7 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             .bind(i64::from(link.max_joins))
             .bind(link.whole_history)
             .bind(now as i64)
+            .bind(link.origin)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;

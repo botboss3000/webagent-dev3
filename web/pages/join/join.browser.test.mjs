@@ -36,7 +36,7 @@ test.before(async () => {
       if (world.fail[at]) { const status = world.fail[at]; delete world.fail[at]; return json(status, { error: 'Refused' }); }
       if (at === '/chat-invitations/preview') return world.dead ? json(404, { error: 'This link doesn\'t work any more' }) : json(200, { ...world.link, signed_in_as: world.link.signed_in_as ?? (world.user || null) });
       if (at === '/auth/guest-login') { world.user = JSON.parse(text).name; return json(200, { ok: true }); }
-      if (at === '/chat-invitations/redeem') return world.dead ? json(404, { error: 'This link doesn\'t work any more' }) : json(200, { session_id: 's9', agent_id: 'shop' });
+      if (at === '/chat-invitations/redeem') return world.dead ? json(404, { error: 'This link doesn\'t work any more' }) : json(200, { session_id: 's9', agent_id: 'shop', ...(world.website && { website: world.website }) });
       if (at === '/auth/setup-status') return json(200, { initialized: true });
       if (at === '/auth/access-mode') return json(200, { access_mode: 'registered', guest_access: false });
       if (at.endsWith('/events')) { response.writeHead(200, { 'content-type': 'text/event-stream' }); return response.write(': open\n\n'); }
@@ -180,6 +180,33 @@ for (const phone of [false, true]) {
       await page.getByText('It ships on Monday.').waitFor();
       await page.locator('.join-page').waitFor({ state: 'detached' });
     }, { address: '/app?chat_invite=' + WORD });
+  });
+
+  test(`${name}: joined by a link made on a website, the person goes on there or stays`, async () => {
+    reset({ user: 'Bo Berg', website: { origin: 'https://shop.example', page: 'https://shop.example/help?from=chat' } });
+    await visit(async ({ page, card, shot, press, clean }) => {
+      await page.context().route('https://shop.example/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>Shop</title><p>The shop</p>' }));
+      await press('Join chat');
+      await card.getByText('It started on shop.example. Go on there: press Connect in the chat on that page.').waitFor();
+      await clean();
+      await shot('website');
+      // A reload asks again instead of calling the used link dead.
+      world.link = { ...LINK, already_in: true };
+      await page.reload();
+      const back = card.getByRole('link', { name: 'Continue on the website', exact: true });
+      await back.waitFor();
+      let referrer = null;
+      page.on('request', (request) => { if (request.url().startsWith('https://shop.example/')) referrer = request.headers().referer || ''; });
+      await (phone ? back.tap() : back.click());
+      await page.getByText('The shop').waitFor();
+      assert.equal(page.url(), 'https://shop.example/help?from=chat#chat-connect');
+      assert.equal(referrer, '');
+      await page.goBack();
+      await press('Stay in ' + brand.name);
+      await page.getByText('It ships on Monday.').waitFor();
+      assert.deepEqual(await page.evaluate(() => { const { at, ...kept } = JSON.parse(localStorage.getItem('v3-website-return')); return [typeof at, kept, sessionStorage.getItem('v3-join')]; }),
+        ['number', { user: 'bo', agent: 'shop', origin: 'https://shop.example', session: 's9' }, null]);
+    });
   });
 
   test(`${name}: a dead link says so, and a failed read can be tried again`, async () => {

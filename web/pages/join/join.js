@@ -6,6 +6,7 @@
 import { brand } from '../../shared-assets/brand/brand.js';
 import { api } from '../../shell/api.js';
 import { forgetInvitation } from '../../shell/join-link.js';
+import { MARK, keepReturn } from '../../shell/website-return.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 
@@ -72,8 +73,30 @@ export async function showJoin(token, { onDrawn = () => {} } = {}) {
     const signIn = (note) => { void import('../../shell/sign-in/sign-in.js').then(({ showSignIn }) => showSignIn({ guest: false })).catch(() => { note.textContent = 'Couldn\'t join. Try again.'; }); };
     async function redeem() {
       const chat = await api('/chat-invitations/redeem', 'POST', { token, client_request_id: requestId });
-      forgetInvitation();
-      resolve({ joined: { id: chat.session_id, agent_id: chat.agent_id }, finish });
+      const open = () => { forgetInvitation(); resolve({ joined: { id: chat.session_id, agent_id: chat.agent_id }, finish }); };
+      // Without an answer about who they are, the website could not open this chat for them.
+      const me = chat.website ? await api('/auth/me').catch(() => null) : null;
+      if (me?.user_id) onWebsite(chat, me.user_id, open);
+      else open();
+    }
+
+    /** Joined by a link made on a website: they go on there or here. The link stays kept until they
+     *  choose the app, so a reload, or Back from the website, shows this again. */
+    function onWebsite(chat, user, open) {
+      const { origin, page } = chat.website;
+      const site = new URL(origin).host;
+      const back = node('a', 'btn btn-primary', 'Continue on the website');
+      back.href = page + MARK;
+      back.rel = 'noreferrer';
+      back.addEventListener('click', (event) => {
+        requestTouchVibration(event);
+        keepReturn({ user, agent: chat.agent_id, origin, session: chat.session_id });
+      });
+      const title = node('h1', 'join-title', 'You\'re in the chat');
+      title.tabIndex = -1;
+      card.replaceChildren(title, node('p', 'join-text', `It started on ${site}. Go on there: press Connect in the chat on that page.`),
+        back, press(`Stay in ${brand.name}`, open, 'btn'));
+      title.focus({ preventScroll: true });
     }
 
     function draw(link) {

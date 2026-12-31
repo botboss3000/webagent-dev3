@@ -213,6 +213,7 @@ async fn sharing(Extension(app): Extension<App>, Path(sid): Path<String>) -> Api
 }
 async fn issue(
     Extension(app): Extension<App>,
+    identity: Option<Extension<Value>>,
     Path(sid): Path<String>,
     Json(body): Json<Invite>,
 ) -> Api {
@@ -240,11 +241,18 @@ async fn issue(
             "You joined later, so your links show the chat from now on".into(),
         ));
     }
+    // A website's sign-in names its website: whoever joins may go on there.
+    let origin = identity
+        .as_ref()
+        .filter(|identity| identity["_embed_agent"].is_string())
+        .and_then(|identity| identity["origin"].as_str())
+        .unwrap_or_default();
     let link = NewLink {
         request_id: &body.client_request_id,
         ttl: body.expires_in.unwrap_or(86400),
         max_joins: body.max_joins.unwrap_or(1),
         whole_history,
+        origin,
     };
     if link.request_id.is_empty()
         || link.request_id.len() > 128
@@ -515,18 +523,41 @@ pub(crate) async fn guest_login(
     // Making the guest takes the gate itself and counts every guest limit.
     registration::guest_login_to(&app, peer, &headers, target, Some(name)).await
 }
+/// Lets the person in by a link. `website`, for a link made in a website's chat, is where they may
+/// go on: the page its agent's owner chose, never with the token.
 async fn redeem(Extension(app): Extension<App>, Json(body): Json<Redeem>) -> Api {
+    let (Json(mut opened), origin) = redeem_link(&app, body).await?;
+    let agent = opened["agent_id"].as_str().unwrap_or_default();
+    // They are in: a failed read here only leaves out the way back.
+    let page = webagent_app_access::website_return::page_for(
+        &app,
+        shared_chat::actor(&app),
+        agent,
+        &origin,
+    )
+    .await
+    .unwrap_or_default();
+    if let Some(page) = page {
+        opened["website"] = json!({"origin":origin,"page":page});
+    }
+    Ok(Json(opened))
+}
+/// The chat the link let the person into, and the website it was made on (empty: the app).
+async fn redeem_link(app: &App, body: Redeem) -> Result<(Json<Value>, String), ApiError> {
     if body.client_request_id.is_empty() || body.client_request_id.len() > 128 {
         return Err(bad("Request ID required"));
     }
     let _guard = app.gate.lock().await;
-    let user = shared_chat::actor(&app);
+    let user = shared_chat::actor(app);
     let account = app.store.account_by_id(user).await?.ok_or_else(no_access)?;
     if !crate::access::Principal::from_account(&account)?.active() {
         return Err(no_access());
     }
-    let found = open_link(&app, &body.token, user).await?;
-    let opened = Json(json!({"session_id":found.link.session_id,"agent_id":found.agent}));
+    let found = open_link(app, &body.token, user).await?;
+    let opened = (
+        Json(json!({"session_id":found.link.session_id,"agent_id":found.agent})),
+        found.link.origin.clone(),
+    );
     if found.owner == user {
         // The owner is in already: the link stays unused for the person it is for.
         return Ok(opened);
@@ -539,12 +570,12 @@ async fn redeem(Extension(app): Extension<App>, Json(body): Json<Redeem>) -> Api
     let staff = live.admitted() && shared_chat::staff(&app.store, user, &found.agent).await?;
     if staff && shared_staff::open_now(&found.store, sid, &found.session).await? {
         // They come in as what they are; the link keeps its place for somebody else.
-        return match shared_staff::come_in(&app, &found.store, &found.session, sid, user).await? {
+        return match shared_staff::come_in(app, &found.store, &found.session, sid, user).await? {
             shared_staff::Came::In { .. } => Ok(opened),
             shared_staff::Came::Full => Err(dead_link()),
         };
     }
-    if !lets_in(&app, &found, &live).await? {
+    if !lets_in(app, &found, &live).await? {
         return Err(dead_link());
     }
     if !live.admitted()

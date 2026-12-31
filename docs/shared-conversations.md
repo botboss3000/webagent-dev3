@@ -1,6 +1,6 @@
 ---
 status: living
-covers: web/embed/closed-chat.js, crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/connections/shared-chat.js, web/pages/agent/connections/page.js
+covers: web/embed/closed-chat.js, crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/shell/website-return.js, crates/modules/access/app/src/website_return.rs, web/pages/agent/connections/shared-chat.js, web/pages/agent/connections/page.js
 summary: Chats with several people - links and joining, staff of the agent joining and asking them for help, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits
 ---
 
@@ -110,17 +110,34 @@ Moved to its own page: [Staff in a chat](shared-conversations/staff-in-a-chat.md
 The website widget ([chat-widget.md](chat-widget.md)) has the same Share, Request help and People buttons and panels, for the visitor's own
 chats with that agent, and the same rules hold. A panel covers the chat inside the widget's window. What differs:
 
-- **Links open in the app.** A link made in the widget leads to the app's join page. The widget itself cannot open a link, join a
-  chat as staff or list the chats staff may join; staff answer in the app.
+- **Links open in the app.** A link made in the widget leads to the app's join page; from there people may go on at the website
+  ("Back to the website" below). The widget itself cannot open a link, join a chat as staff or list the chats staff may join;
+  staff answer in the app.
 - **The line about staff** waits until the chat window is open, and shows once per visit and chat. The Request help and People
   panels say the same at any time; while neither button shows, the line comes back each time the chat is loaded.
 - **A closed window** shows by its button that staff joined, that somebody wrote in the People panel, that a request for a person ended and that the
   agent answered, in general words. It asks the server only while a person is asked for, others are in the chat or the agent works
   ([widget-triggers.md](widget-triggers.md), "The closed launcher"). Who is in the chat is read once it opens.
-- **The website's own scripts** get no command for sharing, people or help, and learn only what those bubbles say, no name and no text. They cannot write, send, decide or stop
-  anything ([chat-widget.md](chat-widget.md), "What the website's code can do"). In a chat with others the
+- **The website's own scripts** get no command for sharing, people or help, and learn only what those bubbles say, no name and no text. They cannot write, decide or stop
+  anything, and can send only the suggestions the agent's owner prepared ([widget-triggers.md](widget-triggers.md), "Known limit"; [chat-widget.md](chat-widget.md), "What the website's code can do"). In a chat with others the
   `attention` event tells how a run ended, without the agent's note.
 - **Leaving** somebody else's chat is in the People panel only; the visitor's own chat opens next.
+
+### Back to the website
+
+The agent's owner may set one return page for each allowed website (Embedding Options, `return_pages`). A link remembers the
+website whose chat it was made in. After joining, the join page then offers "Continue on the website" beside staying in the app.
+The return page opens with `#chat-connect` at its end: the loader takes that out of the address and opens the chat with a card,
+"Go on with the chat you joined". Its Connect button opens the ordinary Connect window, and the shared chat opens on the website.
+
+- The website never gets the link or its token. The browser keeps which chat it was for an hour, on the app's own address
+  (`web/shell/website-return.js`), and the Connect window tells the website's chat.
+- A guest goes on as the same guest, with the name they joined under. A browser keeps one guest per website: if somebody chatted there
+  before as another guest, those chats no longer open there after Connect. The card says so first when the browser keeps a guest.
+- The choice shows only when Connect would work for this person (`website_return::page_for`): the chat is on for websites, the
+  website is still allowed and has a page, the owner's plan runs it, and the agent takes them. An administrator, or a guest
+  of an agent that takes no visitors any more, stays in the app, as does everybody without a return page.
+- A website can add the same ending itself. That only shows the card.
 
 ## Seeing only from joining
 
@@ -277,5 +294,3 @@ only, staff only).
 ## Planned
 
 - Refund requests and email for staff: [roadmap/staff-request-notices.md](roadmap/staff-request-notices.md).
-- Links that open on the website:
-  [roadmap/shared-conversations-gaps.md](roadmap/shared-conversations-gaps.md).

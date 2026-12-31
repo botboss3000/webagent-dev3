@@ -3,7 +3,7 @@
 // A single in-flight redemption preserves the server's one-use PKCE handoff.
 // The Connect handshake: the popup asks its opener for the challenge ('ready'), the widget frame
 // answers ('challenge'), and after consent the popup hands that frame the one-time redemption code
-// ('authorized'). Each side accepts a message only from the other window on this page's own origin.
+// ('authorized'), with the chat to open for somebody who joined it by a link made on this website. Each side accepts a message only from the other window on this page's own origin.
 
 /** Namespace of the Connect messages between a widget frame and its sign-in popup. */
 export const HANDOFF='webagent.widget.auth';
@@ -16,12 +16,13 @@ export function handoffMessage(event,source,origin){
 }
 
 /** The widget frame's message listener for its Connect `popup`: answers each 'ready' with the
- * challenge and passes the one-time code of that challenge to `authorized`. */
+ * challenge and passes the one-time code of that challenge, and the chat to open ('' for none), to
+ * `authorized`. */
 export function connectListener(popup,origin,challengeId,authorized){
  return(event)=>{
   const data=handoffMessage(event,popup,origin);
   if(data?.type==='ready')popup.postMessage({namespace:HANDOFF,type:'challenge',challenge_id:challengeId},origin);
-  else if(data?.type==='authorized'&&data.challenge_id===challengeId&&typeof data.redeem_code==='string')authorized(data.redeem_code);
+  else if(data?.type==='authorized'&&data.challenge_id===challengeId&&typeof data.redeem_code==='string')authorized(data.redeem_code,typeof data.session_id==='string'?data.session_id:'');
  };
 }
 /** Watches a popup authorization challenge. One redemption runs at a time; complete triggers immediate redemption, while one-second polling checks closure/expiry and retries every tenth tick. Returns complete/cancel controls. */

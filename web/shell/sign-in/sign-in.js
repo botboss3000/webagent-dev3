@@ -7,6 +7,7 @@
 import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
 import { mountPasskeyLogin, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
 import { HANDOFF, handoffMessage } from '../../embed/auth-handoff.js';
+import { keptReturn } from '../website-return.js';
 
 const HERE = new URL('.', import.meta.url);
 
@@ -207,10 +208,14 @@ async function authorizeEmbed(me) {
   // Not awaited: the page shows (with the hint, when nothing comes) while the challenge is on its way.
   void challengeFromOpener(opener, hint).then(async (challenge) => {
     if (!challenge) return;
+    let session = '';
     try {
       const info = await call('/embed/challenges/' + encodeURIComponent(challenge));
       detail.textContent = `${info.origin} wants to use ${info.agent.name} as ${me.display_name || me.user || 'your account'}. `
-        + 'The website can control this agent’s chat, including approvals and recovery. Existing permissions still apply.';
+        + 'You chat there with your own access. The website’s own code can send suggestions the agent’s owner prepared as your message, '
+        + 'but it can’t write other messages or approve anything for you.';
+      // The chat they joined by a link made on this website, if they come from there.
+      session = keptReturn({ user: me.user_id, agent: info.agent.id, origin: info.origin });
       connect.disabled = false;
     } catch (error) {
       status.textContent = error.message;
@@ -222,7 +227,7 @@ async function authorizeEmbed(me) {
         const { redeem_code: code } = await call('/embed/authorize', 'POST', { challenge_id: challenge }, me.csrf_token);
         // The code goes only to the widget frame that opened this popup; that frame closes it
         // once the credential is redeemed.
-        opener.postMessage({ namespace: HANDOFF, type: 'authorized', challenge_id: challenge, redeem_code: code }, location.origin);
+        opener.postMessage({ namespace: HANDOFF, type: 'authorized', challenge_id: challenge, redeem_code: code, ...(session && { session_id: session }) }, location.origin);
         // Not "Connected" yet: the chat on the website still redeems the code, and closes this
         // window when it is done; if that fails, the chat says so and closes it too.
         status.textContent = 'Finishing the connection in the website’s chat…';

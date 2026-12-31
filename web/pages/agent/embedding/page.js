@@ -28,6 +28,19 @@ export function createAreaRow(list, {title, hint, value = '', rows = 4, placehol
   return {row, control: area, getValue: () => area.value, setValue: next => { area.value = next; }};
 }
 
+/** What the server would refuse in the return pages: each on an allowed website, one for each, without #. */
+export function pageProblems(pages, websites) {
+  const allowed = websites.split('\n').filter(Boolean);
+  const on = (page, website) => page.startsWith(website) && /^([/?]|$)/.test(page.slice(website.length));
+  const listed = pages.split('\n').filter(Boolean);
+  const wrong = listed.find(page => !allowed.some(website => on(page, website)));
+  if (wrong) return [`The return page ${wrong} is not on an allowed website.`];
+  const marked = listed.find(page => page.includes('#'));
+  if (marked) return [`The return page ${marked} can’t contain #.`];
+  const twice = allowed.find(website => listed.filter(page => on(page, website)).length > 1);
+  return twice ? [`${twice} has more than one return page.`] : [];
+}
+
 export async function renderEmbedding(host, request, {agentId}) {
   linkPill();
   const scope = '/agents/' + encodeURIComponent(agentId) + '/embed';
@@ -43,23 +56,26 @@ export async function renderEmbedding(host, request, {agentId}) {
   // Each card is a part of the page's one draft: {changes, reset, collect, problems, save}.
   const parts = [];
   const changed = () => show();
-  const read = () => ({enabled: embed.config.enabled === true, allowed_origins: lines(embed.config.allowed_origins)});
+  const read = () => ({enabled: embed.config.enabled === true, allowed_origins: lines(embed.config.allowed_origins), return_pages: lines(embed.config.return_pages)});
   const own = createRowDraft(read(), changed);
   own.add(createToggleRow, website.list, 'enabled', {title: 'Show the chat on websites', hint: 'Visitors chat with this agent there.'});
   const origins = own.add(createAreaRow, website.list, 'allowed_origins', {title: 'Allowed websites', hint: 'One address per line.', rows: 3,
     placeholder: 'https://example.com', clean: lines});
+  const pages = own.add(createAreaRow, website.list, 'return_pages', {title: 'Return pages', hint: 'Where people go on after they join a chat by a link made on that website. One page for each website, and it must show the chat. Without one they stay in the app.', rows: 2,
+    placeholder: 'https://example.com/help', clean: lines});
   parts.push({
-    changes: own.changes, reset: own.reset, collect: own.collect, problems: () => [],
+    changes: own.changes, reset: own.reset, collect: own.collect, problems: () => pageProblems(own.now.return_pages, own.now.allowed_origins),
     async save() {
       if (!own.changes().length) return;
       embed = await request(scope, 'PUT', {expected_revision: embed.revision,
-        config: {...embed.config, enabled: own.now.enabled, allowed_origins: own.now.allowed_origins.split('\n').filter(Boolean)}});
+        config: {...embed.config, enabled: own.now.enabled, allowed_origins: own.now.allowed_origins.split('\n').filter(Boolean),
+          return_pages: own.now.return_pages.split('\n').filter(Boolean)}});
       own.take(read());
       website.say(planLine(embed.widget_plan));
     },
   });
   // These show only while the chat is on for websites.
-  const only = [origins.row, snippetCard(stack, agentId)];
+  const only = [origins.row, pages.row, snippetCard(stack, agentId)];
   const layout = settingCard(stack, 'Layout and size', 'A website can choose its own in the tag.');
   const events = settingCard(stack, 'Page triggers', 'Website events that become suggestions next to the chat.');
   only.push(layout.card, events.card);

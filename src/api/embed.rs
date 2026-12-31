@@ -13,7 +13,9 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::Serialize;
 use sha2::Digest;
 use std::sync::Arc;
-use webagent_access::widget_trial::{self, WidgetState, Widgets};
+#[cfg(test)]
+use webagent_access::widget_trial::Widgets;
+use webagent_access::widget_trial::{self, WidgetState};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
@@ -22,6 +24,7 @@ use webagent_accounts_host::AccountsStore;
 pub(crate) use webagent_app_access::guest_rules::{
     agent_owner_tier, forget_visitor, guest_retention_days, guest_target,
 };
+use webagent_app_access::website_return::{self, widget_state};
 use webagent_chat::controls::{Action, Viewer};
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_notifications_host_storage::UserNotices;
@@ -33,6 +36,10 @@ struct Config {
     /// New guests this agent admits per day; the access policy's cap still applies when lower.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     new_guests_per_day: Option<u32>,
+    /// Where people go on after joining a chat by a link made on an allowed website: at most one
+    /// page of each (docs/shared-conversations.md, "Back to the website").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    return_pages: Vec<String>,
 }
 /// The trigger rules of an agent's widget (docs/widget-triggers.md): which page events (by
 /// name) become suggestions near the widget. Kept apart from `Config` because saving that ends
@@ -311,26 +318,6 @@ const WIDGET_TRIAL_DUE: &str = "widget_trial";
 const WIDGET_TRIAL_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long a notice that could not be written waits before it is tried again (seconds).
 const WIDGET_TRIAL_RETRY: u64 = 3600;
-/// The owner's widget state from their effective `tier` (`None`: unreadable, never serves).
-/// Only a trial tier reads the trial start: one plain indexed read, no decryption.
-async fn widget_state(
-    app: &App,
-    owner: &str,
-    tier: Option<&access::Tier>,
-) -> anyhow::Result<WidgetState> {
-    let Some(tier) = tier else {
-        return Ok(WidgetState::NotIncluded);
-    };
-    let started = if tier.owner_limits.widgets() == Widgets::Trial {
-        app.store
-            .accounts_repository()
-            .widget_trial_started(owner)
-            .await?
-    } else {
-        None
-    };
-    Ok(WidgetState::of(&tier.owner_limits, started, now()))
-}
 /// Refuses a public widget route while the agent owner's widgets are paused.
 async fn widget_serves(app: &App, agent: &str) -> std::result::Result<(), ApiError> {
     let (owner, tier) = agent_owner_tier(app, agent).await?;
@@ -495,6 +482,11 @@ pub(super) async fn config_put(
     {
         return Err(bad(
             "Use at most 32 exact HTTPS origins (localhost HTTP allowed)",
+        ));
+    }
+    if !website_return::valid(&config.return_pages, &config.allowed_origins) {
+        return Err(bad(
+            "A return page must be on an allowed website, one for each, without # in its address",
         ));
     }
     let expected = body["expected_revision"]
@@ -2304,7 +2296,8 @@ mod tests {
                 Extension(json!({"_user_id":"admin"})),
                 Path("shared_default".into()),
                 Json(json!({"expected_revision":revision,
-                    "config":{"enabled":enabled,"allowed_origins":["https://example.com"]}})),
+                    "config":{"enabled":enabled,"allowed_origins":["https://example.com"],
+                        "return_pages":["https://example.com/chat"]}})),
             )
         };
         let _ = configure(0, true).await.unwrap();
@@ -2367,6 +2360,10 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{joined}");
+        assert_eq!(
+            joined["website"],
+            json!({"origin":"https://example.com","page":"https://example.com/chat"})
+        );
         assert_eq!(summary().await.1["others"], true);
         let (status, row) = trial_call(
             &app,
@@ -2474,8 +2471,24 @@ mod tests {
         privacy(open.clone(), "operator_reviewable").await;
         assert_eq!(sam_joins(open).await, StatusCode::OK);
 
+        // Only somebody the website's chat would take hears of the way back, and only while it is on.
+        let back = |user: String, origin: &'static str| {
+            let app = app.clone();
+            async move {
+                website_return::page_for(&app, &user, "shared_default", origin)
+                    .await
+                    .unwrap()
+            }
+        };
+        let site = "https://example.com";
+        let page = Some("https://example.com/chat".to_owned());
+        assert_eq!(back(visitor_id.into(), site).await, page);
+        assert_eq!(back(visitor_id.into(), "https://other.example").await, None);
+        assert_eq!(back("admin".into(), site).await, None);
+
         // The widget is switched off.
         let _ = configure(1, false).await.unwrap();
+        assert_eq!(back(visitor_id.into(), site).await, None);
         let request = json!({"client_request_id":"late"});
         let (status, _) = of_visitor("POST", "/invitations".into(), request).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
