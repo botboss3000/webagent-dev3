@@ -131,5 +131,50 @@ class OneMessagePerCallTests(unittest.TestCase):
         self.assertEqual(bridge.parse_reply(json.dumps({"content": text}), body)["content"], text)
 
 
+class RemovedBridgeTests(unittest.TestCase):
+    MUSE = {"id": "m", "provider": "muse_bridge", "sandbox": "off-acknowledged"}
+    CLAUDE = {"id": "c", "provider": "claude_bridge", "sandbox": "off-acknowledged"}
+
+    def test_a_leftover_route_is_ignored_and_can_be_removed(self):
+        saved = Path(tempfile.mkdtemp()) / "routes.json"
+        saved.write_text(json.dumps([self.MUSE, self.CLAUDE]))
+        with mock.patch.object(bridge, "ROUTES_FILE", saved):
+            self.assertEqual([r["id"] for r in bridge.load_routes()], ["c"])
+            self.assertFalse(bridge.only_removed_routes())
+            bridge.cmd_remove_route("m")
+            self.assertEqual([r["id"] for r in json.loads(saved.read_text())], ["c"])
+            saved.write_text(json.dumps([self.MUSE]))
+            self.assertTrue(bridge.only_removed_routes())
+            with mock.patch.object(bridge, "PAIRINGS", [{"client_id": "x"}]), self.assertRaises(SystemExit) as stop:
+                bridge.cmd_auto("s")
+            self.assertIn("removed bridge", str(stop.exception))
+        with self.assertRaises(ValueError):
+            bridge.validate_routes([{**self.CLAUDE, "provider": "other_bridge"}])
+
+
+class FreebuffTests(unittest.TestCase):
+    def test_cleanup_removes_an_idle_chats_private_freebuff_folder(self):
+        # A killed client leaves this folder behind, and it holds a copy of the sign-in.
+        root = Path(tempfile.mkdtemp())
+        chat, private = root / "sessions" / "c1", root / "freebuff" / "c1"
+        for folder in (chat, private):
+            folder.mkdir(parents=True)
+        (private / "credentials.json").write_text("{}")
+        os.utime(chat, (0, 0))
+        with mock.patch.object(bridge, "chat_folders", return_value=[(chat, root)]), \
+                mock.patch.object(bridge, "usage_report", return_value={"total_bytes": 0}), \
+                mock.patch.object(bridge, "CLEANUP_FILE", root / "none.json"), \
+                mock.patch.object(bridge, "CLEANUP_LOG", root / "log"):
+            self.assertEqual(bridge.cleanup()["chats_removed"], 1)
+        self.assertFalse(private.exists())
+
+    def test_freebuff_runs_in_the_sandbox_but_never_counts_as_sandboxed(self):
+        visitor = {"provider": "freebuff_bridge", "owner_chat": False}
+        with mock.patch.object(bridge, "SANDBOX", "/usr/bin/bwrap"):
+            self.assertNotIn("freebuff_bridge", bridge.confined())
+            self.assertFalse(bridge.may_answer(visitor))
+            self.assertEqual(bridge.sandboxed(["/bin/true"], "freebuff_bridge")[0], "/usr/bin/bwrap")
+
+
 if __name__ == "__main__":
     unittest.main()

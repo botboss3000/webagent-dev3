@@ -17,13 +17,14 @@ feature, workflow friction
 
 ## Current state (verified 2026-12-12)
 The harness bridge (`tools/harness-bridge/harness-bridge.py`) holds every instruction it
-passes to a client, but only four prompt texts serve eight clients:
+passes to a client, but only four prompt texts serve nine clients:
 
 | Client | Prompt | Delivered by |
 | --- | --- | --- |
 | Claude | `AUTO_PROMPT` (line 273) | `--system-prompt` in `claude_command` (~2224); own tools limited to `--tools Read` |
 | OpenCode | `OPENCODE_PROMPT` (line 278) | run config (`opencode_config`, ~610) |
-| Muse | `MUSE_PROMPT` (~2476) | `framing` in the handoff file (`answer_muse`) |
+| Kilo | `OPENCODE_PROMPT` | run config (`opencode_config`) |
+| Freebuff | `FREEBUFF_PROMPT` | start of a new session's first message (`answer_freebuff`) |
 | Codex | `CODEX_PROMPT` (~2533) | `-c developer_instructions=` (~2652); own tools off via `CODEX_OFF` |
 | Antigravity | `ANTIGRAVITY_PROMPT = CODEX_PROMPT` (~2750) | first message (no system-prompt flag) |
 | Gemini | `GEMINI_PROMPT = CODEX_PROMPT` (~2827) | |
@@ -48,12 +49,12 @@ passes to a client, but only four prompt texts serve eight clients:
 1. One prompt per client, built from a shared core (act as the agent's model, tool hand-off,
    end the turn after tool calls, final text is the reply) plus a per-client part stating:
    - the exact name form of WebAgent tools in that client (`mcp__harness__<name>`,
-     `webagent_<name>`, the `webagent` MCP server, Muse `tool_calls` JSON);
+     `webagent_<name>`, the `webagent` MCP server);
    - the client's own tools by name and what happens if used (switched off, refused, or
      "ask" that always fails), and the WebAgent tool to use instead (`file_search` for
      grep/glob, `file_read` for read, `shell` for bash);
-   - client specifics already in code: images as files to Read (Claude), the saved full
-     request for a delta prompt (Muse), first-message delivery (Antigravity), `AGENTS.md`
+   - client specifics already in code: images as files to Read (Claude), first-message delivery
+     (Antigravity, Freebuff), `AGENTS.md`
      length handling (Copilot).
 2. Keep the prompts in the bridge itself, in one table keyed by client next to each
    client's tool switches (`--tools`, `CODEX_OFF`, `opencode_config` permissions), so a

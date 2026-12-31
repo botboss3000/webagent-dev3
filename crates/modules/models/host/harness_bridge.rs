@@ -1,5 +1,5 @@
-//! Harness bridge, common to every bridge provider (Claude, OpenCode, Muse): a model call waits in
-//! the bridge database (`db/bridge.db`) until a paired client fetches it, runs it with the
+//! Harness bridge, common to every bridge provider (Claude, OpenCode, Kilo, Freebuff and others):
+//! a model call waits in the bridge database (`db/bridge.db`) until a paired client fetches it, runs it with the
 //! harness its `provider` names, and posts the reply. Each owner (an account, or the Model
 //! Catalog) has one link for every bridge provider; any number of clients, and processes of one
 //! client, may serve it. A client reports its routes (harness set-ups, each with a provider, a
@@ -322,7 +322,7 @@ fn forks_recently(seen: &Value, provider: &str, at: u64, b: &Bridge) -> bool {
 
 /// Whether a process polling this link recently reported running `provider`'s harness inside
 /// the bridge sandbox (`confined` in the link's seen record, like `fork`). A client in
-/// personal-use mode, an older client and Muse never report it.
+/// personal-use mode and an older client never report it.
 fn confined_recently(seen: &Value, provider: &str, at: u64, b: &Bridge) -> bool {
     recently_seen(seen["confined"][provider].as_u64(), at, b)
 }
@@ -973,6 +973,8 @@ fn bridge_provider(name: &str) -> bool {
 }
 
 /// The routes a poll reports, validated and bounded: `[{id, provider, sandbox, agents, models}]`.
+/// Routes of unknown bridges are left out, but a client with nothing else is refused: a poll
+/// without routes would be offered every bridge's calls.
 fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
     let bad = |message: &str| ApiError(StatusCode::BAD_REQUEST, message.into());
     let Some(rows) = input.get("routes").filter(|v| !v.is_null()) else {
@@ -990,10 +992,12 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
             .as_str()
             .filter(|id| webagent_models::model_selection::valid_route(id))
             .ok_or_else(|| bad("Route id must match [A-Za-z0-9_-]{1,64}"))?;
-        let provider = row["provider"]
-            .as_str()
-            .filter(|p| bridge_provider(p))
-            .ok_or_else(|| bad("Route provider must be a bridge provider"))?;
+        // A route of a bridge this server doesn't know (a removed one) must not stop the client's others.
+        let provider = match row["provider"].as_str() {
+            Some(name) if bridge_provider(name) => name,
+            Some(name) if name.ends_with("_bridge") => continue,
+            _ => return Err(bad("Route provider must be a bridge provider")),
+        };
         let sandbox = row["sandbox"]
             .as_str()
             .filter(|s| matches!(*s, "on" | "off-acknowledged"))
@@ -1053,6 +1057,9 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
             models,
             facts,
         });
+    }
+    if routes.is_empty() && !rows.is_empty() {
+        return Err(bad("Every route names a bridge this server doesn't have"));
     }
     Ok(routes)
 }
@@ -1121,16 +1128,21 @@ async fn admit(db: &Db, headers: &HeaderMap, input: &Value) -> Result<Caller, Ap
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| matches!(*name, "claude_bridge" | "opencode_bridge" | "codex_bridge"))
+        .filter(|name| {
+            matches!(
+                *name,
+                "claude_bridge" | "opencode_bridge" | "kilo_bridge" | "codex_bridge"
+            )
+        })
         .map(str::to_owned)
         .collect();
-    // Muse and Freebuff answer through a live agent outside any sandbox, so they are never confined.
+    // Freebuff's own terminal cannot be switched off, so its client is never taken as confined.
     let confined = input["confined"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| !matches!(*name, "muse_bridge" | "freebuff_bridge") && bridge_provider(name))
+        .filter(|name| *name != "freebuff_bridge" && bridge_provider(name))
         .map(str::to_owned)
         .collect();
     let routes = parse_routes(input)?;
@@ -1558,7 +1570,7 @@ async fn owned_link(
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
                 "Unknown bridge scope".into(),
-            ))
+            ));
         }
     }
     .map_err(ApiError::from)?;
@@ -1992,7 +2004,7 @@ mod body_tests {
                         link: "fixture-link-value".into(),
                         clients: Vec::new(),
                         session: "session".into(),
-                        provider: ProviderId::MuseBridge,
+                        provider: ProviderId::FreebuffBridge,
                         body: json!({"messages":[{"role":"user","content":"large request"}]}),
                         fork: false,
                         owner_chat: true,
@@ -2543,6 +2555,12 @@ mod route_tests {
             json!(["opencode/big-pickle", "deepseek/deepseek-flash"])
         );
         assert!(super::parse_routes(&json!({})).unwrap().is_empty());
+        let muse = json!({"id":"m","provider":"muse_bridge","sandbox":"off-acknowledged"});
+        let claude = json!({"id":"w","provider":"claude_bridge","sandbox":"on"});
+        let kept = super::parse_routes(&json!({"routes":[muse, claude]})).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].provider, "claude_bridge");
+        assert!(super::parse_routes(&json!({"routes":[muse]})).is_err());
         for bad in [
             json!({"routes":[{"id":"w k","provider":"claude_bridge","sandbox":"on"}]}),
             json!({"routes":[{"id":"w","provider":"openai","sandbox":"on"}]}),
@@ -2615,6 +2633,27 @@ mod route_tests {
         admit(db, &headers, &json!({"instance":Uuid::new_v4().to_string(),"routes":routes,"confined":["claude_bridge"]}))
             .await
             .unwrap_or_else(|e| panic!("{}", e.1))
+    }
+
+    /// A client may report Kilo's forks and sandbox; Freebuff never counts as sandboxed, and the
+    /// removed Muse bridge is no longer a bridge provider.
+    #[tokio::test]
+    async fn kilo_is_reported_like_opencode_and_freebuff_never_as_sandboxed() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let db = Db::open(&app.store).await.unwrap();
+        let (_, secret) = paired(&app, &member(&app, "ann").await, false).await;
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {secret}").parse().unwrap());
+        let names = json!(["kilo_bridge", "freebuff_bridge", "muse_bridge"]);
+        let input = json!({"instance":Uuid::new_v4().to_string(),"fork":names,"confined":names,
+            "routes":[{"id":"kilo","provider":"kilo_bridge","sandbox":"on"}]});
+        let caller = admit(&db, &headers, &input)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.1));
+        assert_eq!(caller.fork, ["kilo_bridge"]);
+        assert_eq!(caller.confined, ["kilo_bridge"]);
+        assert_eq!(caller.routes[0].provider, "kilo_bridge");
+        assert!(!super::bridge_provider("muse_bridge"));
     }
 
     async fn listed(app: &App, identity: &Value, catalog: bool) -> Vec<String> {

@@ -16,16 +16,22 @@ during a run are described in [message-policy.md](message-policy.md).
 
 Moved to its own page: [1. When a model call fails](recovery-policy/when-a-model-call-fails.md).
 
-## 2. Bridge models (Claude, OpenCode, Muse, Freebuff, Codex, Antigravity, Gemini, Grok and Copilot Bridges)
+## 2. Bridge models (Claude, OpenCode, Kilo, Freebuff, Codex, Antigravity, Gemini, Grok and Copilot Bridges)
 
 A bridge model's calls are answered by `harness-bridge.py`, a script running on a paired computer
 that uses the matching local command-line tool (`claude`, `opencode`, `codex` and so on; no desktop app needed). WebAgent
 queues each call; the script fetches it, confirms it, sends a progress signal while it runs, and
 posts the reply. Code: `crates/modules/models/host/harness_bridge.rs`.
 
-Muse and Freebuff have no CLI: a live agent on the computer answers handoff files in the chat's
-`muse-inbox/` or `freebuff-inbox/` (`answer_muse`, `answer_freebuff`). A live Freebuff thread picks
-up each handoff with the client's `freebuff-inbox --wait SECS` command.
+Kilo Code is a fork of OpenCode 1.x and is run by the same functions as OpenCode, with its own
+commands, settings and store (`Flavour`).
+
+Freebuff's CLI has only a terminal screen. The client starts the separate freebuff-acp adapter, which
+operates that screen, and talks to it over the Agent Client Protocol (`FreebuffChat`). Each chat keeps
+one adapter process, closed when idle like the OpenCode servers. After a stop, a failure, a restart or
+a changed tool set the next call starts a new Freebuff session with the whole conversation. Freebuff
+Desktop need not be open. Freebuff picks its own model and reports no token counts. The client refuses
+every permission the adapter asks for.
 
 **The client reports its harness health.** With each 5-second heartbeat the client sends what
 its harness is doing: `stage` (`starting`, `running`, `waiting`, `probing`), how long it has
@@ -44,11 +50,12 @@ page shows a checkbox per client, and a model with some unticked is offered only
 one entry listed as the other's alias, so one computer backs up another.
 
 **Detected models.** The client asks each route's harness CLI, in that route's sign-in home,
-which models it offers, without a model call: OpenCode `opencode models --standalone`, Claude the
+which models it offers, without a model call: OpenCode `opencode models --standalone`, Kilo
+`kilo models --verbose` (only the free ones until Kilo is signed in), Claude the
 `initialize` reply of `claude -p --input-format stream-json` (resolved model ids), Codex
 `codex debug models`, Gemini `gemini --list-models`, Grok `grok models` and Antigravity
 `agy models` (background, refreshed every 5 minutes; a failed run keeps the last good list).
-Copilot (no listing; its ACP session offers only "auto"), Muse and Freebuff keep the provider file's list.
+Copilot (no listing; its ACP session offers only "auto") and Freebuff keep the provider file's list.
 It reports up to 512 valid model ids with the route on its next poll. The server
 validates and stores them on the paired client record; `/models/discovery` replaces the bridge
 provider's provider-file listing with those live ids, keeping the provider file's name, vision
@@ -69,13 +76,17 @@ widget on. Bridge links are still not offered to other owners' agents or publish
 **Sandboxed clients for other people's chats** (bridge hardening, 2026-11-24). A run marks its
 bridge call as the link owner's own chat only when its requester owns the link (a run without a
 requester is not). Each client reports with every poll which providers it runs inside its sandbox
-(`harness-bridge.py` `SANDBOXED`: OpenCode, Codex, Antigravity, Grok and Copilot under bubblewrap, own tools off; it refuses
+(`harness-bridge.py` `SANDBOXED`: OpenCode, Kilo, Codex, Antigravity, Grok and Copilot under bubblewrap, own tools off; it refuses
 to start without a working sandbox unless started with `--personal-own-tools`). Someone else's chat
 is offered only to a client that, within `client_online_seconds`, reported the sandbox for that
 provider or a route its owner added as running without one (`"sandbox": "off-acknowledged"`); with none online it fails at once as "model unavailable" (so it moves to
-the backup model). The link owner's own chats go to any client. Claude, Gemini, Muse and Freebuff
+the backup model). The link owner's own chats go to any client. A saved route of a removed bridge (Muse) is ignored
+by the client and the server, so the computer's other bridges keep working; a computer with no other
+route stops and says so. Claude, Gemini and Freebuff
 clients never report a sandbox, so they answer only their owner's chats unless their route is
-acknowledged that way.
+acknowledged that way. Freebuff does run inside bubblewrap where it is installed, with a private
+settings folder per chat, but its own terminal tool cannot be switched off and could read the sign-in
+it runs with, so it is not reported as sandboxed and the server ignores such a report.
 Someone else's hidden Chat designer chat follows the same rules (the former Designer-only exception was
 removed on 2026-12-26).
 
@@ -94,7 +105,7 @@ What the sandbox does not cover (residual risks):
   holding each chat's harness-side conversation. A separate store per chat would also need a sign-in
   per chat (OpenCode keeps its sign-in in the same database). Only the harness program reads it: its
   own tools are off or refused and the sandbox shows nothing else. Idle chats' sessions are deleted
-  with the chat (OpenCode, Claude, Codex; not Antigravity, which has no delete command).
+  with the chat (OpenCode, Kilo, Claude, Codex; not Antigravity, which has no delete command).
 
 **Parallel calls per link.** A link runs at most `max_parallel_calls_per_link` = 4 calls at once
 (offered within their lease or claimed with a live heartbeat; 0 = no limit). A further call waits

@@ -5,21 +5,11 @@
   "characters_per_token": 2.2,
   "models": [
     {
-      "id": "deepseek/deepseek-v4-flash",
-      "name": "DeepSeek V4 Flash (Freebuff)",
-      "input": ["text", "image"],
-      "context": 200000
-    },
-    {
-      "id": "google/gemini-3.8-flash",
-      "name": "Gemini 3.8 Flash (Freebuff)",
-      "input": ["text", "image"],
-      "context": 200000
-    },
-    {
-      "id": "openai/gpt-6-luna",
-      "name": "GPT-6 Luna (Freebuff)",
-      "input": ["text", "image"],
+      "id": "default",
+      "name": "Freebuff (its own choice of model)",
+      "input": [
+        "text"
+      ],
       "context": 200000
     }
   ]

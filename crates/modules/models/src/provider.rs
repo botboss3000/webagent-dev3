@@ -13,9 +13,9 @@ pub enum ProviderId {
     ClaudeBridge,
     /// A linked OpenCode harness answers each call; no network endpoint.
     OpencodeBridge,
-    /// A linked Muse harness answers each call; no network endpoint.
-    MuseBridge,
-    /// A linked Freebuff desktop agent answers each call; no network endpoint.
+    /// A linked Kilo Code CLI answers each call; no network endpoint.
+    KiloBridge,
+    /// A linked Freebuff CLI answers each call; no network endpoint.
     FreebuffBridge,
     /// A linked ChatGPT Codex CLI answers each call; no network endpoint.
     CodexBridge,
@@ -98,7 +98,7 @@ const BUILT_IN: [(ProviderId, &str); 13] = [
     (ProviderId::Typesafe, "typesafe"),
     (ProviderId::ClaudeBridge, "claude_bridge"),
     (ProviderId::OpencodeBridge, "opencode_bridge"),
-    (ProviderId::MuseBridge, "muse_bridge"),
+    (ProviderId::KiloBridge, "kilo_bridge"),
     (ProviderId::FreebuffBridge, "freebuff_bridge"),
     (ProviderId::CodexBridge, "codex_bridge"),
     (ProviderId::AntigravityBridge, "antigravity_bridge"),
@@ -185,7 +185,7 @@ impl ProviderId {
             self,
             Self::ClaudeBridge
                 | Self::OpencodeBridge
-                | Self::MuseBridge
+                | Self::KiloBridge
                 | Self::FreebuffBridge
                 | Self::CodexBridge
                 | Self::AntigravityBridge
@@ -200,18 +200,21 @@ impl ProviderId {
     pub fn bridge_forks(self) -> bool {
         matches!(
             self,
-            Self::ClaudeBridge | Self::OpencodeBridge | Self::CodexBridge
+            Self::ClaudeBridge | Self::OpencodeBridge | Self::KiloBridge | Self::CodexBridge
         )
     }
-    /// Bridges whose client keeps checkpoint sessions across folds (Claude Code, OpenCode):
+    /// Bridges whose client keeps checkpoint sessions across folds (Claude Code, OpenCode, Kilo):
     /// after a fold the chat's next harness session forks a checkpoint holding the earlier
     /// summary blocks. Every other bridge starts a fresh harness session after a fold.
     pub fn bridge_checkpoints(self) -> bool {
-        matches!(self, Self::ClaudeBridge | Self::OpencodeBridge)
+        matches!(
+            self,
+            Self::ClaudeBridge | Self::OpencodeBridge | Self::KiloBridge
+        )
     }
     /// Bridges whose client continues a fork as a copy of the original chat's harness session
     /// (Claude Code copies its session file, Codex forks the thread), so a fork from the newest
-    /// reply keeps the cache. OpenCode forks only for summaries; a chat fork starts fresh.
+    /// reply keeps the cache. OpenCode and Kilo fork only for summaries; a chat fork starts fresh.
     pub fn bridge_session_copy(self) -> bool {
         matches!(self, Self::ClaudeBridge | Self::CodexBridge)
     }

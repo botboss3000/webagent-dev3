@@ -79,13 +79,12 @@ endpoints send chat completions with them as leading system messages.
 - The snapshot changes the instructions only at a rewind, merge or major reorder, which
   rewrite the start of the request anyway.
 
-## Bridge harnesses (Claude, OpenCode, Muse, Freebuff)
+## Bridge harnesses (Claude, OpenCode, Kilo, Freebuff)
 
 The server sends bridge calls the same assembled request as a chat-completions body; the
 paired client (`tools/harness-bridge/harness-bridge.py`, served at `/api/v3/harness-bridge/harness-bridge.py`) turns it into prompts for its own
-harness session, which it resumes while the history only grows. Muse and Freebuff have no CLI: the
-client hands each turn's prompt to a live agent as a handoff file (`answer_muse`, `answer_freebuff`)
-and posts the reply JSON that agent writes.
+harness session, which it resumes while the history only grows. Freebuff is driven
+through the freebuff-acp adapter, one running session per chat (`answer_freebuff`).
 
 - One Claude run is one model message (`--max-turns 1` in `claude_command`): it ends at the message that calls
   tools, because their results only arrive with the next prompt. A model that was asked to go on wrote invented

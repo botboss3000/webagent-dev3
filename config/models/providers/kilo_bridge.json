@@ -1,0 +1,50 @@
+{
+  "provider": "kilo_bridge",
+  "name": "Kilo Bridge",
+  "base_url": "bridge://kilo",
+  "cache_timeout_minutes": 15,
+  "models": [
+    {
+      "id": "kilo/kilo-auto/free",
+      "name": "Kilo Auto Free",
+      "input": [
+        "text"
+      ],
+      "context": 256000,
+      "max_output": 32768,
+      "free": true
+    },
+    {
+      "id": "kilo/particle-ai/particle-1:free",
+      "name": "Particle-1 (free)",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 1048576,
+      "max_output": 943718,
+      "free": true
+    },
+    {
+      "id": "kilo/nvidia/nemotron-3.5-super-vl:free",
+      "name": "Nemotron 3.5 Super VL (free)",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 1000000,
+      "max_output": 131072,
+      "free": true
+    },
+    {
+      "id": "kilo/prime-intellect/intellect-4:free",
+      "name": "INTELLECT-4 (free)",
+      "input": [
+        "text"
+      ],
+      "context": 1048576,
+      "max_output": 131072,
+      "free": true
+    }
+  ]
+}

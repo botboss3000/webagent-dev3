@@ -284,7 +284,7 @@ fn public_in(
         ProviderId::GeminiBridge | ProviderId::AntigravityBridge => ("google", model),
         ProviderId::GrokBridge => ("xai", model),
         ProviderId::CopilotBridge => ("github-copilot", model),
-        ProviderId::OpencodeBridge => model.split_once('/')?,
+        ProviderId::OpencodeBridge | ProviderId::KiloBridge => model.split_once('/')?,
         _ => return None,
     };
     let rows = catalog.get(name)?;

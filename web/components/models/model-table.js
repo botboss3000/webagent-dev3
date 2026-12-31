@@ -1399,7 +1399,7 @@ export function mountModelTable(host, opts = {}) {
   function isSubscriptionProvider() {
     return S.currentProvider === 'openai_subscription';
   }
-  // Every bridge provider (Claude, OpenCode, Muse, ...) shares one form: its preset base URL is bridge://<harness>.
+  // Every bridge provider (Claude, OpenCode, Kilo, ...) shares one form: its preset base URL is bridge://<harness>.
   function isBridgeProvider() {
     return (S.presets[S.currentProvider]?.base_url || '').startsWith('bridge://');
   }
