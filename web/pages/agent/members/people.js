@@ -96,7 +96,7 @@ export function createPeopleCard(stack, {agentId, agent, request, current}) {
       costs && {key: 'cost', label: 'Cost', title: 'What the models cost in the last 30 days, where it is known', width: 72, align: 'right', value: usage('cost_micros', dollars)},
       {key: 'chats', label: 'Chats', width: 60, align: 'right', value: member => (member.session_count ?? 0).toLocaleString()},
       {key: 'last', label: 'Last message', width: 112, value: member => (member.last_message_at ? ago(member.last_message_at) : null)},
-      {key: 'runs', label: 'Runs at once', width: 100, align: 'right', value: member => levelOf(member)?.runs_at_once ?? 'Plan limit'},
+      {key: 'runs', label: 'Runs at once', width: 120, align: 'right', value: member => levelOf(member)?.runs_at_once ?? 'Plan limit'},
       {key: 'from', label: 'From', width: 96, value: member => words(member.source_channel || 'web')},
       {key: 'access', label: 'Access', title: 'How they got access', width: 104, value: member => (blockedOf(member) ? 'Blocked' : ACCESS[owner(member) ? 'owner' : member.access_origin ?? 'explicit'] || words(member.access_origin))},
     ].filter(Boolean);
