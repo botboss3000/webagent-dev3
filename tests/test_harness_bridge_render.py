@@ -1,7 +1,9 @@
 import importlib.util
 import json
 import os
+import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -167,6 +169,29 @@ class FreebuffTests(unittest.TestCase):
                 mock.patch.object(bridge, "CLEANUP_LOG", root / "log"):
             self.assertEqual(bridge.cleanup()["chats_removed"], 1)
         self.assertFalse(private.exists())
+
+    def test_the_adapter_outlives_the_thread_that_answers_a_call(self):
+        # bubblewrap's --die-with-parent ends the adapter with the thread that started it.
+        root, starters = Path(tempfile.mkdtemp()), []
+        fake = root / "acp.py"
+        fake.write_text(bridge.FAKE_ACP)
+        (root / "chat").mkdir()
+        start = bridge.start_harness
+
+        def recorded(*args, **options):
+            starters.append(threading.current_thread())
+            return start(*args, **options)
+
+        with mock.patch.object(bridge, "start_harness", recorded), \
+                mock.patch.object(bridge, "harness_dir", lambda name: root / name), \
+                mock.patch.object(bridge, "freebuff_command", lambda: [sys.executable, str(fake)]):
+            chats = []
+            call = threading.Thread(target=lambda: chats.append(bridge.FreebuffChat(root / "chat", "[]", 0)))
+            call.start()
+            call.join(30)
+            self.assertIsNot(starters[0], call)
+            self.assertTrue(starters[0].is_alive())
+            chats[0].close()
 
     def test_freebuff_runs_in_the_sandbox_but_never_counts_as_sandboxed(self):
         visitor = {"provider": "freebuff_bridge", "owner_chat": False}

@@ -3135,10 +3135,14 @@ class FreebuffChat:
         shared = [Path(FREEBUFF).with_name(name) for name in ("freebuff", "rg", "tree-sitter.wasm")]
         command = sandboxed(freebuff_command(), "freebuff_bridge",
                             [folder, self.config], [FREEBUFF_ACP.parent, *shared], cwd=folder)
-        self.process = start_harness(command, cwd=folder, env=env)
-        # A stop cancels the turn over ACP first (see `ask`) instead of killing the adapter at once.
-        RUNNING.pop(getattr(CURRENT, "call", None), None)
-        threading.Thread(target=self.read, daemon=True).start()
+        # The sandbox ends with the thread that started it, and a call's thread ends with its reply: the reader
+        # thread starts the adapter and lives as long as it does. That thread answers no call, so a stop does not
+        # kill the adapter at once but cancels the turn over ACP first (see `ask`).
+        started = queue.Queue()
+        threading.Thread(target=self.run, args=(started, command, folder, env), daemon=True).start()
+        self.process = started.get()
+        if isinstance(self.process, OSError):
+            raise self.process
         threading.Thread(target=self.process.stderr.read, daemon=True).start()
         try:
             self.ask("initialize", {"protocolVersion": 1, "clientCapabilities": {}}, 30)
@@ -3168,8 +3172,14 @@ class FreebuffChat:
             for path in sorted(self.left.glob("*.json"))[:1]:
                 path.replace(self.config / path.name)
 
-    def read(self):
-        for line in self.process.stdout:
+    def run(self, started, command, folder, env):
+        try:
+            process = start_harness(command, cwd=folder, env=env)
+        except OSError as error:
+            started.put(error)
+            return
+        started.put(process)
+        for line in process.stdout:
             with contextlib.suppress(ValueError):
                 self.inbox.put(json.loads(line))
         self.inbox.put(None)
