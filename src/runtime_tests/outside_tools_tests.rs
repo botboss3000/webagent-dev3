@@ -194,7 +194,7 @@ fn message(token: &str, method: &str, params: Value) -> Request<Body> {
         "io.modelcontextprotocol/clientCapabilities":{}});
     let mut request = Request::builder()
         .method("POST")
-        .uri("/a/helper/mcp")
+        .uri("/agent/helper/mcp")
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")
         .header("mcp-protocol-version", CURRENT)

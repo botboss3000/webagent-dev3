@@ -1,0 +1,50 @@
+{
+  "name": "change_account",
+  "description": "Change the signed-in person's own display name or time zone.",
+  "effect": "write",
+  "repeat_guard": {
+    "risk": "none",
+    "hint": "call read_account with about details: it shows whether the earlier change was saved"
+  },
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "display_name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "time_zone": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "change my display name",
+      "set my time zone to Berlin"
+    ],
+    "keywords": [
+      "display name",
+      "time zone"
+    ]
+  },
+  "record": "ledger_guarded",
+  "usage_hint": "Give display_name, time_zone or both.",
+  "hints": {
+    "arguments": {
+      "display_name": "The name the app shows for this person. Their username, which they sign in with, stays.",
+      "time_zone": "An IANA name such as Europe/Berlin. For a city or an abbreviation, use the zone it lies in."
+    },
+    "actions": {}
+  }
+}

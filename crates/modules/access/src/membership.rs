@@ -19,7 +19,7 @@ pub struct MemberAccess {
     /// Whether signed-out visitors may use the agent (Visitors); off (Registered), nobody without
     /// an account does, through any way in. People with an account join as Member either way.
     pub visitor_access: bool,
-    /// Whether the WebAgent app link (/app#/chat/<agent>) is open to visitors; off, they reach
+    /// Whether the app link (/agent/<agent>) is open to visitors; off, they reach
     /// the agent only through its widget sites. It opens nothing while `visitor_access` is off.
     pub share_link: bool,
     pub conversation_privacy: ConversationPrivacy,

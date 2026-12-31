@@ -1,6 +1,7 @@
 // Typing /login or /signup in a chat opens a card in the panel above the message box, where approvals
 // show (#chat-action-panel): the sidebar's own sign-in form in the app, and in the website widget the
 // button that opens sign-in in a popup at the app's address. docs/guest-accounts.md, "In the chat".
+import { agentChatPath, openRoute, readAgentPath } from '../../shell/agent-address.js';
 import { createChatAction } from './chat-action-panel.js';
 
 /** 'login', 'signup' or null. Whatever follows the command belongs to it and is dropped, so a password
@@ -80,7 +81,11 @@ function signedIn({ register, guest, agentId }) {
   if (guest && !register) {
     const url = new URL(window.location.href);
     url.searchParams.delete('session_id');
-    if (url.hash.startsWith('#/chat')) url.hash = '#/chat/' + encodeURIComponent(agentId);
+    const path = readAgentPath(url.pathname);
+    if (openRoute().startsWith('/chat') || (path && !path.page)) {
+      url.pathname = agentChatPath(agentId);
+      url.hash = '';
+    }
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
   }
   window.location.reload();

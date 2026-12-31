@@ -127,6 +127,10 @@ pub struct ToolDefinition {
     /// `role_access` (every role when that has none). No level setting widens it.
     #[serde(default)]
     pub role_access: Option<Vec<String>>,
+    /// Which agents may ever have this tool: `own` (one the caller owns) and `app` (the app's
+    /// own agent). Absent adds no limit to its ability's `agent_access`; a list narrows it.
+    #[serde(default)]
+    pub agent_access: Option<Vec<String>>,
     /// Offered in every session without loading, and exempt from ability and tier gating;
     /// the tool's own policy still applies. Absent or null means false.
     #[serde(default)]
@@ -277,6 +281,14 @@ impl ToolDefinition {
             roles.is_empty() || roles.iter().any(|role| !ROLES.contains(&role.as_str()))
         }) {
             bail!("role_access must list known roles: {folder}");
+        }
+        if self.agent_access.as_ref().is_some_and(|agents| {
+            agents.is_empty()
+                || agents
+                    .iter()
+                    .any(|agent| !crate::ability_access::AGENTS.contains(&agent.as_str()))
+        }) {
+            bail!("agent_access must list own, app or both: {folder}");
         }
         if self.effect == Effect::Read
             && self

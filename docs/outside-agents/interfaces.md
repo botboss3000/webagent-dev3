@@ -64,20 +64,20 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. `outside_co
 
 | Address | For | Release |
 | --- | --- | --- |
-| `/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a` | a connection made at that address; for MCP it says whether it asks the agent or uses its tools | P2, P3, P5; short names and `/mcp` 2026-12-26 |
-| `/a/{short name}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
+| `/mcp`, `/agent/{short name}/mcp`, `/agent/{short name}/a2a` | a connection made at that address; for MCP it says whether it asks the agent or uses its tools | P2, P3, P5; short names and `/mcp` 2026-12-26 |
+| `/agent/{short name}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
 | `/.well-known/oauth-protected-resource/{path}`, `/.well-known/oauth-authorization-server`, `/oauth/{token,revoke,register}` | anyone | A4 |
-| `/oauth/authorize`, `/api/v3/oauth/consent/{preview,agents,icon,approve,visitor}` | the person's browser | A5, A6 |
-| `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/app#/chat/{short name}`; it opens the person’s newest chat with that agent, or an empty one): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
-| `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check`, `PUT …/findable` | whoever manages the agent | 2026-12-26 |
+| `/oauth/authorize`, `/api/v3/oauth/consent/{preview,icon,approve,visitor}` | the person's browser | A5, A6 |
+| `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/agent/{short name}`; it opens the person’s newest chat with that agent, or an empty one): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
+| `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check` | whoever manages the agent | 2026-12-26 |
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
 | `/api/v3/outside-tokens`, `…/ways/{short name}`, `…/{id}/replace`; `/api/v3/outside-agents/agents/{agent}/connections` (list of one agent, cancel) | the person's sign-in; `tokens.md` 5 | 2026-12-28 |
 | `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
 | `/api/v3/outside-agents/chats/{sid}/continue` | the person | H5b |
 | `/api/v3/outside-agents/chats/{sid}/icon`: the picture of the chat's app, for the page behind a link | the person | after P8 |
 
-Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/mcp` and `/a/...` only.
-Short names live in `agent_short_names` and the search switch in `agent_findable`, both in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): 3 to 40 characters, lowercase letters, digits and single hyphens, at least one letter; some names are reserved; 20 names in all per agent. Deleting an agent frees none of its names.
+Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/mcp` and `/agent/...` only.
+Short names live in `agent_short_names` in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): 3 to 40 characters, lowercase letters, digits and single hyphens, at least one letter; some names are reserved, and one of them, `webagent`, is the app's own agent's; 20 names in all per agent. Deleting an agent frees none of its names.
 
 ### 3.5 Completion of a request to the person (F1, all chats)
 

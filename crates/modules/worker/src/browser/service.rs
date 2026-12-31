@@ -711,12 +711,22 @@ impl Service {
             Fault::Rejected(message) => Fault::Blocked(message),
             fault => fault,
         })?;
-        if parsed.path == "/app"
-            && !hash_allowed(&parsed.fragment, &parse_qsl(&parsed.query), &state.pages)
-        {
+        let app = parsed.path == "/app" || parsed.path.starts_with("/agent/");
+        // An address without a `#` part does not say which page is drawn: at computer width a
+        // chat's own address shows All sessions beside the chat. The shell's own mark does.
+        let shown = if app && parsed.fragment.is_empty() && !state.pages.persona {
+            let route = wd::execute(state.driver(), scripts::ROUTE, Vec::new()).await?;
+            route
+                .as_str()
+                .ok_or_else(|| Fault::rejected("Invalid app route"))?
+                .to_owned()
+        } else {
+            parsed.fragment.clone()
+        };
+        if app && !hash_allowed(&shown, &parse_qsl(&parsed.query), &state.pages) {
             return Err(Fault::Blocked(format!(
                 "{PAGE_BLOCKED} (#{}): this browser shows only the page its address names, or the chat (tab=chat at screen_size phone); config/browser/browser-pages.json lists the pages that do",
-                parsed.fragment.trim_start_matches('/')
+                shown.trim_start_matches('/')
             )));
         }
         Ok(route)
@@ -1671,6 +1681,8 @@ impl Service {
                     {
                         result.extend(ready);
                     }
+                    // The app has drawn its page by now, which the check above may have missed.
+                    self.safe_url(state).await?;
                 }
                 result
             }

@@ -1,18 +1,15 @@
 // What the connect page shows (docs/outside-agents.md): a person allows an outside agent, or continues
 // without an account where the agent takes visitors. The server says what to show; every name comes from
-// the app that asks or from an agent's owner, so it is only ever set as text. On the common link the
-// person first finds the agent by name. Allow sends back what was shown, sealed by the server.
+// the app that asks or from an agent's owner, so it is only ever set as text. The
+// general link leads to the app's own agent. Allow sends back what was shown, sealed by the server.
 // The Components page draws the same view with sample answers (admin/pages/components/connect-demo.js).
 import { brand } from '../shared-assets/brand/brand.js';
-import { agentAvatarElement } from '../components/agent-avatar/agent-avatar.js';
 import { createChoiceCards } from '../components/config-controls/config-controls.js';
-import { createSearchField } from '../components/search-field/search-field.js';
 import { passkeyReauth, passkeysSupported } from '../components/passkey/passkey.js';
 import { appTile, button, icons, middle, node, unverified, warning } from './parts.js';
 
 // Long enough to read who is connected.
 const SHOWN_MS = 1500;
-const SEARCH_MS = 250;
 const WAYS = [
   { value: 'mcp_agent', title: 'Ask this agent', hint: 'It sends messages; the agent does the work and answers.' },
   { value: 'mcp_tools', title: 'Use its tools directly', hint: 'It does the thinking itself and runs the agent’s tools.' },
@@ -50,7 +47,7 @@ function rights({ way, level, guard_on: guard }) {
  * `go(address)` leaves the page; `returnAfter` 0 leaves only on a press.
  */
 export function mountConnect({ main, query, call, session = async () => {}, signInForm, go, returnAfter = SHOWN_MS }) {
-  // One form for the whole visit, so choosing an agent or a way keeps what is typed in it.
+  // One form for the whole visit, so choosing a way keeps what is typed in it.
   let form = null;
   function theForm() {
     if (form) return form;
@@ -59,11 +56,12 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
     form.append(title, signInForm({
       forgot: true,
       onMode: (register) => { title.textContent = register ? 'Create an account' : 'Sign in'; },
-      onSignedIn: async () => { form = null; await session(); await load(chosen); },
+      onSignedIn: async () => { form = null; await session(); await load(); },
     }));
     return form;
   }
-  let chosen = null;
+  // The way the person picked; signing in keeps it.
+  let picked = null;
   // The app's icon once the server has it: null while asked, '' when there is none.
   let icon = null;
   let drawn = false;
@@ -108,80 +106,19 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
     if (returnAfter) setTimeout(() => go(redirect), returnAfter);
   }
 
-  /** The agents a search finds; before two letters, somebody signed in sees their own. */
-  function finder(shown, say = '') {
-    const field = node('div', 'Agent', 'connect-field');
-    const box = createSearchField({ label: 'Agent', placeholder: 'Search by name', attributes: { maxlength: 100 },
-      onInput: () => { clearTimeout(timer); timer = setTimeout(find, SEARCH_MS); } });
-    const { input } = box;
-    field.append(box.element);
-    const results = node('div', '', 'connect-results');
-    results.setAttribute('role', 'status');
-    let asked = 0;
-    let timer = null;
-    const find = async () => {
-      const search = input.value.trim();
-      const mine = ++asked;
-      const enough = search.length > 1;
-      if (!enough && !shown.account) { results.replaceChildren(); return; }
-      let parts;
-      try {
-        const { agents } = await call('/oauth/consent/agents', 'POST', { search: enough ? search : '' });
-        parts = agents.map(pick);
-        if (!enough && parts.length) parts.unshift(node('h2', 'Your agents'));
-        if (!parts.length) {
-          parts = [quiet(!enough ? 'Search for an agent by its name.' : shown.account ? 'No agent with that name.'
-            : 'No agent with that name is open to visitors. Sign in to see your own agents.')];
-        }
-      } catch (error) { parts = [node('p', error.message, 'connect-error')]; }
-      if (mine === asked) results.replaceChildren(...parts);
-    };
-    void find();
-    const status = line('alert');
-    status.textContent = say;
-    return [status, field, results];
-  }
-
-  function about(agent) {
-    const text = node('span', '', 'connect-agent-text');
-    text.append(node('b', agent.name), node('span', agent.short_name));
-    if (agent.description) text.append(node('span', agent.description));
-    return [agentAvatarElement(agent, 36), text];
-  }
-
-  function pick(agent) {
-    const card = button('', () => void load(agent.short_name), 'connect-agent');
-    card.append(...about(agent));
-    return card;
-  }
-
-  /** The agent chosen on the common link, with the way back to the search. */
-  function chosenAgent(shown) {
-    if (!shown.common || !shown.agent) return null;
-    const box = node('div', '', 'connect-agent');
-    box.append(...about(shown.agent), button('Change', () => void load(null)));
-    return box;
-  }
-
   /** Asking or using the tools: a question only where both are open to this person. */
   function ways(shown) {
     if ((shown.ways || []).length < 2) return null;
     const cards = createChoiceCards({ label: 'What it may do', value: shown.way, options: WAYS.filter((one) => shown.ways.includes(one.value)),
-      onChange: async (way) => { await load(chosen, way); main.querySelector('.connect-ways input:checked')?.focus(); } });
+      onChange: async (way) => { picked = way; await load(); main.querySelector('.connect-ways input:checked')?.focus(); } });
     cards.element.classList.add('connect-ways');
     return cards.element;
   }
 
   /** Signed out: the form, and below it going on without an account where the agent allows it. */
-  function signedOut(shown, say) {
-    const start = shown.state === 'choose';
-    const parts = [...head(shown), ...(start ? finder(shown, say) : [chosenAgent(shown)])];
-    parts.push(theForm());
-    if (start) {
-      const press = button('Continue as visitor', () => {});
-      press.disabled = true;
-      parts.push(node('div', 'or', 'connect-or'), press, middle('Choose an agent first to continue as a visitor.'));
-    } else if (shown.visitor) parts.push(node('div', 'or', 'connect-or'), ...visitor(shown));
+  function signedOut(shown) {
+    const parts = [...head(shown), theForm()];
+    if (shown.visitor) parts.push(node('div', 'or', 'connect-or'), ...visitor(shown));
     show(...parts, cancel(shown, 'connect-link'));
   }
 
@@ -191,7 +128,7 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
     const status = line('alert');
     const actions = node('div', '', 'connect-choices');
     // Two presses would make two guests, so every button waits for the answer.
-    const waiting = (on) => { for (const one of main.querySelectorAll('.connect-choices button, .connect-link, .connect-agent .btn')) one.disabled = on; };
+    const waiting = (on) => { for (const one of main.querySelectorAll('.connect-choices button, .connect-link')) one.disabled = on; };
     const proceed = (visit) => async () => {
       waiting(true);
       status.textContent = '';
@@ -296,7 +233,7 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
       }
     }, 'btn btn-primary');
     actions.append(cancel(shown), allow);
-    show(...head(shown), chosenAgent(shown), ways(shown), rights(shown),
+    show(...head(shown), ways(shown), rights(shown),
       shown.administrator && warning(shown.way === 'mcp_tools' ? 'You are an administrator. This includes administrator tools.'
         : 'You are an administrator. By asking this agent, it can make it use administrator tools.'),
       quiet(`You will return to ${returnsTo(shown.client)}. It ends on ${day(shown.ends_at)}, and you can cancel it any time under Manage account, Connected agents. Continue only if you just started this yourself.`),
@@ -308,24 +245,20 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
       error.data?.deny_url && button('Go back to the app', () => go(error.data.deny_url)));
   }
 
-  /** Asks what to show: for the agent `next` on the common link, and for `way` where one was picked. */
-  async function load(next, way, say = '') {
+  /** Asks what to show, for the way that was picked, if any. */
+  async function load() {
     const mine = ++loads;
     let shown;
     try {
-      shown = await call('/oauth/consent/preview', 'POST', { query, ...(next ? { agent: next } : {}), ...(way ? { way } : {}) });
+      shown = await call('/oauth/consent/preview', 'POST', { query, ...(picked ? { way: picked } : {}) });
     } catch (error) {
       if (mine !== loads) return;
-      // An agent this person cannot use this way: back to the search, which says why.
-      if (next) await load(null, undefined, error.message);
-      else refused(error);
+      refused(error);
       return;
     }
     if (mine !== loads) return;
-    chosen = next;
     if (shown.state === 'ready') ready(shown);
-    else if (shown.account) show(...head(shown), ...finder(shown, say), cancel(shown, 'connect-link'));
-    else signedOut(shown, say);
+    else signedOut(shown);
     void findIcon(shown.client);
   }
 

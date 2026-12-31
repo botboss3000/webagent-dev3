@@ -12,7 +12,7 @@ Most apps (Claude, ChatGPT, Gemini) need only an address: they open the connect 
 
 A fixed token is an ordinary **connection** with one access token that is never renewed. Everything that holds for a connection holds for it: one person, one agent, one way in, the live check at every call ([access.md](access.md), section 5), the level's switches, the speed cap, the person's `connections_per_person`, and that it can approve nothing.
 
-- It works only at the agent's own address (`/a/{short name}/mcp`, or `/a2a` for A2A), never at the common `/mcp`.
+- It works only at the agent's own address (`/agent/{short name}/mcp`, or `/a2a` for A2A), or, for the app's own agent, also at `/mcp`.
 - The text is `wat_` and 64 characters. Only its digest is stored, so nobody can read it again, not even its owner. It is shown once, with the address and a Copy button for each.
 - Its client is `ClientFacts` with the client id `token:{id}`, the name the person typed, and no return address. Two tokens with the same name are two different clients.
 - Making one writes the audit event `outside_connection_created` (`fixed_token: true`, never the token) and tells the person like any new connection: an entry on the Notifications page and a mail to a confirmed address.

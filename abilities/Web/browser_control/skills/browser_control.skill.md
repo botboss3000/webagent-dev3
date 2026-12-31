@@ -43,7 +43,7 @@ One browser per chat session, at most two at once on the server; a session close
 
 ## This app
 
-- Main pages: each has its own address, `/app#/<page>`, such as `/app#/sessions`, `/app#/account`, `/app#/wiki`, `/app#/admin/builds` or `/app#/agents/<agent id>/chat-designer`; opening the address is the surest way there. The buttons to the pages are in the sidebar, `#sidebar-nav`; picking an agent there swaps it to that agent's pages under a back row. On a phone the sidebar is closed: `#sidebar-button` opens it.
+- Main pages: each has its own address, `/app#/<page>`, such as `/app#/sessions`, `/app#/account`, `/app#/wiki` or `/app#/admin/builds`; an agent's page is `/agent/<short name or agent id>/<page>`, such as `/agent/<name>/chat-designer`; opening the address is the surest way there. The buttons to the pages are in the sidebar, `#sidebar-nav`; picking an agent there swaps it to that agent's pages under a back row. On a phone the sidebar is closed: `#sidebar-button` opens it.
 - Scrolling: the window itself does not scroll; a page scrolls inside `#page-body` and the chat inside its own panel.
 - Chat: messages are `.chat-bubble` elements, `.chat-bubble.user` and `.chat-bubble.agent`.
 - A URL naming this session opens the chat first; on a phone the page behind it loads when you switch to it.

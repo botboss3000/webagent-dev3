@@ -1,0 +1,62 @@
+{
+  "name": "end_account_access",
+  "description": "End one of the person's sign-ins or one outside agent's connection, at once and for good.",
+  "effect": "write",
+  "repeat_guard": {
+    "risk": "none",
+    "hint": "call read_account again: an entry that is gone was ended"
+  },
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "enum": [
+          "sign_in",
+          "connection"
+        ]
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "kind",
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "sign me out on my old phone",
+      "disconnect that outside agent from my account"
+    ],
+    "keywords": [
+      "sign out",
+      "disconnect",
+      "revoke"
+    ]
+  },
+  "record": "ledger_guarded",
+  "guard": {
+    "check": "The user asked to end this sign-in or this outside agent's connection",
+    "show": [
+      "kind",
+      "id"
+    ]
+  },
+  "usage_hint": "Read the list first and tell the person which entry you will end.",
+  "hints": {
+    "arguments": {
+      "kind": "sign_in for a browser, connection for an outside agent.",
+      "id": "The id read_account gave with about sign_ins or connections, unchanged."
+    },
+    "actions": {}
+  }
+}

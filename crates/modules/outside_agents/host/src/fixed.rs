@@ -162,6 +162,10 @@ impl Door<'_> {
         let name = self.short_name(making.agent).await?;
         let address = match making.way {
             Way::A2a => Address::A2a(name),
+            // The app's own agent has the general address, which is easier to type.
+            Way::McpAgent | Way::McpTools if making.agent == agent_short_names::APP_AGENT => {
+                Address::Common
+            }
             Way::McpAgent | Way::McpTools => Address::Mcp(name),
         }
         .url(origin);

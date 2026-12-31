@@ -10,6 +10,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [V3 ability migration inventory](ability-migration.md) | v2→v3 ability migration inventory | inventory |
+| [Account ability](account-ability.md) | The Account ability (Core group): a signed-in person's own account from a conversation or an outside agent. Which agents have it (agent_access), what its five tools read and change, and what stays on the account pages. | current |
 | [Account databases](account-databases.md) | Where the account records are stored: in app.db today, planned in a file of their own with its own key; the index, the one-time move, what every start checks, and the command that copies them back | wip |
 | [Chat style templates for new agents](agent-chat-templates.md) | Chat style templates on the Create agent page and the Chat designer — the Chat style picker (No template, WebAgent default, saved looks), where the template files live, their template-styled session bar in desktop and phone headers, their compact Session button in the widget header, and how a template is written into the new agent's web chat overlay | living |
 | [Agent instructions](agent-instructions.md) | Agent instructions - the profile prompt made from the agent's name, short name and description, and the prompt slots: the Prompts page of the agent's Abilities, kept versions with compare and restore, who may delete history, and the New agent field. | living |

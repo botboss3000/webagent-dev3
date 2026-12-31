@@ -499,7 +499,6 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/models/agents/{id}/identity"),
     none("/api/v3/models/agents/{id}/short-name"),
     none("/api/v3/models/agents/{id}/short-name/check"),
-    none("/api/v3/models/agents/{id}/findable"),
     read("/api/v3/models/agents/{id}/main-chat"),
     read("/api/v3/models/agents/{id}/members"),
     none("/api/v3/models/agents/{id}/model-draft"),
@@ -629,6 +628,9 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/wiki/search"),
     none("/api/v3/workflow/policy"),
     public("/app"),
+    public("/agent/{agent}"),
+    public("/agent/{agent}/{page}"),
+    public("/agent/{agent}/chat/{session}"),
     // Always 404: the new shell is served only at /app.
     public("/web/index.html"),
     public("/config/ui/{*path}"),
@@ -641,7 +643,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/health/live"),
     public("/health/ready"),
     // Outside agents: each request brings the token of its connection, checked in the handler.
-    public("/a/{agent}/mcp"),
+    public("/agent/{agent}/mcp"),
     public("/mcp"),
     // Outside agents' apps introduce themselves and prove a code or token they hold.
     public("/.well-known/oauth-protected-resource/{*path}"),
@@ -655,13 +657,12 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/oauth/token"),
     public("/oauth/revoke"),
     // An agent over A2A: its card is for everyone, its address takes an outside agent's token.
-    public("/a/{agent}/a2a"),
-    public("/a/{agent}/a2a/.well-known/agent-card.json"),
+    public("/agent/{agent}/a2a"),
+    public("/agent/{agent}/a2a/.well-known/agent-card.json"),
     // The page where a person allows an outside agent, and what it shows.
     public("/oauth/authorize"),
     public("/api/v3/oauth/consent/preview"),
     // The agents a person may choose there, and the picture of the app that asks.
-    public("/api/v3/oauth/consent/agents"),
     public("/api/v3/oauth/consent/icon"),
     // The short name in a shared chat link: only for visitors' agents without a sign-in.
     public("/api/v3/agent-names/{name}"),

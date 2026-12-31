@@ -80,7 +80,7 @@ steps never run in a script.
   in one step and browser calls in a later step, never together: calls in one step run at
   once. Use its `test_agent_id` for agent pages, never a real agent.
 - App addresses: `https://<app origin>/app?tab=<page>` (agent pages
-  `/app?tab=agents&agent=<id>&agentView=<view>`); no `#` routes, no `/web/index.html`.
+  `/agent/<id>/<view>`); no `#` routes, no `/web/index.html`.
   Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`
   (`allowed_sites` lists them), and only that page or the chat: a click to another app page
   closes the browser.

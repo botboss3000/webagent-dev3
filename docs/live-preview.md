@@ -69,14 +69,14 @@ its first new one. A sleeping broker changes nothing: any edit wakes it.
 
 ## What the app shows
 
-The addresses stay the same. For a signed-in administrator with the preview on, `/app`, `/web/`, the page catalog and the
+The addresses stay the same. For a signed-in administrator with the preview on, `/app`, an agent's pages (`/agent/<name>…`), `/web/`, the page catalog and the
 page settings of `config/web/` come from the copy, and the browser is told to keep none of it (`no-store`). A tab left
 open when a preview ends still asks for files under the copy's `?v=` stamps; the release answers, and only a stamp the
 release gave itself is kept for long (`crates/modules/webapp/src/web_stamps.rs`). Everybody else, any request with a bearer
 token (widgets) and the agents' test browser without a task view get the release. Without a finished copy an administrator
 gets the release; a task's own view then answers 503 until there is one, so nobody takes the release for the draft.
 
-`/app` then also loads `web/live-preview/bar.js` and `bar.css`, always from the release, so a broken edit cannot remove
+`/app` and an agent's pages then also load `web/live-preview/bar.js` and `bar.css`, always from the release, so a broken edit cannot remove
 the way out. The bar at the bottom of the page shows only when there is something to say, in this order:
 
 1. The page has not started after 20 seconds: "This page did not start with the preview on", with **Turn preview off**

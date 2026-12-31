@@ -44,6 +44,7 @@ pub fn folder_handlers() -> impl Iterator<Item = &'static str> {
         tool_lists::IMAGE_GENERATION,
         tool_lists::DESIGNER,
         tool_lists::CONFIG_CONTROLLER,
+        tool_lists::ACCOUNT,
         webagent_abilities::base::FOLDER_TOOLS,
         webagent_abilities::base::CREDENTIAL_TOOLS,
         webagent_abilities::base::SELF_EDITING_TOOLS,
@@ -269,6 +270,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(folder_schemas(tool_lists::IMAGE_GENERATION));
     schemas.extend(folder_schemas(tool_lists::DESIGNER));
     schemas.extend(folder_schemas(tool_lists::CONFIG_CONTROLLER));
+    schemas.extend(folder_schemas(tool_lists::ACCOUNT));
     schemas.extend(native::schemas(native::app_control::TOOLS));
     schemas.extend(native::schemas(native::orchestration::TOOLS));
     schemas.extend(native::schemas(webagent_browser::TOOLS));

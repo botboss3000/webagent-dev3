@@ -14,7 +14,7 @@ use webagent_storage_host::agent_short_names;
 use webagent_store_host::{store::StoreExt, Store};
 
 pub(crate) const AGENT: &str = "shared_default";
-pub(crate) const RESOURCE: &str = "https://app.example/a/helper/mcp";
+pub(crate) const RESOURCE: &str = "https://app.example/agent/helper/mcp";
 pub(crate) const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
 const BACK: &str = "https://client.example/back";
 const CLIENT: &str = "https://client.example/client.json";
@@ -248,7 +248,7 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
         ),
         (
             Exchange {
-                resource: "https://app.example/a/other/mcp",
+                resource: "https://app.example/agent/other/mcp",
                 ..sent(&code)
             },
             Refusal::InvalidTarget,
@@ -269,8 +269,8 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
     // Another address, the wrong kind of token and an old one all look unknown.
     let access = tokens.access.as_str();
     for (token, resource, now) in [
-        (access, "https://app.example/a/other/mcp", T0 + 2),
-        (access, "https://app.example/a/helper/a2a", T0 + 2),
+        (access, "https://app.example/agent/other/mcp", T0 + 2),
+        (access, "https://app.example/agent/helper/a2a", T0 + 2),
         (access, "https://app.example/mcp", T0 + 2),
         (tokens.refresh.as_str(), RESOURCE, T0 + 2),
         (code.as_str(), RESOURCE, T0 + 2),
@@ -296,7 +296,7 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
     let other_way = Refresh {
         token: &tokens.refresh,
         client_id: CLIENT,
-        resource: Some("https://app.example/a/helper/a2a"),
+        resource: Some("https://app.example/agent/helper/a2a"),
     };
     assert_eq!(
         refused(refresh(&f.store, &other_way, T0 + 3).await.unwrap()),

@@ -213,7 +213,7 @@ async fn propose_saved(app: &App, sid: &str, script: &Script, max_saved: usize) 
     Ok(
         json!({"status":"success","output":{"proposed":script.name,"proposal_id":id,
         "saved":false,"awaiting_approval":true,
-        "review":format!("/app?tab=agents&agent={agent}&agentView=artifacts"),
+        "review":format!("/agent/{agent}/artifacts"),
         "next":"Tell the user it awaits their approval on the agent's Artifacts page; until then use a session script"}}),
     )
 }

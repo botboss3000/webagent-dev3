@@ -185,7 +185,7 @@ for (const width of [360, 1280]) {
       await press(stage.getByLabel('Close the browser'));
 
       // The agent's link opens the page here, not in a window of the app.
-      await frame.locator('#chat-messages-inner').evaluate((list) => { const link = Object.assign(document.createElement('a'), { textContent: 'the page', href: '/app?tab=agents&agent=a&agentView=browser&pageChat=s1&pageTab=9&page=https%3A%2F%2Fwww.shop.example%2Fc', target: '_blank' }); list.querySelector('.bubble-row').append(link); });
+      await frame.locator('#chat-messages-inner').evaluate((list) => { const link = Object.assign(document.createElement('a'), { textContent: 'the page', href: '/agent/a/browser?pageChat=s1&pageTab=9&page=https%3A%2F%2Fwww.shop.example%2Fc', target: '_blank' }); list.querySelector('.bubble-row').append(link); });
       await press(frame.getByText('the page', { exact: true }));
       await stage.waitFor();
       await frame.locator('.chat-browser-stage input[aria-label="Address"]').waitFor();

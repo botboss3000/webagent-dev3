@@ -282,6 +282,18 @@ impl
                     cancel,
                 )
                 .await
+            } else if tools::core_account::owns(&name) {
+                tools::core_account::execute(
+                    &app,
+                    &sid,
+                    &run_id,
+                    &generation,
+                    &pending_id,
+                    &name,
+                    &args,
+                    cancel,
+                )
+                .await
             } else if tools::core_image_generation::owns(&name) {
                 tools::core_image_generation::execute(
                     &app,

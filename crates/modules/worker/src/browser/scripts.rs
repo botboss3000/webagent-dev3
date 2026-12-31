@@ -288,6 +288,13 @@ pub const SIGNIN: &str = r#"
 return [...document.querySelectorAll('input[type=password]')].some(n=>n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
 "#;
 
+/// The page the app's shell shows, without its leading `#`: the shell writes it
+/// (web/shell/shell.js `showAddress`) before it draws that page. Empty while the app starts.
+pub const ROUTE: &str = r#"
+/* V3_ROUTE */
+return document.body?.dataset.route || '';
+"#;
+
 /// Covers credentials and editable content before a capture.
 pub const MASK: &str = r#"
 /* V3_MASK */

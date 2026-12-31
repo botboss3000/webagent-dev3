@@ -2,6 +2,7 @@
 // its address. Edits go into the page's draft; the returned function shows the draft on the rows.
 import {brand} from '../../../shared-assets/brand/brand.js';
 import {createActionRow, createConfigList, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {agentChatPath} from '../../../shell/agent-address.js';
 import {recordCard} from '../../shared/settings-look/records.js';
 import {mark} from './parts.js';
 
@@ -20,7 +21,7 @@ export function createAccessCard(stack, {agentId, agent, draft}) {
     onSave: async value => set('visitor_access', value === 'visitors', 'Who can use this agent → ' + WHO.find(([id]) => id === value)[1])});
   const link = createToggleRow(list, {title: `Share a ${brand.name} link`, hint: ' ', disabled, draft: true,
     onSave: async on => set('share_link', on, `Share a ${brand.name} link → ` + (on ? 'on' : 'off'))});
-  const address = location.origin + '/app#/chat/' + encodeURIComponent(agent().short_name || agentId);
+  const address = location.origin + agentChatPath(agent().short_name || agentId);
   const copy = createActionRow(list, {title: 'Link to this agent', hint: address, hover: false, actions: [{label: 'Copy link', onClick: async () => {
     try { await navigator.clipboard.writeText(address); } catch { throw Error('Could not copy. Select the link instead.'); }
     copy.buttons[0].textContent = 'Copied';

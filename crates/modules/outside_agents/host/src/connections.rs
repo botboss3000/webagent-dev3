@@ -196,6 +196,27 @@ pub(crate) async fn cancel(
     end_one(&app, found.ok_or_else(not_found)?, EndReason::Person).await
 }
 
+/// The person's own connections, for a tool that works in their name.
+pub async fn own_connections(app: &App) -> Result<Value> {
+    listed(&app.store, time()?).await
+}
+
+/// End connection `id` of the person of `app`. The one the request itself came through
+/// (`through`) only ends here: stopping its work now would stop the call that asks for it, so
+/// the minute pass does that.
+pub async fn end_own(app: &App, id: &str, through: Option<&str>) -> Result<Value, ApiError> {
+    let found = connection(&app.store, id).await?;
+    let found = found
+        .filter(|found| found.user_id == app.store.current_user_id())
+        .ok_or_else(not_found)?;
+    if through == Some(id) {
+        end(&app.store, id, EndReason::Person, time()?).await?;
+        return Ok(json!({"ended": true, "stopping": true}));
+    }
+    let Json(ended) = end_one(app, found, EndReason::Person).await?;
+    Ok(ended)
+}
+
 /// End anybody's connection with an agent, for a person who manages it.
 pub(crate) async fn cancel_of(
     Extension(app): Extension<App>,

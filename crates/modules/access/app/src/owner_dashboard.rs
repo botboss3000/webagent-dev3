@@ -72,7 +72,7 @@ async fn plan_of(app: &App, user: &str, tier: &str) -> anyhow::Result<Value> {
 }
 
 /// The signed-in person's own tier for the Profile page's Plan panel.
-async fn plan(Extension(app): Extension<App>, Extension(identity): Extension<Value>) -> Api {
+pub async fn plan(Extension(app): Extension<App>, Extension(identity): Extension<Value>) -> Api {
     let user = person(&identity)?;
     let tier = identity["_tier_id"].as_str().unwrap_or("").to_owned();
     Ok(Json(plan_of(&app, &user, &tier).await?))

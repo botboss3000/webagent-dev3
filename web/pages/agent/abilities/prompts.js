@@ -6,6 +6,7 @@
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { createConfigList } from '../../../components/config-rows/config-rows.js';
 import { addModeField, MODE_FIELDS, modeTitle } from '../agent-models/mode-fields.js';
+import { agentPagePath } from '../../../shell/agent-address.js';
 import { addTile, makeRowExpandable, rowSection, readOnlyText } from './rows.js';
 import { buildPromptVersions } from './prompt-versions.js';
 import { MAIN, PROFILE, promptTitle } from './prompt-names.js';
@@ -143,7 +144,7 @@ function newPrompt({ slots, form, add, added }) {
 function profileNote(agentId) {
   const note = node('p', 'ac-hint');
   const link = node('a', '', 'Dashboard, Profile');
-  link.href = '/app?tab=agents&agent=' + encodeURIComponent(agentId) + '&agentView=dashboard';
+  link.href = agentPagePath(agentId, 'dashboard');
   note.append('Made from this agent\u2019s name, short name and description. Change them under ', link, '.');
   return note;
 }
@@ -151,7 +152,7 @@ function profileNote(agentId) {
 function modesNote(agentId) {
   const note = node('p', 'ac-hint ab-prompts-note');
   const link = node('a', '', 'Modes and Models');
-  link.href = '/app?tab=agents&agent=' + encodeURIComponent(agentId) + '&agentView=agent-models';
+  link.href = agentPagePath(agentId, 'agent-models');
   note.append('The chat modes’ prompts are the same here and on ', link, '. Go there to change a mode’s model, its name or the mode new chats start in.');
   return note;
 }

@@ -90,7 +90,6 @@ async fn visitor_switch(desk: &Desk, on: bool) {
 async fn look(desk: &Desk, secret: Option<&str>, change: &[(&str, &str)], now: i64) -> Value {
     let sent = Query {
         query: desk.query(change),
-        agent: None,
         way: None,
     };
     let answer = desk.at(now).preview(&sent, None, secret).await.unwrap();
@@ -316,7 +315,7 @@ async fn a_guest_who_registered_or_is_gone_is_not_offered() {
 /// The page says no more than for an agent nobody knows, and an open page's press is refused.
 async fn closed(desk: &Desk, request: &str) {
     let shown = look(desk, None, &[], T0).await;
-    let unknown = [("resource", "https://app.example/a/nobody/mcp")];
+    let unknown = [("resource", "https://app.example/agent/nobody/mcp")];
     assert_eq!(shown, look(desk, None, &unknown, T0).await);
     assert!(shown["visitor"].is_null() && shown["agent"].is_null());
     let pressed = press(desk, request, None, None, T0).await;

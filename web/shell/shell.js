@@ -13,6 +13,7 @@ import { agentBackground, agentColor, agentLetter } from '../components/agent-av
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
+import { agentRoute, openRoute, readAgentPath, sessionInAddress, shownAddress } from './agent-address.js';
 import { takeInvitation, watchJoinLinks } from './join-link.js';
 import { installAppPalette } from './app-palette.js';
 import { waveColours } from './colour-wave.js';
@@ -210,6 +211,7 @@ async function loadAgents() {
         return list.map((agent) => ({
           id: String(agent.id ?? agent.agent_id ?? agent.name),
           name: String(agent.name ?? 'Agent'),
+          shortName: String(agent.short_name || ''),
           avatarColor: agentColor(agent.avatar_color),
           avatarImage: agent.avatar_image || '',
           owned: Boolean(agent.owned ?? agent.is_owner),
@@ -323,7 +325,7 @@ function navGroup(title, items, { open, action, key = title } = {}) {
   heading.setAttribute('aria-controls', list.id);
   heading.innerHTML = `<span class="nav-group-name"></span>${icon('chevron', 12)}`;
   heading.querySelector('.nav-group-name').textContent = title;
-  const current = items.some((item) => item.href === location.hash || location.hash.startsWith(item.href + '/'));
+  const current = items.some((item) => item.href === '#' + openRoute() || openRoute().startsWith(item.href.slice(1) + '/'));
   const choice = groupChoices()[key];
   const set = (value) => {
     group.classList.toggle('is-closed', !value);
@@ -470,7 +472,19 @@ window.addEventListener('v3:agents-changed', (event) => {
 /* ── Router ── */
 // Renamed pages: old addresses open the new one and the address bar shows its new name.
 const RENAMED_ROUTES = { '/admin/models': '/admin/model-catalog', '/admin/host-admin': '/admin/builds' };
+// The agent an /agent/<name> address was opened with, before or without a roster that lists it.
+const linkedNames = new Map();
+const agentIdOf = (name) => state.agents.find((agent) => agent.shortName === name)?.id || linkedNames.get(name) || '';
+function shortNameOf(id) {
+  const listed = state.agents.find((agent) => agent.id === id)?.shortName;
+  return listed || [...linkedNames].find(([, one]) => one === id)?.[0] || '';
+}
+/* A link inside the app is '#/…' and wins; otherwise an /agent/ address names the page (agent-address.js). */
 function currentRoute() {
+  const path = readAgentPath(window.location.pathname);
+  const agent = !window.location.hash.startsWith('#/') && path && agentIdOf(path.name);
+  // A computer shows a chat in the column beside the list, a phone on its own page.
+  if (agent) return path.page || phoneNow() ? agentRoute(path, agent) : '/sessions';
   const hash = window.location.hash || '#/sessions';
   const route = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!RENAMED_ROUTES[route]) return route;
@@ -639,6 +653,30 @@ const phoneNow = () => window.matchMedia(PHONE_VIEW).matches;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const viewElement = (view) => document.getElementById(view === 'chat' ? 'chat-view' : 'content');
 
+const chatSurface = () => (phoneNow() ? document.querySelector('.chat-page') : document.getElementById('chat-panel'));
+/** Shows the address of the page and the conversation that are open; adds no history entry. */
+function showAddress() {
+  const url = new URL(window.location.href);
+  // A computer opened by a chat's link keeps the chat's address until another page is chosen.
+  if (url.hash.startsWith('#/')) state.chatLink = false;
+  const beside = state.chatLink && !phoneNow() && state.route === '/sessions';
+  const chatAgent = chatSurface()?.dataset.chatAgent || window.__webagentChatAgent || '';
+  if (!beside || shortNameOf(chatAgent)) {
+    const next = shownAddress(url.href, { route: beside ? '/chat' : state.route, nameOf: shortNameOf, chatAgent, session: sessionInAddress(url.href) });
+    if (next !== url.pathname + url.search + url.hash) history.replaceState(history.state, '', next);
+  }
+  state.hash = window.location.hash;
+  document.body.dataset.route = state.route;
+}
+// The chat says which conversation it opened (chat/session/address.js).
+// A link followed just before is still in the '#/…' part: the page it opens shows the address, and
+// rewriting it here would lose the link.
+window.addEventListener('v3:chat-address', () => {
+  const { hash } = window.location;
+  const followed = hash.startsWith('#/') && hash !== state.hash && hash !== '#' + state.route;
+  if (state.route && !followed) showAddress();
+});
+
 /* The element a page mounts into: the phone's chat view, else the content body. */
 function viewHost(key) {
   const chat = document.getElementById('chat-view');
@@ -743,6 +781,7 @@ async function renderRoute() {
   const turn = ++state.turn;
   const current = () => turn === state.turn;
   state.route = currentRoute();
+  showAddress();
   if (!state.route.startsWith('/chat')) lastMainRoute = state.route;
   // The view the route asks for, and whether this route change is a phone switch between the
   // two; a desktop always draws the content view (the chat page keeps the content body there).
@@ -868,10 +907,17 @@ async function boot() {
   // shows the list beside the chat column for #/chat; the same 800 px line as the column.
   // A signed-out visitor (open registration, sign-in/sign-in.js gate) starts on the same page as a member.
   const signedOut = window.__webagentSignedOut || null;
-  // A shared WebAgent link (/app#/chat/<agent>) opens that agent's chat; the server decides who may use it.
-  const linked = window.location.hash.match(/^#\/chat\/([^/?#]+)/);
-  if (linked) window.__webagentChatAgent = await linkedAgent(decodeURIComponent(linked[1]));
-  const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
+  // An agent's address (/agent/<name>, agent-address.js) opens its chat, one conversation or a settings page; the
+  // server decides who may use it.
+  const linked = window.location.hash.startsWith('#/') ? null : readAgentPath(window.location.pathname);
+  if (linked) {
+    const id = await linkedAgent(linked.name);
+    linkedNames.set(linked.name, id);
+    if (!linked.page) window.__webagentChatAgent = id;
+    if (linked.session) window.__webagentOpenSession = linked.session;
+  }
+  state.chatLink = linked ? !linked.page : Boolean(legacy?.sessionId && !legacy.hash && !window.location.hash.startsWith('#/'));
+  const hash = linked || (state.chatLink && !phoneNow()) ? window.location.hash : startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
     const url = new URL(window.location.href);
@@ -1067,7 +1113,11 @@ async function boot() {
     // A sidebar link changes the hash, which also fires popstate: that is a navigation, not a
     // back press, and the hashchange that follows renders it. A back press lands on an entry
     // with the same route (the spare entry and surface entries copy the current URL).
-    if (currentRoute() !== state.route) return;
+    if (currentRoute() !== state.route) {
+      // Between two addresses with the same '#' part the browser raises no hashchange, so it is raised here.
+      if (window.location.hash === state.hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
+      return;
+    }
     if (consumeBack()) return;
     // Back on the chat page has nothing behind it on a fresh load, so it opens the panel.
     if (state.route.startsWith('/chat')) closeChatPage();
@@ -1211,7 +1261,7 @@ async function boot() {
   // On a phone the sign-in form sits in the sidebar drawer, so a signed-out visitor starts
   // with it open. Drawing the first page closes the drawer, so this comes after it. A link to a chat
   // or to Plans (the landing page's pricing) shows that instead, unless the form says why this browser was signed out.
-  const pageLink = /^\/(chat|plans)/.test(state.route) || new URL(window.location.href).searchParams.has('session_id');
+  const pageLink = /^\/(chat|plans)/.test(state.route) || Boolean(state.chatLink || sessionInAddress(window.location.href));
   if (signedOut && (!pageLink || window.__webagentSignedOutReason) && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
     document.dispatchEvent(new CustomEvent('shell:sidebar'));
   }

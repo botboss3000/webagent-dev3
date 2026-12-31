@@ -17,7 +17,7 @@ const SHOWN = {
   state: 'ready', request: 'sealed', way: 'mcp_agent', deny_url: '/back?error=access_denied',
   client: { name: 'Claude', host: 'claude.ai', return_host: 'claude.ai', loopback: false, checked: true },
   agent: { name: 'Helper', short_name: 'helper', description: 'Plans the week', avatar_color: '#0F766E', avatar_image: '' },
-  account: { username: 'person' }, level: 'Member', common: false, ways: ['mcp_agent'],
+  account: { username: 'person' }, level: 'Member', ways: ['mcp_agent'],
   administrator: false, guard_on: true, ends_at: 1800000000,
 };
 const VISITOR = {
@@ -56,10 +56,6 @@ async function serve(request, response) {
       return json(state.status, shown);
     }
     if (route === '/oauth/consent/icon') return json(200, { icon: state.icon ?? PICTURE });
-    if (route === '/oauth/consent/agents') {
-      const { search } = state.calls.at(-1).body;
-      return json(200, { agents: state.agents.filter((one) => (search ? one.name.toLowerCase().includes(search.toLowerCase()) : one.yours)) });
-    }
     if (route === '/oauth/consent/approve') {
       return state.needsProof && !state.proven ? json(403, { error: 'Confirm it is you first', reauth: true }) : json(200, { redirect: '/back?code=c1' });
     }
@@ -249,65 +245,29 @@ for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['deskto
       assert.equal(page.url(), `${origin}/oauth/authorize${QUERY}`);
     });
 
-    test(`${name}, ${theme}: on the common link the agent is found by name`, async (t) => {
-      const agents = [{ ...SHOWN.agent, name: 'Basil & <b>Ember</b>', short_name: 'basil-ember' }, { ...SHOWN.agent, name: 'My notes', short_name: 'my-notes', yours: true }];
-      const answers = ({ agent: short, way = 'mcp_agent' }, { signedIn }) => {
-        const agent = agents.find((one) => one.short_name === short);
-        const base = { ...SHOWN, common: true, agent, way, request: `sealed-${short}-${way}` };
-        if (!signedIn) return { ...base, account: undefined, state: agent ? 'sign_in' : 'choose', visitor: Boolean(agent) };
-        return agent ? { ...base, ways: ['mcp_agent', 'mcp_tools'] } : { ...base, state: 'choose' };
-      };
-      const page = await open(t, { agents, answers });
-      assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), `Connect claude.ai to ${brand.name}`);
-      assert.equal(await page.getByRole('button', { name: 'Continue as visitor' }).isDisabled(), true);
-      const search = page.getByLabel('Agent', { exact: true });
-      await search.fill('b');
-      await page.waitForTimeout(400);
-      assert.equal(calls('/oauth/consent/agents').length, 0, 'one letter asks nothing');
-      await search.fill('zz');
-      await page.getByText('No agent with that name is open to visitors.').waitFor();
-      await search.fill('basil');
-      await page.getByRole('button', { name: /Basil/ }).waitFor();
-      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/search-${name}-${theme}.png`, fullPage: true });
-      await fits(page);
+    test(`${name}, ${theme}: a way picked before signing in is kept, and Allow sends it`, async (t) => {
+      const answers = ({ way = 'mcp_agent' }, { signedIn }) => ({ ...SHOWN, way, ways: ['mcp_agent', 'mcp_tools'], request: `sealed-${way}`,
+        ...(signedIn ? {} : { account: undefined, state: 'sign_in', visitor: true }) });
+      const page = await open(t, { answers });
       await page.getByLabel('Username').fill('person');
-      await page.getByRole('button', { name: /Basil & <b>Ember<\/b>.*basil-ember/ }).click();
-      await page.getByRole('heading', { name: 'Connect claude.ai to Basil & <b>Ember</b>' }).waitFor();
+      await page.getByRole('radio', { name: /Use its tools directly/ }).check();
+      await page.getByText('can use the tools a visitor has with this agent').waitFor();
       assert.equal(await page.getByLabel('Username').inputValue(), 'person', 'what was typed stays');
-      assert.equal(await page.getByRole('button', { name: 'Continue as visitor' }).isEnabled(), true);
+      assert.equal(await page.getByLabel('Agent', { exact: true }).count(), 0, 'no agent to look for');
       await fits(page);
-      // Signed in, the same agent is still chosen; Change shows the person's own.
       await page.getByLabel('Password', { exact: true }).fill('right');
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       await page.getByText('Signed in as person').waitFor();
-      await page.getByRole('button', { name: 'Change' }).click();
-      await page.getByRole('heading', { name: 'Your agents' }).waitFor();
-      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/own-${name}-${theme}.png`, fullPage: true });
-      await page.getByRole('button', { name: /My notes/ }).click();
-      await page.getByRole('radio', { name: /Use its tools directly/ }).check();
       await page.getByText('It can use all the tools your level (Member) has').waitFor();
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ways-${name}-${theme}.png`, fullPage: true });
       await fits(page);
       await page.getByRole('button', { name: 'Allow' }).click();
       await page.waitForURL('**/back?code=c1');
-      assert.equal(calls('/oauth/consent/approve')[0].body.request, 'sealed-my-notes-mcp_tools');
+      assert.equal(calls('/oauth/consent/approve')[0].body.request, 'sealed-mcp_tools');
       assert.equal(calls('/oauth/consent/icon').length, 1, 'the icon is asked once');
     });
   }
 }
-
-test('on the common link an agent out of reach leads back to the search with the reason', async (t) => {
-  reset({ agents: [{ ...SHOWN.agent, yours: true }], answers: () => ({ ...SHOWN, common: true, state: 'choose', agent: undefined }) });
-  const page = await browser.newPage();
-  t.after(() => page.close());
-  await page.goto(`${origin}/oauth/authorize${QUERY}`);
-  await page.getByRole('button', { name: /Helper/ }).waitFor();
-  const { answers } = state;
-  state.answers = ({ agent }) => { state.status = agent ? 403 : 200; return agent ? { error: 'Not open to you.' } : answers(); };
-  await page.getByRole('button', { name: /Helper/ }).click();
-  await page.getByRole('alert').getByText('Not open to you.').waitFor();
-  assert.ok(await page.getByLabel('Agent', { exact: true }).isVisible());
-});
 
 test('an app without an icon shows the first letter of its address in the same place', async (t) => {
   reset({ icon: 'https://client.example/x.png' });

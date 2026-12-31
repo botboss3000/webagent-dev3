@@ -1,3 +1,5 @@
+import { agentPagePath, sessionInAddress } from '../../shell/agent-address.js';
+
 // Only authenticated snapshot metadata can request one registered navigation; tool text cannot.
 export function appViewRequest(snapshot, identity, dispatch, now = Date.now()) {
   const request=snapshot?.request;
@@ -18,15 +20,15 @@ export function appViewRequest(snapshot, identity, dispatch, now = Date.now()) {
 }
 
 export function appViewUrl(destination,agent,current,target) {
-  const route=new URL(current);
-  if(destination==='handoff'){if(typeof target!=='string'||!/^[-a-f0-9]{36}$/i.test(target))return null;route.search='';route.searchParams.set('session_id',target);return route.href;}
-  const views={'app:files':['app','appView','files'],'app:settings':['app','appView','settings'],
-    'agents:config':['agents','agentView','config'],'agents:agent-models':['agents','agentView','agent-models'],
-    'agents:abilities':['agents','agentView','abilities'],'automation':['automation'],'builds':['builds']};
-  const view=views[destination];if(!view)return null;
-  route.searchParams.set('tab',view[0]);
-  if(view[1])route.searchParams.set(view[1],view[2]);
-  if(view[0]==='agents')route.searchParams.set('agent',agent);
+  const route=new URL('/app',current),session=sessionInAddress(current);
+  if(destination==='handoff'){if(typeof target!=='string'||!/^[-a-f0-9]{36}$/i.test(target))return null;route.searchParams.set('session_id',target);return route.href;}
+  const pages={'agents:config':'dashboard','agents:agent-models':'agent-models','agents:abilities':'abilities'};
+  const views={'app:files':['app','files'],'app:settings':['app','settings'],'automation':['automation'],'builds':['builds']};
+  const view=views[destination];
+  if(pages[destination])route.pathname=agentPagePath(agent,pages[destination]);
+  else if(!view)return null;
+  else{route.searchParams.set('tab',view[0]);if(view[1])route.searchParams.set('appView',view[1]);}
+  if(session)route.searchParams.set('session_id',session);
   return route.href;
 }
 

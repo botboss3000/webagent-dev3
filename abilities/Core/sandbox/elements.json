@@ -5,7 +5,7 @@
   "max_params_kb": 4,
   "prompt_countdown_seconds": 3,
   "routes": [
-    "/app?tab=agents",
+    "/agent/",
     "/app?tab=settings",
     "/app?tab=files"
   ]

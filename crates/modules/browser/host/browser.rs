@@ -3265,10 +3265,10 @@ mod tests {
         assert_eq!(result["status"], "success");
         assert_eq!(result["output"]["tab"], 1);
         let link = result["output"]["page_link"].as_str().unwrap();
-        let tab = format!("agent=shared_default&agentView=browser&pageChat={sid}&pageTab=1&page=https%3A%2F%2Fshop.example%2F");
-        assert!(
-            link.starts_with("http://127.0.0.1:4567/app?") && link.ends_with(&tab),
-            "{link}"
+        let tab = format!("pageChat={sid}&pageTab=1&page=https%3A%2F%2Fshop.example%2F");
+        assert_eq!(
+            link,
+            format!("http://127.0.0.1:4567/agent/shared_default/browser?{tab}")
         );
         assert_eq!(result["source_kind"], "untrusted_browser_observation");
         // The same call again, after a restart of the loop, finds what was done.

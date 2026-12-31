@@ -26,7 +26,7 @@ const CALLBACKS: &str = "A push notification address is registered only after it
 /// while outside agents are off, or for an impossible name.
 pub(crate) async fn public(app: &App, origin: Option<&str>, name: &str) -> Result<Option<Value>> {
     let settings = Settings::live(&app.store.read_access_policy()?);
-    let address = Address::of_path(&format!("a/{name}/a2a"));
+    let address = Address::of_path(&format!("agent/{name}/a2a"));
     let (Some(origin), Some(address)) = (origin.filter(|_| settings.enabled), address) else {
         return Ok(None);
     };
@@ -78,7 +78,7 @@ fn card(origin: &str, url: &str, name: &str, description: &str, skill: &Value) -
         "supportedInterfaces":[{"url":url,
             "protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
         "capabilities":{"streaming":true,"pushNotifications":true,"extendedAgentCard":true,
-            "extensions":[{"uri":format!("{origin}/a/extensions/checked-callback/v1"),
+            "extensions":[{"uri":format!("{origin}/agent/extensions/checked-callback/v1"),
                 "required":false,"description":CALLBACKS}]},
         "securitySchemes":{"webagent":{"oauth2SecurityScheme":{
             "flows":{"authorizationCode":flow},

@@ -102,7 +102,9 @@ if (opened?.url) want(opened);
 
 /** Links in chat messages open a new window, which would start an empty browser: these stay here. `openLink`
  *  opens one where there is no Browser page to go to. */
-function followLinks(userId, openLink, signal) {
+function followLinks(userId, agents, openLink, signal) {
+  const byId = (link) => ({ ...link, agentId: agents().find((agent) => agent.shortName === link.agentId)?.id || link.agentId });
+  if (opened?.url && byId(opened).agentId !== opened.agentId) want(byId(opened));
   // Taken once: a reload later shows the page that is open then, not the link's again.
   const here = new URL(window.location.href);
   if (readLink(here.href)?.url) {
@@ -111,8 +113,9 @@ function followLinks(userId, openLink, signal) {
   }
   document.addEventListener('click', (event) => {
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const link = readLink(event.target.closest?.('a[href]')?.href || '');
-    if (!link) return;
+    const read = readLink(event.target.closest?.('a[href]')?.href || '');
+    if (!read) return;
+    const link = byId(read);
     event.preventDefault();
     show(link);
   }, { signal });
@@ -209,7 +212,7 @@ export function linkAgentBrowser({ userId, agents, website = null }) {
     surface?.chatBrowser.follow(link);
   });
 
-  followLinks(userId, openLink, signal);
+  followLinks(userId, agents, openLink, signal);
   function session(target, opened) {
     const agentId = String(opened?.agent_id || (website && agents()[0].id) || '');
     const chat = String(opened?.id || '');

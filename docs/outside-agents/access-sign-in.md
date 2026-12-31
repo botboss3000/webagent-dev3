@@ -21,14 +21,13 @@ Agent ids are already safe path parts (`valid_agent_id`, `crates/modules/access/
 
 | Address | Who may call | Purpose |
 | --- | --- | --- |
-| `/mcp`, `/a/{short name}/mcp` | connection of way `mcp_agent` or `mcp_tools` | handler: protocols part |
-| `/a/{short name}/a2a` | way `a2a` | handler: protocols part |
+| `/mcp`, `/agent/{short name}/mcp` | connection of way `mcp_agent` or `mcp_tools` | handler: protocols part |
+| `/agent/{short name}/a2a` | way `a2a` | handler: protocols part |
 | `GET /.well-known/oauth-protected-resource/{*path}` | anyone | resource document |
 | `GET /.well-known/oauth-authorization-server` | anyone | sign-in server document |
 | `GET /oauth/authorize` | anyone | the static consent page |
 | `POST /oauth/token`, `/oauth/revoke`, `/oauth/register` | anyone; each proves itself | below |
 | `POST /api/v3/oauth/consent/preview` | anyone, sign-in optional | what the page shows |
-| `POST /api/v3/oauth/consent/agents` | anyone, sign-in optional | the agents to choose from at `/mcp` |
 | `POST /api/v3/oauth/consent/icon` | anyone | the picture of the app that asks |
 | `POST /api/v3/oauth/consent/visitor` | anyone, same-origin | Continue as visitor, the earlier one or a new one |
 | `POST /api/v3/oauth/consent/approve` | a person's sign-in | Allow |
@@ -37,7 +36,7 @@ Agent ids are already safe path parts (`valid_agent_id`, `crates/modules/access/
 
 **Resource document** (identical in form for any well-formed short name; no database read, so it reveals neither existence nor name):
 ```json
-{"resource":"<origin>/a/<short name>/mcp","authorization_servers":["<origin>"],"scopes_supported":["agent"],"bearer_methods_supported":["header"]}
+{"resource":"<origin>/agent/<short name>/mcp","authorization_servers":["<origin>"],"scopes_supported":["agent"],"bearer_methods_supported":["header"]}
 ```
 Other paths: 404 `{"error":"Not found"}`.
 
@@ -53,21 +52,21 @@ Cancel, revoke and the person's list keep working.
  "revocation_endpoint_auth_methods_supported":["none"],"client_id_metadata_document_supported":true,
  "authorization_response_iss_parameter_supported":true,"scopes_supported":["agent","offline_access"]}
 ```
-`offline_access` appears only here, never in the 401 or resource document (MCP rule). One scope, `agent`; the agent comes from `resource` or, at `/mcp`, from the person, and so does the choice between the two MCP ways.
+`offline_access` appears only here, never in the 401 or resource document (MCP rule). One scope, `agent`; the agent comes from `resource` (`/mcp` is the app's own agent), and the choice between the two MCP ways from the person.
 
 ### 2.1 Authorize request (read by the page, checked by preview)
 
 Needed: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` (43 characters), `code_challenge_method=S256`, `resource`. Optional: `state`
 (≤ 2 KB, returned unchanged), `scope` (unknown values ignored). A repeated parameter is refused. `resource` must equal one of our three
-address forms (`/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a`) exactly; only scheme and host compare without case.
+address forms (`/mcp`, `/agent/{short name}/mcp`, `/agent/{short name}/a2a`) exactly; only scheme and host compare without case.
 
-`POST preview` body `{"query":"<raw query>","agent":"<short name>","way":"mcp_agent|mcp_tools"}`; `agent` (used at `/mcp` only) and `way` are optional. Answer 200:
+`POST preview` body `{"query":"<raw query>","way":"mcp_agent|mcp_tools"}`; `way` is optional. Answer 200:
 ```json
-{"state":"choose|sign_in|ready","common":true,"request":"<sealed>","client":{"name":"Claude","host":"claude.ai","return_host":"claude.ai","loopback":false,"checked":true},
+{"state":"sign_in|ready","common":true,"request":"<sealed>","client":{"name":"Claude","host":"claude.ai","return_host":"claude.ai","loopback":false,"checked":true},
  "agent":{"name":"…","short_name":"…","description":"…","avatar_color":"…","avatar_image":"…"},"way":"mcp_agent","ways":["mcp_agent","mcp_tools"],"account":{"username":"…"},"level":"Member","administrator":false,
  "guard_on":true,"ends_at":1766600000,"deny_url":"…error=access_denied&state=…&iss=…"}
 ```
-- `choose`: the address names no agent and none is chosen yet; only `client`, `common`, `deny_url` and, signed in, `account` are given. `ways`: the MCP ways open to this person; the page offers the choice when there are two and asks again with the chosen one, which gives a new `request`. A `way` that is not open is not given.
+- `common`: the address is `/mcp`, which means the app's own agent. `ways`: the MCP ways open to this person; the page offers the choice when there are two and asks again with the chosen one, which gives a new `request`. A `way` that is not open is not given.
 - Signed out: `account`, `level` and `agent` are absent. Where visitors may connect, the answer also has `visitor: true`, the agent, `guard_on`, `ends_at`, a `request` without a user and, with a valid return cookie, `earlier_visitors: [{line, last_used_at}]` (the last 5 used); everywhere else it is the same as for an unknown agent. P3 adds the number of tools. A guest's browser cookie counts as signed out.
 - `guard_on`: whether the level's Tool guard is on and the agent's guard mode enforces. `earlier_visitors`: only with a valid return cookie (section 7 of [access.md](access.md)).
 - `checked` = client document (its host is proven); false = self-registered (name and host are only claims).
@@ -76,7 +75,6 @@ address forms (`/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a`) exactly; on
 - No access, or level switch off: 403 `{"error":"Your access to this agent does not include outside agents through this way. Ask the agent's owner to switch it on."}`
   An unknown agent gives the same sentence.
 
-`POST agents` body `{"search":"…"}`, answer `{"agents":[{name, short_name, description, avatar_color, avatar_image, yours}]}`, at most 8 (`crates/modules/outside_agents/host/src/find.rs`). Each is checked with the live rules, so only agents with an open MCP way appear. Signed in: the person's own agents, also without a search, then, once something is typed, the ones with **Can be found by name** on that the person may use. Signed out: only those, only while they take visitors, and only from two characters on. It is counted per caller address; too many answers 429.
 
 `POST icon` body `{"query":"…"}`, answer `{"icon":"data:image/…"}` or null (`icon.rs`). Only for a client document: the server reads the picture the document names (`logo_uri`; ChatGPT has only this one), else `/apple-touch-icon.png`, `/favicon.svg` or `/favicon.ico` on the document's host, through the same guarded request as the document (public addresses only, no redirect, 200 KB), accepts PNG, JPEG, ICO, WebP and SVG by their content, and keeps it for a day. The browser never asks the other host. An app with only a claimed name gets no picture.
 
@@ -120,7 +118,6 @@ It works with the present cookie and policy without loosening either:
 - **Sign-in** happens on the page itself, with the form the sidebar and the chat use (`createAccountSignIn`, `web/components/account-sign-in/account-sign-in.js`). Once signed in, the same page asks the server again
   and shows what that account may allow; it does not reload. Second step, account creation and "Forgot password?" are that form's. A signed-out person is told who asks, but not the agent's name, unless visitors may connect.
 - **After Allow** (and "Continue as visitor") the page says "You are connected as <username>" (or "as a visitor") and "Returning to <host>…", with a **Return now** button, and goes back by itself after 1.5 seconds.
-- **Choosing an agent** (`/mcp`): a search above the form. Signed in, "Your agents" are listed at once; "Continue as visitor" waits until an agent is chosen.
 - **Open registration**: the shell's `gate()` lets signed-out people through; this page does not use `gate()`.
 
 **Confirm it is you** (decided: yes): an administrator allowing any of the three ways must have shown who they are within the last 10 minutes, in this sign-in (`confirmed_recently`, `crates/modules/accounts/src/sign_in_changes.rs`). Signing in counts
@@ -148,7 +145,7 @@ Added in `crates/modules/access/src/identity.rs:10`; name `outside_agent`; `Iden
 | Question | Answer | Where |
 | --- | --- | --- |
 | Accepted by any existing `/api/v3` route | no | `auth` reads cookies and 72-character widget tokens only; nothing changes |
-| Accepted on the address it was made at (`/mcp` or `/a/{short name}/…`) | yes | `outside::bearer` |
+| Accepted on the address it was made at (`/mcp` or `/agent/{short name}/…`) | yes | `outside::bearer` |
 | `restricted()`, `restricted_document()` | yes | identity.rs:44, 56 |
 | `admin_power()` (administrator HTTP routes) | no, even for an administrator | :107 |
 | Administrator **tools** in a run | yes, from the run's `live_access` principal | run part; never from this kind |
@@ -171,9 +168,9 @@ Adding an enum value makes the compiler list every `match`; the places that comp
 
 ### Route table and mounting
 
-`src/api/credential_routes.rs` gets one row for each new route: `public(...)` for `/mcp`, `/a/*`, `/oauth/*`, `/.well-known/*`, `preview`, `visitor`; `none(...)` for the rest,
+`src/api/credential_routes.rs` gets one row for each new route: `public(...)` for `/mcp`, `/agent/*`, `/oauth/*`, `/.well-known/*`, `preview`, `visitor`; `none(...)` for the rest,
 so widgets and agent browsers cannot use them. `credential_routes_tests.rs` `MOUNTS` (:11) gets the new router functions, and `route_guard_table.rs` is regenerated.
 Root `src/api/mod.rs` only merges, from `crates/modules/outside_agents/host/src/routes.rs`: `signed_in_router()` inside `auth`, and `public_router()` in the outer
 router. The protocol addresses come from `router()` and `a2a_router()` of `crates/modules/outside_agents/protocols`.
-`robots()` (`crates/modules/webapp/src/pages.rs:264`) also disallows `/a/` and `/oauth/`.
+`robots()` (`crates/modules/webapp/src/pages.rs:264`) also disallows `/agent/` and `/oauth/`.
 There are no CORS headers: browser pages on other sites cannot call these addresses. `visitor` checks `Origin` itself; `approve` has the cookie, CSRF token and Origin check of `auth`.

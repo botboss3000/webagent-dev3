@@ -133,7 +133,7 @@ pub(crate) mod media_lane;
 pub(crate) mod message_admission;
 #[path = "../../crates/modules/models/host/api/platform_catalog.rs"]
 mod model_catalog;
-mod model_usage;
+pub(crate) mod model_usage;
 #[path = "../../crates/modules/notifications/host/api.rs"]
 pub(crate) mod notifications;
 #[path = "../../crates/modules/chat/host/api/outside_calls_port.rs"]

@@ -18,21 +18,20 @@ import {renderConnections} from '/web/pages/agent/connections/page.js';
 import {renderPermissionsActions} from '/web/pages/agent/permissions-actions/page.js';
 const params = new URLSearchParams(location.search);
 const clone = value => structuredClone(value);
-const address = path => 'https://dev.webagent.example/a/basil-ember/' + path;
-const addresses = {common: 'https://dev.webagent.example/mcp', a2a: address('a2a'), mcp: address('mcp')};
+const address = path => 'https://dev.webagent.example/agent/basil-ember/' + path;
+const addresses = {a2a: address('a2a'), mcp: address('mcp')};
 const levels = {operator: {id: 'operator', name: 'Operator', revision: 1, runtime: {}}, member: {id: 'member', name: 'Member', revision: 1, runtime: {}},
   visitor: {id: 'visitor', name: 'Visitor', revision: 1, runtime: {}}};
 if (params.has('operator_guard_off')) levels.operator.runtime.critical_guard = false;
 const puts = [];
 let revision = 1;
 const ladder = () => ({revision, order: ['operator', 'member', 'visitor'], levels: clone(levels)});
-const outside = {enabled: !params.has('app_off'), addresses, short_name: 'basil-ember', findable: false, visitors: params.has('visitors'), can_switch: params.has('admin'), administrator_tools: params.has('admin')};
+const outside = {enabled: !params.has('app_off'), addresses: params.has('app_agent') ? {common: 'https://dev.webagent.example/mcp', ...addresses} : addresses, short_name: 'basil-ember', visitors: params.has('visitors'), can_switch: params.has('admin'), administrator_tools: params.has('admin')};
 const page = () => ({authority: {can_manage: true}, agent_id: 'a', revision: 1, settings: params.has('agent_guard_off') ? {task_progress: {critical_guard: 'off'}} : {}, permissions: {revision: 1, ability_permissions: {}, tool_permissions: {}},
   capability_levels: ladder(), abilities: [], ...(params.has('designer') ? {} : {outside_agents: outside})});
 const request = async (url, method = 'GET', body) => {
   const path = url.split('?')[0];
   if (method === 'PUT') {
-    if (path.endsWith('/findable')) { puts.push({url, body: clone(body)}); outside.findable = body.findable; return {short_name: 'basil-ember', findable: body.findable}; }
     puts.push({url, level: clone(body.level)});
     levels[path.split('/').pop()] = clone(body.level);
     revision += 1;
@@ -127,30 +126,24 @@ test('a way switched on and off again leaves nothing to save', () => withPage({}
 }));
 
 for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
-  test('Links: this agent’s and the common link, with the search switch: ' + label, () => withPage(options, '', async page => {
+  test('Links: only this agent’s own addresses: ' + label, () => withPage(options, '', async page => {
     const shown = () => card(page).locator('.oa-address-text').allInnerTexts();
-    assert.deepEqual(await shown(), ['https://dev.webagent.example/a/basil-ember/mcp', 'https://dev.webagent.example/mcp']);
+    assert.deepEqual(await shown(), ['https://dev.webagent.example/agent/basil-ember/mcp']);
     await toggle(page, 'Ask this agent (A2A)').press('Space');
-    assert.equal((await shown())[1], 'https://dev.webagent.example/a/basil-ember/a2a');
+    assert.equal((await shown())[1], 'https://dev.webagent.example/agent/basil-ember/a2a');
     await toggle(page, 'Ask this agent (A2A)').press('Space');
     // Both MCP ways use one address.
     await toggle(page, 'Ask this agent (MCP)').press('Space');
     await toggle(page, 'Use its tools (MCP)').press('Space');
-    assert.equal((await shown()).length, 2);
+    assert.equal((await shown()).length, 1);
     if (process.env.SHOTS) { await card(page).locator('.oa-connect').scrollIntoViewIfNeeded(); await card(page).screenshot({ path: process.env.SHOTS + '/connect-' + label + '.png' }); }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll');
-    // The search switch waits for Save as well.
-    assert.equal(await toggle(page, 'Can be found by name').isChecked(), false);
-    await toggle(page, 'Can be found by name').press('Space');
-    await openChanges(page);
-    await page.getByText('Can be found by name → on').first().waitFor();
-    assert.deepEqual(await puts(page), [], 'nothing is sent before Save');
-    await save(page);
-    await page.waitForFunction(() => window.fixture.puts.length === 2);
-    assert.deepEqual((await puts(page))[1], { url: '/models/agents/a/findable', body: { findable: true } });
-    await page.waitForFunction(() => document.querySelector('input[aria-label="Can be found by name"]')?.checked);
   }));
 }
+
+test('Links: the app’s own agent also shows the address of the app', () => withPage({}, 'app_agent', async page => {
+  assert.deepEqual(await card(page).locator('.oa-address-text').allInnerTexts(), ['https://dev.webagent.example/mcp', 'https://dev.webagent.example/agent/basil-ember/mcp']);
+}));
 
 test('a Tool guard that is off is named, with a link to Abilities', async () => {
   await withPage({}, '', async page => assert.equal(await card(page).getByText('Critical tools run without asking').count(), 0));

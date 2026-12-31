@@ -152,6 +152,11 @@ pub const DESIGNER_RUN_TOOLS: &[&str] = &[
 /// owner's private saved files, the compacted history, registering accounts and what users wrote to
 /// the administrators. The tools refuse the call themselves too.
 pub const OWNER_ONLY_TOOLS: &[&str] = &[
+    "read_account",
+    "change_account",
+    "end_account_access",
+    "list_models",
+    "change_model",
     "save_file",
     "list_user_files",
     "read_user_file",
@@ -677,11 +682,24 @@ impl LiveAccess {
             .unwrap_or("visitor")
     }
     /// Whether the caller's level may ever have the ability, by its `role_access`.
+    /// `agent_access` narrows it to the agents it names.
     pub fn ability_role_allowed(&self, ability_id: &str) -> bool {
+        let (own, app) = self.agent_reach();
         access::ability_role_allowed(ability_id, &self.rungs())
+            && access::ability_agent_allowed(ability_id, own, app)
     }
-    /// A tool's own `role_access`, else any of its abilities' (every role without one).
+    /// A tool's own `role_access`, else any of its abilities' (every role without one); its
+    /// own `agent_access` and its abilities' both narrow it.
     fn tool_role_allowed(&self, name: &str, ability_ids: &[String]) -> bool {
+        let (own, app) = self.agent_reach();
+        if !access::tool_agent_allowed(name, own, app)
+            || !(ability_ids.is_empty()
+                || ability_ids
+                    .iter()
+                    .any(|id| access::ability_agent_allowed(id, own, app)))
+        {
+            return false;
+        }
         let rungs = self.rungs();
         access::tool_role_allowed(name, &rungs).unwrap_or_else(|| {
             ability_ids.is_empty()
@@ -689,6 +707,17 @@ impl LiveAccess {
                     .iter()
                     .any(|id| access::ability_role_allowed(id, &rungs))
         })
+    }
+    /// Whether this is one of the caller's own agents, and whether it is the app's own agent: what
+    /// an `agent_access` limit is judged by. The agents the app makes itself (the Designer and the
+    /// build agents) are nobody's own, although the platform owner is their owner on record.
+    fn agent_reach(&self) -> (bool, bool) {
+        (
+            !self.agent_owner_id.is_empty()
+                && self.agent_owner_id == self.principal.user_id
+                && !webagent_configuration::built_in::is(&self.agent_id),
+            self.agent_id == "shared_default",
+        )
     }
 
     /// Whether the caller sees all of this chat, not only the part from joining it.

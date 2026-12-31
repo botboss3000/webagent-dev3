@@ -1,6 +1,5 @@
-//! The short name of each agent, the readable part of its links (`/a/<name>/mcp`,
-//! `/app#/chat/<name>`), and whether people may find the agent by name when they connect an
-//! outside agent. A name an agent once had is never given to another one, so an old link cannot
+//! The short name of each agent, the readable part of its links (`/agent/<name>/mcp`,
+//! `/agent/<name>`). A name an agent once had is never given to another one, so an old link cannot
 //! lead to somebody else.
 use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
@@ -54,6 +53,11 @@ const RESERVED: [&str; 40] = [
     "www",
 ];
 
+/// The app's own agent, which the general address leads to. It alone may have the app's name.
+pub const APP_AGENT: &str = "shared_default";
+/// The app's name as a short name; one of [`RESERVED`].
+const APP_NAME: &str = "webagent";
+
 /// Why an agent cannot have a name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refused {
@@ -84,11 +88,9 @@ pub(crate) async fn install(app: &SqlitePool) -> Result<()> {
             agent_id TEXT NOT NULL,current INTEGER NOT NULL,created_at INTEGER NOT NULL);
         CREATE UNIQUE INDEX IF NOT EXISTS agent_short_names_current
             ON agent_short_names(agent_id) WHERE current=1;
-        CREATE TABLE IF NOT EXISTS agent_findable(agent_id TEXT PRIMARY KEY);
         CREATE TRIGGER IF NOT EXISTS agent_short_names_deleted AFTER DELETE ON agent_directory
         BEGIN
             UPDATE agent_short_names SET current=0 WHERE agent_id=OLD.id;
-            DELETE FROM agent_findable WHERE agent_id=OLD.id;
         END;",
     )
     .execute(app)
@@ -164,12 +166,20 @@ pub async fn agent_of(app: &SqlitePool, name: &str) -> Result<Option<String>> {
 }
 
 /// The short name of the registered `agent`, made from its display name `called` when it has
-/// none yet.
+/// none yet. The app's own agent gets the app's name.
 pub async fn ensure(app: &SqlitePool, agent: &str, called: &str) -> Result<String> {
+    let mut base = slug(called);
     if let Some(name) = of_agent(app, agent).await? {
-        return Ok(name);
+        // Once, in place of the automatic name it was given before; a name somebody chose stays.
+        let renamed = agent == APP_AGENT
+            && name == base
+            && app_name_unused(app).await?
+            && rename(app, agent, APP_NAME).await?.is_ok();
+        return Ok(if renamed { APP_NAME.to_owned() } else { name });
     }
-    let base = slug(called);
+    if agent == APP_AGENT {
+        APP_NAME.clone_into(&mut base);
+    }
     let digest = Sha256::digest(agent);
     let last = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
     let names = std::iter::once(base.clone())
@@ -192,13 +202,24 @@ pub async fn ensure(app: &SqlitePool, agent: &str, called: &str) -> Result<Strin
     Err(anyhow!("No short name is free for this agent"))
 }
 
+/// Whether nobody has had the app's name yet.
+async fn app_name_unused(app: &SqlitePool) -> Result<bool> {
+    let had: Option<i64> = sqlx::query_scalar("SELECT 1 FROM agent_short_names WHERE name=?")
+        .bind(APP_NAME)
+        .fetch_optional(app)
+        .await?;
+    Ok(had.is_none())
+}
+
 async fn refusal(
     conn: &mut SqliteConnection,
     agent: &str,
     name: &str,
 ) -> Result<std::result::Result<(), Refused>> {
-    if let Err(refused) = allowed(name) {
-        return Ok(Err(refused));
+    if !(agent == APP_AGENT && name == APP_NAME) {
+        if let Err(refused) = allowed(name) {
+            return Ok(Err(refused));
+        }
     }
     let holder: Option<String> =
         sqlx::query_scalar("SELECT agent_id FROM agent_short_names WHERE name=?")
@@ -256,79 +277,6 @@ pub async fn rename(
     .await?;
     tx.commit().await?;
     Ok(Ok(()))
-}
-
-/// Whether the owner lets people find `agent` by its name.
-pub async fn findable(app: &SqlitePool, agent: &str) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_findable WHERE agent_id=?)")
-            .bind(agent)
-            .fetch_one(app)
-            .await?,
-    )
-}
-
-pub async fn set_findable(app: &SqlitePool, agent: &str, on: bool) -> Result<()> {
-    sqlx::query(if on {
-        "INSERT OR IGNORE INTO agent_findable(agent_id) SELECT id FROM agent_directory WHERE id=?"
-    } else {
-        "DELETE FROM agent_findable WHERE agent_id=?"
-    })
-    .bind(agent)
-    .execute(app)
-    .await?;
-    Ok(())
-}
-
-/// An agent whose name fits a search; whether the person may use it is still to be asked.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Match {
-    pub agent_id: String,
-    /// The person owns it.
-    pub owned: bool,
-    /// Its owner lets anyone find it by its name.
-    pub findable: bool,
-}
-
-/// The agents whose name or short name contains `text`, the ones `person` owns first. Without
-/// a person only findable ones. Who belongs to an agent is kept in that agent's own database,
-/// so for a person every match is given and the caller asks each one.
-pub async fn search(
-    app: &SqlitePool,
-    text: &str,
-    person: Option<&str>,
-    most: i64,
-) -> Result<Vec<Match>> {
-    let like: String = text.chars().fold("%".to_owned(), |mut like, letter| {
-        if matches!(letter, '%' | '_' | '\\') {
-            like.push('\\');
-        }
-        like.push(letter);
-        like
-    }) + "%";
-    let rows: Vec<(String, bool, bool)> = sqlx::query_as(
-        "SELECT agent_id,owned,findable FROM (SELECT d.id AS agent_id,n.name AS name,\
-             s.name AS short,(?2 IS NOT NULL AND d.owner_id=?2) AS owned,\
-             EXISTS(SELECT 1 FROM agent_findable f WHERE f.agent_id=d.id) AS findable \
-             FROM agent_directory d JOIN agent_names n ON n.agent_id=d.id \
-             LEFT JOIN agent_short_names s ON s.agent_id=d.id AND s.current=1) \
-         WHERE (findable OR ?2 IS NOT NULL) \
-             AND (name LIKE ?1 ESCAPE '\\' OR short LIKE ?1 ESCAPE '\\') \
-         ORDER BY owned DESC,name COLLATE NOCASE,agent_id LIMIT ?3",
-    )
-    .bind(like)
-    .bind(person)
-    .bind(most)
-    .fetch_all(app)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(agent_id, owned, findable)| Match {
-            agent_id,
-            owned,
-            findable,
-        })
-        .collect())
 }
 
 #[cfg(test)]
@@ -398,6 +346,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_apps_own_agent_gets_the_apps_name_and_no_other_agent_does() {
+        let app = app().await;
+        assert_eq!(
+            ensure(&app, "one", "WebAgent").await.unwrap(),
+            "webagent-agent"
+        );
+        assert_eq!(ensure(&app, APP_AGENT, "Basil").await.unwrap(), APP_NAME);
+        // A name its owner chooses afterwards stays.
+        assert_eq!(rename(&app, APP_AGENT, "basil").await.unwrap(), Ok(()));
+        assert_eq!(ensure(&app, APP_AGENT, "Basil").await.unwrap(), "basil");
+    }
+
+    #[tokio::test]
+    async fn the_apps_agent_trades_its_automatic_name_only() {
+        for (had, now) in [("webagent-agent", APP_NAME), ("chosen", "chosen")] {
+            let app = app().await;
+            assert_eq!(rename(&app, APP_AGENT, had).await.unwrap(), Ok(()));
+            assert_eq!(ensure(&app, APP_AGENT, "WebAgent").await.unwrap(), now);
+            assert_eq!(of_agent(&app, APP_AGENT).await.unwrap().unwrap(), now);
+        }
+    }
+
+    #[tokio::test]
     async fn an_automatic_name_is_made_once_and_is_unique() {
         let app = app().await;
         assert_eq!(ensure(&app, "one", "Basil").await.unwrap(), "basil");
@@ -451,30 +422,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_search_gives_strangers_only_what_an_owner_opened() {
+    async fn only_the_apps_own_agent_may_have_the_apps_name() {
         let app = app().await;
-        let found = |text: &'static str, person: Option<&'static str>| {
-            let app = app.clone();
-            async move {
-                let all = search(&app, text, person, 9).await.unwrap();
-                all.into_iter().map(|one| one.agent_id).collect::<Vec<_>>()
-            }
-        };
-        assert!(found("basil", None).await.is_empty());
-        set_findable(&app, "two", true).await.unwrap();
-        assert!(findable(&app, "two").await.unwrap());
-        assert_eq!(found("BASIL", None).await, ["two"]);
-        assert_eq!(found("100%", None).await, ["two"]);
-        assert!(found("0_%", None).await.is_empty());
-        // A person's own come first; the caller asks who belongs to the others.
-        assert_eq!(found("", Some("ann")).await, ["one", "two", "three"]);
-        let all = search(&app, "", Some("ann"), 9).await.unwrap();
-        let marks: Vec<_> = all.iter().map(|one| (one.owned, one.findable)).collect();
-        assert_eq!(marks, [(true, false), (false, true), (false, false)]);
-        ensure(&app, "one", "Basil").await.unwrap();
-        rename(&app, "one", "ember").await.unwrap();
-        assert_eq!(found("ember", Some("ann")).await, ["one"]);
-        set_findable(&app, "two", false).await.unwrap();
-        assert!(found("basil", None).await.is_empty());
+        assert_eq!(
+            free(&app, "one", APP_NAME).await.unwrap(),
+            Err(Refused::Reserved)
+        );
+        assert_eq!(free(&app, APP_AGENT, APP_NAME).await.unwrap(), Ok(()));
+        assert_eq!(
+            free(&app, APP_AGENT, "admin").await.unwrap(),
+            Err(Refused::Reserved)
+        );
     }
 }

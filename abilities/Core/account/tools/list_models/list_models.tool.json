@@ -1,0 +1,46 @@
+{
+  "name": "list_models",
+  "description": "List the models one of the person's chats, or an agent they manage, can use, and the one it uses now.",
+  "effect": "read",
+  "record": "disposable",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "agent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "which models can I use here",
+      "what model is this chat using"
+    ],
+    "keywords": [
+      "model",
+      "effort"
+    ]
+  },
+  "usage_hint": "Give session or agent, not both; neither means this chat.",
+  "hints": {
+    "arguments": {
+      "session": "One of the person's own chats, by its id. Left out with agent: this chat.",
+      "agent": "An agent the person manages, by its id, for the model its chats start with."
+    },
+    "actions": {}
+  }
+}

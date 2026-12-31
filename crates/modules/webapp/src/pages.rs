@@ -259,7 +259,7 @@ fn search_descriptions(page: &str) -> (Option<String>, Option<String>) {
 }
 
 pub fn robots(origin: &str) -> String {
-    format!("User-agent: *\nDisallow: /api/\nDisallow: /embed/\nDisallow: /health/\nDisallow: /a/\nDisallow: /oauth/\nDisallow: /setup.html\n\nSitemap: {origin}/sitemap.xml\n")
+    format!("User-agent: *\nDisallow: /api/\nDisallow: /embed/\nDisallow: /health/\nDisallow: /agent/\nDisallow: /oauth/\nDisallow: /setup.html\n\nSitemap: {origin}/sitemap.xml\n")
 }
 
 pub fn sitemap(origin: &str) -> String {
@@ -291,11 +291,29 @@ async fn app_shell(index: PathBuf, page: &'static str) -> Response {
     }
 }
 
+/// Whether `path` is one of an agent's addresses that open the app like `/app` does: its chat, one
+/// conversation or a settings page. The app reads them itself (`web/shell/agent-address.js`), and
+/// the server's own addresses beside them (`/agent/{agent}/mcp`, `/agent/{agent}/a2a`) win.
+#[must_use]
+pub fn agent_page(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').skip(1).collect();
+    match parts[..] {
+        ["agent", agent] => !agent.is_empty(),
+        ["agent", agent, page] => !agent.is_empty() && !matches!(page, "" | "mcp" | "a2a"),
+        ["agent", agent, "chat", session] => !agent.is_empty() && !session.is_empty(),
+        _ => false,
+    }
+}
+
 pub fn routes<S: Clone + Send + Sync + 'static>(web: &Path) -> Router<S> {
     // `/app`, the landing page at `/` and the setup page are all files in `web/`.
     let (index, landing) = (web.join("index.html"), web.join("landing/landing.html"));
+    let shell = get(move || app_shell(index.clone(), "app"));
     Router::new()
-        .route("/app", get(move || app_shell(index.clone(), "app")))
+        .route("/agent/{agent}", shell.clone())
+        .route("/agent/{agent}/{page}", shell.clone())
+        .route("/agent/{agent}/chat/{session}", shell.clone())
+        .route("/app", shell)
         .route("/", get(move || app_shell(landing.clone(), "landing")))
         .route(
             "/robots.txt",
@@ -532,6 +550,9 @@ mod tests {
         }
         for (uri, status, needle) in [
             ("/", StatusCode::OK, "landing"),
+            ("/agent/helper", StatusCode::OK, "shell"),
+            ("/agent/helper/abilities", StatusCode::OK, "shell"),
+            ("/agent/helper/chat/s-1", StatusCode::OK, "shell"),
             ("/app", StatusCode::OK, "shell"),
             ("/setup.html", StatusCode::OK, "setup"),
             ("/web/chat/a.js", StatusCode::OK, "chat"),
@@ -710,6 +731,28 @@ mod tests {
         assert_eq!(ids(pages.clone()), ["agents", "builds"]);
         assert_eq!(pages["main"][1]["admin"], true);
         assert_eq!(pages["main"][0]["admin"], false);
+    }
+
+    #[test]
+    fn an_agents_pages_are_told_from_its_connection_addresses() {
+        for page in [
+            "/agent/a",
+            "/agent/a/abilities",
+            "/agent/a/chat",
+            "/agent/a/chat/s",
+        ] {
+            assert!(agent_page(page), "{page}");
+        }
+        for other in [
+            "/agent",
+            "/agent/",
+            "/agent/a/mcp",
+            "/agent/a/a2a",
+            "/agent/a/b/c",
+            "/app",
+        ] {
+            assert!(!agent_page(other), "{other}");
+        }
     }
 
     #[test]

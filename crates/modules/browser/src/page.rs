@@ -93,27 +93,24 @@ pub fn add_link(output: &mut Value, action: &str, origin: &str, agent: &str, ses
     if matches!(action, "read" | "scroll" | "close") || !output.is_object() {
         return;
     }
-    let Ok(mut link) = url::Url::parse(origin).and_then(|origin| origin.join("/app")) else {
+    let Ok(mut link) = url::Url::parse(origin).and_then(|origin| origin.join("/agent")) else {
         return;
     };
+    if let Ok(mut path) = link.path_segments_mut() {
+        path.push(agent).push("browser");
+    }
     let web = output["url"]
         .as_str()
         .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
         .map(str::to_owned);
-    {
+    if let Some(url) = &web {
         let mut query = link.query_pairs_mut();
-        query
-            .append_pair("tab", "agents")
-            .append_pair("agent", agent)
-            .append_pair("agentView", "browser");
-        if let Some(url) = &web {
-            if let Some(tab) = output["tab"].as_u64() {
-                query
-                    .append_pair("pageChat", session)
-                    .append_pair("pageTab", &tab.to_string());
-            }
-            query.append_pair("page", url);
+        if let Some(tab) = output["tab"].as_u64() {
+            query
+                .append_pair("pageChat", session)
+                .append_pair("pageTab", &tab.to_string());
         }
+        query.append_pair("page", url);
     }
     output["page_link"] = json!(link.as_str());
     if web.is_some() {
@@ -284,7 +281,7 @@ mod tests {
             json!({"tab":3,"url":"https://a.example/x?b=1&c=(2)"}),
             "open",
         );
-        assert_eq!(opened["page_link"], "https://app.example/app?tab=agents&agent=one&agentView=browser&pageChat=c-1&pageTab=3&page=https%3A%2F%2Fa.example%2Fx%3Fb%3D1%26c%3D%282%29");
+        assert_eq!(opened["page_link"], "https://app.example/agent/one/browser?pageChat=c-1&pageTab=3&page=https%3A%2F%2Fa.example%2Fx%3Fb%3D1%26c%3D%282%29");
         assert!(opened["page_link_note"].is_string());
         for output in [
             json!({"tabs":[]}),
@@ -292,10 +289,7 @@ mod tests {
             json!({"tab":3,"url":"javascript:alert(1)"}),
         ] {
             let got = link(output, "tabs");
-            assert_eq!(
-                got["page_link"],
-                "https://app.example/app?tab=agents&agent=one&agentView=browser"
-            );
+            assert_eq!(got["page_link"], "https://app.example/agent/one/browser");
             assert!(got["page_link_note"].is_null());
         }
         let read = json!({"tab":3,"url":"https://a.example/"});

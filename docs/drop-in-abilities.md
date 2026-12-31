@@ -55,6 +55,11 @@ it, naming exactly its tool folders. `<tool>.tool.json` holds:
   `["operator"]`. A hard limit: no level setting widens it, and the tool is hidden from
   other roles. Without it the ability's list applies, then every role. A custom level
   counts as the built-in role it starts from.
+- `agent_access` (optional): on which agents a caller may ever have the tool: `own` (agents the
+  caller owns; an invited operator or an administrator does not own it, and nobody owns an agent the app
+  made itself) and `app` (the app's own
+  agent, for everyone the levels allow). A hard limit like `role_access`. It narrows the ability's
+  list, never widens it; absent adds no limit.
 - `core` (optional, default false; null counts as false): `true` offers the tool
   in every session without loading it, and skips ability and tier gating. Its own
   policy still applies. Base's harness tools (loaders, background control, chat panels,
@@ -148,7 +153,8 @@ tier lacks is hidden from the agent with its tools, as if switched off (its save
 are kept and return on an upgrade); dispatch still refuses a call with the tier reason. A `<tool>.tool.json` may declare its own `owner_tier`, which
 overrides its ability's list; a tool several abilities provide works through any the
 owner's tier allows. A manifest may also declare `role_access`, a hard limit on which
-built-in roles may have the ability. Administrator-group abilities must list exactly
+built-in roles may have the ability, and `agent_access`, the same limit by agent as a tool's
+(above). Administrator-group abilities must list exactly
 `["administrator"]` and are hard-coded to need an administrator owner and an
 administrator caller (`crates/modules/abilities/src/ability_access.rs`,
 `crates/modules/access`). A new paid tier gets no abilities until manifests list it.

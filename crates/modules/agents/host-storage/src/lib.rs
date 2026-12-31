@@ -986,25 +986,6 @@ mod tests {
                 .is_some()
         );
     }
-    /// Its owner finds the default agent by name although nobody ever renamed it.
-    #[tokio::test]
-    async fn a_start_keeps_the_name_of_the_default_agent() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).await.unwrap();
-        store.migrate_agent_storage(dir.path()).await.unwrap();
-        let name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id='shared_default'")
-            .fetch_one(&store.agent_pool)
-            .await
-            .unwrap();
-        for text in ["", name.as_str()] {
-            let found = agent_short_names::search(&store.app_pool, text, Some("admin"), 9)
-                .await
-                .unwrap();
-            assert_eq!(found.len(), 1);
-            assert_eq!(found[0].agent_id, "shared_default");
-            assert!(found[0].owned);
-        }
-    }
     #[tokio::test]
     async fn agent_views_isolate_config_and_preserve_legacy_source() {
         let dir = tempfile::tempdir().unwrap();

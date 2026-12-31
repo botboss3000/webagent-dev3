@@ -71,8 +71,8 @@ pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, St
         code_challenge: base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(sha2::Sha256::digest(VERIFIER)),
         resource: match way {
-            Way::A2a => "https://app.example/a/helper/a2a".into(),
-            Way::McpAgent | Way::McpTools => "https://app.example/a/helper/mcp".into(),
+            Way::A2a => "https://app.example/agent/helper/a2a".into(),
+            Way::McpAgent | Way::McpTools => "https://app.example/agent/helper/mcp".into(),
         },
         visitor_proof: None,
     };

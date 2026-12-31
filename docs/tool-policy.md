@@ -35,7 +35,8 @@ or a release or live edit that changes a tool definition.
 
 `live_tool_decision` (`crates/modules/engine/src/runtime/policy.rs`) resolves Allow, Ask
 or Off from the caller and the agent: Administrator tools serve only administrator
-accounts; `owner_tier` and `role_access` limit who may ever have the tool; the capability
+accounts; `owner_tier` and `role_access` limit who may ever have the tool, and `agent_access` on
+which agents (`own`: one the caller owns, `app`: the app's own agent); the capability
 level's saved permission applies, else the tool's `default_policy` for the role, then the
 next role down, then the effect (a read allows, a write asks). Core tools skip ability and
 tier gating but keep their own policy. An ability is offered only when it is available on
@@ -44,7 +45,7 @@ for the level's role, off when none is declared, and capped by the levels above;
 always loaded. When an ability is unavailable its tools and skills are omitted. A tool
 switched Off is refused as if it did not exist.
 
-Off has two sources. A permission of `off` (from `owner_tier`, `role_access`, a role default
+Off has two sources. A permission of `off` (from `owner_tier`, `role_access`, `agent_access`, a role default
 or a level) means the agent never has the tool. An owner switching a tool Off on the
 Abilities page saves its availability (`tool_modes` or a level's `tool_exposure`) as `off`
 instead, so the permission it keeps (Allow or Require approval) is inactive configuration
@@ -106,7 +107,7 @@ occurrences by the argument and rule rather than by the tool name.
 - *Lapse.* When the tool's permission inputs change, the fingerprint differs: the entry is
   ignored (fail closed) and kept, shown as lapsed.
 - *Review.* The agent's Permissions & Actions page
-  (`/app?tab=agents&agent=<id>&agentView=permissions-actions`; handlers in the chat module's
+  (`/agent/<id>/permissions-actions`; handlers in the chat module's
   `saved_approvals_page.rs`) shows only the caller's own entries, administrators included.
   `GET /agents/{id}/saved-approvals` lists them with `lapsed`. `POST
   /agents/{id}/saved-approvals/{entry}` with `expected_revision` and `action` `revoke`,

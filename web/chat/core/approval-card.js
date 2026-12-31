@@ -1,5 +1,6 @@
 // The chat's card primitives and its tool approval card, shared by the app (chat-action-panel.js)
 // and the public landing page (web/landing/guard-cards.js), so both show the same markup and words.
+import { agentPagePath } from '../../shell/agent-address.js';
 import { makeCarousel } from '../../components/carousel/carousel.js';
 
 export function createChatActionButton({label,kind='neutral',run,title,disabled=false},{documentObject=globalThis.document,guard=fn=>fn}={}) {
@@ -203,7 +204,7 @@ function rememberPicker(id,offer,agentId,document=globalThis.document){
   pickers.append(match,reach);
   // The agent's Permissions & Actions page lists, changes and revokes saved approvals.
   if(typeof agentId==='string'&&agentId){const manage=document.createElement('a');manage.className='chat-action-remember-manage';manage.textContent='Manage saved approvals →';
-    manage.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=permissions-actions';pickers.append(manage);}
+    manage.href=agentPagePath(agentId,'permissions-actions');pickers.append(manage);}
   node.append(label,pickers);
   check.onchange=()=>{pickers.hidden=!check.checked;};
   const picked=set=>set.querySelector('input:checked')?.value;

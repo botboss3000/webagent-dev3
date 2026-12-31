@@ -31,7 +31,7 @@ Paths are relative to the checkout. Short names used on the three pages:
 3. The client reads that document, then `/.well-known/oauth-authorization-server`, identifies itself (client document or
    registration), and opens `/oauth/authorize?...` in the person's browser.
 4. The consent page reads its own query and asks the server for a preview. Signed out: the sign-in form is on the
-   page itself. An address without an agent (`/mcp`) first has the person choose one. Signed in: the page shows who is asking, for which agent, what it may do and until when.
+   page itself. `/mcp` stands for the app's own agent. Signed in: the page shows who is asking, for which agent, what it may do and until when.
 5. **Allow** creates a one-minute code and sends the browser to the client's return address. **Cancel** sends it back with `access_denied`.
 6. The client exchanges the code for a one-hour access token and a refresh token. **The connection exists from this moment.** The person
    gets an entry on the Notifications page and, with a confirmed address, a fixed-text mail.
@@ -136,7 +136,7 @@ pub struct OutsideAccess { pub a2a: bool, pub mcp_agent: bool, pub mcp_tools: bo
 - An administrator is not a level of its own. On each agent an administrator has the level that agent gives them (Operator on agents they own). Administrator tools need that level's `mcp_tools` switch.
 
 ### 8.2 Card on the Connections and sharing page
-The **Connections** card (`web/pages/agent/connections/outside-access.js`), after Shared conversations on the agent's Connections and sharing page (`#/agents/<id>/connections`), for people who manage the agent, for the level chosen in the page's save pill.
+The **Connections** card (`web/pages/agent/connections/outside-access.js`), after Shared conversations on the agent's Connections and sharing page (`/agent/<name>/connections`), for people who manage the agent, for the level chosen in the page's save pill.
 A switch is drafted until Save like the rest (`draft.js` names each change and sends the field only once a way is on). There is no card for the Designer agent.
 
 - **Switches** (Ways to connect), all off at first: **Ask this agent (MCP)**, **Ask this agent (A2A)**, **Use its tools (MCP)**. The last one carries a warning: the assistant picks and runs the tools itself, also to
@@ -145,11 +145,11 @@ A switch is drafted until Save like the rest (`draft.js` names each change and s
 - **Visitor level**: "Works without an account.", or, while visitors are not let in, "Visitors can't connect yet. Let them in under Members and access." with a link to that page.
   While the agent takes no visitors, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
 - **App-wide switch off**: the card stays and says "Switched off for the whole app.", with a link to All Settings for an administrator and "Ask an administrator." for anyone else. Meanwhile a way can be switched off but not on, and no address is shown.
-- **Links, all levels**: *This agent (MCP)* (`/a/{short name}/mcp`), *This agent (A2A)* while that way is on, and *Any agent in this app (MCP)* (`/mcp`), with the switch **Can be found by name**, off at first and drafted until Save like the others. The short name is changed on the Dashboard's profile card. When no way is on for the level, the block says "Turn on a connection above first.". Each address has a Copy button, under the address at phone width.
+- **Links, all levels**: *This agent (MCP)* (`/agent/{short name}/mcp`), *This agent (A2A)* while that way is on, and, for the app's own agent only, *This app (MCP)* (`/mcp`). The short name is changed on the Dashboard's profile card. The app's own agent starts with the app's name in small letters, which no other agent can take. When no way is on for the level, the block says "Turn on a connection above first.". Each address has a Copy button, under the address at phone width.
 - **Connected now, all levels**: the connections list (section 10) of everyone connected to this agent, the same at every level; its Cancel and Create a token act at once, apart from the draft.
 
 The page's main read (`GET /agents/{id}/abilities`) carries what the card needs besides the level:
-`outside_agents: {enabled, addresses: {common, mcp, a2a} | null, short_name, findable, visitors, can_switch, administrator_tools}` (`crates/modules/outside_agents/host/src/card.rs`); `addresses` is null without a public https origin.
+`outside_agents: {enabled, addresses: {common, mcp, a2a} | null, short_name, visitors, can_switch, administrator_tools}` (`crates/modules/outside_agents/host/src/card.rs`); `addresses` is null without a public https origin.
 
 Members have the card **Connect your assistant** (`buildConnectCard` in `web/pages/agent/abilities/connect-assistant.js`) with the agent's own links on its **Permissions & Actions** page, only while their own level has a way on and the app-wide switch is on. While nothing is open to them the card is titled **Connected assistants** and shows only while they have a connection.
 Its data is `outside_access: {addresses}` in `GET /agents/{id}/access-summary`: only the ways open to that person, absent when nothing is open.
@@ -174,11 +174,11 @@ A call already running at that moment finishes, which is how access changes work
 | Any request with a valid token | `requests_per_minute` | connection |
 | Open streams | 32, existing `stream_slot` (`request_limits.rs:292`) | person |
 | `/oauth/*`, `/.well-known/*`, the public A2A card | existing per-address `api` cap | address: `per_address` (`request_limits.rs:179`) tests a small path list instead of `/api/` |
-| `/mcp` and `/a/*` without a valid token | the same cap, counted only on failure | address, because hosted assistants share addresses |
+| `/mcp` and `/agent/*` without a valid token | the same cap, counted only on failure | address, because hosted assistants share addresses |
 | Client document fetches and registrations | `setups_per_minute`, all callers together | app, `hit_shared` |
 | Outside guests | own daily cap per agent | section 7 |
 
-`/mcp` and `/a/*` deliberately do not enter `per_address`. Counters live in memory and start at zero after a restart, like the existing ones. When the client address is unknown, only the app-wide counts apply; so one sender can use up
+`/mcp` and `/agent/*` deliberately do not enter `per_address`. Counters live in memory and start at zero after a restart, like the existing ones. When the client address is unknown, only the app-wide counts apply; so one sender can use up
 `setups_per_minute` and delay **new** connections for a minute at a time. Existing connections are not affected. This is an accepted risk to record under ANON-6.
 Body size (2 MB) and the 30-second body timeout already cover all routes; registration and token bodies are capped at 16 KB.
 
@@ -227,5 +227,5 @@ A write in progress goes to `recovery` as it does today, and is never repeated. 
 
 - Nothing was run. No real Claude or ChatGPT connection was tried; their behaviour comes from their published pages and ChatGPT's client document, read on 2026-12-24.
 - Which other clients use app-specific return addresses (`something://`) or lack `resource`. Those would be refused in v1. Cursor's page could not be read.
-- Whether Cloudflare passes `/.well-known/*` and vendor server traffic to `/a/*` unchallenged on the development domain.
+- Whether Cloudflare passes `/.well-known/*` and vendor server traffic to `/agent/*` unchallenged on the development domain.
 - How clients present a plain 403 for a paused connection.

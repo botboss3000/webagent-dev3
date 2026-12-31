@@ -510,7 +510,6 @@ PUT /api/v3/auth/session-policy
 PUT /api/v3/auth/time-zone
 PUT /api/v3/control
 PUT /api/v3/models/agents/{id}/credentials
-PUT /api/v3/models/agents/{id}/findable
 PUT /api/v3/models/agents/{id}/identity
 PUT /api/v3/models/agents/{id}/main-chat
 PUT /api/v3/models/agents/{id}/members

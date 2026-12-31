@@ -1,15 +1,20 @@
 // Links that open an agent's Browser page (docs/browser-page.md, "A link to it"). The server makes them and the
 // agent gives one to the person; in this window it shows the tab it was given for, elsewhere it opens the address.
+import { readAgentPath } from '../../../shell/agent-address.js';
 
 const isWeb = (url) => /^https?:\/\//i.test(url);
 
-/** { agentId, url, chat, tab } for such a link of this app, otherwise null; only a web address counts as `url`. */
+/**
+ * { agentId, url, chat, tab } for such a link of this app, otherwise null; only a web address counts as `url`.
+ * `agentId` is the agent's short name when the link has that.
+ */
 export function readLink(href, origin = window.location.origin) {
   let link;
   try { link = new URL(href, origin); } catch { return null; }
+  const path = readAgentPath(link.pathname);
   const its = (name) => link.searchParams.get(name) || '';
-  if (link.origin !== origin || link.pathname !== '/app' || its('tab') !== 'agents' || its('agentView') !== 'browser' || !its('agent')) return null;
-  return { agentId: its('agent'), url: isWeb(its('page')) ? its('page') : '', chat: its('pageChat'), tab: Number(its('pageTab')) || 0 };
+  if (link.origin !== origin || path?.page !== 'browser') return null;
+  return { agentId: path.name, url: isWeb(its('page')) ? its('page') : '', chat: its('pageChat'), tab: Number(its('pageTab')) || 0 };
 }
 
 // Kept on the window: the shell and the page may each load a copy of this file (one with ?v=).

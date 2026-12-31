@@ -48,7 +48,8 @@ try {
         return {};
       };
       await renderPermissionsActions(host, request, {agentId: 'a1'});
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      const connect = () => [...host.querySelectorAll('.card-title')].some((title) => title.textContent === 'Connect your assistant');
+      for (let tries = 0; tries < 50 && !(connect() && host.querySelector('.record-card .mode-row') && host.querySelector('.figure-value')); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
       const cards = [...host.querySelectorAll('.card-title')].map((title) => title.textContent);
       const approval = host.querySelector('.record-card .mode-row');
       const save = [...approval.querySelectorAll('button')].find((button) => button.textContent === 'Save change');

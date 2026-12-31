@@ -243,6 +243,10 @@ async fn agents(
             continue;
         }
         value["can_manage"] = rights["can_manage"].clone();
+        // What the links to the agent and its pages are made of.
+        let called = value["name"].as_str().unwrap_or_default();
+        value["short_name"] =
+            json!(agent_short_names::ensure(&app.store.app_pool, &id, called).await?);
         // The owner's own pages (Dashboard) show only to the owner and administrators.
         value["is_owner"] = json!(rights["owner_id"] == caller.user_id.as_str());
         // Browser Control on for this person here: the agent's Browser page shows.
@@ -883,12 +887,6 @@ struct ShortName {
     short_name: String,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Findable {
-    findable: bool,
-}
-
 /// Whether a name typed on the Profile page could be this agent's; nothing is kept.
 async fn check_short_name(
     State(app): State<App>,
@@ -918,18 +916,6 @@ async fn set_short_name(
         Err(refused @ agent_short_names::Refused::Form) => Err(crate::bad(refused.text())),
         Err(refused) => Err(crate::conflict(refused.text())),
     }
-}
-
-/// Whether people find the agent by its name when they connect an outside agent.
-async fn set_findable(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-    Json(body): Json<Findable>,
-) -> Api {
-    authority(&app, &identity, &id, true).await?;
-    agent_short_names::set_findable(&app.store.app_pool, &id, body.findable).await?;
-    Ok(Json(json!({"findable":body.findable})))
 }
 
 /// The agent's agent-wide compaction settings as stored (blank values are the app file's),
@@ -1290,7 +1276,6 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/reviews/{row}", post(mark_review))
         .route("/agents/{id}/short-name", put(set_short_name))
         .route("/agents/{id}/short-name/check", post(check_short_name))
-        .route("/agents/{id}/findable", put(set_findable))
 }
 
 /// Nested under the authenticated administrator router at its existing URL.

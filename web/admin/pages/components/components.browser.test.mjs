@@ -4,7 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { brand } from '../../../shared-assets/brand/brand.js';
 import { components, chatComponents } from '../../../components/components.js';
 import { STYLES_DOC, openCategory, openComponentsPage, startServer } from './__fixtures__/page-fixture.mjs';
 
@@ -362,13 +361,11 @@ test('the Components page opens each category as its own subpage', async () => {
       page.on('request', (request) => { if (request.url().includes('/api/')) asked.push(request.url()); });
       await open('outside-agents', '.connect h1');
       const demo = page.locator('.gallery-panel[data-panel="connect"]');
-      assert.equal(await demo.locator('.connect h1').innerText(), `Connect claude.ai to ${brand.name}`);
+      assert.equal(await demo.locator('.connect h1').innerText(), 'Connect claude.ai to Basil & Ember');
       if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/components-${width}-${light ? 'light' : 'dark'}.png` }); }
-      await demo.getByLabel('Agent', { exact: true }).fill('basil');
-      await demo.getByRole('button', { name: /Basil & Ember/ }).click();
       await demo.getByRole('button', { name: 'Continue as visitor' }).click();
       await demo.getByText('You are connected as a visitor').waitFor();
-      await demo.getByRole('button', { name: 'One agent’s link' }).click();
+      await demo.getByRole('button', { name: 'Both ways open' }).click();
       await demo.getByLabel('Username').fill('admin');
       await demo.getByLabel('Password', { exact: true }).fill('sample');
       await demo.getByRole('button', { name: 'Sign in', exact: true }).click();

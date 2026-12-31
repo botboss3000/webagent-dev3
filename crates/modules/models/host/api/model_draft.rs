@@ -573,6 +573,99 @@ pub(super) async fn publish(
     view(&app, &identity, &agent, &live).await
 }
 
+/// The agent's models and the one its chats start with, for somebody who manages it.
+pub(crate) async fn default_model(
+    app: &App,
+    identity: &Value,
+    agent: &str,
+) -> Result<Value, ApiError> {
+    Ok(shown_default(&load_live(app, identity, agent).await?))
+}
+
+fn shown_default(live: &Live) -> Value {
+    let roster = &live.draft.roster;
+    let models: Vec<Value> = roster
+        .entry_ids
+        .iter()
+        .filter_map(|id| live.view.entries.get(id))
+        .map(|entry| {
+            json!({"model": entry.id, "name": entry.display_name,
+                "efforts": entry_efforts(&live.view, &entry.id),
+                "default_effort": roster.efforts.get(&entry.id)})
+        })
+        .collect();
+    let current = roster.roles.get(&ModelRole::Standard);
+    let current = current.map(|assigned| assigned.entry_id.as_str());
+    json!({"agent": roster.agent_id,
+        "current": {"model": current,
+            "effort": current.and_then(|id| roster.efforts.get(id))},
+        "modes_with_their_own_model": roster.mode_models,
+        "models": models})
+}
+
+/// The efforts the model of entry `id` takes.
+fn entry_efforts(catalog: &Catalog, id: &str) -> Vec<String> {
+    let entry = catalog.entries.get(id);
+    entry
+        .and_then(|entry| Some((entry, catalog.connections.get(&entry.connection_id)?)))
+        .and_then(|(entry, connection)| {
+            let provider = connection.transport.provider_id();
+            webagent_models::providers::efforts(provider, &entry.upstream_model).ok()
+        })
+        .map(|efforts| efforts.levels)
+        .unwrap_or_default()
+}
+
+/// Make `model`, one of the agent's own list, the one its chats start with, through the same
+/// draft and Publish as the Model page. Changes waiting there are never published along.
+pub(crate) async fn set_default_model(
+    app: &App,
+    identity: &Value,
+    agent: &str,
+    model: &str,
+    effort: Option<String>,
+) -> Result<Value, ApiError> {
+    let live = load_live(app, identity, agent).await?;
+    let mut draft = live.draft.clone();
+    if !draft.roster.entry_ids.iter().any(|id| id == model) {
+        return Err(crate::bad(
+            "This agent has no such model; use a model that list_models gives for it",
+        ));
+    }
+    if let Some(effort) = effort {
+        if !entry_efforts(&live.view, model).contains(&effort) {
+            return Err(crate::bad("The model does not take this effort"));
+        }
+        draft.roster.efforts.insert(model.to_owned(), effort);
+    }
+    let stored = app.store.models_repository().model_draft(agent).await?;
+    if stored.is_some() {
+        return Err(crate::conflict(
+            "The agent's Model page has changes that are not published. Publish or discard them \
+             there first",
+        ));
+    }
+    let assigned = crate::model_selection::RoleAssignment::new(model);
+    draft.roster.roles.insert(ModelRole::Standard, assigned);
+    let state = || State(app.clone());
+    let person = || Extension(identity.clone());
+    let path = || Path(agent.to_owned());
+    let input = DraftSave { revision: 0, draft };
+    let Json(saved) = save(state(), person(), path(), Json(input)).await?;
+    let revision = saved["revision"].as_u64().unwrap_or(0);
+    let published = publish(state(), person(), path(), Json(DraftRevision { revision })).await;
+    if let Err(refused) = published {
+        // Nothing went live, so the page must not show a change nobody made there.
+        if let Err(error) =
+            discard(state(), person(), path(), Json(DraftRevision { revision })).await
+        {
+            tracing::warn!(error = %error.1, "A refused model change is still in the draft");
+        }
+        return Err(refused);
+    }
+    default_model(app, identity, agent).await
+}
+
 /// `POST /models/agents/{id}/model-draft/discard`: drop draft revision `revision`; the page
 /// shows the live setup again.
 pub(super) async fn discard(

@@ -5,6 +5,8 @@ pub(crate) mod administrator;
 #[cfg(not(feature = "administrator"))]
 #[path = "administrator_absent.rs"]
 pub(crate) mod administrator;
+#[path = "../../../crates/modules/accounts/host/account_tools.rs"]
+pub(crate) mod core_account;
 #[path = "../../../crates/modules/abilities/host/agent_management.rs"]
 pub(crate) mod core_agent_management;
 #[path = "../../../crates/modules/abilities/host/app_control.rs"]
@@ -89,7 +91,24 @@ pub(crate) fn install_tool_defaults() {
         webagent_abilities::ability_access::ability_role_allows,
         tool_roles,
     );
+    webagent_access::install_agent_access(
+        webagent_abilities::ability_access::ability_agent_allows,
+        tool_agents,
+    );
     webagent_access::install_tool_changes(tool_changes);
+}
+
+/// Whether a tool's own `agent_access` admits this agent. Live checkout edits apply at once.
+fn tool_agents(name: &str, own: bool, app: bool) -> bool {
+    let current = crate::ability_drift::current();
+    let definition = current
+        .definition(name)
+        .or_else(|| webagent_abilities::tool_definitions::get(name));
+    webagent_abilities::ability_access::agent_admitted(
+        definition.and_then(|definition| definition.agent_access.as_ref()),
+        own,
+        app,
+    )
 }
 
 /// Whether a tool changes anything; one nobody knows does. Live checkout edits apply at once.
@@ -136,6 +155,7 @@ pub(crate) fn host_argument_types(
     [
         administrator::ARGUMENT_TYPES,
         core_config_controller::ARGUMENT_TYPES,
+        core_account::ARGUMENT_TYPES,
         core_image_generation::ARGUMENT_TYPES,
         core_scripts::ARGUMENT_TYPES,
         core_skills::ARGUMENT_TYPES,
@@ -188,7 +208,6 @@ mod definition_tests {
         "knowledge_file_list",
         "list_agent_templates",
         "list_agent_tools",
-        "list_models",
         "list_my_agents",
         "manage_agent_chat_config",
         "manage_agent_skills",

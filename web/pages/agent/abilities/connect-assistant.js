@@ -47,8 +47,8 @@ export function addressList(items) {
   return list;
 }
 
-/** This agent's own addresses, from the server's {mcp, a2a}. */
-export const ownAddresses = ({ mcp, a2a } = {}) => addressList([{ use: MCP, address: mcp }, { use: A2A, address: a2a }]);
+/** This agent's own addresses, from the server's {common, mcp, a2a}; `common` is the app's own agent's. */
+export const ownAddresses = ({ common, mcp, a2a } = {}) => addressList([{ use: 'This app (MCP)', address: common }, { use: MCP, address: mcp }, { use: A2A, address: a2a }]);
 
 /** The person's own card: "Connect your assistant" with this agent's addresses, or "Connected assistants" (a
  *  heading only, for the caller to fill) while no address is open to them. */

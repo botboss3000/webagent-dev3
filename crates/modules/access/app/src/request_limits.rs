@@ -169,7 +169,7 @@ pub fn counted_by_address(path: &str) -> bool {
     ["/api/", "/oauth/", "/.well-known/"]
         .iter()
         .any(|start| path.starts_with(start))
-        || (path.starts_with("/a/") && path.ends_with("/.well-known/agent-card.json"))
+        || (path.starts_with("/agent/") && path.ends_with("/.well-known/agent-card.json"))
 }
 
 /// Which count of its address a request belongs to, and how many times the API's cap that count
@@ -217,7 +217,7 @@ pub async fn per_address(State(app): State<App>, request: Request, next: Next) -
     next.run(request).await
 }
 
-/// Count one request to an outside agent's address (`/a/`) that brought no valid token; the
+/// Count one request to an outside agent's address (`/agent/`) that brought no valid token; the
 /// seconds to wait once the address used its cap. Only these count there, because hosted
 /// assistants share their addresses, and apart from the address's other requests.
 pub async fn outside_refused(app: &App, client: Option<std::net::IpAddr>) -> Option<u64> {

@@ -79,7 +79,7 @@ checked like a `hop`:
 ### A link to it
 
 Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (the server makes it, `add_link` in `crates/modules/browser/src/page.rs`; `page-link.js` reads it):
-`/app?tab=agents&agent=<id>&agentView=browser&pageChat=<chat>&pageTab=<tab>&page=<address>`. It starts with the
+`/agent/<id>/browser?pageChat=<chat>&pageTab=<tab>&page=<address>`. It starts with the
 address the page that did the call has the app open at, or the server's public one when that is not known. The agent puts it in its reply. Pressed in the app, it shows that tab in the same window, also when the tab has gone on to another page. When the tab is closed, in a new
 window or on another device, which has a browser of its own, it opens the address, without the first one's sign-ins. Only `http` and `https` addresses are opened.
 

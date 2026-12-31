@@ -11,7 +11,7 @@ use webagent_outside_agents::{Address, Way};
 use webagent_storage_host::agent_short_names;
 
 /// For the people who manage `agent`: whether the app-wide switch is on, its addresses and short
-/// name, whether it can be found by name, and whether visitors are let in. None for the Designer agent, which no outside agent
+/// name, and whether visitors are let in. None for the Designer agent, which no outside agent
 /// reaches.
 pub async fn card(app: &App, agent: &str) -> Result<Option<Value>> {
     Door::live(app).card(agent).await
@@ -26,10 +26,13 @@ pub async fn open_addresses(
     Door::live(app).open_addresses(agent, level).await
 }
 
-fn addresses(origin: &str, name: &str, open: impl Fn(Way) -> bool) -> Value {
+/// `common`, the address of the app itself, is the app's own agent's.
+fn addresses(origin: &str, agent: &str, name: &str, open: impl Fn(Way) -> bool) -> Value {
     let mut addresses = json!({});
     if open(Way::McpAgent) || open(Way::McpTools) {
-        addresses["common"] = Address::Common.url(origin).into();
+        if agent == agent_short_names::APP_AGENT {
+            addresses["common"] = Address::Common.url(origin).into();
+        }
         addresses["mcp"] = Address::Mcp(name.to_owned()).url(origin).into();
     }
     if open(Way::A2a) {
@@ -48,12 +51,11 @@ impl Door<'_> {
         let addresses = self
             .origin
             .as_deref()
-            .map(|origin| addresses(origin, &name, |_| true));
+            .map(|origin| addresses(origin, agent, &name, |_| true));
         Ok(Some(json!({
             "enabled": Settings::live(&self.store.read_access_policy()?).enabled,
             "addresses": addresses,
             "short_name": name,
-            "findable": agent_short_names::findable(&self.store.app_pool, agent).await?,
             "visitors": self.guests(agent).await?.is_some(),
         })))
     }
@@ -84,6 +86,8 @@ impl Door<'_> {
             return Ok(None);
         };
         let name = self.short_name(agent).await?;
-        Ok(Some(addresses(origin, &name, |way| way.open_in(level))))
+        Ok(Some(addresses(origin, agent, &name, |way| {
+            way.open_in(level)
+        })))
     }
 }

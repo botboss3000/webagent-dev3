@@ -232,7 +232,7 @@ async function check(phone) {
   await page.waitForTimeout(200);
   assert.equal(await card.count(), 0);
   // The link of a chat whose tabs are elsewhere: said so, and opened here on a press.
-  await page.evaluate(() => window.row('a9', 'r9', '<a href="/app?tab=agents&agent=one&agentView=browser&pageChat=t&pageTab=4&page=https%3A%2F%2Ffar.example%2F">Page</a>'));
+  await page.evaluate(() => window.row('a9', 'r9', '<a href="/agent/one/browser?pageChat=t&pageTab=4&page=https%3A%2F%2Ffar.example%2F">Page</a>'));
   await card.getByText('It may be open in another window').waitFor();
   assert.match(await card.textContent(), /far\.example.*Open the page here/);
   await shot('elsewhere');

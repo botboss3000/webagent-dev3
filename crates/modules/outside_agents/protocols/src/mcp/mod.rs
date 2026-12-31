@@ -1,5 +1,5 @@
 //! The MCP addresses (docs/outside-agents/protocols.md, sections 1 to 6): an agent's own,
-//! `POST /a/{name}/mcp`, and the common one, `POST /mcp`. Whether a caller asks the agent or acts
+//! `POST /agent/{name}/mcp`, and the common one, `POST /mcp`. Whether a caller asks the agent or acts
 //! as it, the person chose when they connected it. Every request
 //! stands alone: it is checked anew, and nothing is remembered between two of them but the asks
 //! and the calls.
@@ -62,12 +62,12 @@ pub(crate) fn router<P: ChatPort + 'static, T: ToolPort + 'static>(
         answer(&app, chats, tools, origin(), "mcp", request).await
     };
     let own = move |State(app): State<App>, Path(name): Path<String>, request: Request| async move {
-        let path = format!("a/{name}/mcp");
+        let path = format!("agent/{name}/mcp");
         answer(&app, chats, tools, origin(), &path, request).await
     };
     Router::new()
         .route("/mcp", post(common))
-        .route("/a/{agent}/mcp", post(own))
+        .route("/agent/{agent}/mcp", post(own))
 }
 
 async fn answer<P: ChatPort + 'static, T: ToolPort + 'static>(

@@ -950,7 +950,7 @@ async fn automation_off(app: &App, agent: &str) -> anyhow::Error {
         .agent_authority(app.store.current_user_id(), agent)
         .await
         .is_ok_and(|rights| rights["can_manage"] == true);
-    let page = format!("/app?tab=agents&agent={agent}&agentView=abilities");
+    let page = format!("/agent/{agent}/abilities");
     let action = if can_manage {
         "Switch it on"
     } else {
@@ -2662,7 +2662,7 @@ mod tests {
         assert_eq!(
             error,
             format!(
-                "Automation is switched off for this agent. Switch it on in the agent's Abilities page: /app?tab=agents&agent={own}&agentView=abilities"
+                "Automation is switched off for this agent. Switch it on in the agent's Abilities page: /agent/{own}/abilities"
             )
         );
         let bob = member(&app, "off-bob", "plus").await;
@@ -2679,7 +2679,7 @@ mod tests {
         assert_eq!(
             error,
             format!(
-                "Automation is switched off for this agent. Ask its owner to switch it on in the agent's Abilities page: /app?tab=agents&agent={own}&agentView=abilities"
+                "Automation is switched off for this agent. Ask its owner to switch it on in the agent's Abilities page: /agent/{own}/abilities"
             )
         );
     }
@@ -2722,7 +2722,7 @@ mod tests {
         assert_eq!(refused.0, StatusCode::FORBIDDEN);
         assert_eq!(
             refused.1,
-            "Automation is switched off for this agent. Ask its owner to switch it on in the agent's Abilities page: /app?tab=agents&agent=shared_default&agentView=abilities"
+            "Automation is switched off for this agent. Ask its owner to switch it on in the agent's Abilities page: /agent/shared_default/abilities"
         );
         // An unrelated refusal still reads as before.
         let mut unknown = call();

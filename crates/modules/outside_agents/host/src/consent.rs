@@ -20,7 +20,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::{person_only, App, State};
 use webagent_host_core::ApiError;
-use webagent_outside_agents::{answer_address, Address, Approved, Asked, Basis, Unreadable, Way};
+use webagent_outside_agents::{answer_address, Approved, Asked, Basis, Unreadable, Way};
 use webagent_storage_host::agent_short_names;
 use webagent_store_host::store::StoreExt;
 
@@ -38,9 +38,6 @@ pub(crate) const TOO_OLD: &str = "This request is too old. Reload this page.";
 pub(crate) struct Query {
     /// The raw query of the page's own address.
     pub query: String,
-    /// The short name of the agent the person chose; for the common address only.
-    #[serde(default)]
-    pub agent: Option<String>,
     /// How the app uses the agent, where both ways over MCP are open to the person.
     #[serde(default)]
     pub way: Option<Way>,
@@ -161,18 +158,13 @@ impl Door<'_> {
                 "loopback": asked.redirect_uri.starts_with("http://"),
                 "checked": facts.checked,
             },
-            "common": asked.address == Address::Common,
             "deny_url": back("access_denied"),
         });
-        let Some(name) = asked.address.name().or(sent.agent.as_deref()) else {
-            shown["state"] = json!("choose");
-            if let Some(user) = person {
-                let account = self.store.account_by_id(user).await?.unwrap_or_default();
-                shown["account"] = json!({"username": account["username"]});
-            }
-            return Ok(uncached(Json(shown).into_response()));
+        // The general address leads to the app's own agent, every other one to the agent it names.
+        let agent = match asked.address.name() {
+            Some(name) => agent_short_names::agent_of(&self.store.app_pool, name).await?,
+            None => Some(agent_short_names::APP_AGENT.to_owned()),
         };
-        let agent = agent_short_names::agent_of(&self.store.app_pool, name).await?;
         let mut ways = asked.address.ways().to_vec();
         // The one asked for, while it is open; otherwise the first that is.
         ways.sort_by_key(|way| Some(*way) != sent.way);

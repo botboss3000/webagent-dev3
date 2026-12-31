@@ -33,6 +33,8 @@ test('elements open only this chat or allow-listed routes', () => {
   assert.equal(routeAllowed('/app?page=models', ['/app?page=models'], sid), true);
   assert.equal(routeAllowed('/app?page=models&tab=a', ['/app?page=models'], sid), true);
   assert.equal(routeAllowed('/app?page=modelsX', ['/app?page=models'], sid), false);
+  assert.equal(routeAllowed('/agent/helper/abilities', ['/agent/'], sid), true);
+  assert.equal(routeAllowed('/agents/helper', ['/agent/'], sid), false);
   assert.equal(routeAllowed('//evil.example/app', ['/app'], sid), false);
   assert.equal(routeAllowed('https://evil.example/', ['/app'], sid), false);
 });

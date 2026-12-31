@@ -60,7 +60,7 @@ pub(super) async fn live_preview_layer(
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = request.uri().path();
-    let page = path == "/app";
+    let page = path == "/app" || webagent_webapp::pages::agent_page(path);
     let settings = path.starts_with("/config/web/");
     if !(page || settings || path.starts_with("/web/"))
         || path.starts_with(live_preview::BAR_FOLDER)
@@ -512,9 +512,11 @@ mod administrator_pages_tests {
             let got = |path: &'static str| fetch(&app, &web, path, &headers);
             assert_eq!(got("/web/a.js?v=1").await.2, file.as_bytes(), "{page}");
             assert_eq!(got("/web/live-preview/bar.js").await.2, b"release bar");
-            let html = String::from_utf8(got("/app").await.2).unwrap();
-            assert!(html.contains(page), "{html}");
-            assert_eq!(html.contains("/web/live-preview/bar.js"), page != "release");
+            for address in ["/app", "/agent/helper", "/agent/helper/chat/s-1"] {
+                let html = String::from_utf8(got(address).await.2).unwrap();
+                assert!(html.contains(page), "{address}: {html}");
+                assert_eq!(html.contains("/web/live-preview/bar.js"), page != "release");
+            }
         }
         // The browser keeps nothing of a preview, however the address is stamped.
         let asked = Request::builder()

@@ -60,7 +60,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <script type="module" src="/boot.js"></script>`;
 const BOOT = `import { render } from '/web/pages/agent/page.js';
 import { linkAgentBrowser } from '/web/pages/agent/browser/agent-link.js?v=1'; // stamped, as the shell loads it
-const agents = ['one', 'two', 'broken', 'plain'].map((id) => ({ id, name: id, canManage: id === 'one', browserControl: id !== 'plain' }));
+const agents = ['one', 'two', 'broken', 'plain'].map((id) => ({ id, name: id, shortName: id === 'one' ? 'first' : '', canManage: id === 'one', browserControl: id !== 'plain' }));
 linkAgentBrowser({ userId: 'u', agents: () => agents });
 const chat = document.body.appendChild(document.createElement('div'));
 window.chat = (agent, id) => chat.dispatchEvent(new CustomEvent('chat:session', { bubbles: true, detail: { session: { id, agent_id: agent } } }));
@@ -72,7 +72,8 @@ window.told = [];
 new BroadcastChannel('told').onmessage = ({ data }) => window.told.push(data);
 window.leave = () => document.getElementById('page-body').replaceChildren();
 window.go = (id) => { window.leave(); render(document.getElementById('page-body'), { route: '/agents/' + id + '/browser', me: { user_id: 'u' }, agents }); };
-window.go(new URLSearchParams(location.search).get('agent') || 'one');`;
+const named = location.pathname.split('/')[2] || 'one';
+window.go(named === 'first' ? 'one' : named);`;
 // The app without the agent's pages: only a chat.
 const BARE = BOOT.split('\n').slice(1, -1).join('\n');
 const types = { '.css': 'text/css', '.json': 'application/json', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
@@ -117,7 +118,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/v3/sessions') { res.end('{"sessions":[{"id":"c1","title":"Trip"},{"id":"c2","title":"Shoes"}]}'); return; }
   if (pathname === '/mended') { res.end(String(mended)); return; }
   if (restarting && pathname.endsWith('/agent/catalog.json')) { restarting--; res.statusCode = 502; res.end(); return; }
-  const made = { '/': ['text/html', PAGE], '/app': ['text/html', PAGE], '/bare': ['text/html', PAGE.replace('/boot.js', '/bare.js')], '/bare.js': [types['.js'], BARE], '/boot.js': [types['.js'], BOOT], [WORKER]: [types['.js'], FAKE] }[pathname];
+  const made = { '/': ['text/html', PAGE], '/agent/one/browser': ['text/html', PAGE], '/agent/first/browser': ['text/html', PAGE], '/agent/broken/browser': ['text/html', PAGE], '/bare': ['text/html', PAGE.replace('/boot.js', '/bare.js')], '/bare.js': [types['.js'], BARE], '/boot.js': [types['.js'], BOOT], [WORKER]: [types['.js'], FAKE] }[pathname];
   try {
     if (made) { res.setHeader('content-type', made[0]); res.end(made[1]); return; }
     const file = path.resolve(root, '.' + pathname);
@@ -257,7 +258,7 @@ try {
     // An opened page comes with a link; pressed here it leads to the page in this window.
     call({ action: 'open', url: 'https://site.example/news' });
     assert.equal((await result()).output.page_link, undefined, 'the server adds it');
-    const link = base + '/app?tab=agents&agent=one&agentView=browser&pageChat=s&pageTab=2&page=https%3A%2F%2Fsite.example%2Fnews';
+    const link = base + '/agent/one/browser?pageChat=s&pageTab=2&page=https%3A%2F%2Fsite.example%2Fnews';
     await page.evaluate((href) => {
       const a = Object.assign(document.createElement('a'), { href, target: '_blank', textContent: 'See it', id: 'see' });
       a.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
@@ -460,7 +461,10 @@ try {
     // A window opened by a link shows the link's page.
     await page.goto(link);
     await told(() => window.told.some((item) => item.name === 'visit' && item.args.url === 'https://site.example/news' && item.args.chat === 's' && item.args.tab === 2));
-    assert.equal(await page.evaluate(() => location.search), '?tab=agents&agent=one&agentView=browser', 'taken once');
+    assert.equal(await page.evaluate(() => location.pathname + location.search), '/agent/one/browser', 'taken once');
+    // The same with the agent's short name, as the address bar shows it.
+    await page.goto(link.replace('/one/', '/first/').replace('news', 'named'));
+    await told(() => window.told.some((item) => item.name === 'visit' && item.args.url === 'https://site.example/named' && item.args.tab === 2));
 
     // An agent kept to its sites: the bar offers them instead of taking an address.
     const sites = page.locator('button.agent-browser-place');
@@ -547,7 +551,7 @@ try {
     await page.getByRole('button', { name: 'Try again' }).click();
     await told(() => window.told.filter((item) => item.agent === 'broken').length === 2);
     // A link whose browser could not start is shown when it does.
-    await page.goto(base + '/app?tab=agents&agent=broken&agentView=browser&page=https%3A%2F%2Fsite.example%2Flate');
+    await page.goto(base + '/agent/broken/browser?page=https%3A%2F%2Fsite.example%2Flate');
     await says('This server could not get the browser.');
     mended = true;
     await page.getByRole('button', { name: 'Try again' }).click();
@@ -561,7 +565,7 @@ try {
     await clearAll();
     assert.equal(await page.getByRole('button', { name: 'Try again' }).isVisible(), false);
     await page.evaluate(() => {
-      const a = Object.assign(document.createElement('a'), { href: '/app?tab=agents&agent=broken&agentView=browser&page=https%3A%2F%2Fsite.example%2Fthen', target: '_blank' });
+      const a = Object.assign(document.createElement('a'), { href: '/agent/broken/browser?page=https%3A%2F%2Fsite.example%2Fthen', target: '_blank' });
       document.body.append(a);
       a.click();
       a.remove();

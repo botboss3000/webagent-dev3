@@ -28,9 +28,9 @@ Words used here:
 
 | Way (`access-data.md` 4.1 `Way`) | Address, also the token's audience | Methods |
 | --- | --- | --- |
-| `mcp_agent` (ask the agent) and `mcp_tools` (act as the agent) | `{origin}/a/{short name}/mcp`, or `{origin}/mcp` for every agent | POST; GET and DELETE answer 405 |
-| `a2a` | `{origin}/a/{short name}/a2a` | POST |
-| A2A card, public | `{origin}/a/{short name}/a2a/.well-known/agent-card.json` | GET |
+| `mcp_agent` (ask the agent) and `mcp_tools` (act as the agent) | `{origin}/agent/{short name}/mcp`, or `{origin}/mcp` for every agent | POST; GET and DELETE answer 405 |
+| `a2a` | `{origin}/agent/{short name}/a2a` | POST |
+| A2A card, public | `{origin}/agent/{short name}/a2a/.well-known/agent-card.json` | GET |
 
 - Both MCP ways share an address: the connection holds the agent and the way the person chose on the connect page, and the endpoint serves the tools of that way. `Address` (`crates/modules/outside_agents/src/address.rs`) reads and writes all of them; the owner changes the short name ([overview](../outside-agents.md) 2.3).
 - `{origin}` = `webagent_push::public_origin()` (`crates/modules/notifications/push/src/lib.rs:22`): only `V3_PUBLIC_ORIGIN`, never a built-in default.

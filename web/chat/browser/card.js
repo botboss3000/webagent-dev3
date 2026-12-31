@@ -39,7 +39,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
 
   /** Where the agent gave a link to a page of this chat, when this window has none of its tabs. */
   function elsewhere() {
-    for (const link of [...list.querySelectorAll('.bubble-row a[href*="agentView=browser"]')].reverse()) {
+    for (const link of [...list.querySelectorAll('.bubble-row a[href*="pageChat="]')].reverse()) {
       const its = readLink(link.href);
       const run = link.closest('.bubble-row').dataset.runId;
       if (its?.url && its.agentId === agentId && its.chat === chat && run) return { site: siteOf(its.url), text: ELSEWHERE, run, link: its };

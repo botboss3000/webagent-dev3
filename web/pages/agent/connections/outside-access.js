@@ -50,7 +50,7 @@ export function buildConnectedNow({agentId, request}) {
 }
 
 /** The card for one level. `connected` (buildConnectedNow) goes at its end; `element.mark(keys)`
- *  tints the rows whose keys ('way/<id>', 'findable') hold waiting edits. */
+ *  tints the rows whose keys ('way/<id>') hold waiting edits. */
 export function buildOutsideAccess({data, levelId, scope, request, connected}) {
   const facts = data.outside_agents;
   const level = () => data.capability_levels.levels[levelId];
@@ -111,17 +111,10 @@ export function buildOutsideAccess({data, levelId, scope, request, connected}) {
       WAYS.some(way => isOn(way.id)) ? node('p', 'oa-note', 'Add one in the assistant as a custom connector.')
         : node('p', 'oa-note is-warning', 'Turn on a connection above first.'));
     connect.append(addressList([
+      {use: 'This app (MCP)', address: common},
       {use: 'This agent (MCP)', address: mcp},
       {use: 'This agent (A2A)', address: isOn('a2a') ? a2a : ''},
-      {use: 'Any agent in this app (MCP)', address: common},
     ]));
-    const found = createConfigList(connect, {label: 'Link setting'});
-    const search = createToggleRow(found, {title: 'Can be found by name', value: facts.findable === true, draft: true, hint: 'Through the link for any agent.',
-      onSave: async on => {
-        await request('/models' + scope + '/findable', 'PUT', {findable: on});
-        facts.findable = on;
-      }});
-    rows.set('findable', search.row);
     paint();
   }
   refresh();

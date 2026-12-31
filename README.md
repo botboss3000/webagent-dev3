@@ -58,7 +58,7 @@ production app container is stopped and kept as a rollback snapshot.
 
 On first start, open `/setup.html` to choose the v3 admin username and password.
 The retired test bootstrap credential is removed on the first launch of this setup flow.
-Open `/app?tab=agents&agent=shared_default` to configure the default agent's Model page. Connect a fresh ChatGPT subscription there; v2 tokens are never imported.
+Open `/agent/shared_default/agent-models` to configure the default agent's Model page. Connect a fresh ChatGPT subscription there; v2 tokens are never imported.
 The default agent uses `gpt-6-luna` until you save another model. Choose a model supported by your account; a catalog name alone does not establish entitlement.
 Agent model settings store an explicit provider ID. The supported IDs are
 `openai_subscription` and `deepseek`; unsupported IDs are rejected. DeepSeek requires

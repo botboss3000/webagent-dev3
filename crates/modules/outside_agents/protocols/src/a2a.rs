@@ -45,8 +45,8 @@ pub fn a2a_router<P: ChatPort + 'static, N: Post + 'static>(
     };
     // The card takes no token: from it an app learns how to sign in.
     Router::new()
-        .route("/a/{agent}/a2a", post(call))
-        .route("/a/{agent}/a2a/.well-known/agent-card.json", get(card))
+        .route("/agent/{agent}/a2a", post(call))
+        .route("/agent/{agent}/a2a/.well-known/agent-card.json", get(card))
 }
 
 async fn serve<P: ChatPort + 'static, N: Post>(
@@ -58,7 +58,7 @@ async fn serve<P: ChatPort + 'static, N: Post>(
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let address = Address::of_path(&format!("a/{name}/a2a"));
+    let address = Address::of_path(&format!("agent/{name}/a2a"));
     let caller = match caller(app, origin, &parts, address.as_ref()).await {
         Ok(caller) => caller,
         Err(refusal) => return Fault::from(refusal).answer(&Value::Null),

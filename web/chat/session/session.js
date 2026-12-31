@@ -18,6 +18,7 @@ import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
 import { createKeys } from './keys.js';
 import { createAccess } from './access.js';
+import { showSession } from './address.js';
 import { sendWithRetry, transient } from './send.js';
 import { mountFollowups } from './followups.js';
 import { mountOutsideChat } from './outside-chat.js';
@@ -132,17 +133,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen;
-    // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
-  // so a reload restores the same conversation. The embed widget has no address bar of its own.
-  if (window.self === window.top && !surface.dataset.chatPreview && !surface.dataset.chatSecondary) {
-    try {
-      const url = new URL(location.href);
-      if (session?.id) url.searchParams.set('session_id', session.id);
-      // A signed-out visitor keeps the link, so signing in opens it (shell/open-chat.js, repair 4).
-      else if (!window.__webagentSignedOut) url.searchParams.delete('session_id');
-      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    } catch (e) {}
-  }
+  // Keep the open session in the address bar, so a reload restores the same conversation.
+  showSession(surface, session?.id);
   if (!session) {
     // Nothing to attach to yet: the first send creates a session and attaches to it.
     if (transport.request || !surface.attachChat) return () => {};
