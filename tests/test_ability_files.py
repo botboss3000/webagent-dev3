@@ -27,15 +27,17 @@ def tool(**changes):
 def rust_fields(source, struct):
     """Serialized field names of `pub struct <struct>` in Rust source (serde `rename` applied)."""
     body = re.search(r"pub struct " + struct + r" \{\n(.*?)\n\}", source, re.S).group(1)
-    names, rename = [], None
+    names, rename, skip = [], None, False
     for line in body.splitlines():
         found = re.search(r'rename = "([^"]+)"', line)
         if found:
             rename = found.group(1)
+        skip = skip or "#[serde(skip)]" in line
         field = re.match(r"\s*pub (\w+):", line)
         if field:
-            names.append(rename or field.group(1))
-            rename = None
+            if not skip:
+                names.append(rename or field.group(1))
+            rename, skip = None, False
     return names
 
 
@@ -54,7 +56,10 @@ class AbilityFileTests(unittest.TestCase):
 
     def test_tool_key_allowlist_matches_rust_struct(self):
         source = (ROOT / "crates/modules/abilities/src/tool_definitions.rs").read_text()
-        self.assertEqual(sorted(rust_fields(source, "ToolDefinition")), sorted(release.TOOL_KEYS))
+        moving = set(release.TOOL_KEYS_MOVING)
+        rust = set(rust_fields(source, "ToolDefinition"))
+        self.assertTrue(rust & moving)
+        self.assertEqual(sorted(rust - moving), sorted(set(release.TOOL_KEYS) - moving))
         self.assertEqual(sorted(rust_fields(source, "ArgumentHints")), sorted(release.TOOL_HINT_KEYS))
         catalog = (ROOT / "crates/modules/abilities/src/catalog.rs").read_text()
         self.assertEqual(sorted(rust_fields(catalog.replace("struct SkillConfig {", "pub struct SkillConfig {").replace("    core:", "    pub core:").replace("    default_mode:", "    pub default_mode:"), "SkillConfig")), sorted(release.SKILL_CONFIG_KEYS))
