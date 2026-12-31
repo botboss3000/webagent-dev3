@@ -819,8 +819,9 @@ def run_trial(code,value,settings,stages,scratch):
   raise RuntimeError(stage+": "+type(error).__name__+": "+str(error)[-1500:]) from None
  return report
 def trial_receipt(install_root,tree):return Path(install_root)/"trials"/(Path(tree).name+".json")
-def board_note(value,task,text):
- """Best effort: one board note on task from the broker (the board trusts root as the broker)."""
+def board_note(value,task,text,passive=False):
+ """Best effort: one board note on task from the broker (the board trusts root as the broker). A passive one is
+ information only and wakes no session."""
  import socket,struct
  if not task:return
  try:
@@ -828,7 +829,7 @@ def board_note(value,task,text):
    connection.settimeout(5);connection.connect(str(Path(value["runtime_root"]).parent/"board"/"board.sock"))
    # Only root is the board (#438: another account can swap the folder its socket lies in).
    if struct.unpack("3i",connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]!=0:return
-   connection.sendall(json.dumps({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]}).encode()+b"\n")
+   connection.sendall(json.dumps({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000],**({"passive":True} if passive else {})}).encode()+b"\n")
    connection.makefile("rb").readline(65536)
  except (OSError,ValueError,KeyError):pass
 def carry_live_keys(value,reviewed_config,config_path):
@@ -1118,7 +1119,7 @@ def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.ti
             +(" (with "+", ".join(result.get("merged") or [])+" merged from other uncommitted installs)" if result.get("merged") else "")
             +" failed: "+why[:600]+". Nothing changed for other sessions; the next install's turn started. Fix it, apply and request the install again.")
  front=next_front(state)
- if front:board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s's front check failed)."%task)
+ if front:board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s's front check failed)."%task,passive=True)
  raise RuntimeError("Install front check failed, nothing installed; the running broker is unchanged: "+why[:900])
 def front_checked(value,tree_dir,merged):
  """Refuse a stacked install unless the root-owned front-check receipt passed on exactly these merged bytes; for a
@@ -1142,7 +1143,7 @@ def give_up_turn(value,tree,why=None):
  if front:
   # Fixed wording: the refused install's error text belongs to its own session, not to the next one (N12-3).
   task=(task_states(value["state_root"]).get(tree) or (None,))[0]
-  board_note(value,front.get("task_id"),"Automatic: task %s's install request failed; your broker install is now at the front of the install queue."%task)
+  board_note(value,front.get("task_id"),"Automatic: task %s's install request failed; your broker install is now at the front of the install queue."%task,passive=True)
  return True
 def next_front(state_root):
  try:line=json.loads((Path(state_root)/INSTALL_QUEUE).read_text())
@@ -1198,7 +1199,7 @@ def audit_gate(value,config_path,task):
  except (ValueError,KeyError,TypeError):decision=None
  if decision=="unreachable":
   text="not audited: the broker is down"
-  board_note(value,task,"Automatic: your broker install goes on "+text+", so nobody judged it before going live.")
+  board_note(value,task,"Automatic: your broker install goes on "+text+", so nobody judged it before going live.",passive=True)
   return {"decision":"allow","reason":text}
  if decision in ("allow","hold","revise","cancel"):return gate
  return {"decision":"revise","reason":"the build audit gave an unreadable answer: "+result.stdout.strip()[-300:]}
@@ -1247,7 +1248,7 @@ def trial(args):
   # At the front a same-lines conflict gives the turn to the next install instead of holding it (12-23).
   front=None if ahead else yield_turn(value["state_root"],args.install_tree,time.time())
   if front:
-   board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s changes the same lines as an uncommitted install)."%task)
+   board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s changes the same lines as an uncommitted install)."%task,passive=True)
    ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,peek=True,check_seconds=limit)
   return {"waiting":"behind "+", ".join("task %s (session %s)"%(h["task_id"],h.get("session") or "unknown") for h in error.holders)
           +": it changes the same lines and has not committed; this install starts by itself once it commits or is abandoned",

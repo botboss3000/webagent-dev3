@@ -1,5 +1,6 @@
 """Read-only shared build result polling for the Codex client."""
 import importlib.util
+import json
 import unittest
 import io
 from unittest.mock import patch
@@ -193,6 +194,16 @@ class FeatureProfileCLITests(unittest.TestCase):
         self.assertEqual(call.call_args.args[0],"build_work")
         self.assertEqual(call.call_args.args[1]["feature_profile"],"live")
         self.assertEqual(call.call_args.args[1]["request_id"],"fixture-request")
+    def test_a_check_first_says_what_changed_under_the_draft(self):
+        argv=["buildctl","check","fixture-task","--expected","a"*64,"--request-id","fixture-request"]
+        for notes,shown in ({"notices":["Your note to X was cleared"],"notes":[{"id":"n1","author":"broker","text":"Task x released","passive":True}]},True),(OSError("board away"),False):
+            def call(name,request):
+                if request["action"]!="notes":return {"status":"queued"}
+                if isinstance(notes,Exception):raise notes
+                return notes
+            with patch("sys.argv",argv),patch.object(client,"call",call),patch("sys.stdout",new=io.StringIO())as out,patch("sys.stderr",new=io.StringIO())as err:
+                self.assertEqual(client.main(),0)
+            self.assertEqual("Task x released"in err.getvalue(),shown);self.assertEqual("notice: Your note to X was cleared"in err.getvalue(),shown);self.assertEqual(json.loads(out.getvalue()),{"status":"queued"})
     def test_cli_rejects_unsupported_profile_before_contacting_broker(self):
         argv=["buildctl","check","fixture-task","--expected","a"*64,"--request-id","fixture-request","--feature-profile","all"]
         with patch("sys.argv",argv),patch.object(client,"call")as call,patch("sys.stderr",new=io.StringIO()):
@@ -418,17 +429,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(followed, ["new-job"])
         self.assertIn('"job_id": "new-job"', out.getvalue())
 
-    def test_stage_finish_wakes_once_then_relaunch_waits_for_the_next_event(self):
+    def test_starts_and_finished_stages_are_shown_but_only_the_outcome_wakes(self):
         compile_tests = {"stage": "compile tests", "id": "2", "seconds": 60}
         first = self.progress(running=[compile_tests], upcoming=[{"stage": "run tests", "id": "3a"}, {"stage": "release build", "id": "3b"}])
         tests = {"stage": "run tests", "id": "3a", "seconds": 1}
         only_tests = self.progress(finished=[compile_tests], running=[tests], upcoming=[{"stage": "release build", "id": "3b"}])
         both = self.progress(finished=[compile_tests], running=[tests, {"stage": "release build", "id": "3b", "seconds": 1}])
-        code, out = self.run_monitor([first, first, only_tests, both])
-        # It held the wake until the parallel partner started, so both show together.
-        self.assertEqual(code, 3); self.assertIn("stages 3a+3b", out)
-        code, out = self.run_monitor([both, self.progress(status="completed", finished=[compile_tests])])
-        self.assertEqual(code, 0); self.assertIn('"healthy": true', out)
+        code, out = self.run_monitor([self.progress(status="queued"), first, only_tests, both, self.progress(status="completed", finished=[compile_tests, tests])])
+        self.assertEqual(code, 0); self.assertIn("run tests", out); self.assertIn('"healthy": true', out)
         self.assertFalse((self.state / "job-1.json").exists())
 
     def test_stall_wakes_with_four_but_a_slow_stage_or_long_queue_does_not(self):
@@ -516,21 +524,18 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(1, client.monitor(None, "job-1", request, lambda _: None, lambda: 0.0, self.state))
         self.assertIn('"healthy": false', out.getvalue())
 
-    def test_failed_background_work_wakes_once_with_its_reason(self):
+    def test_failed_background_work_never_wakes_the_release_does_it_again(self):
         failed = self.progress(running=[{"stage": "run tests", "id": "3a", "seconds": 60}],
                                background=[{"name": "early UI tests", "status": "failed", "seconds": 250, "needed_by": "5",
                                             "result": "\u2716 activity groups render (timeout waiting for .v2-activity-group)"}])
-        code, out = self.run_monitor([failed])
-        self.assertEqual(code, 4)
-        self.assertIn("background early UI tests failed: \u2716 activity groups render", out)
-        code, _ = self.run_monitor([failed, self.progress(status="failed")])
-        self.assertEqual(code, 1)  # the same failure does not wake twice
+        code, out = self.run_monitor([failed, failed, self.progress(status="failed")])
+        self.assertEqual(code, 1); self.assertIn("activity groups render", out)
 
     def test_queued_job_names_what_it_waits_behind(self):
         ahead = [{"job_id": "abcdef12-0000", "task_id": "other-task", "session": "Fix login", "phase": "building_api"}]
         queued = self.progress(status="queued", queued_behind=ahead, job_seconds=10)
-        code, out = self.run_monitor([queued, self.progress(running=[{"stage": "dependencies", "id": "1", "seconds": 1}])])
-        self.assertEqual(code, 3)
+        code, out = self.run_monitor([queued, self.progress(running=[{"stage": "dependencies", "id": "1", "seconds": 1}]), self.progress(status="failed")])
+        self.assertEqual(code, 1)
         self.assertIn('queued behind other-task (session "Fix login", job abcdef12, building_api)', out)
 
     def test_queue_change_while_queued_is_silent(self):
@@ -569,10 +574,16 @@ class MonitorTests(unittest.TestCase):
         code, out = self.run_monitor([self.progress(status="queued", job_seconds=5), queued], task="task-1")
         self.assertEqual(code, 4);self.assertIn("ping", out);self.assertNotIn("mine", out)
         moved = self.progress(running=[{"stage": "dependencies", "id": "1", "seconds": 1}], notes=[note, own])
-        code, _ = self.run_monitor([moved], task="task-1")
-        self.assertEqual(code, 3)  # the stage change wakes; its save keeps the shown note
-        code, _ = self.run_monitor([moved, self.progress(status="failed", notes=[note])], task="task-1")
+        code, _ = self.run_monitor([moved, moved, self.progress(status="failed", notes=[note])], task="task-1")
         self.assertEqual(code, 1)  # the note does not wake again
+
+    def test_the_outcome_carries_the_audits_follow_ups(self):
+        note = {"id": "n5", "session": "unknown", "author": "broker", "text": "Released. Build audit: a follow-up", "passive": True}
+        code, out = self.run_monitor([self.progress(), self.progress(status="completed", notes=[note])], task="task-1")
+        self.assertEqual(code, 0);self.assertIn("Released. Build audit: a follow-up", out)
+        # The board archives a closed task's notes: the audit's own answer still carries them.
+        code, out = self.run_monitor([self.progress(), self.progress(status="completed", audit_note="a follow-up")], task="task-1")
+        self.assertEqual(code, 0);self.assertIn("Build audit: a follow-up", out)
 
     def test_notes_open_before_the_job_is_followed_are_shown_without_waking(self):
         """12-22 (fix 10 c7791489, fix 9 461939af, 8b 0d28dda7): the broker's earlier install notices were on the board

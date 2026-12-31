@@ -298,8 +298,8 @@ class InstallReleaseOrderTests(_Base):
 
     GATE = {"python_test_selection": ["gate"], "python_gate_files": ["test_a"], "python_test_result": {"status": "passed"}}
 
-    def test_an_order_whose_release_would_be_refused_is_refused_at_once(self):
-        """#813, #618: it was accepted, and only the finish after the live install said the check does not count."""
+    def test_an_order_without_a_usable_check_lets_the_release_run_its_tests(self):
+        """User, 12-31: released by itself "unless it cant". Only a check that failed on these inputs refuses the order."""
         part = {**self.GATE, "python_gate_files": [], "python_test_selection": ["tests/test_b.py"]}
         cases = (("order-no-check", {}, "no check job"), ("order-part", part, "did not run 1 gate file"),
                  ("order-fmt", {"check_task": "fmt"}, "fmt check is not release evidence"),
@@ -308,10 +308,12 @@ class InstallReleaseOrderTests(_Base):
             for label, check, why in cases:
                 with self.subTest(label):
                     item = self.checked(label, **check)
-                    with self.assertRaisesRegex(ValueError, "nothing was ordered.*" + why) as refusal:
-                        self.order(item)
                     if label != "order-red":
-                        self.assertIn("--check python_test --python-test gate", str(refusal.exception))
+                        self.assertRegex(self.order(item)["note"], "runs its tests itself.*" + why)
+                        self.assertEqual("pending", item["install_release"]["state"])
+                        continue
+                    with self.assertRaisesRegex(ValueError, "nothing was ordered.*" + why):
+                        self.order(item)
                     self.assertNotIn("install_release", item)
                     self.write(item, "build-service/host.py", "still editable\n")
 
@@ -340,8 +342,17 @@ class InstallReleaseOrderTests(_Base):
         self.broker._install_release_pass()
         self.assertEqual(("pending", []), (item["install_release"]["state"], self.notes(item)))
         item["install_release"]["check_wait_since"] -= host.INSTALL_RELEASE_CHECK_SECONDS + 1
+        sent = []
+        def handle(request):
+            sent.append(request)
+            if "if_checked" in request["arguments"]:
+                raise ValueError(host.NO_EVIDENCE + "check is running. Next: wait")
+            return {"job_id": "released-1"}
+        self.broker.handle = handle
         self.broker._install_release_pass()
-        self.ended(item, "is running", editable=False)
+        self.assertEqual(("done", "released-1"), (item["install_release"]["state"], item["install_release"]["release_job"]))
+        self.assertEqual([True, None], [r["arguments"].get("if_checked") for r in sent])
+        self.assertEqual(sent[0]["arguments"]["expected_inputs_sha256"], sent[1]["arguments"]["expected_inputs_sha256"])
 
     def test_an_order_on_a_passed_gate_does_not_wait_for_another_check(self):
         item = self.checked("order-passed-and-running", **self.GATE)
@@ -366,9 +377,9 @@ class InstallReleaseOrderTests(_Base):
         for label, check, extra, why in cases:
             with self.subTest(label), patch.object(host, "broker_gate_tests", return_value=["test_a"]):
                 item = self.checked(label, extra=extra, **check)
-                with self.assertRaisesRegex(ValueError, "nothing was ordered.*" + why):
-                    self.order(item)
-                self.assertNotIn("install_release", item)
+                reply = self.order(item)
+                self.assertNotIn("waits_for_check", reply)
+                self.assertRegex(reply["note"], "runs its tests itself.*" + why)
 
     def test_a_running_check_of_another_kind_does_not_hide_a_failed_one(self):
         item = self.checked("order-red-and-running", **{**self.GATE, "status": "failed"})
@@ -399,8 +410,7 @@ class InstallReleaseOrderTests(_Base):
                 if accepted:
                     self.assertEqual("pending", self.order(item)["install_release"])
                 else:
-                    with self.assertRaisesRegex(ValueError, "nothing was ordered"):
-                        self.order(item)
+                    self.assertIn("runs its tests itself", self.order(item)["note"])
 
     def test_a_new_broker_file_counts_as_broker_only_before_its_install(self):
         self.assertFalse(self.broker.in_host_scope("v3/build-service/brand_new.py"))
@@ -426,9 +436,10 @@ class InstallReleaseOrderTests(_Base):
         self.assertNotIn(name, seen[0][0])
 
     def test_a_broker_gate_is_no_evidence_for_anything_else(self):
+        # The release still goes, without the gate as evidence: it runs its tests itself (user, 12-31).
         for label, host_only, gate, why in (("order-gate-app", False, ["test_a"], "only for a release of nothing but"),
                                             ("order-gate-part", True, ["test_a", "test_c"], "did not run 1 gate file"),
-                                            ("order-gate-plan", True, ["test_a"], "does not cover it")):
+                                            ("order-gate-plan", True, ["test_a"], "finish was sent without if_checked")):
             with self.subTest(label):
                 item = self.gated(label)
                 with patch.object(self.broker, "host_source_only", return_value=host_only), \
@@ -439,8 +450,9 @@ class InstallReleaseOrderTests(_Base):
                                                                                          "host_only": False, "refusal": None})
                         patcher.start(); self.addCleanup(patcher.stop)
                     self.broker._install_release_pass()
-                self.assertEqual([], self.releases(item))
-                self.assertIn(why, item["install_release_ended"]["outcome"])
+                job, = self.releases(item)
+                self.assertFalse(job.get("check_evidence"))
+                self.assertIn(why, job["evidence_choice"]["reason"])
 
     def test_another_release_does_not_rewrite_an_ordered_draft(self):
         """#611: a re-merge changed the frozen draft's digest, which ended its order."""

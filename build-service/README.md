@@ -266,7 +266,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    `queue_tick.lock_wait` and its hold as `queue_tick.queued_test` and `queue_tick.start_next` in `performance.json`
    (before 12-23 the wait counted in `queued_test`). The owner of an install still
    uncommitted gets a board note at the end of the grace and at 15 minutes ("your broker install ... is live and
-   uncommitted for N min; finish TASK", `_install_reminders`, once per install and age, not while its release is
+   uncommitted for N min; finish TASK", `_install_reminders`, once per install and age, not while its release is ordered,
    queued or running; sent ages are kept in `coordination/install-reminders.json`), and the Builds page
    Steward card shows the Steward incident `install_uncommitted` with its age from the end of the grace until
    the install commits or is reverted.
@@ -390,17 +390,19 @@ the next thing worth reporting, printing a status line and the stage tables:
   printed for it: its result decides (`passed`, and `python_tests` with the outcome and counts, #833); `1` failed, cancelled, uncertain,
   interrupted, needs a decision, or completed unhealthy; `2` no job appeared for
   the task within `--timeout` (default 3600 s).
-- `3` the job queued (naming the task and session it waits behind), it started,
-  or a stage finished. A change in what a queued job waits behind is recorded silently (12-27). It waits up to 2 min for a parallel
-  partner to start so 3a and 3b show together.
 - `4` the live step reported nothing for 15 min, nothing started after a finished stage, or
-  a background item failed. A stage that is only slow, or a job that is only queued, does
-  not wake: the Builds page shows both against their normal range. However long a job waits in the queue, its
+  a board note needs an answer. A job that starts, a finished stage and failed background work (the release does it
+  again) are printed and wake nobody (12-31). A stage that is only slow, or a job that is only queued, does
+  not wake either: the Builds page shows both against their normal range. However long a job waits in the queue, its
   monitor does not wake (12-27); a stuck queue is the Broker Steward's and the Dashboard's to report.
   Passive (informational) board notes never wake a monitor, the local `--notes` watcher or an in-app chat:
   queue moves, a check stopped for a release and queued again, overlapping drafts, a release that changed
-  UI files (shown again by `tools/broker-cycle.py finish`), merge holds.
-Relaunch the same command after 3 or 4; it keeps its state under
+  UI files, merge holds, and since 12-31: an overlapping release that only touched a crate yours depends on (or that
+  depends on yours), checks that no longer count, a stacked draft moved cleanly, an install that waits for its audit or a
+  gap, a cleared queue hold, and "Released" with audit follow-ups. `buildctl check` prints a task's open notes before it
+  starts, and `tools/broker-cycle.py finish` before a release. A note wakes when the session must act: a send-back or a
+  question, a refused or live install, a conflict, or a release that changed its own files or crate.
+Relaunch the same command after 4; it keeps its state under
 `~/.cache/webagent-buildctl/monitor/` so an event wakes it once. Run it as a
 background command so your harness wakes you when it exits; do not end your turn
 while a job is in flight and do not poll by sleeping. `progress JOB --table`
@@ -4627,8 +4629,9 @@ All of this is `Broker._check_evidence`, which finish and the release-when-live 
 
 ### Release when live
 
-An install-release order lets a broker task's release follow its Host Admin broker_install even when the session or
-the laptop is gone during the install (`tools/broker-cycle.py install TASK --release-when-live`, or `buildctl
+An install-release order lets a broker task's release follow its Host Admin broker_install by itself, also when the session
+or the laptop is gone during the install (`tools/broker-cycle.py install TASK` sends it since 12-31, `--no-release` leaves
+it out; or `buildctl
 install-release-order TASK --tree TREE_HASH [--request TEXT ...]` right before your own `host request
 broker_install`). Local operator only (build_work `install_release_order`, `install_release_confirm`,
 `install_release_withdraw`). The manual installs (`buildctl install-broker`, broker-cycle `MANUAL_INSTALL=1`) have
@@ -4637,12 +4640,12 @@ no health test and refuse `--release-when-live`.
 - The order keeps the tree, its input digest, the owner (user, session, access fingerprint), ownership epoch,
   `state: pending`, `at` and a `deadline`. The user's own words (`request_texts`, from work/TASK/request.txt) go to
   the build audit at once, as `buildctl audit --request` does. The draft is frozen (`_then_release_frozen`).
-- The order is refused when its release would be refused for want of a usable check (#813, #618): no order is stored and
-  the draft stays editable (request texts sent with it are kept). `_check_evidence` is asked with the task's broker files
-  counted as installed. A check of these inputs that is still queued or running is enough when the same rules would accept
-  it once it passes (`_evidence_on_its_way`): the reply and the order name it (`waits_for_check`), and once the install is
-  live the release waits for that check, at most `INSTALL_RELEASE_CHECK_SECONDS` (20 min). An order that relies on a passed
-  check never waits. broker-cycle asks for the gate check before it sends the order.
+- `_check_evidence` is asked with the task's broker files counted as installed. A check that failed on these inputs
+  refuses the order: nothing is stored and the draft stays editable (request texts sent with it are kept). Without a usable
+  check the order stands and its release runs its tests itself (`runs_own_tests`, 12-31), as after a finish by hand; this
+  covers a task that also changes docs. A check of these inputs that is still queued or running and would count once it
+  passes (`_evidence_on_its_way`) is named in the reply and the order (`waits_for_check`); once the install is live the
+  release waits for it, at most `INSTALL_RELEASE_CHECK_SECONDS` (20 min). An order that relies on a passed check never waits.
 - The client withdraws it when the request is refused, cancelled, fails its trial, or was never sent. When `host
   wait` reports the request done, broker-cycle sends `install_release_confirm` with the helper's `installed_release`:
   an optional speed-up, never required.
@@ -4653,8 +4656,8 @@ no health test and refuse `--release-when-live`.
   broker). Unconfirmed, the same conditions must hold again `INSTALL_RELEASE_SETTLE_SECONDS` (60 s) later
   (`live_seen_at`, kept across restarts); confirmed, the confirmed release must be that entry's and no wait applies.
   Then, with the task open, owner and epoch unchanged and the tree digest equal to the order's, the order is set
-  `submitting` and saved under the lock, and the ordinary `finish` with `if_checked` is sent through `handle()` as
-  the owner (request id `install-release-<tree>`); every finish gate applies. The finish job carries
+  `submitting` and saved under the lock, and the ordinary `finish` is sent through `handle()` as
+  the owner (request id `install-release-<tree>`), with `if_checked` and, when no check counts, once more without it; every finish gate applies. The finish job carries
   `release_order`. A job: `state: done`, `release_job`.
 - The order ends (draft unfrozen, `install_release_ended` with the outcome, exactly one board line with the true
   reason) when the install is refused for good (an `install_refused` event for the tree; an install that only waits
@@ -4908,7 +4911,8 @@ change related code without knowing. The broker tells each side:
   removes it.
 - **Wake.** Housekeeping (`overlap_wake_notes`, every full pass) looks at each completed `build_deploy`, `ui_deploy` or
   `plugin_deploy` job of the last day once: when its task's claims are released (or 30 minutes after the release, if
-  they are still held) it leaves one waking board note on each open task whose work meets the landed files, naming
+  they are still held) it leaves one board note on each open task whose work meets the landed files. It wakes a task that changed the same
+  file or crate, or a page file importing one; a crate that only depends on a landed one gets it without a wake (12-31). It names
   the files, the commit when known and the reasons, and marks the job `overlap_woken`. A failed or cancelled release
   wakes nobody; neither does a release that finished before the feature was first active (no burst after its
   install; the time is kept in `overlap-wake-since` beside the work registry, so a restart skips nothing newer), and a
@@ -4925,11 +4929,11 @@ only B's own change on top of A, and B's checks run on A plus B.
   read, or B already exists (only a new task stacks). The task records `stacked_on`.
 - **Re-fit.** Housekeeping watches A's tree (a stat-only fingerprint). When A's draft changes, B is rebased onto it
   (`rebase_draft` with A's draft as the new base, for live files such as docs and ability files too); earlier check results are stale. Same-line misfits leave B unchanged
-  and name the files once. Each outcome is a waking board note to B. Other tasks' releases never merge into B
+  and name the files once. A clean re-fit leaves B a board note without a wake; a misfit wakes B. Other tasks' releases never merge into B
   directly (`_remerge_open_drafts` skips stacked drafts): they reach B through A's re-merged draft. A plain rebase of B
   (rebase action, take-over, reopen) puts B on published source, and the next pass re-fits it onto A.
 - **Unstack.** When A releases, is abandoned, or failed and stayed closed past `scheduler.park_after_minutes`, B is
-  rebased onto current published source, `stacked_on` is cleared, and B gets a waking note. Nothing changes B's draft
+  rebased onto current published source, `stacked_on` is cleared, and B gets a board note, which wakes it only when its changes no longer fit. Nothing changes B's draft
   while its own release is queued or running: that release merges from the base it sealed at finish.
 - **Release.** B keeps its own queue place. A finish of B merges only B's own changes (base: A's draft) onto current
   source; when B changes A's own lines, that finish reports a conflict until A releases. If B's turn comes while A has not

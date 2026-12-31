@@ -106,7 +106,7 @@ class Fixture(unittest.TestCase):
             return REAL_OPEN_FOLDER(path)
         for item in (patch.object(lifecycle, "open_folder", open_folder), patch.object(lifecycle, "ROOT_UID", os.getuid()),
                      patch.object(lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True)),
-                     patch.object(lifecycle, "board_note", lambda value, task, text: None)):
+                     patch.object(lifecycle, "board_note", lambda value, task, text, passive=False: None)):
             item.start()
             self.addCleanup(item.stop)
 

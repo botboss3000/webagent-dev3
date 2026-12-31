@@ -1860,11 +1860,14 @@ class Helper:
             result["trial"] = trial
             if unchecked:
                 result["unchecked"] = unchecked
+            ordered = self.release_ordered(args["task_id"])
             self.board_note(args["task_id"], "Automatic: your broker install " + str(result.get("installed_release"))[:8]
                             + " is live for every session (previous " + Path(str(result.get("previous_release"))).name[:8]
-                            + "). Finish your task now: its release goes to the front of the queue and commits the install. "
+                            + ("). The broker now sends the release you ordered: it" if ordered else "). Finish your task now: its release")
+                            + " goes to the front of the queue and commits the install. "
                             "A failed release, or none within the configured limit, reverts it automatically."
-                            + (" Warning: " + unchecked + "; the install went ahead (warning only)." if unchecked else ""))
+                            + (" Warning: " + unchecked + "; the install went ahead (warning only)." if unchecked else ""),
+                            passive=ordered)
             return result
         except BaseException as error:
             failure = error
@@ -1962,7 +1965,7 @@ class Helper:
                     noted = True
                     self.board_note(task_id, "Automatic: your broker install waits for a gap (nothing is drained; new checks "
                                     "and releases are held and wait, running ones finish): running " + ", ".join(n[:8] for n in busy[:4])
-                                    + ". After %d min it drains and waits as before." % (cap // 60))
+                                    + ". After %d min it drains and waits as before." % (cap // 60), passive=True)
             time.sleep(5)
         found = self.clock() - started < cap
         gap = {"found": found, "waited_seconds": int(self.clock() - started), "waited_on": waited_on, "cap_seconds": cap}
@@ -2081,8 +2084,19 @@ class Helper:
     def rollback_path(self):
         return Path(self.build_config()["state_root"]) / "coordination/broker-rollback.json"
 
-    def board_note(self, task, text):
-        """Best effort: one note on a task's blocker board, as the broker (the board trusts root as the broker)."""
+    def release_ordered(self, task):
+        """Whether the broker sends this task's release itself once its install is live (README "Release when live").
+        False when that cannot be read: the owner is then told to finish, as without an order."""
+        try:
+            items = json.loads((Path(self.build_config()["state_root"]) / "coordination/items.json").read_text())
+            return any((item.get("install_release") or {}).get("state") in ("pending", "submitting")
+                       for item in items.values() if item.get("task_id") == task)
+        except (OSError, ValueError, KeyError, AttributeError):
+            return False
+
+    def board_note(self, task, text, passive=False):
+        """Best effort: one note on a task's blocker board, as the broker (the board trusts root as the broker). A passive
+        one is information only and wakes no session."""
         if not task:
             return
         try:
@@ -2092,7 +2106,7 @@ class Helper:
                 if not root_answers(connection):
                     return
                 connection.sendall(json.dumps({"action": "post", "author": "broker", "verified": True, "to_task": task,
-                                               "text": text[:1000]}).encode() + b"\n")
+                                               "text": text[:1000], **({"passive": True} if passive else {})}).encode() + b"\n")
                 connection.makefile("rb").readline(65536)
         except (OSError, ValueError, KeyError):
             pass
@@ -2511,7 +2525,7 @@ class Helper:
             if first:
                 self.board_note(record["args"].get("task_id"), "Automatic: your broker install waits, nothing drained or changed: "
                                 + record["waiting_for"][:700] + ". It starts by itself; request " + record["id"][:12]
-                                + " shows it (buildctl host wait), and buildctl host withdraw drops it when the request recorded your session.")
+                                + " shows it (buildctl host wait), and buildctl host withdraw drops it when the request recorded your session.", passive=True)
             return
         except Exception as error:  # the log keeps the failure; the caller reads it through status
             # The actionable part (file names, remedy) is printed last, so keep the tail.

@@ -1313,6 +1313,10 @@ class BuildTests(unittest.TestCase):
             self.call("v3_worker_job", {"job_id": "fedcba98"})
         done = self.call("v3_build_progress", {"job_id": "done-0"})
         self.assertEqual((done["job_seconds"], done["remaining_seconds"]), (1900, [0, 0]))
+        self.assertNotIn("audit_note", done)
+        self.broker.jobs["done-1"]["audit_id"] = "aud-1"
+        with unittest.mock.patch.object(self.broker.audit, "pass_note", return_value="a follow-up"):
+            self.assertEqual(self.call("v3_build_progress", {"job_id": "done-1"})["audit_note"], "a follow-up")
         other = dict(self.trusted, user_id="someone-else")
         with self.assertRaises(ValueError):
             self.call("v3_build_progress", {"job_id": "live"}, trusted=other, workspace=self.workspace)

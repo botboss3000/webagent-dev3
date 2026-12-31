@@ -787,7 +787,7 @@ class SupervisorTests(unittest.TestCase):
             return real(command, **kw)
         self.helper.runner = fake
         notes = []
-        self.helper.board_note = lambda task, text: notes.append((task, text))
+        self.helper.board_note = lambda task, text, passive=False: notes.append((task, text))
         request = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
                                            "args": {"task_id": "t-1", "tree_hash": self.TREE}})
         record = self.helper.load(request["id"])
@@ -829,11 +829,29 @@ class SupervisorTests(unittest.TestCase):
 
     def test_the_owner_gets_a_note_when_its_install_goes_live(self):
         notes = []
-        self.helper.board_note = lambda task, text: notes.append((task, text))
+        self.helper.board_note = lambda task, text, passive=False: notes.append((task, text))
         request, install = self.install()
         install()
         self.assertEqual([t for t, _ in notes], ["t-1"])
         self.assertIn("is live for every session", notes[0][1])
+        self.assertIn("Finish your task now", notes[0][1])
+
+    def test_an_ordered_release_makes_the_live_note_information_only(self):
+        import json
+        notes = []
+        self.helper.board_note = lambda task, text, passive=False: notes.append((text, passive))
+        (self.state_root / "coordination").mkdir(exist_ok=True)
+        (self.state_root / "coordination/items.json").write_text(json.dumps(
+            {"k": {"task_id": "t-1", "install_release": {"state": "pending"}}}))
+        request, install = self.install()
+        install()
+        text, passive = notes[-1]
+        self.assertTrue(passive)
+        self.assertIn("The broker now sends the release you ordered", text)
+        self.assertNotIn("Finish your task now", text)
+        for unread in ("{", "[]", json.dumps({"k": {"task_id": "t-1", "install_release": {"state": "ended"}}})):
+            (self.state_root / "coordination/items.json").write_text(unread)
+            self.assertFalse(self.helper.release_ordered("t-1"), unread)
 
     def test_a_paused_release_holds_the_install_drain_only_for_its_hold_time(self):
         import json
@@ -943,7 +961,7 @@ class SupervisorTests(unittest.TestCase):
 
     def auto_revert(self, notes):
         with mock.patch.object(helper_module.time, "sleep"), \
-                mock.patch.object(self.helper, "board_note", lambda task, text: notes.append((task, text))):
+                mock.patch.object(self.helper, "board_note", lambda task, text, passive=False: notes.append((task, text))):
             return self.helper.auto_revert()
 
     def test_a_revert_rechecks_the_running_broker_after_taking_the_install_lock(self):
@@ -1317,7 +1335,7 @@ class SupervisorTests(unittest.TestCase):
         folder = self.revert_request("new")
         notes = []
         self.commands.clear()
-        with mock.patch.object(helper_module.time, "sleep"), mock.patch.object(self.helper, "board_note", lambda task, text: notes.append((task, text))):
+        with mock.patch.object(helper_module.time, "sleep"), mock.patch.object(self.helper, "board_note", lambda task, text, passive=False: notes.append((task, text))):
             outcome = self.helper.auto_revert()
         self.assertTrue(outcome["reverted"], outcome)
         self.assertIn("/releases/old", self.config.read_text())

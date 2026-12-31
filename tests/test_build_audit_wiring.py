@@ -507,8 +507,8 @@ class FakeBroker:
     def _audit_quote_in_file(self, *args):
         return host.Broker._audit_quote_in_file(self, *args)
 
-    def _audit_note_operator(self, *args):
-        return host.Broker._audit_note_operator(self, *args)
+    def _audit_note_operator(self, *args, **kwargs):
+        return host.Broker._audit_note_operator(self, *args, **kwargs)
 
     def administrator(self, trusted):
         return bool(trusted.get("administrator"))

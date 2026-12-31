@@ -204,7 +204,7 @@ class DecisionParkTests(unittest.TestCase):
         def gate(code=0, out="", error=None, task="task-1"):
             result = types.SimpleNamespace(returncode=code, stdout=out, stderr="no open task has that task_id")
             with patch.object(lifecycle.subprocess, "run", return_value=result, side_effect=error), \
-                    patch.object(lifecycle, "board_note", lambda _v, _t, text: notes.append(text)):
+                    patch.object(lifecycle, "board_note", lambda _v, _t, text, passive=False: notes.append(text)):
                 return lifecycle.audit_gate(value, "/config", task)
         refused = gate(1)
         self.assertEqual(refused["decision"], "revise")
@@ -657,7 +657,7 @@ class FrontCheckTests(unittest.TestCase):
         mkdir = lambda path: Path(path).mkdir(parents=True, exist_ok=True)
         self.enterContext(patch.object(lifecycle, "secure_dirs", mkdir))
         self.notes = []
-        self.enterContext(patch.object(lifecycle, "board_note", lambda value, task, text: self.notes.append((task, text))))
+        self.enterContext(patch.object(lifecycle, "board_note", lambda value, task, text, passive=False: self.notes.append((task, text))))
 
     def tree(self, name="a", changed=b"x = 2\n", test=None):
         folder = self.root / "trees" / name

@@ -142,6 +142,13 @@ class ReminderTests(unittest.TestCase):
         jobs["r"]["status"]="parked"  # it failed: the next pass reminds
         self.assertEqual(fake._install_reminders(at+460),["owner-task"])
 
+    def test_no_reminder_while_the_release_is_ordered(self):
+        at=1000.0;work={"k":{"task_id":"owner-task","install_release":{"state":"pending"}}}
+        fake,notes=watcher((("owner-task",at),),self.state,work=work)
+        self.assertEqual(fake._install_reminders(at+400),[]);self.assertEqual(notes,[])
+        del work["k"]["install_release"]  # the order ended without a release
+        self.assertEqual(fake._install_reminders(at+460),["owner-task"])
+
     def test_the_builds_page_shows_the_uncommitted_install_and_its_age(self):
         at=1000.0;work={"k":{"task_id":"owner-task","summary":"x [origin=claude-code; session=Group E]"}}
         fake,_=watcher((("owner-task",at),),self.state,work=work)

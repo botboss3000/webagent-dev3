@@ -195,7 +195,7 @@ class TrialFolderTests(unittest.TestCase):
         self.tree = task_tree(self.root / "trees" / ("b" * 64), {"scheduler.py": b"x = 1\n"}, {"scheduler.py": b"x = 2\n"})
         self.value = {"state_root": str(self.state), "install_root": str(self.root / "install"), "service_account": "svc", "scheduler": {}}
         self.account = SimpleNamespace(pw_name="svc", pw_uid=os.getuid(), pw_gid=os.getgid(), pw_dir=str(self.root))
-        for target, name, value in ((lifecycle.pwd, "getpwnam", lambda name: self.account), (lifecycle, "board_note", lambda *a: None),
+        for target, name, value in ((lifecycle.pwd, "getpwnam", lambda name: self.account), (lifecycle, "board_note", lambda *a, **k: None),
                                     (lifecycle, "steward_spool", lambda *a: None),
                                     (lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True))):
             self.enterContext(patch.object(target, name, value))
@@ -307,7 +307,7 @@ class InstallEffectsTests(unittest.TestCase):
         for target, name, value in ((lifecycle, "UNIT_ROOT", str(self.units)), (lifecycle, "LIB_ROOT", str(root / "var/lib/webagent")),
                                     (lifecycle, "TOOLS", tools), (lifecycle.pwd, "getpwnam", getpwnam),
                                     (lifecycle.pwd, "getpwuid", lambda uid: account("svc", 2300)), (lifecycle.cfg, "load", self.load),
-                                    (lifecycle, "module", self.module), (lifecycle, "board_note", lambda *a: None),
+                                    (lifecycle, "module", self.module), (lifecycle, "board_note", lambda *a, **k: None),
                                     (lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True)),
                                     (sys, "dont_write_bytecode", True)):
             self.enterContext(patch.object(target, name, value))
@@ -491,7 +491,7 @@ class LeaveQueueTests(unittest.TestCase):
         def call(*argv):
             out = io.StringIO()
             with patch.object(sys, "argv", ["lifecycle.py", *argv]), patch.object(lifecycle.cfg, "load", lambda path, *a, **k: value), \
-                    patch.object(lifecycle, "board_note", lambda v, task, text: notes.append((task, text))), \
+                    patch.object(lifecycle, "board_note", lambda v, task, text, passive=False: notes.append((task, text))), \
                     patch.object(lifecycle, "task_states", lambda state_root: tasks), patch.dict(os.environ), redirect_stdout(out):
                 lifecycle.main()
             return json.loads(out.getvalue())

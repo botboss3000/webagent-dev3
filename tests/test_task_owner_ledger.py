@@ -80,7 +80,7 @@ class QueueHoldTests(unittest.TestCase):
                   "q": {"job_id": "q", "task_id": "waiter", "status": "queued"},
                   "d": {"job_id": "d", "task_id": "done", "status": "completed"}},
             work={"1": {"task_id": "waiter"}, "2": {"task_id": "done"}, "3": {"task_id": "holder"}},
-            _draft_notice=lambda item, text: told.append((item["task_id"], text)))
+            _draft_notice=lambda item, text, passive=False: told.append((item["task_id"], text)))
         host.Broker._notify_hold_cleared(fake, fake.jobs["h"], "adopt")
         self.assertEqual([t for t, _ in told], ["waiter"])
         self.assertIn("release h (task holder) cleared (adopt)", told[0][1])

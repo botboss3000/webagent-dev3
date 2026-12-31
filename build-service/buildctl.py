@@ -579,7 +579,6 @@ def watch(job_id, step=False, request=call, pause=time.sleep):
 
 STALL_SECONDS = 900
 UNRESPONSIVE_TRIES = 3  # reply timeouts in a row before monitor reports the broker unresponsive
-PARALLEL_HOLD = 120
 MONITOR_TIMEOUT = 3600
 
 
@@ -593,11 +592,10 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
     """Follow one release and return at the next event its agent should report; relaunch until 0, 1 or 2.
 
     Exit 0 a passed check, or a release completed with healthy containers; 1 failed, cancelled, uncertain, interrupted, needs a decision,
-    or completed unhealthy; 2 no job appeared for the task within timeout; 3 the job queued,
-    it started, or a stage finished (a queued job's queue changing, or a long wait, never wakes) (it waits up to PARALLEL_HOLD for a parallel partner to start,
-    so 3a and 3b show together); 4 a live step reported nothing for STALL_SECONDS, nothing started after a
-    stage, or a background item failed. A stage that is only slow or a job that is only queued does not
-    wake; the Builds page shows both against their normal range. State between relaunches lives under ~/.cache/webagent-buildctl/monitor/."""
+    or completed unhealthy; 2 no job appeared for the task within timeout; 4 a live step
+    reported nothing for STALL_SECONDS, nothing started after a stage, or a board note needs an answer. A start, a finished
+    or slow stage, a long queue and failed background work (the release does it again) are printed or shown on the Builds
+    page and never wake (user, 12-31). State between relaunches lives under ~/.cache/webagent-buildctl/monitor/."""
     state_root = Path(state_root or BEATS / "monitor")
     state_path = state_root / ((task_id or job_id) + ".json")
     started = clock()
@@ -610,7 +608,7 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         state_path.write_text(json.dumps(value))
     def show(progress):
         print(status_line(progress) + "\n\n" + stage_table(progress), flush=True)
-    held, quiet, following_check = None, 0, False
+    quiet, following_check = 0, False
     first_read = True
     while True:
         if job_id is None:
@@ -687,6 +685,14 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             show(progress)
             if failure_excerpt(job):
                 print("\nFailed test output:\n" + failure_excerpt(job), flush=True)
+            # The outcome also carries what woke nobody, such as the audit's follow-ups (user, 12-31).
+            seen = (saved or {}).get("notes_seen", [])
+            for entry in progress.get("notes") or []:
+                if entry.get("id") not in seen:
+                    print("open note: " + board_line(entry, task_id))
+            # From the audit itself: the board archives a closed task's notes, maybe before this read.
+            if progress.get("audit_note"):
+                print("\nBuild audit: " + progress["audit_note"])
             state_path.unlink(missing_ok=True)
             return 0 if passed else 1
         finished = sorted(s["stage"] for s in progress.get("finished_stages", []))
@@ -715,14 +721,9 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             # A queued job's queue changing (a move, the job ahead finishing) is no wake (user, 12-27): record it
             # silently, as the merge wait does. Leaving the queue (started, ended) still wakes below.
             saved = dict(current, stalled=saved.get("stalled", []));save(saved)
-        changed = status != saved["status"] or set(finished) - set(saved["finished"])
-        if changed:
-            running_ids = {str(s.get("id", "")).rstrip("abcdefgh") for s in progress.get("running_stages", [])}
-            partner = any(str(s.get("id", ""))[-1:].isalpha() and str(s["id"]).rstrip("abcdefgh") in running_ids
-                          for s in progress.get("upcoming_stages", []))
-            held = held or clock()
-            if not partner or clock() - held >= PARALLEL_HOLD:
-                save(current);show(progress);return PENDING_EXIT
+        if status != saved["status"] or set(finished) - set(saved["finished"]):
+            # A job that started or finished a stage needs nobody (user, 12-31): recorded and printed, never a wake.
+            saved = current;save(saved);show(progress)
         stalled = current["stalled"]
         # Blocker board: a new note on this task or a new wait cycle wakes at once, with its text.
         # notes_seen lives in every saved state, so a stage-change save never forgets it; a task's
@@ -745,13 +746,6 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             if stage["stage"] == progress.get("stage") and (progress.get("idle_seconds") or 0) > STALL_SECONDS and name not in stalled:
                 stalled.append(name)
                 print(f"no progress for {progress.get('idle_seconds')}s in {stage.get('id')} {name} at {minutes(seconds)}")
-                save(current);show(progress);return DECISION_EXIT
-        # A failed background item (early UI tests, rollback save) wakes at once: it usually means a
-        # later stage repeats the work and may fail the same way.
-        for row in progress.get("background") or []:
-            if row.get("status") == "failed" and row.get("name") not in stalled:
-                stalled.append(row["name"])
-                print(f"background {row['name']} failed: {row.get('result') or 'no detail'}")
                 save(current);show(progress);return DECISION_EXIT
         # A job that is only queued never wakes, however long it waits (user, 12-27): its session hears when the
         # job leaves the queue or needs it. A stuck queue is the Broker Steward's and the Dashboard's to report.
@@ -1370,6 +1364,13 @@ def main():
         if args.python_test:request["python_tests"]=args.python_test
         if args.part:request["parts"]=args.part
         if args.then_release:request["then_release"]=True
+        # What changed under the draft meanwhile woke nobody (user, 12-31): say it before a check runs on it.
+        try:
+            board=call("build_work",{"action":"notes","task_id":args.task_id})
+            # Reading the board uses up its one-time notices, so they are shown here too.
+            for notice in board.get("notices",[]):print("notice: "+notice,file=sys.stderr)
+            for entry in board.get("notes",[])+board.get("cycles",[]):print("open note: "+board_line(entry,args.task_id),file=sys.stderr)
+        except Exception:pass  # noqa: BLE001 - information only; the check stands
         if args.fmt_write:request["fmt_write"]=True
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="stack-alone":

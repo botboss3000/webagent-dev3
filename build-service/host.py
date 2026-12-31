@@ -970,6 +970,13 @@ INSTALL_RELEASE_SETTLE_SECONDS = 60  # README "Release when live": unconfirmed l
 INSTALL_ASKED_SECONDS = 900
 # How long a live install's release waits for the task's own check; well under unreleased_limit_seconds, which undoes the install.
 INSTALL_RELEASE_CHECK_SECONDS = 1200
+NO_EVIDENCE = "finish --if-checked refused: "  # how _check_evidence starts when no check counts for a release
+
+def runs_own_tests(why):
+    """Whether _check_evidence only misses a usable check, so the release may run its tests itself. A check that failed
+    on these inputs says that they would fail."""
+    return str(why).startswith(NO_EVIDENCE) and "failed on these inputs" not in str(why)
+
 INSTALL_RELEASE_WORK_SECONDS = 3600  # #2: drain 10+ min, running checks up to 30 min, install and health test
 
 
@@ -9555,11 +9562,11 @@ class Broker:
                 return {"task_id": item["task_id"], "install_release": order["state"], "deadline": order["deadline"], "repeated": True}
             if item.get("then_release"):
                 raise ValueError("a release-when-passed is pending on this task; cancel it (check-release-cancel) first")
-            # #813, #618: a release the finish would refuse is refused now, not once the install is live.
+            # Without usable check evidence the release runs its tests itself, as after a finish by hand (user, 12-31).
             folder = self.work_dir / "trees" / item["key"]
             blob = self._tree_snapshot(folder)
             current = context_digest(blob)[0]
-            waits_for = None
+            waits_for = without = None
             try:
                 self._check_evidence(item, folder, blob, current, trusted, strict=True, to_install=True)
             except ValueError as why:
@@ -9568,8 +9575,10 @@ class Broker:
                 except ValueError as never:
                     why = never  # the check still running could not count either: its reason says what to run instead
                 if waits_for is None:
-                    raise ValueError("release-when-live refused, nothing was ordered: its release would be refused after the install. "
-                                     + str(why).replace("then finish --if-checked", "then order again"))
+                    if not runs_own_tests(why):
+                        raise ValueError("release-when-live refused, nothing was ordered: its release would be refused after the install. "
+                                         + str(why).replace("then finish --if-checked", "then order again"))
+                    without = str(why).removeprefix(NO_EVIDENCE)[:300]
             now = time.time()
             order = {"tree": item["key"], "inputs_sha256": self._tree_inputs_digest(self.work_dir / "trees" / item["key"]),
                      "owner": {"user_id": trusted["user_id"], "workspace": workspace, "access_fingerprint": trusted["access_fingerprint"],
@@ -9583,9 +9592,9 @@ class Broker:
             self._save_work()
             return {"task_id": item["task_id"], "install_release": "pending", "deadline": order["deadline"],
                     **({"waits_for_check": waits_for["job_id"]} if waits_for else {}),
-                    "note": "The broker finishes this task (--if-checked) once this tree's install is live; edits are refused until then."
+                    "note": "The broker finishes this task once this tree's install is live; edits are refused until then."
                             + (" Check " + waits_for["job_id"][:8] + " is still " + waits_for["status"] + ": the release needs it to pass."
-                               if waits_for else "")}
+                               if waits_for else " The release runs its tests itself: " + without if without else "")}
 
     def install_release_withdraw(self, args, trusted, workspace):
         """The owner drops its release-when-live order (the install request was refused, withdrawn or never sent)."""
@@ -9692,8 +9701,10 @@ class Broker:
             return []
 
     def overlap_wake_notes(self, tasks=None):
-        """After a task's release lands (its claims released, or 30 minutes after the release), leave one waking
-        note on each open task whose work meets the landed files, naming them and the commit. Once per release."""
+        """After a task's release lands (its claims released, or 30 minutes after the release), leave one
+        note on each open task whose work meets the landed files, naming them and the commit. Once per release. It wakes
+        only a task that changed the same file or crate, or a page file importing one: its draft may need an edit. A crate
+        that merely depends on a landed one is told without a wake (user, 12-31)."""
         now = time.time()
         # Releases that finished before this broker started are never woken for (no burst after an install).
         since = self.__dict__.get("_overlap_since")
@@ -9731,13 +9742,14 @@ class Broker:
                         + ", ".join(landed[:8]) + (f" (+{len(landed) - 8} more)" if len(landed) > 8 else "")
                         + ". It meets your work: " + "; ".join(hit["reasons"])
                         + ". Reread those files before your next edit; your draft moves onto the new source at your release.")
-                self._post_note(hit["task"], text)
+                self._post_note(hit["task"], text, passive=all(reason.startswith("crate ") for reason in hit["reasons"]))
 
-    def _post_note(self, task, text):
+    def _post_note(self, task, text, passive=False):
         if not text:
             return
         try:
-            self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": text[:1000]})
+            self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": text[:1000],
+                                       **({"passive": True} if passive else {})})
         except Exception:  # noqa: BLE001 - informative; the task record holds the outcome
             pass
 
@@ -9876,7 +9888,8 @@ class Broker:
             self._post_note(task, text)
 
     def _install_release_submit(self, item):
-        """Send the ordinary finish --if-checked under the owner's identity, exactly once (request install-release-<tree>)."""
+        """Send the ordinary finish under the owner's identity, exactly once (request install-release-<tree>): with
+        if_checked, and without it when no check counts, as tools/broker-cycle.py finish does by hand."""
         order = item.get("install_release") or {}
         owner = order.get("owner") or {}
         own = self.jobs.get(item.get("job_id") or "") if item.get("status") != "open" else None
@@ -9901,7 +9914,13 @@ class Broker:
             # successful orders as "finished by hand".
             _ORDER_MARK.value = request["id"]
             try:
-                result = self.handle(request)
+                try:
+                    result = self.handle(request)
+                except ValueError as error:
+                    if not runs_own_tests(error):
+                        raise
+                    plain = {key: value for key, value in request["arguments"].items() if key != "if_checked"}
+                    result = self.handle({**request, "id": request["id"] + "-plain", "arguments": plain})
             finally:
                 _ORDER_MARK.value = None
             release_job = (result or {}).get("job_id")
@@ -9917,7 +9936,7 @@ class Broker:
                 text = ("release-when-live for tree " + str(order.get("tree"))[:12] + ": the install is live; " + outcome + ".")
             else:
                 text = self._install_release_end(item, outcome)
-        self._post_note(item.get("task_id"), text)
+        self._post_note(item.get("task_id"), text, passive=bool(release_job))  # the release's own outcome wakes
 
     # ---- Merge wait (README "Merge wait") -------------------------------------------------------------------------
     # A merge-eligible release about to start alone on a free slot may wait up to scheduler.merge_wait_seconds (0: off)
@@ -10750,7 +10769,7 @@ class Broker:
             self._save_work()
         if reply.get("status") == "rebased":
             self._draft_notice(item, "Automatic: task " + on + " changed its draft; your stacked draft was re-fitted onto it ("
-                               + onto[:12] + "). Earlier check results ran on the old base: check again before finish.")
+                               + onto[:12] + "). Earlier check results ran on the old base: check again before finish.", passive=True)
         elif reply.get("status") == "conflict" and item.get("stack_conflict") != onto:
             item["stack_conflict"] = onto
             self._draft_notice(item, "Automatic: task " + on + " changed its draft on the same lines as yours ("
@@ -10768,9 +10787,10 @@ class Broker:
         why = {"released": "released", "ended": "ended without a release", "alone": "is no longer its base (released alone)"}[state]
         if reply.get("status") == "rebased":
             self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft now stands on current published source "
-                               "and no longer waits for it. Earlier check results ran on the old base: check again before finish.")
+                               "and no longer waits for it. Earlier check results ran on the old base: check again before finish.",
+                               passive=True)
         elif reply.get("status") == "current":
-            self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft no longer waits for it.")
+            self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft no longer waits for it.", passive=True)
         elif reply.get("status") == "conflict":
             self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft no longer waits for it, but moving it "
                                "onto current source conflicts in " + ", ".join(reply.get("files") or [])[:300]
@@ -10955,7 +10975,7 @@ class Broker:
 
     def _install_reminders(self,now):
         """Board notes to the owner of a live, uncommitted broker install (12-21): at the end of its release grace and at
-        15 min (INSTALL_REMINDER_AGES), once per install and age, while no release of its task is queued or running. A
+        15 min (INSTALL_REMINDER_AGES), once per install and age, while no release of its task is ordered, queued or running. A
         broker that restarts late sends only the latest age reached; the ages sent are kept in install-reminders.json
         beside the job receipts' state. Returns the tasks noted."""
         installs=self._uncommitted_installs(now)
@@ -10968,6 +10988,9 @@ class Broker:
         with self.lock:
             busy={j.get("task_id") for j in self.jobs.values()
                   if j.get("operation") in RELEASE_OPERATIONS and j.get("status") in ("queued","running")}
+            # The broker sends an ordered release itself; an order that ends says so in a note of its own.
+            busy|={v.get("task_id") for v in self.work.values() if isinstance(v,dict)
+                   and (v.get("install_release") or {}).get("state") in ("pending","submitting")}
         noted=[]
         for owner,at,age,grace,limit in installs:
             reached=[a for a in sorted(grace if a=="grace" else float(a) for a in INSTALL_REMINDER_AGES) if age>=a]
@@ -15903,7 +15926,8 @@ class Broker:
             return
         names = ", ".join("workspace root" if c == "." else c for c in crates[:6])
         self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed crates your draft shares or depends on ("
-                           + names + "). Your earlier checks no longer count for finish --if-checked; run check=crate or check=check on the merged draft before finish.")
+                           + names + "). Your earlier checks no longer count for finish --if-checked; run check=crate or check=check on the merged draft before finish.",
+                           passive=True)  # shown before the next check and at finish (user, 12-31)
 
     def _closes_itself(self, job):
         """A rebuild or a finished release is committed and closed by the broker on success, for every caller."""
@@ -16488,7 +16512,7 @@ class Broker:
                    if j.get("status") == "queued" and j.get("task_id") and j.get("task_id") != job.get("task_id")}
         for item in list(self.work.values()):
             if item.get("task_id") in waiting:
-                self._draft_notice(item, text)
+                self._draft_notice(item, text, passive=True)
 
     def _promote_clean_files(self, before, candidate, changed, base=None):
         """After a promotion conflict, copy the files that still match and return the ones left for a manual merge."""
@@ -19798,7 +19822,7 @@ class Broker:
         self._dashboard_cache = None
         return result
 
-    def _audit_note_operator(self, audit_id, key, text):
+    def _audit_note_operator(self, audit_id, key, text, passive=False):
         """Post one audit question or verdict on the operator task's blocker board, once per key; False while it is
         still owed. After a failed post the board is left alone for a minute, because callers hold the broker lock."""
         item = self._audit_operator_item(audit_id)
@@ -19808,7 +19832,8 @@ class Broker:
             return False
         try:
             self.scheduler.board.call({"action": "post", "author": "broker", "verified": True,
-                                       "to_task": item["task_id"], "text": text[:1000]})
+                                       "to_task": item["task_id"], "text": text[:1000],
+                                       **({"passive": True} if passive else {})})
         except Exception as error:  # noqa: BLE001 - buildctl audit shows the same text; the audit stands
             broker_log("audit note not posted: " + type(error).__name__)
             self._audit_board_retry_at = time.time() + 60
@@ -20858,7 +20883,7 @@ class Broker:
         try:
             note = self.audit.pass_note(job["audit_id"])
             if note:
-                self._audit_note_operator(job["audit_id"], "passed:" + job["job_id"], "Released. Build audit: " + note)
+                self._audit_note_operator(job["audit_id"], "passed:" + job["job_id"], "Released. Build audit: " + note, passive=True)
             late = self._late_audit_wanted(job)
             self.audit.mark_deployed(job["audit_id"], job["job_id"], late=late)
             if late is not None:
@@ -24308,6 +24333,11 @@ class Broker:
                     board = self.scheduler.board.notes(item.get("task_id"))
                     value["notes"] = (board or {}).get("notes", [])
                     value["wait_cycles"] = self.wait_cycles(item["key"])
+                if job.get("status") == "completed" and job.get("audit_id"):
+                    try:
+                        value["audit_note"] = self.audit.pass_note(job["audit_id"])
+                    except Exception as error:  # noqa: BLE001 - information only; the progress stands
+                        broker_log("audit note not read: " + type(error).__name__)
                 self._final_progress_keep(job, workspace, value)
                 return value
             if name == "v3_worker_job":

@@ -71,10 +71,11 @@ def row(state, paths=(), evidence=None):
 
 class WakeTests(unittest.TestCase):
     def broker(self, rows, work, jobs):
-        notes = []
+        notes, self.quiet = [], []
         broker = SimpleNamespace(work=work, jobs=jobs, runner=SimpleNamespace(source="/nonexistent"),
                                  scheduler=SimpleNamespace(store=FakeStore(rows), session=lambda key: "s-" + key),
-                                 _save=lambda job: None, _post_note=lambda task, text: notes.append((task, text)))
+                                 _save=lambda job: None,
+                                 _post_note=lambda task, text, passive=False: (notes.append((task, text)), self.quiet.append(passive)))
         for name in ("_task_paths", "overlap_brief", "overlap_wake_notes"):
             setattr(broker, name, getattr(host.Broker, name).__get__(broker))
         broker._overlap_since = 0
@@ -98,6 +99,15 @@ class WakeTests(unittest.TestCase):
         self.assertIn("web/app.js", notes[0][1])
         broker.overlap_wake_notes()  # once per release
         self.assertEqual(len(notes), 1)
+
+    def test_only_a_release_that_meets_the_own_code_wakes(self):
+        # User, 12-31: a wake is for changing the draft; a crate that only depends on a landed one waits for the next check.
+        for reasons, quiet in ((["crate a depends on b"], True), (["crate a depends on b", "same crate a"], False),
+                               (["same file: web/app.js"], False), (["web/x.js imports web/app.js"], False)):
+            broker, notes = self.setup("complete", time.time() - 60)
+            broker.overlap_brief = lambda *a, **k: [{"task": "task-b", "reasons": reasons}]
+            broker.overlap_wake_notes()
+            self.assertEqual((len(notes), self.quiet), (1, [quiet]), reasons)
 
     def test_no_wake_before_release(self):
         broker, notes = self.setup("validating", time.time() - 60)
