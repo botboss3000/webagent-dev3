@@ -75,7 +75,7 @@ header links Demos, Safety, FAQ and Pricing.
   whose colours run on from section to section (`--g0` to `--g3` in `landing.css`; the first is the last demo's colour).
   Safety and FAQ share a layout: a list on the left, what belongs to the picked row on the right. In Safety that is a
   sample request and the checks it goes through. On a phone Pricing scrolls inside itself; nothing is left to scroll after it.
-  In a window under 500 px high Safety and FAQ take their natural height, and the page stops once for each screenful of them;
+  In a window under 500 px high Safety and FAQ take their natural height, and the page stops once for each screenful of them; picking a row or asking a question there brings its answer on screen, and beside a list the answer stays in view;
   a street taller than the window gets a second stop too. While the visitor is zoomed in, scrolling is the browser's own.
 - **Down and Up keys:** one press (or Page Down, Page Up) moves one whole view (`views()`,
   `step()`): the street, each demo with its chat open and then minimized, More demos, then each

@@ -993,11 +993,11 @@ function drawSafe(k){
   $$('#sf-flow li').forEach((li,i)=>{if(rmq.matches)li.classList.add('in');else setTimeout(()=>{if(tok===sfTok)li.classList.add('in')},120+i*330)});
   runBead();
 }
-$('#sf-q').addEventListener('click',e=>{const b=e.target.closest('button[data-k]');if(b){sfUser=true;drawSafe(+b.dataset.k)}});
+$('#sf-q').addEventListener('click',e=>{const b=e.target.closest('button[data-k]');if(b){sfUser=true;drawSafe(+b.dataset.k);$('#sf-flow').dispatchEvent(new Event('picked'))}});
 $('#sf-q').addEventListener('keydown',e=>{if(!/Arrow(Up|Down|Left|Right)/.test(e.key))return;e.preventDefault();sfUser=true;const k=(sfK+(/Up|Left/.test(e.key)?-1:1)+SF.length)%SF.length;drawSafe(k);$('#sf-t'+k).focus()});
 drawSafe(0);
-/* reading or scrolling the steps counts as picking one */
-['pointerdown','wheel','keydown'].forEach(n=>$('#sf-flow').addEventListener(n,()=>{sfUser=true},{passive:true}));
+/* reading or scrolling the steps, or scrolling the requests, counts as picking one */
+['#sf-flow','#sf-q'].forEach(s=>['pointerdown','wheel','keydown'].forEach(n=>$(s).addEventListener(n,()=>{sfUser=true},{passive:true})));
 /* while the section is in view and nobody has picked one, step through the examples */
 let sfSeen=false;
 new IntersectionObserver(es=>{sfSeen=es[0].isIntersecting},{threshold:.35}).observe($('#safety'));
@@ -1513,12 +1513,18 @@ function leap(y){
 /* ---------- Down and Up keys: one press moves one whole view ---------- */
 /* Every place a press can stop at, in page order: the street, each demo with its chat open and then
  * minimized, and each section below. The street and a section taller than a short window get a stop for each
- * screenful, and with reduced motion so does a demo.
+ * screenful, and with reduced motion so does a demo. Where the answer stands below its list, it is a stop too (`ans`).
  * `rest` is how far past the stop the page can be scrolled with the same view still showing. */
-const MINSTOP=.6;
+const MINSTOP=.6,oneCol=matchMedia('(max-width:860px)');
 function views(){
   const V=document.documentElement.clientHeight||innerHeight,view=V-HH,top=scrollY,max=maxScroll(),list=[];
-  const tall=(y,over,rest,el)=>{const n=over>1?Math.ceil(over/(view*.85)):0;for(let i=0;i<=n;i++)list.push({y:n?y+over*i/n:y,rest:i===n?rest:8,el})};
+  const tall=(y,over,rest,el)=>{
+    if(over<=1){list.push({y,rest,el});return}
+    const box=el&&oneCol.matches&&$('.fq-ans',el),a=box?Math.min(over,box.getBoundingClientRect().top-el.getBoundingClientRect().top-10):over;
+    const part=(from,to)=>{const n=Math.ceil((to-from)/(view*.85));for(let i=1;i<=n;i++)list.push({y:y+from+(to-from)*i/n,rest:8,el})};
+    list.push({y,rest:8,el});part(0,a);if(box)list[list.length-1].ans=true;if(over>a+10)part(a,over);
+    list[list.length-1].rest=rest;
+  };
   tall(0,$('.first').offsetHeight-view,8);
   if(rmq.matches)slides.forEach(s=>{const r=s.getBoundingClientRect();tall(r.top+top-HH-12,r.height+24-view,8)});
   else{
@@ -1534,8 +1540,15 @@ function views(){
     tall(pinY(p),p.el.offsetHeight-view,2,p.el);
   });
   list.forEach(v=>{v.y=Math.min(max,v.y)});
-  return list.filter((v,i)=>!i||v.y>list[i-1].y+4);
+  /* closer than that, step() would take the next stop for the one it is on */
+  return list.filter((v,i)=>!i||v.y>list[i-1].y+10);
 }
+/* a request or question was picked: its answer comes on screen when it stands below the list, or beside it but
+ * scrolled past its start */
+$$('.fq-ans').forEach(box=>box.addEventListener('picked',()=>{
+  const r=box.getBoundingClientRect(),own=views().filter(w=>w.el?.contains(box)),v=own.find(w=>w.ans);
+  if(v?r.top<HH-1||r.bottom>innerHeight+1:own[1]&&r.top<HH-1)glide((v||own[0]).y);
+}));
 let stepTo=null,stepT=0;
 const stepDone=()=>{clearTimeout(stepT);stepTo=null};
 function step(dir){
@@ -1546,7 +1559,8 @@ function step(dir){
   L.forEach((v,j)=>{if(v.y<=from+8)i=j});
   /* a chat the visitor minimized by hand already shows the next stop */
   if(dir>0&&L[i].S?.min&&L[i+1]?.mini)i++;
-  const to=L[dir>0?i+1:from-L[i].y>L[i].rest?i:i-1];if(!to)return;
+  /* a section can shrink a few pixels under a page at rest: that is not a move worth a press */
+  const to=L[dir>0?i+1:from-L[i].y>Math.max(10,L[i].rest)?i:i-1];if(!to)return;
   /* a section with more than fits scrolls inside first */
   const box=stepTo===null&&L[i].el;if(box&&room(box,dir)){box.scrollBy({top:dir*box.clientHeight*.8,behavior:rmq.matches?'auto':'smooth'});return}
   stepTo=to.y;clearTimeout(stepT);stepT=setTimeout(stepDone,1400);

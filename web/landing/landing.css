@@ -2061,3 +2061,5 @@ body.rm .mw{height:650px}
   :is(.safe,.faq) .wrap{height:auto;min-height:calc(100vh - var(--hh));min-height:calc(100svh - var(--hh));grid-template-rows:none}
   .fq-list,.fq-ans{flex:none;overflow:visible;max-height:none}
 }
+/* beside a list taller than the window, the answer stays in view */
+@media (max-height:500px) and (min-width:861px){.fq-ans{position:sticky;top:calc(var(--hh) + 10px);align-self:start}}

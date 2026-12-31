@@ -2,7 +2,7 @@
 // link, the building office's early move-in and the backup models play as their sample stories say.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browser, open } from './landing.fixture.mjs';
+import { browser, open, phone } from './landing.fixture.mjs';
 
 // Signals arrive as a trackpad sends them: rising, then a long fading tail, on the browser's own clock.
 const swipe = (page, dir, peak = 70) => page.evaluate(async ([way, top]) => {
@@ -124,23 +124,6 @@ test("The paper shop's Request help button brings Rosa into the side shelf, not 
   await page.close();
 });
 
-// A real finger: the browser makes the pointer events, and sends pointercancel only when it scrolls by itself.
-async function phone(width, height) {
-  const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true }), page = await open(width, height, context);
-  const wire = await context.newCDPSession(page);
-  page.drag = async (x, y, far, steps = 8, pause = 16) => {
-    await wire.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    for (let i = 1; i <= steps; i += 1) {
-      await wire.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - (far * i) / steps }] });
-      await page.waitForTimeout(pause);
-    }
-    await wire.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  };
-  page.zoom = (scale) => wire.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
-  page.done = () => context.close();
-  return page;
-}
-
 test('A finger moves one view, a short slow drag stays, and lists scroll by themselves', { timeout: 90000 }, async () => {
   const page = await phone(390, 844);
   await page.drag(200, 800, 20, 8, 60);
@@ -206,32 +189,3 @@ test('While zoomed in, the wheel and one finger are left to the browser', { time
   await settled(page, 'Musician');
   await page.done();
 });
-
-for (const [width, height] of [[844, 390], [683, 320], [375, 553]]) {
-  test(`In a ${width}x${height} window all of the street, Safety and FAQ can be reached`, { timeout: 90000 }, async () => {
-    const page = await phone(width, height);
-    // Swipes through the page and keeps, for each part, whether it was ever whole on screen at rest.
-    const seen = new Set(), parts = () => page.evaluate(() => {
-      const top = document.querySelector('.nav').offsetHeight - 1, on = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.top >= top && r.bottom <= innerHeight + 1; };
-      const list = [['street end', document.querySelector('.first .counter')], ...[...document.querySelectorAll('#sf-q button,#faq .fq-list button')].map((b) => [b.textContent, b])];
-      return list.filter(([, el]) => on(el)).map(([name]) => name);
-    });
-    const rest = () => page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? (window.stillFor || 0) + 1 : 0; return window.stillFor > 10; }, null, { timeout: 15000, polling: 60 });
-    const look = async () => { for (const name of await parts()) seen.add(name); };
-    await rest(); await look();
-    for (let i = 0; i < 4 && (await page.evaluate(() => window.viewNow())) !== 'Musician'; i += 1) { await page.drag(20, height - 30, 90); await page.waitForTimeout(200); await rest(); await look(); }
-    assert.equal(await page.evaluate(() => window.viewNow()), 'Musician');
-    assert.ok(seen.has('street end'), 'the bottom of the street shows');
-    await page.evaluate(() => document.querySelector('.nav a[href="#safety"]').click());
-    await page.waitForTimeout(400); await rest(); await look();
-    for (let i = 0; i < 24 && (await page.evaluate(() => window.viewNow())) !== 'pricing'; i += 1) {
-      const at = await page.evaluate(() => { const box = [...document.querySelectorAll('.fq-list')].find((l) => { const r = l.getBoundingClientRect(); return r.top < innerHeight - 60 && r.bottom > 140; }), r = box?.getBoundingClientRect(); return r ? { x: r.x + 40, y: Math.min(innerHeight, r.bottom) - 20 } : { x: 40, y: innerHeight - 30 }; });
-      await page.drag(at.x, at.y, 60); await page.waitForTimeout(200); await rest(); await look();
-    }
-    assert.equal(await page.evaluate(() => window.viewNow()), 'pricing');
-    const all = await page.evaluate(() => [...document.querySelectorAll('#sf-q button,#faq .fq-list button')].map((b) => b.textContent));
-    assert.deepEqual(all.filter((name) => !seen.has(name)), []);
-    assert.deepEqual(page.failed, []);
-    await page.done();
-  });
-}

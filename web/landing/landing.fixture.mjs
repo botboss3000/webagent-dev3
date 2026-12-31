@@ -1,5 +1,5 @@
 // What the landing page's browser tests share: a server for the page's own files, a browser, and open().
-// The tests are in two files, so each stays well inside the release's 240 s for one file.
+// The tests are in several files, so each stays well inside the release's 240 s for one file.
 import test from 'node:test';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -48,5 +48,22 @@ export async function open(width, height, context) {
         .map((slide) => slide.dataset.name + (slide.querySelector('.sl.min') ? ', minimized' : '')).join('+');
     };
   });
+  return page;
+}
+
+// A real finger: the browser makes the pointer events, and sends pointercancel only when it scrolls by itself.
+export async function phone(width, height) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true }), page = await open(width, height, context);
+  const wire = await context.newCDPSession(page);
+  page.drag = async (x, y, far, steps = 8, pause = 16) => {
+    await wire.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= steps; i += 1) {
+      await wire.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - (far * i) / steps }] });
+      await page.waitForTimeout(pause);
+    }
+    await wire.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  page.zoom = (scale) => wire.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
+  page.done = () => context.close();
   return page;
 }

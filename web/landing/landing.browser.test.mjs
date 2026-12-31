@@ -298,7 +298,9 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? (window.stillFor || 0) + 1 : 0; return window.stillFor > 5; }, null, { polling: 60 });
     const pick = async (name) => {
       await page.locator('.s-salon .plc').getByRole('button', { name }).click();
+      // The chat glides to its place: measure once it has stopped there.
       await page.waitForTimeout(700);
+      await page.waitForFunction(() => !document.querySelector('.s-salon .chat').getAnimations().length);
       return page.evaluate(() => {
         const box = (selector) => document.querySelector(selector).getBoundingClientRect();
         const [chat, site, bar] = ['.s-salon .chat', '.s-salon .mw', '.s-salon .adr'].map(box);

@@ -77,7 +77,9 @@ if(askf){
     if(top<list.scrollTop||top+b.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTo({top:top-list.clientHeight/2+b.offsetHeight/2,behavior:reduced()?'auto':'smooth'});
     if(focus)b.focus({preventScroll:true});
   };
-  qa.forEach((b,k)=>b.addEventListener('click',()=>pick(k)));
+  /* landing.js brings the answer on screen where it stands below the list */
+  const show=()=>box.dispatchEvent(new Event('picked'));
+  qa.forEach((b,k)=>b.addEventListener('click',()=>{pick(k);show()}));
   list.addEventListener('keydown',v=>{const k=qa.indexOf(document.activeElement),n={ArrowDown:k+1,ArrowUp:k-1,Home:0,End:qa.length-1}[v.key];if(n==null||k<0)return;v.preventDefault();v.stopPropagation();pick((n+qa.length)%qa.length,true)});
   inp.addEventListener('input',()=>{ev+=5});inp.addEventListener('focus',()=>{to=.35});inp.addEventListener('blur',()=>{to=0});
   askf.addEventListener('submit',v=>{
@@ -86,7 +88,7 @@ if(askf){
     let best=-1,score=0;KEY.forEach((k,i)=>{const n=(t.match(new RegExp(k.source,'g'))||[]).length;if(n>score){score=n;best=i}});
     if(best<0){note.textContent="That one isn't answered here yet. These are the questions people ask most.";return}
     note.textContent='This is the closest answer.';
-    pick(best);const c=$('#fq-a'+best);c.classList.remove('hit');void c.offsetWidth;c.classList.add('hit');
+    pick(best);const c=$('#fq-a'+best);c.classList.remove('hit');void c.offsetWidth;c.classList.add('hit');show();
   });
   const N=9;
   const blob=t=>{const q=Array.from({length:N},(_,i)=>{const a=i/N*TAU,r=31+Math.sin(t*1.3+i*2.1)*(1.6+e*7)+Math.sin(t*2.1-i*1.4)*(1+e*5);return[50+Math.cos(a)*r,50+Math.sin(a)*r]}),m=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2],s=m(q[N-1],q[0]);
