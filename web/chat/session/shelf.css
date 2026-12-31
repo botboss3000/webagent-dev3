@@ -15,6 +15,10 @@
   border-left: var(--border-width, 1px) solid var(--border);
 }
 
+/* A held finger opens the rows' and headings' own menus or nothing: no system callout or selection. */
+.chat-shelf { -webkit-touch-callout: none; }
+@media (pointer: coarse) { .chat-shelf-head { -webkit-user-select: none; user-select: none; } }
+
 .chat-shelf.is-contained { width: min(360px, 88%); }
 
 .chat-shelf-head {
@@ -72,6 +76,14 @@
   display: inline-flex;
   flex: none;
   color: var(--fg-3);
+}
+
+/* Two smaller lines while a changed star waits for the list to close. */
+.chat-shelf-filter.is-pending .chat-shelf-filter-label {
+  font-size: 12px;
+  line-height: 1.15;
+  text-align: left;
+  white-space: pre-line;
 }
 
 .chat-shelf-filter.is-filtered .chat-shelf-filter-icon {

@@ -394,11 +394,12 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   };
   const failed = (error) => host.querySelector('#chat-messages')?.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
   // The header lets the pointer through to the transcript under it, so the menu goes by position:
-  // any right-click or long press inside the header's area.
+  // any right-click or long press inside the header's area, but not in a session shelf lying over it.
   const head = host.querySelector('.chat-panel-head');
   const sessionLists = await loadChatConfig('chat-sessions.json', { agent: configAgent, profile });
   bindSessionMenu(host, {
     rowAt: (event) => {
+      if (event.target.closest?.('.chat-shelf, .chat-shelf-backdrop')) return null;
       const box = head.getBoundingClientRect();
       const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
       return inside ? head : null;

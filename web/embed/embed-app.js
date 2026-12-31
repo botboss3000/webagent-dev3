@@ -6,6 +6,7 @@
 import { brand } from '../shared-assets/brand/brand.js';
 import { mountChat } from '../chat/chat.js';
 import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHighlightRelease } from '../components/highlight-release/highlight-release.js';
 import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { mountWelcome, sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
@@ -23,6 +24,7 @@ import { isLiveRunStatus } from '../chat/core/run-status.js';
 import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
 import { carouselHost, makeCarousel } from '../components/carousel/carousel.js';
 
+installHighlightRelease();
 installSelectLists();
 installHoverTips();
 

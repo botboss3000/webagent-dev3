@@ -79,10 +79,10 @@ export function newSessionRows({ starred, rest }, { current, state, onPick, redr
   return [...starred.map(row), ...showMore(rest, state, 'menuitem', redraw), ...(state.more ? rest.map(row) : [])];
 }
 
-/** The heading's rows: Starred agents, then each agent with its handle and star. */
-export function filterRows({ starred, rest }, { chosen, saved, state, onPick, onChange, redraw }) {
+/** The heading's rows: Starred agents, then each agent with its handle and star. `stars` are the agents starred
+    now, which can differ from the rows they stand in until the list is opened again. */
+export function filterRows({ starred, rest }, { chosen, saved, stars, state, onPick, onChange, redraw }) {
   const shown = [...starred, ...(state.more ? rest : [])].map((agent) => agent.id);
-  const stars = new Set(starred.map((agent) => agent.id));
   const row = (agent) => {
     const line = document.createElement('div');
     line.className = 'chat-shelf-agent-row';

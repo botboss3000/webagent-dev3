@@ -85,14 +85,23 @@ try {
     const rowsAre = (ids) => page.waitForFunction((want) => [...document.querySelectorAll('.chat-shelf-row')].map((el) => el.dataset.id).join() === want, ids.join());
     const head = (key) => page.locator(`.chat-shelf-section-head[data-section="${key}"]`);
     const count = (key) => head(key).locator('.chat-shelf-section-count').innerText();
-    // A press where the control's middle is, after checking nothing covers it there.
+    // A press where the control's middle is, once it stands still and nothing covers it there.
     const press = async (locator, { hold = false } = {}) => {
       await locator.waitFor();
-      const at = await locator.evaluate((el) => {
+      const at = await locator.evaluate(async (el) => {
         el.scrollIntoView({ block: 'nearest' });
-        const box = el.getBoundingClientRect(), point = [box.x + box.width / 2, box.y + box.height / 2];
-        const top = document.elementFromPoint(...point);
-        return { point, reached: el.contains(top), size: [el.offsetWidth, el.offsetHeight] };
+        const look = () => {
+          const box = el.getBoundingClientRect(), point = [box.x + box.width / 2, box.y + box.height / 2];
+          return { point, reached: el.contains(document.elementFromPoint(...point)), size: [el.offsetWidth, el.offsetHeight] };
+        };
+        let now = look(), still = 0;
+        for (const start = performance.now(); still < 4 && performance.now() - start < 3000;) {
+          await new Promise(requestAnimationFrame);
+          const next = look();
+          still = next.reached && next.point.join() === now.point.join() ? still + 1 : 0;
+          now = next;
+        }
+        return now;
       });
       assert.ok(at.reached, 'the control is reachable: ' + locator);
       if (!hold) { if (touch) await page.touchscreen.tap(...at.point); else await page.mouse.click(...at.point); return at; }
@@ -111,21 +120,42 @@ try {
     // Only the starred agents' sessions, also when an unstarred one needs input.
     await rowsAre(['a1', 'b1', 'a2']);
     assert.equal(await head('needs_input').count(), 0);
-    assert.equal(await page.locator('.chat-shelf-filter-label').innerText(), 'Starred agents');
+    const heading = page.locator('.chat-shelf-filter');
+    assert.equal(await heading.innerText(), 'Agents');
+    // Off the rows and headings a right-click or long press does nothing, the browser's menu included.
+    assert.deepEqual(await page.evaluate(() => ['.chat-shelf-title', '.chat-shelf-list', '.chat-shelf-mode', '.chat-shelf-backdrop'].map((name) => {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      document.querySelector(name).dispatchEvent(event);
+      return event.defaultPrevented;
+    })), [true, true, true, true]);
+    assert.equal(await page.locator('.popover').count(), 0);
     await press(page.locator('.chat-shelf-filter'));
     await item('Beta').waitFor();
     assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show more']);
     await press(item('Show more'));
     assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show less', 'Gamma']);
-    // A star given here is the sidebar's, and brings the agent's sessions.
+    // A star given here is the sidebar's; nothing moves until the list is closed.
     const line = (id) => page.locator(`.chat-shelf-agent-row[data-agent-row="${id}"]`);
     const star = await press(line('gamma').locator('.is-star'));
     assert.ok(Math.min(...star.size) >= least, 'the star is large enough ' + star.size);
-    await rowsAre(['g1', 'a1', 'b1', 'a2']);
     await page.waitForFunction(() => puts.length === 1 && puts[0].starred.join() === 'alpha,beta,gamma');
     assert.deepEqual(await page.evaluate(() => sidebar.agentSidebar().starred), ['alpha', 'beta', 'gamma']);
+    assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show less', 'Gamma'], 'the agents keep their places');
+    assert.equal(await line('gamma').locator('.is-star').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await shown(), ['a1', 'b1', 'a2']);
+    assert.equal(await heading.innerText(), 'Reopen to\nupdate');
+    const label = await page.locator('.chat-shelf-filter-label').evaluate((el) => ({ size: parseFloat(getComputedStyle(el).fontSize), cut: el.scrollWidth > el.clientWidth, head: el.closest('.chat-shelf-head').offsetHeight, plain: document.querySelector('.chat-shelf-mode').offsetHeight }));
+    assert.ok(label.size < 16 && !label.cut && label.head <= label.plain + 20, 'the longer text fits: ' + JSON.stringify(label));
+    if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/pending-${touch ? 'phone' : 'desktop'}.png` });
+    await press(heading);
+    await closed();
+    assert.equal(await heading.innerText(), 'Agents');
+    await rowsAre(['g1', 'a1', 'b1', 'a2']);
+    await press(heading);
+    await item('Gamma').waitFor();
     assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Gamma'], 'nothing is left for Show more');
-    // Dragged above Alpha by its handle: the sidebar's order too.
+    // Dragged above Alpha by its handle, once the list stands still: the sidebar's order too.
+    await page.waitForFunction(() => document.querySelector('.popover.is-open')?.getAnimations().length === 0);
     const from = await line('gamma').locator('.is-handle').boundingBox(), to = await line('alpha').boundingBox();
     const path_ = [[from.x + from.width / 2, from.y + from.height / 2], [from.x + from.width / 2, to.y + to.height], [from.x + from.width / 2, to.y + 6]];
     if (touch) {
@@ -139,10 +169,21 @@ try {
     }
     await page.waitForFunction(() => puts.length === 2 && puts[1].order.join() === 'gamma,alpha,beta');
     assert.deepEqual(await names(), ['Starred agents', 'Gamma', 'Alpha', 'Beta']);
-    // A change made in the sidebar shows in the open list and in the rows.
+    // A change made in the sidebar shows as a star in the open list, and moves the agent once it closes.
     await page.evaluate(() => sidebar.changeAgentSidebar({ starred: ['alpha', 'beta'] }));
+    assert.deepEqual(await names(), ['Starred agents', 'Gamma', 'Alpha', 'Beta']);
+    assert.equal(await line('gamma').locator('.is-star').getAttribute('aria-pressed'), 'false');
+    await press(heading);
     await rowsAre(['a1', 'b1', 'a2']);
+    await closed();
+    await press(heading);
+    await item('Gamma').waitFor();
     assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show less', 'Gamma']);
+    // A star taken away and given back leaves nothing to update.
+    await press(line('beta').locator('.is-star'));
+    assert.equal(await heading.innerText(), 'Reopen to\nupdate');
+    await press(line('beta').locator('.is-star'));
+    assert.equal(await heading.innerText(), 'Agents');
     if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/agents-${touch ? 'phone' : 'desktop'}.png` });
     // A name shows that agent alone, until Starred agents is chosen again.
     await press(item('Beta'));

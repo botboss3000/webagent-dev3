@@ -194,6 +194,9 @@ const SPECIMENS = {
       <button type="button" class="btn btn-quiet btn-icon" aria-label="Round press">${icon('plus', 18)}</button>
       <button type="button" class="btn">Wide press</button>
     </div>`,
+  'highlight-release': `
+    <p>Highlight some of these words, then press the line below: the first press only takes the highlight away.</p>
+    <details><summary>Press me</summary>This opened, so the press was a real one.</details>`,
   'sidebar-button': `
     <button type="button" class="btn btn-quiet btn-icon" aria-label="Menu" title="Menu">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M9.5 3v18"/></svg>

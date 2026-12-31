@@ -118,6 +118,15 @@ it belongs to; a scroll elsewhere, such as a chat following a new message, leave
 open popover carries `data-over-popover`, so pressing it does not close the popover. `session-menu` and
 `control-popover-panel` are finished pieces built on it. Test: `web/components/popover/popover.browser.test.mjs`.
 
+## Highlighted text
+
+While text on a page is highlighted, the next click or tap only takes the highlight away: it presses,
+focuses and opens nothing. `installHighlightRelease` (`web/components/highlight-release/highlight-release.js`)
+does this for the app, the website chat and the browser extension's chat, so no
+control handles it itself. Dragging from plain text starts a new highlight, a double or triple click still
+selects, and scrolling keeps the highlight. Text fields and rich-text editors are left alone. Test:
+`web/components/highlight-release/highlight-release.browser.test.mjs`.
+
 ## Whose look a floating panel takes
 
 A panel on `<body>` sits outside the page or chat that opened it, so its opener names itself:

@@ -229,6 +229,13 @@ export const components = [
     group: 'behaviour',
   },
   {
+    id: 'highlight-release',
+    title: 'Highlight release',
+    summary: 'While text is highlighted, the next press only takes the highlight away and clicks nothing. Installed once per page.',
+    js: 'highlight-release/highlight-release.js',
+    group: 'behaviour',
+  },
+  {
     id: 'press',
     title: 'Press',
     summary: 'Android-style press: shrink and a fading tint on down, spring back and fade out on release, vibration on touch, cancel on drag-off.',

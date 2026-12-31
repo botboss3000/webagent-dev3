@@ -20,6 +20,7 @@ import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
 import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHighlightRelease } from '../components/highlight-release/highlight-release.js';
 import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { stampedModule } from './version.js';
@@ -881,6 +882,7 @@ async function boot() {
     history.replaceState(history.state, '', window.location.pathname + window.location.search + hash);
   }
   drawLucideIcons();
+  installHighlightRelease();
   void installPress();
   installSelectLists();
   installHoverTips();

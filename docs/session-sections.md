@@ -28,11 +28,13 @@ classification so both lists agree.
 ## Whose sessions the shelf shows
 
 The shelf lists the sessions of the agents starred in the sidebar; an unstarred agent's are left
-out, also when they need input. Its heading, **Starred agents**, opens the list of agents
+out, also when they need input. Its heading, **Agents** (or the one agent chosen), opens the list of agents
 (`shelf-agents.js`): the starred ones in sidebar order, the others under **Show more**, each with a
 drag handle and a star. Stars and order are the sidebar's own (`agentSidebar`,
 `changeAgentSidebar` and the `v3:agent-sidebar-changed` event in `web/shell/agent-sidebar.js`), so
-a change in either place shows in both. A name shows that agent alone until Starred agents is
+a change in either place shows in both. While the list is open a changed star is saved but moves no
+agent: the heading reads **Reopen to update**, and the list and the sessions follow the stars once it
+closes. A new order shows at once. A name shows that agent alone until **Starred agents** in the list is
 chosen or the shelf closes. The + button lists the same agents to start a session. With one usable
 agent there is no list and + starts a session at once. When no agent is starred the shelf says so.
 A website's shelf lists its own agent's sessions and has none of this.
@@ -67,7 +69,7 @@ or `without`, works for up to 10 seconds per call and answers `changed`, `failed
 page repeats it, naming the failed ones in `skip`, until nothing is left. The app's corner chat has the
 menu too, for its own agent's sessions. The Sessions page offers
 the same, except while a search or the flag filter hides part of the section. Websites have neither
-the menu nor the route.
+the menu nor the route. Anywhere else in the shelf a long press or right-click does nothing.
 
 ## Swiping a row
 

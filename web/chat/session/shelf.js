@@ -176,6 +176,9 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }
   // The agents as the sidebar sorts them, from the roster read last until this one's arrives.
   const sorted = () => sortAgents(agentChoices || lastRoster || [], savedAgents());
+  // The stars as they were when the heading's list opened: its rows keep their places until it closes.
+  let keptStars = null;
+  const starsChanged = () => keptStars !== null && [...keptStars].sort().join() !== sorted().starred.map((agent) => agent.id).sort().join();
   const severalAgents = () => supportsFilter && sorted().usable.length > 1;
   // Whose sessions are read: one agent's, or everybody's but the unstarred agents'.
   const scopeNow = () => (agentFilter === null ? { without: hiddenAgents(savedAgents()) } : { agent: agentFilter });
@@ -201,8 +204,11 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   /** Names whose sessions show; one usable agent leaves nothing to choose, so the name is plain text. */
   function syncHead() {
     const several = severalAgents();
-    filterButton.querySelector('.chat-shelf-filter-label').textContent = agentFilter === null ? 'Starred agents'
-      : sorted().usable.find((agent) => agent.id === agentFilter)?.name || agentFilter;
+    // A changed star moves nothing until the list closes, which the button says meanwhile.
+    const pending = starsChanged();
+    filterButton.classList.toggle('is-pending', pending);
+    filterButton.querySelector('.chat-shelf-filter-label').textContent = pending ? 'Reopen to\nupdate'
+      : agentFilter === null ? 'Agents' : sorted().usable.find((agent) => agent.id === agentFilter)?.name || agentFilter;
     filterButton.classList.toggle('is-filtered', agentFilter !== null);
     if (several && !filterButton.isConnected) title.replaceChildren(filterButton);
     else if (!several) title.textContent = 'Sessions';
@@ -292,6 +298,10 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; done(); return true; });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
+  // Off the rows and headings, which have menus of their own, a right-click or long press does nothing.
+  for (const part of [shelf, backdrop]) {
+    part.addEventListener('contextmenu', (event) => { if (!event.target.closest('input, textarea')) event.preventDefault(); });
+  }
   close.addEventListener('click', done);
 
   const showError = (error) => { status.textContent = error.message; list.prepend(status); };
@@ -570,15 +580,16 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   };
   const drawFilter = () => {
     if (!filterMenuBox) return;
-    fill(filterMenuBox, filterRows(sorted(), {
-      chosen: agentFilter, saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
+    const saved = savedAgents();
+    const now = sorted();
+    if (saved && (agentChoices || lastRoster)) keptStars ??= now.starred.map((agent) => agent.id);
+    const rows = keptStars ? sortAgents(agentChoices || lastRoster || [], { ...saved, starred: keptStars }) : now;
+    fill(filterMenuBox, filterRows(rows, {
+      chosen: agentFilter, stars: new Set(now.starred.map((agent) => agent.id)), saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
       onChange: (change) => sidebar?.changeAgentSidebar(change),
       onPick: (id) => {
-        filterMenu?.close();
-        if (agentFilter === id) return;
         agentFilter = id;
-        syncHead();
-        void load();
+        filterMenu?.close();
       },
     }));
     filterMenu?.place();
@@ -588,6 +599,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const menu = document.createElement('div');
     menu.className = 'chat-shelf-agents';
     menu.append(agentNote('Loading agents…'));
+    menu.addEventListener('contextmenu', (event) => event.preventDefault());
     mount(menu, openPopover({ anchor, content: menu, placement: 'below', width: 280, ...options, onClose: () => mount(null, null) }));
     if (!agentChoices && !lastRoster) {
       try { await loadChoices(); } catch (error) {
@@ -623,16 +635,28 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
 
   async function openFilter() {
     if (filterMenu) { filterMenu.close(); return; }
-    await openList(filterButton, { label: 'Agents', align: 'start' }, (box, popover) => { filterMenuBox = box; filterMenu = popover; }, drawFilter);
+    await openList(filterButton, { label: 'Agents', align: 'start' }, (box, popover) => {
+      filterMenuBox = box;
+      filterMenu = popover;
+      if (!box) showChoice();
+    }, drawFilter);
+  }
+  let hidden = '';
+  /** The heading's list closed: the heading and the rows take the stars and the agent chosen in it. */
+  function showChoice() {
+    keptStars = null;
+    if (open !== done) return;
+    syncHead();
+    if (hidden !== JSON.stringify(scopeNow())) void load();
   }
   // A star or a new order, made here or in the sidebar, shows in both.
-  let hidden = '';
   window.addEventListener('v3:agent-sidebar-changed', () => {
     if (!supportsFilter) return;
     syncHead();
     drawFilter();
     drawPicker();
-    if (agentFilter === null && hidden !== JSON.stringify(scopeNow())) void load();
+    // While the heading's list is open its choices wait for it to close.
+    if (!filterMenu && agentFilter === null && hidden !== JSON.stringify(scopeNow())) void load();
   }, { signal: rosterEvents.signal });
 
   // A new or changed agent joins an open shelf's filter and New session picker at once,
