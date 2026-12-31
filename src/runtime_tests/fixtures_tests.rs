@@ -374,7 +374,11 @@ pub(crate) async fn set_sharing(app: &App, policy: crate::shared_chat::SharedCha
 }
 
 /// [`set_sharing`] for any agent.
-async fn set_sharing_of(app: &App, agent: &str, policy: crate::shared_chat::SharedChatPolicy) {
+pub(crate) async fn set_sharing_of(
+    app: &App,
+    agent: &str,
+    policy: crate::shared_chat::SharedChatPolicy,
+) {
     let view = app.store.for_agent(agent).await.unwrap();
     let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
         .bind(agent)

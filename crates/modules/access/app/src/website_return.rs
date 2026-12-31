@@ -65,7 +65,10 @@ pub async fn page_for(
     };
     let live = app.store.live_access(user, agent).await?;
     let role = live.principal.role;
-    if !live.admitted() || role == access::Role::Administrator {
+    let new_here = role == access::Role::Guest
+        && !live.principal.test_account
+        && new_to(app, user, agent).await?;
+    if !(live.admitted() || new_here) || role == access::Role::Administrator {
         return Ok(None);
     }
     if !widget_state(app, &live.agent_owner_id, live.owner_tier.as_ref())
@@ -75,12 +78,21 @@ pub async fn page_for(
         return Ok(None);
     }
     if role == access::Role::Guest
-        && live.capability_level.id == "visitor"
+        && (new_here || live.capability_level.id == "visitor")
         && guest_target(app, agent, false).await?.is_none()
     {
         return Ok(None);
     }
     Ok(Some(page))
+}
+
+/// Whether nothing is recorded yet of `user` with `agent`: an invitation makes a guest who is in
+/// the chat only, and Connect then makes them the agent's visitor. Somebody blocked or removed has
+/// a record.
+async fn new_to(app: &App, user: &str, agent: &str) -> anyhow::Result<bool> {
+    let scoped = app.store.for_agent(agent).await?;
+    let repository = scoped.access_repository();
+    Ok(repository.agent_membership(user, agent).await?.is_none())
 }
 
 /// The owner's widget state from their effective `tier` (`None`: unreadable, never serves).

@@ -801,7 +801,8 @@ pub(super) async fn challenge_info(
     let user = identity["_user_id"].as_str().ok_or_else(denied)?;
     let config = allowed(&app, agent, doc["origin"].as_str().unwrap_or("")).await?;
     if config["revision"] != doc["revision"]
-        || !app.store.live_access(user, agent).await?.admitted()
+        || !(app.store.live_access(user, agent).await?.admitted()
+            || invited_guest_may_connect(&app, agent, &config, user).await?)
     {
         return Err(denied());
     }
@@ -832,10 +833,19 @@ pub(super) async fn authorize(
     let user = identity["_user_id"].as_str().ok_or_else(denied)?;
     let agent = doc["agent_id"].as_str().ok_or_else(denied)?;
     let config = allowed(&app, agent, doc["origin"].as_str().unwrap_or("")).await?;
-    if config["revision"] != doc["revision"]
-        || !app.store.live_access(user, agent).await?.admitted()
-    {
+    if config["revision"] != doc["revision"] {
         return Err(denied());
+    }
+    if !app.store.live_access(user, agent).await?.admitted() {
+        if !invited_guest_may_connect(&app, agent, &config, user).await? {
+            return Err(denied());
+        }
+        app.store
+            .set_agent_membership(user, agent, access::Relationship::Caller, 0)
+            .await?;
+        if !app.store.live_access(user, agent).await?.admitted() {
+            return Err(denied());
+        }
     }
     doc["user_id"] = json!(user);
     doc["generation"] = identity["generation"].clone();
@@ -1051,17 +1061,11 @@ async fn join_site_guest(
     config: &Value,
     account: &Value,
 ) -> std::result::Result<(), ApiError> {
-    let principal = access::Principal::from_account(account)?;
-    if principal.role != access::Role::Guest
-        || webagent_accounts::is_test_account(account)
-        || registration::mode(app).await? != "public_registered"
-    {
+    let user = account["user_id"].as_str().ok_or_else(unauthorized)?;
+    if !plain_guest(app, account).await? {
         return Err(unauthorized());
     }
-    let user = account["user_id"].as_str().ok_or_else(unauthorized)?;
-    let scoped = admin_agent_view(app, id).await?;
-    let repository = scoped.store.access_repository();
-    if repository.agent_membership(user, id).await?.is_none() {
+    if !has_membership(app, id, user).await? {
         if !takes_visitors(app, id, config).await? {
             return Err(unauthorized());
         }
@@ -1070,6 +1074,37 @@ async fn join_site_guest(
             .await?;
     }
     Ok(())
+}
+/// Whether `account` is a guest, no test account, while the app lets guests in.
+async fn plain_guest(app: &App, account: &Value) -> std::result::Result<bool, ApiError> {
+    let principal = access::Principal::from_account(account)?;
+    Ok(principal.role == access::Role::Guest
+        && !principal.test_account
+        && registration::mode(app).await? == "public_registered")
+}
+/// Whether anything is recorded of `user` with agent `id`: raised, blocked, left or removed too.
+async fn has_membership(app: &App, id: &str, user: &str) -> std::result::Result<bool, ApiError> {
+    let scoped = admin_agent_view(app, id).await?;
+    let repository = scoped.store.access_repository();
+    Ok(repository.agent_membership(user, id).await?.is_some())
+}
+/// Whether Connect in the website chat of agent `id` makes `user` its visitor. An invitation makes
+/// a guest who is in that chat only; they may go on under the rules of [`join_site_guest`]. This
+/// changes nothing: the Connect window asks it first, and [`authorize`] gives the membership.
+async fn invited_guest_may_connect(
+    app: &App,
+    id: &str,
+    config: &Value,
+    user: &str,
+) -> std::result::Result<bool, ApiError> {
+    let joined = app.store.shared_joined_by(user).await?;
+    if !joined.iter().any(|(_, _, agent, _)| agent == id) {
+        return Ok(false);
+    }
+    let account = app.store.account_by_id(user).await?.ok_or_else(denied)?;
+    Ok(plain_guest(app, &account).await?
+        && !has_membership(app, id, user).await?
+        && takes_visitors(app, id, config).await?)
 }
 /// Wrong redemptions (verifier or one-time code) after which a Connect attempt ends.
 const WRONG_REDEEMS_END: u64 = 3;
@@ -2492,6 +2527,152 @@ mod tests {
         let request = json!({"client_request_id":"late"});
         let (status, _) = of_visitor("POST", "/invitations".into(), request).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    /// A guest made by an invitation is in that chat only, until they press Connect on the website.
+    #[tokio::test]
+    async fn an_invited_guest_goes_on_at_the_website_as_the_same_guest() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let sharing = crate::shared_chat::SharedChatPolicy {
+            shareable: true,
+            help: false,
+        };
+        // Takes visitors on websites only: its own Share link is off.
+        crate::runtime_tests::admin_agent(&app, "site-agent").await;
+        let visitors = |on: bool| {
+            let app = app.clone();
+            async move {
+                let choice = json!({"visitor_access":on});
+                crate::runtime_tests::set_member_access(&app, "site-agent", choice).await;
+            }
+        };
+        visitors(true).await;
+        crate::runtime_tests::set_sharing_of(&app, "site-agent", sharing).await;
+        let site = "https://example.com";
+        let _ = config_put(
+            State(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("site-agent".into()),
+            Json(json!({"expected_revision":0,"config":{"enabled":true,
+                "allowed_origins":[site],"return_pages":["https://example.com/chat"]}})),
+        )
+        .await
+        .unwrap();
+        let body = Json(json!({"origin":site}));
+        let agent = Path("site-agent".into());
+        let visitor = guest(State(app.clone()), agent, None, widget_page(), body)
+            .await
+            .unwrap()
+            .0;
+        let bearer = ("bearer", visitor["token"].as_str().unwrap());
+        let chat = json!({"client_request_id":"one","title":"Mine"});
+        let (_, chat) = trial_call(&app, "POST", "/api/v3/sessions", bearer, chat).await;
+        let url = format!(
+            "/api/v3/sessions/{}/invitations",
+            chat["id"].as_str().unwrap()
+        );
+        let request = json!({"client_request_id":"link"});
+        let (status, link) = trial_call(&app, "POST", &url, bearer, request).await;
+        assert_eq!(status, StatusCode::OK, "{link}");
+
+        let new_guest = || async {
+            let account = app.store.create_guest_account().await.unwrap();
+            account["user_id"].as_str().unwrap().to_owned()
+        };
+        let connect = |user: String| {
+            let app = app.clone();
+            async move {
+                let verifier = "fixture-verifier-abcdefghijklmnopqrstuvwxyz-0123456789";
+                let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+                let cookie = trial_sign_in(&app, &user).await;
+                let ask = json!({"origin":site,"code_challenge":proof});
+                let url = "/api/v3/embed/site-agent/challenge";
+                let (_, asked) = trial_call(&app, "POST", url, ("", ""), ask).await;
+                let id = json!({"challenge_id":asked["challenge_id"]});
+                // The window's order: it reads what is asked first, which changes nothing.
+                let store = app.store.for_agent("site-agent").await.unwrap();
+                let row = || store.agent_membership(&user, "site-agent");
+                let before = row().await.unwrap();
+                let url = format!(
+                    "/api/v3/embed/challenges/{}",
+                    asked["challenge_id"].as_str().unwrap()
+                );
+                let (read, info) =
+                    trial_call(&app, "GET", &url, ("cookie", &cookie), Value::Null).await;
+                assert_eq!(row().await.unwrap(), before);
+                if read == StatusCode::OK {
+                    assert_eq!(
+                        (&info["agent"]["id"], &info["origin"]),
+                        (&json!("site-agent"), &json!(site))
+                    );
+                }
+                let url = "/api/v3/embed/authorize";
+                let (status, yes) = trial_call(&app, "POST", url, ("cookie", &cookie), id).await;
+                assert_eq!(read, status, "the window and Connect agree");
+                if status != StatusCode::OK {
+                    return (status, yes);
+                }
+                let code = json!({"challenge_id":asked["challenge_id"],
+                    "code_verifier":verifier,"redeem_code":yes["redeem_code"]});
+                trial_call(&app, "POST", "/api/v3/embed/redeem", ("", ""), code).await
+            }
+        };
+        let (ana, stranger) = (new_guest().await, new_guest().await);
+        let cookie = trial_sign_in(&app, &ana).await;
+        let open = json!({"token":link["token"],"client_request_id":"open"});
+        let url = "/api/v3/chat-invitations/redeem";
+        let (status, joined) = trial_call(&app, "POST", url, ("cookie", &cookie), open).await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        assert_eq!(joined["website"]["page"], "https://example.com/chat");
+        // Joining alone, or being some guest of the app, makes nobody a visitor of the agent.
+        let member = |user: String| {
+            let app = app.clone();
+            async move {
+                let store = app.store.for_agent("site-agent").await.unwrap();
+                store.agent_membership(&user, "site-agent").await
+            }
+        };
+        assert!(member(ana.clone()).await.unwrap().is_none());
+        assert_eq!(connect(stranger.clone()).await.0, StatusCode::FORBIDDEN);
+        assert!(member(stranger).await.unwrap().is_none());
+        // A test account's guest hears of no way back: a website's chat never takes it.
+        let tester = app
+            .store
+            .accounts_repository()
+            .create_test_guest_account(access::initial_guest_access())
+            .await
+            .unwrap();
+        let tester = tester["user_id"].as_str().unwrap();
+        let page = website_return::page_for(&app, tester, "site-agent", site).await;
+        assert_eq!(page.unwrap(), None);
+
+        // Nor while the agent takes no visitors.
+        visitors(false).await;
+        let page = website_return::page_for(&app, &ana, "site-agent", site).await;
+        assert_eq!(page.unwrap(), None);
+        assert_eq!(connect(ana.clone()).await.0, StatusCode::FORBIDDEN);
+        visitors(true).await;
+
+        let (status, signed) = connect(ana.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{signed}");
+        let user = &signed["user"];
+        assert_eq!(
+            (&user["user_id"], &user["is_guest"]),
+            (&json!(ana), &json!(true))
+        );
+        let row = member(ana.clone()).await.unwrap().unwrap();
+        assert_eq!(row["relationship"], "caller");
+
+        // Once blocked they hear of no way back, and Connect refuses them.
+        let revision = row["revision"].as_u64().unwrap();
+        let blocked = crate::access::Relationship::Revoked;
+        app.store
+            .set_agent_membership(&ana, "site-agent", blocked, revision)
+            .await
+            .unwrap();
+        let page = website_return::page_for(&app, &ana, "site-agent", site).await;
+        assert_eq!(page.unwrap(), None);
+        assert_eq!(connect(ana).await.0, StatusCode::FORBIDDEN);
     }
     /// A Plus account's widget keeps the widget's limits: no administrator routes, no settings
     /// changes, whatever the account's tier allows elsewhere.

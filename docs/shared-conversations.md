@@ -132,7 +132,8 @@ The return page opens with `#chat-connect` at its end: the loader takes that out
 
 - The website never gets the link or its token. The browser keeps which chat it was for an hour, on the app's own address
   (`web/shell/website-return.js`), and the Connect window tells the website's chat.
-- A guest goes on as the same guest, with the name they joined under. A browser keeps one guest per website: if somebody chatted there
+- A guest goes on as the same guest, with the name they joined under. An invitation puts a guest in that chat only; Connect makes
+  them a visitor of the agent too, where it takes visitors (`invited_guest_may_connect`), never somebody blocked or removed. A browser keeps one guest per website: if somebody chatted there
   before as another guest, those chats no longer open there after Connect. The card says so first when the browser keeps a guest.
 - The choice shows only when Connect would work for this person (`website_return::page_for`): the chat is on for websites, the
   website is still allowed and has a page, the owner's plan runs it, and the agent takes them. An administrator, or a guest

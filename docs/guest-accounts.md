@@ -31,8 +31,8 @@ guest keeps it, and its name changes only while it is still "Guest". Everywhere 
 used only when the guest then joins.
 
 A link made in a website's chat works the same way: it opens the app's join page, so the website's allowed addresses play no part in joining. Where the agent's
-owner set a return page, the guest may go on at the website as the same guest
-([shared-conversations.md](shared-conversations.md), "Back to the website"). Where the owner's
+owner set a return page, the guest may go on at the website as the same guest: Connect there gives them the agent's visitor
+membership ([shared-conversations.md](shared-conversations.md), "Back to the website"). Where the owner's
 plan has no public visitors, somebody without an account is asked to sign in there.
 
 A new guest id is a plain UUID like any account's (`create_guest`). Test personas are the exception:
