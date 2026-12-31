@@ -134,9 +134,15 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   Ask for help passes it on, Not now sends nothing. Staff see requests as alerts and refund in the shop;
   the agent lists none. The payment link opens nothing by itself: pressing it shows a short "Taking you to…" note
   that goes away (`checkout()`).
-- **Apartments:** a button in the chat's header, or Ask for help, brings Luis in. People write to each other in a
-  side shelf (`SH` in `landing.js`), not in the agent's chat. Afterwards Luis asks the agent for an early move-in application,
-  which appears as a new file in the Building files card. The shop has the same shelf.
+- **Apartments:** the chat's header has Share, Request help and People, as in the app ([shared-conversations.md](shared-conversations.md)), each with
+  its panel in a side shelf (`shelf()` in `landing.js`, with the app's words copied from `web/chat/sharing/`: a change there needs the
+  same change here). Request help explains that the chat is private and asks nobody until its button is pressed; then Luis joins, and the
+  People button comes up with the number of unread messages. Share makes a sample link that opens nothing; "Send it to Mia" lets a guest in, and the
+  message Mia asks for waits on a card only Bob, whose chat it is, can answer. People lists who is in the chat, with Remove. What people write
+  to each other stays out of the agent's chat. Played by itself, the demo asks for help, and afterwards Luis asks the agent for an early move-in application,
+  which appears as a new file in the Building files card. The shop has Request help and People too.
+- **Requests only staff can settle** (a tour, a call, a hike, an interview, a print order): the agent asks for a name and email and sends the staff
+  a message (`pass()`, the app's `staff_message_send`). It never says that somebody will answer, or when.
 - **Restaurant:** as Guest's AI, the guest's own assistant asks the host or uses a guest's tools directly, and booking a
   table waits on a card for the guest (Sam), who gets it as a link. Staff tools are refused. The card beside the chat
   names the ways in (A2A and MCP) and says they start switched off.
