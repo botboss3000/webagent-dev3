@@ -485,7 +485,7 @@
     },
     {
       "id": "browser-page-kept-state",
-      "hint": "Keeping something on the device for the Browser page? Test a return after leaving, a reload while it loads, a failed start, and two app windows open at once that both change it: neither may lose its own.",
+      "hint": "Changing what the Browser page keeps or opens? Test: two windows open that both change it, leave and come back, then reload, leave mid-load, failed start then Try again or Clear, and Clear while starting.",
       "moments": [
         "edit"
       ],
