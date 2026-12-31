@@ -122,7 +122,7 @@ try {
     // A chat an outside agent started names it as plain text, and the title keeps its place.
     const chip = page.locator('.chat-shelf-row[data-id="s2"] .srow-outside');
     assert.equal(await chip.innerText(), '<b>Claude</b> with a name of many many letters');
-    assert.equal(await chip.getAttribute('aria-label'), '<b>Claude</b> with a name of many many letters · Outside agent. The name is not verified.');
+    assert.equal(await chip.getAttribute('aria-label'), '<b>Claude</b> with a name of many many letters · Agent connection. The name is not verified.');
     const [chipWidth, titleWidth, lineWidth] = await page.locator('.chat-shelf-row[data-id="s2"] .srow-top').evaluate((line) => [line.querySelector('.srow-outside'), line.querySelector('.session-row-title-label'), line].map((el) => el.getBoundingClientRect().width));
     assert.ok(chipWidth > 0 && chipWidth <= lineWidth * 0.41 && titleWidth >= lineWidth * 0.4, `chip ${chipWidth}, title ${titleWidth}, line ${lineWidth}`);
     assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .srow-outside').isVisible(), false, 'no chip on the person\'s own chat');

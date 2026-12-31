@@ -1,6 +1,6 @@
-// Chat configurator rows in a real browser: in a real chat, a manager gets one row that opens the
-// Identity → Chat configurator page (no reload) and someone the overlay refuses gets none; in the mock
-// chat (data-chat-preview) the rows are Back to settings and Show a panel, whose list names every panel.
+// Chat designer row in a real browser: in a real chat, a manager gets one row that opens the agent's
+// Chat designer page (no reload) and someone the overlay refuses gets none; the Chat designer's own
+// sample chat (data-chat-preview) gets the same row.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -63,26 +63,19 @@ try {
     // Someone the overlay refuses: no row.
     window.manager = false;
     out.refused = await panelItem(context);
-    // The mock chat: Back to settings and Show a panel.
+    // The Chat designer's sample chat (a preview mount) shows the real chat's row.
+    window.manager = true;
     document.querySelector('[data-chat-mount]').dataset.chatPreview = '1';
-    const rows = await panelItem(context);
-    out.preview = rows.map((item) => item.querySelector('.chat-options-row-label').textContent);
-    out.value = rows[1].querySelector('.chat-options-row-value').textContent;
-    rows[1].click();
-    out.panels = [...host.querySelectorAll('.option-name')].map((item) => item.textContent);
+    out.sample = (await panelItem(context))?.querySelector('.chat-options-row-label').textContent;
     return out;
   });
-  assert.equal(result.label, 'Chat configurator');
-  assert.equal(result.hash, '#/agents/a/identity');
-  assert.equal(result.section, 'chat-configurator');
+  assert.equal(result.label, 'Chat designer');
+  assert.equal(result.hash, '#/agents/a/chat-designer');
+  assert.equal(result.section, null);
   assert.equal(result.hashes, 1, 'the app routes it without a reload');
   assert.equal(result.closed, 1, 'Chat options closes');
   assert.equal(result.refused, null);
-  assert.deepEqual(result.preview, ['Back to settings', 'Show a panel']);
-  assert.equal(result.value, 'None');
-  assert.deepEqual(result.panels, ['None', 'Tool approval', 'Messaging approval', 'Run waiting for someone else', 'Credential request',
-    'Site access request', 'Git access request', 'Git access removal', 'Agent question', 'Agent form', 'Host request', 'Sign-in panel',
-    'Run recovery', 'Failed run', 'Message not sent', 'Empty chat']);
+  assert.equal(result.sample, 'Chat designer');
   assert.deepEqual(errors, []);
   await page.close();
 } finally {

@@ -136,18 +136,19 @@
    saved-model `.list-item` wrapper, so match any element, not just `.list-row`. */
 .ac-model-config > :first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
 .ac-model-config > :last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
-/* display:block opts this label OUT of the shared `display:contents` stacked-row
-   promotion — here the label is a fixed-width form column, not a title+desc. */
-.ac-model-cfg-row > .list-text { display: block; flex: 0 0 116px; }
+/* The add-model rows are shared config rows (`.cfr-row`): the label and the narrow-width
+   wrapping come from config-rows.css; the control slot keeps its fields on the right. */
 .ac-model-cfg-control {
-  flex: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  min-width: 0;
   position: relative;   /* anchor for the overlaid auto-save check */
 }
-.ac-model-cfg-control > .ac-input { flex: 1; min-width: 0; }
+.ac-model-cfg-control > .ac-input { flex: 0 1 260px; min-width: 0; }
+/* Rows with several controls or help text (Runs on, Saved key) wrap them inside the slot. */
+.ac-model-cfg-several > .ac-model-cfg-control { flex-wrap: wrap; }
+.ac-model-cfg-several > .ac-model-cfg-control > .ac-hint { overflow-wrap: anywhere; }
 .ac-subscription-auth {
   display: flex;
   flex-direction: column;

@@ -28,6 +28,7 @@ import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
 import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
 import { paintNotificationCount, startNotificationCount } from './notification-count.js';
+import { createAgentNav } from './agent-nav.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -116,7 +117,10 @@ function applyCollapse() {
   const collapsed = localStorage.getItem(COLLAPSE_KEY) === 'collapsed';
   document.body.classList.toggle('sidebar-collapsed', collapsed);
   const button = document.getElementById('sidebar-toggle');
-  if (button) button.setAttribute('aria-expanded', String(!collapsed));
+  if (!button) return;
+  button.setAttribute('aria-expanded', String(!collapsed));
+  button.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  button.setAttribute('aria-label', button.title);
 }
 
 const CHAT_HIDDEN_KEY = 'webagent.web.chat-column';
@@ -331,11 +335,8 @@ function navGroup(title, items, { open, action, key = title } = {}) {
   return group;
 }
 
-function renderNav() {
-  const host = document.getElementById('sidebar-nav');
-  if (!host) return;
-  host.replaceChildren();
-
+/* The main menu; agent-nav.js swaps it for an agent's own pages while one is picked. */
+function drawApp(host) {
   if (state.me?.is_admin) {
     host.append(
       navGroup('Administrator', [
@@ -393,21 +394,36 @@ function renderNav() {
     { iconName: 'tag', label: 'Plans', href: '#/plans' },
     { iconName: 'bell', label: 'Notifications', href: '#/notifications' },
   ]));
-
-  markActive();
   paintNotificationCount();
 }
 
-function markActive() {
-  // An open conversation belongs to its page's link.
-  const route = state.route.replace(/^(\/notifications|\/admin\/messages)\/.*/, '$1');
-  for (const item of document.querySelectorAll('.nav-item')) {
-    const href = item.dataset.href || '';
-    const active = href.startsWith('#') && href.slice(1) === route;
-    item.classList.toggle('active', active);
-    if (active) item.setAttribute('aria-current', 'page');
-    else item.removeAttribute('aria-current');
-  }
+// A sidebar link opens its page. With the phone sidebar open, the link replaces the sidebar's
+// back entry, so one back press then returns to the page the sidebar was opened on. A main page
+// needs no ?main= (its address already names it): dropping a stale one makes the chosen page
+// the one the phone chat swipes back to. `stay` (an agent picked in the drawer) keeps the drawer
+// open on that agent's pages, and its back entry with it.
+let keepMenuOpen = false;
+function openFromSidebar(href, { stay = false } = {}) {
+  const url = new URL(window.location.href);
+  url.hash = href;
+  url.searchParams.delete('main');
+  keepMenuOpen = stay && Boolean(sidebarBack);
+  goTo(url.href, Boolean(sidebarBack), keepMenuOpen ? history.state : null);
+}
+
+const sidebarNavHost = document.getElementById('sidebar-nav');
+const nav = sidebarNavHost && createAgentNav(sidebarNavHost, {
+  agents: () => state.agents,
+  me: () => state.me,
+  drawApp,
+  navItem,
+  goTo: openFromSidebar,
+});
+
+function renderNav() {
+  if (!nav) return;
+  nav.draw();
+  nav.follow(state.route);
 }
 
 // A changed agent name or avatar is pushed into the loaded roster and repainted.
@@ -592,11 +608,12 @@ function phoneViewUrl(toChat) {
 // Moves to an address inside the app without reloading the document: a changed ?main= would
 // make location.assign load the page again, so history is written directly and the usual
 // hashchange is raised for the router and every other listener.
-function goTo(href, replace = false) {
+function goTo(href, replace = false, entryState = null) {
   const oldURL = window.location.href;
   // The new entry carries no back-claim marker (as location.replace would leave it), so the
-  // sidebar closing on the way does not step back over the page just chosen.
-  if (replace) history.replaceState(null, '', href);
+  // sidebar closing on the way does not step back over the page just chosen. A drawer that
+  // stays open passes its entry's state to keep its claim.
+  if (replace) history.replaceState(entryState, '', href);
   else history.pushState(null, '', href);
   window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }));
 }
@@ -729,7 +746,7 @@ async function renderRoute() {
   const previous = state.view;
   state.view = view;
   const sliding = Boolean(previous) && previous !== view && phoneNow() && !reducedMotion();
-  markActive();
+  nav?.follow(state.route);
   syncChatSwitch();
   // The chat page fills the panel edge to edge, so the shell drops its body padding there.
   document.body.classList.toggle('chat-route', state.route.startsWith('/chat'));
@@ -749,11 +766,11 @@ async function renderRoute() {
     if (!child.dataset.pageMount) { child.remove(); continue; }
     if (!leaving.includes(child)) child.hidden = true;
   }
-  document.getElementById('page-head-slot')?.replaceChildren();
   if (titleHost) titleHost.hidden = false;
   // Navigating closes the phone sidebar now, not once the page has loaded: a sidebar opened
-  // while a slow page loads stays open.
-  closeMenu();
+  // while a slow page loads stays open. An agent picked in the drawer keeps it open on its pages.
+  if (keepMenuOpen) keepMenuOpen = false;
+  else closeMenu();
   if (sliding) prepareSlide(view);
   try {
     const page = await resolvePage(state.route);
@@ -898,6 +915,7 @@ async function boot() {
     if (document.body.classList.contains('menu-open')) { closeMenu(); return; }
     placeDrawer();
     document.body.classList.add('menu-open');
+    nav?.drawerOpened();
     document.body.classList.remove('sidebar-collapsed');
     for (const button of document.querySelectorAll('.sidebar-button')) {
       button.setAttribute('aria-expanded', 'true');
@@ -1025,18 +1043,7 @@ async function boot() {
       },
     });
   }
-  sidebarNav?.addEventListener('click', (event) => {
-    const item = event.target.closest('.nav-item');
-    if (!item) return;
-    // With the phone sidebar open, the link replaces the sidebar's back entry, so one back
-    // press then returns to the page the sidebar was opened on.
-    // A main page needs no ?main= (its address already names it): dropping a stale one makes
-    // the chosen page the one the phone chat swipes back to.
-    const url = new URL(window.location.href);
-    url.hash = item.dataset.href || '';
-    url.searchParams.delete('main');
-    goTo(url.href, Boolean(sidebarBack));
-  });
+  // Sidebar links open through agent-nav.js (openFromSidebar).
   window.addEventListener('hashchange', renderRoute);
   // A back press goes to the surfaces that claim one before anything else: the router
   // never needs it, because a hash pop already arrives as a hashchange.
@@ -1162,7 +1169,7 @@ async function boot() {
   }
 
   // A signed-out visitor starts with the account section open, where signing in is offered.
-  if (signedOut) accountPanel?.open();
+  if (signedOut) accountPanel?.open({ immediate: true });
   renderNav();
   if (!signedOut) startNotificationCount(state.me);
   // A visitor's first send made a guest account: reread the account and agents and redraw the sidebar.

@@ -460,12 +460,12 @@ mod design_patch_tests {
         (
             "merge-patch.cases.json",
             include_str!("merge-patch.cases.json"),
-            "2f1e71b0d3709358f5b207f5c074ed678e6d84d4b68c829a4f907ac6a0d5a29c",
+            "149ca2032fb986ad5928babc7b84183807b0514b03d09c8450d13a200c0856ae",
         ),
         (
             "removed-controls.cases.json",
             include_str!("removed-controls.cases.json"),
-            "d75643e32cf1b1bb6aae53de17b2757fa7377f4b238f9bbd15b195e81a52cae8",
+            "f9b9cd84783c6bca68561a2885808a21b9f42c3488b164d7c64a20dcbb1ef7d9",
         ),
         (
             "designer-answers.json",
@@ -495,7 +495,7 @@ mod design_patch_tests {
     #[test]
     fn the_page_reads_the_same_shared_cases() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let page = root.join("web/pages/agent/identity/chat-designer");
+        let page = root.join("web/pages/agent/chat-designer");
         if !page.is_dir() {
             eprintln!("skipped: no checkout web/ beside this build");
             return;

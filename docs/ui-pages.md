@@ -1,7 +1,7 @@
 ---
 status: contract
 summary: How a main-panel page is added in web/ — files, the shell route, the page catalog, administrator pages and module pages.
-covers: web/page-catalog.json, crates/modules/webapp/host/ui_pages.rs, web/shell/page-assets.js
+covers: web/page-catalog.json, crates/modules/webapp/host/ui_pages.rs, web/shell/page-assets.js, web/shell/agent-nav.js
 ---
 
 # Main-panel pages — authoring conventions
@@ -22,7 +22,9 @@ The shell's hash router (`resolvePage` in `web/shell/shell.js`) names each page'
 for anyone else; any other route opens All sessions. `#/join/<token>`, a link to a shared chat, is not one of
 these: the shell shows `web/pages/join/join.js` before it starts
 ([shared-conversations.md](shared-conversations.md)). A new page needs its route there and its
-link in the sidebar.
+link in the sidebar. An agent's pages are listed in the sidebar from `web/pages/agent/catalog.json` by
+`web/shell/agent-nav.js` (picking an agent swaps the sidebar to a back row over its pages); a new agent
+page needs only its catalog entry.
 
 ## Layout
 

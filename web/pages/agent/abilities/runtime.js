@@ -1,5 +1,9 @@
-// Runtime card on the abilities page: per-level step, time and attempt limits, retry rules
-// and the repeat and tool guards. Empty fields use the built-in default shown as placeholder.
+// "Tool settings and runtime" card on the abilities page: per-level step, time and attempt limits, retry
+// rules and the repeat and tool guards, as the shared config rows. Empty fields use the built-in default
+// shown as placeholder. On the Abilities page it also holds the agent-wide tool result rows (tool-results.js)
+// and the attachment limits (the agent's chat settings), which wait in the page's draft.
+import { createConfigList, createTextRow, createToggleRow } from '../../../components/config-rows/config-rows.js';
+import { addToolResultRows } from './tool-results.js';
 
 const NUMBERS = [
   { key: 'max_steps', label: 'Steps per run', placeholder: 'No limit', min: 1 },
@@ -12,6 +16,11 @@ const RETRIES = [
 const GUARDS = [
   { key: 'repeat_guard', label: 'Repeat guard', hint: 'Off: repeated calls run with a warning.' },
   { key: 'critical_guard', label: 'Tool guard', hint: 'Off: risky calls run; the verdict is logged.' },
+];
+// The agent's own limits on what a chat may attach (chat-config chat_limits.attachments), up to the app's.
+const ATTACHMENTS = [
+  { key: 'max_file_size_mb', label: 'Largest attachment (MB)' },
+  { key: 'max_per_message', label: 'Files per message' },
 ];
 
 function el(tag, className, text) {
@@ -33,75 +42,77 @@ export function guardAbove(ladder, levelId, key) {
   return { on: true };
 }
 
-function numberField(spec, value) {
-  const label = el('label', 'v3-runtime-field');
-  label.dataset.draftKey = 'runtime/' + spec.key;
-  label.append(el('span', null, spec.label));
-  const input = el('input', 'ac-input');
-  input.type = 'number';
-  input.name = spec.key;
-  input.min = spec.min;
-  if (spec.max) input.max = spec.max;
-  input.placeholder = spec.placeholder;
-  input.value = value ?? '';
-  label.append(input);
-  return [label, () => (input.value === '' ? null : Number(input.value))];
+// A runtime row: marked by the page's draft as a whole row, its control named after the setting.
+function draftRow(made, key) {
+  Object.assign(made.row.dataset, { draftKey: 'runtime/' + key, draftFit: 'row' });
+  made.control.name = key;
+  return made;
+}
+
+/** A number row; returns its reader, null when empty. */
+function numberRow(list, spec, value) {
+  const { control } = draftRow(createTextRow(list, { title: spec.label, placeholder: spec.placeholder, short: true }), spec.key);
+  control.type = 'number';
+  control.min = spec.min;
+  if (spec.max) control.max = spec.max;
+  control.value = value ?? '';
+  return () => (control.value === '' ? null : Number(control.value));
+}
+
+// An attachment limit: the agent's own value, or empty for the app's. It is the same on every level and goes
+// to the chat settings' draft, not to the level.
+function attachmentRow(list, { key, label }, chat) {
+  const own = chat.own(key);
+  const most = own === null ? chat.effective(key) ?? 'No limit' : 'App’s limit';
+  const { row, control } = createTextRow(list, { title: label, placeholder: String(most), short: true,
+    value: own === null ? '' : String(own), hint: 'The same on every level, up to the app’s own limit.' });
+  Object.assign(row.dataset, { draftKey: 'chat/' + key, draftFit: 'row' });
+  control.name = key;
+  Object.assign(control, { type: 'number', min: 1, step: 1 });
+  control.addEventListener('change', event => {
+    event.stopPropagation();
+    const value = Math.floor(Number(control.value));
+    control.value = value >= 1 ? value : '';
+    chat.set(key, value >= 1 ? value : null);
+  });
 }
 
 // Builds the Runtime card for one capability level; save writes the level through the
 // capability-levels route and offers to carry a raise down to lower levels that kept the old value.
-// `changed()` runs after a drafted change, for what else on the page follows these settings.
-export function buildRuntimeCard({ data, levelId, scope, request, drafting = false, changed = () => {} }) {
+// `chat` (agent-models/chat-settings.js) and `results` (tool-results.js) add their rows when given.
+export function buildRuntimeCard({ data, levelId, scope, request, drafting = false, chat = null, results = null }) {
   const card = el('section', 'card ab-card v3-runtime-card');
-  card.append(el('h2', 'card-title', 'Runtime'));
+  card.append(el('h2', 'card-title', 'Tool settings and runtime'));
   card.append(el('p', 'card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them. The agent owner\'s plan can also limit steps and run time; the stricter applies. Run time does not count time waiting for a person, and continuing a run starts new steps and time.'));
   const runtime = data.capability_levels?.levels?.[levelId]?.runtime || {};
   const backup = runtime.model_backup || {};
+  const list = createConfigList(card, { label: 'Tool settings and runtime' });
   const readers = {};
-  for (const spec of NUMBERS) {
-    const [field, read] = numberField(spec, runtime[spec.key]);
-    readers[spec.key] = read;
-    card.append(field);
-  }
+  for (const spec of NUMBERS) readers[spec.key] = numberRow(list, spec, runtime[spec.key]);
   const backupReaders = {};
-  for (const spec of RETRIES) {
-    const [field, read] = numberField(spec, backup[spec.key]);
-    backupReaders[spec.key] = read;
-    card.append(field);
-  }
-  const delays = el('label', 'v3-runtime-field');
-  delays.dataset.draftKey = 'runtime/retry_delays_seconds';
-  delays.append(el('span', null, 'Retry delays (seconds, up to 120 each)'));
-  const delayInput = el('input', 'ac-input');
-  delayInput.name = 'retry_delays_seconds';
-  delayInput.placeholder = '2, 8';
-  delayInput.value = (backup.retry_delays_seconds || []).join(', ');
-  delays.append(delayInput);
-  card.append(delays);
+  for (const spec of RETRIES) backupReaders[spec.key] = numberRow(list, spec, backup[spec.key]);
+  const { control: delayInput } = draftRow(createTextRow(list, { title: 'Retry delays (seconds, up to 120 each)', placeholder: '2, 8',
+    short: true, value: (backup.retry_delays_seconds || []).join(', ') }), 'retry_delays_seconds');
   const guards = {};
   for (const spec of GUARDS) {
-    const label = el('label', 'v3-runtime-guard');
-    label.dataset.draftKey = 'runtime/' + spec.key;
-    const box = el('input');
-    box.type = 'checkbox';
-    box.name = spec.key;
     const own = runtime[spec.key];
     const above = guardAbove(data.capability_levels, levelId, spec.key);
     const fixed = Boolean(above.name) && above.on;
-    box.checked = fixed || (own ?? above.on);
-    box.disabled = fixed;
     const hint = !above.name ? spec.hint : fixed ? `Kept on by the ${above.name} level.`
-      : `The ${above.name} level switched it off. Tick it to keep it on for this level.`;
-    label.append(box, el('span', null, spec.label), el('small', null, hint));
+      : `The ${above.name} level switched it off. Switch it on to keep it on for this level.`;
+    const { control: box } = draftRow(createToggleRow(list, { title: spec.label, hint, value: fixed || (own ?? above.on), disabled: fixed }), spec.key);
     // Only a choice of this level's own is saved, not what it takes over from above.
     guards[spec.key] = () => (fixed || box.checked === own ? own : box.checked === above.on ? undefined : box.checked);
-    card.append(label);
   }
+  if (results) addToolResultRows(list, results);
+  if (chat) for (const spec of ATTACHMENTS) attachmentRow(list, spec, chat);
   const saveButton = el('button', 'btn btn-sm', 'Save runtime');
   saveButton.type = 'button';
   const notice = el('div', 'v3-runtime-notice');
   notice.setAttribute('role', 'status');
-  card.append(saveButton, notice);
+  const foot = el('div', 'v3-runtime-foot');
+  foot.append(saveButton, notice);
+  card.append(foot);
 
   const collect = () => {
     const next = {};
@@ -168,7 +179,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
       notice.textContent = '';
       const level = structuredClone(data.capability_levels.levels[levelId]);
       level.runtime = collect();
-      try { await put(levelId, level); changed(); } catch (error) { notice.textContent = 'Could not change: ' + error.message; }
+      try { await put(levelId, level); } catch (error) { notice.textContent = 'Could not change: ' + error.message; }
     });
   }
   return card;

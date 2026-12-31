@@ -12,7 +12,6 @@ const NO_LOOK = {
   'chat/controls/attach/attach.js': 'a hidden file field',
   'chat/core/approval-card.js': 'a hidden field for copying text',
   'chat/core/chat-action-panel.js': 'the notification area, which takes the look when it is applied',
-  'chat/preview/widget-preview.js': 'the website widget, a chat of its own',
   'components/session-menu/session-menu.js': 'a script element',
   'components/models/clipboard.js': 'a hidden field for copying text',
 };

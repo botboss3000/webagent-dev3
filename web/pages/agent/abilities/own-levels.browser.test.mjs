@@ -14,7 +14,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/') {
       res.setHeader('content-type', 'text/html');
-      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><body style="margin:0"><div id="host" class="v3-ability-tools"></div></body>');
+      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/pages/shared/abilities/ability-table.css"><body style="margin:0"><div id="host" class="v3-ability-tools"></div></body>');
       return;
     }
     const file = path.resolve(root, '.' + url.pathname);

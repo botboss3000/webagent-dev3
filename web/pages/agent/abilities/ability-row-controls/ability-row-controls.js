@@ -367,7 +367,7 @@ function _buildToolStateControl(toolMeta, opts) {
       out.push({ label: 'Suppress identical results', checkbox: true,
         checked: resultDeduplication, disabled: !canEdit || savingResultDeduplication,
         keepOpen: true, action: saveResultDeduplication });
-      out.push({ info: true, label: 'Uses the Identity policy. Every call executes and saves its original output; only successful exact repeats can become references. Does not grant permission or skip actions.' });
+      out.push({ info: true, label: 'Uses this agent’s tool result settings. Every call executes and saves its original output; only successful exact repeats can become references. Does not grant permission or skip actions.' });
     }
     const policies = toolMeta.advanced_policies;
     const policiesItem = advancedPolicyItem(policies, toolMeta.repeats, toolMeta.everyone);

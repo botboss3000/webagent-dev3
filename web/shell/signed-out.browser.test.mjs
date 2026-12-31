@@ -47,7 +47,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
-const ROUTES = ['/', '/app', '/app?tab=agents&agentView=identity&appView=files&agent=shared_default', '/app#/admin/dashboard', '/app?tab=automation'];
+const ROUTES = ['/', '/app', '/app?tab=agents&agentView=identity&appView=files&agent=shared_default', '/app#/agents/shared_default/dashboard', '/app#/admin/dashboard', '/app?tab=automation'];
 
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
   test(`signed out at ${viewport.name} width: sign-in screen only, no shell, no protected requests`, async () => {

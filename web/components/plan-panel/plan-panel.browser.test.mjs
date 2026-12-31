@@ -299,22 +299,24 @@ for (const width of WIDTHS) {
     const link = owner.page.getByRole('link', { name: 'Manage account' });
     assert.equal(await link.getAttribute('href'), '/app?tab=account&billing=buy');
     assert.equal(await owner.page.locator('.plan-actions').count(), 0);
-    assert.ok(!(await owner.page.locator('.dash-body').innerText()).includes('Profile page'));
+    assert.ok(!(await owner.page.locator('.dash-page > .grid').innerText()).includes('Profile page'));
     await look(owner, 'dashboard-owner', null); await owner.done();
 
     const off = await show((route) => (route === '/billing' ? OFF : dashboard(true)));
     assert.equal(await off.page.getByRole('link', { name: 'Manage account' }).count(), 0, 'nothing to buy, so no way to it');
-    assert.ok(!(await off.page.locator('.dash-body').innerText()).includes('$'));
+    assert.ok(!(await off.page.locator('.dash-page > .grid').innerText()).includes('$'));
     await look(off, 'dashboard-billing-off', null); await off.done();
 
     const other = await show(() => dashboard(false));
-    assert.ok(!(await other.page.locator('.dash-body').innerText()).includes(READY));
-    assert.deepEqual(other.asked, ['/agents/a1/dashboard'], "another viewer's billing is not read");
-    assert.ok(!(await other.page.locator('.dash-body').innerText()).includes('$'));
+    assert.ok(!(await other.page.locator('.dash-page > .grid').innerText()).includes(READY));
+    assert.deepEqual(other.asked.filter((route) => /billing/.test(route)), [], "another viewer's billing is not read");
+    assert.ok(!(await other.page.locator('.dash-page > .grid').innerText()).includes('$'));
     await look(other, 'dashboard-not-the-owner', null); await other.done();
 
-    const member = await show(() => ({ error: 'Only the owner may see this' }));
-    await member.page.getByText('Dashboard unavailable: Only the owner may see this').waitFor();
+    // A member is refused the figures (403) and sees the profile card alone, with no error.
+    const member = await show((route) => (route.endsWith('/dashboard') ? { error: 'Only the owner may see this' } : {}));
+    await member.page.locator('.dash-status:empty').waitFor({ state: 'attached' });
+    assert.equal(await member.page.getByText('Dashboard unavailable').count(), 0);
     assert.equal(await member.page.locator('.plan-panel').count(), 0);
     await member.done();
   });

@@ -54,6 +54,8 @@ async function open({ width = 1280, theme = 'light-mode', tier = 'free', offers 
   await page.goto(`${origin}/fixture?theme=${theme}`);
   if (tier === 'signed-out') await page.evaluate(() => { window.__webagentSignedOut = {}; document.addEventListener('shell:sidebar', () => { window.drawer = true; }); });
   await page.evaluate(async () => { const { start } = await import('/web/pages/plans/page.js'); await start(document.querySelector('.page-mount')); });
+  // The UI font arrives after the first paint (font-display: swap); measure with it in place.
+  await page.evaluate(async () => { document.body.offsetHeight; await document.fonts.ready; });
   return { page, asked, failed, touch, async close() { assert.deepEqual(failed, []); await context.close(); } };
 }
 const see = (page) => page.evaluate(() => {

@@ -3,7 +3,7 @@ title: "The settings matcher (designer-matcher.js)"
 status: wip
 summary: "The settings matcher (designer-matcher.js), a part of Designer agent"
 index: false
-covers: abilities/Core/designer/*, web/pages/agent/identity/chat-designer/designer-matcher.js
+covers: abilities/Core/designer/*, web/pages/agent/chat-designer/designer-matcher.js
 ---
 
 # The settings matcher (`designer-matcher.js`)
@@ -73,4 +73,4 @@ buttons are listed by the server's own rule (`controls::placed`); the cases in
 **Make with AI** stands beside Upload wherever the Chat designer offers the agent's images, while there is a Designer. It
 readies the message box for a picture ("Describe the picture", with what it is for already typed) and sends nothing by itself.
 The picture has a session of its own, with the task `picture`; "Change the look instead" goes back to the element's
-own. The avatar picker under Identity has no such message box, so it does not offer it.
+own. The picture picker on the Dashboard's profile card has no such message box, so it does not offer it.

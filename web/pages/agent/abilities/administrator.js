@@ -29,9 +29,9 @@ async function saveSettings({ ability, data, request, scope, status, settings, b
     throw new Error(message(error));
   }
 }
-// The control the page marks while its change waits for Save.
+// The row the page marks while its change waits for Save.
 const markable = (made, ability, key) => {
-  made.row.querySelector('.list-control, .cfr-field').dataset.draftKey = 'setting/' + ability.id + '/' + key;
+  Object.assign(made.row.dataset, { draftKey: 'setting/' + ability.id + '/' + key, draftFit: 'row' });
   return made;
 };
 // One revision covers a whole settings object: each change sends every value, and changes

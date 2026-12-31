@@ -111,6 +111,6 @@ page tests at phone and desktop width: signed out, signed in, guest cookie, seco
 
 - `crates/modules/outside_agents` (`webagent-outside-agents`): the rules without a database, in `src/{address,client,connection,fixed,request}.rs`.
 - `host-storage` there: the tables of section 4 and the live check (`store.rs`, `standing.rs`). `host` there: sign-in, tokens, visitors and lists (`consent.rs`, `clients.rs`, `tokens.rs`, `fixed.rs`, `visitor.rs`, `connections.rs`, `routes.rs`).
-- Web: `web/connect/`, `web/components/connected-agents/`, `web/pages/agent/abilities/outside-access.js`.
+- Web: `web/connect/`, `web/components/connected-agents/`, `web/pages/agent/connections/outside-access.js`.
 
 What each release changed: [releases.md](releases.md), rows A1 to A8.

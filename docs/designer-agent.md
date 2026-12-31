@@ -1,13 +1,13 @@
 ---
 status: wip
 summary: The Designer agent behind the Chat designer's message box. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch and audience (administrators by default, or everyone); the message box by the click (GET /designer with available and matcher, the lock, result line, Undo, chips), the page's settings matcher (sure, unsure, hand over; per-element list; scoring test), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
-covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/identity/chat-designer/designer-ask.js, web/pages/agent/identity/chat-designer/designer-matcher.js, web/pages/agent/identity/chat-designer/matcher-*.json, web/pages/agent/identity/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
+covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/chat-designer/designer-ask.js, web/pages/agent/chat-designer/designer-matcher.js, web/pages/agent/chat-designer/matcher-*.json, web/pages/agent/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
 ---
 
 # Designer agent
 
 The built-in agent `shared_designer`, owned by the platform owner (the owner of `shared_default`). It answers requests typed in the Chat
-designer's message box (`web/pages/agent/identity/chat-designer/`) about one clicked element of an agent the person
+designer's message box (`web/pages/agent/chat-designer/`) about one clicked element of an agent the person
 manages (the *designed agent*). It changes only the page's unsaved draft; Save stays with the person.
 
 Status: the server (broker task `designer-server`), the page (broker task `designer-page`) and the built-in agent
@@ -122,8 +122,8 @@ the administrator included, cannot read the session.
   `crates/modules/models/host/harness_bridge.rs`, docs/recovery-policy.md). The Designer-only rule that kept these
   chats off acknowledged routes was removed by user decision on 2026-12-26.
 - **One mode per task.** `task` is `element` (also when left out) or `picture`; anything else is refused. The session
-  starts in the Designer's mode of that name, set on the agent's Identity page (instructions) and Model page (its
-  model; blank is the default). Without that mode it uses the agent's default one, and the server logs it. A mode
+  starts in the Designer's mode of that name, set on the agent's Modes and Models page (Chat modes card: its
+  instructions and its model; blank is the default; the instructions also show under Abilities → Prompts). Without that mode it uses the agent's default one, and the server logs it. A mode
   brings no tools, permissions or limits of its own. The agent cannot change it, and message admission does not put
   it back to the default for people who may not choose modes, as it does in other chats.
 - **Nothing waits for an approval.** Nobody could answer one here. The route marks the session's mode record

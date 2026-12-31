@@ -36,3 +36,9 @@
 .grid-twelfths > * { grid-column: span var(--span, 4); }
 @container grid (max-width: 860px) { .grid-twelfths > * { grid-column: span max(6, var(--span, 4)); } }
 @container grid (max-width: 520px) { .grid-twelfths > * { grid-column: 1 / -1; } }
+
+/* Cards of different heights stacked in columns (as many as fit, --grid-min wide), each card under
+   the one above it in its column rather than in rows of equal height. */
+.grid-stacked { display: block; columns: var(--grid-min, 220px) var(--most); column-gap: var(--gap); }
+.grid-stacked > * { margin-bottom: var(--gap); break-inside: avoid; }
+.grid-stacked > :last-child { margin-bottom: 0; }

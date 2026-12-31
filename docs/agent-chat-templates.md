@@ -1,7 +1,7 @@
 ---
 status: living
-summary: Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live, their template-styled session bar in desktop and phone headers, their compact Session button in the widget header, and how a template is written into the new agent's web chat overlay
-covers: web/pages/new-agent/create-page.js, web/pages/new-agent/templates.js, web/pages/new-agent/templates/*, web/pages/agent/identity/page.js
+summary: Chat style templates on the Create agent page and the Chat designer — the Chat style picker (No template, WebAgent default, saved looks), where the template files live, their template-styled session bar in desktop and phone headers, their compact Session button in the widget header, and how a template is written into the new agent's web chat overlay
+covers: web/pages/new-agent/create-page.js, web/pages/new-agent/templates/*, web/pages/shared/chat-templates/templates.js
 ---
 
 # Chat style templates for new agents
@@ -19,25 +19,18 @@ chat:
 The template is applied through the existing overlay save described in
 [Web chat appearance and configuration](web-chat-config.md), so the same ownership check,
 validator, 64 KiB limit and contrast warnings apply. If that save fails the agent still exists
-and the page says the chat style was not applied; the look can then be set under
-Identity → Chat configurator. A copy of the full resolved app values is not used for WebAgent
+and the page says the chat style was not applied; the look can then be set on
+the agent's Chat designer page. A copy of the full resolved app values is not used for WebAgent
 default because the overlay validator refuses resolved-only keys.
 
 ## Changing an existing agent's style
 
-Identity → Profile (`web/pages/agent/identity/page.js`) has a **Chat style template** row for
-agents the caller can manage. Choosing an entry asks for confirmation, then replaces the
-agent's whole chat look: the current `web` overlay is reset (`DELETE …/chat-config/web`) and the
-template's overlay is saved onto it (`PATCH`, fenced by the returned revision). A template brings its own
-header and message-box layout. An agent whose controls were arranged by hand keeps that arrangement
-(it matches no template's; `pickStyle` in `chat-designer/arrangement.js`), and the website chat's layout
-and size always stay. No template and
-WebAgent default only reset it. The row always returns to "Choose a template…", because the
-agent's look can drift from the template once edited in the Chat configurator. The shared
-helpers are in `web/pages/new-agent/templates.js`.
-
-Identity → Chat designer offers the same templates above its sample chat (**Start with template**), as a draft: picking one
-replaces the draft by the same rule and redraws the sample (its Widget view takes the card's corners and
+The agent's **Chat designer** page (`web/pages/agent/chat-designer/`, `#/agents/<id>/chat-designer`)
+offers the same templates above its sample chat (**Start with template**). The shared helpers are in
+`web/pages/shared/chat-templates/templates.js`.
+Picking one is a draft: it replaces the whole draft with the template's look. A template brings its own
+header and message-box layout; an agent whose controls were arranged by hand keeps that arrangement
+(it matches no template's; `pickStyle` in `chat-designer/arrangement.js`). The draft redraws the sample (its Widget view takes the card's corners and
 shadow, as the real window does), each part's options can then change any of its values,
 and Save writes the result (docs/web-chat-config.md, "The Chat designer page").
 

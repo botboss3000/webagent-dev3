@@ -83,5 +83,5 @@ shift, panel radius/elevation/blur/alpha, inner scale, font, font size, hover sh
 and a `_shift` and `_color` row per group); shape rows take any layer, the rest `common` only.
 Whole looks `soft_panels` and `ocean` in `config/web/looks.json` are written in this shape.
 
-The Chat configurator page edits these groups through their setting rows (section "The Chat
-configurator page").
+The agent's Chat designer page edits these groups on its sample chat (section "The Chat designer
+page" in the-control-popover-panel-and-the.md).

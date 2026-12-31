@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { repeatText } from './page.js';
+import { repeatText } from './repeat-text.js';
 
 test('the tool-use line names only the repeat counts that happened', () => {
   assert.equal(repeatText({ held: 2, low: 0, asked: 1, approved: 1, declined: 0, expired: 1 }),

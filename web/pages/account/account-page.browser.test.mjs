@@ -251,8 +251,8 @@ for (const width of [PHONE, COMPUTER]) {
     assert.deepEqual((await p.shown())[1], ['Account', 'plan', 'own', 'connected']);
     assert.equal(await p.row('connected').locator('.account-state.is-warn').textContent(), '2 stopped');
     await p.toggle('connected'); await p.says('connected', 'Asks Helper (MCP)');
-    for (const text of ['claude.ai', 'last used just now', 'Uses the tools of Helper (MCP)', 'localhost (not checked)', 'not used yet', 'Asks an agent you cannot use now (A2A)',
-      'You stopped it. It can start nothing until you let it continue. Paused: this way in is switched off for you.', 'Paused: you cannot use this agent now.']) assert.ok((await body.textContent()).includes(text), text);
+    for (const text of ['claude.ai', 'Used just now', 'Uses Helper’s tools (MCP)', 'localhost (not checked)', 'Not used yet', 'Asks an agent you can’t use now (A2A)',
+      'You stopped it. Paused: switched off for you.', 'Paused: you can’t use this agent now.']) assert.ok((await body.textContent()).includes(text), text);
     assert.equal(await body.locator('b').count(), 0, 'a name is never markup');
     for (const light of [false, true]) {
       await p.page.evaluate((on) => document.body.classList.toggle('light-mode', on), light);
@@ -276,7 +276,7 @@ test('Connected agents: Cancel asks first, ends that one and leaves the others',
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(p.writes(), [], 'Enter keeps it');
   await press(); await dialog.getByRole('button', { name: 'Cancel connection' }).click();
-  await p.says('connected', 'Claude is cancelled. It can start nothing any more');
+  await p.says('connected', 'Claude is cancelled.');
   assert.deepEqual(p.writes().map((c) => [c.key, c.csrf]), [['DELETE /outside-connections/c1', 'token']]);
   assert.equal(await body.getByText('claude.ai').count(), 0);
   assert.equal(await body.getByRole('button', { name: /^Cancel: ChatGPT/ }).count(), 2);
@@ -292,7 +292,7 @@ test('Connected agents: one cancelled elsewhere meanwhile is gone from the list,
   assert.equal(await body.getByRole('button', { name: 'Cancel: Claude' }).count(), 1);
   p.state.broken = false;
   p.state.outside.connections.shift();
-  await cancel(); await p.says('connected', 'It changed meanwhile. This is the list now.');
+  await cancel(); await p.says('connected', 'It changed meanwhile.');
   assert.equal(await body.getByText('claude.ai').count(), 0);
   await p.done();
 });
@@ -313,12 +313,12 @@ for (const width of [PHONE, COMPUTER]) {
     const p = await open(width, { outside: { available: true, more: false, connections: [] } }), body = p.row('connected').locator('.account-body');
     await p.toggle('connected'); await p.says('connected', 'None yet.');
     await body.getByRole('button', { name: 'Create a token' }).click();
-    await p.says('connected', 'What the app does');
+    await p.says('connected', 'What it does');
     assert.equal(await body.locator('select[aria-label="Works for"], select').evaluateAll((all) => all.map((one) => one.value).includes(String(7 * 86400))), true, 'a week is preselected');
     await body.getByRole('button', { name: 'Create token' }).click();
-    await p.says('connected', 'Give the token a name first.');
+    await p.says('connected', 'Give it a name first.');
     assert.deepEqual(p.writes().filter((c) => c.key === 'POST /outside-tokens'), []);
-    await body.getByRole('textbox', { name: 'Name of the app' }).fill('Freebuff');
+    await body.getByRole('textbox', { name: 'App name' }).fill('Freebuff');
     await pick(p, 'Works for', 'Custom');
     await body.getByText('Hours', { exact: true }).waitFor();
     if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/token-form-${width}.png`, fullPage: true });
@@ -331,7 +331,7 @@ for (const width of [PHONE, COMPUTER]) {
     if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/token-made-${width}.png`, fullPage: true });
     await body.getByRole('button', { name: 'Done' }).click();
     await p.says('connected', 'By token');
-    await p.says('connected', /Cancels itself on .+ if it is not used before/);
+    await p.says('connected', / if unused/);
     assert.ok(!(await body.textContent()).includes('wat_'), 'never shown again');
     if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/token-list-${width}.png`, fullPage: true });
     await p.done();
@@ -342,11 +342,11 @@ test('Connected agents: an administrator confirms first, and forever has no end'
   const p = await open(PHONE, { reauth: true, outside: { available: true, more: false, connections: [] } }), body = p.row('connected').locator('.account-body');
   await p.toggle('connected'); await p.says('connected', 'None yet.');
   await body.getByRole('button', { name: 'Create a token' }).click();
-  await body.getByRole('textbox', { name: 'Name of the app' }).fill('Freebuff');
+  await body.getByRole('textbox', { name: 'App name' }).fill('Freebuff');
   await pick(p, 'Works for', 'Forever');
-  await p.says('connected', 'A token without an end date works until you cancel it');
+  await p.says('connected', 'works until you cancel it');
   await body.getByRole('button', { name: 'Create token' }).click();
-  await p.says('connected', 'Confirm it is you before you get a token.');
+  await p.says('connected', 'Confirm it is you first.');
   await body.locator('input[type=password]').fill('right');
   await body.getByRole('button', { name: 'Get the token' }).click();
   await p.says('connected', 'wat_shown_once');
@@ -382,7 +382,7 @@ test('Connected agents: empty, unreachable, and switched off by the administrato
   outside.connections = [{ ...outside.connections[0], paused: 'app_off' }];
   const off = await open(PHONE, { outside });
   assert.equal(await off.row('connected').locator('.account-state').textContent(), '1 connection');
-  await off.toggle('connected'); await off.says('connected', 'Paused: the administrator switched outside agents off.');
+  await off.toggle('connected'); await off.says('connected', 'Paused: switched off for the whole app.');
   assert.equal(await off.row('connected').getByRole('button', { name: 'Cancel: Claude' }).count(), 1, 'it can still be cancelled');
   await off.done();
 });

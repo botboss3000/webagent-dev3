@@ -1,7 +1,7 @@
 'use strict';
 // Time zone (Manage account): the zone agents use for today's date and the person's local time. The
 // browser fills it in until one is chosen here.
-import { button, form, help } from './parts.js';
+import { button, form, help } from '../shared/account-parts.js';
 
 export function mountTimeZone(host, page) {
   const here = Intl.DateTimeFormat().resolvedOptions().timeZone || '';

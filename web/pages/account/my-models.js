@@ -3,7 +3,7 @@
 // shared model table. Agents this user owns pick from these and from the Model Catalog.
 import { mountModelTable } from '../../components/models/model-table.js';
 import { createMyModelsAdapter } from '../../components/models/my-models-adapter.js';
-import { help, node } from './parts.js';
+import { help, node } from '../shared/account-parts.js';
 
 export function mountMyModels(host, request) {
   let disposed = false;

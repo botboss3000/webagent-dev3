@@ -1,5 +1,5 @@
 {
- "_about": "Merge-patch cases shared by the page (web/pages/agent/identity/chat-designer/designer-ask.test.mjs) and the server (designer_propose tests), so what the Designer validated is what the page shows. Whole replacement only when exactly one side is {\"$none\": true} and the other a light/dark pair; otherwise RFC 7396, and an object left empty is dropped.",
+ "_about": "Merge-patch cases shared by the page (web/pages/agent/chat-designer/designer-ask.test.mjs) and the server (designer_propose tests), so what the Designer validated is what the page shows. Whole replacement only when exactly one side is {\"$none\": true} and the other a light/dark pair; otherwise RFC 7396, and an object left empty is dropped.",
  "cases": [
   {
    "name": "one colour of a pair keeps the other",

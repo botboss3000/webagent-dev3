@@ -7,6 +7,8 @@
 //   installSelectLists()   // a page calls this once; every select on it, now or added later
 //   joinList(select)       // one select; returns {close}. With {onRefused(value)} a disabled option can
 //                          // still be reached and pressed: the value stays and the caller says why.
+//                          // With {action: {icon, label(words), run(value, button), closed()}} each
+//                          // row carries a small button at its end (ArrowRight presses the active one).
 //
 // A select with `multiple`, a `size` above 1 or data-native-list keeps the browser's own menu.
 // The styles load by themselves, so a page needs no stylesheet link.
@@ -40,7 +42,7 @@ function nameOf(input) {
   return label ? [...label.childNodes].filter(part => part !== input && !part.contains(input)).map(part => part.textContent).join(' ').trim() : '';
 }
 
-export function joinList(input, {onRefused} = {}) {
+export function joinList(input, {onRefused, action} = {}) {
   if (lists.has(input)) return lists.get(input);
   input.setAttribute('aria-haspopup', 'listbox');
   input.setAttribute('aria-expanded', 'false');
@@ -162,7 +164,20 @@ export function joinList(input, {onRefused} = {}) {
     rows = items().map((option, index) => {
       const parent = option.parentElement;
       if (parent !== group) { group = parent; if (parent.localName === 'optgroup') panel.append(node('ctl-select-group', parent.label)); }
-      const row = node('ctl-select-option', option.label || option.textContent);
+      const words = option.label || option.textContent;
+      const row = node('ctl-select-option', action ? '' : words);
+      if (action) {
+        // The row's own button (for example a preview); pressing it does not choose the option.
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.tabIndex = -1;
+        button.className = 'ctl-select-action';
+        button.innerHTML = action.icon;
+        button.setAttribute('aria-label', action.label(words));
+        button.addEventListener('click', event => { event.stopPropagation(); requestTouchVibration(event); action.run(option.value, button); });
+        row.classList.add('has-action');
+        row.append(node('ctl-select-words', words), button);
+      }
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(option.selected));
       row.id = panel.id + '-' + index;
@@ -196,6 +211,7 @@ export function joinList(input, {onRefused} = {}) {
     if (!panel) return;
     panel.remove();
     panel = null;
+    action?.closed?.();
     rows = [];
     unjoin();
     delete input.dataset.open;
@@ -244,6 +260,7 @@ export function joinList(input, {onRefused} = {}) {
       const step = event.key === 'ArrowDown' ? 1 : count - 1;
       for (let next = (Math.max(active, 0) + step) % count, tries = 0; tries < count; next = (next + step) % count, tries += 1) if (onRefused || !off(list[next])) { highlight(next); break; }
     } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (panel) choose(active); else open(); }
+    else if (event.key === 'ArrowRight' && panel && action) { event.preventDefault(); rows[active]?.querySelector('.ctl-select-action').click(); }
     else if (event.key === 'Tab') close();
     else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();

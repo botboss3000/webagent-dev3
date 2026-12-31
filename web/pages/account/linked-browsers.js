@@ -4,7 +4,7 @@
 // else's agent agrees to each site once; the server and the extension both refuse a site without that
 // agreement. Sites that wait for an answer come first.
 import { brand } from '../../shared-assets/brand/brand.js';
-import { day, heading, help, item, lately, rows, say, status } from './parts.js';
+import { day, heading, help, item, lately, rows, say, status } from '../shared/account-parts.js';
 
 export async function mountLinkedBrowsers(host, request) {
   let disposed = false;

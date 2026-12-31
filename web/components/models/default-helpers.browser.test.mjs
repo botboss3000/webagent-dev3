@@ -45,6 +45,12 @@ try{
    window.table=mountModelTable(document.getElementById('host'),{adapter,agentLocalRoster:true,fetchFn:async()=>new Response('{}')});
    await window.table.reload();
   });
+  // The add-model form rows (all but the model search row) are shared config rows, and the
+  // Display name help badge sits in its title like other config rows.
+  const rows=await page.evaluate(()=>[...document.querySelectorAll('.ac-model-config .ac-model-cfg-row:not(.ac-model-cfg-model)')]
+   .filter(r=>r.children.length).map(r=>r.classList.contains('cfr-row')&&!!r.querySelector(':scope > .list-control.ac-model-cfg-control')));
+  assert.ok(rows.length>=5&&rows.every(Boolean),label+': add-model rows use cfr-row and list-control');
+  assert.equal(await page.locator('.ac-model-config .list-title > .ac-field-tip').count()>0,true,label+': the Display name help sits in its title');
   // Choose the provider, give a key, pick the decision model and add it.
   await page.evaluate(()=>{const sel=[...document.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value==='deepseek'));
    sel.value='deepseek';sel.dispatchEvent(new Event('change'));

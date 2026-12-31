@@ -81,7 +81,7 @@ composer's `margin_px` (`[0, 8, 8, 8]` in `chat-footer.json`) leaves the same 8 
 numbers are fixed in the config, so a mount with different control sizes keeps the configured card
 radius. The
 widget keeps the plain frame but now has a 33 px clipped corner radius, so its content is clipped to rounded corners; the widget window still shows through the transparent surround. Agents override any of these per layout
-(Chat configurator frame rows; overlay keys `frame.<layer>.surface.*` and
+(the Chat designer's chat card and widget window options; overlay keys `frame.<layer>.surface.*` and
 `frame.<layer>.surround.background` / `.clip`).
 **The app follows the chat.** The sidebar, cards, pages and highlights take the colours of the
 agent open in the chat panel (the desktop column, or the phone's chat page). When a chat finishes

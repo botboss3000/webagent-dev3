@@ -1,7 +1,7 @@
 ---
 status: current
 summary: Connections of outside agents: the steps, the check on every request, visitors, switches, limits, cancel
-covers: crates/modules/outside_agents/host/src/find.rs, crates/modules/outside_agents/host/src/icon.rs, crates/modules/outside_agents/host/src/card.rs, crates/modules/storage/src/agent_short_names.rs, web/pages/agent/identity/short-name.js, crates/modules/outside_agents/host/src/connections.rs, crates/modules/outside_agents/host/src/tokens.rs, crates/modules/outside_agents/host/src/visitor.rs, crates/modules/access/src/outside_access.rs, web/pages/agent/abilities/outside-access.js
+covers: crates/modules/outside_agents/host/src/find.rs, crates/modules/outside_agents/host/src/icon.rs, crates/modules/outside_agents/host/src/card.rs, crates/modules/storage/src/agent_short_names.rs, web/pages/agent/dashboard/short-name.js, crates/modules/outside_agents/host/src/connections.rs, crates/modules/outside_agents/host/src/tokens.rs, crates/modules/outside_agents/host/src/visitor.rs, crates/modules/access/src/outside_access.rs, web/pages/agent/connections/outside-access.js
 ---
 
 # Design, part ACCESS: connections, visitors and the switches
@@ -97,7 +97,7 @@ Hidden chats (`designer_hidden`, `module_silent`) stay out of every session tool
 **Allowed when** registration is open **and** the Visitor level has this way on **and** the agent takes app visitors: Visitors chosen under Members and access, and the shared link on with an owner's plan that allows
 public visitors, or the app's own agent. The last three are exactly `guest_target(app, agent, true)` (`crates/modules/access/app/src/guest_rules.rs`; the consent page asks `guest_target_of`, the same rule on the store alone). A suspended owner and the Designer agent take none. Because it is the same rule,
 `membership_from` (`crates/modules/access/src/membership.rs`) already gives such a guest the Visitor level: **no membership is written**, and turning visitors off
-pauses these connections at the next call. An agent that takes visitors only through its website widget does not take outside-agent visitors; the Abilities card says which setting to change (8.2).
+pauses these connections at the next call. An agent that takes visitors only through its website widget does not take outside-agent visitors; the Connections card says which setting to change (8.2).
 
 `POST visitor {"request":"…","line":null}`: Origin check; `app.gate`; the rule above; then one of two paths.
 
@@ -135,26 +135,26 @@ pub struct OutsideAccess { pub a2a: bool, pub mcp_agent: bool, pub mcp_tools: bo
 - New custom levels copy another level at `web/pages/agent/members/levels.js`; the server forces the field off for a level id that did not exist, so the rule does not depend on the page.
 - An administrator is not a level of its own. On each agent an administrator has the level that agent gives them (Operator on agents they own). Administrator tools need that level's `mcp_tools` switch.
 
-### 8.2 Card on the Abilities page
-`web/pages/agent/abilities/outside-access.js`, after the Runtime card, for people who manage the agent, for the level chosen on the page.
+### 8.2 Card on the Connections and sharing page
+The **Connections** card (`web/pages/agent/connections/outside-access.js`), after Shared conversations on the agent's Connections and sharing page (`#/agents/<id>/connections`), for people who manage the agent, for the level chosen in the page's save pill.
 A switch is drafted until Save like the rest (`draft.js` names each change and sends the field only once a way is on). There is no card for the Designer agent.
 
-- **Switches**, all off at first: **Ask this agent (MCP)**, **Ask this agent (A2A)**, **Use this agent's tools directly (MCP)**. The last one carries a warning: the assistant chooses the tools itself, also those that
-  change or send things, and can read what they read. For Operator, when the owner and the reader are administrators, it adds that administrators' tools are included.
-- **Tool guard line**, for all three ways, following the page as it is edited. On: critical tools always ask the person first. Off: they are treated like any other tool and in Auto mode nothing asks first; the line names what switched it off: this
-  level, a level above it, or the agent's Task Progress setting. The card never changes that setting. A guard counts as `RuntimeLimits::meet` counts it.
-- **Visitor level**: "Anyone who has a link can use this agent without an account, within the guest limits.", or what has to be allowed first when visitors are not let in (the same check as Continue as visitor, without the level switch).
+- **Switches** (Ways to connect), all off at first: **Ask this agent (MCP)**, **Ask this agent (A2A)**, **Use its tools (MCP)**. The last one carries a warning: the assistant picks and runs the tools itself, also to
+  change or send things; only for people you trust. For Operator, when the owner and the reader are administrators, it adds that administrators' tools are included.
+- **Tool guard warning**, shown only while the guard is off for the level: "Critical tools run without asking" at this level, on this agent (its Task Progress setting) or "(set on <level above>)", with a **Change** link to the Abilities page. The card never changes that setting. A guard counts as `RuntimeLimits::meet` counts it.
+- **Visitor level**: "Works without an account.", or, while visitors are not let in, "Visitors can't connect yet. Let them in under Members and access." with a link to that page.
   While the agent takes no visitors, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
-- **App-wide switch off**: the card stays, says so, and says that an administrator changes it under App → All Settings. Meanwhile a way can be switched off but not on, and no address is shown.
-- **How people connect**: the same at every level. *Common WebAgent link* (`/mcp`) with the switch **Can be found by name**, off at first and drafted until Save like the others. *This agent's own link* (`/a/{short name}/mcp`), with its short name and a link to Identity, Profile, where it is changed; the A2A address is listed too while that way is on. When no way is on for the level, the block says that its people cannot connect; when both MCP ways are on, that the person chooses on the connect page. Each address has a Copy button, under the address at phone width.
+- **App-wide switch off**: the card stays and says "Switched off for the whole app.", with a link to All Settings for an administrator and "Ask an administrator." for anyone else. Meanwhile a way can be switched off but not on, and no address is shown.
+- **Links, all levels**: *This agent (MCP)* (`/a/{short name}/mcp`), *This agent (A2A)* while that way is on, and *Any agent in this app (MCP)* (`/mcp`), with the switch **Can be found by name**, off at first and drafted until Save like the others. The short name is changed on the Dashboard's profile card. When no way is on for the level, the block says "Turn on a connection above first.". Each address has a Copy button, under the address at phone width.
+- **Connected now, all levels**: the connections list (section 10) of everyone connected to this agent, the same at every level; its Cancel and Create a token act at once, apart from the draft.
 
 The page's main read (`GET /agents/{id}/abilities`) carries what the card needs besides the level:
 `outside_agents: {enabled, addresses: {common, mcp, a2a} | null, short_name, findable, visitors, can_switch, administrator_tools}` (`crates/modules/outside_agents/host/src/card.rs`); `addresses` is null without a public https origin.
 
-Members have **Connect your assistant** (`connect-assistant.js`) with the agent's own links on its **Permissions & Actions** page, only while their own level has a way on and the app-wide switch is on.
+Members have the card **Connect your assistant** (`buildConnectCard` in `web/pages/agent/abilities/connect-assistant.js`) with the agent's own links on its **Permissions & Actions** page, only while their own level has a way on and the app-wide switch is on. While nothing is open to them the card is titled **Connected assistants** and shows only while they have a connection.
 Its data is `outside_access: {addresses}` in `GET /agents/{id}/access-summary`: only the ways open to that person, absent when nothing is open.
 
-**Short name** (Identity, Profile, `web/pages/agent/identity/short-name.js`): the page says while the person types whether a name is free, and asks before saving, because the old links stop at once, the shared chat link included, and everyone connected through them has to connect again.
+**Short name** (the Dashboard's profile card, `web/pages/agent/dashboard/short-name.js`): the page says while the person types whether a name is free, and asks before saving, because the old links stop at once, the shared chat link included, and everyone connected through them has to connect again.
 
 ### 8.3 App-wide switch and plan rule
 `outside_agents.enabled` in `config/access/policy.json`, false at first; an administrator changes it in All Settings (`access.outside_agents.enabled`). The limits of the section are read from the same file and are not offered there;
@@ -186,7 +186,7 @@ Body size (2 MB) and the 30-second body timeout already cover all routes; regist
 
 Built (A7): `crates/modules/outside_agents/host/src/connections.rs`.
 
-- **Manage account, "Connected agents"**: the component `web/components/connected-agents/`, also on the agent's own pages ([tokens.md](tokens.md), section 4), as a row in the group Account of `account-page.js`. Each entry: name, host, "(not checked)" when self-registered, way in words with the agent's name, connected, last used, ends on, **Cancel**. Paused entries say why (outside agents off, way off for the level, no access to the agent; in the last case the agent has no name in the list).
+- **Manage account, "Connected agents"**: the component `web/components/connected-agents/`, also on the agent's own pages ([tokens.md](tokens.md), section 4), as a row in the group Account of `account-page.js`. Its list is headed "Account connections" there and "Agent connections" on an agent's page. Each entry: name; host with "(not checked)" when self-registered, or "By token"; then "way · whose" (the way in words with the agent's name, left out on the agent's own page; whose only for a person who manages the agent); then "Used <ago>" or "Not used yet" · "ends <date>[, or <date> if unused]" or "no end date"; **Cancel**. Paused entries say why, shortly ("Paused: switched off for the whole app.", switched off for the level, can't use the agent now; in the last case the agent has no name in the list).
   Left out for guests, and while outside agents are switched off and none is connected.
 - A client the person stopped ([handover.md](handover.md), Stop) says so and has **Let it continue**, which uses the route of the chat in which Stop was pressed. It lets go every connection of that client with that agent.
 - `GET` answers `{available, more, connections}` with the open and paused ones only, newest first, 100 at most (`more` says that there are older ones). Reading the list checks each one, so one whose basis is gone ends here too.

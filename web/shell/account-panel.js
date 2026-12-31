@@ -12,6 +12,8 @@ const THEMES = [
   { value: 'dark', label: 'Dark', iconName: 'moon' },
   { value: 'system', label: 'System', iconName: 'monitor' },
 ];
+// How long the section takes to shrink closed (shell.css, .account-panel transition).
+const CLOSE_MS = 260;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -103,7 +105,6 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
   manage.insertAdjacentHTML('beforeend', icon('user', 15));
   manage.append('Manage Account');
 
-  const themeLabel = element('span', 'account-panel-label', 'Theme');
   const themes = element('div', 'account-theme');
   themes.setAttribute('role', 'group');
   themes.setAttribute('aria-label', 'Theme');
@@ -140,21 +141,17 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
       if (reason) window.__webagentSignedOutReason = true;
     } catch {}
   }
-  items.append(
-    manage,
-    element('div', 'account-panel-divider'),
-    themeLabel,
-    themes,
-    element('div', 'account-panel-divider'),
-    feedbackButton,
-    shutoff,
-    signOut,
-  );
+  items.append(manage, themes, feedbackButton, shutoff, signOut);
   const feedback = feedbackForm(() => {
     feedback.form.hidden = true;
     items.hidden = false;
   });
-  host.replaceChildren(items, feedback.form);
+  // The clip lets the grid row grow from nothing to the body's height (shell.css).
+  const clip = element('div', 'account-panel-clip');
+  const body = element('div', 'account-panel-body');
+  body.append(items, feedback.form);
+  clip.append(body);
+  host.replaceChildren(clip);
 
   let shutoffOn = false;
   const syncTheme = () => {
@@ -182,22 +179,38 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     }
   }
 
+  // Closing shrinks the section, inert at once, and hides it once the shrink has played.
+  let shown = false;
+  let closing = 0;
   function close() {
-    if (host.hidden) return;
-    host.hidden = true;
-    feedback.reset();
+    if (!shown) return;
+    shown = false;
     trigger.setAttribute('aria-expanded', 'false');
+    host.classList.remove('is-open');
+    host.inert = true;
+    closing = setTimeout(() => {
+      host.hidden = true;
+      feedback.reset();
+    }, CLOSE_MS);
   }
 
-  function open() {
+  // `immediate` shows it open at once, without the grow.
+  function open({ immediate = false } = {}) {
+    if (shown) return;
+    shown = true;
+    clearTimeout(closing);
     beforeOpen?.();
     syncTheme();
     host.hidden = false;
+    host.inert = false;
+    // Lay the closed state out first, so adding .is-open plays the grow.
+    if (!immediate) void host.offsetHeight;
+    host.classList.add('is-open');
     trigger.setAttribute('aria-expanded', 'true');
     void refresh();
   }
 
-  trigger.addEventListener('click', () => (host.hidden ? open() : close()));
+  trigger.addEventListener('click', () => (shown ? close() : open()));
   manage.addEventListener('click', () => {
     close();
     window.location.hash = '#/account';

@@ -1,7 +1,7 @@
 'use strict';
 // The one row everything inside an ability is built from: the ability list's own (icon tile, name over
 // one line of text, figure, control), for its tools, skills, settings and connections alike. The list
-// holding them has the class `ab-rows`; its look is in ability-table.css.
+// holding them has the class `ab-rows`; its look is in web/pages/shared/abilities/ability-table.css.
 import { buildConfigRow, buildStateFlag } from './ability-row-controls/ability-row-controls.js';
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 // Inline (lucide sticky-note and wrench): ability pages are built after the page's one icon pass.
@@ -39,13 +39,9 @@ export function blockRow({ icon, name, desc, content }) {
   return row;
 }
 
-/** Gives setting rows (web/components/config-rows) the icon, and opens the ones with a hint to all of it. */
+/** Gives setting rows (web/components/config-rows) the icon; their hint shows in full by itself. */
 export function dressSettings(rows, icon = SETTING_ICON) {
-  for (const row of rows) {
-    if (row.querySelector(':scope > .ab-row-icon')) continue;
-    if (row.querySelector(':scope > .list-text > .list-hint')) makeRowExpandable(row, { icon });
-    else addTile(row, icon);
-  }
+  for (const row of rows) if (!row.querySelector(':scope > .ab-row-icon')) addTile(row, icon);
 }
 
 // Every row opens the same way: a press anywhere but its control shows the whole of its

@@ -73,7 +73,7 @@ export function mountOutsideChat({ composer, band, list, sessionId, request, can
       if (!agent) return;
       if (!name) {
         styles();
-        name = agent.name || 'the outside agent';
+        name = agent.name || 'the agent connection';
         direct = agent.way === 'mcp_tools';
         if (direct) {
           line = Object.assign(document.createElement('p'), { className: 'outside-line', textContent: `${name} reads this with its next step.` });

@@ -195,17 +195,14 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.match(await contextCard.locator('.chat-options-row').innerText(), /Context[\s\S]*40,000\/200,000/, 'the row shows the sample total');
       assert.ok(await contextCard.locator('.context-legend-row').count() >= 5, 'the opened view lists the sample layout');
 
-      // The Chat configurator card draws the sample chat's two rows and its panel list, all local.
+      // The Chat designer card draws the row a manager sees; pressing it goes nowhere.
       const chatConfigCard = page.locator('.spl-detail-body .gallery-card[data-component="chat-configurator"]');
-      assert.deepEqual(await chatConfigCard.locator('.chat-options-row-label').allInnerTexts(), ['Back to settings', 'Show a panel']);
+      assert.deepEqual(await chatConfigCard.locator('.chat-options-row-label').allInnerTexts(), ['Chat designer']);
       const pageUrl = page.url();
       const askedNow = [];
       page.on('request', (request) => { if (request.url().includes('/api/')) askedNow.push(request.url()); });
       await contextCard.locator('.chat-options-row').evaluate((node) => node.click());
-      await chatConfigCard.locator('.chat-options-row').nth(1).evaluate((node) => node.click());
-      assert.equal(await chatConfigCard.locator('.chat-options-list button').count(), 16, 'Show a panel lists every sample panel');
-      await chatConfigCard.locator('.chat-options-list button[data-choice="approval"]').evaluate((node) => node.click());
-      assert.match(await chatConfigCard.locator('.chat-options-row').nth(1).innerText(), /Tool approval/, 'picking a panel is local');
+      await chatConfigCard.locator('.chat-options-row').evaluate((node) => node.click());
       await page.waitForTimeout(150);
       assert.deepEqual(askedNow, [], 'pressing the samples asks the server nothing');
       assert.equal(page.url(), pageUrl, 'pressing the samples stays on the page');

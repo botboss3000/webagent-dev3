@@ -1,5 +1,5 @@
 {
-  "_about": "Removed-control cases shared by the page (web/pages/agent/identity/chat-designer/designer-ask.test.mjs) and the server (controls.rs tests), so the two rules cannot drift apart. Each side is {profile: {file: resolved document}}; removed is <group>.<id>, sorted.",
+  "_about": "Removed-control cases shared by the page (web/pages/agent/chat-designer/designer-ask.test.mjs) and the server (controls.rs tests), so the two rules cannot drift apart. Each side is {profile: {file: resolved document}}; removed is <group>.<id>, sorted.",
   "cases": [
     {"name": "taking undo off your messages, while 'undo' is a string in another list",
      "before": {"desktop": {"chat-messages.json": {"gutters": {"user": {"order": ["undo"]}}}, "chat-footer.json": {"fonts": ["undo"]}}},

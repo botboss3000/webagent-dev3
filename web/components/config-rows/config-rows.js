@@ -24,16 +24,17 @@ const node = (tag, className = '', text = '') => {
   return element;
 };
 
-/** The bordered list a group of rows lives in; plain places the rows directly on the caller's stage. */
+/** The bordered list a group of rows lives in (its dividers inset from the edges, config-rows.css);
+ *  plain places the rows directly on the caller's stage. */
 export function createConfigList(host, {label = '', plain = false} = {}) {
-  const list = node('div', plain ? 'cfr-stage' : 'list');
+  const list = node('div', plain ? 'cfr-stage' : 'list cfr-list');
   if (label) list.setAttribute('aria-label', label);
   host.append(list);
   return list;
 }
 
-/* Row shell: title (with optional help badge) on the left, the control on the right;
-   the hint drops to its own line. Stacked rows put the field under the title. */
+/* Row shell: title (with optional help badge) and its hint under it on the left, the control
+   on the right. Stacked rows put the field under the title. */
 function shell(list, {title, hint, tip, stacked = false, hover = true}) {
   const row = node('div', 'list-row cfr-row' + (stacked ? ' cfr-stacked' : '') + (hover ? '' : ' cfr-no-hover'));
   const label = node('div', 'list-text cfr-label');
@@ -84,11 +85,12 @@ export function createToggleRow(list, {title, hint, tip, hover = true, value = f
   return {row, control: toggle.input, getValue: toggle.getValue, setValue: toggle.setValue, setDisabled: toggle.setDisabled};
 }
 
-/** A dropdown row; options are [value, label] pairs. With colourPair, the 'custom' option
- *  shows a light and a dark colour input beside the dropdown and the value is then that
- *  {light, dark} pair of hex colours (the web chat's `colour` settings). */
+/** A dropdown row; options are [value, label] pairs (or {group, options}). With colourPair, the
+ *  'custom' option shows a light and a dark colour input beside the dropdown and the value is then
+ *  that {light, dark} pair of hex colours (the web chat's `colour` settings). action puts a button
+ *  on each row of the open list (createSelect). */
 export function createSelectRow(list, {title, hint, tip, hover = true, options = [], value = '', colourPair = false, disabled = false,
-  key, form, onSave, draft} = {}) {
+  action, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   const isPair = next => colourPair && next != null && typeof next === 'object';
@@ -99,7 +101,7 @@ export function createSelectRow(list, {title, hint, tip, hover = true, options =
     current = next;
     commit(next, previous, setValue);
   };
-  const select = createSelect({label: title, options, value: isPair(value) ? 'custom' : value, disabled, onChange: next => {
+  const select = createSelect({label: title, options, value: isPair(value) ? 'custom' : value, disabled, action, onChange: next => {
     if (!pair) return save(next);
     pair.hidden = next !== 'custom';
     // "custom" saves once a colour is picked.
@@ -134,9 +136,10 @@ export function createSelectRow(list, {title, hint, tip, hover = true, options =
     setDisabled: off => { select.setDisabled(off); if (pair) { light.disabled = off; dark.disabled = off; } }};
 }
 
-/** A one-line text row; saves when the field is left, or 700 ms after typing stops. */
+/** A one-line text row; saves when the field is left, or 700 ms after typing stops. short draws
+ *  the field at the narrow width a number takes, for a short value. */
 export function createTextRow(list, {title, hint, tip, value = '', placeholder = '', maxLength, disabled = false,
-  stacked = false, hover = true, key, form, onSave, draft} = {}) {
+  stacked = false, short = false, hover = true, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   let saved = value;
@@ -156,6 +159,7 @@ export function createTextRow(list, {title, hint, tip, value = '', placeholder =
       timer = setTimeout(flush, 700);
     },
     onChange: () => { if (!form) flush(); }});
+  field.element.classList.toggle('cfr-short', short);
   control.append(field.element);
   if (form && key) form.set(key, value, true);
   return {row, control: field.input, getValue: field.getValue,

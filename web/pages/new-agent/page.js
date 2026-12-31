@@ -16,7 +16,7 @@ export function render(host) {
   outer.append(frame);
   host.append(outer);
   void mountPageAssets(frame, import.meta.url, {
-    css: ['../agent/agents.css', '../../components/config-rows/config-rows.css', '../../components/config-controls/config-controls.css'],
+    css: ['../shared/agents.css', '../../components/config-rows/config-rows.css', '../../components/config-controls/config-controls.css'],
   });
   renderCreateAgent(frame, api, {
     onCreated: (created) => {

@@ -23,7 +23,8 @@ for (const phone of [false, true]) {
       await page.waitForFunction(() => document.querySelector('.bubble-row-other'));
       const sides = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.bubble-row')].map((item) => { const box = item.querySelector('.bubble').getBoundingClientRect(); return [item.dataset.publicId, { left: box.left, right: innerWidth - box.right }]; })));
       assert.ok(sides.m1.right < sides.m1.left, 'the reader\'s own on the right');
-      assert.ok(sides.m2.left <= sides.m2.right, 'somebody else\'s on the left');
+      // A long one may fill the row, so it is judged by its start: at the left edge, as the reader's own end at the right.
+      assert.ok(sides.m2.left <= sides.m1.right && sides.m2.left < sides.m1.left, 'somebody else\'s on the left');
       assert.equal(await at('m1').locator('.bubble-writer').count(), 0);
       assert.equal(await at('m2').locator('.bubble-writer').textContent(), 'Bo <b>Berg</b> (guest)');
       // Undo is for one's own message.

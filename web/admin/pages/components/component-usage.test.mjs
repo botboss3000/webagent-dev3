@@ -31,9 +31,9 @@ test('class names count where they are written, not as words or variables', () =
 });
 
 test('places are named as people know them, chat first', () => {
-  const places = placesOf(['/web/pages/agent/model/page.js', '/web/components/models/model-table.js', '/web/chat/chat.js', '/web/admin/pages/user-policies/page.js']);
+  const places = placesOf(['/web/pages/agent/agent-models/page.js', '/web/components/models/model-table.js', '/web/chat/chat.js', '/web/admin/pages/user-policies/page.js']);
   assert.deepEqual(places.map(({ name, href }) => [name, href]), [
-    ['Chat', '#/chat'], ['Agent settings: Model', ''], ['User policies', '#/admin/user-policies'], ['Other components', '']]);
+    ['Chat', '#/chat'], ['Agent settings: Agent models', ''], ['User policies', '#/admin/user-policies'], ['Other components', '']]);
 });
 
 test('the gallery lists exactly the component folders on disk', async () => {
@@ -72,7 +72,7 @@ test('no file still names the row styles List replaced', async () => {
 // The shared field, menu rows and search box, and the places that keep a field of their own (docs/ui-components.md, "Fields").
 const OWN_FIELDS = ['landing/', 'setup/', 'shell/sign-in/', 'browser-extension/', 'chat/lab/', 'chat/controls/', 'admin/pages/file-manager/',
   'components/config-controls/', 'components/search-field/', 'components/expanding-composer/', 'components/control-popover-panel/',
-  'pages/agent/model/compaction-slider.css', 'components/models/model-table.css'];
+  'pages/agent/agent-models/compaction-slider.css', 'components/models/model-table.css'];
 
 test('no page draws a text field or a menu of its own', async () => {
   const found = [];

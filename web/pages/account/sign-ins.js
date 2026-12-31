@@ -3,7 +3,7 @@
 // lasts, and signing out one browser or all the others.
 import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
 import { createSelectRow } from '../../components/config-rows/config-rows.js';
-import { actions, button, day, item, lately, rows, say, status } from './parts.js';
+import { actions, button, day, item, lately, rows, say, status } from '../shared/account-parts.js';
 
 const BROWSERS = [[/Edg(e|A|iOS)?\//, 'Edge'], [/OPR\//, 'Opera'], [/SamsungBrowser\//, 'Samsung Internet'], [/Firefox\/|FxiOS\//, 'Firefox'], [/Chrome\/|CriOS\//, 'Chrome'], [/Safari\//, 'Safari']];
 const SYSTEMS = [[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/CrOS/, 'ChromeOS'], [/Mac OS X|Macintosh/, 'Mac'], [/Linux|X11/, 'Linux']];

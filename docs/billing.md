@@ -303,7 +303,7 @@ A success is billing's own answer. A refusal has `error` and `message`:
   it charges and the call is allowed.
 - `web/components/plan-panel/plan-panel.browser.test.mjs`: every state of the Plan panel, the way to the payment page and
   back, the Dashboard, and that guests and members get none; on a phone and a computer.
-- `web/pages/agent/model/owner-catalog.browser.test.mjs`: prices, locked catalog models and the first step.
+- `web/pages/agent/agent-models/owner-catalog.browser.test.mjs`: prices, locked catalog models and the first step.
 - `web/admin/pages/model-catalog/billing.browser.test.mjs`, `web/admin/pages/users/users-billing.browser.test.mjs`: the administrator's pages,
   with and without billing, on a phone and a computer, light and dark.
 - `src/access_moved_tests/plus_tier.rs`: two grants together, the administrator's switch, the routes.

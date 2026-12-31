@@ -1,7 +1,7 @@
 ---
 status: living
-summary: Agent instructions - the profile prompt made from the agent's name, short name and description, and the prompt slots: the Instructions section on the agent's Identity page, kept versions with compare and restore, who may delete history, and the New agent field.
-covers: crates/modules/storage/host/src/agent_profile.rs, crates/modules/storage/host/src/prompt_versions.rs, crates/modules/storage/host/src/prompt_slots.rs, crates/modules/storage/host/src/own_skills.rs, crates/store-host/src/store.rs, src/api/ability_admin.rs, web/pages/agent/identity/instructions.js, web/pages/agent/abilities/prompts.js, web/pages/new-agent/create-page.js
+summary: Agent instructions - the profile prompt made from the agent's name, short name and description, and the prompt slots: the Prompts page of the agent's Abilities, kept versions with compare and restore, who may delete history, and the New agent field.
+covers: crates/modules/storage/host/src/agent_profile.rs, crates/modules/storage/host/src/prompt_versions.rs, crates/modules/storage/host/src/prompt_slots.rs, crates/modules/storage/host/src/own_skills.rs, crates/store-host/src/store.rs, src/api/ability_admin.rs, web/pages/agent/abilities/prompts.js, web/pages/agent/abilities/prompt-versions.js, web/pages/agent/abilities/prompt-names.js, web/pages/new-agent/create-page.js
 ---
 
 # Agent instructions
@@ -22,17 +22,19 @@ Description: <description>
 
 It is made from the agent's record at each model call (`agent_profile.rs`, `instruction_slots`) and never
 saved, so a new name, short name or description applies to the next reply. An empty description
-leaves its line out. It is edited under **Identity → Profile**. The Abilities page shows it first under
+leaves its line out. It is edited on the **Dashboard's profile card**. The Abilities page shows it read-only under
 **Prompts**, with a link to those fields; `GET /api/v3/agents/{id}/slots` returns it as `profile` beside
 `slots`. Its slot name `__profile__` is reserved. An agent connected over MCP reads the same facts
 in its greeting ([protocols.md](outside-agents/protocols.md), sections 4 and 5).
 
 ## Editing
 
-- **Identity → Instructions** (managers): the main text is the slot `identity` (created on the
-  first save), other slots are listed below it. A locked slot is read-only on the page.
-- **Abilities → Prompts** (managers): lists the slots read-only and adds a new one; it waits in
-  the page's draft until Save.
+- **Abilities → Prompts** (managers): New prompt slot first, then the profile, then Main
+  instructions (the slot `identity`, created on the first save) and the other slots. Each prompt
+  opens to an editable field with **History** under it (compare, bring a version back into the
+  field, Delete old versions); a locked slot is read-only. Edits, new prompts and the chat modes'
+  instructions and per-turn guidance (under "Modes and per turn guidance") wait in the page's
+  draft until Save.
 - **New agent**: an optional "What should this agent do?" field is saved as `identity` right
   after the agent is created.
 - Agent tools: `edit_agent_prompt` (Agent Management) and `edit_own_prompt` (Self-Editing)
@@ -60,7 +62,7 @@ Every writer of `agent_prompts` (store-host `upsert_prompt_slot_receipted`, stor
 | --- | --- | --- |
 | `GET /api/v3/agents/{id}/slots/{name}/versions` | managers | newest first: `seq`, `revision`, `author`, `via`, `saved_at`, `preview` (first line, 120 characters); deletion markers `deleted: true` with `note` |
 | `GET …/versions/{seq}` | managers | the full text |
-| `POST …/versions/{seq}/restore {expected_revision}` | managers | saves that text through the ordinary fenced save, so a restore is a new version and can be undone; a locked slot refuses (409) |
+| `POST …/versions/{seq}/restore {expected_revision}` | managers | saves that text through the ordinary fenced save, so a restore is a new version and can be undone; a locked slot refuses (409). The page does not call it: it puts the version's text back into the field, and Save sends the ordinary `PUT` |
 | `DELETE …/versions` | the agent's owner or an administrator | removes every kept version, leaves a marker "History deleted: N versions" with who did it, logs it; the current text stays; a locked slot refuses |
 
 These routes are HTTP-only for a signed-in person: agent browser and widget credentials have no

@@ -29,12 +29,12 @@ gets no message.
 
 - No tool may be left on "ask first": outside the built-in Auto mode such a call waits for a person, and nobody is there.
 - No writing tools, and `set_execution_mode` is off.
-- The texts below are copies. When a live text changes (agent page, Identity, Modes), change it here in the same piece of
+- The texts below are copies. When a live text changes (the agent's Abilities → Prompts or its Modes and Models page), change it here in the same piece of
   work.
 
 ## Its own model for one mode
 
-No code is needed. On the agent's Model page add the model to its list, choose it for the mode in the Modes section, and
+No code is needed. On the agent's Modes and Models page add the model to its list, choose it for the mode in the Chat modes card, and
 save. A blank choice follows the default. The effort belongs to the model's entry in that list, not to the mode. The broker
 records the model of the mode the chat really ran in. First candidate: `dispute`.
 

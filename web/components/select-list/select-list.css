@@ -5,6 +5,14 @@ select[data-open] { border-color: var(--accent); }
 .ctl-select-panel[data-placement="above"] { border-radius: var(--ctl-select-radius-l, 6px) var(--ctl-select-radius-r, 6px) var(--ctl-select-join-r, 0) var(--ctl-select-join-l, 0); transform-origin: bottom; }
 .ctl-select-panel-sm { font-size: 12px; }
 .ctl-select-option { padding: 6px 9px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-tap-highlight-color: transparent; }
+/* A row with its own button at the end (joinList's action): the words take the room left. */
+.ctl-select-option.has-action { display: flex; align-items: center; gap: 8px; padding-block: 2px; }
+.ctl-select-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ctl-select-action { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 26px; height: 26px; margin-right: -5px; padding: 0 5px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-3); font: inherit; font-size: 11px; cursor: pointer; }
+.ctl-select-action:hover,
+.ctl-select-action[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.ctl-select-action[aria-busy="true"] { opacity: .6; }
+@media (pointer: coarse) { .ctl-select-action { min-width: 40px; height: 40px; } }
 .ctl-select-group { padding: 6px 9px 2px; color: var(--fg-3); font-size: 11px; font-weight: 600; }
 .ctl-select-option[aria-selected="true"] { font-weight: 600; }
 /* The option rows at the list's far end follow its rounded corners, inset by the padding. */

@@ -132,7 +132,7 @@ statement per call or per model call, and a crashed run's counts are lost. Older
 the repeat columns added with zeros when they open.
 
 `GET /agents/{id}/tool-use` returns the caller's own lifetime rows, each with `repeats`
-(`held`, `low`, `asked`, `approved`, `declined`, `expired`), for the page's Tool use section
+(`held`, `low`, `asked`, `approved`, `declined`, `expired`), for the page's Tool use card
 and the Abilities page's Advanced policies. For an administrator it also returns `all_users`:
 per window (`"7"`, `"30"`: the whole UTC days before today; today is left out) and tool, every
 user's counters summed plus `people`, the number of accounts, and `updated_at`, when the last

@@ -1,0 +1,135 @@
+/* The agent settings look (settings-look.js): the format of the agent pages.
+   The page title in the display serif, then the page's parts in shared cards. Everything is
+   scoped to .agent-look and coloured from the theme tokens (shell/tokens.css), so light, dark
+   and custom palettes all carry it; the shared components inside keep their behaviour and only
+   take on the look here. */
+
+.agent-look {
+  --look-serif: 'Instrument Serif', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --look-radius-sm: calc(16px * var(--radius-scale, 1));
+  --look-card-bg: var(--bg-elev);
+  --look-card-ring: color-mix(in oklab, var(--border) 60%, transparent);
+  --look-card-shadow: 0 20px 50px -34px rgba(var(--shadow-rgb), calc(0.55 * var(--shadow-strength, 1))),
+    0 0 0 var(--border-width, 1px) var(--look-card-ring);
+  --look-muted: var(--fg-3);
+  --btn-radius: var(--r-pill);
+  max-width: 1400px;
+  margin: 0 auto;
+  min-width: 0;
+  /* The page sizes itself to its own width, not the window's: beside the chat pane a desktop
+     window can leave the page phone-narrow. */
+  container: agent-look cfr-rows / inline-size;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The shared rows size themselves to the page (cfr-rows above), not to each list. */
+.agent-look :is(.cfr-list, .cfr-stage) { container: none; }
+
+/* ── Title ─────────────────────────────────────────────────────────── */
+.agent-look .look-hero { margin: 6px 0 22px; }
+.agent-look .look-title {
+  margin: 0;
+  font-family: var(--look-serif);
+  font-weight: 400;
+  font-size: clamp(38px, 5.2vw, 54px);
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--fg-1);
+}
+
+/* ── The page's parts: shared cards (web/components/card) in one column of the shared grid ─ */
+.agent-look > :is(.grid-one, .grid-stacked), .agent-look > .grid-one > .grid-one { --grid-gap: var(--space-5); }
+/* One under another, a card needs no line-up with a neighbour, so its parts keep their own widths. */
+.agent-look :is(.grid-one, .grid-stacked) > .card { display: block; }
+/* A card the page hides (a row's page takes the place of the cards) stays hidden. */
+.agent-look :is(.grid-one, .grid-stacked) > .card[hidden] { display: none; }
+/* A status line with nothing to say takes no room between the cards. */
+.agent-look .grid-one > p:empty { display: none; }
+/* The card is the one box, and the lists in it draw none. */
+.agent-look :is(.grid-one, .grid-stacked) > .card .list:not(.list .list) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* The models table's header row draws no line across its top. */
+.agent-look .ac-saved-head { border-top: 0; }
+/* The provider's model list runs borderless, edge to edge, inside the provider box:
+   its row drops the side padding and the chevron slot, and lines split filters,
+   search and results. */
+.agent-look .card .ac-model-cfg-model { padding: 4px 0 0; }
+.agent-look .card .ac-model-cfg-model::before { display: none; }
+.agent-look .card .ac-model-config .ac-model-search-wrap {
+  border: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+  border-radius: 0;
+  background: transparent;
+}
+.agent-look .card .ac-model-search-wrap .ac-model-cap-filters { padding: 10px 14px 4px; }
+.agent-look .card .ac-model-search-wrap .ac-model-search-field { border-bottom-color: var(--look-card-ring); }
+.agent-look .card .ac-model-search-wrap .ac-model-search-field > .ac-input { padding-left: 14px; }
+.agent-look .card .ac-hint { color: var(--look-muted); }
+
+/* Job tiles: a list of model pickers (App jobs). Its card is the one box; the list
+   and each job on it have none. */
+.agent-look .look-jobs .list.look-job-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 0 12px;
+  padding: 6px;
+  overflow: visible;
+}
+.agent-look .look-jobs .list.look-job-list > * + * { border-top: 0; }
+.agent-look .look-jobs .look-job-list > .list-row {
+  align-content: flex-start;
+  padding: 12px 10px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Rows that open in place (open rows: the chat modes, final response, message review, records):
+   a chevron, a title and a hint in the head, the body under it. */
+.mode-list { overflow: hidden; }
+.mode-head.cfr-row { padding-left: 10px; cursor: default; }
+.mode-head.cfr-row > .mode-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 40px;
+  margin-block: -2px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mode-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.mode-chevron { display: flex; flex: none; height: 18px; align-items: center; color: var(--fg-3); transition: transform 0.2s; }
+.mode-row.expanded .mode-chevron { transform: rotate(90deg); }
+.mode-text { display: grid; gap: 2px; min-width: 0; }
+/* A plain row beside open rows lines its text up with theirs. */
+.mode-default .mode-text { padding-left: 24px; }
+.mode-list .mode-body { padding: 4px 16px 12px 34px; }
+@media (prefers-reduced-motion: reduce) {
+  .mode-chevron { transition: none; }
+}
+
+/* Figure rows (figureRow): a title, a value at the end and, for a share, a meter under them. */
+.figure-value {
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin-left: auto;
+  color: var(--fg-1);
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.figure-value:empty { display: none; }
+.figure-meter { flex: 0 0 100%; order: 2; height: 4px; margin-top: 8px; border-radius: 2px; background: var(--bg-tint); overflow: hidden; }
+.figure-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--success); }
+.figure-meter[data-level='high'] .figure-meter-fill { background: var(--warning); }
+.figure-meter[data-level='full'] .figure-meter-fill { background: var(--danger); }

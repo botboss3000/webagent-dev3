@@ -35,7 +35,7 @@ Sections 10, 12, 13 and 15 to 17 of the handover part. The words used here are e
 - `prepare_session_document` (`crates/modules/chat/src/session.rs:208`): the stored `outside_agent` always wins, like `main_chat`.
 - `public_session` (`:133`) adds `outside_agent: {name, way}` without the connection id.
 - `ordered_visible_sessions_status` (`crates/store-host/src/session.rs`, the `with_content` filter) also keeps chats with `outside_agent`: a direct chat may have no message.
-- `fillBlock` (`web/chat/controls/session-dropdown/row.js`) shows a chip "NAME" with the hover and screen-reader text "Outside agent. The name is not verified." and the chat header shows it.
+- `fillBlock` (`web/chat/controls/session-dropdown/row.js`) shows a chip "NAME" with the hover and screen-reader text "NAME · Agent connection. The name is not verified." and the chat header shows it.
   Name: at most 60 characters, control and direction characters removed, plain text.
 - "No user messages in it": text from the outside agent is shown as the outside agent's entry, never as the person's. What the person types on the handover page is theirs and is shown so.
 - `rowFlag` shows "awaiting approval" for approvals. For other kinds the list route adds `needs_person: true` from an indexed count, and the row uses the same chip.

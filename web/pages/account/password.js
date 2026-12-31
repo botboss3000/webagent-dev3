@@ -1,7 +1,7 @@
 'use strict';
 // Password, in Password and Authentication (Manage account). A changed password ends every sign-in,
 // this one included.
-import { button, form, help, item, node, rows } from './parts.js';
+import { button, form, help, item, node, rows } from '../shared/account-parts.js';
 
 export function mountPassword(host, page, turn) {
   function change() {

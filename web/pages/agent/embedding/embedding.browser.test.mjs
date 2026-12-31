@@ -1,0 +1,104 @@
+// Browser fixture: the Embedding Options page (page.js, widget-layout.js) on stubbed answers. The website
+// card's switch shows or hides the rest; the layout's values and units; edits wait for the one save pill,
+// which refuses an impossible size, writes only what changed on the look's latest revision and saves the
+// websites and page triggers in the same press. Phone (light) and desktop (dark), no sideways scroll.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
+const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/card/card.css','components/grid/grid.css','components/list/list.css','components/button/button.css',
+ 'components/config-controls/config-controls.css','components/config-rows/config-rows.css','components/models/save-indicator.css','components/save-pill/save-pill.css',
+ 'pages/shared/agents.css','pages/shared/settings-look/settings-look.css','pages/shared/settings-look/records.css','pages/agent/embedding/embedding.css'];
+const WIDGET={layout:'floating',panel:{side:'right',width:400,width_unit:'px',make_room:'push',start_open:false},window:{width:440,width_unit:'px',height:620,height_unit:'px',resizable:true}};
+const server=http.createServer(async(req,res)=>{
+ try{
+  const u=new URL(req.url,'http://localhost').pathname;
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<main id="host" style="padding:12px"></main>');return;}
+  if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":false}');return;}
+  const file=path.resolve(root,'.'+u);
+  if(!file.startsWith(root+'/web/'))throw Error('outside');
+  res.setHeader('content-type',file.endsWith('.css')?'text/css':'text/javascript');res.end(await fs.readFile(file));
+ }catch{res.statusCode=404;res.end('missing');}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+ for(const touch of [true,false]){
+  const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1280,height:900}});
+  const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const where=touch?'phone':'desktop';
+  await page.goto('http://127.0.0.1:'+server.address().port+'/');
+  await page.evaluate(async({widget,light})=>{
+   document.body.classList.toggle('light-mode',light);
+   const {renderEmbedding}=await import('/web/pages/agent/embedding/page.js');
+   const {layOver,mergePatch}=await import('/web/components/appearance/appearance-model.js');
+   const base={'widget.layout':{layout:widget.layout,panel:widget.panel},'widget.window':{window:widget.window}};
+   const stub=window.stub={overlay:{},revision:7,patches:[],embed:{revision:1,config:{enabled:false,allowed_origins:['https://example.com']},widget_plan:{plan:'trial',state:'not_started',days:14}},
+    triggers:{revision:1,routing:'open_chat',rules:[]},puts:[]};
+   const view=()=>structuredClone({overlay:stub.overlay,revision:stub.revision,
+    effective:{components:Object.fromEntries(Object.entries(base).map(([name,tree])=>[name,{widget:layOver(tree,stub.overlay[name]?.widget)}]))}});
+   const request=async(url,method='GET',body)=>{
+    if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==stub.embed.revision)throw Object.assign(Error('changed'),{status:409});stub.puts.push({url,body:structuredClone(body)});stub.embed={...stub.embed,revision:stub.embed.revision+1,config:structuredClone(body.config)};}return structuredClone(stub.embed);}
+    if(url==='/agents/one/embed/triggers'){if(method==='PUT'){stub.puts.push({url,body:structuredClone(body)});stub.triggers={revision:stub.triggers.revision+1,routing:body.routing,rules:body.rules};}return structuredClone(stub.triggers);}
+    if(url!=='/agents/one/chat-config/web')throw Error('Unscoped route '+url);
+    if(method==='GET')return view();
+    if(body.expected_revision!==stub.revision)throw Object.assign(Error('changed'),{status:409});
+    stub.patches.push(structuredClone(body.patch));stub.overlay=mergePatch(stub.overlay,body.patch);stub.revision++;return view();
+   };
+   await renderEmbedding(document.querySelector('#host'),request,{agentId:'one'});
+  },{widget:WIDGET,light:touch});
+  const card=title=>page.locator('section.card').filter({has:page.locator(`.card-title:text-is("${title}")`)});
+  const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,where+': no sideways scroll');
+  const layout=card('Layout and size');
+  const field=name=>layout.getByRole('spinbutton',{name,exact:true});
+  const save=()=>page.locator('.save-pill-save').click();
+  await layout.getByText('Floating window',{exact:true}).waitFor({state:'attached'});
+  assert.equal(await page.locator('.look-title').textContent(),'Embedding Options');
+  await card('Your website').getByText('Trial: 14 days for all of the owner’s agents, starting when this is first turned on.').waitFor();
+  // Off: only the switch shows.
+  for(const title of ['Code for your website','Layout and size','Page triggers'])assert.equal(await card(title).isVisible(),false,title+' hidden while off');
+  await card('Your website').getByRole('switch',{name:'Show the chat on websites'}).or(card('Your website').getByRole('checkbox',{name:'Show the chat on websites'})).first().press('Space');
+  await card('Code for your website').waitFor();
+  assert.match(await card('Code for your website').locator('.embed-tag').textContent(),/data-agent="one"/);
+  assert.equal(await page.evaluate(()=>stub.puts.length),0,'nothing sent before Save');
+  // Layout values as the look has them; a unit choice starts from a sensible share.
+  assert.deepEqual([await field('Panel width').inputValue(),await field('Window width').inputValue(),await field('Window height').inputValue()],['400','440','620']);
+  await layout.getByRole('radio',{name:/Side panel/}).check();
+  await layout.getByRole('combobox',{name:'Panel width unit',exact:true}).selectOption('%');
+  assert.equal(await field('Panel width').inputValue(),'30');
+  await field('Panel width').fill('250');await field('Panel width').blur();
+  await save();
+  await page.getByText('Panel width must be 10 to 100%.').first().waitFor();
+  assert.equal(await page.evaluate(()=>stub.patches.length+stub.puts.length),0,'an impossible size is not sent');
+  await field('Panel width').fill('35');await field('Panel width').blur();
+  await field('Window height').fill('700');await field('Window height').blur();
+  await card('Page triggers').getByRole('textbox',{name:'Rules'}).fill('[{"event":"cart"}]');
+  await fits();
+  if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'embedding-'+where+'.png'),fullPage:true});
+  // Another part of the look was saved meanwhile: the layout still saves, on the latest revision.
+  await page.evaluate(()=>{stub.overlay={'widget.window':{widget:{window:{radius:9}}}};stub.revision++;});
+  await save();
+  await page.waitForFunction(()=>stub.patches.length===1&&stub.puts.length===2);
+  assert.deepEqual(await page.evaluate(()=>stub.patches[0]),{'widget.layout':{widget:{layout:'panel',panel:{width:35,width_unit:'%'}}},'widget.window':{widget:{window:{height:700,height_unit:'px'}}}},'only what changed');
+  const puts=await page.evaluate(()=>stub.puts);
+  assert.equal(puts[0].body.config.enabled,true);
+  assert.deepEqual(puts[0].body.config.allowed_origins,['https://example.com']);
+  assert.deepEqual(puts[1].body.rules,[{event:'cart'}]);
+  await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
+  // A guest limit saved on Members meanwhile: the conflict, then a second Save keeps it beside the edited websites.
+  await page.evaluate(()=>{stub.embed={...stub.embed,revision:stub.embed.revision+1,config:{...stub.embed.config,new_guests_per_day:5}};});
+  await card('Your website').getByRole('textbox',{name:'Allowed websites'}).fill('https://example.com\nhttps://shop.example');
+  await save();
+  await page.getByText(/changed elsewhere meanwhile/).first().waitFor();
+  await save();
+  await page.waitForFunction(()=>stub.puts.length===3);
+  const kept=(await page.evaluate(()=>stub.puts))[2].body.config;
+  assert.equal(kept.new_guests_per_day,5,'the guest limit saved elsewhere is kept');
+  assert.deepEqual(kept.allowed_origins,['https://example.com','https://shop.example']);
+  assert.deepEqual(errors,[],where);
+  await context.close();
+ }
+ console.log('Embedding Options: switch shows the rest, layout values and units, refused size, one Save for website, layout and triggers, a conflict keeps settings saved elsewhere, phone and desktop.');
+}finally{await browser?.close();server.close();}

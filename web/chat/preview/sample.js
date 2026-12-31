@@ -1,31 +1,11 @@
-// The chat configurator's sample conversation: one fixed session that shows every transcript
-// element, with each message saying which element it is. `panel` adds one pop-up card and the
-// message that goes with it. Static data only: nothing here is read from or sent to a session.
+// The Chat designer's sample conversation: one fixed session that shows every transcript
+// element, with each message saying which element it is. Static data only: nothing here is read
+// from or sent to a session.
 
 export const PREVIEW_SESSION = 'preview-session';
 export const PREVIEW_USER = 'preview-user';
 
-// The pop-up cards the configurator can show, in the order its buttons list them.
-export const PANELS = [
-  ['approval', 'Tool approval'],
-  ['messaging', 'Messaging approval'],
-  ['waiting', 'Run waiting for someone else'],
-  ['credential', 'Credential request'],
-  ['site', 'Site access request'],
-  ['access', 'Git access request'],
-  ['access-revoke', 'Git access removal'],
-  ['question', 'Agent question'],
-  ['form', 'Agent form'],
-  ['host', 'Host request'],
-  ['signin', 'Sign-in panel'],
-  ['recovery', 'Run recovery'],
-  ['error', 'Failed run'],
-  ['send-error', 'Message not sent'],
-  ['empty', 'Empty chat'],
-];
-
 const T = 1765400000;
-const HEX = 'a'.repeat(64);
 
 function message(seq, role, content, extra = {}) {
   return { id: 'pm' + seq, seq, role, content, created_at: T + seq * 30, turn_id: 'pt' + Math.ceil(seq / 2), ...extra };
@@ -97,93 +77,22 @@ function baseComponents() {
   ];
 }
 
-const PANEL_PARTS = {
-  approval: () => ({
-    messages: [message(8, 'assistant', 'This message asks for approval: the card below the transcript lets you approve or deny the tool call.', { run_id: 'pr3' })],
-    runs: [{ id: 'pr3', session_id: PREVIEW_SESSION, status: 'waiting_approval',
-      pending: { id: 'pap1', name: 'shell_exec', arguments: { cmd: 'ls -la' }, can_decide: true, remember: null } }],
-  }),
-  messaging: () => ({
-    messages: [message(8, 'assistant', 'This message asks to send a message to another chat: the card below asks you to approve it.', { run_id: 'pr3' })],
-    runs: [{ id: 'pr3', session_id: PREVIEW_SESSION, status: 'waiting_approval',
-      pending: { id: 'pap2', name: 'message_session', arguments: {}, can_decide: true, remember: null,
-        messaging_binding: { source_title: 'Preview', target_title: 'Weekly report', target_agent_id: 'shared_default', delivery: 'queue' } } }],
-  }),
-  waiting: () => ({
-    messages: [message(8, 'assistant', 'This message waits for someone else to approve: the card below says who it is waiting for.', { run_id: 'pr3' })],
-    runs: [{ id: 'pr3', session_id: PREVIEW_SESSION, status: 'waiting_approval',
-      pending: { id: 'pap3', name: 'file_write', arguments: {}, can_decide: false, waiting_message: 'Waiting for the chat owner to approve file_write' } }],
-  }),
-  'access-revoke': () => ({
-    messages: [message(8, 'assistant', 'This message offers to remove Git access: the card below asks you to confirm.', { run_id: 'pr3' })],
-    app_view: { revision: 1, request: { destination: 'access_grant', mode: 'revoke', actor_id: PREVIEW_USER, session_id: '00000000-0000-4000-8000-000000000000',
-      request_id: HEX, grants_revision: 0, provider: 'github', credential: 'github', account: 'octocat', grant_id: 'e'.repeat(32), reach: 'octocat/app, read only' } },
-  }),
-  'send-error': () => ({}),
-  credential: () => ({
-    messages: [message(8, 'assistant', 'This message asks for a credential: the card below asks you to enter it.', { run_id: 'pr3' })],
-    app_view: { revision: 1, request: { destination: 'credential', actor_id: PREVIEW_USER, session_id: PREVIEW_SESSION, agent_id: 'preview',
-      credential_name: 'github_token', credential_origin: 'https://github.com', credential_label: 'GitHub token', request_id: HEX, expected_revision: 0 } },
-  }),
-  site: () => ({
-    messages: [message(8, 'assistant', 'This message asks to open a website: the card below asks you to allow the site.', { run_id: 'pr3' })],
-    app_view: { revision: 1, request: { destination: 'site_allow', actor_id: PREVIEW_USER, request_id: HEX, host: 'example.com', reason: 'Read the docs' } },
-  }),
-  access: () => ({
-    messages: [message(8, 'assistant', 'This message asks for Git access: the card below asks you to grant it.', { run_id: 'pr3' })],
-    app_view: { revision: 1, request: { destination: 'access_grant', actor_id: PREVIEW_USER, session_id: '00000000-0000-4000-8000-000000000000',
-      request_id: HEX, grants_revision: 0, provider: 'github', credential: 'github', reason: 'Push the fix',
-      proposal: { scope_kind: 'repos', repos: ['me/app'], access: 'read_write' } } },
-  }),
-  question: () => ({
-    messages: [message(8, 'assistant', 'This message asks you a question: the panel below lets you pick an answer.', { run_id: 'pr3' })],
-    components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 8, component: { id: 'p_choice', type: 'choice', authority: 'user_reply',
-      title: 'Agent question', data: { prompt: 'This is a question panel. Which option?', options: [{ id: 'a', label: 'First option' }, { id: 'b', label: 'Second option' }] }, lifecycle: {} } }],
-  }),
-  form: () => ({
-    messages: [message(8, 'assistant', 'This message asks you to fill in a form: the panel below holds its fields.', { run_id: 'pr3' })],
-    components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 8, component: { id: 'p_form', type: 'form', authority: 'user_reply',
-      title: 'Agent form', data: { prompt: 'This is a form panel.', fields: [{ name: 'email', label: 'Email', type: 'text', required: true },
-        { name: 'note', label: 'Note', type: 'text' }] }, lifecycle: {} } }],
-  }),
-  // A host request is decided on the Builds page; in the chat the agent reports it waiting.
-  host: () => ({
-    messages: [message(8, 'assistant', 'This message files a host request: the status panel below shows it waiting for an administrator on the Builds page.', { run_id: 'pr3' })],
-    components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 8, component: { id: 'p_host', type: 'status', authority: 'display_only',
-      title: 'Host request', data: { sections: [{ label: 'Action', value: 'Restart webagent-dev-v3' }, { label: 'Status', value: 'Waiting for approval on Builds' }] }, lifecycle: {} } }],
-  }),
-  // The sign-in card is not part of a session: preview.js puts it in the panel above the composer.
-  signin: () => ({
-    messages: [message(8, 'assistant', 'This message needs you signed in: the website widget asks with the card above the message box.', { run_id: 'pr3' })],
-  }),
-  recovery: () => ({
-    messages: [message(8, 'assistant', 'This message stopped partway: the card below offers to run again or end the run.', { run_id: 'pr3' })],
-    runs: [{ id: 'pr3', session_id: PREVIEW_SESSION, status: 'recovery', uncertain: true, error: 'The worker restarted during a tool call' }],
-  }),
-  error: () => ({
-    messages: [message(8, 'notice', { status: 'failed', error: 'This is a failed-run notice', guidance: 'Write a new message to continue.' }, { run_id: 'pr3' })],
-    runs: [{ id: 'pr3', session_id: PREVIEW_SESSION, status: 'failed', error: 'This is a failed-run notice' }],
-  }),
-};
-
-/** The snapshot GET /sessions/{id}?tail=1 answers for the sample, with `panel` shown. */
-export function sampleSnapshot(panel = '', agentId = 'preview') {
-  const empty = panel === 'empty';
-  const part = PANEL_PARTS[panel]?.() || {};
-  const messages = empty ? [] : [...baseMessages(), ...(part.messages || [])];
+/** The snapshot GET /sessions/{id}?tail=1 answers for the sample. */
+export function sampleSnapshot(agentId = 'preview') {
+  const messages = baseMessages();
   return {
     session: { id: PREVIEW_SESSION, agent_id: agentId, title: 'Preview', history_revision: 1 },
     messages,
-    first_seq: messages.length ? 1 : 0,
+    first_seq: 1,
     last_seq: messages.length,
     runs: [{ id: 'sample', session_id: PREVIEW_SESSION, agent_id: agentId, status: 'completed' },
       { id: 'pr2', session_id: PREVIEW_SESSION, agent_id: agentId, status: 'completed' },
       // The run still answering the last message: Working…, the typing dots and Stop.
-      ...(empty ? [] : [{ id: 'plive', session_id: PREVIEW_SESSION, agent_id: agentId, status: 'running', created_at: T }]), ...(part.runs || [])],
+      { id: 'plive', session_id: PREVIEW_SESSION, agent_id: agentId, status: 'running', created_at: T }],
     run_cursor: 'preview',
-    components: empty ? [] : [...baseComponents(), ...(part.components || [])],
+    components: baseComponents(),
     component_revision: 1,
-    app_view: part.app_view || null,
+    app_view: null,
     look_version: '',
     live_update: null,
   };

@@ -18,9 +18,9 @@ Every new UI feature in `web/` **must be tested and visually correct in both dar
 
 `tokens.css` is layered:
 
-1. **Base colours**, once for dark (`:root`) and once for light (`body.light-mode`): the page (`--bg-0`), the text (`--fg-1`) and the brand (`--brand`), with the mix strengths (`--palette-*`), the fixed status hues (each with an `-rgb` triple) and the shadow ink.
-2. **Computed colours (the PALETTE block — don't edit to re-theme)**: every other surface, border, text and accent colour (`--bg-elev`, `--border`, `--fg-3`, `--accent`, `--accent-soft` …) is mixed from the bases, on the page and again inside every `data-palette` element.
-3. **Sizes**: spacing (`--space-*`), corners (`--r-*`), elevation (`--elevation-*`) and fonts.
+1. **Base colours**, once for dark (`:root`) and once for light (`body.light-mode`): the page (`--bg-0`), the ink (`--own-ink`), the body text a step softer (`--own-text`, which is `--fg-1`) and the brand (`--brand`), with the mix strengths (`--palette-*`), the fixed status hues (each with an `-rgb` triple) and the shadow ink.
+2. **Computed colours (the PALETTE block — don't edit to re-theme)**: every other surface, border, text and accent colour (`--bg-elev`, `--border`, `--fg-3`, `--accent`, `--accent-soft` …) is mixed from the bases, on the page and again inside every `data-palette` element; the mixes move toward `--mix-ink` (the full ink), not the softer text.
+3. **Sizes**: spacing (`--space-*`), corners (`--r-*`), elevation (`--elevation-*`) and fonts (`--font-sans` starts with Lexend, vendored under `web/vendor/fonts/lexend/`).
 
 Dark and light are **independent palettes** (v3 ships a monochrome black/white
 pair; there are no preset themes such as Ocean/Amber).

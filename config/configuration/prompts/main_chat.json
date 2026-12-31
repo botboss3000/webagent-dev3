@@ -1,5 +1,5 @@
 {
-  "_instructions": "Main Chat and Main Notes texts and names. Every field can be changed per agent in the Identity page's Main Chat section; an empty field there uses this file. main_chat_heading and notes_heading title the guidance texts (main_chat_prompt in the Main Chat session, notes_guidance in the others); they, notes_header and update_heading come from this file only. {chat} and {notes} are replaced by the agent's two names; {version} and {revision} by the notes' numbers where the field says so.",
+  "_instructions": "Main Chat and Main Notes texts and names. Every field can be changed per agent in the Abilities page's Main Chat section; an empty field there uses this file. main_chat_heading and notes_heading title the guidance texts (main_chat_prompt in the Main Chat session, notes_guidance in the others); they, notes_header and update_heading come from this file only. {chat} and {notes} are replaced by the agent's two names; {version} and {revision} by the notes' numbers where the field says so.",
   "main_chat_name": "Main Chat",
   "main_notes_name": "Main Notes",
   "main_chat_heading": "{chat}:",

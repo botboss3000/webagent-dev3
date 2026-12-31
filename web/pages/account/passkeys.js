@@ -3,7 +3,7 @@
 // dates, Rename, Remove and Add a passkey. Adding and removing first ask the person to confirm it is
 // them. Both end the account's other sign-ins; this one is re-issued by the server (`turn.adopt`).
 import { addPasskey, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
-import { actions, button, confirmStep, day, form, heading, help, item, node, rows, say, status } from './parts.js';
+import { actions, button, confirmStep, day, form, heading, help, item, node, rows, say, status } from '../shared/account-parts.js';
 
 export function mountPasskeys(host, { request }, turn) {
   const line = status(), { adopt } = turn;

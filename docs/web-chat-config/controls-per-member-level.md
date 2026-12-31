@@ -3,7 +3,7 @@ title: "Controls per member level"
 status: living (surface layer released)
 summary: "Controls per member level, a part of Web chat appearance and configuration"
 index: false
-covers: config/web/chat/*, config/web/chat-controls.json, crates/modules/chat/src/controls.rs, web/pages/agent/identity/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-pill/save-pill.js
+covers: config/web/chat/*, config/web/chat-controls.json, crates/modules/chat/src/controls.rs, web/pages/agent/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-pill/save-pill.js
 ---
 
 # Controls per member level
@@ -46,7 +46,7 @@ and Report an issue.
 Setups: `full` (Everything) is the main agent's, `standard` every other agent's, `simple` a website chatbot. A
 setup may carry its own arrangement (`arrange`, shaped as a `web` overlay), which the agent's lies over.
 
-**Content in the Chat designer** (`arrangement.js` in `web/pages/agent/identity/chat-designer/`) edits both. A part
+**Content in the Chat designer** (`arrangement.js` in `web/pages/agent/chat-designer/`) edits both. A part
 that holds controls (header, message box, each side's messages, the website launcher, the session list, Chat options) has
 Content beside Design in its options: the header and the message box as their layout grid, the others as lists with
 earlier, later, Remove and "Add a button"; the launcher one choice per corner. A control has one place in its group:

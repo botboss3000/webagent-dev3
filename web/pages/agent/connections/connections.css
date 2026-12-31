@@ -1,0 +1,89 @@
+/* Connections and sharing (page.js): cards whose lists run edge to edge, the outside-assistant
+   notes, and each connection address with its Copy button (stacked on a phone). */
+.connections-page .card {
+  overflow: clip;
+}
+.connections-page .card-hint {
+  margin-top: 4px;
+}
+.connections-page .card .cfr-list {
+  margin-inline: calc(-1 * var(--space-4));
+}
+.connections-page .card > .cfr-list:last-child {
+  margin-bottom: calc(-1 * var(--space-4));
+}
+.oa-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.oa-note.is-warning {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--fg-1);
+}
+.oa-note a {
+  color: var(--fg-1);
+  text-decoration: underline;
+}
+.oa-note.is-warning + .list {
+  margin-top: 12px;
+}
+.oa-connect .list {
+  margin-top: 12px;
+}
+.oa-connect-title {
+  margin: 18px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+.oa-addresses {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.oa-address {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+}
+.oa-address-use,
+.oa-address-said {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.oa-address-said:empty {
+  display: none;
+}
+.oa-address-text {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 8px 10px;
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-0);
+  color: var(--fg-1);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.oa-address .btn {
+  min-height: 36px;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (max-width: 700px) {
+  .oa-address {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .oa-address .btn {
+    min-height: 44px;
+  }
+}

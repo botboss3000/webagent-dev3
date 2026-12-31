@@ -37,12 +37,12 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
       ['branch', 'Only these branches of one repository']],
     value: scope.kind || 'account', form, key: 'reach',
   });
-  rows.repos = createTextRow(list, { title: 'Repositories', hint: 'owner/name, comma separated', stacked: true,
+  rows.repos = createTextRow(list, { title: 'Repositories', hint: 'owner/name, comma separated',
     maxLength: 2000, placeholder: 'octo-user/site, octo-user/docs', form, key: 'repos',
     value: (scope.repos || []).map((repo) => repo.name).join(', ') });
   rows.repo = createTextRow(list, { title: 'Repository', maxLength: 201, placeholder: 'octo-user/site',
     form, key: 'repo', value: scope.repo ? scope.repo.name : '' });
-  rows.branches = createTextRow(list, { title: 'Branches', hint: '* matches any run of characters', stacked: true,
+  rows.branches = createTextRow(list, { title: 'Branches', hint: '* matches any run of characters',
     maxLength: 1000, placeholder: 'main, agent/*', form, key: 'branches',
     value: (scope.branches || []).join(', ') });
   rows.access = createSelectRow(list, { title: 'Access', options: [['read', 'Read only'], ['read_write', 'Read and write']],

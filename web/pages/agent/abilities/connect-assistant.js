@@ -1,16 +1,14 @@
 // The ways an outside agent reaches this agent and the copyable addresses (docs/outside-agents/access.md,
-// 8.2). Used by the card on the Abilities page (outside-access.js) and by "Connect your assistant" on
-// a person's own Permissions & Actions page.
+// 8.2). Used by the Connections card (connections/outside-access.js, on the Connections page) and by
+// "Connect your assistant" on a person's own Permissions & Actions page.
 import { copyText } from '../../../components/models/clipboard.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 export const WAYS = [
-  { id: 'mcp_agent', title: 'Ask this agent (MCP)',
-    hint: 'For Claude, ChatGPT and most other assistants. The assistant sends a message and this agent does the work and answers.' },
-  { id: 'a2a', title: 'Ask this agent (A2A)',
-    hint: 'The same, for software that uses the A2A protocol. Switch it on when that software asks for an A2A address.' },
-  { id: 'mcp_tools', title: 'Use this agent’s tools directly (MCP)',
-    hint: 'The assistant does the thinking itself and runs the tools this level has. This agent only carries them out.' },
+  { id: 'mcp_agent', title: 'Ask this agent (MCP)', hint: 'Claude, ChatGPT and most assistants.' },
+  { id: 'a2a', title: 'Ask this agent (A2A)', hint: 'Software that asks for an A2A address.' },
+  { id: 'mcp_tools', title: 'Use its tools (MCP)',
+    hint: 'The assistant picks and runs the tools itself, also to change or send things. Only for people you trust.' },
 ];
 
 const node = (tag, className = '', text = '') => {
@@ -52,13 +50,11 @@ export function addressList(items) {
 /** This agent's own addresses, from the server's {mcp, a2a}. */
 export const ownAddresses = ({ mcp, a2a } = {}) => addressList([{ use: MCP, address: mcp }, { use: A2A, address: a2a }]);
 
-/** "Connect your assistant" for a person's own page: null while nothing is open to them. */
-export function buildConnectBlock(addresses) {
-  if (!addresses?.mcp && !addresses?.a2a) return null;
-  const block = node('section', 'members-section artifacts-section oa-connect');
-  const head = node('div', 'members-section-header');
-  head.append(node('span', 'members-section-title', 'Connect your assistant'));
-  block.append(head, node('p', 'ac-hint', 'Use this agent from your own assistant. Add its address there (in Claude and ChatGPT, as a custom connector). '
-    + 'It then opens a page of this app where you sign in and press Allow. After 30 days you allow it again. An app that asks for a token instead gets one from Create a token.'), ownAddresses(addresses));
-  return block;
+/** The person's own card: "Connect your assistant" with this agent's addresses, or "Connected assistants" (a
+ *  heading only, for the caller to fill) while no address is open to them. */
+export function buildConnectCard(addresses) {
+  const card = node('section', 'card record-card' + (addresses ? ' oa-connect' : ''));
+  card.append(node('h2', 'card-title', addresses ? 'Connect your assistant' : 'Connected assistants'));
+  if (addresses) card.append(node('p', 'card-hint', 'Add the address there as a custom connector, then sign in here and press Allow.'), ownAddresses(addresses));
+  return card;
 }

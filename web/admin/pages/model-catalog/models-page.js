@@ -5,7 +5,7 @@ import { batchedUsage, usageFetch } from '../../../components/models/v3-adapter.
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
-import { createRowCompaction } from '../../../pages/agent/model/compaction.js';
+import { createRowCompaction } from '../../../pages/agent/agent-models/compaction.js';
 import { createCatalogBilling } from './billing.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
@@ -35,7 +35,7 @@ export async function mountAppModels(host) {
   if(!live())return()=>{};
   host.replaceChildren(template.content.querySelector('template').content.cloneNode(true));
   host.classList.add('v3-reference-models');host.querySelector('#settings-page-models').hidden=false;
-  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-pill/save-pill.css','/web/components/config-text/config-text.css','/web/pages/agent/model/model.css','/web/admin/pages/model-catalog/models.css']) {
+  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-pill/save-pill.css','/web/components/config-text/config-text.css','/web/pages/agent/agent-models/model.css','/web/pages/shared/compaction.css','/web/admin/pages/model-catalog/models.css']) {
     const link=document.createElement('link');link.rel='stylesheet';link.href=href;host.prepend(link);
   }
   const q=selector=>host.querySelector(selector);

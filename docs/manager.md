@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler, the owner's list of refused messages
-covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/storage/host/src/review_outcomes.rs, crates/modules/storage/host/src/review_usage.rs, config/chat/message-review.json, config/chat/message-review.settings.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js, web/chat/messages/admission-status.js
+covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/storage/host/src/review_outcomes.rs, crates/modules/storage/host/src/review_usage.rs, config/chat/message-review.json, config/chat/message-review.settings.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/agent-models/review.js, web/chat/messages/admission-status.js
 ---
 
 # V3 session manager — incoming-message gate
@@ -9,7 +9,7 @@ covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/stor
 This is an independent V3 implementation. No V2 manager prompts, configuration,
 contracts, or runtime code are imported.
 
-The agent Identity page has Review incoming messages and Acceptance criteria.
+The agent's Modes and Models page has the card Review incoming messages, with its Acceptance prompt.
 Agent owners and delegated administrators edit these through the existing
 revision-fenced Identity API. Review defaults off. Enabling requires nonempty
 criteria and an authorized text model of the Message review job, which the review runtime resolves
@@ -23,7 +23,7 @@ account ceilings, provider ownership, CSRF and session ownership remain mandator
 
 ## Limits
 
-An owner sets the limits below the review's settings on the Identity page. An empty one follows the
+An owner sets the limits on the Modes and Models page (Review incoming messages → Limits). An empty one follows the
 app's default. `config/chat/message-review.json` holds the defaults (`limits`) and the most an owner may
 choose (`most`); `Limits::CEILING` in `crates/modules/manager/src/limits.rs` is what the app itself can hold.
 A saved value above a most that was lowered later counts as that most.
@@ -132,8 +132,8 @@ usage counts like that of any review.
 
 Apart from Main Notes an artifact has no text a person can edit: they open, approve, reject or delete it. Their words reach one only through a
 button of a UI element, which sends an ordinary message, and the Tasks panel, which rewrites a plan's checklist.
-The settings page lists all this for the owner under "What gets reviewed when this is on" (`REVIEWED` in
-`web/pages/agent/identity/manager.js`); a new way for a person's words to reach the agent is added there too.
+The card lists all this for the owner under "What gets reviewed" (`REVIEWED` in
+`web/pages/agent/agent-models/review.js`); a new way for a person's words to reach the agent is added there too.
 
 The words of a call or an automation are every text in its arguments, also a single word, and every field name that
 is not one short plain word: at most 24 ASCII letters, digits and underscores, with at most three underscores
@@ -173,7 +173,7 @@ A form it answered in a shared chat stays answered, so the writer types the answ
 
 A separate manager scheduler in the existing loop process claims pending reviews.
 How many run at once is a limit of the agent ("Limits"), independent of agent run concurrency.
-The Message review job on the Models page has two models. The decision model is asked first and
+The Review incoming messages card on the Modes and Models page has two models. The decision model is asked first and
 the text model decides what it leaves open (see "The decision model" below). The tool-free call
 to the text model has the administrator's criteria in its trusted instructions and sees, as untrusted data (`incoming_message::input`):
 

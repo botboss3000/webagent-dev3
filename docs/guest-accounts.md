@@ -1,7 +1,7 @@
 ---
 status: spec
-covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/access/app/src/guest_rules.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/guest-archive/*, web/chat/core/guest-notice.js, web/chat/core/sign-in-panel.js, web/components/account-sign-in/*
-summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), `/login` and `/signup` in the chat, one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep), the guest archive (expired chats kept for the agent owner, the guest notice, owner-only page, archive space, yearly clean-up) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
+covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/access/app/src/guest_rules.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/members/archive.js, web/chat/core/guest-notice.js, web/chat/core/sign-in-panel.js, web/components/account-sign-in/*
+summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), `/login` and `/signup` in the chat, one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep), the guest archive (expired chats kept for the agent owner, the guest notice, owner-only card, archive space, yearly clean-up) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
 ---
 
 # Guest accounts
@@ -204,8 +204,8 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   result over the chosen window (daily counts included once detail is gone), the newest entries
   with their detail, and the networks and browser ids behind more than one entry (attempts,
   admitted, distinct addresses, browser ids or networks, agents, last time, detail of the newest entry that has any).
-- Agents → Members and access → Limits shows the agent's managers its guests in the last 24 hours from
-  the same log (a count only), with its guest limits and retention (`docs/person-limits.md`).
+- Agents → Members and access → Levels and limits shows the agent's managers its guests in the last 24
+  hours from the same log (a count only), with its guest limits and, on the Visitor level, retention (`docs/person-limits.md`).
 
 ## Retention
 
@@ -306,16 +306,16 @@ agent's owner (`archive_chat` in `crates/modules/access/app/src/guest_archive.rs
 - **Telling guests.** Where a visitor starts chatting as a guest (the app's signed-out chat and the
   website widget) a line says "Guest chats are kept for N days after their last use. After that, the
   owner of <agent> keeps a copy for 1 year and can read it." (`web/chat/core/guest-notice.js`; the
-  numbers come from `guest_notice` in `GET /auth/access-mode` and the widget descriptor). The owner's
-  Members and access page names the archive days too.
+  numbers come from `guest_notice` in `GET /auth/access-mode` and the widget descriptor). The
+  Visitor level on Members and access names the archive days too.
 - **Only the owner.** `GET /guest-archives?agent_id=`, `GET /guest-archives/{id}` (a page of 50
   messages), `GET /guest-archives/{id}/download` (Markdown, `Content-Disposition: attachment`,
   `nosniff`) and `POST /guest-archives/delete` (`ids`) read the caller's own store only, so another
   account, an Operator or an administrator finds nothing (404); guests and restricted credentials
-  are refused. The page is the agent's owner view Guest archive
-  (`/app?tab=agents&agent=<id>&agentView=guest-archive`): one group per guest, Open shows the
-  messages as plain text (guest text is untrusted, never rendered as HTML), Download, and Delete
-  that asks once more. Audit: `guest_archive_deleted`.
+  are refused. The owner sees them in the Guest archive card on Members and access
+  (`#/agents/<id>/members`, owner only; `web/pages/agent/members/archive.js`): one row per chat,
+  opening to its messages as plain text (guest text is untrusted, never rendered as HTML),
+  Download, Delete and, for a guest with several chats, Delete all of that guest, each asking once more. Audit: `guest_archive_deleted`.
 - **Clean-up.** Each owner with archives has one `account_due` row of kind `guest_archive_expiry` at
   its earliest delete-after. After each (not dry-run) guest pass, `clean_up` visits at most 25 due
   owners: it deletes expired archives (file, then row), removes files older than a day that have no
@@ -334,7 +334,7 @@ account going only after its last chat and chatless guests; `crates/modules/acco
 space, what a message keeps, the size bound and the download; `src/api/accounts/guest_retention.rs`
 `expired_guest_chats_are_archived_for_the_agent_owner_only` archives a chat, leaves an older guest's
 unarchived, proves the owner-only routes, the download headers and the yearly clean-up;
-`web/pages/agent/guest-archive/guest-archive.browser.test.mjs` the page at phone and desktop width.
+`web/pages/agent/members/members-page.browser.test.mjs` the Guest archive card at phone and desktop width.
 `src/api/accounts/guest_retention.rs` runs the pass end to end (dry run, a chat expiring while a
 newer one keeps the guest, the guest and its sign-in going with its last chat, upgraded and test
 accounts untouched, the backfill, the health skip and a Plus owner's 365 days).

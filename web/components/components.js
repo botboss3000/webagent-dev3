@@ -54,6 +54,14 @@ export const components = [
     group: 'behaviour',
   },
   {
+    id: 'colour-picker',
+    title: 'Colour picker',
+    summary: 'The app\'s own colour picker in place of the browser\'s: a shade square, a hue slider and a hex field, on its own or in a popover by its button.',
+    css: 'colour-picker/colour-picker.css',
+    js: 'colour-picker/colour-picker.js',
+    group: 'block',
+  },
+  {
     id: 'connected-agents',
     title: 'Connected agents',
     summary: 'The outside agents connected to a person’s agents, or to one agent, with Cancel, and Create a token for an app that has no sign-in of its own.',
@@ -340,13 +348,6 @@ export const components = [
     group: 'behaviour',
   },
   {
-    id: 'page-directory',
-    title: 'Page directory',
-    summary: 'A configuration page list: one link row per page with a star that pins it to the tab strip.',
-    js: 'page-directory/page-directory.js',
-    group: 'feature',
-  },
-  {
     id: 'page-search',
     title: 'Page search',
     summary: 'The filter box that shows only the rows, cards or panels matching what is typed, with optional group headings.',
@@ -475,7 +476,7 @@ export const chatComponents = [
   { id: 'input', title: 'Message input', summary: 'The composer\'s text field; behaviour comes from config.', js: 'controls/input/input.js', css: 'controls/input/input.css' },
   { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
   { id: 'context-summary', title: 'Context summary', summary: 'The ring that fills with the share of the model\'s context this session has used; pressing it opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
-  { id: 'chat-configurator', title: 'Chat configurator', summary: 'The Chat options row that opens Identity → Chat configurator; in its sample chat, Back to settings and Show a panel.', js: 'controls/chat-configurator/chat-configurator.js' },
+  { id: 'chat-configurator', title: 'Chat designer', summary: 'The Chat options row that opens the agent’s Chat designer page.', js: 'controls/chat-configurator/chat-configurator.js' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
   { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },

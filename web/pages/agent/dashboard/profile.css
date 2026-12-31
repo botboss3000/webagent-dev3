@@ -1,0 +1,284 @@
+/* The Dashboard's profile card (profile.js): the picture, name and description in a row with the
+   lifecycle buttons, then the short name, admin email and colour. On a narrow page the parts stack
+   and the picture centres over the name. */
+.dash-page > .profile-card {
+  margin-bottom: var(--space-5);
+  padding: var(--space-5);
+}
+.profile-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+}
+.profile-text {
+  display: grid;
+  gap: 10px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.profile-name {
+  margin: 4px 0 0;
+  color: var(--fg-1);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.profile-description {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--fg-1);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.profile-contact {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.profile-contact a {
+  color: var(--fg-1);
+  text-decoration: underline;
+}
+.profile-picture {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.profile-pencil {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--bg-elev);
+  color: var(--fg-1);
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--elevation-1-drop);
+}
+.profile-pencil svg {
+  display: block;
+}
+.profile-picture:hover .profile-pencil {
+  background: var(--bg-tint-2);
+}
+.profile-picture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.profile-pictures {
+  padding: 8px;
+}
+.profile-part {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.profile-label {
+  padding: 0;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+legend.profile-label {
+  margin-bottom: 6px;
+}
+.profile-hint:empty {
+  display: none;
+}
+.profile-hint {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.profile-hint.is-bad,
+.profile-problem {
+  color: var(--danger);
+}
+.profile-box {
+  --field-bg: var(--bg-tint);
+  --field-border: transparent;
+  --field-radius: calc(12px * var(--radius-scale, 1));
+  position: relative;
+  display: block;
+  min-width: 0;
+  border-radius: var(--field-radius);
+}
+.profile-box:hover {
+  --field-border: var(--border);
+}
+.profile-box > .ac-input {
+  display: block;
+  height: 40px;
+  margin: 0;
+  font-size: 14px;
+}
+.profile-box > textarea.ac-input {
+  height: auto;
+  min-height: 62px;
+  max-height: 320px;
+  padding-block: 9px;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+.profile-part-name .ac-input {
+  height: 48px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.profile-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+}
+.profile-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  min-height: 40px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+}
+.profile-swatch {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  background: var(--swatch) padding-box;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.profile-swatch:is(:checked, .is-checked) {
+  border-color: var(--bg-elev);
+  box-shadow: 0 0 0 2px var(--fg-1);
+}
+.profile-swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.profile-swatch-own {
+  background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red) padding-box;
+}
+.profile-swatch-own.is-checked {
+  background: var(--swatch) padding-box;
+}
+@media (pointer: coarse) {
+  .profile-swatches {
+    gap: 4px;
+  }
+  .profile-swatch {
+    width: 32px;
+    height: 32px;
+  }
+  .profile-box > .ac-input {
+    min-height: 44px;
+  }
+}
+.profile-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-actions:empty {
+  display: none;
+}
+.profile-actions .btn {
+  min-width: 88px;
+  -webkit-tap-highlight-color: transparent;
+}
+.profile-below {
+  display: grid;
+  gap: 10px;
+}
+.profile-below:has(> :not(:empty)) {
+  margin-top: var(--space-4);
+}
+.profile-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.profile-delete > .profile-part {
+  flex: 1 1 240px;
+}
+.profile-delete .btn {
+  min-height: 40px;
+  -webkit-tap-highlight-color: transparent;
+}
+.profile-problem {
+  margin: 0;
+  font-size: 12px;
+}
+.profile-problem:empty {
+  display: none;
+}
+@container agent-look (max-width: 680px) {
+  .profile-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .profile-part-avatar-color {
+    grid-column: 1 / -1;
+  }
+}
+@container agent-look (max-width: 500px) {
+  .dash-page > .profile-card {
+    padding: var(--space-4);
+  }
+  .profile-main {
+    position: relative;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .profile-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+  .profile-actions .btn {
+    min-width: 76px;
+  }
+  .profile-text {
+    flex: none;
+    width: 100%;
+  }
+  .profile-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .profile-text:has(> .profile-name) {
+    text-align: center;
+  }
+}

@@ -16,10 +16,10 @@ configuration change therefore ships its descriptor change in the same patch. Th
 in `crates/modules/configuration/src/catalog.rs` fail when a live file or one of its values is
 neither described nor excluded with a reason.
 
-The descriptors also draw the **All Settings** pages (App → All Settings,
-`web/admin/pages/all-settings/page.js`, and an agent's Identity → Chat configurator,
-`web/pages/agent/identity/appearance.js`, which holds its edits as a draft until Save; both use the shared rows in
-`web/components/config-rows/`, fed by `GET /api/v3/config/settings`). Each setting gets
+The descriptors also draw the **All Settings** page (App → All Settings,
+`web/admin/pages/all-settings/page.js`, with the shared rows in
+`web/components/config-rows/`, fed by `GET /api/v3/config/settings`). An agent's chat look is
+edited on its Chat designer page (`web/pages/agent/chat-designer/`), which does not use these rows. Each setting gets
 one row picked by its `type`: `boolean` a switch, `enum` a dropdown, `colour` a tone dropdown or a
 light and dark pair, `integer`/`number` a stepper bounded by `min`/`max` with `unit` shown,
 `length` a number with px/%, `string` a text box. The row title comes from the id's last part, so name ids plainly,

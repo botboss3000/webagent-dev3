@@ -1,46 +1,44 @@
-// "Who can use this agent": the two choices, and the open link of the app.
-import { brand } from '../../../shared-assets/brand/brand.js';
-import {createActionRow,createChoiceRow,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
-import {node} from './parts.js';
+// The Access card: who can use this agent (Registered or Visitors), the shared link of the app and
+// its address. Edits go into the page's draft; the returned function shows the draft on the rows.
+import {brand} from '../../../shared-assets/brand/brand.js';
+import {createActionRow, createConfigList, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {recordCard} from '../../shared/settings-look/records.js';
+import {mark} from './parts.js';
 
-/** The group's state for its row in the list. */
-export function accessState(agent) {
-  if(agent.private)return 'Private: only people you add';
-  const access=agent.member_access;
-  if(!access.visitor_access)return 'Registered: people with an account';
-  return 'Visitors: anyone, open link '+(access.share_link?'on':'off');
-}
+const WHO = [['registered', 'Registered'], ['visitors', 'Visitors']];
 
-/** Draws the choice; the link rows below it are redrawn after each save, as they depend on it. */
-export function renderAccess(body,{agentId,agent,saveAccess}) {
-  body.replaceChildren();
-  const manage=agent().can_manage;
-  if(agent().private){
-    // The server keeps this agent private whatever is stored, so there is no choice to offer.
-    body.append(node('p','This agent is built into the app and stays private. Only the people you add under People can use it.','ac-hint'));
-    return;
-  }
-  createChoiceRow(createConfigList(body,{label:'Who can use this agent'}),{title:'Who can use this agent',disabled:!manage,
-    value:agent().member_access.visitor_access?'visitors':'registered',
-    options:[{value:'registered',title:'Registered',hint:'People need an account. Everyone who signs in can use the agent as a Member. Visitors can\'t use it anywhere: not through the link, your website widget or outside agents.'},
-      {value:'visitors',title:'Visitors',hint:'Anyone can use the agent without an account, at the Visitor level. People who sign in are Members.'}],
-    onSave:async value=>{await saveAccess({visitor_access:value==='visitors'});drawLink();}});
-  const links=node('div','','member-links');body.append(links);
-  const link=location.origin+'/app#/chat/'+encodeURIComponent(agent().short_name||agentId);
-  function drawLink() {
-    const {member_access:access,owner_limits:plan}=agent(),excluded=plan?.public_visitors===false;
-    const list=createConfigList(node('div'),{label:`Share a ${brand.name} link`});
-    createToggleRow(list,{title:`Share a ${brand.name} link`,value:Boolean(access.share_link),disabled:!manage||(excluded&&!access.share_link),
-      hint:excluded?'The owner\'s plan does not include visitors through a link. Visitors can still use your website widget.'
-        :access.visitor_access?'Visitors can chat through the link below. While this is off they can only use your website widget. People with an account can always use the link.'
-        :'Matters only when visitors can use this agent. Now only people with an account can use the link.',
-      onSave:value=>saveAccess({share_link:value})});
-    const copy=createActionRow(list,{title:'Link to this agent',hint:link,actions:[{label:'Copy link',onClick:async()=>{
-      try{await navigator.clipboard.writeText(link);}catch{throw Error('Could not copy. Select the link above instead.');}
-      copy.buttons[0].textContent='Copied';setTimeout(()=>{copy.buttons[0].textContent='Copy link';},1500);}}]});
-    copy.row.classList.add('member-link');
-    links.replaceChildren(list);
-  }
-  drawLink();
-  body.append(node('p','You can give one person another level, or block them, under People. That counts before this choice.','ac-hint'));
+export function createAccessCard(stack, {agentId, agent, draft}) {
+  const {card, say} = recordCard(stack, 'Access');
+  // The server keeps a private agent private whatever is stored, so there is no choice to offer.
+  if (agent().private) { say('This agent is private: only people added below can use it.'); return () => {}; }
+  const list = createConfigList(card, {label: 'Access'});
+  const disabled = !agent().can_manage;
+  const saved = key => agent().member_access[key] === true;
+  const now = key => draft.value('access/' + key, saved(key));
+  const set = (key, value, label) => draft.set('access/' + key, value, {saved: saved(key), label, part: 'access', field: key});
+  const who = createSelectRow(list, {title: 'Who can use this agent', hint: ' ', options: WHO, disabled, draft: true,
+    onSave: async value => set('visitor_access', value === 'visitors', 'Who can use this agent → ' + WHO.find(([id]) => id === value)[1])});
+  const link = createToggleRow(list, {title: `Share a ${brand.name} link`, hint: ' ', disabled, draft: true,
+    onSave: async on => set('share_link', on, `Share a ${brand.name} link → ` + (on ? 'on' : 'off'))});
+  const address = location.origin + '/app#/chat/' + encodeURIComponent(agent().short_name || agentId);
+  const copy = createActionRow(list, {title: 'Link to this agent', hint: address, hover: false, actions: [{label: 'Copy link', onClick: async () => {
+    try { await navigator.clipboard.writeText(address); } catch { throw Error('Could not copy. Select the link instead.'); }
+    copy.buttons[0].textContent = 'Copied';
+    setTimeout(() => { copy.buttons[0].textContent = 'Copy link'; }, 1500);
+  }}]});
+  copy.row.classList.add('member-link');
+  const hint = (row, text) => { row.row.querySelector('.list-hint').textContent = text; };
+  return function show() {
+    const visitors = now('visitor_access');
+    const excluded = agent().owner_limits?.public_visitors === false;
+    who.setValue(visitors ? 'visitors' : 'registered');
+    hint(who, visitors ? 'Anyone, without an account too. People who sign in are Members.' : 'Everyone who signs in, as a Member.');
+    link.setValue(now('share_link'));
+    link.setDisabled(disabled || (excluded && !now('share_link')));
+    hint(link, excluded ? 'The owner’s plan has no visitors through a link, only on your website widget.'
+      : 'Visitors can chat through the link below. Off: only on your website widget.');
+    link.row.hidden = !visitors;
+    mark(who.row, draft.has('access/visitor_access'));
+    mark(link.row, draft.has('access/share_link'));
+  };
 }

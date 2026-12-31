@@ -4,7 +4,7 @@
 // the account's other sign-ins; this one is re-issued by the server (`turn.adopt`).
 import { brand } from '../../shared-assets/brand/brand.js';
 import { createToggleRow } from '../../components/config-rows/config-rows.js';
-import { actions, button, confirmStep, form, help, item, node, rows, say, status } from './parts.js';
+import { actions, button, confirmStep, form, help, item, node, rows, say, status } from '../shared/account-parts.js';
 
 export function mountSecondFactor(host, { request }, turn) {
   const line = status(), { adopt } = turn;

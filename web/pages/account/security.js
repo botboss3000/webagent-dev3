@@ -1,7 +1,7 @@
 'use strict';
 // Password and Authentication (Manage account): the password, the authenticator app with its recovery
 // codes, and the passkeys, one under another. Only one of them is being changed at a time.
-import { actions, button, help, node } from './parts.js';
+import { actions, button, help, node } from '../shared/account-parts.js';
 import { mountPassword } from './password.js';
 import { mountSecondFactor } from './second-factor.js';
 import { mountPasskeys } from './passkeys.js';

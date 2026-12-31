@@ -594,8 +594,10 @@ export function mountModelTable(host, opts = {}) {
   // Holds the always-visible add-model table; hidden whole on the read-only catalog.
   const addWrap = document.createElement('div');
 
+  // The add-model rows are shared config rows (`cfr-list` / `cfr-row` / `list-control`), so they
+  // share the settings pages' label, field width and narrow-width wrapping.
   const table = document.createElement('div');
-  table.className = 'list ac-model-config';
+  table.className = 'list cfr-list ac-model-config';
   table.style.display = 'none';
 
   // Provider row: the shared dropdown row (createSelectRow). Its <select>
@@ -613,10 +615,10 @@ export function mountModelTable(host, opts = {}) {
 
   // Base URL row
   const urlRow = document.createElement('div');
-  urlRow.className = 'list-row ac-model-cfg-row list-item-static';
+  urlRow.className = 'list-row cfr-row ac-model-cfg-row list-item-static';
   urlRow.innerHTML = `<span class="list-text"><span class="list-title">Base URL</span></span>`;
   const urlCtrl = document.createElement('span');
-  urlCtrl.className = 'ac-model-cfg-control';
+  urlCtrl.className = 'list-control ac-model-cfg-control';
   const urlInput = document.createElement('input');
   urlInput.type = 'text'; urlInput.className = 'ac-input ac-input-sm';
   urlInput.placeholder = 'https://openrouter.ai/api/v1'; urlInput.autocomplete = 'off';
@@ -627,10 +629,10 @@ export function mountModelTable(host, opts = {}) {
 
   // API Key row
   const keyRow = document.createElement('div');
-  keyRow.className = 'list-row ac-model-cfg-row ac-model-cfg-stacked list-item-static';
+  keyRow.className = 'list-row cfr-row ac-model-cfg-row list-item-static';
   keyRow.innerHTML = `<span class="list-text"><span class="list-title">API Key</span></span>`;
   const keyCtrl = document.createElement('span');
-  keyCtrl.className = 'ac-model-cfg-control';
+  keyCtrl.className = 'list-control ac-model-cfg-control';
   const keyInput = document.createElement('input');
   keyInput.type = 'password'; keyInput.className = 'ac-input ac-input-sm';
   keyInput.placeholder = 'sk-...'; keyInput.autocomplete = 'off';
@@ -684,7 +686,7 @@ export function mountModelTable(host, opts = {}) {
 
   // Bridge providers: the common harness bridge client, served beside this module, answers the calls.
   const bridgeClientRow = document.createElement('div');
-  bridgeClientRow.className = 'list-row ac-model-cfg-row ac-model-cfg-stacked list-item-static';
+  bridgeClientRow.className = 'list-row cfr-row ac-model-cfg-row ac-model-cfg-several list-item-static';
   bridgeClientRow.hidden = true;
   // BRIDGE-ROUTE-CHOICE: the model being added runs on one computer and one of its routes for
   // this provider. Only computers with such a route are offered; a single choice is made for you.
@@ -698,7 +700,7 @@ export function mountModelTable(host, opts = {}) {
     const provider = S.currentProvider;
     const label = document.createElement('span'); label.className = 'list-text';
     label.innerHTML = '<span class="list-title">Runs on</span>';
-    const ctrl = document.createElement('span'); ctrl.className = 'ac-model-cfg-control model-bridge-route-pick';
+    const ctrl = document.createElement('span'); ctrl.className = 'list-control ac-model-cfg-control model-bridge-route-pick';
     bridgeClientRow.replaceChildren(label, ctrl);
     if (!S.bridgeClients) { ctrl.append(Object.assign(document.createElement('span'), { className: 'ac-hint', textContent: 'Loading paired computers…' })); return; }
     const clients = S.bridgeClients.filter(c => bridgeRoutesFor(c, provider).length);
@@ -766,10 +768,10 @@ export function mountModelTable(host, opts = {}) {
 
   // Saved-key controls get their own row so the API key input keeps the full width.
   const savedKeyRow = document.createElement('div');
-  savedKeyRow.className = 'list-row ac-model-cfg-row ac-model-cfg-stacked list-item-static';
+  savedKeyRow.className = 'list-row cfr-row ac-model-cfg-row ac-model-cfg-several list-item-static';
   savedKeyRow.innerHTML = `<span class="list-text"><span class="list-title">Saved key</span></span>`;
   const savedKeyCtrl = document.createElement('span');
-  savedKeyCtrl.className = 'ac-model-cfg-control';
+  savedKeyCtrl.className = 'list-control ac-model-cfg-control';
   savedKeyCtrl.append(credentialSelect, credentialLabelInput, saveCredentialBtn, loadCredentialBtn, credentialSaveCheck);
   savedKeyRow.appendChild(savedKeyCtrl);
   table.appendChild(savedKeyRow);
@@ -781,12 +783,12 @@ export function mountModelTable(host, opts = {}) {
   // OpenAI subscription account row. Issuing a code never opens a browser;
   // opening OpenAI is a separate, explicit user action.
   const subscriptionRow = document.createElement('div');
-  subscriptionRow.className = 'list-row ac-model-cfg-row list-item-static';
+  subscriptionRow.className = 'list-row cfr-row ac-model-cfg-row list-item-static';
   subscriptionRow.style.display = 'none';
   subscriptionRow.innerHTML = '<span class="list-text"><span class="list-title">Connection</span></span>';
   const subscriptionCtrl = document.createElement('span');
-  subscriptionCtrl.className = 'ac-model-cfg-control';
-  subscriptionCtrl.style.cssText = 'display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;flex-direction:column;';
+  subscriptionCtrl.className = 'list-control ac-model-cfg-control';
+  subscriptionCtrl.style.cssText = 'align-items:flex-end;flex-direction:column;';
   const subscriptionState = document.createElement('span');
   subscriptionState.className = 'ac-hint ac-subscription-auth';
   subscriptionState.style.margin = '0';
@@ -814,12 +816,12 @@ export function mountModelTable(host, opts = {}) {
   // Optional nickname for the model row being added. The saved-row details
   // retain their existing editor so the name can also be changed later.
   const displayNameRow = document.createElement('div');
-  displayNameRow.className = 'list-row ac-model-cfg-row list-item-static';
+  displayNameRow.className = 'list-row cfr-row ac-model-cfg-row list-item-static';
   displayNameRow.innerHTML = '<span class="list-text"><span class="list-title">Display name</span></span>';
   const displayNameTip = tipBadge(displayNameHelp);
-  if (displayNameTip) displayNameRow.querySelector('.list-text').appendChild(displayNameTip);
+  if (displayNameTip) displayNameRow.querySelector('.list-title').append(' ', displayNameTip);
   const displayNameCtrl = document.createElement('span');
-  displayNameCtrl.className = 'ac-model-cfg-control';
+  displayNameCtrl.className = 'list-control ac-model-cfg-control';
   const displayNameInput = document.createElement('input');
   displayNameInput.type = 'text'; displayNameInput.className = 'ac-input ac-input-sm';
   displayNameInput.maxLength = 120;

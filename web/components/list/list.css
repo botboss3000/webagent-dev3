@@ -168,25 +168,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* An ability's switch: grey when off, green when on, in every theme. */
+/* An ability's switch. Every switch is grey when off and green when on (config-controls.css). */
 .list-switch {
   flex-shrink: 0;
   margin-left: auto;
   padding-top: 1px;
-}
-.list-switch .conn-toggle-track {
-  background: var(--bg-2);
-  border-color: var(--fg-3);
-}
-.list-switch .conn-toggle-track::after {
-  background: var(--fg-3);
-}
-.list-switch .conn-toggle:checked + .conn-toggle-track {
-  background: var(--success-soft);
-  border-color: var(--success);
-}
-.list-switch .conn-toggle:checked + .conn-toggle-track::after {
-  background: var(--success);
 }
 
 /* ── A row that opens ── */

@@ -1,5 +1,5 @@
 // Moving between agents in the web shell never reloads the document: the address carries it, rapid clicks settle on the last choice, the New agent entry swaps in
-// its form and back, and the chat's unsent draft survives all of it. Ported by function from the old
+// its form and back, and the chat's unsent draft survives all of it. Picking an agent swaps the sidebar to its pages (agent-nav.js). Ported by function from the old
 // Agents-tab navigation test, which exercised the old tab host.
 
 import test from 'node:test';
@@ -24,8 +24,9 @@ const server = createServer(async (request, response) => {
   try {
     const file = path.resolve(WEB, '..', '.' + url.pathname);
     if (!file.startsWith(WEB + path.sep)) throw Error('outside');
+    const body = await readFile(file);
     response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
-    response.end(await readFile(file));
+    response.end(body);
   } catch {
     response.writeHead(404);
     response.end('missing');
@@ -37,7 +38,7 @@ test.after(async () => { await browser.close(); await new Promise((resolve) => s
 
 for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: false }, { name: 'phone', width: 390, height: 844, touch: true }]) {
   test(`agent navigation keeps one document, the last choice and the draft (${viewport.name})`, async () => {
-    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
+    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch, reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];
@@ -46,19 +47,27 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     const origin = await page.evaluate(() => performance.timeOrigin);
     const item = (name) => page.locator('#sidebar-nav .nav-item', { has: page.locator('.nav-label', { hasText: new RegExp(`^${name}$`) }) });
+    const back = page.locator('#sidebar-nav .nav-agent-back');
+    const menuOpen = () => page.evaluate(() => document.body.classList.contains('menu-open'));
+    // On a phone the sidebar is a drawer: open it, and let it slide in, before choosing. Picking an
+    // agent keeps it open on that agent's pages; any other page closes it.
+    const showMenu = async () => {
+      if (!viewport.touch || await menuOpen()) return;
+      await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().right <= 0);
+      await page.click('#sidebar-button');
+      await page.waitForFunction(() => document.body.classList.contains('menu-open') && document.querySelector('#sidebar').getBoundingClientRect().x === 0);
+    };
+    // An agent's pages replace the main menu: its back row returns to the menu first.
     const open = async (name) => {
-      // On a phone the sidebar is a drawer: open it, and let it slide in, before choosing.
-      if (viewport.touch) {
-        // Let the last choice finish closing the drawer before opening it again.
-        await page.waitForFunction(() => !document.body.classList.contains('menu-open') && document.querySelector('#sidebar').getBoundingClientRect().right <= 0);
-        await page.click('#sidebar-button');
-        await page.waitForFunction(() => document.body.classList.contains('menu-open') && document.querySelector('#sidebar').getBoundingClientRect().x === 0);
-      }
+      await showMenu();
+      if (await back.count()) await back.click();
       await item(name).click();
     };
     const hash = () => page.evaluate(() => location.hash);
 
-    await item('Alpha').waitFor({ state: 'attached' });
+    // The page of an agent opens the sidebar on that agent: its back row and its own pages.
+    await back.waitFor({ state: 'attached' });
+    assert.match(await back.textContent(), /Alpha/);
 
     // An unsent draft in the chat composer must survive moving between agents.
     // Set through the page: on a phone the chat is its own page, so the field is not visible here.
@@ -69,35 +78,44 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
+    // Picking an agent swaps the sidebar to it and opens its landing page.
     await open('Beta');
-    await page.waitForFunction(() => location.hash === '#/agents/beta');
+    await page.waitForFunction(() => location.hash.startsWith('#/agents/beta/'));
+    assert.match(await back.textContent(), /Beta/);
+    assert.ok(await page.locator('#sidebar-nav .nav-agent-pages .nav-item').count() > 0, 'the agent pages are listed');
+    if (viewport.touch) assert.equal(await menuOpen(), true, 'the drawer stays open on the agent pages');
 
     // Rapid clicks settle on the last choice, and the page behind it belongs to that agent.
     for (const name of ['Alpha', 'Beta', 'Alpha', 'Beta', 'Alpha']) await open(name);
-    await page.waitForFunction(() => location.hash === '#/agents/alpha');
+    await page.waitForFunction(() => location.hash.startsWith('#/agents/alpha/'));
 
     // New agent swaps in its form; choosing an agent again swaps it out.
     await open('New agent');
     await page.waitForFunction(() => location.hash === '#/agents/new');
+    if (viewport.touch) await page.waitForFunction(() => !document.body.classList.contains('menu-open'));
     await open('Beta');
-    await page.waitForFunction(() => location.hash === '#/agents/beta');
+    await page.waitForFunction(() => location.hash.startsWith('#/agents/beta/'));
 
     assert.equal(await page.evaluate(() => performance.timeOrigin), origin, 'no document navigation happened');
     assert.equal(await page.evaluate(() => document.querySelector('#composer .composer-input').value), 'Unsaved draft', 'the draft survived');
-    assert.equal(await hash(), '#/agents/beta');
+    assert.match(await hash(), /^#\/agents\/beta\//);
     assert.deepEqual(errors, []);
     await context.close();
   });
 }
 
-// markActive() compares an entry's '#/agents/alpha' href with state.route (no '#'): the open page's entry is current.
-test('the sidebar marks the open agent as the current page', async () => {
+// On an agent's page the sidebar lists that agent's pages and marks the open one; the back row
+// returns to the main menu, where the agent's own row is marked current.
+test('the sidebar marks the open agent page, and the agent in the main menu', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(5000);
-  await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/agents/beta`);
-  await page.waitForSelector('#sidebar-nav .nav-item');
-  await page.waitForSelector('#sidebar-nav .nav-item[aria-current="page"]');
-  const labels = await page.$$eval('#sidebar-nav .nav-item[aria-current="page"] .nav-label', (nodes) => nodes.map((node) => node.textContent));
-  assert.deepEqual(labels, ['Beta']);
+  await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/agents/beta/dashboard`);
+  await page.waitForSelector('#sidebar-nav .nav-agent-pages .nav-item[aria-current="page"]');
+  const current = () => page.$$eval('#sidebar-nav .nav-item[aria-current="page"] .nav-label', (nodes) => nodes.map((node) => node.textContent));
+  assert.deepEqual(await current(), ['Dashboard']);
+  await page.click('#sidebar-nav .nav-agent-back');
+  await page.waitForSelector('#sidebar-nav .nav-agent-row[data-agent-id="beta"]');
+  assert.deepEqual(await current(), ['Beta']);
+  assert.equal(await page.evaluate(() => document.activeElement?.closest('.nav-agent-row')?.dataset.agentId), 'beta', 'focus returns to the agent row');
   await page.close();
 });

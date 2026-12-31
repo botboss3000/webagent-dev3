@@ -48,7 +48,7 @@ request, the second somebody else who is or was in the chat, or a People message
 ## Asking for help
 
 The header's **Request help** button opens a panel that asks a person from the team to join. The button is there while "Enable
-Request help" (agent, Identity, Shared conversations; off by default) is on and somebody can be alerted, and as long as a request is open; it reads
+Request help" (agent, Connections and sharing, Shared conversations; off by default) is on and somebody can be alerted, and as long as a request is open; it reads
 "Help asked" while staff are awaited and "Staff joined" once one came in. Staff themselves cannot ask.
 
 | Who asks | Operator-reviewable chat | Private chat, or one closed to staff |
@@ -108,7 +108,7 @@ call: an automation staff make there is not approved to use critical tools later
 
 ## Where staff find the chats
 
-Members and access of the agent has the row **Help requests and chats**: first the people waiting, then the
+Members and access of the agent has the card **Help and chats** (under its Conversation privacy row): first the people waiting, then the
 chats staff may join, 25 at a time, both newest first. It shows the person's name, the times and the agent's reason, never a title. Left out are private chats without an open request, chats closed to
 staff, empty, archived and hidden ones, the reader's own, and test accounts' chats for ordinary accounts and the other way round. The page reads the list again every minute.
 

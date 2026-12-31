@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {accepts, dropArrangement, keepArrangement, levelHas, lookOnly, move, pickStyle, places, removable, setLevel, step, warehouse, withArrange, withWidgetLayout} from './arrangement.js';
+import {draftEffective, getAt} from '../../../components/appearance/appearance-model.js';
+import {layOver} from '../../../components/appearance/appearance-model.js';
+
+// The app's chat files and catalogue as they stood when this was written: the page tests run without
+// config/. The server's tests hold the live ones to the same rule (chat/src/controls.rs).
+const {files, catalogue} = JSON.parse(await readFile(new URL('./arrangement.fixture.json', import.meta.url), 'utf8'));
+const inherited = {components: {}};
+for (const file of files) for (const [name, keys] of Object.entries(file.components)) {
+  const pick = layer => Object.fromEntries(keys.filter(key => layer[key] !== undefined).map(key => [key, layer[key]]));
+  inherited.components[name] = Object.fromEntries(['common', 'desktop', 'mobile', 'widget'].map(layer => [layer, layer === 'common' ? pick(file.common) : layOver(pick(file.common), pick(file[layer] || {}))]));
+}
+const state = draft => ({inherited, effective: draftEffective(inherited, draft)});
+const at = {view: 'desktop', stage: 'idle'};
+const where = (draft, group, id, view = 'desktop', stage = 'idle') => places(state(draft).effective, view, stage).filter(place => place.group === group && place.ids.includes(id)).map(place => place.key);
+
+test('every placed control is in the catalogue and has one place in its group', () => {
+  for (const view of ['desktop', 'mobile', 'widget']) for (const stage of ['idle', 'compact', 'primary']) {
+    const seen = new Set();
+    for (const place of places(state({}).effective, view, stage)) for (const id of place.ids) {
+      assert.ok(catalogue.controls[place.group][id], place.group + '.' + id);
+      assert.ok(!seen.has(place.group + id), 'twice: ' + id);
+      seen.add(place.group + id);
+    }
+  }
+});
+
+test('a control moves between places and leaves the old one, in every stage', () => {
+  const draft = {};
+  assert.equal(move(draft, state(draft), at, 'mode', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual(where(draft, 'chat', 'mode'), ['header/bar:1:left']);
+  assert.deepEqual(where(draft, 'chat', 'session-title'), ['header/bar:1:right'], 'the rest of the header stays');
+  assert.equal(move(draft, state(draft), at, 'mode', 'chat', 'composer/bar:2:left', 0), true);
+  for (const stage of ['idle', 'compact', 'primary']) assert.deepEqual(where(draft, 'chat', 'mode', 'desktop', stage), ['composer/bar:2:left'], stage);
+  assert.equal(move(draft, state(draft), at, 'mode', 'chat', null), true);
+  assert.ok(warehouse(places(state(draft).effective, 'desktop', 'idle'), catalogue, 'chat').includes('mode'));
+  assert.deepEqual(where(draft, 'chat', 'mode', 'desktop', 'primary'), []);
+  // The phone and the website keep the controls the app gives them there.
+  assert.deepEqual(where(draft, 'chat', 'sidebar', 'mobile'), ['header/bar:1:left']);
+});
+
+test('a move for one layout leaves the others as they are', () => {
+  const draft = {};
+  const before = where(draft, 'chat', 'mode', 'widget');
+  assert.equal(move(draft, state(draft), {...at, only: true}, 'mode', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual(where(draft, 'chat', 'mode'), ['header/bar:1:left']);
+  assert.deepEqual(where(draft, 'chat', 'mode', 'widget'), before);
+  assert.deepEqual([draft.header.common, draft.controls?.common], [undefined, undefined]);
+});
+
+test('places take only what they can draw, and what the chat needs stays', () => {
+  const draft = {};
+  assert.equal(move(draft, state(draft), at, 'send', 'chat', null), false);
+  assert.equal(move(draft, state(draft), at, 'send', 'chat', 'options'), false);
+  assert.equal(move(draft, state(draft), at, 'cost', 'mine', 'mine'), false, 'a fact is a More row');
+  const all = places(state(draft).effective, 'desktop', 'idle');
+  assert.equal(removable(all, 'session-title', 'chat', 'desktop'), false);
+  assert.equal(removable(all, 'session-title', 'chat', 'widget'), true);
+  assert.equal(accepts(all.find(place => place.key === 'swipe'), 'pin', 'menu'), false, 'the menu and the swipe are separate');
+  assert.deepEqual(draft, {});
+});
+
+test('Share, Request help and People move within the header but never leave it', () => {
+  const draft = {};
+  assert.deepEqual(where(draft, 'chat', 'share'), ['header/bar:2:right']);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', null), false);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', 'composer/bar:2:left'), false);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', 'options'), false);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual([where(draft, 'chat', 'share'), where(draft, 'chat', 'people')], [['header/bar:1:left'], ['header/bar:2:right']]);
+  assert.equal(move(draft, state(draft), at, 'request-help', 'chat', null), false);
+  assert.equal(move(draft, state(draft), at, 'request-help', 'chat', 'header/bar:3:center'), true);
+  assert.deepEqual(where(draft, 'chat', 'request-help'), ['header/bar:3:center']);
+  // Rows that leave the buttons out show them where the server puts them back, in a website's chat too.
+  const old = {header: {common: {rows: [{left: ['agent-name'], center: [], right: []}]}}};
+  const all = view => places(state(old).effective, view, 'idle');
+  for (const view of ['desktop', 'mobile', 'widget']) {
+    assert.deepEqual(all(view).find(place => place.key === 'header/bar:2:right').ids, ['share', 'request-help', 'people'], view);
+    assert.ok(!warehouse(all(view), catalogue, 'chat').some(id => ['share', 'request-help', 'people'].includes(id)), view);
+  }
+  const site = {};
+  const widget = {view: 'widget', stage: 'idle'};
+  assert.equal(move(site, state(site), widget, 'share', 'chat', null), false, 'nor in a website chat');
+  assert.equal(move(site, state(site), widget, 'share', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual(where(site, 'chat', 'share', 'widget'), ['header/bar:1:left']);
+  assert.equal(move(old, state(old), at, 'people', 'chat', 'header/bar:1:left', 0), true);
+  assert.deepEqual(old.header.common.rows.map(row => [row.left, row.right]), [[['people', 'agent-name'], []], [[], ['share', 'request-help']], [[], []]]);
+});
+
+test('order changes stay in their list', () => {
+  const draft = {};
+  assert.equal(step(draft, state(draft), at, 'archive', 'swipe', -1), true);
+  assert.deepEqual(getAt(draft, ['sessions', 'common', 'swipe', 'order']), ['pin', 'archive', 'rename']);
+  assert.equal(step(draft, state(draft), at, 'pin', 'swipe', -1), false);
+  assert.deepEqual(where(draft, 'menu', 'archive'), ['menu']);
+});
+
+test('the launcher corners hold one control each', () => {
+  const draft = {};
+  const spot = {view: 'widget', stage: 'idle'};
+  assert.equal(move(draft, state(draft), spot, 'open_all', 'launcher', null), true);
+  assert.deepEqual(where(draft, 'launcher', 'open_all', 'widget'), []);
+  assert.equal(move(draft, state(draft), spot, 'sessions', 'launcher', 'launcher/bottom_right'), true);
+  assert.deepEqual(where(draft, 'launcher', 'sessions', 'widget'), ['launcher/bottom_right']);
+});
+
+test('a chat style and the app’s look leave the website chat’s layout and size alone', () => {
+  const own = {'widget.layout': {widget: {layout: 'panel', panel: {width: 35, width_unit: '%'}}},
+    'widget.window': {widget: {window: {height: 700, height_unit: 'px', radius: 4}}}, sessions: {common: {menu: {order: ['pin']}}}};
+  const size = {'widget.layout': own['widget.layout'], 'widget.window': {widget: {window: {height: 700, height_unit: 'px'}}}};
+  assert.deepEqual(lookOnly(own), {'widget.window': {widget: {window: {radius: 4}}}});
+  assert.deepEqual(withWidgetLayout({}, own), size);
+  assert.deepEqual(withWidgetLayout(own), {'widget.window': {widget: {window: {radius: 4}}}, sessions: own.sessions});
+  assert.deepEqual(keepArrangement({header: {common: {band: {gap_px: 9}}}}, own), {header: {common: {band: {gap_px: 9}}}, ...size, sessions: own.sessions});
+  assert.deepEqual(dropArrangement(own), {'widget.layout': own['widget.layout'], 'widget.window': own['widget.window']});
+});
+
+test('a style keeps the arrangement and an arrangement keeps the style', () => {
+  const own = {header: {common: {rows: [{left: ['mode']}], band: {gap_px: 4}}}, sessions: {common: {menu: {order: ['pin']}}}};
+  assert.deepEqual(lookOnly(own), {header: {common: {band: {gap_px: 4}}}});
+  const next = keepArrangement({header: {common: {rows: [{center: ['agent-name']}], band: {gap_px: 9}}}}, own);
+  assert.deepEqual(next, {header: {common: {rows: [{left: ['mode']}], band: {gap_px: 9}}}, sessions: own.sessions});
+});
+
+test('a picked style brings its layout, unless the agent arranged its own', () => {
+  const style = (left, gap) => ({header: {common: {rows: [{left: [left]}], band: {gap_px: gap}}}, composer: {common: {idle: {rows: {1: {right: ['send']}}}}}});
+  const [first, second] = [style('agent-avatar', 4), style('agent-name', 9)];
+  const styles = [first, second];
+  assert.deepEqual(pickStyle(first, {}, styles), first, 'an agent with nothing of its own gets the whole style');
+  // Saved values come back with their keys in another order.
+  const saved = {composer: first.composer, header: {common: {band: {gap_px: 4}, rows: [{left: ['agent-avatar']}]}}};
+  assert.deepEqual(pickStyle(second, saved, styles), second, 'one style replaces another whole');
+  assert.deepEqual(pickStyle({}, second, styles), {}, "the app's look takes a style's layout off");
+  const own = {header: {common: {rows: [{left: ['mode']}], band: {gap_px: 1}}}, sessions: {common: {menu: {order: ['pin']}}}};
+  const kept = pickStyle(second, own, styles);
+  assert.deepEqual(kept.header, {common: {rows: [{left: ['mode']}], band: {gap_px: 9}}}, 'its own rows stay under the new look');
+  assert.equal(kept.composer, undefined, 'and the style never places a control twice');
+  assert.deepEqual(pickStyle(second, {sessions: own.sessions}, styles), {...second, sessions: own.sessions}, 'an own session menu keeps the style\'s header');
+});
+
+test('a level has what names it or a level below, and hiding goes down the ladder', () => {
+  const order = ['operator', 'level_lead', 'member', 'visitor'];
+  const record = {setup: 'standard', who: {}};
+  assert.equal(levelHas(catalogue, record, order, 'member', 'chat.mode'), true);
+  assert.equal(levelHas(catalogue, record, order, 'level_lead', 'chat.mode'), true);
+  assert.equal(levelHas(catalogue, record, order, 'visitor', 'chat.mode'), false);
+  setLevel(record, order, 'member', 'chat.mode', false);
+  assert.equal(record.who['chat.mode'], 'level_lead');
+  assert.equal(levelHas(catalogue, record, order, 'member', 'chat.mode'), false);
+  setLevel(record, order, 'visitor', 'chat.mode', true);
+  assert.equal(levelHas(catalogue, record, order, 'member', 'chat.mode'), true);
+  assert.equal(levelHas(catalogue, {setup: 'standard', who: {'chat.mode': 'level_gone'}}, order, 'level_lead', 'chat.mode'), false);
+});
+
+test('the simple setup starts a website chat with New session and no session list', () => {
+  const simple = withArrange(inherited, catalogue.setups.simple.arrange);
+  const ids = places(draftEffective(simple, {}), 'widget', 'idle').filter(place => place.area === 'header').flatMap(place => place.ids);
+  assert.deepEqual(ids, ['agent-name', 'new-session', 'share', 'request-help', 'people']);
+});

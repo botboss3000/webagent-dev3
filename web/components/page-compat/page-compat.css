@@ -203,9 +203,6 @@ code, pre, .mono{
 .ac-tool-policies summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-tool-policies p { margin: 8px 0 0; font-size: 11px; line-height: 1.4; }
 .ac-tool-policies p:last-child { color: var(--fg-3); }
-#tab-agents .agent-config-star {align-self:center;margin-right:18px;padding:0;border:0;background:transparent;color:var(--agent-config-icon);cursor:pointer}
-#tab-agents .agent-config-star:focus-visible {outline:2px solid var(--agent-config-icon);outline-offset:2px}
-@media(max-width:800px) {#tab-agents .agent-config-star {margin-right:14px}}
 * {box-sizing:border-box}
 button, input, select, textarea {font:inherit}
 [hidden] {display:none!important}
@@ -246,9 +243,6 @@ button, input, select, textarea {font:inherit}
 #app-settings-page .app-settings-switch:focus-visible .conn-toggle-track {outline:2px solid var(--accent);outline-offset:2px}
 #app-settings-page .app-settings-switch:disabled {cursor:wait}
 #tab-app .agent-detail-body:not(#app-files-page) {overflow-y:visible}
-#tab-app .agent-config-star {align-self:center;margin-right:18px;padding:0;border:0;background:transparent;color:var(--agent-config-icon);cursor:pointer}
-#tab-app .agent-config-star:focus-visible {outline:2px solid var(--agent-config-icon);outline-offset:2px}
-#tab-app .spl-trailing .agent-config-star {margin-right:0}
 #tab-app:has(#app-files-page:not([hidden])) {height:100%;min-height:0;padding:0;overflow:hidden}
 #tab-app:has(#app-files-page:not([hidden])) .app-page-framework {display:flex;flex-direction:column;height:100%;min-height:0;min-width:0}
 #app-files-page {padding:0;color:var(--fg-2);min-height:0;min-width:0;overflow:hidden}
@@ -256,7 +250,6 @@ button, input, select, textarea {font:inherit}
 #tab-app #app-files-page > #file-manager {width:100%;margin-inline:0}
 #app-files-page > #file-manager {height:auto;flex:1;min-height:0}
 #app-files-page .lucide-icon, #app-files-page i[data-lucide], #app-files-page svg {pointer-events:none}
-@media(max-width:800px) {#tab-app .agent-config-star {margin-right:14px}}
 #tab-app details[open] > .list-body {display:block}
 #tab-app .v3-user-form, #tab-app .list-body form {display:flex;flex-direction:column;gap:10px}
 #tab-app .members-policy form label {display:flex;flex-direction:column;gap:4px;margin:8px 0}
@@ -273,7 +266,6 @@ button, input, select, textarea {font:inherit}
 #app-functions-page table {width:100%;border-collapse:collapse;font-size:12px}
 #app-functions-page th, #app-functions-page td {text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;min-width:140px}
 #app-functions-page th {color:var(--fg-1)}
-#tab-app .agent-config-star {-webkit-tap-highlight-color:transparent}
 #tab-app .app-mail .mail-note {margin:6px 0;color:var(--fg-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 #tab-app .app-mail .mail-test {display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px}
 #tab-app .app-mail .mail-test .ac-input {max-width:420px}

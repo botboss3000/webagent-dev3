@@ -3,7 +3,7 @@ title: "Exact duplicate tool results"
 status: living
 summary: "Exact duplicate tool results, a part of Live model-call context"
 index: false
-covers: crates/context-assembly/**
+covers: crates/context-assembly/**, web/pages/agent/abilities/tool-results.js
 ---
 
 # Exact duplicate tool results
@@ -47,15 +47,16 @@ without one, and permanent deletion removes the record. The release that first r
 
 ## Controls and required live prompt
 
-Identity's **Suppress identical tool results** defaults enabled. Each tool's
+The agent-wide switch **Duplicate tool results** (Abilities page, Tool settings and runtime card;
+`web/pages/agent/abilities/tool-results.js`, saved with the page's Save) defaults enabled. Each tool's
 Abilities panel independently includes/excludes it through **Suppress identical
 results**. Default inclusion is file_read, file_list and file_search; all other
 tools default excluded. Inclusion grants no
 permission and never skips execution. Lifetime/budget eviction remains separately
-preserved as **Under development · Experimental — disabled**; effective forces
-that policy off while retaining saved settings.
+preserved (the card's **Lifetime/budget retention** row, off and read-only, shows the
+saved values); effective forces that policy off while retaining saved settings.
 
-Identity uses /api/v3/models/agents/{id}/identity with revision. Tool inclusion
+The switch saves through /api/v3/models/agents/{id}/identity with revision. Tool inclusion
 uses /api/v3/agents/{id}/abilities/{ability}/tools/{tool}/result-deduplication with
 expected_revision and included. Manager authority, tenant scope, catalog identity
 and stale-write rejection remain host checks. Agent tool_result_deduplication

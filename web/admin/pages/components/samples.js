@@ -499,12 +499,6 @@ const SPECIMENS = {
     body.append(box);
     mountPageControlFeedback(box);
   }),
-  'page-directory': (body) => live(body, '../../../components/page-directory/page-directory.js', ({ renderPageDirectory }) => {
-    let favorites = ['identity'];
-    const pages = [{ id: 'identity', title: 'Identity', hint: 'Name and avatar' }, { id: 'model', title: 'Model', hint: 'Assignments' }];
-    const draw = () => { body.replaceChildren(); renderPageDirectory(body, pages, () => {}, favorites, (id) => { favorites = favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id]; draw(); }); };
-    draw();
-  }),
   'page-search': (body) => live(body, '../../../components/page-search/page-search.js', ({ createPageSearch }) => {
     // The specimen keeps its rows in one list, which a query replaces with the rows that match.
     const demo = document.createElement('div');
@@ -694,18 +688,13 @@ async function contextSummarySpecimen(body) {
   }
 }
 
-/* The Chat configurator's sample-chat rows: Back to settings and Show a panel, whose list picks a
-   panel for the sample only. Nothing here navigates or changes a chat. */
+/* The Chat designer row a manager sees in Chat options. Pressing it here goes nowhere. */
 async function chatConfiguratorSpecimen(body) {
-  const { previewRows, panelList } = await import(stampedModule(new URL('controls/chat-configurator/chat-configurator.js', CHAT_BASE).href));
+  const { configuratorRow } = await import(stampedModule(new URL('controls/chat-configurator/chat-configurator.js', CHAT_BASE).href));
   const rows = document.createElement('div');
   rows.className = 'chat-options-panel';
-  const list = document.createElement('div');
-  const draw = (shown) => {
-    rows.replaceChildren(...previewRows(shown, { onShow: () => list.replaceChildren(panelList(shown, draw)) }));
-  };
-  draw('');
-  body.append(rows, list);
+  rows.append(configuratorRow(() => {}));
+  body.append(rows);
 }
 
 // Chat controls that need a chat's own data or actions draw a prepared sample instead of create().

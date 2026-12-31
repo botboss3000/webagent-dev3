@@ -1,19 +1,27 @@
 // The Abilities page's draft: its settings wait for Save. The page keeps making the requests it
 // always made; the draft answers the ones that save a setting, lays them over what the page reads
 // back, and sends them when Save is pressed. Forms with a button of their own (connections, sign-ins,
-// Main Chat) and every read go straight through.
+// Main Chat) and every read go straight through. It also holds what the page edits outside the
+// abilities: prompt texts, the chat modes' texts (identity), the attachment limits (chat settings) and
+// the duplicate tool results switch, each sent with the same Save.
 
 import {diffPaths, getAt, setAt} from '../../../components/appearance/appearance-model.js';
+import {MODE_FIELDS, modeChange, modesOf} from '../agent-models/mode-rules.js';
+import {MAIN, promptTitle} from './prompt-names.js';
+
+/** Under the save pill when a change is held back, and when a save met someone else's. */
+export const HELD = 'Someone else changed some of these settings meanwhile, so your change to them is not sent. Make it again to use yours, or undo it.';
+export const CONFLICT = 'Some settings changed elsewhere. The changes listed here are not saved yet: check them, then press Save again.';
 
 const LEVEL = /\/capability-levels\/([^/?]+)$/;
 const SETTING = /\/abilities\/([^/]+)(?:\/(visibility|skill-visibility|settings)|\/tools\/([^/]+)\/(mode|execution|result-deduplication)|\/skills\/([^/]+)\/(visibility))$/;
 const SLOTS = /\/slots$/, SLOT = /\/slots\/([^/]+)$/;
 const PERMISSIONS = /\/ability-permissions$/;
-// Whether outside agents' people find this agent by name (outside-access.js).
+// Whether outside agents' people find this agent by name (connections/outside-access.js).
 const FINDABLE = /\/findable$/;
 const MAPS = ['ability_exposure', 'tool_exposure', 'skill_exposure', 'tool_permissions', 'ability_permissions', 'runtime'];
 const MODES = {off: 'off', on_request: 'on request', loaded: 'always loaded', allow: 'allow', require_approval: 'ask first', deny: 'off'};
-// The ways in for outside agents (outside-access.js), as the change list names them.
+// The ways in for outside agents (connections/outside-access.js), as the change list names them.
 const WAYS = {a2a: 'ask this agent over A2A', mcp_agent: 'ask this agent over MCP', mcp_tools: 'use its tools over MCP'};
 const clone = value => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -35,6 +43,13 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   let permissions = null;
   let findable = null; // {path, value}
   let prompts = new Map(); // new prompt slots: name -> {path, content, taken}; `taken` once someone else added one by that name
+  // Edited texts of saved prompts: name -> {path, content, was, revision, taken}; `taken` once someone else changed it.
+  const texts = new Map();
+  let slotsRead = new Map(); // name -> {content, revision} as last read
+  let modes = null; // {path, list}: the chat modes as last read from the identity
+  const modeTexts = new Map(); // '<mode id>/<field>' -> {id, key, content, was, taken}
+  let chat = null; // the agent's chat settings (agent-models/chat-settings.js): attachment limits
+  let results = null; // the duplicate tool results switch (tool-results.js)
   // What each drafted setting showed before its first change, so that choosing it again drops the change.
   const origins = new Map(); // heldKey(level, path) or a setting's path -> the value shown
   let held = new Map(); // changes to a value someone else changed meanwhile: shown, never sent
@@ -142,8 +157,16 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   /** The agent's prompt slots with the drafted ones after them. */
   function withPrompts(data) {
     const names = new Set((data.slots || []).map(slot => slot.slot_name));
+    slotsRead = new Map((data.slots || []).map(slot => [slot.slot_name, {content: slot.content || '', revision: slot.revision}]));
+    // An edit someone else's save already matches is done; one whose text they changed is held back.
+    for (const [name, one] of texts) {
+      const now = slotsRead.get(name);
+      if (now?.content === one.content) texts.delete(name);
+      else if (now?.content === one.was) Object.assign(one, {revision: now.revision, taken: false});
+      else one.taken = true;
+    }
     for (const [name, one] of prompts) one.taken = names.has(name);
-    return {...data, slots: [...data.slots || [], ...[...prompts].filter(([, one]) => !one.taken).map(([slot_name, one]) => ({slot_name, content: one.content, drafted: true}))]};
+    return {...data, slots: [...(data.slots || []).map(slot => texts.get(slot.slot_name)?.taken === false ? {...slot, content: texts.get(slot.slot_name).content} : slot), ...[...prompts].filter(([, one]) => !one.taken).map(([slot_name, one]) => ({slot_name, content: one.content, drafted: true}))]};
   }
 
   async function drafted(path, method = 'GET', body = undefined) {
@@ -204,17 +227,25 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       changed();
       return {revision: saved.revision};
     }
-    const slot = path.match(SLOT);
+    const slot = path.match(SLOT), slotName = slot && decodeURIComponent(slot[1]);
     if (slot && body.expected_revision === 0) {
-      prompts.set(decodeURIComponent(slot[1]), {path, content: body.content, taken: false});
+      // A new prompt (or the main instructions, written for the first time); emptied, it is dropped.
+      if (body.content.trim()) prompts.set(slotName, {path, content: body.content, taken: false}); else prompts.delete(slotName);
       changed();
-      return {slot: {slot_name: decodeURIComponent(slot[1]), content: body.content}};
+      return {slot: {slot_name: slotName, content: body.content}};
+    }
+    if (slot && slotsRead.has(slotName)) {
+      const now = slotsRead.get(slotName);
+      if (body.content === now.content) texts.delete(slotName);
+      else texts.set(slotName, {path, content: body.content, was: now.content, revision: now.revision, taken: false});
+      changed();
+      return {slot: {slot_name: slotName, content: body.content, revision: now.revision}};
     }
     return request(path, method, body);
   }
 
   const valueWord = value => value === undefined || value === null ? 'default' : typeof value === 'boolean' ? (value ? 'on' : 'off') : typeof value === 'object' || String(value).length > 40 ? 'changed' : MODES[value] || String(value);
-  const levelPath = path => path[0] === 'outside_access' ? 'outside agents ' + (WAYS[path[1]] || words(path[1]))
+  const levelPath = path => path[0] === 'outside_access' ? 'agent connections ' + (WAYS[path[1]] || words(path[1]))
     : path.slice(1).map(words).join(' ') || words(path[0]);
   const levelLabel = (id, path, value) => (saved.ladder.levels[id]?.name || id) + ': ' + levelPath(path) + ' → ' + valueWord(value);
   const settingLabel = ({body, parts}) => parts[2] === 'settings' ? words(decodeURIComponent(parts[1])) + ' settings → changed' : words(decodeURIComponent(parts[3] || parts[5] || parts[1])) + (parts[2] === 'skill-visibility' || parts[5] ? ' skill' : '') + ' → '
@@ -224,12 +255,60 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   // The settings of an ability that differ from what the page showed first; each is a change of its own.
   const ownKeys = (path, {body}) => Object.keys(body.settings).filter(key => !same(body.settings[key], origins.get(path)?.[key]));
 
+  // The chat modes' texts, edited on the Prompts page; their names, models and the start mode stay on Modes and Models.
+  const modeSaved = (id, key) => modes?.list.find(mode => mode.id === id)?.[key];
+  /** Takes over a fresh read of the identity: an edit someone else's save matches is done, one they changed is held. */
+  function takeModes(path, identity) {
+    if (!identity?.execution_modes) return;
+    modes = {path, list: modesOf(identity)};
+    for (const [at, one] of modeTexts) {
+      const now = modeSaved(one.id, one.key) ?? '', there = modes.list.some(mode => mode.id === one.id);
+      if (there && now === one.content) modeTexts.delete(at); else one.taken = !there || now !== one.was;
+    }
+  }
+  /** The modes with their drafted texts. */
+  const modesNow = () => (modes?.list || []).map(mode => ({...mode,
+    ...Object.fromEntries([...modeTexts.values()].filter(one => one.id === mode.id && !one.taken).map(one => [one.key, one.content]))}));
+  function writeMode(id, key, content) {
+    if (sending) throw Error('Save is still running. Make this change again when it has finished.');
+    const was = modeSaved(id, key) ?? '';
+    if (content === was) modeTexts.delete(id + '/' + key); else modeTexts.set(id + '/' + key, {id, key, content, was, taken: false});
+    changed();
+  }
+  // The identity takes the whole list of modes: read it fresh, lay this draft's texts on it, and try once more on a conflict.
+  async function sendModes() {
+    for (let tries = 0; ; tries++) {
+      const live = await request(modes.path);
+      takeModes(modes.path, live);
+      const mine = [...modeTexts].filter(([, one]) => !one.taken);
+      if (!mine.length) return;
+      const list = modes.list.map(mode => ({...mode, ...Object.fromEntries(mine.filter(([, one]) => one.id === mode.id).map(([, one]) => [one.key, one.content]))}));
+      try { await request(modes.path, 'PUT', {revision: live.revision, execution_modes: list}); }
+      catch (error) { if (error.status !== 409 || tries) throw error; continue; }
+      modes.list = list;
+      for (const [at] of mine) modeTexts.delete(at);
+      return;
+    }
+  }
+  function takeChat(rules) {
+    chat = rules || null;
+    if (chat) chat.onChange = () => changed();
+  }
+  function takeResults(part) {
+    results = part || null;
+    if (results) results.onChange = () => changed();
+  }
+
   /** The changed settings to mark on the page while it shows `levelId`: 'ability/<id>', 'skill/<ability>[:<skill>]',
-   *  'tool/<name>', 'runtime/<key>', 'setting/<ability>/<key>' and 'slot/<name>'. */
+   *  'tool/<name>', 'runtime/<key>', 'setting/<ability>/<key>', 'slot/<name>', 'mode/<id>', 'chat/<key>',
+   *  'results/<key>', 'way/<way>' and 'findable'. */
   function marks(levelId = 'operator') {
-    const found = new Set([...prompts.keys()].map(name => 'slot/' + name));
+    const found = new Set([...[...prompts.keys(), ...texts.keys()].map(name => 'slot/' + name),
+      ...[...modeTexts.values()].map(one => 'mode/' + one.id), ...(chat?.changes() || []).map(one => 'chat/' + one.key),
+      ...(results?.changes() || []).map(one => 'results/' + one.key)]);
     if (!saved) return found;
-    const kinds = {ability_exposure: 'ability', skill_exposure: 'skill', tool_exposure: 'tool', tool_permissions: 'tool', runtime: 'runtime'};
+    if (findable) found.add('findable');
+    const kinds = {outside_access: 'way', ability_exposure: 'ability', skill_exposure: 'skill', tool_exposure: 'tool', tool_permissions: 'tool', runtime: 'runtime'};
     const level = saved.ladder.levels[levelId];
     for (const [map, ...rest] of levels[levelId] ? diffPaths(level || {}, levels[levelId]) : []) if (kinds[map]) found.add(kinds[map] + '/' + (map === 'runtime' ? rest.at(-1) : rest[0]));
     if (permissions && !level) for (const [map, name] of diffPaths(saved.permissions, {...saved.permissions, ...permissions})) if (map === 'tool_permissions') found.add('tool/' + name);
@@ -268,8 +347,14 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     }
     if (permissions) found.push({label: 'Agent permissions changed', undo: () => { permissions = null; }});
     if (findable) found.push({label: 'Can be found by name → ' + valueWord(findable.value), undo: () => { findable = null; }});
+    for (const [name, one] of texts) found.push({held: one.taken, undo: () => { texts.delete(name); },
+      label: promptTitle(name) + ': text changed' + (one.taken ? ' (changed by someone else meanwhile)' : '')});
     for (const [name, one] of prompts) found.push({held: one.taken, undo: () => { prompts.delete(name); },
-      label: 'New prompt slot: ' + name + (one.taken ? ' (someone else added a prompt with this name meanwhile)' : '')});
+      label: (name === MAIN ? 'Main instructions written' : 'New prompt slot: ' + name) + (one.taken ? ' (someone else added a prompt with this name meanwhile)' : '')});
+    for (const [at, one] of modeTexts) found.push({held: one.taken, undo: () => { modeTexts.delete(at); },
+      label: modeChange(modes.list.find(mode => mode.id === one.id) || {label: ''}, MODE_FIELDS.find(field => field.key === one.key).word)
+        + (one.taken ? ' (changed by someone else meanwhile)' : '')});
+    found.push(...(results?.changes() || []), ...(chat?.changes() || []));
     for (const [key, one] of held) {
       const now = one.id ? getAt(saved.ladder.levels[one.id], one.path) : getAt(saved.own, place(one.parts));
       found.push({held: true, label: (one.id ? levelLabel(one.id, one.path, one.value) : settingLabel(one)) + ' (changed by someone else meanwhile'
@@ -296,7 +381,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     catch (error) {
       if (error.status !== 409) throw error;
       take(await request(scope + '/abilities'));
-      if (prompts.size) withPrompts(await request(scope + '/slots'));
+      if (prompts.size || texts.size) withPrompts(await request(scope + '/slots'));
       await send(kept);
     }
     return [...kept];
@@ -321,13 +406,26 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       saved.findable = findable.value;
       findable = null;
     }
+    for (const [name, one] of [...texts]) {
+      if (one.taken) continue;
+      const answer = await request(one.path, 'PUT', {content: one.content, expected_revision: one.revision});
+      slotsRead.set(name, {content: one.content, revision: answer?.slot?.revision ?? one.revision + 1});
+      texts.delete(name);
+    }
     for (const [name, one] of [...prompts]) {
       if (one.taken) continue;
       await request(one.path, 'PUT', {content: one.content, expected_revision: 0});
       prompts.delete(name);
     }
+    if ([...modeTexts.values()].some(one => !one.taken)) await sendModes();
+    await results?.save();
+    await chat?.save();
   }
-  const reset = () => { levels = {}; settings = new Map(); permissions = null; findable = null; prompts.clear(); held.clear(); };
-  // `promptForm` is what is typed in a new prompt that isn't added yet.
-  return {promptForm: {}, request: drafted, changes, marks, before, save, reset, onChange(fn) { changed = fn; }};
+  const reset = () => {
+    levels = {}; settings = new Map(); permissions = null; findable = null;
+    prompts.clear(); texts.clear(); modeTexts.clear(); results?.reset(); chat?.reset(); held.clear();
+  };
+  // `promptForm` is what is typed in a new prompt that isn't added yet, and the open prompt row.
+  return {promptForm: {}, takeModes, takeChat, chat: () => chat, takeResults, results: () => results, modes: modesNow, modeSaved, writeMode,
+    request: drafted, changes, marks, before, save, reset, onChange(fn) { changed = fn; }};
 }

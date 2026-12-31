@@ -1,8 +1,4 @@
-/* Sign in or create an account (account-sign-in.js). The rows are the shared config rows, flush with
-   the caller's edge. */
-.account-sign-in .cfr-row {
-  padding-inline: 0;
-}
+/* Sign in or create an account (account-sign-in.js). The rows are the shared config rows. */
 
 /* Create account and Sign in share a row, at the right as in every shared form; an error takes its own row above. */
 .account-sign-in .cfr-form-bar {

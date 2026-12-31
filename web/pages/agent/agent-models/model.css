@@ -1,0 +1,45 @@
+/* Modes and Models page. The chart sits on the page; every other part is a shared card
+   (web/components/card), and the shared grid (web/components/grid) spaces them. The rows that open
+   in place (chat modes, final response, message review: shared/settings-look/open-rows.js) take their look from the
+   settings look (shared/settings-look); a model row's Context section from shared/compaction.css. */
+
+/* Tables and rows bring their own inset and run to the card's edges, so the card adds none and
+   clips them to its corners. */
+.card.model-section-flush { padding: 0; overflow: clip; }
+.model-section-flush > .ac-hint { margin: 0; padding: 14px 16px; }
+
+.model-section { min-width: 0; }
+/* The shared row wraps, which would make the column only as wide as its text. */
+.model-section .list-row.cfr-stacked { flex-wrap: nowrap; }
+.model-section .cfr-stacked > .list-control { align-self: flex-end; max-width: 100%; }
+
+.mode-foot .ac-hint[hidden] { display: none; }
+/* A line under an opened row's fields, such as message review's test result. */
+.mode-body > .ac-hint { margin: 8px 0; }
+.mode-body > .ac-hint:empty { display: none; }
+
+/* Review incoming messages (review.js): its recent verdicts and what it covers. */
+.review-outcome .list-hint.review-outcome-text { display: block; max-height: 9em; overflow: auto; white-space: pre-wrap; color: var(--fg-1); }
+.review-outcome a { color: var(--brand); }
+.review-scope { display: grid; gap: 6px; margin: 0 0 10px; padding: 0 0 0 16px; color: var(--fg-2); font-size: 12px; line-height: 1.4; }
+.review-scope strong { color: var(--fg-1); font-weight: 600; }
+.review-outcomes-more[hidden] { display: none; }
+
+/* "Add a mode" under the chat modes. */
+.mode-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 16px; }
+.mode-foot[hidden] { display: none; }
+.mode-foot .ac-hint { margin: 0; }
+.mode-foot .mt-add-toggle:disabled { color: var(--fg-3); cursor: default; text-decoration: none; }
+
+/* Models per member level: the level's models as one list of boxes. */
+.model-level-list { display: grid; gap: 2px; margin: 4px 0 8px; }
+.model-level-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 40px; padding: 0 4px; font-size: 14px; color: var(--fg-1); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.model-level-choice input { width: 18px; height: 18px; accent-color: var(--accent); }
+.model-level-choice:has(input:disabled) { color: var(--fg-3); cursor: default; }
+.model-level-choice small { font-size: 12px; color: var(--fg-3); }
+.v3-reference-models > [hidden] { display: none; }
+/* The first step for an agent without a model (first-step.js), above its empty list. */
+.model-first-step { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 12px; padding: 12px 16px; border-radius: var(--r-lg); background: var(--bg-tint); color: var(--fg-1); }
+.model-first-step[hidden] { display: none; }
+.model-first-step p { margin: 0; }
+@media (max-width: 480px) { .model-first-step .btn { min-height: 44px; } }

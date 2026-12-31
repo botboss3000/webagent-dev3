@@ -165,7 +165,9 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       assert.equal(new Set(files).size, files.length, 'every file is loaded once');
       assert.ok(!files.some((file) => /widget\/window|launcher-look/.test(file)), 'the website widget is not loaded');
       assert.deepEqual(files.filter((file) => /chat\/chat\.|transcript\/transcript|composer|vendor\/(?!fonts)/.test(file)), [], 'none of the chat is loaded');
-      assert.ok(files.length < 40, `${files.length} files`);
+      // The app's UI font (Lexend, from shell/tokens.css) is fetched like every page's and is not page code.
+      const code = files.filter((file) => !file.startsWith('/web/vendor/fonts/'));
+      assert.ok(code.length < 40, `${code.length} files`);
 
       // A reload in the same tab goes on without the link.
       await page.reload();

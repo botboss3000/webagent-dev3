@@ -25,7 +25,7 @@ const groupHint = group => {
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url,
-    { css: ['page.css', '../../../pages/agent/abilities/ability-table.css', '../../../components/save-pill/save-pill.css', '../../../components/page-search/page-search.css'] });
+    { css: ['page.css', '../../../pages/shared/abilities/ability-table.css', '../../../components/save-pill/save-pill.css', '../../../components/page-search/page-search.css'] });
   return renderAbilityConfiguration(mount);
 }
 

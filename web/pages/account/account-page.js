@@ -10,7 +10,7 @@ import { createSubpageLinks } from '../../components/subpage-list/subpage-list.j
 import { createAccountSignIn } from '../../components/account-sign-in/account-sign-in.js';
 import { loadOwnPlan, mountOwnPlan, planState } from '../../components/plan-panel/plan-panel.js';
 import { takePlanReturn } from '../../components/plan-panel/payment.js';
-import { actions, button, help, item, node, rows as list } from './parts.js';
+import { actions, button, help, item, node, rows as list } from '../shared/account-parts.js';
 
 const OFFLINE = 'The app is unreachable. Check your connection.';
 // The server's answer when too many wrong passwords or codes ended this sign-in.

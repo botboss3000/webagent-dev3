@@ -47,7 +47,7 @@ search this checkout instead.
 | Message buttons and More menu | `gutter/gutter.js`, `gutter/more-menu.js`, `gutter/debug-rows.js` (administrators' rows, Report an issue); order from `gutters` in `config/web/chat/chat-messages.json` |
 | Session row menu and swipe | order from `config/web/chat/chat-sessions.json` |
 | Who has which control | `core/held.js`, `core/administrator.js`; catalogue `config/web/chat-controls.json`, rule `crates/modules/chat/src/controls.rs` |
-| Chat designer page | `web/pages/agent/identity/chat-designer/` (`arrangement.js`: where controls sit; `designer-ask.js`, `ask-composer.js`: the message box by the click; `designer-screens.js`: the session list and Chat options drawn open) |
+| Chat designer page | `web/pages/agent/chat-designer/` (`arrangement.js`: where controls sit; `designer-ask.js`, `ask-composer.js`: the message box by the click; `designer-screens.js`: the session list and Chat options drawn open) |
 | Chat options sections (sub-agents, tasks, issues, builds, artifacts, actions, Main Notes) | `session/details.js`; contents in `controls/*-chip.js` and `elements/main-notes/` |
 | Session list and its rows | `controls/session-dropdown/` |
 | Transport | `core/client.js`, `core/fetch-stream.js` |

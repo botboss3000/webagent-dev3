@@ -10,7 +10,7 @@ import { brand } from '../../shared-assets/brand/brand.js';
 import { createConfigList, createToggleRow } from '../../components/config-rows/config-rows.js';
 import * as push from '../../push/device.js';
 import { newestEntry, noteCaused } from '../../push/caused.js';
-import { actions, button as plainButton, heading, help, item, node, rows, status as statusLine } from './parts.js';
+import { actions, button as plainButton, heading, help, item, node, rows, status as statusLine } from '../shared/account-parts.js';
 
 const INTRO = 'Get a notification when a chat needs you or a long run ends. It shows the chat title and the first line, '
   + 'also on a locked screen, so turn it on only on a device of your own.';

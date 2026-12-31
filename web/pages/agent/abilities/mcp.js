@@ -179,12 +179,14 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
   const renderDiscovery = () => {
     discovery.replaceChildren();
     if (!editable || !available) return;
-    const query = createTextRow(discovery, { title: 'Find a server', maxLength: 200, stacked: true });
+    const query = createTextRow(discovery, { title: 'Find a server', maxLength: 200 });
     dressSettings([query.row], PLUG_ICON);
     const search = button('Search MCP servers');
     const add = button('Add HTTPS endpoint'); add.onclick = () => openEditor();
     const results = node('div', 'ab-rows');
-    query.row.querySelector('.cfr-field').append(buttons(search, add));
+    // The buttons stand under the field, at the right as a form's do.
+    const actions = buttons(search, add);
+    actions.classList.add('ab-form-actions');
     search.onclick = () => act(() => request(base + '/search', 'POST', { query: query.getValue().trim() }), result => {
       results.replaceChildren();
       for (const server of output(result).servers || []) {
@@ -195,7 +197,7 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
       if (!results.childElementCount) results.append(node('p', 'ac-hint', 'No matching servers. Add a known HTTPS endpoint instead.'));
       report('Search complete. Review a server before adding it.');
     });
-    discovery.append(results);
+    discovery.append(actions, results);
   };
   reload.onclick = load;
   // The ability body is attached synchronously after construction. All later

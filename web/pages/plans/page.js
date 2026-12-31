@@ -11,7 +11,7 @@ import { loadPlans } from '../../components/plan-cards/plan-data.js';
 import { mountPlanCredit } from '../../components/plan-credit/plan-credit.js';
 import { rememberPayment } from '../../components/plan-panel/payment.js';
 import { mountSilkLines } from '../../components/silk-lines/silk-lines.js';
-import { loadDisplayFont } from '../agent/settings-look/settings-look.js';
+import { loadDisplayFont } from '../shared/settings-look/settings-look.js';
 
 export const meta = { title: 'Plans', wide: true };
 

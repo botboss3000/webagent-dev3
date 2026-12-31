@@ -1,0 +1,30 @@
+/* The colour picker (colour-picker.js): a shade square, a hue slider and a hex field. The square
+   and the slider's track are the colour itself, so they keep their colours in either theme. */
+.colour-picker { display: grid; gap: 12px; padding: 8px; color: var(--fg-1); font-family: var(--font-sans); font-size: 13px; }
+.colour-shades {
+  position: relative; height: 152px; border-radius: calc(14px * var(--radius-scale, 1)); cursor: crosshair;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent), var(--colour-hue);
+}
+.colour-thumb { position: absolute; box-sizing: border-box; width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 3px solid #fff; border-radius: 50%; background: var(--colour); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 1px 4px rgb(0 0 0 / 0.3); }
+.colour-hue { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 100%; height: 20px; margin: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.colour-hue::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: linear-gradient(to right, red, yellow, lime, aqua, blue, magenta, red); }
+.colour-hue::-moz-range-track { height: 12px; border-radius: 6px; background: linear-gradient(to right, red, yellow, lime, aqua, blue, magenta, red); }
+.colour-hue::-webkit-slider-thumb { -webkit-appearance: none; box-sizing: border-box; width: 20px; height: 20px; margin-top: -4px; border: 3px solid #fff; border-radius: 50%; background: var(--colour-hue); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 1px 4px rgb(0 0 0 / 0.3); }
+.colour-hue::-moz-range-thumb { box-sizing: border-box; width: 20px; height: 20px; border: 3px solid #fff; border-radius: 50%; background: var(--colour-hue); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 1px 4px rgb(0 0 0 / 0.3); }
+.colour-thumb:focus-visible,
+.colour-hue:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.colour-hue:focus-visible { border-radius: 10px; }
+.colour-code { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font-size: 12px; font-weight: 500; }
+.colour-sample { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--colour); box-shadow: inset 0 0 0 1px var(--border); }
+.colour-code > .ac-input { flex: 1 1 0; min-width: 0; margin: 0 0 0 auto; max-width: 120px; font-size: 13px; }
+.colour-code > .ac-input[aria-invalid="true"] { --field-border: var(--danger); }
+/* A finger gets a bigger square, thumbs and field. */
+@media (pointer: coarse) {
+  .colour-shades { height: 180px; }
+  .colour-thumb { width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+  .colour-hue { height: 32px; }
+  .colour-hue::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -7px; }
+  .colour-hue::-moz-range-thumb { width: 26px; height: 26px; }
+  .colour-code > .ac-input { min-height: 44px; }
+}

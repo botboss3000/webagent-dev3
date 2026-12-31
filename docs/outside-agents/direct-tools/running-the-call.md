@@ -91,4 +91,4 @@ Per-run command limits (2 at once, 3,600 s) mean nothing with one call per run; 
 
 - `intent::automated_run` (`crates/modules/actions/src/intent.rs:178`) gains `|| run["outside"].is_object()`: an outside call is never proof that a person wanted a second identical action.
 - `prepare_with` (`crates/store-host/src/actions_ledger.rs:66`): for an outside run add `candidate["outside"] = {connection_id, client_name, way}` and `request_link = "outside"` (today it would be `"automated"`).
-- `panel_row` (:415) shows "Outside agent: NAME". `requester` stays the person: the ledger and its duplicate protection are theirs.
+- `panel_row` (:426) carries `outside.client_name`, which the actions list (`web/components/actions/actions-list.js`) shows as the badge "Agent connection: NAME". `requester` stays the person: the ledger and its duplicate protection are theirs.

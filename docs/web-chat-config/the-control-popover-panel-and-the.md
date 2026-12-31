@@ -1,12 +1,12 @@
 ---
-title: "The control popover panel and the chat configurator"
+title: "The control popover panel and the Chat designer"
 status: living (surface layer released)
-summary: "The control popover panel and the chat configurator, a part of Web chat appearance and configuration"
+summary: "The control popover panel, the Chat designer page and the Chat designer row in Chat options, a part of Web chat appearance and configuration"
 index: false
-covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-ui.settings.json, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/components/save-pill/save-pill.js
+covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-ui.settings.json, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/chat-designer/designer-model.js, web/pages/agent/chat-designer/page.js, web/chat/preview/preview.js, web/chat/controls/chat-configurator/chat-configurator.js, web/components/save-pill/save-pill.js
 ---
 
-# The control popover panel and the chat configurator
+# The control popover panel and the Chat designer
 
 Part of [Web chat appearance and configuration](../web-chat-config.md).
 
@@ -38,105 +38,39 @@ count is the sub-agents plus audit chats, and it shows "No other sessions." when
 none. This is the way to open a sub-agent session: the session list (`GET /api/v3/sessions`)
 leaves sub-agent sessions out.
 
-## The Chat configurator page
+## The former Chat configurator page
 
-The look and behaviour of an agent's chats are edited on **Agents → the agent → Identity → Chat
-configurator** (`web/pages/agent/identity/appearance.js`; `identitySection=chat-configurator` opens
-it), shown only to someone who can manage the agent. It replaced the former Appearance page and
-the former Server behaviour (chat customization) page. Everything is drawn in the shared settings
-rows (`web/components/config-rows/`):
+The Chat configurator page (Identity → Chat configurator: the plain-words box, look and behaviour
+rows, the mock chat opened in the chat panel, Open widget and Save to JSON) is gone. An agent's
+chat look is edited on its **Chat designer** page (below); an old
+`agentView=identity&identitySection=chat-configurator` link opens it (`IDENTITY_MOVED` in
+`web/shell/legacy-url.js`). The sample chat the designer shows is `web/chat/preview/preview.js`
+(`mountSample`, on the fixed conversation in `sample.js`): a fake transport answers every request,
+so nothing reaches a session, and a send shows the chat's own "Message not sent" panel.
 
-- the **plain-words box** (`createComposerBox`): a request in plain words lists the matching rows
-  and changes; its Apply saves at once, and the page then rereads both documents and keeps the draft;
-- a **Surface** choice (Common, Desktop, Mobile, Widget) for the rows below it;
-- the **Whole look** row: a preset from `config/web/looks.json` laid over the draft (the server's
-  merge), or Default for none; it reads Custom when the draft holds other values;
-- the **look rows** from the descriptors in `config/web/chat-ui.settings.json`, by area (theme,
-  whole-chat appearance, message box, message field, messages, header, chat frame, website widget):
-  each shows the draft's value at its `overlay_pointer`, else the effective value at its `pointer`,
-  and **Use app value** deletes the agent's own value; a colour's "none" is stored as `{"$none": true}`.
-  The website chat's layout and size are not here: the website widget rows end with a link to Identity →
-  Website chat widget, whose **Layout and size** rows (`widget-layout.js`) save them on their own into the
-  same overlay (`widget.layout`, and `widget.window`'s size, units and `resizable`, widget layer). They
-  are not part of a look: a whole look, a chat style or going back to the app's look leaves them as they
-  are, and a draft open here or in the Chat designer moves onto the saved values;
-- the **behaviour rows** (owner `config/chat/chat-preferences.json`) for the surface, editing the
-  agent's `chat` overlay (`…/chat-config/chat`) at the key their id names;
-- **Styles of your own** (border, backdrop blur, corner radius per style), **Advanced: every
-  appearance value** and **Advanced: every chat behaviour value** (raw rows over the effective
-  documents for the surface), and **Use the app's look / behaviour for everything**.
-
-- Edits of either document are a **draft** held on the page. The save pill (`web/components/save-pill/`, as
-  on the Abilities and Models pages) counts them; its chevron lists them, each with its own undo, and **Reset all** drops them.
-  **Save** sends each changed document as one `PATCH` (`draftPatch`: each changed key,
-  `null` for a removed one, a removed group as one `null` no higher than a layer or a style
-  name) with the revision the page loaded. A `400`'s reason shows in that list and the draft
-  stays; a `409` shows the "changed elsewhere" banner, and **Reload** reads the latest documents
-  and keeps the draft, compared with them. Leaving the page with a draft asks first.
-- **Open chat** shows the **mock chat** (`web/chat/preview/`) in the real chat panel: the
-  desktop column (shown if it was hidden), or on a phone the chat page, reached with the same
-  slide as the edge swipe (`slidePage` in `drawer-swipe.js`). It mounts the real chat on one
-  fixed sample conversation (`sample.js`): your and the agent's bubbles, markdown with a code
-  block, a small and a large table, an attachment, the activity group (from `elements/index.js`'s
-  sample: thinking updates, every kind of tool call done, failed and still running, a saved
-  approval, a mode change, a compaction, a model fallback, an unreachable model and a response),
-  a background update, a system line, every panel an agent presents (to-do list, status, choice
-  and form in each state: open, paged, answered with a comment, dismissed), and a run still
-  working on the last message, so the progress line reads Working…, the typing dots show and
-  Stop replaces Send; each message says what it shows. A send from the sample is refused. The
-  "Message not sent" choice draws that panel directly into the chat's action panel slot, as the
-  components gallery does. The real chat raises it when a send is refused or its retries run out: the reason stays
-  above the message box, with Retry and Dismiss, until the next send, and the text is back in the box. A fake transport
-  answers every request from the sample, so nothing reaches a session and every button works
-  with nothing behind it. The panel carries a **Preview** label and never writes the address bar.
-- The mock chat paints the **draft**: the page resolves each chat file for the mount's profile
-  client side (the saved resolved file, with each component's keys replaced by
-  `draftEffective`: the app's values, then the draft's Common layer, then its profile layer) and
-  seeds them under a `preview~<agent>` key, so the real agent's cached files stay as saved. Every
-  edit redraws it (250 ms after the last).
-- Leaving the configurator page for any page but the chat, or choosing a real session, puts the
-  panel back on the conversation it showed before. Returning to the configurator's own address
-  (a phone's Back to settings) keeps the preview.
-- **Open widget** (`web/chat/preview/widget-preview.js`) shows the website widget's own launcher
-  and floating window or side panel (`web/chat/widget/window.js`, as `embed/loader.js` builds them) over the page,
-  with the sample chat inside, all painted from the draft (chat-widget.json's window and launcher,
-  and the widget profile's chat files). No iframe and no embed descriptor: nothing leaves the page.
-  Every edit redraws it; **Close widget preview** or leaving the page removes it.
-- The sample shows its activity group to any viewer (`elements/index.js` lets the sample past the
-  administrator check that real activity needs), since it holds no private journal.
+The website chat's layout and size are on **Agents → the agent → Embedding Options → Layout and
+size** (`web/pages/agent/embedding/widget-layout.js`): floating window or side panel, and
+`widget.window`'s size, units and `resizable`, in the same overlay (`widget.layout`, widget layer).
+They wait for that page's save pill. They are not part of a look: a chat style picked in the
+designer leaves them as they are (`withWidgetLayout` in `chat-designer/arrangement.js`). The few
+behaviour values an agent page edits in its `chat` overlay (confirm Auto, its own default mode,
+attachment limits) are on Modes and Models (Chat modes card) and Abilities (Tool settings and runtime card), through
+`web/pages/agent/agent-models/chat-settings.js`.
 
 The Chat options row **Browser** (`web/chat/controls/browser/`, listed in `chat-footer.json`'s
 `controls.chat-options.items`) shows only when the agent's Browser Control setting is Both: the chat's browser,
 who chose it and the agent's reason, and the person's choice (server, own, or let the agent choose), sent to
 `PUT /api/v3/sessions/{id}/browser` (docs/roadmap/browser-control-merge.md).
 
-The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator/`, listed in
-`chat-footer.json`'s `controls.chat-options.items`) opens that page in a real chat, for a manager
-only. In the mock chat it becomes **Back to settings** (on a phone, back to the page with the
-swipe's slide) and **Show a panel**, a list that puts one card on the sample with its matching
-message: tool approval (a run waiting for approval), messaging approval, a run waiting for someone
-else, Git access removal, message not sent, credential, site access and Git access
-requests (`app_view.request`), an agent question and an agent form (`user_reply` components), a
-host request (decided on the Builds page, so in the chat it is the agent's message and a
-display-only status panel), the widget's sign-in panel (`core/sign-in-panel.js`; its buttons only
-close it), run recovery, a failed run, or the empty chat. The former surface levers
-in this row were removed with the page.
-
-**Save to JSON** (app administrators only, from `/auth/me`): writes the draft look into the app's
-own files so it becomes every agent's default. It starts a chat with `shared_default`
-(`web/components/agent-chat/agent-chat.js`) whose first message lists, for every value the draft
-sets, the file (`config/web/chat/<file>` by component, `config/web/styles.json` for the agent's
-styles), the JSON pointer (`/<layer>/<keys…>`) and the value (a bare `null` for paint nothing), and
-asks the agent to edit them by hand in a broker task, keep their formatting, then check, finish and
-report the commit. Images the look uses are first copied to the default agent's (`withAppImages`), so the
-app's look keeps them if this agent is changed or deleted; they are data of this installation, not files
-in the repository. **Copy hand-off** copies the same text to paste into an agent chat, and it is
-shown when the chat cannot start. The agent's overlay is untouched.
+The Chat options row **Chat designer** (`web/chat/controls/chat-configurator/`, which keeps the
+control id `chat-configurator`, listed in `chat-footer.json`'s `controls.chat-options.items`) opens
+the agent's Chat designer page (`#/agents/<id>/chat-designer`) in a real chat, for a manager only.
+Inside the Chat designer's own sample chat it is absent.
 
 ## The Chat designer page
 
-**Agents → the agent → Identity → Chat designer** (`web/pages/agent/identity/chat-designer/`;
-`identitySection=chat-designer` opens it) edits the same `chat-config/web` overlay by pointing at
+**Agents → the agent → Chat designer** (`web/pages/agent/chat-designer/`; `#/agents/<id>/chat-designer`,
+shown to the agent's managers; old `identitySection=chat-designer` links open it) edits the agent's `chat-config/web` overlay by pointing at
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
 files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
 card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
@@ -155,10 +89,10 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   chat**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
   templates. With a part picked it is that part's.
 - **Start with template** (above the sample): the app's default (no template: an empty overlay)
-  and every template in `web/pages/new-agent/templates/` (the same list as Identity → Profile,
+  and every template in `web/pages/new-agent/templates/` (the same list as the Create agent page,
   docs/agent-chat-templates.md). Picking one replaces the whole draft with that template's
   overlay and redraws the sample; Save then sends the change from the saved overlay as one merge
-  patch, which ends the same as Profile's reset and apply. The row names the template the draft
+  patch. The row names the template the draft
   matches, or "<template> (changed)" once a part is edited. **Start with controls preset** below it is described
   under Controls per member level.
 - **Show session list** and **Show chat options** (beside the layouts) draw those open over the sample

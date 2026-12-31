@@ -1,95 +1,108 @@
-import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {mountActions} from '../../../components/actions/actions-list.js';
-import {buildConnectBlock} from '../abilities/connect-assistant.js';
+import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
+import {buildConnectCard} from '../abilities/connect-assistant.js';
+import {besideOpenRows} from '../../shared/settings-look/open-rows.js';
+import {figureRow} from '../../shared/settings-look/settings-look.js';
+import {repeatText} from './repeat-text.js';
+import {buttons, json, label, meta, recordCard, recordList, recordsPage, when} from '../../shared/settings-look/records.js';
 
-// A tool's repeat-guard counts in one phrase, or '' when it has none.
-export function repeatText(r){if(!r)return '';const parts=[['held',r.held],['approved',r.approved],['declined',r.declined],['expired',r.expired],['low-risk',r.low]].filter(([,n])=>n>0).map(([word,n])=>n+' '+word);return parts.length?'repeats: '+parts.join(', '):'';}
+export {repeatText};
 
-const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
-const when=ms=>ms?new Date(ms).toLocaleString([], {dateStyle:'short',timeStyle:'short'}):'';
+const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
+
 /**
- * Permissions & Actions: the caller's own saved approvals for this agent (from "Remember this
- * approval" on approval cards) and their recorded actions. Text-only DOM: tool arguments are
- * untrusted. Every change carries the revision the page was drawn from.
+ * Permissions & Actions, in the settings look: where this person's own assistant connects, their
+ * saved approvals for this agent (from "Remember this approval" on approval cards), their recorded
+ * actions and how often it used each tool. Text-only DOM: tool arguments are untrusted. Every change
+ * carries the revision the page was drawn from.
  */
-export async function renderPermissionsActions(host,request,{agentId}) {
-  const generation=(host._permissionsGeneration||0)+1;host._permissionsGeneration=generation;
-  const current=()=>host._permissionsGeneration===generation;
-  const rerender=()=>renderPermissionsActions(host,request,{agentId});
-  host.replaceChildren(node('h2','Permissions & Actions'),node('p','Your saved approvals for this agent, the actions it recorded for you and how often it used each tool. Only you see these.','ac-hint'));
-  // Where this person's own assistant can connect; nothing while no way is open to them.
-  const connect=node('div');host.append(connect);
-  void request('/agents/'+encodeURIComponent(agentId)+'/access-summary').then(summary=>{const block=buildConnectBlock(summary.outside_access?.addresses);if(!current())return;if(block)connect.append(block);
-    // Their own connections with this agent; nothing while there is none and none can be made.
-    void import('../../../components/connected-agents/connected-agents.js').then(({mountConnectedAgents})=>mountConnectedAgents(block||connect,request,{agent:agentId,quiet:true})).catch(()=>{});},()=>{});
-  const approvals=section('Saved approvals');host.append(approvals.box);
-  const actions=section('Actions');host.append(actions.box);
-  actions.box.append(node('p','Your recorded actions with this agent: publishing, pushing and other tool calls that must not happen twice. Mark an uncertain one done or failed after checking what really happened.','ac-hint'));
-  const actionsBox=node('div');actions.box.append(actionsBox);
-  void mountActions(actionsBox,request,'/actions?agent='+encodeURIComponent(agentId),{showSession:true,resolvePath:id=>'/actions/'+encodeURIComponent(id)+'/resolve'}).then(list=>{if(current())actions.count.textContent=String(list.length);});
-  const use=section('Tool use');host.append(use.box);
-  void renderToolUse(use,request,agentId,current);
-  await renderApprovals(approvals,request,agentId,current,rerender);
+export async function renderPermissionsActions(host, request, {agentId}) {
+  const generation = (host._permissionsGeneration || 0) + 1;
+  host._permissionsGeneration = generation;
+  const current = () => host._permissionsGeneration === generation;
+  const stack = recordsPage(host, 'Permissions & Actions');
+  const scope = '/agents/' + encodeURIComponent(agentId);
+  // The connect card takes this place once it is known, so the cards keep their order.
+  const place = document.createComment('connect');
+  stack.append(place);
+  void drawConnect(place, request, agentId, current);
+  recordList(stack, 'Saved approvals', {current, draw: (card) => drawApprovals(card, request, scope + '/saved-approvals')});
+  const actions = recordCard(stack, 'Actions');
+  const box = node('div');
+  actions.say('Calls that must not happen twice.');
+  actions.card.append(box);
+  void mountActions(box, request, '/actions?agent=' + encodeURIComponent(agentId), {showSession: true, empty: 'None yet.',
+    resolvePath: (id) => '/actions/' + encodeURIComponent(id) + '/resolve'});
+  recordList(stack, 'Tool use', {current, draw: (card) => drawToolUse(card, request, scope + '/tool-use')});
 }
+
+// Their own assistant's addresses and connections; the card stays hidden while it has neither.
+async function drawConnect(place, request, agentId, current) {
+  try {
+    const [summary, {mountConnectedAgents}] = await Promise.all([request('/agents/' + encodeURIComponent(agentId) + '/access-summary'),
+      import('../../../components/connected-agents/connected-agents.js')]);
+    const card = buildConnectCard(summary.outside_access?.addresses);
+    if (!current()) return;
+    card.hidden = !summary.outside_access?.addresses;
+    place.replaceWith(card);
+    await mountConnectedAgents(card, request, {agent: agentId, quiet: true});
+    if (card.hidden) card.hidden = !card.querySelector('.connected-agents:not([hidden])');
+  } catch {
+    // Without the summary there is nothing to connect to.
+  }
+}
+
+const times = (count) => (count === 1 ? 'once' : count + ' times');
+
 /** Per-tool counters, added to as each of your runs with this agent ends. */
-async function renderToolUse(part,request,agentId,current){
-  const status=node('p','Loading…','ac-hint');status.setAttribute('role','status');part.box.append(status);
-  let data;
-  try{data=await request('/agents/'+encodeURIComponent(agentId)+'/tool-use');}catch(error){if(current())status.textContent='Tool use unavailable: '+error.message;return;}
-  if(!current())return;
-  const tools=data.tools||[];
-  part.count.textContent=String(tools.length);
-  status.textContent='Counted as each of your runs ends: calls the agent made, approvals it asked you for, calls a saved approval let through, and repeats of an identical call (held by the repeat guard, or sent for your approval).';
-  if(!tools.length){part.box.append(node('div','No tool use counted yet.','members-empty'));return;}
-  const list=node('ul','','permissions-tool-use');
-  for(const tool of tools){
-    const item=node('li');
-    item.append(node('span',tool.tool,'artifacts-script-name'),node('span',[tool.calls+(tool.calls===1?' call':' calls'),tool.asked?'asked '+tool.asked:'',tool.saved?'saved approval '+tool.saved:'',repeatText(tool.repeats),tool.last_used_at?'last '+new Date(tool.last_used_at*1000).toLocaleString([], {dateStyle:'short',timeStyle:'short'}):''].filter(Boolean).join(' · '),'artifacts-meta'));
-    list.append(item);
+async function drawToolUse(card, request, path) {
+  const tools = (await request(path)).tools || [];
+  for (const tool of tools) {
+    besideOpenRows({row: figureRow(card.drawn, tool.tool,
+      [tool.asked ? 'asked you ' + times(tool.asked) : '', tool.saved ? tool.saved + ' by saved approval' : '', repeatText(tool.repeats),
+        tool.last_used_at ? 'last ' + when(tool.last_used_at) : ''].filter(Boolean).join(' · '),
+      tool.calls + (tool.calls === 1 ? ' call' : ' calls'))});
   }
-  part.box.append(list);
+  card.say(tools.length ? 'Counted when a run ends.' : 'None yet.');
 }
-async function renderApprovals(part,request,agentId,current,rerender){
-  const status=node('p','Loading…','ac-hint');status.setAttribute('role','status');part.box.append(status);
-  const path='/agents/'+encodeURIComponent(agentId)+'/saved-approvals';
-  let data;
-  try{data=await request(path);}catch(error){if(current())status.textContent='Saved approvals unavailable: '+error.message;return;}
-  if(!current())return;
-  const entries=data.entries||[];
-  part.count.textContent=String(entries.length);
-  status.textContent=!data.enabled?'Saved approvals are switched off for this app: these are kept but not used.':'Approved by you with "Remember this approval". A matching call runs without asking; a lapsed one asks again until you approve it again here.';
-  if(!entries.length){part.box.append(node('div','No saved approvals yet. Tick "Remember this approval" on an approval card to add one.','members-empty'));return;}
-  const send=(id,body)=>request(path+'/'+encodeURIComponent(id),'POST',{expected_revision:data.revision,...body});
-  const act=(label,tone,run)=>{const button=node('button',label,'btn btn-sm '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
-    button.onclick=async event=>{requestTouchVibration(event);button.disabled=true;try{if(await run()===null){button.disabled=false;return;}await rerender();}catch(error){status.textContent=error.message;button.disabled=false;}};return button;};
-  for(const entry of [...entries].sort((a,b)=>(b.created_ms||0)-(a.created_ms||0))){
-    const card=node('details','','artifacts-script'),summary=node('summary');
-    const scope=(entry.match==='any'?'Any values':'These values')+' · '+(entry.reach==='agent'?'This agent, all my chats':'One chat');
-    summary.append(node('span',entry.tool,'artifacts-script-name'),node('span',(entry.lapsed?'Lapsed · ':'')+scope,'artifacts-script-description'));card.append(summary);
-    if(entry.lapsed){card.open=true;card.append(node('p','The tool\'s permission changed since you saved this, so it is not used. Approve it again to use it under the permission it has now.','ac-hint'));}
-    card.append(node('p',[entry.reach==='chat'&&entry.session_id?'Chat '+String(entry.session_id).slice(0,8):'','Saved '+when(entry.created_ms),entry.via==='page'?'approved again here':''].filter(Boolean).join(' · '),'artifacts-meta'));
-    if(entry.match==='values'){
-      card.append(node('h4','Values'),node('pre',JSON.stringify(entry.fixed??{},null,2),'artifacts-args'));
-      if(Array.isArray(entry.free)&&entry.free.length)card.append(node('p','Free: '+entry.free.join(', '),'artifacts-meta'));
-    }
-    // Change match and reach together; "these values" is offered only while the entry still holds its values.
-    const match=picker('Match',[['values','These values',entry.match==='values'],['any','Any values',true]],entry.match);
-    const reach=picker('Where',[['chat','This chat',true],['agent','This agent, all my chats',data.agent_wide||entry.reach==='agent']],entry.reach);
-    card.append(match.box,reach.box);
-    const buttons=node('div','','artifacts-actions');
-    buttons.append(act('Save change','btn-primary',()=>{if(match.value()===entry.match&&reach.value()===entry.reach)return null;return send(entry.id,{action:'change',match:match.value(),reach:reach.value()});}));
-    if(entry.lapsed)buttons.append(act('Approve again','btn-primary',async()=>{if(!await confirmDialog({title:'Approve “'+entry.tool+'” again?',text:'It uses the permission the tool has now. Matching calls will run without asking.',approveLabel:'Approve again'}))return null;return send(entry.id,{action:'reapprove'});}));
-    buttons.append(act('Revoke','btn-danger',async()=>{if(!await confirmDialog({title:'Revoke the saved approval for “'+entry.tool+'”?',text:'Matching calls will ask again.',approveLabel:'Revoke',danger:true}))return null;return send(entry.id,{action:'revoke'});}));
-    card.append(buttons);part.box.append(card);
+
+async function drawApprovals(card, request, path) {
+  const data = await request(path);
+  const entries = [...(data.entries || [])].sort((a, b) => (b.created_ms || 0) - (a.created_ms || 0));
+  const send = (id, body) => request(path + '/' + encodeURIComponent(id), 'POST', {expected_revision: data.revision, ...body});
+  for (const entry of entries) {
+    const row = card.open({title: entry.tool, hint: (entry.match === 'any' ? 'Any values' : 'These values') + ' · ' + (entry.reach === 'agent' ? 'all my chats' : 'one chat'),
+      badge: entry.lapsed ? 'Lapsed' : '', tone: 'warning', build: (body) => approvalBody(body, card, entry, data, send)});
+    // A lapsed one opens: it needs approving again.
+    if (entry.lapsed) row.open();
   }
+  card.say(data.enabled ? (entries.length ? 'Matching calls run without asking.' : 'None yet. Tick “Remember this approval” on an approval card.')
+    : 'Switched off for this app: kept, but not used.');
 }
-/** A labelled select; options are [value, label, enabled]. */
-function picker(label,options,value){
-  const box=node('label','','permissions-picker'),select=node('select','','ac-input');
-  box.append(node('span',label,'permissions-picker-label'),select);
-  for(const [optionValue,text,enabled] of options){const option=node('option',text);option.value=optionValue;option.disabled=!enabled;select.append(option);}
-  select.value=value;
-  return {box,value:()=>select.value};
+
+// One saved approval opened: its values, and its match and reach to change together.
+function approvalBody(body, card, entry, data, send) {
+  if (entry.lapsed) body.append(node('p', 'record-meta', 'The tool’s permission changed, so this is not used until you approve it again.'));
+  body.append(meta(entry.reach === 'chat' && entry.session_id ? 'chat ' + String(entry.session_id).slice(0, 8) : '',
+    'saved ' + when((entry.created_ms || 0) / 1000), entry.via === 'page' ? 'approved again here' : ''));
+  if (entry.match === 'values') {
+    body.append(label('Values'), json(entry.fixed));
+    if (Array.isArray(entry.free) && entry.free.length) body.append(meta('Free: ' + entry.free.join(', ')));
+  }
+  const list = createConfigList(body, {plain: true});
+  const next = {match: entry.match, reach: entry.reach};
+  const change = card.button('Save change', entry.lapsed ? '' : 'btn-primary', () => send(entry.id, {action: 'change', ...next}));
+  change.disabled = true;
+  const pick = (title, key, options) => createSelectRow(list, {title, hover: false, options, value: entry[key], draft: true,
+    onSave: async (value) => { next[key] = value; change.disabled = next.match === entry.match && next.reach === entry.reach; }});
+  // "These values" is offered only while the entry still holds its values.
+  pick('Match', 'match', [...(entry.match === 'values' ? [['values', 'These values']] : []), ['any', 'Any values']]);
+  pick('Where', 'reach', [['chat', 'This chat'], ...(data.agent_wide || entry.reach === 'agent' ? [['agent', 'This agent, all my chats']] : [])]);
+  body.append(buttons(
+    card.button('Revoke', 'btn-danger', async () => (await confirmDialog({title: 'Revoke the saved approval for “' + entry.tool + '”?', text: 'Matching calls will ask again.',
+      approveLabel: 'Revoke', danger: true})) ? send(entry.id, {action: 'revoke'}) : null),
+    entry.lapsed && card.button('Approve again', 'btn-primary', async () => (await confirmDialog({title: 'Approve “' + entry.tool + '” again?',
+      text: 'It uses the permission the tool has now. Matching calls will run without asking.', approveLabel: 'Approve again'})) ? send(entry.id, {action: 'reapprove'}) : null),
+    change));
 }
-function section(title){const box=node('section','','members-section artifacts-section'),header=node('div','','members-section-header'),count=node('span','','members-section-count');header.append(node('span',title,'members-section-title'),count);box.append(header);return {box,count};}

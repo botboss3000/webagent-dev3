@@ -35,6 +35,7 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | An icon | `icon` | Standard |
 | An agent's picture or letter | `agent-avatar` | Standard |
 | A switch, menu, text or number input, and the setting row around it | `config-controls`, `config-rows` | Standard |
+| Pick a colour (shade, hue, hex) instead of the browser's colour dialog | `colour-picker` | Standard |
 | Cards or blocks lined up across and down, or under each other | `grid` | Standard |
 | A box around one idea, a box to press, a number with its label | `card` | Standard |
 | A button, or a link that looks like one | `button` | Standard |
@@ -57,7 +58,8 @@ something new when it already covers the need.
 A `grid` keeps its columns equally wide and the cards of a row equally tall, and measures the space it is
 given, so a page needs no width rules of its own for it. Choose how many columns with one option: as many
 as fit, at most a number (`--grid-columns`), one (`grid-one`), or shares of twelve (`grid-twelfths`, each
-card setting `--span`). Blocks that open and close use `grid-top`.
+card setting `--span`). Blocks that open and close use `grid-top`. Cards of different heights can stack in columns with
+`grid-stacked`, each under the one above it in its column.
 
 A `card` holds one idea and never another card; divide its inside with lines. The page chooses its kind
 (plain, `card-action`, `card-number`), its height off the page (`card-flat`, normal, `card-raised`) and,
@@ -81,7 +83,8 @@ When you remove something the app draws, remove its styles with it: a test
 
 ## List
 
-A `list` is one frame around rows with a hairline between them, whatever the rows are about. A row has a
+A `list` is one frame around rows with a hairline between them, whatever the rows are about; a list of
+setting rows (`config-rows`) draws those lines inset 20px from the frame's edges. A row has a
 title, an optional hint on its own line below, and one thing at its right: a control, an ability's switch
 or a short value. It can be pressed (a `button` or link with `list-row`), or open in place (`list-item`
 around the row and a `list-body`). The markup and options are listed at the top of
@@ -96,7 +99,10 @@ Every box to type or choose in is `ac-input` (`web/components/config-controls/co
 `input`, a `textarea` or a `select`; `ac-input-sm` is for dense rows and `ac-input-lg` for a form that stands
 alone, where its larger text keeps a phone from zooming in. A surface with its own look sets `--field-bg`,
 `--field-border`, `--field-radius` and `--field-area-h` on itself; the chat's panels do. A page only places its
-fields. These keep their own: the composer, a name edited in place, the model picker (its box and its list
+fields. In a setting row a dropdown or text field is 260px wide and a number or short text (`createTextRow`
+`short`) 120px; in a list narrower than 500px the field drops under its title. A switch is grey when off,
+green when on and flat grey when it cannot be changed; a button with `role="switch"` and `aria-checked`
+wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list
 are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.
 
 A box to search or filter with is `createSearchField` (`web/components/search-field/search-field.js`): its

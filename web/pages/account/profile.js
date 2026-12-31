@@ -6,7 +6,7 @@
 // link works only while the sign-in that asked for it lasts.
 import { passkeyReauth, passkeysSupported } from '../../components/passkey/passkey.js';
 import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
-import { button, confirmStep, form, item } from './parts.js';
+import { button, confirmStep, form, item } from '../shared/account-parts.js';
 
 const sentence = (text) => (text ? text.replace(/[.!?]?$/, (end) => end || '.') : '');
 

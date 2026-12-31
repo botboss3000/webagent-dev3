@@ -49,7 +49,7 @@ value can neither load another site nor add CSS (`link_ok` in
 - `/web/chat-images/<name>.<ext>`: a file shipped with the app in `web/chat-images/`, for the app's own
   files (`button-*.svg`, the pictures of the chat style templates' website buttons).
 
-**The avatar picture.** Identity → Profile → Avatar picture sets one of the agent's pictures as its avatar
+**The avatar picture.** The picture button on the Dashboard's profile card sets one of the agent's pictures as its avatar
 (`avatar_image` of `PUT /api/v3/models/agents/{id}/identity`: a link of this agent's or the app's, `""` for none; a plain
 column beside `avatar_color`). `web/components/agent-avatar/agent-avatar.js` draws it wherever the agent's initial
 stood: the sidebar, the session lists, the chat's header and Chat options button, and the website button when

@@ -1,37 +1,23 @@
 {
   "version": 2,
-  "directory": {
-    "title": "Config",
-    "description": "Open a configuration page for the selected agent."
-  },
   "pages": [
     {
-      "id": "config",
-      "title": "Config",
-      "description": "Open a configuration page for the selected agent.",
-      "order": 0,
-      "panelId": "config-page",
-      "icon": "settings",
-      "type": "directory"
-    },
-    {
       "id": "dashboard",
-      "owner": true,
       "title": "Dashboard",
-      "description": "This agent's usage, your plan's limits across your agents, and your plan.",
+      "description": "This agent's profile, and for those who run it its usage, people and plan.",
       "order": 3,
       "panelId": "dashboard-page",
       "icon": "gauge",
       "type": "agent_configuration"
     },
     {
-      "id": "identity",
+      "id": "chat-designer",
       "operator": true,
-      "title": "Identity",
-      "description": "Edit the agent's profile, access, instructions and chat appearance.",
+      "title": "Chat designer",
+      "description": "Edit the look of the agent's chat on a sample chat, and its welcome.",
       "order": 5,
-      "panelId": "identity-page",
-      "icon": "badge",
+      "panelId": "chat-designer-page",
+      "icon": "palette",
       "type": "agent_configuration"
     },
     {
@@ -55,10 +41,30 @@
       "type": "agent_configuration"
     },
     {
+      "id": "connections",
+      "operator": true,
+      "title": "Connections and sharing",
+      "description": "Shared conversations, and the assistants that may use this agent.",
+      "order": 22,
+      "panelId": "connections-page",
+      "icon": "share-2",
+      "type": "agent_configuration"
+    },
+    {
+      "id": "embedding",
+      "operator": true,
+      "title": "Embedding Options",
+      "description": "Show the agent's chat on websites: which ones, the code to add, its layout and page triggers.",
+      "order": 24,
+      "panelId": "embedding-page",
+      "icon": "globe",
+      "type": "agent_configuration"
+    },
+    {
       "id": "members",
       "operator": true,
       "title": "Members and access",
-      "description": "Who can use this agent, its people, their levels and the limits.",
+      "description": "Who can use this agent, its people, levels and limits, help requests and the guest archive.",
       "order": 25,
       "panelId": "members-page",
       "icon": "users",
@@ -80,16 +86,6 @@
       "order": 28,
       "panelId": "permissions-actions-page",
       "icon": "shield-check",
-      "type": "agent_configuration"
-    },
-    {
-      "id": "guest-archive",
-      "owner": true,
-      "title": "Guest archive",
-      "description": "Chats of this agent's expired guests, kept for you to read, download or delete.",
-      "order": 29,
-      "panelId": "guest-archive-page",
-      "icon": "box",
       "type": "agent_configuration"
     },
     {

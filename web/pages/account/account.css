@@ -1,7 +1,7 @@
 /* Manage account: only how the shared parts are arranged. The rows are the app's settings rows
    (components/subpage-list), the fields, buttons and lists its config rows (components/config-rows), the
    avatar and tags its badge. Nothing is boxed inside another box, as on the agent's Models page
-   (pages/agent/settings-look): only the models table draws one. */
+   (pages/shared/settings-look): only the models table draws one. */
 .account-page { padding: 0 0 24px; }
 .account-who { display: flex; align-items: center; gap: 12px; padding: 0 0 12px; }
 .account-who-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
@@ -51,12 +51,9 @@
 .account-more summary { font-size: 13px; color: var(--fg-2); cursor: pointer; }
 .account-more[open] summary { margin-bottom: 6px; }
 
-/* The shared rows line up with the page's edge, and their hints show whole. */
-.account-section .cfr-row:not(.ac-model-cfg-row), .account-section .plan-panel .list-row { align-items: center; padding: 8px 0; }
-.account-section .cfr-stacked.cfr-row { align-items: stretch; gap: 4px; }
-.account-section .cfr-stage > .cfr-row:not(.cfr-stacked) + .cfr-row:not(.cfr-stacked) { border-top: var(--border-width) solid var(--border-soft); }
-.account-section .cfr-row .list-hint { display: block; margin-left: 0; overflow: visible; font-size: 12px; }
-.account-section .cfr-row .list-hint[hidden], .account-section .cfr-row[hidden], .account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .btn[hidden] { display: none; }
+/* The plan panel rows line up with the page's edge; the shared config rows keep their own look. */
+.account-section .plan-panel .list-row { align-items: center; padding: 8px 0; }
+.account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .btn[hidden] { display: none; }
 .account-section .cfr-form-bar { flex-wrap: wrap; padding: 6px 0 0; }
 .account-section a.btn { text-decoration: none; }
 .account-section .plan-panel { max-width: none; border: 0; border-radius: 0; background: none; }

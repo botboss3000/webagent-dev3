@@ -53,10 +53,18 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 /* ── On/off switch: a label wrapping a hidden checkbox and the drawn track ── */
 .conn-toggle-wrap { position: relative; display: inline-flex; min-height: var(--ctl-h); align-items: center; cursor: pointer; flex-shrink: 0; }
 .conn-toggle { position: absolute; opacity: 0; width: 0; height: 0; }
-.conn-toggle-track { display: block; width: 42px; height: 24px; background: var(--border-soft); border-radius: 12px; border: var(--border-width) solid var(--border); position: relative; transition: background 0.2s, border-color 0.2s; }
+.conn-toggle-track { display: block; box-sizing: border-box; width: 42px; height: 24px; background: var(--bg-2); border-radius: 12px; border: var(--border-width) solid var(--fg-3); position: relative; transition: background 0.2s, border-color 0.2s; }
 .conn-toggle-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; background: var(--fg-3); border-radius: 50%; transition: left 0.2s, background 0.2s; }
-.conn-toggle:checked + .conn-toggle-track { background: rgba(var(--brand-rgb), 0.4); border-color: var(--accent); }
-.conn-toggle:checked + .conn-toggle-track::after { left: 20px; background: var(--accent); }
+/* On is green. The same track also serves a button with role="switch" and aria-checked. */
+:is(.conn-toggle:checked + .conn-toggle-track, [role="switch"][aria-checked="true"] > .conn-toggle-track) { background: var(--success-soft); border-color: var(--success); }
+:is(.conn-toggle:checked + .conn-toggle-track, [role="switch"][aria-checked="true"] > .conn-toggle-track)::after { left: 20px; background: var(--success); }
+/* A switch that cannot be changed goes flat and grey, on or off. */
+.conn-toggle-wrap:is(:disabled, :has(> .conn-toggle:disabled)) { cursor: default; }
+.conn-toggle-wrap .conn-toggle:disabled + .conn-toggle-track,
+.conn-toggle-wrap[role="switch"]:disabled > .conn-toggle-track { background: var(--bg-2); border-color: var(--border); }
+.conn-toggle-wrap .conn-toggle:disabled + .conn-toggle-track::after,
+.conn-toggle-wrap[role="switch"]:disabled > .conn-toggle-track::after { background: var(--fg-4); }
+:is(.conn-toggle:focus-visible + .conn-toggle-track, [role="switch"]:focus-visible > .conn-toggle-track) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ── Choice rows: one shared card, one row per option, the hint beside the title
    (it wraps under only when the row is too narrow); the picked row is tinted ── */

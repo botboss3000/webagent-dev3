@@ -1,70 +1,116 @@
-import {createSubpage,createSubpageList} from '../../../components/subpage-list/subpage-list.js';
-import {mountActions} from '../../../components/actions/actions-list.js';
-import {createConfigList,createSelectRow} from '../../../components/config-rows/config-rows.js';
-import {accessState,renderAccess} from './access.js';
-import {levelsState,renderLevels} from './levels.js';
-import {limitsState,renderLimits} from './limits.js';
-import {renderPeople} from './people.js';
-import {renderChats} from './chats.js';
-import {node} from './parts.js';
+// The Members and access page: Access, People, Levels and limits, Help and chats, and for the owner the
+// Guest archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
+// pill, which sends each kind in turn on the newest revision; people, levels' shape and archived chats
+// change at once. A change made meanwhile in another tab is read again and kept.
+import {mountSavePill} from '../../../components/save-pill/save-pill.js';
+import {recordsPage} from '../../shared/settings-look/records.js';
+import {createAccessCard} from './access.js';
+import {createArchiveCard} from './archive.js';
+import {createChatsCard} from './chats.js';
+import {createLevelsCard} from './levels.js';
+import {createDraft, node} from './parts.js';
+import {createPeopleCard} from './people.js';
 
-const GROUPS=[['access','Who can use this agent','door-open'],['chats','Help requests and chats','life-buoy'],
-  ['people','People','users'],['levels','Member levels','layers'],
-  ['limits','Limits','gauge'],['privacy','Conversation privacy','lock'],['actions','Actions','history']];
-const PRIVACY=[['private','Private'],['operator_reviewable','Operator-reviewable']];
+const PILL_CSS = '/web/components/save-pill/save-pill.css';
 
-/** The Members and access page: who can use the agent, the people, their levels and the limits.
- *  Each group is one row showing its current state and opens its own page. */
-export async function renderMembers(host,request,{agentId}) {
-  const id=encodeURIComponent(agentId),identity='/models/agents/'+id+'/identity',widget='/agents/'+id+'/embed';
-  const loading=node('p','Loading…','ac-hint');loading.setAttribute('role','status');host.replaceChildren(loading);
-  let agent,embed;
-  try{[agent,embed]=await Promise.all([request(identity),request(widget).catch(()=>null)]);}
-  catch(error){loading.textContent='Members and access unavailable: '+error.message;return;}
-  host.replaceChildren();
-  const list=createSubpageList(host,{label:'Members and access',categories:GROUPS.map(([group,title,lucide])=>({id:group,title,lucide,hint:'Loading…'}))});
-  list.shell.classList.add('members-access');
-  const body=Object.fromEntries(GROUPS.map(([group,title])=>[group,createSubpage(list.stage,{id:group,title}).body]));
+export async function renderMembers(host, request, {agentId, owned = false}) {
+  if (!document.querySelector('link[href="' + PILL_CSS + '"]')) document.head.append(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: PILL_CSS}));
+  const generation = (host._membersGeneration || 0) + 1;
+  host._membersGeneration = generation;
+  const current = () => host._membersGeneration === generation;
+  const id = encodeURIComponent(agentId);
+  const identity = '/models/agents/' + id + '/identity';
+  const widget = '/agents/' + id + '/embed';
+  const stack = recordsPage(host, 'Members and access');
+  const status = node('p', 'card-note', 'Loading…');
+  status.setAttribute('role', 'status');
+  stack.append(status);
+  let agent;
+  let embed;
+  try { [agent, embed] = await Promise.all([request(identity), request(widget).catch(() => null)]); }
+  catch (error) { status.textContent = 'Members and access could not be loaded: ' + error.message; return; }
+  if (!current()) return;
+  status.textContent = '';
 
-  // One save at a time, each on the newest revision. A change made meanwhile in another tab is read
-  // again and kept; only the changed field is replaced.
-  let queue=Promise.resolve();
-  const serial=task=>{const run=queue.then(task);queue=run.catch(()=>{});return run;};
-  const again=async(send,refresh)=>{try{return await send();}catch(error){if(error.status!==409)throw error;const before=refresh.revision();await refresh.read();
-    if(refresh.revision()===before)throw error;return send();}};
-  const readAgent={revision:()=>agent.revision,read:async()=>{agent=await request(identity);}};
-  const saveAccess=change=>serial(async()=>{
-    agent=await again(()=>request(identity,'PUT',{revision:agent.revision,member_access:{...agent.member_access,...change}}),readAgent);paint();
-    // The people's automatic access and the Visitor fields follow the choice.
-    if('visitor_access' in change){renderLevels(body.levels,context);renderLimits(body.limits,context);void renderPeople(body.people,context);}
+  // One save at a time, each on the newest revision; a 409 rereads and tries once more.
+  let queue = Promise.resolve();
+  const serial = task => { const run = queue.then(task); queue = run.catch(() => {}); return run; };
+  const again = async (send, live) => {
+    try { return await send(); }
+    catch (error) {
+      if (error.status !== 409) throw error;
+      const before = live.revision();
+      await live.read();
+      if (live.revision() === before) throw error;
+      return send();
+    }
+  };
+  const readAgent = async () => { agent = await request(identity); };
+  const saveAccess = change => serial(async () => {
+    agent = await again(() => request(identity, 'PUT', {revision: agent.revision, member_access: {...agent.member_access, ...change}}),
+      {revision: () => agent.revision, read: readAgent});
   });
-  const saveLevels=(change,{reassignments={},confirm_expansion=false}={})=>serial(async()=>{
-    const send=()=>{const ladder=structuredClone(agent.capability_levels);change(ladder);
-      return request('/agents/'+id+'/capability-ladder','PUT',{expected_revision:agent.capability_levels.revision,ladder,reassignments,confirm_expansion});};
-    const names=levelsState(agent.capability_levels);
-    await again(send,{revision:()=>agent.capability_levels.revision,read:readAgent.read});await readAgent.read();paint();
-    renderLimits(body.limits,context);if(names!==levelsState(agent.capability_levels))void renderPeople(body.people,context);
+  const saveLevels = (change, {reassignments = {}, confirm_expansion = false} = {}) => serial(async () => {
+    const send = () => {
+      const ladder = structuredClone(agent.capability_levels);
+      change(ladder);
+      return request('/agents/' + id + '/capability-ladder', 'PUT', {expected_revision: agent.capability_levels.revision, ladder, reassignments, confirm_expansion});
+    };
+    const names = () => JSON.stringify(agent.capability_levels.order.map(level => agent.capability_levels.levels[level].name));
+    const before = names();
+    await again(send, {revision: () => agent.capability_levels.revision, read: readAgent});
+    await readAgent();
+    // People's badges show level names.
+    if (before !== names()) people.load();
   });
-  const saveGuests=value=>serial(async()=>{
-    embed=await again(()=>request(widget,'PUT',{expected_revision:embed.revision,config:{...embed.config,new_guests_per_day:value}}),
-      {revision:()=>embed.revision,read:async()=>{embed=await request(widget);}});
-    await readAgent.read();paint();
+  const saveGuests = value => serial(async () => {
+    embed = await again(() => request(widget, 'PUT', {expected_revision: embed.revision, config: {...embed.config, new_guests_per_day: value}}),
+      {revision: () => embed.revision, read: async () => { embed = await request(widget); }});
+    await readAgent();
   });
-  const context={agentId,request,agent:()=>agent,embed:()=>embed,saveAccess,saveLevels,saveGuests,setState:text=>list.describe('people',text)};
-  const paint=()=>{list.describe('access',accessState(agent));list.describe('levels',levelsState(agent.capability_levels));list.describe('limits',limitsState(agent));
-    list.describe('privacy','New conversations: '+PRIVACY.find(([value])=>value===agent.member_access.conversation_privacy)[1].toLowerCase());};
-
-  renderAccess(body.access,context);
-  renderLevels(body.levels,context);
-  renderLimits(body.limits,context);
-  createSelectRow(createConfigList(body.privacy,{label:'Conversation privacy setting'}),{title:'Conversation privacy',value:agent.member_access.conversation_privacy,disabled:!agent.can_manage,options:PRIVACY,
-    hint:'For new conversations; existing ones keep theirs. Operators can join reviewable conversations at any time. They can open a private one only when its owner asks for help. People see a short line about this when they open a chat. While Request help is on, they can also read it there.',
-    onSave:value=>saveAccess({conversation_privacy:value})});
-  // Everyone's recorded actions, read-only: the chat's owner or an administrator settles them.
-  const actions=node('div');
-  body.actions.append(node('p','Recorded actions of everyone using this agent: publishing, pushing and other tool calls that must not happen twice. The chat\'s owner or an administrator marks an uncertain one done or failed.','members-notice'),actions);
-  list.present();paint();window.lucide?.createIcons();
-  void renderPeople(body.people,context);
-  void renderChats(body.chats,{agentId,request,visible:()=>host.offsetParent!==null,setState:text=>list.describe('chats',text)});
-  void mountActions(actions,request,'/agents/'+id+'/actions',{showSession:true,showUser:true}).then(found=>list.describe('actions',found.length?found.length+' recorded':'None recorded'));
+  const draft = createDraft(() => refresh());
+  const context = {agentId, owned, request, current, draft, agent: () => agent, embed: () => embed, saveLevels, visible: () => host.offsetParent !== null};
+  const access = createAccessCard(stack, context);
+  const people = createPeopleCard(stack, context);
+  const cards = [access, createLevelsCard(stack, context), createChatsCard(stack, context)];
+  if (owned) createArchiveCard(stack, context);
+  stack.append(status);
+  const pill = mountSavePill(host, {
+    leavePrompt: 'This page has unsaved settings. Leave it?',
+    onReset: async () => { draft.entries.clear(); status.textContent = ''; refresh(); },
+    onSave: async () => {
+      status.textContent = '';
+      const of = part => [...draft.entries].filter(([, entry]) => entry.part === part);
+      const done = found => { for (const [key] of found) draft.drop(key); };
+      try {
+        const accessed = of('access');
+        const levels = of('level');
+        const guests = of('guests');
+        if (accessed.length) {
+          await saveAccess(Object.fromEntries(accessed.map(([, {field, value}]) => [field, value])));
+          done(accessed);
+          // The people's automatic access follows who can use the agent.
+          if (accessed.some(([, {field}]) => field === 'visitor_access')) people.load();
+        }
+        if (levels.length) {
+          await saveLevels(next => {
+            for (const [, {level, field, value}] of levels) {
+              if (value == null) delete next.levels[level]?.[field];
+              else if (next.levels[level]) next.levels[level][field] = value;
+            }
+          });
+          done(levels);
+        }
+        if (guests.length) { await saveGuests(guests[0][1].value); done(guests); }
+        status.textContent = 'Saved.';
+      } finally {
+        refresh();
+      }
+    },
+  });
+  function refresh() {
+    for (const card of cards) card();
+    pill.set({changes: [...draft.entries].map(([key, {label}]) => ({label, undo: async () => { draft.drop(key); refresh(); }}))});
+  }
+  refresh();
 }

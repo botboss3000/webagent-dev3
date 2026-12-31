@@ -38,21 +38,33 @@ export function createSwitch({label = '', value = false, disabled = false, onCha
     setValue: next => { input.checked = !!next; }, setDisabled: off => { input.disabled = !!off; }};
 }
 
-/** A dropdown; options are [value, label] pairs. small is the compact size rows use. onChange(value).
+/** A dropdown; options are [value, label] pairs, or {group, options} for a titled group of them.
+ *  small is the compact size rows use. onChange(value).
  *  It is a native <select> (callers and tests may set its value or refill its options) that opens
  *  the app's own list, as every select does: see web/components/select-list. With onRefused(value) a
- *  disabled option can still be reached and pressed: the value stays and the caller says why. */
-export function createSelect({label = '', options = [], value = '', disabled = false, small = true, onChange, onRefused} = {}) {
+ *  disabled option can still be reached and pressed: the value stays and the caller says why. action
+ *  puts a button at the end of each row of the list (see joinList in select-list.js). */
+export function createSelect({label = '', options = [], value = '', disabled = false, small = true, onChange, onRefused, action} = {}) {
   const input = node('select', 'ac-input ctl-select' + (small ? ' ac-input-sm' : ''));
-  for (const [optionValue, optionLabel] of options) {
-    const option = node('option', '', optionLabel);
-    option.value = optionValue;
-    input.append(option);
-  }
+  const fill = (parent, list) => {
+    for (const entry of list) {
+      if (entry.group) {
+        const group = node('optgroup');
+        group.label = entry.group;
+        fill(group, entry.options);
+        parent.append(group);
+        continue;
+      }
+      const option = node('option', '', entry[1]);
+      option.value = entry[0];
+      parent.append(option);
+    }
+  };
+  fill(input, options);
   input.value = value;
   input.disabled = disabled;
   if (label) input.setAttribute('aria-label', label);
-  const list = joinList(input, {onRefused});
+  const list = joinList(input, {onRefused, action});
   input.addEventListener('change', () => onChange?.(input.value));
   return {element: input, input, getValue: () => input.value,
     setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; if (off) list.close(); }};

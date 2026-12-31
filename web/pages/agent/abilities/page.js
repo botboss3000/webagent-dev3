@@ -14,19 +14,20 @@ import { renderMainChat } from './main-chat.js';
 import { buildPromptsList, promptsHint, promptsOf, promptTitle } from './prompts.js';
 import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { levelRefusal } from '../visitor-level.js';
-import { createAbilityDraft } from './draft.js';
+import { CONFLICT, HELD, createAbilityDraft } from './draft.js';
+import { createToolResults } from './tool-results.js';
+import { readChatSettings } from '../agent-models/chat-settings.js';
 import { tipAnchor } from '../../../components/tooltip/tooltip.js';
 import { notYetAvailable, toolMissingReason, unfinishedReason } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
 import { buildRuntimeCard } from './runtime.js';
-import { buildOutsideAccess } from './outside-access.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { addTile, blockRow, buildSkillRow, dressSettings, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, BRANCH_ICON, NOTE_ICON, PLUG_ICON, WRENCH_ICON } from './rows.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { _markSaving, _flashSaveCheck, _markDrafted } from '../../../components/models/dom-utils.js';
-import { lookHero } from '../settings-look/settings-look.js';
+import { lookHero } from '../../shared/settings-look/settings-look.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -87,7 +88,9 @@ export async function renderAbilities(host, send, options) {
   const reads = [managed('/slots', { slots: [], failed: true }), managed('/context-composition', { tokens: 0 }),
     managed('/repository-connections', { load_failed: true }), managed('/source-control/sites', { load_failed: true }),
     // Who may use the agent, for the level picker; read once per visit.
-    options.identity || request('/models/agents/' + encodeURIComponent(agentId) + '/identity').catch(() => null)];
+    options.identity || request('/models/agents/' + encodeURIComponent(agentId) + '/identity').catch(() => null),
+    // The attachment limits on the runtime card are the agent's chat settings; read once per visit, with the draft.
+    options.draft ? null : readChatSettings(send, agentId)];
   // The viewer's own repeat counts per tool and, for an administrator, every user's totals
   // (`all_users`), for each tool's Advanced policies; none on failure.
   const repeatsRead = request(scope + '/tool-use').then(
@@ -96,8 +99,16 @@ export async function renderAbilities(host, send, options) {
     () => ({ own: new Map(), everyone: null }));
   const data = await request(scope + '/abilities');
   const canManage = data.authority?.can_manage === true;
-  const [slotsResult, compositionResult, repository, sourceSites, identity] = canManage
-    ? await Promise.all(reads) : [{ slots: [] }, { tokens: 0 }, null, null, null];
+  const [slotsResult, compositionResult, repository, sourceSites, identity, chatRules] = canManage
+    ? await Promise.all(reads) : [{ slots: [] }, { tokens: 0 }, null, null, null, null];
+  // Edits outside the abilities wait in the same draft: the chat modes' texts, the duplicate tool results
+  // switch (both identity fields) and the attachment limits.
+  if (!options.draft) {
+    const path = '/models/agents/' + encodeURIComponent(agentId) + '/identity';
+    draft.takeModes(path, identity);
+    draft.takeResults(createToolResults(send, path, identity));
+    draft.takeChat(chatRules);
+  }
   const effective = canManage && effectiveRead ? await effectiveRead : data;
   const repeatsByTool = await repeatsRead;
   if (host._abilityGeneration !== generation) return;
@@ -136,13 +147,9 @@ export async function renderAbilities(host, send, options) {
   if (canManage) stack.append(chart.element);
   else stack.append(node('p', 'card-note ab-read-only', 'Read-only: what your membership of this agent lets you use.'));
   stack.append(lists);
-  if (canManage && data.capability_levels?.levels?.[levelId]) {
-    // Absent for the Designer agent, which no outside agent reaches.
-    const outside = data.outside_agents ? buildOutsideAccess({ data, levelId, scope, request }) : null;
-    lists.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true,
-      changed: () => outside?.refresh() }));
-    if (outside) lists.append(outside.element);
-  }
+  // The outside agents card moved to the Connections and sharing page.
+  if (canManage && data.capability_levels?.levels?.[levelId])
+    lists.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true, chat: draft.chat(), results: draft.results() }));
   // The composition carries one entry per ability and every figure reads it, so a
   // repaint after a save or a poll never rebuilds a row.
   let compositionData = compositionResult;
@@ -560,14 +567,16 @@ export async function renderAbilities(host, send, options) {
   };
   // The prompts are one row like the ability groups', in a card of their own; it opens to each prompt.
   if (canManage) {
-    const failed = slotsResult.failed === true, card = node('section', 'card ab-card ab-register');
+    const failed = slotsResult.failed === true, modes = draft.modes(), card = node('section', 'card ab-card ab-register');
     card.setAttribute('aria-label', 'Prompts');
     lists.prepend(card);
     promptsRegister = createSubpageList(card, { label: 'Prompts',
-      categories: [{ id: 'prompts', title: 'Prompts', hint: promptsHint(slots, failed), lucide: 'file-text', figure: tokenFigure('prompts') }],
+      categories: [{ id: 'prompts', title: 'Prompts', hint: promptsHint(slots, failed, modes), lucide: 'file-text', figure: tokenFigure('prompts') }],
       onCategory: id => pageOpened(card, id && { prompts: true }) });
     createSubpage(promptsRegister.stage, { id: 'prompts', title: 'Prompts' }).body.append(buildPromptsList({ slots, failed, figureFor: tokenFigure, agentId, form: draft.promptForm,
-      add: (name, content) => request(scope + '/slots/' + encodeURIComponent(name), 'PUT', { content, expected_revision: 0 }),
+      modes, editModes: identity?.can_manage === true, savedMode: draft.modeSaved, writeMode: draft.writeMode,
+      path: scope + '/slots', request,
+      write: (name, content, revision) => request(scope + '/slots/' + encodeURIComponent(name), 'PUT', { content, expected_revision: revision }),
       added: () => rerender({ administratorNotice: '' }).catch(error => { status.textContent = error.message; }) }));
   }
   // Saved settings that name a renamed or removed tool, ability or skill no longer apply.
@@ -769,8 +778,7 @@ export async function renderAbilities(host, send, options) {
           const kept = await draft.save();
           await rerender({ administratorNotice: (draft.changes().length ? 'Saved, except the changes still listed at the bottom right.' : 'Saved.') + (kept.length ? ' These levels kept their stricter value: ' + kept.join(', ') + '.' : '') });
         } catch (error) {
-          const saveError = error.status === 409
-            ? 'Some settings changed elsewhere. The changes listed here are not saved yet: check them, then press Save again.' : error.message;
+          const saveError = error.status === 409 ? CONFLICT : error.message;
           // Part of the draft may be saved: the page is read again and lists only the rest.
           // The status line repeats a refusal that leaves nothing to send again.
           const lost = error.status === undefined || error.status === 409;
@@ -783,8 +791,7 @@ export async function renderAbilities(host, send, options) {
         }
       },
     });
-    const heldText = 'Someone else changed some of these settings meanwhile, so your change to them is not sent. Make it again to use yours, or undo it.';
-    const showChanges = result => pill.set({ result: [result, draft.changes().some(change => change.held) && heldText].filter(Boolean).join(' '), changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
+    const showChanges = result => pill.set({ result: [result, draft.changes().some(change => change.held) && HELD].filter(Boolean).join(' '), changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
     draft.onChange(() => { showChanges(); paintDraft(); });
     showChanges(options.saveError);
     if (options.saveError && !options.administratorNotice && !draft.changes().length) status.textContent = 'Saved.';

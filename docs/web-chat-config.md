@@ -1,7 +1,7 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, a message box by the click, the options panel with the whole chat's options when nothing is picked, Common/Desktop/Mobile/Widget columns, its phone sheet on the shared shelf, Design and Content per part with the footer's and header's layout grid, the session list and Chat options drawn open), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them, and the header's session bar (`session-title`) and compact `session-button` control
-covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/pages/agent/identity/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-pill/save-pill.js
+summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the former Chat configurator page (gone; replaced by the Chat designer), the Chat designer page (press a part of the sample chat to edit it, a message box by the click, the options panel with the whole chat's options when nothing is picked, Common/Desktop/Mobile/Widget columns, its phone sheet on the shared shelf, Design and Content per part with the footer's and header's layout grid, the session list and Chat options drawn open), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them, and the header's session bar (`session-title`) and compact `session-button` control
+covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/chat-designer/designer-model.js, web/pages/agent/chat-designer/arrangement.js, web/pages/agent/chat-designer/welcome.js, web/pages/agent/visitor-level.js, web/components/save-pill/save-pill.js
 ---
 
 # Web chat appearance and configuration
@@ -153,9 +153,9 @@ an agent does and warns on no contrast in either theme), and each save is valida
 editor shows the preset whose whole patch the overlay contains, otherwise `custom` (some
 overrides) or `default` (none).
 
-The rows are drawn from `GET /api/v3/config/settings?page=agent:<id>`: Identity → Chat
-configurator lists the whole-look row, then the appearance rows and the chat behaviour rows for the
-chosen surface, and holds every edit in its draft (next section but one); the All Settings pages draw a `colour` row (a tone dropdown or a light and dark pair) and the
+The rows are drawn from `GET /api/v3/config/settings?page=agent:<id>` (no agent page draws them
+since the Chat configurator page was replaced by the Chat designer, which edits the look on its
+sample chat); the All Settings pages draw a `colour` row (a tone dropdown or a light and dark pair) and the
 whole-look dropdown. A saved value answers with `warnings` (contrast) and the `effective` value;
 the chat repaints by itself: the session stream (section "Live look updates") sends
 `config_updated` within about three seconds.
@@ -179,8 +179,8 @@ Every plain-text Markdown field in the app formats lists while typing, shows the
 ## Welcome and starter questions
 
 An agent's managers write a welcome (up to 500 characters, line breaks allowed) and up to four
-starter questions (up to 120 characters each, one line) on the agent's Identity page, section
-Welcome, or with `manage_agent_chat_config` `document: "welcome"`. It is the per-agent document
+starter questions (up to 120 characters each, one line) on the agent's Chat designer page, the
+Welcome card under the sample (saved with the designer's save pill), or with `manage_agent_chat_config` `document: "welcome"`. It is the per-agent document
 kind `welcome` in the same revision-fenced store as `web` (`agent:<id>:ui_config:welcome`,
 validated by `validate_welcome` in `crates/modules/chat/src/agent_config.rs`): only the keys
 `text` and `starters`, no control characters.
@@ -214,9 +214,9 @@ rebuilds) and hide the above band while shown; staged files sit inside the compo
 chips keep their own look; an agent sets it in its overlay as
 `{"chips": {"common": {"chips": {"surface": {…}}}}}`.
 
-## The control popover panel and the chat configurator
+## The control popover panel and the Chat designer
 
-Moved to its own page: [The control popover panel and the chat configurator](web-chat-config/the-control-popover-panel-and-the.md).
+Moved to its own page: [The control popover panel and the Chat designer](web-chat-config/the-control-popover-panel-and-the.md).
 
 ## Live look updates
 

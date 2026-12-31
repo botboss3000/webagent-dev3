@@ -1,0 +1,49 @@
+/* Record pages (records.js): cards of records, each the one box; their lists run edge to edge. */
+.record-card { overflow: clip; }
+.record-card[hidden], .record-card > .card-hint:empty, .record-card > .cfr-list:empty { display: none; }
+.record-card > .card-hint { margin-top: 4px; }
+.record-card > .card-hint.is-error { color: var(--danger); }
+.record-card > .cfr-list { margin: 8px calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); }
+.record-card > .connected-agents { margin-top: 12px; }
+.record-card .connected-agents .cfr-list { margin-inline: calc(-1 * var(--space-4)); }
+.record-badge { flex: none; margin-left: auto; }
+.record-badge[data-tone='warning'] { background: var(--warning-soft); color: var(--fg-1); }
+.record-badge[data-tone='danger'] { background: var(--danger-soft); color: var(--danger); }
+.list-title > .record-badge { margin-left: 4px; }
+.record-foot { display: flex; flex-wrap: wrap; gap: 8px; margin: calc(var(--space-4) + 12px) 0 0; }
+.record-foot:empty { display: none; }
+.record-warning { margin: 8px 0 0; font-size: 13px; color: var(--danger); }
+.record-warning[hidden] { display: none; }
+.record-meta { margin: 0 0 8px; font-size: 12px; line-height: 1.4; color: var(--fg-3); overflow-wrap: anywhere; }
+.record-label { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--fg-2); }
+.record-json { max-height: 240px; margin: 4px 0 0; padding: 8px 10px; overflow: auto; border-radius: 10px; background: var(--bg-tint); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+/* Members and access: the small forms that add a person or a level, and the guest archive's messages. */
+.member-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; font-size: 13px; }
+.member-form > .ac-input:not(.ctl-select) { flex: 1 1 160px; min-width: 0; width: auto; }
+.member-link .list-hint { user-select: text; }
+.archive-messages { display: grid; gap: 12px; max-height: 420px; overflow: auto; }
+.archive-message > .record-meta { margin: 0; }
+.archive-text { margin: 2px 0 0; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A record list drawn as an expand list (help requests): flat rows split by inset lines. */
+.record-card .expand-list { gap: 0; margin: 8px calc(-1 * var(--space-4)) 0; }
+.record-card .expand-list:last-child { margin-bottom: calc(-1 * var(--space-4)); }
+.record-card .xl-task + .xl-task {
+  border-top: var(--border-width) solid var(--border);
+  border-image: linear-gradient(to right, transparent 20px, var(--border) 20px, var(--border) calc(100% - 20px), transparent calc(100% - 20px)) 1;
+}
+.record-card .xl-task { margin: 0; }
+.record-card .xl-head { flex-wrap: wrap; gap: 4px 8px; min-height: 58px; padding: 11px 16px 11px 10px; border: 0; border-radius: 0; }
+.record-card .xl-meta { flex-wrap: wrap; max-width: calc(100% - 24px); margin-left: auto; }
+.record-card .xl-meta .xl-tag { overflow: visible; }
+.record-card .xl-head > .xl-icon { display: none; }
+.record-card .xl-head > .xl-chevron { order: -1; justify-content: center; width: 16px; }
+.record-card .xl-title { font-size: 13px; line-height: 18px; letter-spacing: -0.01em; }
+.record-card .expand-list :focus-visible { outline-offset: -2px; }
+.record-card .xl-body { padding: 0 16px 10px 0; }
+.record-card .xl-collapse[data-open='false'] > .xl-body { padding-bottom: 0; }
+.record-card .actions-empty { margin: 10px 0 0; }
+.record-card .main-notes-card { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--fg-2); }
+@media (max-width: 720px), (pointer: coarse) {
+  .record-card .btn, .record-card .actions-btn { min-height: 44px; }
+}

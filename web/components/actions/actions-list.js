@@ -46,7 +46,7 @@ export function renderActions(box, actions, {resolve, changed = () => {}, showSe
   list.update(sortActions(actions).map(action => ({
     id: action.id || String(action.created_at), title: action.tool || 'tool', status: STATUS[action.state] || 'pending',
     icon: action.critical ? 'ShieldAlert' : null, pill: STATE[action.state] || action.state || false,
-    badges: [action.critical ? 'Critical' : '', action.request_link === 'none' ? 'No request' : '', action.outside ? 'Outside agent: ' + action.outside.client_name : guardBadge(action.guard), when(action.updated_at || action.created_at)].filter(Boolean),
+    badges: [action.critical ? 'Critical' : '', action.request_link === 'none' ? 'No request' : '', action.outside ? 'Agent connection: ' + action.outside.client_name : guardBadge(action.guard), when(action.updated_at || action.created_at)].filter(Boolean),
     description: [showUser && action.requester ? 'User ' + action.requester : '', action.attempt ? 'Attempt ' + action.attempt : '', showSession && action.session_id ? 'Chat ' + String(action.session_id).slice(0, 8) : '', action.resolved_by ? 'Marked by ' + action.resolved_by : ''].filter(Boolean).join(' · '),
     content: host => {
       // The user requests the action answers; flagged when none could be linked.

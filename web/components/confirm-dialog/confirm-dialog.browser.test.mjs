@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/button/button.css','components/confirm-dialog/confirm-dialog.css','pages/agent/agents.css','shared-assets/shell/app.css'];
+const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/button/button.css','components/confirm-dialog/confirm-dialog.css','pages/shared/agents.css','pages/shared/settings-look/settings-look.css','components/config-rows/config-rows.css','shared-assets/shell/app.css'];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
@@ -98,8 +98,10 @@ try{
    };
    await renderMembers(document.querySelector('#host'),request,{agentId:'one'});
   });
-  await page.locator('[data-register-for="people"]').click();
-  const level=page.locator('.members-table tbody select'),block=page.getByRole('button',{name:'Block',exact:true});
+  // The People card: ann's row opens to her Level select and her Block button.
+  const people=page.locator('section.card').filter({has:page.getByRole('heading',{name:'People',exact:true})});
+  await people.getByRole('button',{name:/^ann/}).click();
+  const level=people.getByLabel('Level'),block=people.getByRole('button',{name:'Block',exact:true});
   await level.selectOption('operator');await press('Cancel');await gone();
   assert.equal(await level.inputValue(),'member','Cancel puts the level back');
   await level.selectOption('operator');await press('Appoint');await page.waitForFunction(()=>sent.length===1);

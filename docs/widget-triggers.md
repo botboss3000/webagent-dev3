@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Widget page triggers: events, rules, suggestions, the app's corner chat
-covers: src/api/embed.rs, web/embed/triggers.js, web/embed/loader.js, web/embed/embed-app.js, web/chat/widget/window.js, web/chat/messages/row-kinds.js, web/shell/site-chat.js, abilities/Core/agent_management/tools/manage_widget_triggers/*
+covers: src/api/embed.rs, web/pages/agent/embedding/page.js, web/embed/triggers.js, web/embed/loader.js, web/embed/embed-app.js, web/chat/widget/window.js, web/chat/messages/row-kinds.js, web/shell/site-chat.js, abilities/Core/agent_management/tools/manage_widget_triggers/*
 ---
 
 # Widget page triggers
@@ -54,7 +54,7 @@ Selectors break when a site's layout changes; `data-wa-*` attributes or the JS c
 Stored per agent as `agent:{id}:embed_triggers` (`{revision, routing, rules}`), apart from the widget
 settings, because saving those ends every live widget credential. Managers read and replace them
 with `GET`/`PUT /api/v3/agents/{id}/embed/triggers` (`{expected_revision, routing, rules}`,
-revision fenced; `routing` is `open_chat`, the default, or `main_chat`); Agents → Identity → Website chat widget → Page triggers edits the same JSON. An agent with the Agent Management ability can do the same with the `manage_widget_triggers` tool (read, then save at the revision; approval required by default), which reaches these routes through the plugin host requests `agents.widget_triggers.read`/`write`. The rules are
+revision fenced; `routing` is `open_chat`, the default, or `main_chat`); Agents → the agent → Embedding Options → Page triggers edits the same JSON (saved with the page's save pill). An agent with the Agent Management ability can do the same with the `manage_widget_triggers` tool (read, then save at the revision; approval required by default), which reaches these routes through the plugin host requests `agents.widget_triggers.read`/`write`. The rules are
 public: the widget descriptor serves them (`triggers`) so the widget page can apply them, so a rule
 must hold nothing secret. At most 100 rules. Each rule (`TriggerRule` in `src/api/embed.rs`):
 

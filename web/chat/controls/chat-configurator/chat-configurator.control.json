@@ -1,6 +1,6 @@
 {
   "id": "chat-configurator",
-  "display_name": "Chat configurator",
+  "display_name": "Chat designer",
   "icon": "layers",
   "variant": "chat-configurator"
 }

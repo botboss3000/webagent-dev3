@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/button/button.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css',
- 'components/subpage-list/subpage-list.css','components/confirm-dialog/confirm-dialog.css','pages/agent/settings-look/settings-look.css','components/save-pill/save-pill.css'];
+ 'components/subpage-list/subpage-list.css','components/confirm-dialog/confirm-dialog.css','pages/shared/settings-look/settings-look.css','components/save-pill/save-pill.css'];
 const types={'.css':'text/css','.json':'application/json','.js':'text/javascript'};
 const server=http.createServer(async(req,res)=>{
  try{
@@ -50,12 +50,11 @@ async function mount({kind,visitors,isPrivate,unreadable}){
   '/agents/one/chat-config/controls':()=>({overlay:{},revision:0,effective:{setup:'standard',who:{}}}),
  };
  const request=async(url,method='GET')=>{const answer=answers[url.split('?')[0]];if(method!=='GET'||!answer)throw Object.assign(Error('Unstubbed '+method+' '+url),{status:404});return clone(answer());};
- if(kind==='Models'){const {mountSelectionTable}=await import('/web/pages/agent/model/page.js');await mountSelectionTable(host,{request,agentId:'one',onAssignment(){}});}
+ if(kind==='Models'){const {mountSelectionTable}=await import('/web/pages/agent/agent-models/page.js');await mountSelectionTable(host,{request,agentId:'one',onAssignment(){}});}
  if(kind==='Abilities'){const {renderAbilities}=await import('/web/pages/agent/abilities/page.js');await renderAbilities(host,request,{agentId:'one'});}
  if(kind==='Chat designer'){
-  const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js'),{renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
-  const register=createSubpageList(host,{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
-  renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,levels:ladder,identity:()=>unreadable?null:identity});register.present();register.open('chat-designer');
+  const {renderChatDesigner}=await import('/web/pages/agent/chat-designer/designer.js');
+  renderChatDesigner(host,request,{agentId:'one',canManage:true,levels:ladder,identity:()=>unreadable?null:identity});
  }
 }
 
@@ -133,7 +132,7 @@ try{
     if(kind==='Abilities'){
      await page.waitForFunction(()=>document.querySelector('.save-pill-level')?.getAttribute('aria-label')==='Capability level to configure: Member');
      // Unsaved changes: the link asks first.
-     await page.locator('.oa-card input.conn-toggle').first().evaluate(n=>n.click());
+     await page.locator('#host input[type=checkbox]:not([disabled])').first().evaluate(n=>n.click());
      await page.locator('.save-pill.has-changes').waitFor();
      const ask=page.getByRole('dialog',{name:'Leave with unsaved changes?'});
      await press(picker);await list.waitFor();await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);await ask.waitFor();await shot('unsaved');
@@ -143,7 +142,7 @@ try{
     }else{await press(picker);await list.waitFor();await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);}
     await page.waitForFunction(()=>location.hash==='#/agents/one/members');await closed();
     if(kind==='Chat designer'){
-     // The setting can change on the same page (Identity); the picker asks again when it is used.
+     // The setting can change meanwhile (Members and access); the picker asks again when it is used.
      await page.evaluate(()=>{document.activeElement.blur();setVisitors(true);});
      await press(picker);assert.equal(await visitor.getAttribute('aria-disabled'),null);await press(visitor);
      await isAt('visitor');

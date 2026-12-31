@@ -6,44 +6,8 @@
   color: var(--fg-3);
   padding: 8px 12px;
 }
-/* Loading skeleton — shape helpers only; shimmer fill from .sk-shimmer (legacy shared/skeleton/skeleton.css) */
-.members-skeleton { padding: 4px 2px; }
-.mem-sk { display: block; height: 11px; border-radius: 6px; }
-.mem-sk-head { height: 12px; margin-bottom: 12px; }
-.mem-sk-row { padding: 10px 0; border-bottom: var(--border-width) solid var(--border); }
-.mem-sk-row:last-child { border-bottom: none; }
-.members-notice {
-  font-size: 11px;
-  color: var(--fg-3);
-  padding: 8px 12px;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: 6px;
-  margin-bottom: 14px;
-  line-height: 1.5;
-}
-body.light-mode .members-notice {
-  background: var(--bg-1);
-  border-color: var(--border-strong);
-  color: var(--fg-3);
-}
-.members-section { margin-bottom: 18px; }
-.members-section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.members-section-header .members-status { margin-left: 2px; }
-.members-section-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--fg-1);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-body.light-mode .members-section-title { color: var(--fg-1); }
-.members-section-count {
+body.light-mode .members-section { margin-bottom: 18px; }
+body.light-mode .members-section-count {
   font-size: 10px;
   font-weight: 600;
   color: var(--fg-3);

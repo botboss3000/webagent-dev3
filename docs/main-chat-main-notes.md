@@ -51,8 +51,8 @@ the internal schedule approval and model binding fences; Main Notes schedule tar
 require the ability, enabled Main Chat and the current Main Chat session.
 The Main Notes element (`web/chat/elements/main-notes/index.js`) clears its content and
 hides itself with `shown()` false when `ability_enabled` is false, without an error
-message, so the Chat options row and standalone button disappear; the Artifacts page keeps
-the "Main Notes" heading with the one-line off message instead of the editor.
+message, so the Chat options row and standalone button disappear; the Artifacts page's Main Notes
+card shows only "Off for this agent. Saved notes are kept and return when it is on again." instead of the editor.
 
 GET/PUT `/api/v3/models/agents/{id}/main-chat` reads or changes `settings` (`enabled`,
 `chat_name`, `notes_name`, `write_mode`, `schedule_approval`) and `skill_overrides`.
@@ -211,8 +211,8 @@ page) owns the agent's Main Chat settings and exact uncertain-write retries. The
 lossless untouched fields, proposal controls and teardown; it hides itself when GET returns
 `ability_enabled: false`. The session details panel (`web/chat/session/details.js`) mounts it
 and hides the Chat options row; the Artifacts page
-(`web/pages/agent/artifacts/page.js`) shows the "Main Notes" heading with the one-line off
-message while the ability is off. The session menu (`web/components/session-menu/session-menu.js`) and the
+(`web/pages/agent/artifacts/page.js`) shows the Main Notes card: while the ability is off only the line "Off for this agent. Saved notes are
+kept and return when it is on again.", and when it is on the notes drawn into the card. The session menu (`web/components/session-menu/session-menu.js`) and the
 Sessions page adapter (`web/pages/sessions/js/adapter.js`) guard archive and deletion
 independently of visibility. Backend archive and delete refusals remain authoritative protections.
 

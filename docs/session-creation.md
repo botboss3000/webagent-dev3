@@ -75,9 +75,10 @@ setting (its `chat` overlay's `default_mode`), a default explicitly saved on the
 page (`default_execution_mode_saved`, or any stored default other than the fallback `ask`), the
 app-wide `default_mode` above, then the agent's stored default (`new_chat_mode` in
 `crates/modules/chat/host/agent_config.rs`). People without the Mode control are held to the same
-mode. The Identity page's Default mode menu starts with "App-wide default (<mode>)" while the agent
-has made no choice; choosing it again saves an empty default, which clears the mark and stores
-`ask`. When the agent's own chat setting is set, the page says that it comes first. Recovery resets no Identity or connection.
+mode. The Default mode menu of the Chat modes card on Modes and Models starts with "App-wide default
+(<mode>)" while the agent has made no choice; choosing it again saves an empty default, which clears
+the mark and stores `ask`. Its hint is always "New chats start in this mode."; while the agent's own
+chat Default mode names a mode, that one comes first and the menu shows it. Recovery resets no Identity or connection.
 Persistence and authority remain host-owned; no supporting pure planner changed,
 so this fix adds no engine service, logical ID or history migration.
 

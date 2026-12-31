@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/identity/shared-chat.js
+covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/connections/shared-chat.js, web/pages/agent/connections/page.js
 summary: Chats with several people - links and joining, staff of the agent joining and asking them for help, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits
 ---
 
@@ -249,7 +249,7 @@ people, without a line.
 People leave from the People panel, the chat's menu or All sessions, where the chats a person joined stand among
 their own. Staff who left a reviewable chat can join it again.
 
-"Allow sharing chats" (agent, Identity, Shared conversations) is checked at every access: while it is off, people
+"Allow sharing chats" (agent, Connections and sharing, Shared conversations; saved with the page's save pill) is checked at every access: while it is off, people
 who joined cannot open the chat or go on working in it, and they can again when it is on. Before it goes off, the
 page says how many people in how many chats lose access (`GET /agents/{id}/shared-people`, counts
 only, staff only).

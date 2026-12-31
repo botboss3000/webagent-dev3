@@ -103,7 +103,7 @@ export function fillBlock(block, item, title = item?.title || 'New Session', { i
   const outside = block.querySelector('.srow-outside'), name = item?.outside_agent?.name || '';
   outside.hidden = !name;
   outside.textContent = name;
-  outside.title = name ? name + ' · Outside agent. The name is not verified.' : '';
+  outside.title = name ? name + ' · Agent connection. The name is not verified.' : '';
   outside.setAttribute('aria-label', outside.title);
   // A chat with others in it: one's own, or somebody else's. The owner's name is plain text.
   const shared = block.querySelector('.srow-shared');
