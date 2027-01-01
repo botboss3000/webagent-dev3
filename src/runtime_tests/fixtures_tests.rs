@@ -51,6 +51,9 @@ async fn template() -> &'static TempDir {
             ] {
                 webagent_storage::pool::close_pool(pool).await;
             }
+            for (pool, _) in store.user_models.read().await.values() {
+                webagent_storage::pool::close_pool(pool).await;
+            }
             root
         })
         .await
