@@ -668,6 +668,38 @@ fn accepts(schema: &Value, value: &Value, depth: usize) -> bool {
         _ => false,
     }
 }
+/// `value` without the null members the schema does not require: models often send null for an
+/// optional argument and mean "not given", so the plugin never sees it. A required null, a null
+/// inside an array and a null the schema itself allows stay as sent.
+fn without_unsent(schema: &Value, value: &Value, depth: usize) -> Value {
+    if depth > 24 {
+        return value.clone();
+    }
+    match value {
+        Value::Object(members) => {
+            let required = |key: &str| {
+                schema["required"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|k| k == key))
+            };
+            let kept = members.iter().filter_map(|(key, item)| {
+                let Some(property) = schema["properties"].get(key) else {
+                    return Some((key.clone(), item.clone()));
+                };
+                if item.is_null() && !required(key) && !accepts(property, item, depth + 1) {
+                    return None;
+                }
+                Some((key.clone(), without_unsent(property, item, depth + 1)))
+            });
+            Value::Object(kept.collect())
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(|item| without_unsent(&schema["items"], item, depth + 1))
+            .collect(),
+        _ => value.clone(),
+    }
+}
 /// Which top-level argument a refused call got wrong (#268), named so the agent can fix it.
 fn argument_problem(schema: &Value, args: &Value) -> String {
     let Some(given) = args.as_object() else {
@@ -697,7 +729,11 @@ fn argument_problem(schema: &Value, args: &Value) -> String {
 /// The worker receives only this validated pinned binding after the caller's existing admission fences.
 pub enum Invocation {
     Denied(Value),
-    Ready(Value),
+    /// The worker binding, and the arguments to send: optional ones left null are taken out.
+    Ready {
+        trusted: Value,
+        args: Value,
+    },
 }
 pub fn prepare_invocation<H: Host>(
     current: &Catalog<H>,
@@ -743,17 +779,18 @@ pub fn prepare_invocation<H: Host>(
         ));
     }
     let parameters = &binding["schema"]["parameters"];
-    if !accepts(parameters, args, 0) {
+    let args = without_unsent(parameters, args, 0);
+    if !accepts(parameters, &args, 0) {
         let output = format!(
             "Plugin arguments invalid: {}",
-            argument_problem(parameters, args)
+            argument_problem(parameters, &args)
         );
         return Ok(Invocation::Denied(
             json!({"status":"denied","output":output}),
         ));
     }
     let trusted = json!({"ability_plugin":{"root":root,"generation":expected,"generation_scheme":scheme,"id":id,"name":name,"invocation_id":invocation}});
-    Ok(Invocation::Ready(trusted))
+    Ok(Invocation::Ready { trusted, args })
 }
 
 #[cfg(feature = "test-support")]
@@ -777,6 +814,11 @@ pub mod registered_tests {
             ] {
                 assert!(!accepts(&s, &v, 0));
             }
+            // #969: the strict check alone refuses an optional null; it is taken out first.
+            let s = json!({"type":"object","properties":{"text":{"type":"string"},"file":{"type":"string"}},"required":["text"],"additionalProperties":false});
+            let sent = json!({"text":"yes","file":null});
+            assert!(!accepts(&s, &sent, 0));
+            assert_eq!(without_unsent(&s, &sent, 0), json!({"text":"yes"}));
             assert!(validate_schema(
                 &json!({"type":"object","properties":{},"additionalProperties":true}),
                 0

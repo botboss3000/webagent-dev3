@@ -224,7 +224,7 @@ fn real_package_io_pins_generation_and_withdraws_invalid_selected_publication() 
             &binding
         )
         .unwrap(),
-        package::Invocation::Ready(_)
+        package::Invocation::Ready { .. }
     ));
     assert!(matches!(
         package::prepare_invocation(
@@ -334,4 +334,63 @@ fn unchanged_publication_reuses_its_catalog_and_a_new_one_loads() {
     let next = loaded.snapshot_current(second.path()).unwrap();
     assert_eq!(next.snapshot_root(), second.path());
     assert!(next.published() && next.known("fixture_echo"));
+}
+
+/// #969: null for an argument the schema does not require reaches the plugin as "not given", at
+/// every level; a required null, an unknown one and one inside a list are still refused.
+#[test]
+fn a_plugin_never_sees_null_for_an_optional_argument() {
+    let root = tempfile::tempdir().unwrap();
+    let catalogs = root.path().join("abilities");
+    let path = package(&catalogs);
+    std::fs::write(
+        path.join("tools/fixture_echo/fixture_echo.tool.json"),
+        serde_json::to_vec(&json!({"name":"fixture_echo","description":"Echo fixture","effect":"write","parameters":{"type":"object","properties":{
+            "text":{"type":"string"},
+            "file":{"type":"string","minLength":1},
+            "nothing":{"type":"null"},
+            "rows":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"harm":{"type":"string","enum":["none"]}},"required":["id"],"additionalProperties":false}}
+        },"required":["text"],"additionalProperties":false}})).unwrap(),
+    )
+    .unwrap();
+    let catalog = Catalog::<Fixture>::load(&catalogs).unwrap();
+    let binding = catalog.plugin_binding("fixture_echo").unwrap();
+    let call = |args: Value| {
+        package::prepare_invocation(&catalog, "fixture_echo", &args, "fixture-id", &binding)
+            .unwrap()
+    };
+    for (sent, seen) in [
+        (json!({"text":"a","file":null}), json!({"text":"a"})),
+        (
+            json!({"text":"a","rows":[{"id":1,"harm":null},{"id":2,"harm":"none"}]}),
+            json!({"text":"a","rows":[{"id":1},{"id":2,"harm":"none"}]}),
+        ),
+        (json!({"text":"a","rows":null}), json!({"text":"a"})),
+        // The schema itself allows this null, so it is a value.
+        (
+            json!({"text":"a","nothing":null}),
+            json!({"text":"a","nothing":null}),
+        ),
+    ] {
+        match call(sent) {
+            package::Invocation::Ready { args, .. } => assert_eq!(args, seen),
+            package::Invocation::Denied(value) => panic!("{value}"),
+        }
+    }
+    for (sent, named) in [
+        (json!({"text":null}), "`text` has the wrong"),
+        (json!({"text":"a","other":null}), "unknown argument `other`"),
+        (json!({"text":"a","rows":[null]}), "`rows` has the wrong"),
+        (
+            json!({"text":"a","rows":[{"id":null}]}),
+            "`rows` has the wrong",
+        ),
+    ] {
+        match call(sent) {
+            package::Invocation::Denied(value) => {
+                assert!(value["output"].as_str().unwrap().contains(named), "{value}")
+            }
+            package::Invocation::Ready { args, .. } => panic!("{args}"),
+        }
+    }
 }

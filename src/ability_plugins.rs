@@ -15,10 +15,10 @@ pub(crate) async fn execute(
         &current, name, args, invocation, binding,
     )? {
         webagent_abilities::package::Invocation::Denied(value) => Ok(value),
-        webagent_abilities::package::Invocation::Ready(trusted) => {
+        webagent_abilities::package::Invocation::Ready { trusted, args } => {
             let result = crate::tools::execute_trusted(
                 "ability_plugin_invoke",
-                args,
+                &args,
                 sid,
                 &app.tool_socket,
                 Some(trusted),
@@ -34,7 +34,7 @@ pub(crate) async fn execute(
                     "prebuild_audit_task_view" => {
                         #[cfg(feature = "administrator")]
                         return Ok(
-                            match call_broker(app, &task_view_request(sid, args), name, cancel)
+                            match call_broker(app, &task_view_request(sid, &args), name, cancel)
                                 .await
                             {
                                 Ok(response) => {

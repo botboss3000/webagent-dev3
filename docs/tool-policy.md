@@ -391,8 +391,8 @@ Rules for the split:
 
 Isolated plugin tools (plugin.json `dispatch: isolated`) use the same tool folders as native
 tools, `tools/<tool>/<tool>.tool.json` and `<tool>.skill.md`, listed in the package's
-`build.assets`; there is no separate schema file, so their argument errors carry the same
-hints.
+`build.assets`, so their argument errors carry the same hints. An optional argument sent as
+`null` is removed before the plugin runs (`without_unsent`, `package.rs`).
 
 When designing a new tool, apply this split from the start: a bare schema, a consolidated
 skill for the common/critical cases, and hints for rare arguments and actions. Track its
