@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::Path;
+use webagent_browser::pages::open_in_drafts;
 pub use webagent_browser::pages::Pages;
 
 /// URL parameters the app itself writes. Invite and embed authentication parameters stay
@@ -666,6 +667,9 @@ pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -
     if pages.persona || route.is_empty() {
         return true;
     }
+    if pages.draft {
+        return open_in_drafts(route);
+    }
     if route == "chat" || route.starts_with("chat/") {
         return pages.allows(&[("tab".to_owned(), "chat".to_owned())]);
     }
@@ -711,6 +715,14 @@ fn agent_address(
     if pages.persona {
         return Ok(());
     }
+    if pages.draft && !matches!(parts[..], [_, "chat", _]) {
+        let view = parts.get(1).copied().unwrap_or_default();
+        return if open_in_drafts(&format!("agents/{}/{view}", parts[0])) {
+            Ok(())
+        } else {
+            Err(closed_in_draft())
+        };
+    }
     let chat = pages.allows(&[("tab".to_owned(), "chat".to_owned())]);
     match parts[..] {
         [_, "chat", sid] if chat && sid == session_id => Ok(()),
@@ -741,6 +753,13 @@ pub fn not_allowed(host: &str, sites: &[String]) -> String {
 pub const APP_SIGNED_OUT: &str = "This app opens only in a signed-in browser, and signing agent browsers in is turned off in config/browser/browser-pages.json";
 /// The start of the refusal for an app page agent browsers may not use.
 pub const PAGE_BLOCKED: &str = "This app page is closed to agent browsers";
+
+/// The refusal for a page a draft check never opens.
+fn closed_in_draft() -> Fault {
+    Fault::rejected(format!(
+        "{PAGE_BLOCKED}: a draft check opens every page except those with passwords, keys, approvals or files; ask the person to look at this one with Live preview"
+    ))
+}
 
 /// Confines navigation to the fixed development origin, the current session's
 /// implemented routes and the allowed app `pages`; returns the normalized route.
@@ -838,6 +857,21 @@ pub fn validate_path(
             return Err(Fault::rejected(format!(
                 "This browser opens only its own conversation; use session_id={session_id}"
             )));
+        }
+        // A draft check looks at any agent's pages and the administrator pages, view-only.
+        if pages.draft {
+            let page = match get("tab").unwrap_or_default() {
+                "app" => format!("admin/{}", get("appView").unwrap_or_default()),
+                "host-admin" => "admin/host-admin".to_owned(),
+                tab => tab.to_owned(),
+            };
+            if !shaped(get("agentView").unwrap_or("config"), 1, 40, lower_id) {
+                return Err(Fault::rejected("Unsupported agent view"));
+            }
+            if !open_in_drafts(&page) {
+                return Err(closed_in_draft());
+            }
+            return Ok(urlunsplit("", "", &parsed.path, &urlencode(&query), ""));
         }
         if get("agent").is_some_and(|agent| agent != agent_id) {
             return Err(Fault::rejected("Another agent is unavailable"));
@@ -1384,6 +1418,43 @@ mod preview_route_tests {
             assert!(Pages::from_authority(&authority).is_none(), "{authority}");
         }
         assert!(!any_tab().persona);
+    }
+
+    #[test]
+    fn a_draft_check_opens_the_apps_pages_but_not_keys_or_other_conversations() {
+        let sid = "12345678-1234-4123-8123-123456789abc";
+        let other = "87654321-4321-4321-8321-cba987654321";
+        let draft = Pages::from_authority(&Pages::draft_check().authority()).expect("rules");
+        let check =
+            |path: &str| validate_path(&Value::from(path), sid, "shared_default", &draft).is_ok();
+        for open in [
+            "/app?tab=builds",
+            "/app?tab=app&appView=issues",
+            "/app?tab=session-metrics",
+            "/agent/helper/abilities",
+            "/agent/helper",
+        ] {
+            assert!(check(open), "{open}");
+        }
+        assert!(check(&format!("/agent/helper/chat/{sid}")));
+        assert!(check(&format!("/app?tab=chat&session_id={sid}")));
+        for closed in [
+            "/app?tab=account".to_owned(),
+            "/app?tab=profile".into(),
+            "/app?tab=host-admin".into(),
+            "/app?tab=app&appView=files".into(),
+            "/agent/helper/connections".into(),
+            "/agent/helper/permissions-actions".into(),
+            format!("/agent/helper/chat/{other}"),
+            format!("/app?tab=chat&session_id={other}"),
+            "/api/v3/admin/builds".into(),
+            "/web/shell/shell.js".into(),
+        ] {
+            assert!(!check(&closed), "{closed}");
+        }
+        let shown = |hash: &str| super::hash_allowed(hash, &[], &draft);
+        assert!(shown("/admin/builds") && shown("/agents/one/abilities") && shown(""));
+        assert!(!shown("/account") && !shown("/agents/one/permissions-actions"));
     }
 
     #[test]

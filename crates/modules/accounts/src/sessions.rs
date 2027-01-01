@@ -528,6 +528,54 @@ impl<C: RecordCodec> Repository<'_, C> {
         duration: u64,
         binding: AgentBrowserBinding<'_>,
     ) -> Result<crate::IssuedSession> {
+        let identity = self.trusted_caller(user, expected_generation).await?;
+        self.issue_versioned_session(
+            &identity,
+            expected_generation,
+            now,
+            user_agent,
+            duration,
+            Some(binding),
+        )
+        .await
+    }
+    /// The view-only sign-in of an agent's browser while it checks its own draft
+    /// (docs/live-preview.md): an agent browser's record that also names the run it ends with.
+    /// The caller decides who may have one; code that does not know `draft` sees an ordinary
+    /// agent browser.
+    ///
+    /// # Errors
+    /// An unavailable account, a malformed run id, or a store failure.
+    pub async fn issue_draft_browser_session(
+        &self,
+        user: &str,
+        expected_generation: &str,
+        now: u64,
+        duration: u64,
+        binding: AgentBrowserBinding<'_>,
+        run_id: &str,
+    ) -> Result<crate::IssuedSession> {
+        anyhow::ensure!(
+            (1..=64).contains(&run_id.len())
+                && run_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
+            "Invalid draft sign-in binding"
+        );
+        let identity = self.trusted_caller(user, expected_generation).await?;
+        self.issue_record(
+            &identity,
+            expected_generation,
+            now,
+            "Browser Control draft check",
+            duration,
+            json!({"kind": crate::AGENT_BROWSER_KIND,
+                "agent_id": binding.agent_id,
+                "allowed_session_ids": binding.allowed_session_ids,
+                "draft": {"run_id": run_id}}),
+        )
+        .await
+    }
+    /// The active account `user` at the generation the host inspected.
+    async fn trusted_caller(&self, user: &str, expected_generation: &str) -> Result<Identity> {
         let account = self
             .account_by_id(user)
             .await?
@@ -540,15 +588,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 && account["generation"] == expected_generation,
             "Caller unavailable"
         );
-        self.issue_versioned_session(
-            &identity,
-            expected_generation,
-            now,
-            user_agent,
-            duration,
-            Some(binding),
-        )
-        .await
+        Ok(identity)
     }
     /// Existing one-time grant repair: Access supplies the role and target tier; identity is unchanged.
     pub async fn initialize_tier_assignment_in(

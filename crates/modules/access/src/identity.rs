@@ -12,6 +12,10 @@ pub enum CredentialKind {
     Person,
     /// A sign-in issued to an agent's own browser (Browser Control).
     AgentBrowser,
+    /// The same browser while it checks its own draft of this app for an administrator
+    /// (docs/live-preview.md): it reads the pages an administrator reads, never writes, and only
+    /// the routes marked for it. It ends with the run.
+    DraftBrowser,
     /// A chat-widget (embed) credential on another site.
     Widget,
     /// The administrator messaging bearer API.
@@ -43,6 +47,7 @@ impl CredentialKind {
         match self {
             Self::Person => "person",
             Self::AgentBrowser => AGENT_BROWSER,
+            Self::DraftBrowser => DRAFT_BROWSER,
             Self::Widget => "widget",
             Self::MessagingBearer => "messaging_bearer",
             Self::NotificationReader => "notification_reader",
@@ -64,8 +69,9 @@ impl CredentialKind {
     /// The refusal for a request this credential may never make, checked before any handler:
     /// an agent's browser is read-only (BROWSER-4).
     pub fn refuses_method(self, method: &str) -> Option<&'static str> {
-        (self == Self::AgentBrowser && !matches!(method, "GET" | "HEAD" | "OPTIONS"))
-            .then_some("This sign-in is read-only")
+        (matches!(self, Self::AgentBrowser | Self::DraftBrowser)
+            && !matches!(method, "GET" | "HEAD" | "OPTIONS"))
+        .then_some("This sign-in is read-only")
     }
     /// Agent browsers, widgets, outside agents and handover pages act for a person but never
     /// with administrator power.
@@ -88,7 +94,11 @@ impl CredentialKind {
         if record["kind"] == AGENT_BROWSER
             || (record["kind"].is_null() && record["user_agent"] == LEGACY_AGENT_BROWSER_LABEL)
         {
-            Self::AgentBrowser
+            if record["draft"].is_null() {
+                Self::AgentBrowser
+            } else {
+                Self::DraftBrowser
+            }
         } else {
             Self::Person
         }
@@ -97,6 +107,8 @@ impl CredentialKind {
 
 /// The sign-in record `kind` of an agent-browser sign-in.
 pub const AGENT_BROWSER: &str = webagent_accounts::AGENT_BROWSER_KIND;
+/// The name of a browser that checks its own draft.
+pub const DRAFT_BROWSER: &str = "draft_browser";
 /// The name of an outside agent's connection.
 pub const OUTSIDE_AGENT: &str = "outside_agent";
 /// The name of a visitor's opened handover page.
@@ -130,7 +142,8 @@ impl Identity {
         &self.principal.user_id
     }
     /// Administrator power: an active administrator account, never through a widget, an
-    /// agent's browser or an outside agent.
+    /// agent's browser or an outside agent. A browser checking a draft has it to read only:
+    /// [`CredentialKind::refuses_method`] and the route table stop everything else first.
     pub fn admin_power(&self) -> bool {
         self.principal.administrator()
             && !self.kind.restricted()
@@ -144,7 +157,7 @@ impl Identity {
     }
     /// Whether this credential may change settings, permissions or approvals.
     pub fn may_change_settings(&self) -> bool {
-        !self.kind.restricted()
+        !self.kind.restricted() && self.kind != CredentialKind::DraftBrowser
     }
     /// The role handlers see: an administrator acting through a restricted credential is
     /// treated as an ordinary user, so no role check can hand it administrator power.
@@ -229,6 +242,9 @@ mod tests {
             );
             assert_eq!(admin.effective_role(), Role::User);
         }
+        let draft = identity(Role::Administrator, DraftBrowser);
+        assert!(draft.admin_power() && !draft.may_change_settings());
+        assert!(!identity(Role::User, DraftBrowser).admin_power());
         assert!(!identity(Role::User, Person).admin_power());
         assert_eq!(identity(Role::Guest, Widget).effective_role(), Role::Guest);
     }
@@ -238,6 +254,7 @@ mod tests {
         use CredentialKind::*;
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
             assert!(AgentBrowser.refuses_method(method).is_some(), "{method}");
+            assert!(DraftBrowser.refuses_method(method).is_some(), "{method}");
             for kind in [Person, Widget, MessagingBearer] {
                 assert!(kind.refuses_method(method).is_none(), "{kind:?} {method}");
             }
@@ -265,6 +282,10 @@ mod tests {
         assert_eq!(
             CredentialKind::of_sign_in(&json!({"kind":"agent_browser"})),
             CredentialKind::AgentBrowser
+        );
+        assert_eq!(
+            CredentialKind::of_sign_in(&json!({"kind":"agent_browser","draft":{"run_id":"r"}})),
+            CredentialKind::DraftBrowser
         );
         assert_eq!(
             CredentialKind::of_sign_in(&json!({"user_agent":LEGACY_AGENT_BROWSER_LABEL})),

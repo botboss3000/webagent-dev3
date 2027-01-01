@@ -76,11 +76,14 @@ steps never run in a script.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
   sign-in fields with one `browser_sign_in` `fill` call, then `browser_sign_in` `save_login`.
 - Signed in to this app: only when its address is on the allowed sites (also when unrestricted) and an
-  administrator enables sign-in; settings,
+  administrator enables sign-in; without `preview_task`, settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
 - Your own unreleased page edits: navigate to a page of this app with `preview_task` (your Broker ID). Every
   page then shows the release plus that task only, until the run ends or a navigate with an empty `preview_task`;
-  results name it in `previewing`. After a new edit wait about 3 seconds and navigate again. Without it you always see
+  results name it in `previewing`. This sign-in is view-only and also opens the agent, settings and administrator pages
+  (`/app?tab=builds`, `/app?tab=app&appView=<page>`, `/agent/<name>/<page>`): press and type freely, but anything that
+  saves or sends is refused, which is no fault of your draft. Pages with passwords, keys, approvals or files stay
+  closed, and only your own conversation opens. After a new edit wait about 3 seconds and navigate again. Without it you always see
   the release, also when the user has the live preview on.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`

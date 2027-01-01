@@ -911,45 +911,71 @@ async fn persona_write(
     }))
 }
 
-/// A new signed-in browser session for the caller, signing out any earlier one.
+/// Signs out the chat's signed-in browser, if it has one.
+async fn end_sign_in(app: &App, sid: &str) -> Result<()> {
+    if let Some(old) = app.store.get(&signed_key(sid)).await? {
+        if let Some(token) = old["cookie"].as_str() {
+            app.store.accounts_repository().logout(token).await?;
+        }
+        app.store.delete(&signed_key(sid)).await?;
+    }
+    Ok(())
+}
+
+/// A new signed-in browser session for the caller, signing out any earlier one. With `draft`,
+/// the run that checks its own draft, it is that run's view-only draft sign-in.
 pub(crate) async fn sign_in(
     host: &tools::native_host::Host<'_>,
     app: &App,
     sid: &str,
     account: &Value,
     agent: &str,
+    draft: Option<&str>,
 ) -> Result<Value> {
     use tools::native::NativeHost;
     let user = host.actor();
-    if let Some(token) = app
-        .store
-        .get(&signed_key(sid))
-        .await?
-        .and_then(|old| old["cookie"].as_str().map(str::to_owned))
-    {
-        app.store.accounts_repository().logout(&token).await?;
-    }
+    end_sign_in(app, sid).await?;
     let generation = account["generation"]
         .as_str()
         .ok_or_else(|| anyhow!("Caller unavailable"))?;
-    let session = app
-        .store
-        .accounts_repository()
-        .issue_trusted_browser_session(
-            user,
-            generation,
-            now(),
-            "Browser Control signed-in browser",
-            rules::SIGN_IN_SECS,
-            webagent_accounts::AgentBrowserBinding {
-                agent_id: agent,
-                allowed_session_ids: &[sid.to_owned()],
-            },
-        )
-        .await?;
-    let authority = json!({"session_id":sid,"user_id":user,"cookie":session.token,
+    let accounts = app.store.accounts_repository();
+    let own = [sid.to_owned()];
+    let binding = webagent_accounts::AgentBrowserBinding {
+        agent_id: agent,
+        allowed_session_ids: &own,
+    };
+    let session = match draft {
+        Some(run) => {
+            accounts
+                .issue_draft_browser_session(
+                    user,
+                    generation,
+                    now(),
+                    rules::SIGN_IN_SECS,
+                    binding,
+                    run,
+                )
+                .await?
+        }
+        None => {
+            accounts
+                .issue_trusted_browser_session(
+                    user,
+                    generation,
+                    now(),
+                    "Browser Control signed-in browser",
+                    rules::SIGN_IN_SECS,
+                    binding,
+                )
+                .await?
+        }
+    };
+    let mut authority = json!({"session_id":sid,"user_id":user,"cookie":session.token,
         "expires_at":session.expires,"generation":generation,
         "agent_id":agent,"allowed_session_ids":[sid]});
+    if let Some(run) = draft {
+        authority["draft"] = json!(run);
+    }
     app.store.put(&signed_key(sid), &authority).await?;
     Ok(authority)
 }
@@ -1021,8 +1047,29 @@ pub(crate) async fn server_authority(
     let pages = rules::pages::Pages::live();
     // One sign-in at a time, so parallel calls share a session instead of revoking each other's.
     let _guard = app.gate.lock().await;
-    let saved = app.store.get(&signed_key(sid)).await?.filter(|signed| {
-        signed["user_id"] == user.as_str()
+    let saved = app.store.get(&signed_key(sid)).await?;
+    // A draft check has its own view-only sign-in, for administrators (the broker then decides
+    // whether the task is this chat's). It stays for the run until it ends or the agent goes
+    // back to the release; an ordinary sign-in never becomes one.
+    let draft = match args["preview_task"].as_str() {
+        Some("") => false,
+        Some(_) => navigating && crate::access::require_administrator(&account).is_ok(),
+        None => saved.as_ref().is_some_and(|signed| {
+            signed["draft"] == run_id && signed["expires_at"].as_u64().unwrap_or(0) > now() + 5
+        }),
+    };
+    let stale_draft = !draft
+        && saved
+            .as_ref()
+            .is_some_and(|signed| signed["draft"].is_string());
+    let renew = if draft && args["preview_task"].is_null() {
+        5
+    } else {
+        rules::RENEW_SECS
+    };
+    let saved = saved.filter(|signed| {
+        signed["draft"].as_str() == draft.then_some(run_id)
+            && signed["user_id"] == user.as_str()
             && signed["generation"] == account["generation"]
             && signed["expires_at"].as_u64().unwrap_or(0) > now() + 5
     });
@@ -1032,25 +1079,20 @@ pub(crate) async fn server_authority(
             || (!navigating && saved.is_some()))
     {
         let mut authority = match saved {
-            Some(signed)
-                if signed["expires_at"].as_u64().unwrap_or(0) > now() + rules::RENEW_SECS =>
-            {
-                signed
-            }
-            _ => sign_in(host, app, sid, &account, &agent).await?,
+            Some(signed) if signed["expires_at"].as_u64().unwrap_or(0) > now() + renew => signed,
+            _ => sign_in(host, app, sid, &account, &agent, draft.then_some(run_id)).await?,
         };
         let end = authority["expires_at"].as_u64().unwrap_or(0);
         authority["expires_at"] = json!(end.min(now() + SERVER_LEASE_SECS));
-        authority["pages"] = pages.authority();
+        authority["pages"] = if draft {
+            rules::pages::Pages::draft_check().authority()
+        } else {
+            pages.authority()
+        };
         return Ok(authority);
     }
-    if navigating || !pages.sign_in_app || !app_allowed {
-        if let Some(old) = app.store.get(&signed_key(sid)).await? {
-            if let Some(token) = old["cookie"].as_str() {
-                app.store.accounts_repository().logout(token).await?;
-            }
-            app.store.delete(&signed_key(sid)).await?;
-        }
+    if navigating || stale_draft || !pages.sign_in_app || !app_allowed {
+        end_sign_in(app, sid).await?;
     }
     Ok(json!({
         "session_id": sid,
@@ -1641,7 +1683,19 @@ pub(crate) async fn browse(
         Err(error) => return Err(error),
     };
     let previewing = if name == "browser_read" {
-        match task_preview(app, call, &authority, args).await? {
+        let shown = task_preview(app, call, &authority, args).await;
+        // The draft sign-in reads administrator pages for the draft's sake: without the draft
+        // it ends at once.
+        if authority["draft"].is_string() && !matches!(shown, Ok(Ok(Some(_)))) {
+            end_sign_in(app, call.sid).await?;
+        }
+        match shown? {
+            Ok(None) if authority["draft"].is_string() => {
+                return Ok(no_preview((
+                    "preview_unavailable",
+                    "This draft check has ended; navigate with preview_task again",
+                )))
+            }
             Ok(task) => task,
             Err(why) => return Ok(no_preview(("preview_unavailable", why.as_str()))),
         }

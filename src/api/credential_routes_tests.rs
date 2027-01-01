@@ -530,6 +530,72 @@ fn every_route_is_classified() {
     }
 }
 
+/// A draft check reads the administrator's pages, but never what signs somebody in, connects a
+/// service, approves something or holds another person's or chat's words.
+#[test]
+fn a_draft_check_reads_pages_but_no_keys_approvals_or_other_conversations() {
+    let own = serde_json::json!(["s-1"]);
+    let may = |matched: &str, path: &str| draft_browser_may_read(Some(matched), path, &own);
+    for path in ["/api/v3/admin/builds", "/api/v3/status", "/api/v3/auth/me"] {
+        assert!(may(path, path), "{path}");
+    }
+    let events = "/api/v3/sessions/{id}/events";
+    assert!(may(events, "/api/v3/sessions/s-1/events"));
+    assert!(may(events, "/sessions/s-1/events"));
+    for other in [
+        "/api/v3/sessions/s-2/events",
+        "/api/v3/sessions/%73-1/events",
+        "/api/v3/sessions//events",
+    ] {
+        assert!(!may(events, other), "{other}");
+    }
+    assert!(!may("/api/v3/sessions/search", "/api/v3/sessions/search"));
+    assert!(!draft_browser_may_read(None, "/x", &own));
+    let registered = registered();
+    for route in ROUTES
+        .iter()
+        .filter(|route| route.draft || route.agent_browser)
+    {
+        assert!(registered[route.path].0.contains("GET"), "{}", route.path);
+        for refused in [
+            "credentials",
+            "credential",
+            "vault",
+            "token",
+            "api-key",
+            "keys",
+            "encryption",
+            "authorization",
+            "pairing",
+            "second-factors",
+            "passkeys",
+            "saved-approvals",
+            "host",
+            "mail",
+            "mcp",
+            "repository-connections",
+            "event-readers",
+            "file-manager",
+            "guest-archives",
+            "devices",
+        ] {
+            assert!(
+                !route.path.split('/').any(|part| part == refused),
+                "{} has the part `{refused}`",
+                route.path
+            );
+        }
+    }
+    for closed in [
+        "/api/v3/auth/sessions",
+        "/api/v3/admin/host/requests",
+        "/api/v3/admin/events/stream",
+        "/api/v3/admin/access/accounts/{id}/sessions",
+    ] {
+        assert!(!may(closed, closed), "{closed}");
+    }
+}
+
 /// The build-lesson administrator routes accept no widget or agent-browser credential.
 #[test]
 fn lesson_routes_are_administrator_only() {

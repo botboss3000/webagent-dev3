@@ -176,10 +176,17 @@ pub(crate) async fn preview(app: &crate::App, headers: &HeaderMap) -> Option<Pre
     if !principal.active() || !principal.administrator() {
         return None;
     }
-    let user = account.finish()?.document["user_id"].as_str()?.to_owned();
+    let document = account.finish()?.document;
+    let user = document["user_id"].as_str()?.to_owned();
+    let draft = crate::access::identity::CredentialKind::of_sign_in(&document)
+        == crate::access::identity::CredentialKind::DraftBrowser;
     let seen = match state.own_view(&live_preview::session_mark(token), now) {
         Some(own) => own,
-        None if administrator_browser(app, headers).await => state.combined_view(&user)?,
+        // A browser checking a draft whose view has ended shows the release, never the
+        // administrator's own combination.
+        None if !draft && administrator_browser(app, headers).await => {
+            state.combined_view(&user)?
+        }
         None => return None,
     };
     Some(Preview {
@@ -501,10 +508,29 @@ mod administrator_pages_tests {
         let member = session(&app, "test_free", "Fixture browser").await;
         let folder = preview_tree(viewer.strip_prefix("v3_session=").unwrap());
         PREVIEW_FOLDER.set(Some(folder.path().to_path_buf()));
+        // A draft check without a view of its own shows the release, not the administrator's copy.
+        let repository = app.store.accounts_repository();
+        let account = app.store.account_by_id("admin").await.unwrap().unwrap();
+        let checking = repository
+            .issue_draft_browser_session(
+                "admin",
+                account["generation"].as_str().unwrap(),
+                webagent_host_core::now(),
+                600,
+                webagent_accounts::AgentBrowserBinding {
+                    agent_id: "shared_default",
+                    allowed_session_ids: &[],
+                },
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            )
+            .await
+            .unwrap();
+        let checking = format!("v3_session={}", checking.token);
         for (cookie, file, page) in [
             (Some(&admin), "merged", "merged"),
             (Some(&viewer), "one task", "one task"),
             (Some(&agent), "release", "release"),
+            (Some(&checking), "release", "release"),
             (Some(&member), "release", "release"),
             (None, "release", "release"),
         ] {

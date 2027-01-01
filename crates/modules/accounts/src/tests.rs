@@ -2200,8 +2200,25 @@ async fn trusted_browser_issuance_keeps_inspected_generation_and_account_status(
         .await
         .unwrap()
         .is_some());
+    // A draft check's sign-in is an agent browser's that also names its run.
+    let run = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let draft = repo
+        .issue_draft_browser_session(&id, &generation, 100, 600, fixture_binding(), run)
+        .await
+        .unwrap();
+    let record = repo.auth_document(&draft.token).await.unwrap().unwrap();
+    assert_eq!(record["kind"], AGENT_BROWSER_KIND);
+    assert_eq!(record["draft"]["run_id"], run);
+    assert!(repo
+        .issue_draft_browser_session(&id, &generation, 100, 600, fixture_binding(), "../x")
+        .await
+        .is_err());
     account["generation"] = json!("rotated-browser-generation");
     f.save(&id, &account).await;
+    assert!(repo
+        .issue_draft_browser_session(&id, &generation, 100, 600, fixture_binding(), run)
+        .await
+        .is_err());
     assert!(repo
         .issue_trusted_browser_session(&id, &generation, 100, "browser", 600, fixture_binding())
         .await

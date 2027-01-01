@@ -1,7 +1,7 @@
 ---
 status: current
 summary: Live preview - an administrator sees the unreleased page edits of every open task combined in the real app; how the copy is merged, conflicts and versions, a task's own view, and the panel on the Builds page
-covers: build-service/live_preview.py, crates/modules/webapp/src/live_preview.rs, crates/modules/administration/host/api/live_preview.rs, web/live-preview/*, crates/modules/webapp/src/web_stamps.rs, web/admin/pages/builds/live-preview.js
+covers: build-service/live_preview.py, crates/modules/webapp/src/live_preview.rs, crates/modules/administration/host/api/live_preview.rs, crates/modules/browser/src/pages.rs, web/live-preview/*, crates/modules/webapp/src/web_stamps.rs, web/admin/pages/builds/live-preview.js
 ---
 
 # Live preview
@@ -46,6 +46,26 @@ open task of its own chat) opens the view for the test browser, for the rest of 
 empty `preview_task`. It needs an administrator's chat and the page opened signed in, not as a test account. The signed-in
 browser that uses it sees that task (with the task it is stacked on) for 4 hours or until it closes the view. The broker
 knows the browser only by the SHA-256 of its sign-in, so signing out ends the view too.
+
+### What the agent can open while it checks its draft
+
+Opening a task's view gives the server browser a **draft sign-in** in place of its ordinary one: the same administrator,
+but view-only. It opens the app at its own address, with its real data.
+
+- **Open**: every page an administrator sees, such as Builds, All Settings, Users and any agent's pages. The agent may
+  press and type; the server refuses every request that would save, send or start something.
+- **Closed**: Manage account, the File Manager, an agent's "Connections and sharing" and "Permissions & Actions" pages. On other pages the parts
+  that hold keys, sign-ins, tokens, approvals, connections to other services, other people's messages to a team or the guest archive
+  stay empty or show an error.
+- **Conversations**: the list shows, but only the agent's own conversation opens, and it cannot search the others.
+- **End**: the sign-in works only while the run that opened it goes on, at most 30 minutes; then the agent opens the
+  draft again. If the view cannot open, or the agent goes back to the release or to another website, it ends at once.
+
+This needs the app's address on the agent's allowed sites and sign-in turned on, as for every signed-in page. The person's own
+browser (the extension) and the browser inside the app do not open a draft yet.
+
+`CredentialKind::DraftBrowser` is the sign-in, `draft()` in `src/api/credential_routes.rs` marks the addresses it reads besides an
+agent browser's, and `CLOSED_IN_DRAFTS` in `crates/modules/browser/src/pages.rs` lists the closed pages.
 
 ## On the Builds page
 

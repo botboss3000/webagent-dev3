@@ -607,7 +607,7 @@ async fn an_earlier_app_sign_in_ends_on_another_owners_agent() {
     let host = Host(&view);
     let on_bobs = chat_with(&view, &p.bobs).await;
     let account = view.store.account_by_id(&p.alice).await.unwrap().unwrap();
-    let earlier = crate::browser::sign_in(&host, &view, &on_bobs, &account, &p.bobs)
+    let earlier = crate::browser::sign_in(&host, &view, &on_bobs, &account, &p.bobs, None)
         .await
         .unwrap();
     let token = earlier["cookie"].as_str().unwrap().to_owned();
@@ -629,6 +629,41 @@ async fn an_earlier_app_sign_in_ends_on_another_owners_agent() {
         .unwrap()
         .is_none());
     assert!(repository
+        .inspect_session(&token, crate::now())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+/// The view-only sign-in of a draft check is for the run that made it: a later run's call signs
+/// it out instead of using it.
+#[tokio::test]
+async fn a_draft_sign_in_ends_with_its_run() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let view = as_user(&app, &p.alice).await;
+    let host = Host(&view);
+    let sid = chat_with(&view, "shared_default").await;
+    let account = view.store.account_by_id(&p.alice).await.unwrap().unwrap();
+    let run = "0d0d0d0d-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let draft = crate::browser::sign_in(&host, &view, &sid, &account, "shared_default", Some(run))
+        .await
+        .unwrap();
+    assert_eq!(draft["draft"], run);
+    let token = draft["cookie"].as_str().unwrap().to_owned();
+    let authority = crate::browser::server_authority(
+        &host,
+        &view,
+        &sid,
+        "a-later-run",
+        &json!({"action":"read"}),
+    )
+    .await
+    .unwrap();
+    assert_ne!(authority["cookie"], token.as_str(), "{authority}");
+    assert!(authority["draft"].is_null(), "{authority}");
+    let left = view.store.accounts_repository();
+    assert!(left
         .inspect_session(&token, crate::now())
         .await
         .unwrap()
