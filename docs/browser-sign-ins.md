@@ -28,7 +28,7 @@ website decides when that is. A session without a password never takes away a sa
 ## What the person typed
 
 - It is read in the worker only (`LOOK` in `signin.js`), after the person's own keys, in the main page of their tab, and only when one single password field shows that is not for a new
-  password, a code, a PIN or a card. The user name is the field before it, or that of the page before. A code is known by the field's name or label; an unnamed password field that wants a code can't be told apart.
+  password, a code, a PIN or a card. The user name is the field before it, or that of the page before. A code is known only by certain words in the field's name, label or other hints, such as one-time, OTP, PIN or verification code (`CODE` in `signin.js`). Any other single password field that wants a code is held like a password.
 - It stays in the worker's memory and is dropped with the tab, its sleep, another website, **Not now**, 5 minutes, or a website that is no longer allowed. The page around the browser, the card, the chat, the log and the agent only
   get the website's name and a number.
 - After **Save** the worker sends it straight to `POST /api/v3/browser/page/sign-in`. The card's number counts once, for the tab, website and values it was made for.
