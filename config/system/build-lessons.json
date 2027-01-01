@@ -1267,6 +1267,26 @@
       "approved_by": "Shared conversation feature review",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "relay-limits-count-stored-size",
+      "hint": "Keeping text a visitor sent (a host name, a chat list) in memory? Limit its size exactly as it is stored, before trimming, and store nothing for a refused request. Test 100,000 dots at the end of a name and a very long list.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/relay/src/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:bc5935b6",
+        "job:2b011d31"
+      ],
+      "state": "active",
+      "approved_by": "Browser for visitors build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
