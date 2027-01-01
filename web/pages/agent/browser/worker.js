@@ -6,7 +6,7 @@ import { createRelay, hostOf } from './relay.js';
 import { createAgent, sameNode } from './agent.js';
 import { createControl } from './control.js';
 import { addressOf, blank, handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
-import { holdsSecret, shrink } from './picture.js';
+import { asksSecret, holdsSecret, shrink } from './picture.js';
 import { createPointing } from './pointing.js';
 import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
@@ -155,6 +155,8 @@ function attach(entry, tab) {
       entry.arrived = true;
       entry.refs = new Map();
       entry.secrets.clear();
+      entry.before = null;
+      entry.filled = false;
     }
   });
   tab.setPromptHandler((prompt) => answerPrompt(entry, prompt));
@@ -336,7 +338,7 @@ function picture(entry, source, now = false) {
   entry.unpictured = !now && performance.now() - (entry.picturedAt ??= -Infinity) < PICTURE_MS;
   if (entry.unpictured) return undefined;
   entry.picturedAt = performance.now();
-  if (holdsSecret(entry.tab)) { post('picture', { tab: entry.id, picture: '' }); return undefined; }
+  if (entry.filled || holdsSecret(entry.tab)) { post('picture', { tab: entry.id, picture: '' }); return undefined; }
   return shrink(source).then((made) => post('picture', { tab: entry.id, picture: made }));
 }
 /** The same for a tab that does not show, or shows but was not painted since. */
@@ -503,11 +505,7 @@ function input({ tag, val }) {
   if (tag === 'wheel') control.stepIn(entry, 'scroll');
   if (tag === 'pointer-down') entry.lastPress = { x: val.x, y: val.y, hit: entry.tab.hitTest(val.x, val.y), at };
   if (tag === 'key-down') entry.lastPress = { key: val, at };
-  const typed = ['key-down', 'insert-text'].includes(tag);
-  // Also before it: some pages move on to the next box of a code at once.
-  if (typed) agent.keepSecret(entry, true);
-  send(entry, tag, val);
-  if (typed || tag === 'pointer-down') agent.keepSecret(entry, typed);
+  agent.byPerson(entry, tag, () => send(entry, tag, val));
 }
 
 /** Repeats the press a website asked about, now with Yes ready; only on the very same thing. */
@@ -554,6 +552,7 @@ const agent = createAgent({
   answerYes,
   inFlight: (entry) => browser.bridge.inFlightFor(entry.tab.owner()),
   robotCheck,
+  asksSecret,
   view: () => view,
   personAt: () => personAt,
   personProblem: problemOf,

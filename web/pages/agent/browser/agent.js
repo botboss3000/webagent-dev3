@@ -146,6 +146,7 @@ export function createAgent(host) {
     const frames = new Map();
     const lines = [];
     let cut = truncated;
+    entry.asks = false;
     const say = (depth, text) => { if (lines.length < MAX_LINES) lines.push('  '.repeat(depth) + text); else cut = true; };
     const walk = (handle, depth, above) => {
       const item = byId.get(idOf(handle));
@@ -157,10 +158,13 @@ export function createAgent(host) {
         const id = idOf(item.handle);
         const ref = numbers.get(id) ?? entry.nextRef++;
         refs.set(ref, item.handle);
+        // Filled in since the person typed the secret they were asked for: a pasted code fills every box at once.
+        if (entry.before?.has(id) && entry.before.get(id) !== (item.value || '')) entry.secrets.add(id);
         const hidden = EDITORS.has(item.role) && secret(entry, item.handle, name);
         const value = hidden ? ' (a secret field; only the person fills it in)' : item.value ? ` value="${item.value.slice(0, 120)}"` : '';
         const flags = item.properties.filter(({ name: flag, value: its }) => FLAGS.has(flag) && [true, 'true', 'mixed'].includes(its.val)).map((its) => its.name);
         say(depth, `[${ref}] ${item.role} "${name.slice(0, 160)}"${value}${flags.length ? ` (${flags.join(', ')})` : ''}`);
+        if (hidden && !item.value && item.handle.frame !== entry.main && entry.tab.nodeBox(frames.get(item.handle.frame))?.height > 0) entry.asks = true; // the page cannot be asked about a frame of another website
         if (hidden) return;
         deeper++;
         last = name;
@@ -177,6 +181,7 @@ export function createAgent(host) {
       }
     };
     if (root) walk(root, 0, '');
+    entry.before = null;
     entry.refs = refs;
     entry.frames = frames;
     if (cut) lines.push('(the page goes on; this is as much as can be read of it)');
@@ -328,9 +333,24 @@ export function createAgent(host) {
     if (host.control.holder(entry) !== 'person') return;
     try {
       for (const field of entry.tab.querySelectorAll('input[type=password]')) entry.secrets.add(idOf(field));
-      const field = typed && entry.control.line ? focused(entry) : null;
+      if (!typed || !entry.control.line) return;
+      entry.filled = true; // no small picture of this page any more
+      entry.before ??= new Map();
+      for (const each of entry.tab.querySelectorAll('input, textarea')) {
+        if (!entry.before.has(idOf(each))) entry.before.set(idOf(each), entry.tab.getPartialAXTree(each).value || '');
+      }
+      const field = focused(entry);
       if (field) entry.secrets.add(idOf(field));
     } catch { /* the page is just changing */ }
+  }
+
+  /** Something the person does in the tab, which `send` passes on to the page. */
+  function byPerson(entry, tag, send) {
+    const typed = ['key-down', 'insert-text'].includes(tag);
+    // Also before it: some pages move on to the next box of a code at once.
+    if (typed) keepSecret(entry, true);
+    send();
+    if (typed || tag === 'pointer-down') keepSecret(entry, typed);
   }
 
   /** Brings the agent's pointer to a control, where the person can see it, before anything is pressed. */
@@ -409,6 +429,7 @@ export function createAgent(host) {
       ...(dialogs.length ? { dialogs } : {}),
       ...(files.length ? { files, files_note: 'The website offered these files; the person can save them on the Browser page.' } : {}),
       ...(opened.length ? { new_tabs: opened.map((item) => (problemAt(item, item.tab.url()) ? { tab: item.id } : about(item))) } : {}),
+      ...((extra.text !== undefined && entry.asks) || host.asksSecret(entry.tab) ? { only_the_person: 'This page shows an empty password, code or card field, which only the person can fill in. If they want to sign in, have it ready or ask where to type it, do not explain the page: first call browser_read with action your_turn and text such as "Type your password here", then reply. If they only want to look or ask about the page, no your_turn.' } : {}),
       ...(host.robotCheck(entry.tab) ? { robot_check: 'This website wants to check that a person is here. Call your_turn with what the person should do here; read again when they are done.' } : {}),
     };
   }
@@ -668,7 +689,7 @@ export function createAgent(host) {
   const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
 
   return {
-    run, began, keepSecret, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
+    run, began, byPerson, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
     about, numberOf, isControl: (role) => CONTROLS.has(role), isEditor: (role) => EDITORS.has(role),
   };
 }

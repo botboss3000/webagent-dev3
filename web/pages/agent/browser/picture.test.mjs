@@ -1,7 +1,7 @@
 // No small picture is made of a page with a secret typed in (picture.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { holdsSecret } from './picture.js';
+import { asksSecret, holdsSecret } from './picture.js';
 
 const input = (type, value, more = {}) => ({ type, value, name: '', id: '', placeholder: '', getAttribute: (name) => more[name] ?? null, ...more });
 /** A tab whose page has these fields, run as the engine would run the page's script. */
@@ -27,4 +27,12 @@ test('a filled password, code or card field is a secret, an empty one is not', (
 test('a page that cannot be asked counts as one with a secret', () => {
   assert.equal(holdsSecret({ evaluate: () => { throw Error('busy'); } }), true);
   assert.equal(holdsSecret({ evaluate: () => 5 }), true);
+});
+
+test('an empty field for a secret that shows is one the person has to fill in', () => {
+  const shows = { matches: () => false, closest: () => null, checkVisibility: () => true, getBoundingClientRect: () => ({ height: 20 }) };
+  assert.equal(asksSecret(tab([input('password', '', shows)])), true);
+  assert.equal(asksSecret(tab([input('text', '', { ...shows, labels: [{ textContent: 'Verification code' }] })])), true);
+  for (const field of [input('password', 'x', shows), input('password', '', { ...shows, checkVisibility: () => false }), input('password', '', { ...shows, matches: () => true }), input('password', '', { ...shows, closest: () => ({}) }), input('email', '', { ...shows, name: 'forgot_password_email' }), input('text', '', shows)]) assert.equal(asksSecret(tab([field])), false);
+  assert.equal(asksSecret({ evaluate: () => { throw Error('busy'); } }), false);
 });

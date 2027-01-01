@@ -11,7 +11,8 @@ const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node
 /** controls: { role, name, tag, attributes, form, value }; form: { attributes }. */
 function made(controls, { answerYes = async () => {}, open = async () => ({ ok: true }), personProblem = () => null, stopped = () => {} } = {}) {
   const page = { url: 'https://shop.example/', title: 'Shop', sent: [], shown: [] };
-  const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: handle(at + 10) }));
+  const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: { ...handle(at + 10), frame: control.frame ?? 1n } }));
+  page.fill = (node, value) => { all[node - 10].value = value; };
   const form = { handle: handle(5), tag: 'form', attributes: { method: 'post' } };
   const at = (item) => (item.node === 5n ? form : all.find((control) => control.handle.node === item.node));
   const tree = (control) => ({ handle: control.handle, role: control.role, name: control.name ?? '', value: control.value, properties: [], children: [] });
@@ -25,7 +26,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
     getPartialAXTree: (item) => tree(at(item)),
     nodeAttributes: (item) => Object.entries(at(item).attributes),
     nodeState: (item) => ({ enabled: true, tagName: at(item).tag.toUpperCase() }),
-    querySelectorAll: (selector, root) => (selector === 'form' ? (all.some((control) => control.form) ? [form.handle] : [])
+    querySelectorAll: (selector, root) => (selector === 'input, textarea' ? all.filter(({ tag }) => tag === 'input').map((control) => control.handle) : selector === 'form' ? (all.some((control) => control.form) ? [form.handle] : [])
       : root?.node === 5n ? all.filter((control) => control.form).map((control) => control.handle) : []),
     querySelector: () => all.find((control) => control.focused)?.handle,
     scrollIntoView() {}, nodeQuads: () => [], nodeBox: (item) => ({ x: Number(item.node) * 10, y: 0, width: 4, height: 4 }),
@@ -38,7 +39,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
     control, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
     tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
-    robotCheck: () => false, view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
+    robotCheck: () => false, asksSecret: () => Boolean(page.secret), view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
   });
   const act = (args, yes) => agent.run({ call: { session: 's', args, sites: ['shop.example'], blocked: [], ask_sites: false }, yes });
   return { page, entry, agent, act, control, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
@@ -291,7 +292,7 @@ test('what the person fills in when it is their turn is not read to the agent', 
   assert.match((await act({ action: 'read' })).output.text, /hunter2/);
   await act({ action: 'your_turn', text: 'Fill it in' });
   entry.tab.focusNode(handle(10));
-  agent.keepSecret(entry, true);
+  agent.byPerson(entry, 'key-down', () => {});
   control.back(entry);
   const { text } = (await act({ action: 'read' })).output;
   assert.doesNotMatch(text, /hunter2/);
@@ -320,4 +321,42 @@ test('Enter goes to no field the person was not asked about', async () => {
     if (sends) assert.equal(got.output.submitted, true);
     else { assert.match(got.error, /Enter was not pressed/); assert.equal(got.started, true); }
   }
+});
+
+test('no box of a split code is read to the agent, though the page moves on at the first key', async () => {
+  const { act, entry, agent, control } = made([1, 2, 3].map((at) => ({ role: 'textbox', name: 'Box ' + at, tag: 'input', value: '' })));
+  await act({ action: 'read' });
+  await act({ action: 'your_turn', text: 'Type the code' });
+  entry.tab.focusNode(handle(10));
+  for (const next of [11, 12, 12]) agent.byPerson(entry, 'key-down', () => entry.tab.focusNode(handle(next)));
+  control.back(entry);
+  const { text } = (await act({ action: 'read' })).output;
+  assert.equal(text.match(/secret field/g).length, 3, text);
+});
+
+test('a key that moves on leaves both boxes unread, and a pasted code every box it filled', async () => {
+  const boxes = () => made(['City', 'Box 1', 'Box 2', 'Box 3', 'Box 4'].map((name) => ({ role: 'textbox', name, tag: 'input', value: name === 'City' ? 'Paris' : '' })));
+  for (const [filled, hidden] of [[[11], 2], [[11, 12, 13, 14], 4]]) {
+    const { act, page, entry, agent, control } = boxes();
+    await act({ action: 'your_turn', text: 'Type the code' });
+    entry.tab.focusNode(handle(11));
+    agent.byPerson(entry, 'insert-text', () => { for (const node of filled) page.fill(node, '7'); entry.tab.focusNode(handle(filled.length > 1 ? 14 : 12)); });
+    assert.equal(entry.filled, true, 'no picture');
+    control.back(entry);
+    const { text } = (await act({ action: 'read' })).output;
+    assert.equal(text.match(/secret field/g).length, hidden, text);
+    assert.doesNotMatch(text, /value="7"/);
+    assert.match(text, /Paris/);
+    page.fill(10, 'Rome');
+    assert.match((await act({ action: 'read' })).output.text, /Rome/, 'what changes later is no secret');
+  }
+});
+
+test('a page with a field for a secret says that the person gets the tab', async () => {
+  const { act, page } = made([{ role: 'button', name: 'Next' }]);
+  assert.equal((await act({ action: 'read' })).output.only_the_person, undefined);
+  page.secret = true;
+  assert.match((await act({ action: 'read' })).output.only_the_person, /your_turn/);
+  const framed = made([{ role: 'textbox', name: 'Card number', tag: 'input', value: '', frame: 2n }]);
+  assert.match((await framed.act({ action: 'read' })).output.only_the_person, /your_turn/, 'one only the read finds');
 });

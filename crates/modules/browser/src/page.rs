@@ -86,6 +86,10 @@ pub fn offered_to(call: &Value, asks: &Value, seen: &Value, at: u64) -> bool {
     waited >= after
 }
 
+/// What the agent does with the link to a page: a link only shows it, `your_turn` gives the tab.
+const LINK_NOTE: &str = "The page is open in the app on the person's device now. If the person wants the tab to do something in it themselves, or has to (sign in, type a code, pass a robot check), call browser_read your_turn with text before you reply: a link alone does not give it to them. If they only want to look, no your_turn: give them the newest page_link, unchanged, as a Markdown link; the page's own address opens outside the app.";
+const YOURS_NOTE: &str = "The person has the tab. In your reply, say what to do there and give them this page_link, unchanged, as a Markdown link.";
+
 /// Adds to the `output` of `action` the link that shows the person its page: the agent's Browser
 /// page of this app at `origin`, with the tab of the chat `session` (web/pages/agent/browser/page-link.js
 /// reads it). Reading, scrolling and closing follow another call, which gave the link already.
@@ -114,7 +118,11 @@ pub fn add_link(output: &mut Value, action: &str, origin: &str, agent: &str, ses
     }
     output["page_link"] = json!(link.as_str());
     if web.is_some() {
-        output["page_link_note"] = json!("The page is open in the app on the person's device now. After opening a page for them, or when they ask to see it, give them the newest page_link, unchanged, as a Markdown link; the page's own address opens outside the app.");
+        output["page_link_note"] = json!(if action == "your_turn" {
+            YOURS_NOTE
+        } else {
+            LINK_NOTE
+        });
     }
 }
 
@@ -307,7 +315,10 @@ mod tests {
             "open",
         );
         assert_eq!(opened["page_link"], "https://app.example/agent/one/browser?pageChat=c-1&pageTab=3&page=https%3A%2F%2Fa.example%2Fx%3Fb%3D1%26c%3D%282%29");
-        assert!(opened["page_link_note"].is_string());
+        assert_eq!(opened["page_link_note"], LINK_NOTE);
+        let given = link(json!({"tab":3,"url":"https://a.example/"}), "your_turn");
+        assert_eq!(given["page_link_note"], YOURS_NOTE);
+        assert!(given["page_link"].is_string());
         for output in [
             json!({"tabs":[]}),
             json!({"tab":3,"url":"about:blank"}),

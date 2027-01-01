@@ -81,7 +81,7 @@ checked like a `hop`:
 
 Every call but `read`, `scroll` and `close` returns `page_link`, and `page_link_note` when a page is open (the server makes it, `add_link` in `crates/modules/browser/src/page.rs`; `page-link.js` reads it):
 `/agent/<id>/browser?pageChat=<chat>&pageTab=<tab>&page=<address>`. It starts with the
-address the page that did the call has the app open at, or the server's public one when that is not known. The agent puts it in its reply. Pressed in the app, it shows that tab in the same window, also when the tab has gone on to another page. When the tab is closed, in a new
+address the page that did the call has the app open at, or the server's public one when that is not known. The note tells the agent to call `your_turn` when the person wants or has to do something in the tab, and to give only the link when they want to look. The agent puts it in its reply. Pressed in the app, it shows that tab in the same window, also when the tab has gone on to another page. When the tab is closed, in a new
 window or on another device, which has a browser of its own, it opens the address, without the first one's sign-ins. Only `http` and `https` addresses are opened.
 
 ### Tabs
@@ -113,7 +113,7 @@ A chat shows the browser of its agent itself, on every screen size, for an agent
 - **Chat options → Browser** shows this chat's tabs as pictures, also when there is only one (the kept ones at once, newer ones when they are ready); a press opens that tab in the chat. With the Browser setting on
   Both the same row also holds the choice of browser. Without tabs, and with another setting, there is no row.
 - **Pictures** are 320 pixels wide, at most one a second for each tab. None is made, and the last one is dropped, while a password, one-time code or card field
-  on the page has something in it, or when the page cannot be asked. A field is known by its type, names and label. A field inside a frame of another website is not recognised.
+  on the page has something in it, after the person typed in a page the agent gave them with Your turn, or when the page cannot be asked. A field is known by its type, names and label. A field inside a frame of another website is not recognised.
 - After a reload the card and the pictures come from what the device keeps; the browser starts only when it is needed.
 - In a window or on a device without the chat's tabs the card says so and opens the address there. It knows of them only from a link to the page
   in the agent's reply, so without a link there is no card.
@@ -162,7 +162,7 @@ the top when it would cover what the agent works on. Without a run there is no b
 - **Hand back**: the button on the bar or under the card in the chat, or the person's next message in that chat, from any window or device. An automation's or another person's message does not count. From
   elsewhere it arrives with the agent's next call. After it the agent must read the page again; only the number of an element the person pointed at still works.
 - **Your turn**: with `browser_read` `your_turn` the agent gives the tab to the person for what only they can do, such as a password or a robot check. Its line (at most 200 characters, shown as
-  text) stands on the bar and under the card. The fields the person types in then, and password fields in every case, are left out of what the agent reads, also when the page shows the password in plain letters; a field inside a frame of another website only when it looks like one for a secret.
+  text) stands on the bar and under the card. The result of an action tells the agent to do so when the page shows a robot check (`robot_check`) or an empty password, code or card field the app recognises (`only_the_person`); one in a frame of another website only after a read, and boxes named only "Digit 1" not at all. The fields the person fills in then, also all boxes of a pasted code, and password fields in every case, are left out of what the agent reads, also when the page shows the password in plain letters; a field inside a frame of another website only when it looks like one for a secret.
 - **Point** holds the agent in that tab from the moment it is switched on until the message is sent or closed, or the browser leaves the page.
 - **The pointer** moves to a control before a press, with an outline and a ripple, only when the browser is in sight; otherwise the agent loses no time on it. With reduced motion set on the device nothing moves. While a card asks about a press,
   that control stays outlined.
