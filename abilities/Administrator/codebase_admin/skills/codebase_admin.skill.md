@@ -61,8 +61,9 @@ release as usual and do not offer a review.
 4. Mark the step `blocked` with "waits for your review", ask with one `ask_user_form` `form`
    panel (a choice of "Release it" or "Change something", and a text field for what to
    change), and end your turn. Without the form the app reminds you to release the draft; if
-   you cannot show one, ask in your reply and do not act on that reminder. Change the same
-   task and repeat until they agree.
+   you cannot show one, ask in your reply and do not act on that reminder. A form closed
+   without an answer is not a yes: start nothing and say the draft waits for their word.
+   Change the same task and repeat until they agree.
 5. Their "release" covers the checks, the audit and the release: run them without asking again.
 
 ## Standing rules
