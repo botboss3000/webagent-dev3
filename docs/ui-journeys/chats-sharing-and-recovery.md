@@ -2,6 +2,7 @@
 title: "Chats, sharing and recovery"
 status: living (route registry)
 summary: "Journeys inside a conversation: sessions, sharing, staff help, limits, approval and recovery; a part of UI journeys"
+covers: web/chat/session/shelf.js, web/chat/sharing/*, web/shell/agent-address.js
 index: false
 ---
 
