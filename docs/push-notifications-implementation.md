@@ -143,8 +143,8 @@ used for it, are in [push-notifications.md](push-notifications.md), "When a mess
 
 **Places** (`tag` and `Topic`): `needs:{chat}`, `chat:{chat}`, `auto:{task}`, `limit`,
 `message:{conversation}`, `agent:{type}:{agent}` (finished or failed), `remind:{chat}`, `device`. Before each send the sender looks again at up to 10 Needs you places sent to the
-device in the last day; those no longer open, and other places whose
-entries were all read on the Notifications page, go into the message as `closed`.
+device in the last day; those no longer open, and places read on the Notifications page
+(every entry for `agent:{type}:{agent}`, the newest one's entry elsewhere), go into the message as `closed`.
 
 **Answers from the push service:** 2xx sent; 404 and 410 end the device `gone` (it comes back
 at the next opening if its subscription still works) with a Notifications page entry; 429 and
