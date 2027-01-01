@@ -307,10 +307,24 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
   test(`The hair salon's chat moves between floating, side panel and a box in the page at ${width}x${height}`, { timeout: 60000 }, async () => {
     const page = await open(width, height);
     for (let i = 0; i < 40 && !(await page.evaluate(() => window.viewNow() === 'Hair salon')); i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(900); }
-    // A click during the last bit of scrolling would stop the page just short of the demo.
-    await page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? (window.stillFor || 0) + 1 : 0; return window.stillFor > 5; }, null, { polling: 60 });
+    // A key pressed during the last bit of scrolling would stop the page just short of the demo.
+    const settled = async () => {
+      await page.evaluate(() => { window.stillFor = 0; });
+      await page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? window.stillFor + 1 : 0; return window.stillFor > 5; }, null, { polling: 60 });
+    };
+    // A real press at the button's place. locator.click() scrolls the page itself while a busy demo still moves, and lands on another demo.
+    const press = async (button) => {
+      await page.waitForFunction((el) => {
+        const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, same = window.lastX === x + ',' + y;
+        window.lastX = x + ',' + y;
+        return same && r.width > 0 && el.contains(document.elementFromPoint(x, y));
+      }, await button.elementHandle(), { polling: 100, timeout: 15000 });
+      const at = await button.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      await page.mouse.click(at.x, at.y);
+    };
+    await settled();
     const pick = async (name) => {
-      await page.locator('.s-salon .plc').getByRole('button', { name }).click();
+      await press(page.locator('.s-salon .plc').getByRole('button', { name }));
       // The chat glides to its place: measure once it has stopped there.
       await page.waitForTimeout(700);
       await page.waitForFunction(() => !document.querySelector('.s-salon .chat').getAnimations().length);
@@ -331,12 +345,13 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press('ArrowDown');
     await page.waitForFunction(() => window.viewNow() === 'Admin', null, { timeout: 8000 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), 'Admin'));
+    await settled();
     await page.keyboard.press('ArrowUp');
     await page.waitForFunction(() => window.viewNow() === 'Hair salon', null, { timeout: 8000 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), 'Hair salon'));
-    await page.waitForTimeout(900);
+    await settled();
     const floating = await pick('Floating');
     assert.ok(floating.right > 5 && floating.bottom > 5 && floating.top > 5);
-    await page.locator('.s-salon .mini').click();
+    await press(page.locator('.s-salon .mini'));
     await page.waitForFunction(() => window.viewNow() === 'Hair salon, minimized');
     assert.deepEqual(page.failed, []);
     await page.close();
