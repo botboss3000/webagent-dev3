@@ -209,10 +209,11 @@
    "evidence": [
     "job:21-clippy-jobs-across-19-tasks"
    ],
-   "state": "active",
+   "state": "retired",
    "approved_by": "user",
    "approved_at": "2026-12-29",
-   "review_after": "2027-01-28"
+   "review_after": "2027-01-28",
+   "retired_reason": "The check's own error already names the findings and the fix; no answer said the hint helped. Retired by session Issue worker claim timeout, 2027-01-01, to make room."
   },
   {
    "id": "import-store-trait",
@@ -710,10 +711,11 @@
     "job:bd5f9848",
     "task:known-issues-rules"
    ],
-   "state": "active",
+   "state": "retired",
    "approved_by": "Rust build performance optimization",
    "approved_at": "2026-12-31",
-   "review_after": "2027-01-30"
+   "review_after": "2027-01-30",
+   "retired_reason": "Shown 8 times with 7 answers that it did not apply; the python_test refusal itself now names GATE_WHOLE_TREE and what to do. Retired by session Issue worker claim timeout, 2027-01-01, to make room."
   },
   {
    "id": "root-readme-full-build",
@@ -921,10 +923,11 @@
     "job:4f95e385",
     "job:39a5af22"
    ],
-   "state": "active",
+   "state": "retired",
    "approved_by": "Browser point and comment build",
    "approved_at": "2026-12-31",
-   "review_after": "2027-01-30"
+   "review_after": "2027-01-30",
+   "retired_reason": "Shown 7 times, and all 7 answers said it did not apply. Retired by session Issue worker claim timeout, 2027-01-01, to make room."
   },
   {
    "id": "form-elements-no-image",
@@ -1298,10 +1301,11 @@
     "job:bc5935b6",
     "job:2b011d31"
    ],
-   "state": "active",
+   "state": "retired",
    "approved_by": "Browser for visitors build",
    "approved_at": "2026-12-31",
-   "review_after": "2027-01-30"
+   "review_after": "2027-01-30",
+   "retired_reason": "Shown 6 times, and all 6 answers said it did not apply. Retired by session Issue worker claim timeout, 2027-01-01, to make room."
   },
   {
    "id": "browser-call-waits",
