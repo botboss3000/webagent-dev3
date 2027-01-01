@@ -99,7 +99,8 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   under Controls per member level.
 - **Session shelf** and **Chat options** (beside the layouts, on the same row on every screen; on a phone each name takes two lines) draw those open over the sample
   (`designer-screens.js`, from the chat's own parts with sample content; the list's second row stands
-  swiped aside with its buttons, and its third has its menu open over the rows below). Pressing an action there lights its row in the part's Content. The session list has Content only.
+  swiped aside with its buttons, and its third has its menu open over the rows below). Ticked, each opens with the chat's own motion and glows
+  once it is fully open; unticked, the glow goes first and then it closes with that motion. Pressing an action there lights its row in the part's Content. The session list has Content only.
 
 - **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
   header button, agent messages, your messages, message box, text field, each message-box button,

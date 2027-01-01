@@ -3,11 +3,12 @@
 // What the chat opens over itself, drawn open in the Chat Designer's sample: the session list (plain
 // rows, the second swiped aside with its buttons and the third with its menu over the rows below) and the
 // Chat options panel. The rows are made from the chat's own parts and styles with sample content, and nothing in them acts:
-// the designer reads which one was pressed from data-screen-item ("menu.pin", "options.attach").
+// It opens and closes with the chat's own motion. The designer reads which one was pressed from data-screen-item ("menu.pin", "options.attach").
 
 import {agentAvatarElement} from '../../../components/agent-avatar/agent-avatar.js';
 import {createButton} from '../../../components/button/button.js';
 import {icon} from '../../../components/icon/icon.js';
+import {createShelf} from '../../../components/shelf/shelf.js';
 import {addShelfStyles} from '../../../chat/session/shelf.js';
 import {createBlock, fillBlock} from '../../../chat/controls/session-dropdown/row.js';
 import {optionRow} from '../../../chat/controls/chat-options/panel.js';
@@ -50,18 +51,65 @@ const SESSIONS = [
 ].map(([title, notification, age], index) => ({id: 's' + (index + 1), title, notification, last_active_at: ago(age)}));
 const SWIPED = 1, HELD = 2; // the second row stands swiped aside, the third has its menu open
 
-/** The open `kind` over a dimmed chat. `shown`: the actions of each list the edited level has, as
- *  {menu, swipe, options: [{id, title}]}; `sheet`: Chat options as the phone's bottom sheet. */
-export function drawScreen(kind, {shown, agent, sheet = false}) {
+/** Loads what the screens wear, so the first one opens finished. */
+export function addScreenStyles() {
+  addShelfStyles();
   for (const href of STYLES) if (!document.querySelector(`link[href^="${href}"]`)) document.head.append(Object.assign(node('link'), {rel: 'stylesheet', href}));
-  const screen = node('div', 'cd-screen');
+}
+
+const FADE_MS = 300; // how long the app's popover takes to go (components/popover)
+// The longest of an element's transitions, in ms; 0 where motion is reduced.
+const motionOf = element => Math.max(0, ...getComputedStyle(element).transitionDuration.split(',').map(one => (parseFloat(one) || 0) * (/\dms/.test(one) ? 1 : 1000)));
+
+/** `kind` over a dimmed chat, closed until open(). `shown`: the actions of each list the edited level has, as
+ *  {menu, swipe, options: [{id, title}]}; `sheet`: Chat options as the phone's bottom sheet. Returns
+ *  {element, measure(), rest(), open(still), close(after)}: rest() is where its panel stands once open, as
+ *  measure() found it before; open() answers how many ms that takes (`still`: at once), and close() takes it
+ *  away and then runs `after`. */
+export function drawScreen(kind, {shown, agent, sheet = false}) {
+  addScreenStyles();
+  const screen = node('div', 'cd-screen'), dim = node('div', 'chat-shelf-backdrop');
   screen.dataset.screen = kind;
-  screen.append(kind === 'sessions' ? sessionList(shown, agent) : chatOptions(shown, sheet));
-  return screen;
+  const list = kind === 'sessions', panel = list ? sessionList(shown, agent) : chatOptions(shown, sheet);
+  // The session list and the phone's sheet slide as the app's shelf does; on a desktop Chat options is a popover.
+  const shelf = list || sheet ? createShelf({side: list ? 'right' : 'bottom', panel, backdrop: dim}) : null;
+  if (!shelf) dim.classList.add('shelf-backdrop', 'is-contained');
+  screen.append(dim, panel);
+  if (shelf) for (const part of [dim, panel]) part.classList.add('is-contained');
+  const set = on => { for (const part of [dim, panel]) part.classList.toggle('is-open', on); };
+  const still = work => { screen.classList.add('is-still'); const answer = work(); void panel.offsetWidth; screen.classList.remove('is-still'); return answer; };
+  let at = null; // the open panel's box, from the screen's own corner
+  return {
+    element: screen,
+    measure() {
+      still(() => {
+        set(true);
+        const box = panel.getBoundingClientRect(), from = screen.getBoundingClientRect();
+        at = {left: box.left - from.left, top: box.top - from.top, width: box.width, height: box.height};
+        set(false);
+      });
+    },
+    rest() {
+      const from = screen.getBoundingClientRect(), left = from.left + at.left, top = from.top + at.top;
+      return {left, top, right: left + at.width, bottom: top + at.height, width: at.width, height: at.height};
+    },
+    open(atOnce = false) {
+      const show = () => { if (shelf) shelf.open(screen); else { void panel.offsetWidth; set(true); } };
+      if (atOnce) { still(show); return 0; }
+      show();
+      return motionOf(panel);
+    },
+    close(after) {
+      const gone = () => { screen.remove(); after?.(); };
+      if (shelf) { shelf.close({after: gone}); return; }
+      const ms = motionOf(panel) && FADE_MS;
+      set(false);
+      if (ms) setTimeout(gone, ms); else gone();
+    },
+  };
 }
 
 function sessionList({menu = [], swipe = []}, agent) {
-  addShelfStyles();
   const shelf = node('aside', 'chat-shelf');
   shelf.dataset.screenBody = '';
   shelf.setAttribute('aria-label', 'Sample session list');
@@ -138,10 +186,9 @@ function chatOptions({options = []}, sheet) {
   }
   if (!options.length) view.append(node('p', 'ac-hint cd-screen-empty', 'No rows: the button opens nothing.'));
   panel.append(view);
-  const box = node('div', sheet ? 'chat-options-sheet shelf is-contained is-open' : 'popover is-open');
+  const box = node('div', sheet ? 'chat-options-sheet' : 'popover');
   box.dataset.screenBody = '';
   if (sheet) {
-    box.dataset.shelfSide = 'bottom';
     const grip = node('div', 'shelf-grip');
     grip.append(node('span'));
     const body = node('div', 'chat-options-sheet-body');

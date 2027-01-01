@@ -37,7 +37,7 @@ import {ART_FIELDS, PARTS, PROFILES, PROFILE_TITLES, parseList, partOf, partOpti
 import {createChip, createTickHead, createTicks} from '../../../components/config-controls/config-controls.js';
 import {createActionRow, createConfigGroup, createConfigList, createControlRow, createOrderRow, createRowHeading, createSelectRow, createToggleRow, createValuesRow} from '../../../components/config-rows/config-rows.js';
 import {settingInput} from './setting-input.js';
-import {drawScreen} from './designer-screens.js';
+import {addScreenStyles, drawScreen} from './designer-screens.js';
 import {createAsk} from './designer-ask.js';
 import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../shell/api.js';
@@ -106,6 +106,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   linkCss(CSS);
   linkCss(PILL_CSS);
   linkCss(WINDOW_CSS);
+  addScreenStyles();
   const controlsPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/controls';
   const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
   const library = imageLibrary(request, agentId);
@@ -488,6 +489,9 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   for (const [id, item] of layouts.buttons) { item.classList.add('cd-view'); item.dataset.view = id; }
   // What the chat opens over itself, shown open in the sample while its box is ticked: one at a time.
   let screen = '';
+  let live = null; // the one in the sample now (designer-screens.js)
+  let sliding = false; // one is on its way in or out: nothing glows meanwhile
+  let slideTurn = 0, slideTimer = 0;
   const screenTicks = SCREENS.map(([id, label]) => {
     const tick = node('label', 'cd-screen-tick');
     const input = node('input');
@@ -506,19 +510,37 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   function showScreen(id) {
     screen = id;
     for (const tick of screenTicks) tick.firstChild.checked = tick.firstChild.dataset.screen === id;
-    paintScreen();
+    paintScreen(true);
   }
-  function paintScreen() {
-    const old = host.querySelector('.cd-screen');
+  // Draws the open screen, or takes it away. `motion`: a box was ticked or unticked, so what shows closes as the app
+  // closes it, once its glow is gone, and the new one opens as the app opens it. A redraw of the sample moves nothing.
+  function paintScreen(motion = false) {
+    const old = live, turn = ++slideTurn;
+    live = null;
+    clearTimeout(slideTimer);
+    for (const gone of host.querySelectorAll('.cd-screen')) if (gone !== old?.element) gone.remove();
     const surface = host.querySelector('.chat-surface');
-    const top = old?.querySelector('[data-screen-scroll]')?.scrollTop || 0;
-    old?.remove();
-    if (!screen || !rights || !surface) return;
+    const top = old?.element.dataset.screen === screen ? old.element.querySelector('[data-screen-scroll]')?.scrollTop || 0 : 0;
+    const leaves = motion && !!old?.element.isConnected;
+    if (leaves) old.element.dataset.leaving = ''; else old?.element.remove();
+    const next = screen && rights && surface ? addScreen(surface, top) : null;
+    live = next;
+    sliding = motion && (leaves || !!next);
+    const open = () => {
+      if (turn !== slideTurn) return;
+      const ms = next?.open(!motion) || 0;
+      if (ms) slideTimer = setTimeout(() => { sliding = false; }, ms + 20); else sliding = false;
+    };
+    if (leaves) slideTimer = setTimeout(() => old.close(open), clip.hidden || still() ? 0 : 180);
+    else open();
+  }
+  function addScreen(surface, top) {
     const shown = Object.fromEntries(places(effective, view, 'idle').filter(place => ['menu', 'swipe', 'options'].includes(place.key))
       .map(place => [place.key, place.ids.filter(id => hasControl(place.group + '.' + id))
         .map(id => ({id, title: catalogue.controls[place.group]?.[id]?.title || titleOf(id)}))]));
     const sheetUp = view === 'mobile' && getAt(effective.components.controls?.[view], ['controls', 'chat-options', 'phone_surface']) !== 'popover';
-    const next = drawScreen(screen, {shown, agent: meta(), sheet: sheetUp});
+    const made = drawScreen(screen, {shown, agent: meta(), sheet: sheetUp});
+    const next = made.element;
     surface.append(next);
     window.lucide?.createIcons?.();
     if (screen === 'options' && !sheetUp) {
@@ -533,10 +555,12 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     }
     const scroller = next.querySelector('[data-screen-scroll]');
     if (scroller) scroller.scrollTop = top;
+    made.measure();
+    return made;
   }
   // The part a press on the open list or panel picks: one of its actions, or all of it.
   const onScreen = target => {
-    const area = screen && target.closest?.('.cd-screen');
+    const area = screen && target.closest?.('.cd-screen:not([data-leaving])');
     if (!area) return null;
     const item = target.closest('[data-screen-item]');
     if (item) return {part: screen, sub: item.dataset.screenItem, element: item};
@@ -654,7 +678,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       case 'composer-control': return host.querySelector(`footer.composer [data-composer-control="${sub}"]`);
       case 'sessions':
       case 'options': {
-        const area = screen === part ? host.querySelector('.cd-screen') : null;
+        const area = screen === part ? live?.element : null;
         return area && ((sub && area.querySelector(`[data-screen-item="${sub}"]`)) || area.querySelector('[data-screen-body]'));
       }
       default: return null;
@@ -688,7 +712,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const end = Math.min(view.bottom, window.innerHeight - pill.room());
       if (box.top < view.top + 12 || box.bottom > end - 12) scroller.scrollBy({top: box.top - view.top - Math.max(12, (view.bottom - view.top - box.height) / 3)});
     }
-    popover.open({part, sub, element, listed: true}, (element || partPicker).getBoundingClientRect());
+    popover.open({part, sub, element, listed: true}, needs && !sub && live ? live.rest() : (element || partPicker).getBoundingClientRect());
   }
   paintViews();
 
@@ -830,7 +854,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       picked.classList.remove('is-out');
       // #418: grow onto the new pick now, not on the next frame: under load that frame came late and
       // the glow was gone in between.
-      const next = followed?.();
+      const next = sliding ? null : followed?.();
       if (next?.isConnected && canvas.contains(next)) grow(next, glowKeyOf());
       else clip.hidden = true;
     }, 170);
@@ -843,6 +867,14 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const element = get();
       // Gone in a redraw: the glow waits where it was for the part to be found again.
       if (!element?.isConnected) return;
+      // While the session shelf or Chat options is on its way in or out the glow is off; it comes on where it belongs after that.
+      if (sliding) {
+        if (still()) { clip.hidden = true; glowOn = null; } else if (!clip.hidden) shrink();
+        if (leaving && glowOn?.isConnected) trace(glowOn);
+        edges.hidden = true;
+        following = requestAnimationFrame(step);
+        return;
+      }
       const moved = glowOn && element !== glowOn && !clip.hidden && (glowOn.isConnected || key !== glowKey);
       if (leaving || (moved && !still())) {
         shrink();

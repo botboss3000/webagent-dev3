@@ -79,6 +79,16 @@ try{
   const shelfTick=page.locator('.cd-screen-tick input[data-screen="sessions"]');
   await until(async()=>await shelfTick.isEnabled(),'the boxes can be ticked');await press(shelfTick);
   await page.locator('.cd-screen-menu').waitFor();
+  // It slides in as the app's shelf does, and glows only once it is fully open.
+  await press(shelfTick);await page.locator('.cd-screen').waitFor({state:'detached'});
+  const motion=await page.evaluate(async()=>{
+   const tick=document.querySelector('.cd-screen-tick input[data-screen="sessions"]'),seen=[],look=()=>{const panel=document.querySelector('.cd-screen [data-screen-body]'),clip=document.querySelector('.cd-clip');
+    if(!panel)return seen.push({gone:true});const box=panel.getBoundingClientRect(),room=panel.parentElement.getBoundingClientRect();seen.push({off:box.right-room.right,glow:!clip.hidden&&!clip.querySelector('.is-out')});};
+   const run=async ms=>{const end=performance.now()+ms;while(performance.now()<end){await new Promise(r=>requestAnimationFrame(r));look();}return seen.splice(0);};
+   tick.click();const opened=await run(900);tick.click();const closed=await run(1100);return {opened,closed};});
+  assert.ok(motion.opened.some(one=>one.off>20),'it slides in');assert.ok(motion.opened.every(one=>!one.glow||one.off<1),'no glow on the way');assert.ok(motion.opened.at(-1).glow&&motion.opened.at(-1).off<1);
+  assert.ok(motion.closed.some(one=>one.off>20),'it slides out');assert.ok(motion.closed.every(one=>one.gone||!one.glow||one.off<1),'the glow went first');assert.ok(motion.closed.at(-1).gone);
+  await press(shelfTick);await page.locator('.cd-screen-menu').waitFor();await page.waitForTimeout(400);
   const shelfRows=await page.locator('.cd-screen .chat-shelf-list').evaluate(list=>{const all=[...list.children],menu=list.querySelector('.cd-screen-menu').getBoundingClientRect(),box=one=>one.getBoundingClientRect();
    return {kinds:all.slice(0,4).map(one=>one.classList[0]),even:all.slice(1).every((one,i)=>Math.abs(box(one).top-box(all[i]).bottom)<2),behind:all.slice(3).filter(one=>box(one).top<menu.bottom).length,past:box(all.at(-1)).bottom>menu.bottom,wide:list.scrollWidth<=list.clientWidth};});
   assert.deepEqual(shelfRows.kinds,['chat-shelf-row','chat-shelf-swipe','cd-screen-held','chat-shelf-row']);
