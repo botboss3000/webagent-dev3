@@ -1545,7 +1545,7 @@ pub(crate) async fn session_mode_set(
     .await
 }
 /// The person's choice of browser for this chat: `server`, `own`, or `agent` (let the agent
-/// choose again, which removes the choice).
+/// choose again, which removes the choice); `page` brings a run that went on in the server browser back to the app's.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChatBrowserBody {
@@ -1578,7 +1578,24 @@ pub(crate) async fn session_browser_set(
         ));
     }
     let key = format!("{}{id}", choice::CHAT_RECORD);
+    let moves = choice::may_move(&visibility);
     match body.browser.as_str() {
+        "page" if moves => {
+            // Only a run that went on elsewhere comes back; it hears so at its next call.
+            let back = |record: Option<Value>| {
+                let record = record.map(|record| match choice::away_run(&record) {
+                    Some(run) => choice::back_record(run, now()),
+                    None => record,
+                });
+                (record, ())
+            };
+            app.store.update(&key, back).await?;
+        }
+        _ if moves => {
+            return Err(bad(
+                "browser must be page: this agent works in the app's browser",
+            ))
+        }
         "agent" => app.store.delete(&key).await?,
         browser @ ("server" | "own") => {
             app.store

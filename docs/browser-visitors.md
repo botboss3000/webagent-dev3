@@ -15,7 +15,7 @@ because an open relay would let anybody load anything through the app's address.
 
 All of these, read again at every request:
 
-- the agent's Browser setting is **Browser page**;
+- the agent's Browser setting is **Browser page** or **Browser page, then server** (the second part is never for them);
 - the Visitor level has Browser Control (its tools are Off for visitors until the owner turns them on; without them the visitor can still
   browse by hand);
 - at least one usable site is listed under Allowed sites.

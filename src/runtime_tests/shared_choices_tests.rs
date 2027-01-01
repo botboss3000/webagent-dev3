@@ -405,8 +405,8 @@ async fn sharing_off_closes_the_chat_to_who_joined_and_on_opens_it_again() {
     }
 }
 
-/// Browser Control set to Both on the default agent, as its owner saves it.
-async fn browser_both(app: &App) {
+/// Browser Control's Browser setting on the default agent, as its owner saves it.
+async fn browser_setting(app: &App, browser: &str) {
     use crate::api::ability_admin::{read, settings_set};
     enable_ability(app, "browser_control").await;
     let admin = || axum::Extension(json!({"_user_id":"admin"}));
@@ -414,7 +414,7 @@ async fn browser_both(app: &App) {
         .await
         .unwrap();
     let mut settings = current["settings"]["browser_control"].clone();
-    settings["browser"] = json!("both");
+    settings["browser"] = json!(browser);
     settings_set(
         State(app.clone()),
         admin(),
@@ -438,7 +438,7 @@ async fn the_browser_switch_follows_the_browser_control() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
     share_chats(&app, true).await;
-    browser_both(&app).await;
+    browser_setting(&app, "both").await;
     let pick = json!({"browser":"own"});
     let browser = |cookie: String| {
         let (app, sid) = (app.clone(), sid.clone());
@@ -528,4 +528,46 @@ async fn the_browser_switch_follows_the_browser_control() {
     assert_eq!(browser(late_cookie.clone()).await, Value::Null);
     let (status, _) = call(&app, &late_cookie, "PUT", &format!("{sid}/browser"), pick).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a part of the chat");
+}
+
+/// "Browser page, then server": the chat says when its run went on in the server browser, a person
+/// brings only that run back, and nobody picks another browser. Under Both the old move counts no more.
+#[tokio::test]
+async fn a_person_brings_a_moved_run_back() {
+    use access::browser_choice as choice;
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    share_chats(&app, true).await;
+    browser_setting(&app, choice::PAGE_SERVER).await;
+    let member = person(&app, "browser-member", true).await;
+    join(&app, &sid, &member).await;
+    let cookie = sign_in(&app, &member).await;
+    let (url, controls) = (format!("{sid}/browser"), format!("{sid}/controls"));
+    let place = format!("{}{sid}", choice::CHAT_RECORD);
+    let run = queued(&app, &sid).await;
+    for other in ["server", "own", "agent"] {
+        let (status, _) = call(&app, &cookie, "PUT", &url, json!({"browser":other})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{other}");
+    }
+    let page = json!({"browser":"page"});
+    let (status, _) = call(&app, &cookie, "PUT", &url, page.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(app.store.get(&place).await.unwrap().is_none(), "none moved");
+
+    let went = choice::away_record(&run, 1);
+    app.store.put(&place, &went).await.unwrap();
+    let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
+    assert_eq!(shown["browser"]["chosen_by"], "away");
+    let (status, _) = call(&app, &cookie, "PUT", &url, page).await;
+    assert_eq!(status, StatusCode::OK);
+    let back = app.store.get(&place).await.unwrap().unwrap();
+    assert!(choice::came_back(&back, &run));
+    let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
+    assert_ne!(shown["browser"]["chosen_by"], "away");
+
+    app.store.put(&place, &went).await.unwrap();
+    browser_setting(&app, "both").await;
+    let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
+    assert_eq!(shown["browser"]["browser"], "unknown");
+    assert!(shown["browser"]["chosen_by"].is_null());
 }

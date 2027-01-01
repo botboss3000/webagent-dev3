@@ -1,6 +1,7 @@
 //! Browser Control in the browser inside the app, on the person's own device
 //! (docs/browser-page.md): the action a tool call becomes there, the websites it may use, and
-//! which of the person's open app pages takes it. Nothing falls back to the server browser.
+//! which of the person's open app pages takes it. Only the setting `page_server` lets a run go on in the
+//! server browser when the app stays closed (docs/browser-page-away.md).
 
 use crate::{own, own_sites, site_allowed, OwnSites, OFFLINE_SECS};
 use serde_json::{json, Value};
@@ -120,14 +121,72 @@ pub fn away(waited: Option<u64>) -> String {
     format!("The browser runs inside the app on the person's device, and no open page of the app answered{waited}: they closed it, left this chat or lost the connection. Nothing was done. Do not call the browser again now. First finish what needs no browser. Then end your turn: say what is done, what is left, and that you go on when they are back in this chat and press Continue or send a message.")
 }
 
-/// What the agent is asked with the first result of a chat.
-pub fn keep_open(minutes: u64) -> String {
+/// The most tabs whose addresses are kept for going on in another browser, and the longest address.
+const KEPT_TABS: usize = 8;
+const KEPT_ADDRESS: usize = 2000;
+
+/// Notes in the chat's record `chat` the address in `output`, a result about one tab of `user`, the
+/// newest last, and drops a tab that was closed. True when that changed anything.
+pub fn note_address(chat: &mut Value, user: &str, output: &Value) -> bool {
+    if let Some(closed) = output["closed"].as_i64() {
+        let Some(tabs) = chat["tabs"].as_array_mut() else {
+            return false;
+        };
+        let before = tabs.len();
+        tabs.retain(|kept| kept["tab"] != closed || kept["user"] != user);
+        return tabs.len() != before;
+    }
+    let (Some(tab), Some(url)) = (output["tab"].as_i64(), output["url"].as_str()) else {
+        return false;
+    };
+    if !url.starts_with("http") || url.len() > KEPT_ADDRESS {
+        return false;
+    }
+    let mut tabs = chat["tabs"].as_array().cloned().unwrap_or_default();
+    let entry = json!({"tab":tab,"url":url,"user":user});
+    if tabs.last() == Some(&entry) {
+        return false;
+    }
+    tabs.retain(|kept| kept["tab"] != tab || kept["user"] != user);
+    tabs.push(entry);
+    let skip = tabs.len().saturating_sub(KEPT_TABS);
+    chat["tabs"] = json!(&tabs[skip..]);
+    true
+}
+
+/// What the agent hears when its run for `user` goes on in the server browser, `tabs` as
+/// [`note_address`] kept them: only that person's own, since others in the chat have theirs.
+pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
+    let minutes = if waited == 1 { "minute" } else { "minutes" };
+    let open: Vec<&str> = tabs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|tab| tab["user"] == user)
+        .filter_map(|tab| tab["url"].as_str())
+        .collect();
+    let open = if open.is_empty() {
+        "No page was open.".to_owned()
+    } else {
+        format!("Last open there, newest first: {}", open.join(" , "))
+    };
+    format!("The person closed the app, and no page of it answered for {waited} {minutes}, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before. What was typed into forms and sign-ins are not carried over; a sign-in saved for the server's browser is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it; `signed_in` false alone means nothing. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked. Tell the person in one sentence that you go on in the server's browser because the app was closed. {open}")
+}
+
+/// What the agent is asked with the first result of a chat; `goes_on` when it may move to the server.
+pub fn keep_open(minutes: u64, goes_on: bool) -> String {
     let wait = if minutes == 1 {
         "a minute".to_owned()
     } else {
         format!("{minutes} minutes")
     };
-    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: the browser works on their device, so they should keep the app, or the website this chat is on, open until you are done; if it is closed for more than {wait}, you stop there. Do not wait for an answer.")
+    let then = if goes_on {
+        "you go on in the server's browser, where what was typed and sign-ins made only in the app are missing"
+    } else {
+        "you stop there"
+    };
+    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: the browser works on their device, so they should keep the app, or the website this chat is on, open until you are done; if it is closed for more than {wait}, {then}. Do not wait for an answer.")
 }
 
 fn lately(worked: &Value, at: u64) -> bool {
@@ -492,6 +551,51 @@ mod tests {
         assert!(!still_away(&chat, &seen(220), "r"), "the app is back");
         assert!(!still_away(&Value::Null, &seen(100), "r"));
         assert!(away(Some(2)).contains("for 2 minutes") && !away(None).contains("minute"));
+    }
+
+    #[test]
+    fn a_run_that_moves_hears_the_addresses() {
+        let mut chat = json!({"told":1});
+        assert!(!note_address(
+            &mut chat,
+            "a",
+            &json!({"url":"https://a.example/"})
+        ));
+        assert!(!note_address(
+            &mut chat,
+            "a",
+            &json!({"tab":1,"url":"about:blank"})
+        ));
+        for tab in 1..=10 {
+            let url = format!("https://a.example/{tab}");
+            assert!(note_address(&mut chat, "a", &json!({"tab":tab,"url":url})));
+            assert!(
+                !note_address(&mut chat, "a", &json!({"tab":tab,"url":url})),
+                "the same again"
+            );
+        }
+        assert!(note_address(
+            &mut chat,
+            "a",
+            &json!({"tab":5,"url":"https://a.example/new"})
+        ));
+        let tabs = chat["tabs"].as_array().unwrap();
+        assert!(tabs.len() == KEPT_TABS && tabs.last().unwrap()["tab"] == 5);
+        assert!(
+            moved(2, &chat["tabs"], "a").contains("2 minutes, so")
+                && moved(2, &chat["tabs"], "a")
+                    .contains("first: https://a.example/new , https://a.example/10 ,")
+        );
+        assert!(moved(1, &Value::Null, "a").contains("No page was open."));
+        // Another person's tab with the same number is another tab, and stays theirs.
+        let theirs = json!({"tab":5,"url":"https://b.example/"});
+        assert!(note_address(&mut chat, "b", &theirs));
+        assert!(!moved(2, &chat["tabs"], "a").contains("b.example"));
+        assert!(moved(2, &chat["tabs"], "b").contains("first: https://b.example/"));
+        assert!(note_address(&mut chat, "a", &json!({"closed":5})));
+        assert!(!note_address(&mut chat, "a", &json!({"closed":5})));
+        assert!(!moved(2, &chat["tabs"], "a").contains("/new"));
+        assert!(moved(2, &chat["tabs"], "b").contains("b.example"));
     }
 
     #[test]

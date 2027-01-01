@@ -61,7 +61,8 @@ the tab in the chat ([browser-page.md](../browser-page.md), "In the chat"). In t
 the agent's Browser Control setting is Both. With Both, below the pictures: the chat's browser, who chose it and the agent's
 reason, and the person's choice (server, own, or let the agent choose), sent to `PUT /api/v3/sessions/{id}/browser`
 (docs/roadmap/browser-control-merge.md). In the chat on a website the row shows only when the chat has tabs, and lists only
-those: what is described for Both is in the app only.
+those: what is described for Both is in the app only. Bringing a run back from the server browser is
+on the card in the chat, not in this row ([browser-page-away.md](../browser-page-away.md)).
 
 The Chat options row **Chat designer** (`web/chat/controls/chat-configurator/`, which keeps the
 control id `chat-configurator`, listed in `chat-footer.json`'s `controls.chat-options.items`) opens

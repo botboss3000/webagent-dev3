@@ -12,6 +12,9 @@ const node = (tag, cls = '', text = '') => {
 };
 const count = (many, one, more) => many + ' ' + (many === 1 ? one : more);
 
+/** Whether the agent works in the browser inside the app, also when it may go on in the server browser. */
+const onPage = (settings) => ['page', 'page_server'].includes(settings.browser);
+
 /** What the row says while it is closed. */
 export const visitorsLine = (sites, helpers) => (sites.length
   ? `Visitors reach ${count(sites.length, 'site', 'sites')} and ${count(helpers.length, 'helper address', 'helper addresses')}, where their level has Browser Control`
@@ -103,7 +106,7 @@ export function buildBrowserNeeds({ data, agentId, canEdit, helpersRow, find = a
 
   let shown = null;
   function draw() {
-    const page = saved().browser === 'page';
+    const page = onPage(saved());
     row.hidden = !page;
     if (!page) row._closeRow();
     const { sites, helpers } = lists();
@@ -132,7 +135,7 @@ export function buildBrowserNeeds({ data, agentId, canEdit, helpersRow, find = a
     }
   }
   newest = row;
-  if (canEdit && saved().browser === 'page') void checkNew();
+  if (canEdit && onPage(saved())) void checkNew();
   const onSaved = (event) => {
     // A re-rendered page drops this copy: stop following once it is gone.
     if (!row.isConnected) return document.removeEventListener('ability-settings-saved', onSaved);

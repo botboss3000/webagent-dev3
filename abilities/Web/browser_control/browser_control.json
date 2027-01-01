@@ -35,9 +35,13 @@
           {
             "value": "page",
             "label": "Browser page"
+          },
+          {
+            "value": "page_server",
+            "label": "Browser page, then server"
           }
         ],
-        "hint": "Which browser the agent works in."
+        "hint": "Which browser the agent works in. Browser page, then server: when the person closes the app, the agent goes on in the server browser."
       },
       {
         "key": "app_wait_minutes",
@@ -47,7 +51,7 @@
         "min": 1,
         "max": 10,
         "step": 1,
-        "hint": "Minutes the agent waits when the person closes the app. Then it stops and says what is left.",
+        "hint": "Minutes the agent waits when the person closes the app. Then it goes on in the server browser, if set so, or stops and says what is left.",
         "hidden_when": {
           "browser": [
             "server",

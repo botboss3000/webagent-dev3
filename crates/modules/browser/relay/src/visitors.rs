@@ -3,6 +3,7 @@
 //! the agent's settings as they are now.
 use crate::hop::own_hosts;
 use crate::ABILITY;
+use webagent_access::browser_choice::on_page;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_app_chat_access as chats;
 use webagent_browser::grants;
@@ -23,7 +24,7 @@ pub(crate) async fn listed(store: &Store, agent: &str) -> anyhow::Result<Visitor
         .agent_abilities_for(agent)
         .await?;
     let settings = &settings["settings"][ABILITY];
-    if settings["browser"] != "page" {
+    if !on_page(settings) {
         return Ok(VisitorSites::default());
     }
     Ok(VisitorSites::new(settings, &own_hosts()))

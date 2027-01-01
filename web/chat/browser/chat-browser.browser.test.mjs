@@ -157,6 +157,35 @@ async function check(phone) {
   assert.equal(await card.evaluate((node) => node.querySelector('.chat-browser-show') === document.activeElement), true, 'the focus is back on the card');
   assert.equal(await page.evaluate(() => window.starts), 1, 'one browser all along');
 
+  // The run went on in the server browser while the app was closed: the line says so and brings it back.
+  await page.evaluate(() => {
+    window.brought = [];
+    let browser = { browser: 'server', chosen_by: 'away' };
+    document.getElementById('chat').chatClient = { controls: async () => ({ browser }), browser: async (...sent) => { window.brought.push(sent); browser = null; } };
+    window.runs(['r1', 'completed'], ['r2', 'completed'], ['r3', 'running']);
+  });
+  const bring = card.getByRole('button', { name: 'Bring it back' });
+  await bring.waitFor();
+  await card.locator('.chat-browser-says', { hasText: 'The app was closed, so the agent goes on' }).waitFor();
+  assert.equal(await card.locator('.chat-browser-show').isVisible(), false);
+  assert.ok(await bring.evaluate((node) => node.getBoundingClientRect().height) >= (phone ? 44 : 24));
+  await shot('moved');
+  // A website's chat says it too, without the button: it may not change which browser the agent uses.
+  const website = (on) => page.evaluate((on) => {
+    if (on) globalThis.__agentBrowserDoor = { website: true }; else delete globalThis.__agentBrowserDoor;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, on);
+  await website(true);
+  await bring.waitFor({ state: 'hidden' });
+  assert.ok(await card.locator('.chat-browser-says').isVisible());
+  await website(false);
+  await bring.waitFor();
+  await press(bring);
+  await card.locator('.chat-browser-show').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.brought), [['s', { browser: 'page' }]]);
+  assert.equal(await bring.count(), 0);
+  await page.evaluate(() => window.runs(['r1', 'completed'], ['r2', 'completed']));
+
   // The Chat options row: the pictures first, a press opens that tab in the chat.
   await page.evaluate(() => window.options(false));
   const row = page.locator('.chat-options-row', { hasText: 'Browser' });

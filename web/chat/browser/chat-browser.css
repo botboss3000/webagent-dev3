@@ -11,7 +11,7 @@
 }
 /* Who has control of the tab, under the card: a button cannot stand in a button. */
 .chat-browser-control { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-inline: 8px 0; color: var(--fg-1); font-size: 13px; }
-.chat-browser-control[hidden] { display: none; }
+.chat-browser-show[hidden], .chat-browser-control[hidden] { display: none; }
 .chat-browser-says { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .chat-browser-control .btn { flex: none; }
 @media (pointer: coarse) { .chat-browser-control .btn { min-height: 44px; } }

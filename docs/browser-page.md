@@ -12,7 +12,7 @@ extension is needed, and no browser runs on the server for it. The engine is
 
 Everybody who has Browser Control with the agent sees the page, visitors only where the agent lists sites for them ([browser-visitors.md](browser-visitors.md)). The person can always use it. In a chat on
 a website the same people have the browser in the chat, without the page ([In a website's chat](#in-a-websites-chat)). The
-agent works in it when Browser Control's Browser setting is **Browser page** (`page`); with another choice its tools drive the server browser
+agent works in it when Browser Control's Browser setting is **Browser page** (`page`) or **Browser page, then server** ([browser-page-away.md](browser-page-away.md)); with another choice its tools drive the server browser
 or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)).
 
 ## Who does what

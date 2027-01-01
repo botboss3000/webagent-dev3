@@ -3,12 +3,14 @@
 // browser over the conversation (stage.js). Needs nothing of the app around the chat.
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { readLink } from '../../pages/agent/browser/page-link.js';
+import { door } from '../../pages/agent/browser/door.js';
 import { overlayLook } from '../../pages/agent/browser/look.js';
 import { controlText } from '../../pages/agent/browser/overlay.js';
 import { addStyles, pictureBox } from './pictures.js';
 import { cardPlace, cardTab, liveRun, runOfTab, siteOf, tabsOfChat } from './place.js';
 import { openStage } from './stage.js';
 
+const MOVED = 'The app was closed, so the agent goes on in the server\'s browser.';
 const ELSEWHERE = 'Not open here. It may be open in another window or on another device.';
 
 /**
@@ -25,6 +27,8 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   let doing = '';
   let stage = null;
   let drawn = '';
+  /** The run that went on in the server browser because the app was closed. */
+  let moved = '';
   let shown = null;
   /** When the person last sent a message here: that hands a tab back, also one of a browser that does not run now. */
   let sent = 0;
@@ -39,7 +43,9 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   back.addEventListener('click', async (event) => {
     requestTouchVibration(event);
     back.disabled = true;
-    try { await (await import('../../pages/agent/browser/page.js')).handBack(agentId, userId, held().id); } catch (error) { says.textContent = error.message; }
+    try {
+      if (isMoved()) { await surface.chatClient.browser(chat, { browser: 'page' }); moved = ''; paint(); } else await (await import('../../pages/agent/browser/page.js')).handBack(agentId, userId, held().id);
+    } catch (error) { says.textContent = error.message; }
     back.disabled = false;
   });
   show.addEventListener('click', (event) => {
@@ -65,6 +71,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
 
   function what() {
     const tab = cardTab(tabs, chat);
+    if (isMoved()) return { site: MOVED, run: moved };
     if (doing) {
       const run = liveRun(runs) || (tab && runOfTab(tab, runs));
       return run ? { site: siteOf(tab?.url) || 'Browser', text: doing, picture: tab?.picture, run, tab: tab?.id, busy: true } : null;
@@ -73,6 +80,18 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     const run = runOfTab(tab, runs);
     return run ? { site: siteOf(tab.url), text: tab.title, picture: tab.picture, run, tab: tab.id } : null;
   }
+
+  const isMoved = () => moved !== '' && liveRun(runs) === moved;
+
+  /** Asks whether the run at work went on in the server browser: that happens only while no page of the app is there. */
+  async function askMoved() {
+    const run = liveRun(runs);
+    if (!run || ended || !surface.chatClient?.controls) return;
+    const { browser } = await surface.chatClient.controls(chat);
+    moved = browser?.chosen_by === 'away' ? run : '';
+    paint();
+  }
+  const onBack = () => { if (!document.hidden) void askMoved().catch(warn); };
 
   /** The tab of this chat the person has control of, as far as this window knows. */
   const held = () => tabsOfChat(tabs, chat).find((tab) => tab.control && tab.control.since > sent);
@@ -94,8 +113,14 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
       card.toggleAttribute('data-busy', Boolean(shown.busy));
     }
     const tab = held();
-    control.hidden = !tab;
-    if (tab) says.textContent = controlText(overlayLook(tab.look).name, tab.control.line);
+    const away = isMoved();
+    show.hidden = away;
+    control.hidden = !tab && !away;
+    // A website's chat may not change which browser the agent uses.
+    back.hidden = away && Boolean(door().website);
+    back.textContent = away ? 'Bring it back' : 'Hand back';
+    if (away) says.textContent = MOVED;
+    else if (tab) says.textContent = controlText(overlayLook(tab.look).name, tab.control.line);
     // Moving it drops the focus, so it moves only when it stands elsewhere.
     if (card.parentElement !== list || card.nextElementSibling !== next) {
       const focused = card.contains(document.activeElement) ? document.activeElement : null;
@@ -124,6 +149,8 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   document.addEventListener('agent-browser:tabs', onTabs);
   document.addEventListener('agent-browser:doing', onDoing);
   surface.addEventListener('chat:sent', onSent);
+  document.addEventListener('visibilitychange', onBack);
+  window.addEventListener('online', onBack);
   const follow = new MutationObserver(paint);
   follow.observe(list, { childList: true });
   // A chat that closes without another one opening changes no row.
@@ -137,6 +164,8 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     document.removeEventListener('agent-browser:tabs', onTabs);
     document.removeEventListener('agent-browser:doing', onDoing);
     surface.removeEventListener('chat:sent', onSent);
+    document.removeEventListener('visibilitychange', onBack);
+    window.removeEventListener('online', onBack);
     follow.disconnect();
     session.disconnect();
     stage?.close();
@@ -153,5 +182,15 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     follow: (link) => open({ link }),
   };
   surface.chatBrowser = api;
-  return { runs(items) { runs = items; paint(); }, destroy };
+  let asked = '';
+  return {
+    runs(items) {
+      runs = items;
+      paint();
+      const run = liveRun(runs);
+      if (run && run !== asked) void askMoved().catch(warn);
+      asked = run;
+    },
+    destroy,
+  };
 }

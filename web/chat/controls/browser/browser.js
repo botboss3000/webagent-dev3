@@ -15,7 +15,7 @@ const INSTALL = '/web/browser-extension/install.html';
 export async function panelItem(context) {
   const state = await context.state().catch(() => null);
   // The choice is for the person's app: a website's chat may not change it.
-  const browser = context.client?.browser && !door().website ? state?.browser : null;
+  const browser = context.client?.browser && !door().website && state?.browser?.chosen_by !== 'away' ? state?.browser : null;
   const mine = context.surface?.chatBrowser;
   const tabs = await mine?.tabs().catch(() => []) ?? [];
   if (!browser && !tabs.length) return null;

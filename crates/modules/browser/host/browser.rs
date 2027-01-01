@@ -1567,7 +1567,30 @@ async fn step_permission(
     call: tools::native::Call<'_>,
     tool: &str,
 ) -> Result<(&'static str, bool)> {
-    let (_, visibility, state) = crate::ability_controls(app, call.sid).await?;
+    let visibility = crate::ability_controls(app, call.sid).await?.1;
+    permission_under(app, call, tool, &visibility).await
+}
+
+/// Whether the person of this call may use the server browser with this agent: for going on there
+/// while the app is closed. The call itself is decided again there, like any other.
+async fn server_allowed(
+    app: &App,
+    call: tools::native::Call<'_>,
+    visibility: &Value,
+) -> Result<bool> {
+    let mut there = visibility.clone();
+    there["settings"][rules::SERVER_ABILITY]["browser"] = json!("server");
+    Ok(permission_under(app, call, "browser_read", &there).await?.0 != "off")
+}
+
+/// [`step_permission`] with the agent's abilities as in `visibility`.
+async fn permission_under(
+    app: &App,
+    call: tools::native::Call<'_>,
+    tool: &str,
+    visibility: &Value,
+) -> Result<(&'static str, bool)> {
+    let state = crate::ability_controls(app, call.sid).await?.2;
     let mode = crate::session_mode(app, call.sid).await?;
     let agent = crate::session_agent_id(app, call.sid).await?;
     let access = crate::shared_chat::live_access(
@@ -1587,7 +1610,7 @@ async fn step_permission(
         app,
         &access,
         tool,
-        &visibility,
+        visibility,
         &state,
         &run["loaded_abilities"],
     )
@@ -1771,9 +1794,18 @@ pub(crate) async fn browse(
     }
     // A full browser pool queues the call; it waits here rather than costing model steps.
     let max_wait = rules::limits::Limits::live().max_wait_seconds;
+    // The person may choose another browser for the chat while the call waits in line.
+    let decided = chat_browser(app, call.sid).await?;
+    let waited = std::sync::atomic::AtomicBool::new(false);
     let mut output = rules::queue::wait(
         max_wait,
         || async {
+            if waited.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && chat_browser(app, call.sid).await? != decided
+            {
+                let why = access::browser_choice::CHANGED_REFUSAL;
+                return Ok(json!({"status":"denied","no_effect":true,"output":why}));
+            }
             let mut trusted = trusted.clone();
             // A call may queue longer than a pass lasts, so each try brings its own.
             if preview.is_some() {
@@ -1976,7 +2008,7 @@ async fn request_site(
     // A site allowed in a chat or for the agent also opens for visitors there. Said also while none
     // is listed: the first one gives them the browser.
     let for_visitors =
-        access::browser_choice::effective(&visibility) == access::browser_choice::Browser::Page;
+        access::browser_choice::on_page(&visibility["settings"][rules::SERVER_ABILITY]);
     // In somebody else's chat (staff who joined a visitor's) the panel shows only to the person who
     // may answer it: `actor_id` keeps it from everybody else in the chat, its owner included.
     let request_id = digest(&json!([call.sid, call.run_id, call.pending_id]));
@@ -2343,6 +2375,10 @@ async fn browser_status(
         return Ok(json!({"status":"success","output":output}));
     }
     let record = app.store.get(&key).await?.unwrap_or(Value::Null);
+    let record = match choice::away_run(&record) {
+        Some(_) if !choice::may_move(&visibility) => Value::Null,
+        _ => record,
+    };
     let devices = device_list(&app.store, host.actor()).await?;
     let online: Vec<&Value> = devices.iter().filter(|d| d["online"] == true).collect();
     let (own_browser, mut next_step) = if devices.is_empty() {
@@ -2383,6 +2419,9 @@ async fn browser_status(
         }
     } else if in_use == choice::Browser::Server {
         output["sites"] = json!("browser_read allowed_sites lists the server browser's sites");
+        if setting == choice::PAGE_SERVER {
+            next_step = "The person closed the app, so this run goes on in the server browser until it ends or they bring it back.".into();
+        }
     }
     if !next_step.is_empty() {
         output["next_step"] = json!(next_step);
@@ -2408,7 +2447,31 @@ async fn decided_browser(
         Some(pending) => choice::recorded(pending),
         None => Some(choice::Browser::Server),
     };
-    let now = chat_browser(app, call.sid).await?;
+    let visibility = crate::session_agent_abilities(app, call.sid).await?;
+    let now = choice::effective(&visibility);
+    if choice::may_move(&visibility) {
+        let record = &visibility[choice::VISIBILITY_KEY];
+        // The server browser is only for the run that went there, never for another one of the chat.
+        if now == choice::Browser::Server && !choice::went(record, call.run_id) {
+            return Ok(Err(choice::CHANGED_REFUSAL));
+        }
+        if choice::came_back(record, call.run_id) {
+            let key = format!("{}{}", choice::CHAT_RECORD, call.sid);
+            // All calls of that step were written for the server's page, so each of them hears it.
+            let step = &run["model_turn"];
+            let heard = record.get("heard");
+            if heard.is_some_and(|heard| heard != step) {
+                app.store.delete(&key).await?;
+            } else {
+                if heard.is_none() {
+                    let mut told = record.clone();
+                    told["heard"] = step.clone();
+                    app.store.put(&key, &told).await?;
+                }
+                return Ok(Err(choice::BACK));
+            }
+        }
+    }
     Ok(match recorded {
         None => Err(choice::UNKNOWN_REFUSAL),
         Some(_) if now == choice::Browser::Unknown => Err(choice::UNKNOWN_REFUSAL),
@@ -2871,6 +2934,11 @@ async fn page_action(
         let chat = app.store.get(&chat_key).await?.unwrap_or(Value::Null);
         let seen = app.store.get(&rules::page::seen(&user, &agent)).await?;
         if rules::page::still_away(&chat, &seen.unwrap_or(Value::Null), call.run_id) {
+            if draft.is_none() {
+                if let Ok(Some(went)) = go_on(app, call, &user, &agent, minutes).await {
+                    return Ok(went);
+                }
+            }
             return Ok(app_closed(&rules::page::away(None)));
         }
         let ask_sites = needs_consent(&app.store, &user, &agent).await?;
@@ -2898,14 +2966,22 @@ async fn page_action(
             let missed = json!({"run":call.run_id,"until":doc["until"]});
             // The chat's record never decides how the call itself ended.
             let _ = note_page_chat(app, &chat_key, "missed", missed).await;
+            if draft.is_none() {
+                if let Ok(Some(went)) = go_on(app, call, &user, &agent, minutes).await {
+                    return Ok(went);
+                }
+            }
             return Ok(app_closed(result["output"].as_str().unwrap_or("")));
         }
         result["no_effect"] = json!(true);
     }
     if result["status"] == "success" && draft.is_none() {
+        let _ = note_address(app, &chat_key, &user, &result["output"]).await;
         let first = note_page_chat(app, &chat_key, "told", json!(now())).await;
         if first.unwrap_or(false) {
-            result["keep_open_note"] = json!(rules::page::keep_open(minutes));
+            let goes_on = moves(app, call, &user, &agent, &visibility).await;
+            let goes_on = goes_on.unwrap_or(false);
+            result["keep_open_note"] = json!(rules::page::keep_open(minutes, goes_on));
         }
     }
     if let (Some(task), Some(fields)) = (draft, result.as_object_mut()) {
@@ -2941,6 +3017,60 @@ async fn note_page_chat(app: &App, key: &str, field: &str, value: Value) -> Resu
             (Some(chat), first)
         })
         .await
+}
+
+/// Keeps in the chat's record `key` the address of the tab a result is about, for going on elsewhere.
+async fn note_address(app: &App, key: &str, user: &str, output: &Value) -> Result<()> {
+    let mut chat = app.store.get(key).await?.unwrap_or_else(|| json!({}));
+    if rules::page::note_address(&mut chat, user, output) {
+        let tabs = chat["tabs"].take();
+        note_page_chat(app, key, "tabs", tabs).await?;
+    }
+    Ok(())
+}
+
+/// Lets the call's run go on in the server browser now that the app stayed closed, and says so in
+/// the call's result; `None` where it may not ([`moves`], by the settings as they are now).
+async fn go_on(
+    app: &App,
+    call: tools::native::Call<'_>,
+    user: &str,
+    agent: &str,
+    minutes: u64,
+) -> Result<Option<Value>> {
+    use access::browser_choice as choice;
+    let visibility = crate::session_agent_abilities(app, call.sid).await?;
+    if !moves(app, call, user, agent, &visibility).await? {
+        return Ok(None);
+    }
+    let chat = app.store.get(&rules::page::chat(call.sid)).await?;
+    let tabs = chat.map_or(Value::Null, |mut chat| chat["tabs"].take());
+    let key = format!("{}{}", choice::CHAT_RECORD, call.sid);
+    app.store
+        .put(&key, &choice::away_record(call.run_id, now()))
+        .await?;
+    Ok(Some(
+        json!({"status":"failed","no_effect":true,"moved_to":"server",
+        "output":rules::page::moved(minutes, &tabs, user),
+        "source_kind":"untrusted_browser_observation"}),
+    ))
+}
+
+/// Whether the call's run goes on in the server browser now that the app stayed closed: the agent's
+/// setting says so, the person has an account and may use that browser with this agent.
+async fn moves(
+    app: &App,
+    call: tools::native::Call<'_>,
+    user: &str,
+    agent: &str,
+    visibility: &Value,
+) -> Result<bool> {
+    if !access::browser_choice::may_move(visibility) {
+        return Ok(false);
+    }
+    let caller = app.store.live_access(user, agent).await?;
+    Ok(caller.principal.role != webagent_access::Role::Guest
+        && server_allowed(app, call, visibility).await?)
 }
 
 /// The result of a call no open page of the person's app took. `app_closed` makes the run end as
@@ -4001,6 +4131,78 @@ mod tests {
         let (second, ()) = tokio::join!(act("two", "d"), waiting(done));
         assert_eq!(second["status"], "success");
         assert!(second["keep_open_note"].is_null(), "asked once in a chat");
+        // With the other setting the run goes on in the server browser, and only that run.
+        let run = crate::runtime_tests::queued(&app, &sid).await;
+        let run: &'static str = Box::leak(run.into_boxed_str());
+        let mut settings = store.agent_abilities_for("shared_default").await.unwrap();
+        let revision = settings["revision"].as_u64().unwrap();
+        settings["settings"][rules::SERVER_ABILITY]["browser"] = json!("page_server");
+        store
+            .save_agent_abilities(&settings, revision)
+            .await
+            .unwrap();
+        use access::browser_choice::Browser;
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Page);
+        // Who may not use the server browser does not go there.
+        use crate::runtime_tests::set_tool_permission;
+        set_tool_permission(&app, "browser_read", access::Permission::Off).await;
+        let (stays, ()) = tokio::join!(act("four", "n"), waiting(over));
+        assert!(stays["app_closed"] == true && stays["moved_to"].is_null());
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Page);
+        set_tool_permission(&app, "browser_read", access::Permission::Auto).await;
+        let (went, ()) = tokio::join!(act(run, "m"), waiting(over));
+        assert_eq!(went["moved_to"], "server", "{went}");
+        assert!(went["no_effect"] == true && went["app_closed"].is_null());
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Server);
+        let decided = |run_id: &'static str| {
+            let (app, sid) = (app.clone(), sid.clone());
+            async move {
+                let call = tools::native::Call {
+                    sid: &sid,
+                    run_id,
+                    generation: "",
+                    pending_id: "none",
+                };
+                decided_browser(&app, call).await.unwrap()
+            }
+        };
+        assert_eq!(decided(run).await, Ok(Browser::Server));
+        assert!(decided("another").await.is_err(), "only the run that went");
+        // Set aside for the chat's next run, it takes the server browser with it.
+        let set_aside = |parked: bool| {
+            let app = app.clone();
+            async move {
+                let mut doc = app.store.get(&key("run", run)).await.unwrap().unwrap();
+                doc["parked"] = json!(parked);
+                app.store.put(&key("run", run), &doc).await.unwrap();
+            }
+        };
+        set_aside(true).await;
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Page);
+        set_aside(false).await;
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Server);
+        // Brought back by the person: every call of its next step hears so, later ones don't.
+        let place = format!("{}{sid}", access::browser_choice::CHAT_RECORD);
+        let back = access::browser_choice::back_record(run, 1);
+        app.store.put(&place, &back).await.unwrap();
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Page);
+        assert!(decided("another").await.is_err());
+        for _ in 0..2 {
+            let heard = decided(run).await;
+            assert_eq!(heard, Err(access::browser_choice::BACK), "the same step");
+        }
+        let mut next = app.store.get(&key("run", run)).await.unwrap().unwrap();
+        next["model_turn"] = json!(next["model_turn"].as_u64().unwrap_or(0) + 1);
+        app.store.put(&key("run", run), &next).await.unwrap();
+        let heard = decided(run).await;
+        assert_ne!(heard, Err(access::browser_choice::BACK), "the next step");
+        assert!(app.store.get(&place).await.unwrap().is_none());
+        let went = access::browser_choice::away_record(run, 1);
+        app.store.put(&place, &went).await.unwrap();
+        let mut ended = app.store.get(&key("run", run)).await.unwrap().unwrap();
+        ended["status"] = json!("completed");
+        app.store.put(&key("run", run), &ended).await.unwrap();
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Page);
         // A page that takes the call as the wait ends keeps it; one nobody took is gone for good.
         for (state, gone) in [("claimed", false), ("offered", true), ("pending", true)] {
             let key = format!("{prefix}{state}");

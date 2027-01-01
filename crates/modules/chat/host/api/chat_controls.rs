@@ -236,7 +236,8 @@ pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<St
 
 /// The chat's browser for its switch (Chat options), only under the agent's `both` setting:
 /// the browser in use (`server`, `own` or `unknown`), who chose it (`person` or `agent`) and the
-/// agent's reason, which the person is shown. Null for an agent that uses one browser only.
+/// agent's reason, which the person is shown; `chosen_by` is `away` while a run goes on in the
+/// server browser since the app was closed. Null for an agent that uses one browser only.
 async fn chat_browser(app: &App, sid: &str) -> Result<Value, ApiError> {
     use webagent_access::browser_choice as choice;
     let visibility = crate::session_agent_abilities(app, sid).await?;
@@ -248,10 +249,18 @@ async fn chat_browser(app: &App, sid: &str) -> Result<Value, ApiError> {
         .get(&format!("{}{sid}", choice::CHAT_RECORD))
         .await?
         .unwrap_or(Value::Null);
-    Ok(
-        json!({"browser":choice::label(choice::effective(&visibility)),
-        "chosen_by":record["set_by"],"reason":record["reason"]}),
-    )
+    let browser = choice::effective(&visibility);
+    if choice::may_move(&visibility) && browser == choice::Browser::Page {
+        return Ok(Value::Null);
+    }
+    // A run's move counts only under the setting that lets it, not after a change to Both.
+    let record = if choice::away_run(&record).is_some() && !choice::may_move(&visibility) {
+        Value::Null
+    } else {
+        record
+    };
+    Ok(json!({"browser":choice::label(browser),
+        "chosen_by":record["set_by"],"reason":record["reason"]}))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

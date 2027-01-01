@@ -14,6 +14,7 @@ waits up to a minute; if they keep the tab it is refused with nothing done: end 
 chat that you go on when they send a message. After they had control, `read` before you click, type or press.
 When they close the app, a call waits for them, then fails with `app_closed` and nothing done: no more browser calls, finish
 what needs none, and end your turn with what is done, what is left and that you go on when they are back.
+With `moved_to: server` instead, go on at once: `navigate` in the server browser to the exact address; old tab numbers and refs are gone.
 For what only they can do (a password, a code, a robot check), or want to do themselves, call `your_turn` with `text`, one
 short line that says what to do, and end your turn: opening the page is not enough, they would not see that it is theirs
 now. Never ask for the secret itself.

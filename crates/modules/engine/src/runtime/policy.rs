@@ -32,12 +32,24 @@ impl<
         let scoped = self.store.for_agent(&agent_id).await?;
         let mut visibility = self.native.abilities(scoped.records(), &agent_id).await?;
         // The chat's browser choice, read with the rest so every decision sees the same one;
-        // it counts only under the `both` setting, so it is read only then.
+        // it counts only under the settings that let a chat change it, so it is read only then.
         if access::browser_choice::reads_chat_record(&visibility) {
-            let chat = self
+            let mut chat = self
                 .store
                 .get(&format!("{}{sid}", access::browser_choice::CHAT_RECORD))
                 .await?;
+            // A run that moved to the server browser has it until it ends, and not while it is set
+            // aside for the chat's next run, which may be another person's.
+            if let Some(run) = chat.as_ref().and_then(access::browser_choice::away_run) {
+                let run = self.store.run_fields(&format!("run:{run}")).await?;
+                let over = |run: &Value| {
+                    run["parked"] == true
+                        || super::failure::terminal(run["status"].as_str().unwrap_or(""))
+                };
+                if run.is_none_or(|run| over(&run)) {
+                    chat = None;
+                }
+            }
             access::browser_choice::decorate(&mut visibility, chat);
         }
         Ok(visibility)

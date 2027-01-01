@@ -1,6 +1,6 @@
 ---
 status: living
-summary: The browser inside the app when the person closes the app or loses the connection - how the agent asks them to keep it open, how long a call waits, how the run then ends with a notification and Continue, and what happens to a step that was under way
+summary: The browser inside the app when the person closes the app or loses the connection - how the agent asks them to keep it open, how long a call waits, how the run then ends with a notification and Continue or goes on in the server browser, and what happens to a step that was under way
 covers: crates/modules/browser/src/page.rs, web/pages/agent/browser/agent-link.js
 ---
 
@@ -19,7 +19,7 @@ of the app itself does not ask.
 ## Waiting
 
 - **How long**: Browser Control's setting **Wait for the app** (`app_wait_minutes`), whole minutes from 1 to 10, 2 when not set. It shows only with the
-  Browser setting Browser page.
+  Browser settings Browser page and Browser page, then server.
 - **What waits**: a call no page has taken. It stays in line with its end (`until`) and no model is asked meanwhile. When a page comes back in time, after a
   reload, a dropped connection or a phone that was locked, it takes the call and the run goes on as if nothing had happened.
 - A page asks for work while a chat on it has a live run with the agent, or the agent's Browser page is shown. Opening only another page of the app, or a chat with another agent, does not take the call.
@@ -42,6 +42,23 @@ of the app itself does not ask.
   switched off shows no suggestions; then any message does it. Nothing starts again by itself.
 - A closed app is not counted as a tool fault for Issue Reporting (`user_side`).
 
+## Going on in the server browser
+
+With the Browser setting **Browser page, then server** (`page_server`) the run does not end there. It goes on in the server browser:
+
+- **Who**: only a person with an account who may use the server browser with this agent (`moves` in `crates/modules/browser/host/browser.rs`). For a visitor, and wherever
+  `browser_read` is off on the server, the turn ends as above.
+- **How**: the chat's record `browser_control_chat:<chat>` gets `set_by: away` and the run (`away_record` in `crates/modules/access/src/browser_choice.rs`). While that run goes on, the chat's
+  browser is the server's, for that run alone: when it has ended, or is set aside while it waits for an approval and the chat goes on with another run, the record does not count, and a call of any other run is refused (`decided_browser`). So the next run starts in the app's browser. The waiting call itself is not
+  done: it fails with `moved_to: server`, and the agent makes its next call anew.
+- **Permission**: that next call is decided by the server browser's permission, the chat's mode and the agent's sites, like any call there. An approval given for the app's browser does not count.
+- **What goes along**: the addresses of the tabs the agent used last for that person and that were not closed, up to 8 in a chat (`tabs` in the chat's record), the sites allowed in this chat, and the conversation. Never what was typed into a form, the page's state, or a step
+  whose outcome is unknown: the agent is told to look first whether it happened.
+- **Sign-ins**: those of the server browser only, of the person who asked. Opening a saved address signs in there; otherwise the page shows signed out.
+- **Busy**: the limits of the server browser hold. A call waits in line and is told its place.
+- **In the chat**: the agent says so, and a person who comes back sees a line at the end of the chat with **Bring it back** while the run goes on
+  (`web/chat/browser/card.js`; `PUT /sessions/{id}/browser` with `page`). The calls of the agent's next step then do nothing and say so, since the tabs in the app do not show what was done on the server; a call still waiting in line is refused. In the chat on a website the line has no button. Without it the run stays on the server to its end. No notification is sent for a move.
+
 ## A step that was under way
 
 A call a page had already taken may have touched the website. When its page is gone, the call ends after 2 minutes as **uncertain**, and the agent reads the page before it repeats anything. A result that could not
@@ -50,6 +67,6 @@ that moment, it leaves the record of the call for a minute, so that the tool sti
 
 ## Tests
 
-`a_run_waits_once_for_a_closed_app` (`crates/modules/browser/src/page.rs`), `a_call_ends_well_when_the_app_stays_closed` (`crates/modules/browser/host/browser.rs`),
+`a_run_waits_once_for_a_closed_app` and `a_run_that_moves_hears_the_addresses` (`crates/modules/browser/src/page.rs`), `a_run_whose_app_was_closed_has_the_server_browser` (`crates/modules/access/src/browser_choice.rs`), `a_call_ends_well_when_the_app_stays_closed` (`crates/modules/browser/host/browser.rs`),
 `a_run_the_closed_app_stopped_waits_for_the_person` (`crates/modules/engine/src/runtime/run.rs`), and the part about a lost connection in
 `web/pages/agent/browser/browser.browser.test.mjs`.
