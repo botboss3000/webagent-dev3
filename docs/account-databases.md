@@ -31,7 +31,9 @@ stays under the installation key: `RecordCodec` in the accounts crate has one pa
 for each side. A missing installation key is never replaced while this file exists.
 
 **Index.** For the app's own accounts `account_index` is written after an account is made and cleared after it is deleted,
-each in its own transaction. Every start adds missing entries. Nothing decides access by it today.
+each in its own transaction. Every start adds missing entries. Every access check
+finds the person's group through it: no entry means an app account, and a wrong entry refuses that person, because
+their record must also be in that group's file.
 
 ## A new installation
 
