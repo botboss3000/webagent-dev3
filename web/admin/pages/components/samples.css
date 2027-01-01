@@ -336,6 +336,11 @@
   width: 60%;
 }
 
+.g-shelf-sheet {
+  padding-inline: 16px;
+  padding-bottom: 16px;
+}
+
 .g-shelf-backdrop {
   background: rgba(var(--shadow-rgb), 0.45);
 }

@@ -187,7 +187,7 @@ export const components = [
     css: 'shelf/shelf.css',
     js: 'shelf/shelf.js',
     group: 'block',
-    options: 'From the left, right or bottom edge',
+    options: 'From the left, right or bottom edge; from the bottom it has its own look (no border) and handle',
   },
   {
     id: 'grid',

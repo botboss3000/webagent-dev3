@@ -153,7 +153,8 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
-- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`). It starts closed to
+- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`), in the look the chat's options
+  have there. It starts closed to
   its handle and heading, and closes to them with every pick, so the message box and the sample have the room; a tap or a
   swipe up on either opens it low, with a picked action's row in view. Closed it is one line tall (68 px), with the save pill
   at the heading's right. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the

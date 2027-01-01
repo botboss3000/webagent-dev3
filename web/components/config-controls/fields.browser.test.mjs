@@ -31,6 +31,13 @@ test('a field fits its text, its size and the surface around it', async () => {
       assert.ok(seen.over <= 0, `${theme}: nothing runs past a phone's edge`);
       const own = await page.evaluate(() => { const style = getComputedStyle(document.getElementById('own')); return [style.backgroundColor, style.borderTopColor]; });
       assert.deepEqual(own, ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'], theme);
+      // In a setting row a field in use takes a stronger fill, never a line; elsewhere it gets its line.
+      await page.evaluate(() => { if (!document.getElementById('row')) document.body.insertAdjacentHTML('beforeend', '<div class="cfr-row" id="row"><input class="ac-input" id="set"></div>'); });
+      const look = (id) => page.evaluate((one) => { const style = getComputedStyle(document.getElementById(one)); return [style.borderTopColor, style.backgroundColor]; }, id);
+      await page.evaluate(() => document.activeElement?.blur()); await page.waitForTimeout(250);
+      const rest = await look('set'); await page.focus('#set'); await page.waitForTimeout(250); const used = await look('set');
+      assert.deepEqual([rest[0], used[0]], ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], theme); assert.notEqual(rest[1], used[1], theme);
+      const before = await look('one'); await page.focus('#one'); await page.waitForTimeout(250); assert.notEqual((await look('one'))[0], before[0], theme);
     }
   } finally { await browser.close(); }
 });

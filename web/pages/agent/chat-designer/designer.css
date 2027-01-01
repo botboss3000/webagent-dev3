@@ -70,7 +70,6 @@
 .cd-screen .chat-shelf-head { padding-block: var(--space-3); }
 .cd-screen .popover { transition: none; position: absolute; width: 280px; max-width: calc(100% - 24px); overflow-y: auto; }
 .cd-screen .cd-screen-menu { position: relative; z-index: 2; width: 220px; max-height: none; margin: 4px 0 8px 28px; }
-.cd-screen .chat-options-sheet { position: absolute; inset: auto 0 0; }
 .cd-screen-empty { margin: 0; padding: 12px; }
 .cd-views { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
 .cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
@@ -158,8 +157,9 @@
 
 /* The pop-up beside the click; a sheet from the bottom on a phone. */
 .cd-pop { position: fixed; z-index: 9940; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
-  flex-direction: column; background: var(--bg-elev); color: var(--fg-1); border: var(--border-width) solid var(--border-strong);
-  border-radius: var(--r-lg); box-shadow: 0 18px 50px color-mix(in srgb, var(--bg-0) 55%, transparent); }
+  flex-direction: column; color: var(--fg-1); }
+/* Beside the sample; the sheet wears the shared shelf's own look (shelf.css), as the chat's options do. */
+.cd-pop:not(.is-sheet) { background: var(--bg-elev); border: var(--border-width) solid var(--border-strong); border-radius: var(--r-lg); }
 .cd-pop[hidden] { display: none; }
 .cd-pop-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 6px; }
 .cd-pop-titles { flex: 1; min-width: 0; }
@@ -168,28 +168,21 @@
    scrolled-to answer stops above it (--pill-room, set by designer.js). */
 .cd-pop.is-sheet .cd-pop-body { padding-bottom: calc(16px + var(--pill-room, 0px));
   scroll-padding-bottom: calc(12px + var(--pill-room, 0px)); }
-.cd-pop.is-sheet { left: var(--sheet-left, 0) !important; right: var(--sheet-right, 0) !important; top: auto !important; width: auto; max-height: none;
-  border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
-  box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg-0) 45%, transparent); }
+.cd-pop.is-sheet { left: var(--sheet-left, 0) !important; right: var(--sheet-right, 0) !important; top: auto !important; width: auto; max-height: none; }
 /* The shared shelf slides the sheet in and out; a swipe's settle also eases its height. */
 /* Under the corner chat window and its launcher (10000, window.css), which may be open over the page. */
 .cd-pop.shelf { z-index: 9940; }
 /* The app's menu slides over the page: what floats at its foot goes meanwhile. */
 body.menu-open > .cd-pop, body.menu-open > .cd-composer, body.menu-open > .save-pill.is-raised { visibility: hidden; }
 .cd-pop.is-sheet.is-animating { transition: transform var(--motion-open) var(--motion-ease), height var(--motion-open) var(--motion-ease), bottom var(--motion-open) var(--motion-ease); }
-/* The handle a swipe moves the sheet by (only on the sheet). */
-.cd-grip { display: none; }
-.cd-pop.is-sheet { overflow: hidden; }
-.cd-pop.is-sheet .cd-grip, .cd-pop.is-sheet .cd-pop-head { flex: none; }
+/* The shelf's handle, which a swipe moves the sheet by (only on the sheet). */
+.cd-pop:not(.is-sheet) .cd-grip { display: none; }
+.cd-pop.is-sheet .cd-pop-head { flex: none; }
 /* Closed: the handle and the heading, with the save pill at the heading's right (--pill-width, set by
    designer.js). Beside Save there is less room, so the heading may take two lines. */
 .cd-pop.is-sheet[data-snap="folded"] .cd-pop-head { padding-right: calc(28px + var(--pill-width, 0px)); cursor: pointer; }
 .cd-pop.is-sheet[data-snap="folded"] .cd-heading { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; white-space: normal; }
 .cd-pop.is-sheet[data-snap="folded"] > :not(.cd-grip, .cd-pop-head) { visibility: hidden; }
-.cd-pop.is-sheet .cd-grip { display: flex; align-items: center; justify-content: center; width: 100%; height: 22px; margin: 0;
-  padding: 0; border: 0; background: none; cursor: ns-resize; touch-action: none; -webkit-tap-highlight-color: transparent; }
-.cd-grip-line { width: 40px; height: 4px; border-radius: 2px; background: var(--fg-4); opacity: .6; }
-.cd-grip:focus-visible .cd-grip-line { background: var(--accent); opacity: 1; }
 .cd-pop.is-sheet .cd-pop-head { touch-action: none; padding-top: 0; }
 /* A part's templates, at the top of its options. */
 .cd-templates { display: grid; gap: 6px; padding: 2px 16px 10px; border-bottom: var(--border-width) solid var(--border); }
@@ -355,7 +348,8 @@ span.cd-ask-summary { display: inline-flex; align-items: center; max-width: 100%
 /* Beside the sample the options are a column; on a phone, a sheet. */
 .cd-pop:not(.is-sheet) { position: sticky; top: 12px; z-index: 1; width: auto; box-shadow: none; }
 .cd-pop .cd-pop-head { align-items: center; padding: 10px 12px 8px 16px; }
-.cd-pop.is-sheet .cd-pop-head { min-height: 40px; padding-block: 0; }
+/* Its line starts under the handle's bar, in the handle's strip. */
+.cd-pop.is-sheet .cd-pop-head { min-height: 40px; margin-top: -6px; padding-block: 0; }
 .cd-pop-titles .cd-heading { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A disabled field takes no click of its own: let the press reach the panel it sits in. */
 .cd-host :disabled { pointer-events: none; }

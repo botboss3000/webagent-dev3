@@ -26,6 +26,49 @@
   --shelf-y: 100%;
 }
 
+/* A bottom shelf's own look: round at the top, a soft shadow and no border. `:where` keeps it a default that
+   a caller's class can change; inside a chat it takes the chat's panel colour and corners. */
+:where(.shelf[data-shelf-side="bottom"]) {
+  box-sizing: border-box;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border: 0;
+  border-radius: var(--ap-misc-radius, 20px) var(--ap-misc-radius, 20px) 0 0;
+  background: var(--ap-misc-fill, var(--bg-elev, var(--bg-0)));
+  color: var(--fg-1);
+  box-shadow: 0 -8px 28px rgba(var(--shadow-rgb, 0, 0, 0), 0.18);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Its handle, `<… class="shelf-grip"><span></span></…>`: a short bar centred in a strip tall enough to catch a thumb. */
+.shelf-grip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+
+.shelf-grip > span {
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fg-3);
+  opacity: 0.45;
+}
+
+.shelf-grip:focus-visible > span {
+  background: var(--accent);
+  opacity: 1;
+}
+
 .shelf.is-open {
   --shelf-x: 0;
   --shelf-y: 0;

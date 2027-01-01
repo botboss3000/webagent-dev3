@@ -105,6 +105,7 @@ try{
   if(touch){
    await still(pop);const [sheetBox,title,pill]=[await pop.boundingBox(),await pop.locator('.cd-heading').boundingBox(),await page.locator('.save-pill').boundingBox()];
    assert.ok(sheetBox.height<=70,'one line tall: '+sheetBox.height);
+   assert.equal(await pop.evaluate(n=>getComputedStyle(n).borderTopWidth),'0px','the shared shelf draws no border');
    assert.ok(pill.y>=sheetBox.y&&pill.x>=title.x+title.width,'the pill stands beside the heading');
    assert.ok(Math.abs(pill.y+pill.height/2-title.y-title.height/2)<2,'on one line with it');
    // A tap on the heading opens it, as the handle does.

@@ -1723,10 +1723,10 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         head.addEventListener('click', event => { if (sheet() && folded && !dragMoved && !event.target.closest('button')) snap(lowHeight()); });
         if (api.current) drawComposer(part, sub, name);
         const modes = hasContent(api.current?.part) && part !== 'sessions' && !control ? modeSwitch(MODE_NAMES[api.current.part]) : null;
-        const grip = node('button', 'cd-grip');
+        const grip = node('button', 'shelf-grip cd-grip');
         grip.type = 'button';
         grip.setAttribute('aria-label', 'Make the options taller or shorter');
-        grip.append(node('span', 'cd-grip-line'));
+        grip.append(node('span'));
         grip.addEventListener('click', () => { if (dragMoved) return; snap(folded || panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
         api.showButtons();
         const listing = !layingOut && api.current && api.mode === 'content';
@@ -1866,7 +1866,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       api.close();
     });
     let settleTimer = 0;
-    const FOLDED = 68; // the handle (22) and the heading's line (40), with 6 under it
+    const FOLDED = 68; // the handle (28) and the heading's line (40) 6 into it, with 6 under it
     let folded = phone(); // the sheet closed to its title, as a phone's starts
     const attach = () => { if (!askBox.isConnected) { side.append(panel); document.body.append(askBox); dragOn(panel); } };
     // The card's own options; in the Widget layout also its window's.

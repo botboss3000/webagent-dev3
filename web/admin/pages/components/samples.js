@@ -350,7 +350,10 @@ const SPECIMENS = {
     return withChoices(body, [{ key: 'side', label: 'Side', options: [['left', 'Left'], ['right', 'Right'], ['bottom', 'Bottom']] }], (stage, { side }) => {
       const screen = node('div', 'g-frame g-shelf-stage');
       screen.append(pressable('Open the shelf', () => {
-        const panel = node('div', 'card g-shelf-panel');
+        // From the bottom it shows the shelf's own look and handle.
+        const sheet = side === 'bottom';
+        const panel = node('div', sheet ? 'g-shelf-sheet' : 'card g-shelf-panel');
+        if (sheet) { const grip = node('div', 'shelf-grip'); grip.append(node('span')); panel.append(grip); }
         const backdrop = node('div', 'g-shelf-backdrop');
         const shelf = createShelf({ side, panel, backdrop });
         backdrop.addEventListener('click', () => shelf.close());

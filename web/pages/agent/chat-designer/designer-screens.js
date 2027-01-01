@@ -118,10 +118,11 @@ function chatOptions({options = []}, sheet) {
   }
   if (!options.length) view.append(node('p', 'ac-hint cd-screen-empty', 'No rows: the button opens nothing.'));
   panel.append(view);
-  const box = node('div', sheet ? 'chat-options-sheet is-contained' : 'popover is-open');
+  const box = node('div', sheet ? 'chat-options-sheet shelf is-contained is-open' : 'popover is-open');
   box.dataset.screenBody = '';
   if (sheet) {
-    const grip = node('div', 'chat-options-sheet-grip');
+    box.dataset.shelfSide = 'bottom';
+    const grip = node('div', 'shelf-grip');
     grip.append(node('span'));
     const body = node('div', 'chat-options-sheet-body');
     body.dataset.screenScroll = '';

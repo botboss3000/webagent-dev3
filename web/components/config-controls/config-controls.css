@@ -17,21 +17,25 @@ button, input, select, textarea, label, summary, a, [role="button"], [role="tab"
    Markup: <input|select|textarea class="ac-input">. Sizes: `ac-input-sm`, and `ac-input-lg` (44px tall,
    16px text, so a phone does not zoom in) for a form that stands alone: a dialog, a question, a panel.
    A surface with its own look sets these on itself and never draws a field of its own:
-   --field-bg, --field-border, --field-radius, --field-area-h (least height of a multi-line field). */
-.ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--field-bg, var(--bg-base, var(--bg-0))); border: var(--border-width) solid var(--field-border, var(--border)); border-radius: var(--field-radius, 6px); color: var(--fg-1); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
-.ac-input:focus { outline: none; border-color: var(--accent); }
+   --field-bg, --field-border, --field-radius, --field-area-h (least height of a multi-line field), and
+   --field-focus, the line of a field in use. */
+.ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--field-bg, var(--bg-base, var(--bg-0))); border: var(--border-width) solid var(--field-border, var(--border)); border-radius: var(--field-radius, 6px); color: var(--fg-1); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s, background-color 0.15s; }
+.ac-input:focus { outline: none; border-color: var(--field-focus, var(--accent)); }
 .ac-input-sm { padding: 0 9px; font-size: 12px; }
 .ac-input-lg { height: 44px; margin-block: 0; font-size: 16px; }
 :where(textarea).ac-input { height: auto; min-height: var(--field-area-h, 60px); padding-block: 8px; line-height: 1.45; resize: vertical; }
 .ac-input:disabled { opacity: .6; cursor: not-allowed; }
 body.light-mode .ac-input { background: var(--field-bg, var(--bg-1)); border-color: var(--field-border, var(--border-strong)); }
-body.light-mode .ac-input:focus { border-color: var(--brand); }
+body.light-mode .ac-input:focus { border-color: var(--field-focus, var(--brand)); }
 
 /* A text to copy, such as an address: the same box around words that can't be typed over; it wraps. */
 .ac-input-text { display: block; min-width: 0; height: auto; min-height: var(--ctl-field-h); margin-block: 0; padding-block: calc((var(--ctl-field-h) - 18px) / 2); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; user-select: all; }
 /* The fields of a setting row and a text to copy have one look: a filled box with small corners and no line around
-   it (a field in use still gets its line). In a chat's panel they take that panel's fill. */
-.ac-input-text, div:is(.cfr-row, .ac-config-row) { --field-bg: var(--panel-well, var(--bg-tint)); --field-border: transparent; --field-radius: 6px; }
+   it. A field in use, and the list it opens (select-list.js), takes a stronger fill (--field-lit) instead of a line.
+   In a chat's panel they take that panel's fill. */
+.ac-input-text, div:is(.cfr-row, .ac-config-row) { --field-bg: var(--panel-well, var(--bg-tint)); --field-border: transparent; --field-focus: transparent; --field-radius: 6px;
+  --field-lit: color-mix(in oklab, var(--fg-1) 10%, var(--panel-well, var(--bg-tint))); }
+div:is(.cfr-row, .ac-config-row) .ac-input:is(:focus, [data-open]):not(.ctl-state) { --field-bg: var(--field-lit); }
 
 /* The list a dropdown opens is web/components/select-list. */
 .ctl-select { cursor: pointer; }
@@ -42,9 +46,9 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 .ac-input.ctl-state[data-tone="request"] { --state: #f97316; }
 body.light-mode .ac-input.ctl-state[data-tone="request"] { --state: #ea580c; }
 .ac-input.ctl-state[data-tone="loaded"] { --state: var(--success); }
-.ac-input.ctl-state:is(:hover:not(:disabled), [aria-expanded="true"]) { --field-border: var(--state); }
+.ac-input.ctl-state:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) { --field-bg: color-mix(in oklab, var(--state) 26%, transparent); }
 /* One that can't be changed has no arrow. */
-.ac-input.ctl-state:is(span, :disabled) { --field-border: transparent; cursor: default; }
+.ac-input.ctl-state:is(span, :disabled) { cursor: default; }
 .ac-input.ctl-state:disabled > svg { display: none; }
 
 /* ── Number stepper: a back and forward arrow inside the field, the value centred between ── */

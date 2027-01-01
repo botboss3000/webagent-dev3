@@ -68,8 +68,9 @@ the same colour. On a phone, the session shelf and the sidebar drawer use one sh
 (`web/components/shelf/shelf.js` and `shelf.css`): the panel slides in from its left or right
 edge while its backdrop fades, and slides back out before the persistent sidebar returns to
 its home slot or the one-shot session shelf is removed; reduced motion keeps both immediate.
-The shelf also comes from the bottom edge (`side: 'bottom'`), which the Chat designer's phone
-sheet uses; the edge-swipe helper only follows sideways swipes, so a bottom shelf's caller handles
+The shelf also comes from the bottom edge (`side: 'bottom'`), which the chat's own
+options and the Chat designer's phone sheet use. Its look and handle (`.shelf-grip`) are the shelf's: round at the top, a soft
+shadow and no border; the edge-swipe helper only follows sideways swipes, so a bottom shelf's caller handles
 its own up-and-down swipe.
 Both open inside whichever card is on stage — the content panel, or the shown agent's chat card
 — so that card's own corners, border and clip frame them; the chat card's geometry comes from
