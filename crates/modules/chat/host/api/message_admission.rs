@@ -245,8 +245,9 @@ pub(crate) async fn send_message(
     send_message_from(app, id, body, None).await
 }
 /// [`send_message`] for a message the app writes itself (an auditor's or Steward's assignment, an
-/// auditor's message to a builder): never a stop command, and the secret guard, which is for what
-/// people and outside agents send, does not check it. No route a client calls may use it.
+/// auditor's message to a builder, the request for a performance summary): never a stop command, and
+/// the secret guard, which is for what people and outside agents send, does not check it. Never pass
+/// it text a client sent.
 pub(crate) async fn send_app_message(
     app: App,
     id: String,

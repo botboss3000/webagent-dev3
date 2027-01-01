@@ -349,8 +349,8 @@ chat with the pre-build auditor's agent (else the report-only auditor, which onl
 file names; `summary_agent` in `performance.rs`) whose
 one message carries the metrics and asks for a plain summary that uses only those numbers
 and ends with at most three changes to make. The chat is keyed by the metrics digest, so
-unchanged numbers reuse it. The report-only totals are left out of its text, because the
-digest does not cover them. The broker records it (`summary_record`, table
+unchanged numbers reuse it. The report-only totals and the time of the metrics are left out of its text,
+because the digest does not cover them. The broker records it (`summary_record`, table
 `tracker_summaries`) and the page shows its latest reply.
 
 The snapshot also holds `pipeline` inside the digest: send-backs, blocking findings, disputes by result

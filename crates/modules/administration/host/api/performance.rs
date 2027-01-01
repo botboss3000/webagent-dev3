@@ -138,12 +138,7 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
     if let Some(audits) = snapshot["audits"].as_array_mut() {
         audits.truncate(SUMMARY_AUDITS);
     }
-    // `report_only` is outside the digest, so a reused summary chat would quote old numbers.
-    for key in ["summary", "auditor_agents", "report_only"] {
-        if let Some(object) = snapshot.as_object_mut() {
-            object.remove(key);
-        }
-    }
+    only_digested(&mut snapshot);
     let created = crate::api::chat_sessions::create_session(
         State(app.clone()),
         Json(json!({
@@ -162,7 +157,7 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
             )
         })?
         .to_owned();
-    let (_status, _reply) = crate::api::message_admission::send_message(
+    let (_status, _reply) = crate::api::message_admission::send_app_message(
         app.clone(),
         sid.clone(),
         json!({
@@ -180,6 +175,16 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
     Ok(Json(
         json!({"session_id": sid, "summary": recorded["summary"]}),
     ))
+}
+
+/// Leaves out what the digest does not cover. `report_only`: a reused summary chat would quote old
+/// numbers. `generated_at`: the same numbers must give the same message, or the chat refuses it.
+fn only_digested(snapshot: &mut Value) {
+    if let Some(object) = snapshot.as_object_mut() {
+        for key in ["summary", "auditor_agents", "report_only", "generated_at"] {
+            object.remove(key);
+        }
+    }
 }
 
 /// The summary chat's one message: what to write, and the numbers it may use.
@@ -238,5 +243,15 @@ mod tests {
         assert!(text.contains("last 7 days"));
         assert!(text.contains("\"audits\": 3"));
         assert!(text.contains("do not call tools"));
+    }
+
+    #[test]
+    fn unchanged_numbers_give_the_same_summary_request() {
+        let request = |at: u64| {
+            let mut snapshot = json!({"totals": {"audits": 3}, "generated_at": at});
+            only_digested(&mut snapshot);
+            summary_request(7, &snapshot)
+        };
+        assert_eq!(request(1), request(2));
     }
 }

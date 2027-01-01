@@ -26,8 +26,10 @@ Every text a person sends an agent through the chat's send path (`send_message_f
 
 A text without a match costs no extra lookup. A `/compact` focus is not checked.
 Messages the app writes itself are not checked either: the Build Auditor's and Broker Steward's
-assignments and an auditor's message to a builder go through `send_app_message`, which no client
-route calls. They may quote code that looks like a written-out password.
+assignments, an auditor's message to a builder and the request for the Performance tracker's written
+summary go through `send_app_message`, which never carries text a client sent. The only route that
+calls it is the administrators' **Write summary**. These messages may quote code or task titles that
+look like a written-out password.
 
 ## The checks
 
