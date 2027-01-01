@@ -190,7 +190,7 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   whether it counts app-wide, the result, the created guest's id, and keyed lookup values (HMAC
   under the installation's lookup key, `address_lookup.rs`) of the address group, its network and
   the browser id, which the caps and pattern views count without decrypting.
-- **Sealed detail** (table `guest_details`, written right after its entry; entries made before that table
+- **Sealed detail** (table `guest_details` in the accounts' own file, [account-databases.md](account-databases.md), written right after its entry; entries made before that table
   existed hold it themselves, and an entry without detail still counts toward every cap): the address group (IPv4 address or IPv6 /64), its network (IPv4 /24, IPv6
   /48), app, widget or outside agent, the widget's website, the browser id, `user-agent`, `sec-ch-ua-platform`,
   `sec-ch-ua-mobile`, `accept-language`, `referer` and `origin` (each cut to a fixed length), and,

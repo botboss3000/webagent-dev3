@@ -21,9 +21,8 @@ use webagent_storage::accounts_cipher::AccountsCipher;
 use webagent_storage::codec::Codec;
 use webagent_storage::pool::{close_pool, connect_pool, APP_ACCOUNTS_DATABASE};
 
-/// Whether a start moves accounts that are still in the application database. Off: the move
-/// waits for a release of its own.
-pub const MOVE_AT_START: bool = false;
+/// Whether a start moves accounts that are still in the application database.
+pub const MOVE_AT_START: bool = true;
 
 /// Held while the place of the accounts is looked at or changed.
 const MOVE_LOCK: &str = "user_accounts/move.lock";

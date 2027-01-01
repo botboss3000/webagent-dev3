@@ -1,16 +1,15 @@
 ---
-status: wip
+status: living
 covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
-summary: Where the account records are stored: in app.db today, planned in a file of their own with its own key; the index, the one-time move, what every start checks, and the command that copies them back
+summary: Where the account records are stored: in a file of their own with its own key; the index, the one-time move, what every start checks, and the command that copies them back
 ---
 
 # Account databases
 
-All accounts belong to one group, `app_accounts`. **Today its records are in `db/app.db`.** The code
-that gives them their own file is in the app but switched off (`MOVE_AT_START` in
-`crates/modules/accounts/host/src/place.rs`). Everything below about the own file is **Planned**
-until a release switches it on. In force already: the index, the separate connection
-(`StoreCore::accounts_pool`), the lock files, and that every start reads the marker.
+All accounts belong to one group, `app_accounts`. **Its records are in a file of their own,
+`user_accounts/app_accounts/app_accounts.db`.** An installation that still has them in `db/app.db` moves them
+once, at its next start (`MOVE_AT_START` in `crates/modules/accounts/host/src/place.rs`). Every start reads the
+marker in `db/app.db`, which decides where the accounts are; they have a connection of their own (`StoreCore::accounts_pool`).
 
 ## The two files
 
@@ -34,7 +33,7 @@ for each side. A missing installation key is never replaced while this file exis
 **Index.** `account_index` is written after an account is made and cleared after it is deleted, each
 in its own transaction. Every start adds missing entries. Nothing decides access by it today.
 
-## The move (Planned)
+## The move
 
 It runs once, at a start, while the start holds `user_accounts/move.lock`. Every start takes that lock
 before it opens `app.db` and keeps it until it knows where the accounts are, because step 2 holds `app.db`
@@ -57,14 +56,10 @@ for it up to 60 seconds, then ends and has to be started again. `--recover-admin
    commit. **This commit is the turning point.**
 
 An unknown `docs` key that starts with `auth:` but is no sign-in record (`auth:` and 64 hexadecimal
-digits) also stops the move, and its form is named, never the key. Every start before the move counts
-such keys in the log. The web program also reads every account record once after it has started and
-logs, as numbers per table, how many there are and how many the move could not open (`Account records
-looked through for the move`). When that is none and no such key is there, it copies and compares the
-accounts as steps 2 and 3 do, but into a database in memory that is then dropped, and logs `Trial copy
-of the accounts for the move: ok`, or the reason why the move would stop. Both only read `app.db`, others write
-on meanwhile, and no file is made. The trial does not cover the disk space, whether other programs run, and
-steps 4 and 5. `--accounts-check` lists, for the state folder it runs on, the rows
+digits) also stops the move, and its form is named, never the key. A look before the move, by the web program
+once it serves, is still in the code: it counts the records the move could not open and makes a trial copy in
+memory. It never runs now, because a start either moves the accounts first or ends. It was made for the
+release before the switch. `--accounts-check` lists, for the state folder it runs on, the rows
 per table, how many cannot be opened, such keys, and the kinds of events without a chat that would stay
 in `app.db` (`events_that_stay`): none of them may be about an account. It changes no record, but SQLite may leave files
 beside `app.db`: run it on a copy of a backup. After the move those rows are old: it

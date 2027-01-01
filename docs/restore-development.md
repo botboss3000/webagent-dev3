@@ -57,7 +57,7 @@ A backup brings back connections of outside agents that people had cancelled, th
 and pages that were used; this ends them all, and the app stops their work within a few minutes of its
 start. People connect their outside agents again (docs/outside-agents.md). A backup from before outside
 agents answers "no such table": nothing has to be ended then.
-Once the accounts have a file of their own, `db/app.db` and
+The accounts have a file of their own, so `db/app.db` and
 `user_accounts/app_accounts/app_accounts.db` are backed up and restored together: a start refuses
 one without the other (docs/account-databases.md).
 Cloudflare tunnel credentials and Tailscale enrollment are separate secrets.

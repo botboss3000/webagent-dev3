@@ -341,7 +341,9 @@ and external network; they are not a per-session or hostile-code sandbox. The to
 no Docker socket, other v2 data, or production storage is mounted.
 
 Runtime records are encrypted using a v3-only local key under `v3/data`. The split
-databases are `db/app.db` for account, provider, policy and global control,
+databases are `db/app.db` for provider, policy and global control,
+`user_accounts/app_accounts/app_accounts.db` for the accounts
+and their sign-ins (docs/account-databases.md),
 `user_data/admin/admin.db` for sessions, runs, private interactions and public chat,
 and `agent_data/shared_default/shared_default.db` for the default agent model, instruction slots, and ability settings.
 The agent database uses v2-shaped agents, agent_connections, and agent_prompts
@@ -356,7 +358,8 @@ database remains on disk for rollback. Preserve the whole data directory,
 including its encryption key, for recovery. Do not inspect live session databases
 directly; use authenticated APIs.
 
-The app database also has explicit `user_accounts` and `user_profiles` tables.
+The accounts' own file has explicit `user_accounts` and `user_profiles` tables. An installation from before
+that file keeps the old rows in the app database, unread.
 On startup, v3 imports its existing admin login into those tables without changing
 the password hash or current sign-in generation. First-run setup creates the
 account and profile together. Authentication reads the account table, while
@@ -366,8 +369,8 @@ additional users and device records are not enabled yet. This does not copy
 accounts or credentials from v2.
 The header account panel can update the username and display name, choose a
 1, 7, 30, or 90 day duration for new sign-ins, and list or revoke browser
-sign-ins. Auth session documents and the duration policy live encrypted in the
-app database. The panel does not yet manage machine/device configuration.
+sign-ins. Auth session documents live encrypted in the accounts' own file,
+the duration policy in the app database. The panel does not yet manage machine/device configuration.
 Password changes verify the current password, rotate the account generation,
 and revoke existing sign-ins.
 
@@ -769,7 +772,7 @@ Reconfiguration resets this shared cache for existing and future handles. Runtim
 user. There is no document cache: the old one never stored anything and is now an empty no-op,
 so `document_budget_bytes` has no effect. API and loop processes have separate caches; pools, live request copies,
 streaming buffers and allocator overhead are outside these limits. Independent Store roots
-also have independent budgets. The application database (`app.db`) has up to 8 connections, keeps one open and closes idle ones after 60 seconds; user and agent databases have up to 4 and close idle ones after 5 seconds, because scans visit every account and each connection holds a thread. At 64 registered user handles, idle entries are pruned; active handles retain their shared synchronization gate. This is not a hard cap on active users or all process memory.
+also have independent budgets. The application database (`app.db`) has up to 8 connections, keeps one open and closes idle ones after 60 seconds, and so does the accounts' own file; user and agent databases have up to 4 and close idle ones after 5 seconds, because scans visit every account and each connection holds a thread. At 64 registered user handles, idle entries are pruned; active handles retain their shared synchronization gate. This is not a hard cap on active users or all process memory.
 
 Rollout requires a rebuilt API and loop using the same format. Older binaries cannot hydrate
 split run records: stop old writers before rollout and back up the state root. Do not downgrade

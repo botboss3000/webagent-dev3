@@ -47,7 +47,7 @@ other writer of these tables or a `DROP TRIGGER rev_*`):
 
 | Part | Counter or value read | Where | What moves it |
 | --- | --- | --- | --- |
-| accounts | caller's and owner's (`account_instance`, `auth_epoch`), owner id | `app.db` `user_accounts`, `account_instance`, `agent_directory` | every account row write in `accounts/src/account_rows.rs` raises `auth_epoch` in the same statement (`update` of the record: status, tier, profile; `set_email`; `set_second_factor`; `start_widget_trial`); `account_instance` is replaced by triggers on every insert or id change of the account row, so a re-created account reads as new |
+| accounts | caller's and owner's (`account_instance`, `auth_epoch`), owner id | `user_accounts`, `account_instance` in the accounts' own file, `agent_directory` in `app.db` | every account row write in `accounts/src/account_rows.rs` raises `auth_epoch` in the same statement (`update` of the record: status, tier, profile; `set_email`; `set_second_factor`; `start_widget_trial`); `account_instance` is replaced by triggers on every insert or id change of the account row, so a re-created account reads as new |
 | agent | (`agent_instance`, `agent_epoch`) | agent database | triggers on `agents` (metadata: owner, levels, modes, abilities, permissions; status, model), `agent_memberships`, `agent_connections`, and the `main_chat` document |
 | session_mode | `session_revisions.mode` | account database | triggers on `docs` keys `session_mode:<sid>` |
 | session_abilities | `session_revisions.abilities` | account database | triggers on `docs` keys `session_ability_state:<sid>` |
