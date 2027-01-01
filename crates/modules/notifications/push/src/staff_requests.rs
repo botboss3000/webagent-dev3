@@ -10,6 +10,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_chat_host_storage::help_alerts::{agent_name, is_staff, waiting, Waiting};
 use webagent_host_core::{now, Api, ApiError};
+use webagent_notifications::choices::{self, Choices, HELP};
 use webagent_notifications::help_alerts::{count_for_user, for_user, HelpAlert};
 use webagent_storage_host::StorageStore;
 
@@ -23,10 +24,11 @@ pub(crate) async fn list(Extension(app): Extension<App>) -> Api {
 pub(crate) async fn list_in(store: &StorageStore, identity: Option<&Identity>) -> Api {
     let user = own_sign_in(identity)?;
     let alerts = for_user(&store.app_pool, user, ROWS).await?;
+    let (choices, _) = choices::read(&store.app_pool, user).await?;
     let mut hidden = 0;
     let mut requests = Vec::new();
     for alert in &alerts {
-        match row(store, user, alert).await {
+        match row(store, user, alert, &choices).await {
             Ok(Some(row)) => requests.push(row),
             Ok(None) => hidden += 1,
             Err(error) => {
@@ -46,9 +48,10 @@ pub(crate) async fn count_in(
     identity: Option<&Identity>,
 ) -> Result<i64, ApiError> {
     let user = own_sign_in(identity)?;
+    let (choices, _) = choices::read(&store.app_pool, user).await?;
     let mut hidden = 0;
     for alert in &for_user(&store.app_pool, user, ROWS).await? {
-        match waits_for(store, user, alert).await {
+        match waits_for(store, user, alert, &choices).await {
             Ok(Some(_)) => {}
             Ok(None) => hidden += 1,
             Err(error) => {
@@ -60,7 +63,7 @@ pub(crate) async fn count_in(
     Ok((count_for_user(&store.app_pool, user).await? - hidden).max(0))
 }
 
-fn own_sign_in(identity: Option<&Identity>) -> Result<&str, ApiError> {
+pub(crate) fn own_sign_in(identity: Option<&Identity>) -> Result<&str, ApiError> {
     let refused = |status, text: &str| Err(ApiError(status, text.into()));
     let Some(identity) = identity else {
         return refused(StatusCode::UNAUTHORIZED, "Sign in required");
@@ -76,11 +79,12 @@ fn unreadable(error: &anyhow::Error, alert: &HelpAlert) {
     tracing::warn!(%error, chat = %alert.session_id, "A help request could not be read");
 }
 
-/// The request behind `alert` while it still waits for `user`.
+/// The request behind `alert` while it still waits for `user`, who wants to hear of it.
 async fn waits_for(
     store: &StorageStore,
     user: &str,
     alert: &HelpAlert,
+    choices: &Choices,
 ) -> anyhow::Result<Option<Waiting>> {
     let request = waiting(
         store,
@@ -93,13 +97,20 @@ async fn waits_for(
     let Some(open) = request.filter(|open| open.may_join && !open.ran_out) else {
         return Ok(None);
     };
-    Ok(is_staff(store, user, &open.agent_id).await?.then_some(open))
+    let wanted =
+        choices.page(HELP, Some(&open.agent_id)) && is_staff(store, user, &open.agent_id).await?;
+    Ok(wanted.then_some(open))
 }
 
 /// One request as staff see it before joining: who waits, since when and why, no title or text.
 /// `None` when it no longer waits for them.
-async fn row(store: &StorageStore, user: &str, alert: &HelpAlert) -> anyhow::Result<Option<Value>> {
-    let Some(open) = waits_for(store, user, alert).await? else {
+async fn row(
+    store: &StorageStore,
+    user: &str,
+    alert: &HelpAlert,
+    choices: &Choices,
+) -> anyhow::Result<Option<Value>> {
+    let Some(open) = waits_for(store, user, alert, choices).await? else {
         return Ok(None);
     };
     let profile = store.user_profile(&alert.owner_id).await?;

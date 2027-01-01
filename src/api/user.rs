@@ -923,12 +923,14 @@ async fn storage_policy_put(Extension(app): Extension<App>, Json(body): Json<Val
         .await
         .into_response()
 }
-/// The caller's own app notifications.
-async fn notices(Extension(app): Extension<App>) -> Response {
-    match app.store.notices().await {
-        Ok(page) => Json(page).into_response(),
-        Err(error) => crate::ApiError::from(error).into_response(),
-    }
+/// The caller's own app notifications, without the types they keep off the page.
+async fn notices(Extension(app): Extension<App>) -> crate::Api {
+    let mut page = app.store.notices().await?;
+    let pool = &app.store.0.core.app_pool;
+    let (choices, _) =
+        webagent_notifications::choices::read(pool, app.store.current_user_id()).await?;
+    choices.keep_notices(&mut page);
+    Ok(Json(page))
 }
 /// Mark one notification (`{"id": n}`) or all (`{}`) read.
 async fn notices_read(Extension(app): Extension<App>, Json(body): Json<Value>) -> Response {

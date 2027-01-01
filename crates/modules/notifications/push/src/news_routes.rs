@@ -1,0 +1,152 @@
+//! The routes of the Notifications page about agents (docs/agent-notifications.md): what agents did,
+//! and what the person wants to hear about. Only a person's own sign-in, and only their own rows.
+use crate::staff_requests::own_sign_in;
+use axum::extract::Query;
+use axum::{Extension, Json};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use webagent_access::identity::Identity;
+use webagent_app_state::App;
+use webagent_chat_host_storage::help_alerts::agent_name;
+use webagent_host_core::{bad, conflict, now, Api, ApiError};
+use webagent_notifications::agent_news::{self, Filter, Which};
+use webagent_notifications::choices::{self, Choices};
+use webagent_store_host::Store;
+
+/// Entries one answer holds.
+const ROWS: i64 = 50;
+
+/// The address's `before`, `agent`, `type` and `unread=1`.
+fn filter(asked: &HashMap<String, String>) -> Result<Filter<'_>, ApiError> {
+    let before = asked
+        .get("before")
+        .map(|id| id.parse().map_err(|_| bad("Invalid notification")))
+        .transpose()?;
+    Ok(Filter {
+        before,
+        agent: asked.get("agent").map(String::as_str),
+        kind: asked.get("type").map(String::as_str),
+        unread: asked.get("unread").is_some_and(|value| value == "1"),
+    })
+}
+
+fn at() -> i64 {
+    i64::try_from(now()).unwrap_or(i64::MAX)
+}
+
+pub(crate) async fn list(
+    Extension(app): Extension<App>,
+    Query(asked): Query<HashMap<String, String>>,
+) -> Api {
+    list_in(&app.store, app.identity.as_deref(), &asked).await
+}
+
+/// `next` is the id to ask `before` for older entries, null at the end. An entry about a chat the
+/// person can no longer see is removed instead of shown.
+async fn list_in(
+    store: &Store,
+    identity: Option<&Identity>,
+    asked: &HashMap<String, String>,
+) -> Api {
+    let user = own_sign_in(identity)?;
+    let filter = filter(asked)?;
+    let pool = &store.0.core.app_pool;
+    agent_news::mark_looked(pool, user, at()).await?;
+    let entries = agent_news::list(pool, user, filter, ROWS).await?;
+    let full = i64::try_from(entries.len()).is_ok_and(|count| count == ROWS);
+    let next = entries.last().filter(|_| full).map(|entry| entry.id);
+    let mut reach: HashMap<String, bool> = HashMap::new();
+    let mut names: HashMap<String, Option<String>> = HashMap::new();
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if !reach.contains_key(&entry.session_id) {
+            let access =
+                webagent_app_chat_access::resolve_store(store, &entry.session_id, user).await;
+            let seen = match &access {
+                Ok(_) => true,
+                Err(error) if webagent_app_chat_access::is_refusal(error) => {
+                    agent_news::lost_chat(pool, user, &entry.session_id).await?;
+                    false
+                }
+                // Not readable just now: left out of this answer only.
+                Err(_) => false,
+            };
+            reach.insert(entry.session_id.clone(), seen);
+        }
+        if !reach[&entry.session_id] {
+            continue;
+        }
+        if !names.contains_key(&entry.agent_id) {
+            let name = agent_name(&store.0, &entry.agent_id).await.ok();
+            names.insert(entry.agent_id.clone(), name);
+        }
+        let Ok(body) = store.0.core.unseal(&entry.body) else {
+            continue;
+        };
+        rows.push(json!({
+            "id": entry.id, "type": entry.kind, "session_id": entry.session_id,
+            "agent": {"id": entry.agent_id, "name": names[&entry.agent_id]},
+            "title": body["title"], "text": body["text"], "severity": body["severity"],
+            "created_at": entry.event_at, "read_at": entry.read_at,
+        }));
+    }
+    let unread = agent_news::unread(pool, user).await?;
+    Ok(Json(
+        json!({"entries": rows, "next": next, "unread": unread}),
+    ))
+}
+
+/// Marks one entry (`{"id": n}`), an agent's (`{"agent": id}`) or all (`{}`) as read.
+pub(crate) async fn read(Extension(app): Extension<App>, Json(body): Json<Value>) -> Api {
+    read_in(&app.store, app.identity.as_deref(), &body).await
+}
+
+async fn read_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Api {
+    let user = own_sign_in(identity)?;
+    let which = match (&body["id"], &body["agent"]) {
+        (Value::Null, Value::Null) => Which::All,
+        (Value::Null, Value::String(agent)) => Which::Agent(agent),
+        (id, Value::Null) => Which::One(id.as_i64().ok_or_else(|| bad("Invalid notification"))?),
+        _ => return Err(bad("Name an id or an agent")),
+    };
+    let marked = agent_news::mark_read(&store.0.core.app_pool, user, which, at()).await?;
+    Ok(Json(json!({"marked": marked})))
+}
+
+pub(crate) async fn choices(Extension(app): Extension<App>) -> Api {
+    choices_in(&app.store, app.identity.as_deref()).await
+}
+
+async fn choices_in(store: &Store, identity: Option<&Identity>) -> Api {
+    let user = own_sign_in(identity)?;
+    let (choices, revision) = choices::read(&store.0.core.app_pool, user).await?;
+    Ok(Json(answer(&choices, revision)))
+}
+
+fn answer(choices: &Choices, revision: i64) -> Value {
+    let mut answer = choices.view();
+    answer["revision"] = json!(revision);
+    answer["known"] = choices::types_view();
+    answer
+}
+
+/// Saves `{"revision", "types", "agents"}` over the revision it was read at.
+pub(crate) async fn save(Extension(app): Extension<App>, Json(body): Json<Value>) -> Api {
+    save_in(&app.store, app.identity.as_deref(), &body).await
+}
+
+async fn save_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Api {
+    let user = own_sign_in(identity)?;
+    let over = body["revision"]
+        .as_i64()
+        .ok_or_else(|| bad("revision is required"))?;
+    let choices = Choices::parse(body).map_err(|error| bad(&error.to_string()))?;
+    let saved = choices::write(&store.0.core.app_pool, user, &choices, over).await?;
+    let revision =
+        saved.ok_or_else(|| conflict("These choices were changed elsewhere. Load them again."))?;
+    Ok(Json(answer(&choices, revision)))
+}
+
+#[cfg(test)]
+#[path = "news_routes_tests.rs"]
+mod tests;

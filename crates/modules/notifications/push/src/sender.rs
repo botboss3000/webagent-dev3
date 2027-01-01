@@ -28,6 +28,7 @@ use webagent_host_core::StoreCore;
 use webagent_models::catalog_switch::{
     self, payer_reader, stored_reason, CatalogReason, Reader, Stage,
 };
+use webagent_notifications::choices;
 use webagent_notifications::push::decide::{self, Completed, Outcome, Started, Switch, Text, Wait};
 use webagent_notifications::push::events::{limit_group, run_event, Kind};
 use webagent_notifications::push::help;
@@ -38,6 +39,7 @@ use webagent_notifications::push::{presence, Audience, End, Settings};
 use webagent_notifications_host_storage::UserNotices;
 use webagent_storage_host::StorageStore;
 use webagent_store_host::store::StoreExt;
+use webagent_store_host::Store;
 
 /// The push services, one sending task each.
 const SERVICES: [&str; 4] = ["google", "mozilla", "apple", "microsoft"];
@@ -61,11 +63,13 @@ fn now() -> i64 {
     i64::try_from(webagent_host_core::now()).unwrap_or(i64::MAX)
 }
 
-/// Start the four service tasks and the hourly clean-up, beside the mail service.
+/// Start the four service tasks, the one that writes the Notifications page's entries and the
+/// hourly clean-up, beside the mail service.
 pub fn start(app: &App) {
     for service in SERVICES {
         tokio::spawn(serve(app.clone(), service));
     }
+    tokio::spawn(crate::news::serve(app.clone()));
     tokio::spawn(clean_up(app.clone()));
 }
 
@@ -206,9 +210,9 @@ enum Step {
 }
 
 /// A message ready to post, with the jobs it ends (more than one when grouped).
-struct Outgoing {
-    title: String,
-    body: String,
+pub(crate) struct Outgoing {
+    pub(crate) title: String,
+    pub(crate) body: String,
     chat: Option<String>,
     /// The app page a tap opens when it is about no chat.
     page: Option<String>,
@@ -344,7 +348,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         return Ok(Step::Drop("handled"));
     };
     // 6: the person may still see this chat as its owner or a participant.
-    let Some(facts) = chat_facts(app, job, &chat, &owner).await? else {
+    let Some(facts) = chat_facts(&app.store, job, &chat, &owner).await? else {
         return Ok(Step::Drop("no_access"));
     };
     // A chat left out of the chat list (`designer_hidden`, UNLISTED) never notifies.
@@ -423,7 +427,16 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         Switch::ModelProblem => switches.model_problem,
         Switch::Messages => switches.messages,
     };
-    if !on {
+    let agent = facts.session["agent_id"].as_str();
+    if !on
+        || !wanted(
+            core,
+            &job.person,
+            crate::news::type_of(kind, outcome),
+            agent,
+        )
+        .await?
+    {
         return Ok(Step::Drop("off"));
     }
     // 13: the hourly limit.
@@ -441,7 +454,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         jobs::set_needs_you(&core.app_pool, job).await?;
     }
     let mut outgoing = match kind {
-        Kind::Limited | Kind::Resumed => group(app, job, kind, &facts, now).await?,
+        Kind::Limited | Kind::Resumed => group(&app.store, job, kind, &facts, now).await?,
         _ => single(job, kind, outcome, reminder, &facts),
     };
     if let Some(Outcome::Scheduled { .. }) = outcome {
@@ -455,6 +468,12 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         outgoing.body = format!("{} {MORE}", outgoing.body);
     }
     Ok(Step::Send(outgoing))
+}
+
+/// Whether the person wants type `kind`, from `agent` when it comes from one, on their phone.
+async fn wanted(core: &StoreCore, person: &str, kind: &str, agent: Option<&str>) -> Result<bool> {
+    let (choices, _) = choices::read(&core.app_pool, person).await?;
+    Ok(choices.phone(kind, agent))
 }
 
 /// What checks 1 to 5 read about the device, the account, the sign-in and the server key.
@@ -561,7 +580,9 @@ async fn model_step(
     if active != 0 || outage_since != outage {
         return Ok(Step::Drop("handled"));
     }
-    if !device.switches.model_problem {
+    if !device.switches.model_problem
+        || !wanted(&storage.core, &job.person, choices::MODEL, None).await?
+    {
         return Ok(Step::Drop("off"));
     }
     let (every, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
@@ -611,7 +632,9 @@ async fn message_step(
     if !reaches {
         return Ok(Step::Drop("no_access"));
     }
-    if !device.switches.messages {
+    if !device.switches.messages
+        || !wanted(&storage.core, &job.person, choices::MESSAGE, None).await?
+    {
         return Ok(Step::Drop("off"));
     }
     let (every, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
@@ -682,7 +705,15 @@ async fn help_step(
     if let Wait::Until(at) = wait {
         return Ok(Step::Later(at));
     }
-    if !staff_only && !device.switches.needs_you {
+    if (!staff_only && !device.switches.needs_you)
+        || !wanted(
+            &storage.core,
+            &job.person,
+            choices::HELP,
+            Some(&waiting.agent_id),
+        )
+        .await?
+    {
         return Ok(Step::Drop("off"));
     }
     let (_, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
@@ -706,7 +737,7 @@ async fn help_step(
 /// and its owner is still `owner`; `Some(false)` for a chat that moved to another owner, or a
 /// refusal (access lost, staff who did not join); `None` for an error that is no refusal (a busy
 /// database), which is looked at again.
-fn may_see(access: Result<&str, &anyhow::Error>, owner: &str) -> Option<bool> {
+pub(crate) fn may_see(access: Result<&str, &anyhow::Error>, owner: &str) -> Option<bool> {
     match access {
         Ok(chat_owner) => Some(chat_owner == owner),
         Err(error) if webagent_app_chat_access::is_refusal(error) => Some(false),
@@ -715,7 +746,7 @@ fn may_see(access: Result<&str, &anyhow::Error>, owner: &str) -> Option<bool> {
 }
 
 /// A chat left out of the chat list: never a notification about it.
-fn unlisted(session: &Value) -> bool {
+pub(crate) fn unlisted(session: &Value) -> bool {
     !matches!(session["designer_hidden"], Value::Null | Value::Bool(false))
 }
 
@@ -746,15 +777,15 @@ fn device_step(job: &Job, device: &Device, now: i64) -> Step {
 }
 
 /// What the sender read about the chat and its run.
-struct ChatFacts {
-    session: Value,
-    run: Value,
-    title: String,
+pub(crate) struct ChatFacts {
+    pub(crate) session: Value,
+    pub(crate) run: Value,
+    pub(crate) title: String,
     helper: bool,
     /// The newest chat rows, oldest first.
     rows: Vec<Value>,
     /// When the person wrote their own messages among them.
-    own_messages: Vec<i64>,
+    pub(crate) own_messages: Vec<i64>,
     /// `message_meta:{run}` of the run.
     meta: Value,
     /// The run's error in the safe wording every chat reader sees (`run_view.public_error`).
@@ -763,8 +794,13 @@ struct ChatFacts {
 
 /// Check 6 and everything the later checks read: `None` when the person may no longer see
 /// the chat as its owner or a participant, or it moved to another owner.
-async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Option<ChatFacts>> {
-    let access = webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await;
+pub(crate) async fn chat_facts(
+    store: &Store,
+    job: &Job,
+    chat: &str,
+    owner: &str,
+) -> Result<Option<ChatFacts>> {
+    let access = webagent_app_chat_access::resolve_store(store, chat, &job.person).await;
     match may_see(access.as_ref().map(|a| a.owner_id.as_str()), owner) {
         Some(true) => {}
         Some(false) => return Ok(None),
@@ -775,7 +811,7 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
                 .unwrap_or_else(|| anyhow::anyhow!("Chat unavailable")))
         }
     }
-    let storage = app.store.0.for_user(owner).await?;
+    let storage = store.0.for_user(owner).await?;
     let Some(session) = storage.get(&format!("session:{chat}")).await? else {
         return Ok(None);
     };
@@ -824,7 +860,7 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
         .map(str::to_owned);
     // Somebody who sees the chat only from joining gets its replaced title, as in the app.
     let own_title = match &access {
-        Ok(access) => webagent_app_chat_access::replaced_title(&app.store, access).await?,
+        Ok(access) => webagent_app_chat_access::replaced_title(store, access).await?,
         Err(_) => None,
     }
     .unwrap_or_else(|| title_of(&session));
@@ -832,13 +868,13 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
     // otherwise the helper chat's own title alone.
     let mut title = own_title.clone();
     if let Some(parent) = &parent {
-        let reach = webagent_app_chat_access::resolve_store(&app.store, parent, &job.person).await;
+        let reach = webagent_app_chat_access::resolve_store(store, parent, &job.person).await;
         if may_see(reach.as_ref().map(|a| a.owner_id.as_str()), owner) == Some(true) {
             if let Some(main) = storage.get(&format!("session:{parent}")).await? {
                 if !unlisted(&main) {
                     let main_title = match &reach {
                         Ok(access) => {
-                            webagent_app_chat_access::replaced_title(&app.store, access).await?
+                            webagent_app_chat_access::replaced_title(store, access).await?
                         }
                         Err(_) => None,
                     }
@@ -870,7 +906,7 @@ fn title_of(session: &Value) -> String {
 }
 
 /// Check 7: the event is still true. Continued: the run still runs and no new wait began.
-fn still_true(kind: Kind, run: &Value, owner: &str, event_id: &str) -> bool {
+pub(crate) fn still_true(kind: Kind, run: &Value, owner: &str, event_id: &str) -> bool {
     if kind == Kind::Resumed {
         return matches!(run["status"].as_str(), Some("running" | "queued"))
             && run["limit_wait"].is_null()
@@ -899,7 +935,7 @@ fn reply<'a>(facts: &'a ChatFacts, run_id: Option<&str>) -> &'a str {
         .map_or("", row_text)
 }
 
-fn completed_facts<'a>(
+pub(crate) fn completed_facts<'a>(
     job: &Job,
     facts: &'a ChatFacts,
     now: i64,
@@ -940,7 +976,7 @@ fn completed_facts<'a>(
 }
 
 /// One notification about one run.
-fn single(
+pub(crate) fn single(
     job: &Job,
     kind: Kind,
     outcome: Option<Outcome>,
@@ -992,7 +1028,7 @@ fn single(
 const GROUP_MEMORY: i64 = 24 * 3600;
 
 /// What the person of a notification reads about a run that waits for its payer's balance.
-fn balance_sentence(run: &Value, reader: Reader) -> &'static str {
+pub(crate) fn balance_sentence(run: &Value, reader: Reader) -> &'static str {
     // Stored before the run said why: the plan is the only reason there was.
     let reason = stored_reason(&run["balance_wait"]["reason"]);
     let reason = reason.unwrap_or(CatalogReason::NotIncluded);
@@ -1001,16 +1037,34 @@ fn balance_sentence(run: &Value, reader: Reader) -> &'static str {
 }
 
 /// The grouped continued or limit notification: every waiting job of that group for the device,
-/// each checked, the chats the person sees now left out, one notification without sound.
-async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) -> Result<Outgoing> {
-    let pool = &app.store.core.app_pool;
+/// each checked, the chats the person sees now and those of agents they switched off left out, one
+/// notification without sound.
+async fn group(
+    store: &Store,
+    job: &Job,
+    kind: Kind,
+    facts: &ChatFacts,
+    now: i64,
+) -> Result<Outgoing> {
+    let pool = &store.core.app_pool;
+    let (choices, _) = choices::read(pool, &job.person).await?;
+    // Whether the notice may name another chat of the group: each has an agent of its own.
+    let names = |other: &Job, more: &ChatFacts, chat: &str, owner: &str| {
+        still_true(kind, &more.run, owner, &other.event_id)
+            && !unlisted(&more.session)
+            && choices.phone(
+                crate::news::type_of(kind, None),
+                more.session["agent_id"].as_str(),
+            )
+            && presence::last_look(&other.person, chat, now).is_none_or(|at| at < other.event_at)
+    };
     // Chats that continue by themselves, and chats that wait until someone continues them.
     let mut titles = Vec::new();
     let mut by_hand = Vec::new();
     // Chats that wait for their payer's balance are a group of their own, with their sentences.
     let balance = limit_group(&job.event_id) != "limit";
     let reader = if limit_group(&job.event_id) == "balance-owner" {
-        payer_reader(&app.store.access_repository(), &job.person).await?
+        payer_reader(&store.access_repository(), &job.person).await?
     } else {
         Reader::Other
     };
@@ -1035,16 +1089,11 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
         };
         let mut keep = false;
         // An error is not a refusal: that job stays waiting and is looked at again.
-        let Ok(found) = chat_facts(app, &other, &chat, &owner).await else {
+        let Ok(found) = chat_facts(store, &other, &chat, &owner).await else {
             continue;
         };
         if let Some(more) = found {
-            let seen = presence::last_look(&other.person, &chat, now)
-                .is_some_and(|at| at >= other.event_at);
-            if still_true(kind, &more.run, &owner, &other.event_id)
-                && !unlisted(&more.session)
-                && !seen
-            {
+            if names(&other, &more, &chat, &owner) {
                 place(more.title, &more.run, owner.as_str());
                 named.push(other.session_id.clone());
                 keep = true;
@@ -1061,13 +1110,8 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
         let (Some(chat), Some(owner)) = (sent.session_id.clone(), sent.owner_user.clone()) else {
             continue;
         };
-        if let Ok(Some(more)) = chat_facts(app, &sent, &chat, &owner).await {
-            let seen =
-                presence::last_look(&sent.person, &chat, now).is_some_and(|at| at >= sent.event_at);
-            if still_true(kind, &more.run, &owner, &sent.event_id)
-                && !unlisted(&more.session)
-                && !seen
-            {
+        if let Ok(Some(more)) = chat_facts(store, &sent, &chat, &owner).await {
+            if names(&sent, &more, &chat, &owner) {
                 place(more.title, &more.run, owner.as_str());
                 named.push(sent.session_id.clone());
             }
@@ -1119,7 +1163,7 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
 /// requested (`resume_limited_runs`, root `src/access_jobs.rs`), so a participant's run in
 /// someone else's shared chat stays paused until it is continued by hand. A provider's limit
 /// is retried by the engine whoever asked.
-fn continues(run: &Value, owner: &str) -> bool {
+pub(crate) fn continues(run: &Value, owner: &str) -> bool {
     let daily = run["error"]
         .as_str()
         .is_some_and(|error| error.starts_with("Daily usage limit reached"));
@@ -1370,6 +1414,12 @@ async fn clean_up(app: App) {
             () = tokio::time::sleep(Duration::from_secs(3600)) => {},
         }
         let storage: &StorageStore = &app.store.0;
+        if webagent_notifications::agent_news::clean_up(&storage.core.app_pool, now())
+            .await
+            .is_err()
+        {
+            tracing::warn!("agent news: the hourly clean-up was deferred");
+        }
         match clean_up_now(storage, now()).await {
             Ok(done) => {
                 for (person, id) in done.unused {

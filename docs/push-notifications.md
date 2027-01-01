@@ -9,7 +9,8 @@ covers: crates/modules/notifications/src/push/*, crates/modules/notifications/pu
 A person can turn on notifications from their chats on their own phones and computers: the
 browser's own push (Web Push), switched on per device, with no outside notification company.
 A notification shows the chat title, the event and the first line of the reply or question.
-Seven switches per device: needs your approval or an answer; failed or stopped; continued by
+A device gets only what the person's choices on the Notifications page send to their phone
+([agent-notifications.md](agent-notifications.md)). Seven switches per device: needs your approval or an answer; failed or stopped; continued by
 itself after a limit or missing credit; finished, for runs over a set length; reminders and
 scheduled tasks; model not working; messages.
 
@@ -136,8 +137,10 @@ takes an unknown kind for a message about the device; that release finds no even
 drops the job.
 
 **Staging.** `stage_run` calls `push::stage::stage` first, inside the run's own save
-transaction: no event (a JSON check, no SQL), the audience `off`, 9,000 or more staged rows,
-an emitted key or any error skips the push; a push never fails the save. The staged row holds
+transaction: no event (a JSON check, no SQL), 9,000 or more staged rows, an emitted key or any
+error skips the event; it never fails the save. The audience does not matter here, because the
+same row also becomes an entry on the Notifications page
+([agent-notifications.md](agent-notifications.md)). The staged row holds
 `{"v":1,"person":…}` and ids only. The relay's `commit` queues it with `jobs::enqueue` for each
 of the person's devices that is on and whose switch may want it (a completed run while any of
 its possible switches is on), in the transaction that raises the account's watermark, and it
@@ -153,8 +156,8 @@ one only as owner or Operator of that agent.
 
 **Staging.** `help_alerts::stage` writes one `push.help` row for each of them in the transaction
 that makes the request, with ids and times only (`{owner}:help:{request}:push:ask:{person}`); a
-hidden designer chat stages none. Unlike a run's event it is written also with the audience `off`,
-and an error fails the request, because the in-app alert is made from the same row. The relay
+hidden designer chat stages none. Like a run's event it is written also with the audience `off`,
+but an error fails the request, because the in-app alert is made from the same row. The relay
 turns each row into the person's `help_alerts` row and a job for each of their devices with the
 Needs you switch on.
 

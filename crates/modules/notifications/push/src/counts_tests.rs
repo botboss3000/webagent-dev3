@@ -19,9 +19,16 @@ async fn counts_say_what_waits_and_only_administrators_hear_of_alerts() {
             .await
             .unwrap();
     }
-    let read = team.store.unread_notice_ids().await.unwrap()[1];
+    let read = team.store.unread_notices().await.unwrap()[1].0;
     team.store.mark_notices_read(Some(read)).await.unwrap();
-    let unread = team.store.unread_notice_ids().await.unwrap();
+    let unread: Vec<i64> = team
+        .store
+        .unread_notices()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     assert_eq!(unread.len(), 1);
     team.ask("h1", now()).await;
     let raised = Raised {
@@ -70,7 +77,7 @@ async fn counts_say_what_waits_and_only_administrators_hear_of_alerts() {
         };
         assert_eq!(
             value,
-            json!({"notices": unread, "help": help, "alerts": alerts, "messages": none,
+            json!({"notices": unread, "agents": 0, "help": help, "alerts": alerts, "messages": none,
                 "announcements": none,
                 "team": if alerts { news(opened.number) } else { Value::Null }}),
             "{user}"

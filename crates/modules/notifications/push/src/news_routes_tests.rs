@@ -1,0 +1,154 @@
+// The workspace has no clippy.toml with `allow-unwrap-in-tests` yet.
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use crate::news::tests::chat;
+use crate::staff_requests::tests::fixture::AGENT;
+use crate::staff_requests::tests::someone;
+use axum::http::StatusCode;
+use webagent_access::identity::CredentialKind;
+use webagent_access::Role;
+use webagent_notifications::push::events::Kind;
+use webagent_notifications::push::jobs::Staged;
+
+fn olga() -> Identity {
+    someone("olga", Role::User, CredentialKind::Person)
+}
+
+fn refused(result: Api) -> StatusCode {
+    match result {
+        Ok(_) => panic!("accepted"),
+        Err(ApiError(status, _)) => status,
+    }
+}
+
+/// An entry of `person` about `session`, through the relay's and the writer's own steps.
+async fn entry(store: &Store, person: &str, session: &str) {
+    let pool = &store.0.core.app_pool;
+    let id = format!("{person}:{session}");
+    let staged = Staged {
+        event_id: &id,
+        kind: Kind::Stopped,
+        person,
+        owner: "olga",
+        session_id: session,
+        run_id: None,
+        event_at: 5,
+        expires_at: None,
+    };
+    let mut conn = pool.acquire().await.unwrap();
+    agent_news::enqueue(&mut conn, staged, AGENT).await.unwrap();
+    drop(conn);
+    let row = agent_news::take(pool, 5).await.unwrap().unwrap();
+    let body = json!({"title":"Bank import","text":"Failed: no file","severity":"critical"});
+    let body = store.0.core.seal(&body).unwrap();
+    agent_news::show(pool, &row, "failed", AGENT, &body, None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_person_lists_and_reads_only_their_own_entries() {
+    let (_root, store) = chat(json!({"id":"r","session_id":"talk","status":"completed"})).await;
+    entry(&store, "olga", "talk").await;
+    entry(&store, "olga", "deleted-chat").await;
+    entry(&store, "oscar", "talk").await;
+    let who = olga();
+    let none = HashMap::new();
+    let Ok(Json(page)) = list_in(&store, Some(&who), &none).await else {
+        panic!("refused")
+    };
+    let entries = page["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{page}");
+    assert_eq!(entries[0]["agent"], json!({"id": AGENT, "name": "Helper"}));
+    assert_eq!(entries[0]["text"], "Failed: no file");
+    // The one about a deleted chat is gone and not counted.
+    assert_eq!((&page["unread"], &page["next"]), (&json!(1), &Value::Null));
+    // A chat of somebody else gives nothing, even with an entry.
+    let oscar = someone("oscar", Role::User, CredentialKind::Person);
+    let Ok(Json(page)) = list_in(&store, Some(&oscar), &none).await else {
+        panic!("refused")
+    };
+    assert_eq!(page["entries"], json!([]));
+
+    let all = json!({});
+    let Ok(Json(marked)) = read_in(&store, Some(&who), &all).await else {
+        panic!("refused")
+    };
+    assert_eq!(marked, json!({"marked": 1}));
+    assert_eq!(
+        refused(read_in(&store, Some(&who), &json!({"id": "x"})).await),
+        StatusCode::BAD_REQUEST
+    );
+    let asked = HashMap::from([("before".to_owned(), "x".to_owned())]);
+    assert_eq!(
+        refused(list_in(&store, Some(&who), &asked).await),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn choices_are_saved_once_per_revision() {
+    let (_root, store) = chat(json!({"id":"r","session_id":"talk","status":"completed"})).await;
+    let who = olga();
+    let Ok(Json(first)) = choices_in(&store, Some(&who)).await else {
+        panic!("refused")
+    };
+    assert_eq!(first["revision"], 0);
+    assert!(first["known"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|one| one["id"] == "needs"));
+    let mut wanted = first.clone();
+    wanted["agents"] = json!({AGENT: {"on": false}});
+    let Ok(Json(saved)) = save_in(&store, Some(&who), &wanted).await else {
+        panic!("refused")
+    };
+    assert_eq!(
+        (&saved["revision"], &saved["agents"]),
+        (&json!(1), &wanted["agents"])
+    );
+    assert_eq!(
+        refused(save_in(&store, Some(&who), &wanted).await),
+        StatusCode::CONFLICT
+    );
+    wanted["types"] = json!({"security": {"page": false}});
+    assert_eq!(
+        refused(save_in(&store, Some(&who), &wanted).await),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn only_a_persons_own_sign_in_is_answered() {
+    let (_root, store) = chat(json!({"id":"r","session_id":"talk","status":"completed"})).await;
+    for kind in [
+        CredentialKind::AgentBrowser,
+        CredentialKind::Widget,
+        CredentialKind::OutsideAgent,
+    ] {
+        let who = someone("olga", Role::User, kind);
+        let who = Some(&who);
+        assert_eq!(
+            refused(list_in(&store, who, &HashMap::new()).await),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            refused(read_in(&store, who, &json!({})).await),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            refused(choices_in(&store, who).await),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            refused(save_in(&store, who, &json!({})).await),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        refused(list_in(&store, None, &HashMap::new()).await),
+        StatusCode::UNAUTHORIZED
+    );
+}

@@ -64,6 +64,7 @@ pub async fn schema(pool: &SqlitePool, plane: Plane) -> Result<()> {
             CREATE TABLE IF NOT EXISTS notification_retention(singleton INTEGER PRIMARY KEY CHECK(singleton=1),pruned_through INTEGER NOT NULL);
             INSERT OR IGNORE INTO notification_retention VALUES(1,0);")
             .execute(pool).await?;
+        crate::agent_news::schema(pool).await?;
         crate::alerts::schema(pool).await?;
         crate::app_messages::schema(pool).await?;
         crate::callback_storage::schema(pool).await?;
@@ -264,7 +265,8 @@ pub async fn commit(app_pool: &SqlitePool, batches: &[Batch]) -> Result<Vec<i64>
                 through = source_seq;
                 continue;
             }
-            // A push row becomes jobs for the person's devices instead of an event-list row.
+            // A push row becomes an entry for the person's Notifications page and jobs for their
+            // devices instead of an event-list row.
             if let Some(kind) = crate::push::events::Kind::parse(&event_type) {
                 let payload: Value =
                     serde_json::from_str(&row.get::<String, _>("payload")).unwrap_or_default();
@@ -293,6 +295,8 @@ pub async fn commit(app_pool: &SqlitePool, batches: &[Batch]) -> Result<Vec<i64>
                         event_at: row.get::<i64, _>("created_at"),
                         expires_at: None,
                     };
+                    let agent: String = row.get("agent_id");
+                    pushed += crate::agent_news::enqueue(&mut tx, staged, &agent).await?;
                     pushed += crate::push::jobs::enqueue(&mut tx, staged, retained_at).await?;
                 }
                 through = source_seq;

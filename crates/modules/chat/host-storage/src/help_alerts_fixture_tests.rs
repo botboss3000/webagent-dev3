@@ -73,7 +73,7 @@ impl Team {
     pub async fn account(&self, user: &str, tier: &str, status: &str) {
         let test = user == "tess";
         let account = json!({"user_id":user,"username":user,"status":status,"tier_id":tier,
-            "access_revision":1,"generation":"g1","is_test_account":test});
+            "access_revision":1,"generation":"g1","is_approved":true,"is_test_account":test});
         sqlx::query(
             "INSERT OR REPLACE INTO user_accounts(user_id,username,value,is_test_account) \
              VALUES(?,?,?,?)",

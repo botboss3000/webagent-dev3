@@ -45,9 +45,11 @@ export function moveTo(order, id, target, after) {
 }
 
 // The right-click / long-press menu entries for one agent: owners manage it, others leave it,
-// archived agents come back, and the app's own agents can only be opened.
+// archived agents come back, and the app's own agents can only be opened. Notifications is the page
+// with what this person wants to hear from the agent (web/pages/notifications/choices.js).
+const NOTIFICATIONS = { action: 'notifications', label: 'Notifications' };
 export function menuItems({ id, owned, archived, personal }) {
-  if (isBuiltIn(id)) return [{ action: 'open', label: 'Open in chat panel' }];
+  if (isBuiltIn(id)) return [{ action: 'open', label: 'Open in chat panel' }, NOTIFICATIONS];
   if (archived) {
     return owned
       ? [{ action: 'unarchive', label: 'Unarchive' }, { action: 'delete', label: 'Permanent delete' }]
@@ -55,9 +57,9 @@ export function menuItems({ id, owned, archived, personal }) {
   }
   if (personal) return [{ action: 'restore', label: 'Unarchive' }];
   return owned
-    ? [{ action: 'open', label: 'Open in chat panel' }, { action: 'rename', label: 'Rename' },
+    ? [{ action: 'open', label: 'Open in chat panel' }, NOTIFICATIONS, { action: 'rename', label: 'Rename' },
       { action: 'archive', label: 'Archive' }, { action: 'delete', label: 'Permanent delete' }]
-    : [{ action: 'open', label: 'Open in chat panel' }, { action: 'leave-archive', label: 'Leave in archive' },
+    : [{ action: 'open', label: 'Open in chat panel' }, NOTIFICATIONS, { action: 'leave-archive', label: 'Leave in archive' },
       { action: 'leave', label: 'Leave permanently' }];
 }
 

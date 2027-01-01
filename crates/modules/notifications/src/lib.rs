@@ -11,15 +11,19 @@
 //! Which staff members should see an open request for help is indexed here ([`help_alerts`]),
 //! and which chats of others they joined ([`staff_chats`]).
 //! Browser notifications on a person's own devices keep their device records here ([`push`]).
+//! What agents did is kept for the Notifications page ([`agent_news`]), and what a person wants to
+//! hear about, there and on the phone, in [`choices`].
 //!
 //! This crate takes borrowed pools and transactions; the root `Store`, `App` and HTTP
 //! handlers are the host adapters under `host/`. Optional outbound delivery is the separate
 //! `webagent-outbound-notifications` package.
 
+pub mod agent_news;
 pub mod alerts;
 mod app_messages;
 pub mod callback_storage;
 pub mod callbacks;
+pub mod choices;
 pub mod connections;
 pub mod cursor;
 pub mod help_alerts;

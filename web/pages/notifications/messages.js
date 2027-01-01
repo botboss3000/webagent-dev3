@@ -3,6 +3,7 @@
 // page's place while they are open. The team is all a user learns about who wrote.
 import { api } from '../../shell/api.js';
 import { announcementOf, announcementRows, openAnnouncement } from './announcements.js';
+import { SETTINGS } from './kinds.js';
 import { button, conversationRow, el, messageForm, messageList, when } from './conversation.js';
 
 const HOME = '#/notifications';
@@ -88,8 +89,10 @@ export function createMessages({ list, talk }) {
   /** Shows what the address names. */
   function show() {
     if (!window.location.hash.startsWith(HOME)) return;
-    const id = opened();
-    list.hidden = Boolean(id);
+    // Settings have a place of their own (choices.js).
+    const settings = window.location.hash.startsWith(SETTINGS);
+    const id = settings ? '' : opened();
+    list.hidden = Boolean(id) || settings;
     talk.hidden = !id;
     if (!id) {
       talk.replaceChildren();

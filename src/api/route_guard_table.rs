@@ -198,6 +198,8 @@ GET /api/v3/models/providers
 GET /api/v3/modules/{id}/assets/{asset}
 GET /api/v3/modules/{id}/status
 GET /api/v3/notices
+GET /api/v3/notifications/agents
+GET /api/v3/notifications/choices
 GET /api/v3/notifications/counts
 GET /api/v3/outside-agents/agents/{agent}/connections
 GET /api/v3/outside-agents/chats/{sid}/icon
@@ -404,6 +406,7 @@ POST /api/v3/models/providers/test
 POST /api/v3/modules/{id}/call
 POST /api/v3/notices/check
 POST /api/v3/notices/read
+POST /api/v3/notifications/agents/read
 POST /api/v3/oauth/consent/approve
 POST /api/v3/outside-agents/chats/{sid}/continue
 POST /api/v3/outside-tokens
@@ -520,6 +523,7 @@ PUT /api/v3/models/me/catalog
 PUT /api/v3/models/me/catalog/default
 PUT /api/v3/models/me/credentials
 PUT /api/v3/models/me/models
+PUT /api/v3/notifications/choices
 PUT /api/v3/push/device
 PUT /api/v3/sessions/{id}/abilities/{ability_id}
 PUT /api/v3/sessions/{id}/browser

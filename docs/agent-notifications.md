@@ -1,0 +1,107 @@
+---
+status: current
+summary: The Notifications page - what agents did and the app's own entries together, filters, the person's choices for each type and agent, how an entry about an agent is made, kept and removed, its routes, and the number in the side menu
+covers: crates/modules/notifications/src/agent_news.rs, crates/modules/notifications/src/choices.rs, crates/modules/notifications/push/src/news.rs, crates/modules/notifications/push/src/news_routes.rs, crates/modules/notifications/push/src/counts.rs, web/pages/notifications/notifications-page.js, web/pages/notifications/news.js, web/pages/notifications/choices.js, web/pages/notifications/kinds.js, web/shell/notification-count.js
+---
+
+# Notifications about agents and the app
+
+The Notifications page keeps what a person's agents did next to what the app itself has to say, and
+holds the person's choices: which types they want, where, and from which agents. Notifications on
+devices are described in [push-notifications.md](push-notifications.md).
+
+## Types and choices
+
+`choices::TYPES` is the one list of types. Each has two places: the page, and the phone (every device
+with notifications on).
+
+| Type | From | Page | Phone |
+|---|---|---|---|
+| `needs` needs you (an approval or a question) | an agent | on | on |
+| `help` somebody in a chat asks for a person | an agent | on | on |
+| `failed` failed, paused by a limit or missing credit, or stopped with work left | an agent | on | on |
+| `finished` a run that lasted `finished_after_seconds`, or a background update | an agent | on | on |
+| `resumed` continued by itself after a wait | an agent | on | off |
+| `scheduled` reminders and scheduled tasks | an agent | on | on |
+| `message` messages from the team | the app | always | on |
+| `announce` announcements | the app | always | never |
+| `model` model problems | the app | on | on |
+| `security` account security and devices | the app | always | never |
+| `billing`, `storage` | the app | on | never |
+
+"On" and "off" are where a new person starts; "always" and "never" cannot be changed. An agent can be
+switched off altogether, and for the types that come from an agent it can differ from the general
+choice. A new agent, own or shared, starts on. Only what differs is stored (`notification_choices` in
+`app.db`, one row for each person), so a changed start value reaches everybody who never chose.
+
+A device gets something only when the person's choice and the device's own switch both allow it. Switching
+a type or agent off stops new entries about agents; the ones there already stay. The app's own entries of
+a type that is off are kept but not shown or counted, and are back when it is switched on again. A
+request for help of an agent that is off, or with that type off, is left out of "People Asking For Help"
+and of the number too; the chat itself still shows that it waits.
+
+## An entry about an agent
+
+1. Saving a run stages at most one event for each person it concerns
+   ([push-notifications.md](push-notifications.md), "Staging"), whoever has devices. The relay adds
+   a row to `agent_news` (`app.db`) in the transaction that queues the jobs for devices.
+2. `webagent_push::news` takes the row and decides with the sender's own functions
+   (`chat_facts`, `still_true`, `decide::completed`), so the page and the phone agree on what a run
+   means. It drops a row for a guest, a test or suspended account, a chat the person cannot see or
+   that is left out of the chat list, an event that is no longer true or already answered, a run that
+   is not news, and a type or agent that is off.
+3. Otherwise it stores the type and, sealed in one value, the chat's title, the text (at most 400
+   characters) and the severity. Plain columns hold ids, the type and times.
+
+Unlike a notification on a device an entry does not wait for the person to look away. If they were
+looking at the chat at least 3 seconds after the event, it is stored, or marked at the next read, as
+read. A row the database was too busy for is tried again after 30 seconds, at most 30 times.
+
+An entry is kept 30 days, at most 500 for each person, and deleted with the chat, the agent and either
+account. Each read of the list checks again that the person may see the chat; entries about a chat
+they lost are deleted instead of shown.
+
+## Routes
+
+Only a person's own sign-in, as for `GET /staff-requests`; each answers about the caller alone.
+
+| Route | Does |
+|---|---|
+| `GET /notifications/agents` | `{"entries": [{"id", "type", "agent": {"id", "name"}, "session_id", "title", "text", "severity", "created_at", "read_at"}], "next", "unread"}`, newest first, 50 at a time. `before=<next>` gives older ones; `agent`, `type` and `unread=1` filter |
+| `POST /notifications/agents/read` | Marks `{"id"}`, `{"agent"}` or, with `{}`, all as read: `{"marked"}` |
+| `GET /notifications/choices` | `{"revision", "types", "agents", "known"}`: what the person changed, and every type with what it starts as |
+| `PUT /notifications/choices` | Saves `{"revision", "types", "agents"}` as a whole; 409 when the revision is not the current one, 400 for anything unknown or not changeable. At most 500 agents |
+
+`GET /notices` lists the app's own entries without the types kept off the page. An entry about a model
+names the agents it affects ([model-health.md](model-health.md)).
+
+## The page
+
+`#/notifications` starts with "People Asking For Help (count)" while somebody waits for the reader as
+staff (`GET /staff-requests`, read again every minute): the person, the agent, the reason and **Open
+chat**, which asks whether to join. Such an entry goes by itself when somebody joins or the request ends.
+Then come the messages with the team and the announcements ([app-messages.md](app-messages.md)).
+
+**Your notifications** holds the agents' entries and the app's own by time, with filters: All, App or
+Agents; the type; the agent. An agent's list also holds the model problems that affect it. **Open chat**
+opens the chat and marks the entry read; **Show older** adds the next 50. An inactive model has
+**Check now**, which posts to `POST /api/v3/notices/check`. An entry this browser caused, such as turning
+notifications on, shows as read and is not counted here only (`web/push/caused.js`, the newest 20).
+Administrators also have the security alerts and **Make a new notification key**, which says that devices
+get nothing until the app is opened on them again and that a stolen key stays usable until then.
+
+**Notification settings** (`#/notifications/settings`) has a switch for each type and place, and the
+agents with a switch each. An agent's own page (`#/notifications/settings/<agent id>`) has what differs
+for it, and **Use the general choices** takes that back. **Notifications** in an agent's menu in the side
+menu (right-click or long press) opens it. A change is saved at once; when the choices were changed
+elsewhere meanwhile, the page makes the change again on the newer ones.
+
+## The number in the side menu
+
+`web/shell/notification-count.js` shows on every page, beside the Notifications link, how many entries
+are unread (the app's and the agents'), plus how many people ask for help, plus the conversations that
+wait for the reader and the announcements they have not opened, at most "99+". Unread administrator
+alerts are a dot beside it, not part of the number, because there can be hundreds. While the number is
+not zero the button that opens the side menu on a phone carries a dot too. It is read from
+`GET /notifications/counts` every minute while the app is on screen, when it comes back on screen, and
+after something was marked read; a failed read keeps the last number.

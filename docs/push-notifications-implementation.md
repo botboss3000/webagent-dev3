@@ -1,7 +1,7 @@
 ---
 status: current
 summary: Push notification implementation - code map, sender and its checks, routes, ended devices, service worker and page side; releases 1 to 3
-covers: crates/modules/notifications/src/push/*, crates/modules/notifications/push/src/*, crates/modules/notifications/src/outbox.rs, crates/modules/chat/host-storage/src/help_alerts.rs, crates/modules/accounts/src/push_device_mail.rs, web/push/*.js, web/pages/account/push-devices.js, web/pages/notifications/notifications-page.js, web/shell/notification-count.js, web/shell/open-chat.js
+covers: crates/modules/notifications/src/push/*, crates/modules/notifications/push/src/*, crates/modules/notifications/src/outbox.rs, crates/modules/chat/host-storage/src/help_alerts.rs, crates/modules/accounts/src/push_device_mail.rs, web/push/*.js, web/pages/account/push-devices.js, web/shell/open-chat.js
 ---
 
 # Push notifications: implementation
@@ -35,7 +35,7 @@ Settings, data, event rules and texts are in [push-notifications.md](push-notifi
   turn-on transaction (account and address key read first) and queued inside it.
 - `crates/modules/notifications/push` (crate `webagent-push`): `keys.rs` (server key and
   tokens), `crypto.rs` (message encryption), `address.rs` (push-address rules),
-  `send.rs` (the outgoing request), `routes.rs`, `staff_requests.rs` (the list of waiting requests), `counts.rs` (the side menu's counts), `device_name.rs`, `sender.rs` (one task per
+  `send.rs` (the outgoing request), `routes.rs`, `staff_requests.rs` (the list of waiting requests), `counts.rs` (the side menu's counts), `news.rs` and `news_routes.rs` (what agents did, kept in the app, and the person's choices: [agent-notifications.md](agent-notifications.md)), `device_name.rs`, `sender.rs` (one task per
   push service and the hourly clean-up). It builds its own routers and starts its own tasks;
   the root only merges the routers (`src/api/mod.rs`) and calls `webagent_push::start` beside
   the mail service (`src/app.rs`), so the root compiles none of it.
@@ -74,7 +74,7 @@ unless said otherwise):
 | 9 | The person has not dismissed this run's mark | `dismissed` |
 | 10 | For a completed run, the rules below | dropped, or looked at again |
 | 11 | The waiting rules below | later, or `seen` |
-| 12 | The switch for the final kind is on | `off` |
+| 12 | The person's choice sends this type, from this agent, to their phone ([agent-notifications.md](agent-notifications.md)), and the device's switch for the final kind is on | `off` |
 | 13 | At most 30 an hour per device, 60 Needs you; the 30th adds "More news is in the app." Every sent notification counts; approvals, decisions and completed runs that ask a question count as Needs you (the sender marks such a completed run `urgent` before sending, `jobs::set_needs_you`) | `limit` |
 
 Checks 1 to 5 are one function over facts read fresh for the send (`sender::gate`), and check 6
@@ -172,8 +172,8 @@ a fake push service.
 | Route | Does |
 |---|---|
 | `GET /push` | `{"available": false}`, or the server's public key and id, `finished_after_seconds`, `staff_only` (true outside the audience: only requests for staff are sent) and the person's devices (name from the user-agent header, service, state, times, switches; never an address). A guest gets `{"available": false, "account": true}` while the audience is `everyone`, and 403 otherwise |
-| `GET /staff-requests` | The requests that wait for the caller as staff, whatever the audience: `{"requests": [{"session_id", "agent": {"id", "name"}, "person" (the chat owner's name or null), "requested_at", "reason"}], "count"}`, at most 100 rows. Each row is read from the request in the chat owner's database, and the caller's right to help there is checked now; one that no longer waits, cannot be joined or cannot be read is left out |
-| `GET /notifications/counts` | What the side menu shows beside Notifications, with no text but the subject of the newest message, whatever the audience (guests too): `{"notices": [ids of the caller's unread entries], "help": the count of `GET /staff-requests`, "alerts": whether administrator alerts are unread}`; `alerts` is always false for anyone but an administrator; `messages` and `team` are the conversations with news for the caller and, for an administrator, those waiting for the team ([app-messages.md](app-messages.md)): `{"count", "newest": {"conversation", "number", "subject"} or null}`, `team` null for anyone else; `announcements` the ones the caller has not opened, with `{"number", "subject"}` as the newest |
+| `GET /staff-requests` | The requests that wait for the caller as staff, whatever the audience: `{"requests": [{"session_id", "agent": {"id", "name"}, "person" (the chat owner's name or null), "requested_at", "reason"}], "count"}`, at most 100 rows. Each row is read from the request in the chat owner's database, and the caller's right to help there is checked now; an agent or type the caller switched off is left out; one that no longer waits, cannot be joined or cannot be read is left out |
+| `GET /notifications/counts` | What the side menu shows beside Notifications, with no text but the subject of the newest message, whatever the audience (guests too): `{"notices": [ids of the caller's unread entries of types they keep on the page], "agents": how many unread entries about their agents, "help": the count of `GET /staff-requests`, "alerts": whether administrator alerts are unread}`; `alerts` is always false for anyone but an administrator; `messages` and `team` are the conversations with news for the caller and, for an administrator, those waiting for the team ([app-messages.md](app-messages.md)): `{"count", "newest": {"conversation", "number", "subject"} or null}`, `team` null for anyone else; `announcements` the ones the caller has not opened, with `{"number", "subject"}` as the newest |
 | `POST /push/devices` | Turn on: `{"subscription": PushSubscription.toJSON(), "key_id"}`. Sends the first notification inside the request; if the push service refuses it, no device is kept. Then writes the device in one `BEGIN IMMEDIATE` transaction, only while the sign-in record exists (else 401); a refusal (sign-in gone, 10 devices) changes nothing. The record is read just before that transaction and again after its commit: if a revoke deleted it in between, the device ends as `revoked` and the answer is 401. Another person's device at the same push address ends as `other_person`. Answers `{"state": "on", "id", "proof"}`: the browser keeps the proof value. A device new to this person, or one they removed or that ended with a revoked sign-in or an account change, is announced and dated anew: a mail to their verified address when mail is set up (`push_device_added`), queued in the same transaction as the device (a mail held back by a sending cap is logged), and an entry on their Notifications page, written by its own task once the device is on; the push to their other devices comes with release 3 |
 | `PUT /push/device` | The app was opened here: `{"id", "subscription" or null, "key_id", "proof"}`, in one `BEGIN IMMEDIATE` transaction, with the same two looks at the sign-in record. Refreshes the sign-in fields and `opened_at` and keeps the switches. Moving the device to a new push address needs the proof value; without it the answer is `stopped`, so the browser has to turn notifications on again, which announces and counts. A browser that holds the device's current address without a fitting proof is handed a new one. Answers `on`, `other` (another person's device holds this push address: it ends as `other_person`; a device id alone ends nothing of another person's), `resubscribe` (with the current key) or `stopped` (removed, unknown, no subscription, or a new address without proof; a device the person removed stays removed whatever id the browser names); `on` and `resubscribe` carry `proof` when a new one was handed out; `on` also carries `open` (the Needs you places sent there in the last day that are still open) and `newest` (the chat and time of the newest notification sent there). Outside the audience it only ends another person's device holding the subscription (`other`) and otherwise refuses |
 | `PATCH /push/devices/{id}` | `{"switches": {all seven}}` (a missing `scheduled`, `model_problem` or `messages` stays on), or `{"test": true}` to send a test notification (`{"sent": true}`) |
@@ -303,26 +303,8 @@ reads "You get a notification when someone in one of your agents' chats asks for
 is on screen and there was a touch, key, wheel or mouse movement within 3 minutes. It keeps its
 own listener, because the idle pause does not count mouse movement.
 
-**The Notifications page** starts with "People asking for help (count)" while somebody waits for the reader as staff
-(`GET /staff-requests`, read again every minute): the person, the agent, the agent's reason and **Open chat**, which asks whether to join. An entry
-goes by itself when somebody joins or the request ends; it has no "Mark read". Then come the messages with the team
-and the announcements ([app-messages.md](app-messages.md)). Below, the page says "News from your chats is not kept here. Chats that need you are
-marked in the chat list." with links to the chat list and to the Manage account section, and
-shows administrators **Make a new notification key** with what it does (devices get nothing
-until WebAgent is opened on them again; until then a stolen key stays usable against a
-device). It labels device entries "Device" and model entries "Model inactive", "Model recovered"
-and "Model closed"; an inactive entry also has **Check now**, which posts its id to
-`POST /api/v3/notices/check` and disables the button as "Checking…" while the one probe is asked
-for. The entry about turning notifications on shows as read, and does not count, in the browser
-that did it (`web/push/caused.js` keeps those ids per person, the newest 20); other devices count
-it as unread.
-
-**The number in the side menu** (`web/shell/notification-count.js`): on every page the Notifications link shows
-how many entries are unread, plus how many people ask for help, plus the conversations that wait
-for the reader and the announcements they have not opened ([app-messages.md](app-messages.md)), at most "99+". Unread administrator alerts are a
-dot beside it, not part of the number, because there can be hundreds. While the number is not zero, the button
-that opens the side menu on a phone carries a dot too. It is read from `GET /notifications/counts` every minute while the app is on
-screen, when it comes back on screen, and after something was marked read; a failed read keeps the last number.
+**The Notifications page** and **the number in the side menu** are described in
+[agent-notifications.md](agent-notifications.md).
 
 **Icons**: `web/shared-assets/brand/icon-192.png` (the notification icon, a manifest icon, and the iPhone and
 iPad Home Screen icon through `apple-touch-icon`) and `web/push/badge-96.png` (the one-colour

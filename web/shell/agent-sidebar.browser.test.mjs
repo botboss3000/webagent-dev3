@@ -222,7 +222,7 @@ test('the agent menu renames, confirms deletes by name and leaves into the perso
   // An owner's menu; a right-click never navigates.
   const before = await page.evaluate(() => location.hash);
   await row(page, 'alpha').click({ button: 'right' });
-  assert.deepEqual(await items(), ['open', 'rename', 'archive', 'delete']);
+  assert.deepEqual(await items(), ['open', 'notifications', 'rename', 'archive', 'delete']);
   assert.equal(await page.evaluate(() => location.hash), before);
 
   // Permanent delete waits for the exact agent name.
@@ -250,7 +250,7 @@ test('the agent menu renames, confirms deletes by name and leaves into the perso
   // Leaving into the archive archives the caller's sessions with that agent (not Main Chat)
   // and saves the agent in the personal archived list.
   await row(page, 'beta').click({ button: 'right' });
-  assert.deepEqual(await items(), ['open', 'leave-archive', 'leave']);
+  assert.deepEqual(await items(), ['open', 'notifications', 'leave-archive', 'leave']);
   await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="leave-archive"]').click();
   await page.waitForFunction(() => document.querySelector('.nav-agent-row.is-archived[data-agent-id="beta"]'));
   // Main Chat was kept, and the menu says so.
@@ -277,7 +277,7 @@ test('a long press opens the agent menu on a phone', async () => {
   const point = { pointerType: 'touch', clientX: box.x + 5, clientY: box.y + 5, bubbles: true };
   await row(page, 'gamma').locator('.nav-label').dispatchEvent('pointerdown', point);
   await page.waitForSelector('.popover:not([inert]) .nav-agent-menu');
-  assert.deepEqual(await page.$$eval('.popover:not([inert]) .nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action)), ['open', 'leave-archive', 'leave']);
+  assert.deepEqual(await page.$$eval('.popover:not([inert]) .nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action)), ['open', 'notifications', 'leave-archive', 'leave']);
   // The long press must not select the row's text.
   assert.equal(await row(page, 'gamma').evaluate((node) => getComputedStyle(node).userSelect), 'none');
   assert.equal(await page.locator('.popover:not([inert]) .nav-agent-menu [role="menuitem"]').first().evaluate((node) => getComputedStyle(node).userSelect), 'none');

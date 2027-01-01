@@ -44,6 +44,7 @@ use webagent_storage_host::StorageStore;
 
 /// Largest request body.
 const MAX_BODY: usize = 16 * 1024;
+const MAX_CHOICES: usize = 128 * 1024;
 /// Turn-ons, and tests, per person per hour.
 const PER_HOUR: u32 = 20;
 /// Seconds a push service keeps a message about the device itself.
@@ -839,6 +840,15 @@ pub fn router() -> Router<App> {
         .route("/push/devices/{id}", patch(change).delete(remove))
         .route("/staff-requests", get(crate::staff_requests::list))
         .route("/notifications/counts", get(crate::counts::counts))
+        .route("/notifications/agents", get(crate::news_routes::list))
+        .route("/notifications/agents/read", post(crate::news_routes::read))
+        .route(
+            "/notifications/choices",
+            // Larger than the others: an entry for each agent the person decided about.
+            get(crate::news_routes::choices)
+                .put(crate::news_routes::save)
+                .layer(DefaultBodyLimit::max(MAX_CHOICES)),
+        )
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 

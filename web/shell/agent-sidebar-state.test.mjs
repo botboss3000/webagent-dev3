@@ -4,13 +4,13 @@ import { arrange, visibleIds, moveBy, moveTo, toggleStar, menuItems, isShown, se
 
 const actions = (agent) => menuItems(agent).map((item) => item.action);
 
-test('the agent menu offers owners management, others leaving, and the default agent only opening', () => {
-  assert.deepEqual(actions({ id: 'a', owned: true }), ['open', 'rename', 'archive', 'delete']);
-  assert.deepEqual(actions({ id: 'a', owned: false }), ['open', 'leave-archive', 'leave']);
+test('the agent menu offers owners management, others leaving, and the default agent only opening and notifications', () => {
+  assert.deepEqual(actions({ id: 'a', owned: true }), ['open', 'notifications', 'rename', 'archive', 'delete']);
+  assert.deepEqual(actions({ id: 'a', owned: false }), ['open', 'notifications', 'leave-archive', 'leave']);
   assert.deepEqual(actions({ id: 'a', owned: false, personal: true }), ['restore']);
   assert.deepEqual(actions({ id: 'a', owned: true, archived: true }), ['unarchive', 'delete']);
   assert.deepEqual(actions({ id: 'a', owned: false, archived: true }), []);
-  assert.deepEqual(actions({ id: 'shared_default', owned: true }), ['open']);
+  assert.deepEqual(actions({ id: 'shared_default', owned: true }), ['open', 'notifications']);
 });
 
 const agents = (...ids) => ids.map((id) => ({ id }));
@@ -48,7 +48,7 @@ test('starring toggles and keeps sidebar order', () => {
 
 test('the build agents can only be opened: no rename, archive or delete', () => {
   for (const id of ['build_auditor', 'broker_steward']) {
-    assert.deepEqual(menuItems({ id, owned: true }).map((item) => item.action), ['open'], id);
+    assert.deepEqual(menuItems({ id, owned: true }).map((item) => item.action), ['open', 'notifications'], id);
   }
 });
 

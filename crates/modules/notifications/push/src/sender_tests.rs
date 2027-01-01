@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use crate::staff_requests::tests::fixture::AGENT;
 use serde_json::json;
 
 fn job(kind: &str) -> Job {
@@ -629,4 +630,103 @@ async fn a_message_notification_names_the_subject_and_opens_the_conversation() {
     assert_eq!(said(answered, "ana", false, true).await, "no_access");
     close(&store.app_pool, id, true, at).await.unwrap();
     assert_eq!(said(answered, "vera", false, true).await, "handled");
+}
+
+/// `olga`'s device and a job for the daily limit of each of her chats `talk` and `second`, both with
+/// the same agent; the job of `talk` is taken.
+async fn limited_chats() -> (tempfile::TempDir, Store, Job) {
+    let limited = |run: &str, chat: &str| {
+        json!({"id":run,"session_id":chat,"agent_id":AGENT,"status":"paused","limit_wait":1,
+            "lease_epoch":1,"created_at":900,"error":"Daily usage limit reached for today."})
+    };
+    let (root, store) = crate::news::tests::chat(limited("r", "talk")).await;
+    crate::news::tests::add_chat(&store, "second", "Second chat", &limited("r2", "second")).await;
+    let pool = &store.0.core.app_pool;
+    webagent_notifications::push::store::schema(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,status,\
+         generation,auth_key,auth_expires,created_at,opened_at) \
+         VALUES('d1','olga','google','digest',x'00','k','p','on','g','auth:d1',5000,100,100)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for (run, chat) in [("r", "talk"), ("r2", "second")] {
+        let key = format!("run:{run}:push:limited:1");
+        let event = webagent_notifications::staging::event_id("olga", &key);
+        let staged = jobs::Staged {
+            event_id: &event,
+            kind: Kind::Limited,
+            person: "olga",
+            owner: "olga",
+            session_id: chat,
+            run_id: Some(run),
+            event_at: 1_000,
+            expires_at: None,
+        };
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(jobs::enqueue(&mut conn, staged, 1_000).await.unwrap(), 1);
+    }
+    let job = jobs::take(pool, "google", 1_001).await.unwrap().unwrap();
+    assert_eq!(job.session_id.as_deref(), Some("talk"));
+    (root, store, job)
+}
+
+async fn limit_notice(store: &Store, job: &Job) -> String {
+    let facts = chat_facts(store, job, "talk", "olga")
+        .await
+        .unwrap()
+        .unwrap();
+    group(store, job, Kind::Limited, &facts, 1_001)
+        .await
+        .unwrap()
+        .body
+}
+
+async fn switch_agent_off(store: &Store) {
+    let off =
+        choices::Choices::parse(&json!({"types": {}, "agents": {AGENT: {"on": false}}})).unwrap();
+    choices::write(&store.0.core.app_pool, "olga", &off, 0)
+        .await
+        .unwrap();
+}
+
+async fn waiting_jobs(store: &Store) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM push_job WHERE state='waiting'")
+        .fetch_one(&store.0.core.app_pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_grouped_notice_leaves_out_the_chats_of_an_agent_that_is_off() {
+    let (_root, store, job) = limited_chats().await;
+    let named = limit_notice(&store, &job).await;
+    assert!(named.contains("Second chat"), "{named}");
+    assert_eq!(waiting_jobs(&store).await, 2);
+
+    let (_root, store, job) = limited_chats().await;
+    switch_agent_off(&store).await;
+    let named = limit_notice(&store, &job).await;
+    assert!(!named.contains("Second chat"), "{named}");
+    // The job of the other chat is over, so it is not sent on its own either.
+    assert_eq!(waiting_jobs(&store).await, 1);
+}
+
+#[tokio::test]
+async fn a_chat_named_before_is_not_named_again_once_its_agent_is_off() {
+    let (_root, store, job) = limited_chats().await;
+    let pool = &store.0.core.app_pool;
+    for other in jobs::take_group(pool, &job, 1_001).await.unwrap() {
+        jobs::settle(pool, &other, true, "sent", 1_001)
+            .await
+            .unwrap();
+    }
+    let named = limit_notice(&store, &job).await;
+    assert!(named.contains("Second chat"), "{named}");
+    switch_agent_off(&store).await;
+    let named = limit_notice(&store, &job).await;
+    assert!(!named.contains("Second chat"), "{named}");
 }

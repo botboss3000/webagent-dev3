@@ -5,13 +5,17 @@
 // for, then, for administrators, the security alerts section from
 // web/admin/notifications/alerts.js (served only to signed-in administrators) and their
 // "Make a new notification key" button. An entry this browser caused (web/push/caused.js)
-// shows as read here only. News from chats is not kept here: it goes to people's devices
-// (docs/push-notifications.md).
+// shows as read here only. What the person's agents did stands among their notifications (news.js),
+// and what they want to hear about is under Settings (choices.js; docs/agent-notifications.md).
 import { brand } from '../../shared-assets/brand/brand.js';
 import { causedHere } from '../../push/caused.js';
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { openInChat } from '../../shell/open-chat.js';
+import { api } from '../../shell/api.js';
+import { createChoices } from './choices.js';
+import { agentSettings, SETTINGS } from './kinds.js';
 import { createMessages } from './messages.js';
+import { createNews } from './news.js';
 
 const NOTICE_LABELS = {
   storage_level: 'Storage',
@@ -38,17 +42,37 @@ function when(seconds) {
 }
 
 export function start(mount) {
-  // The lists, and beside them the open conversation; one of the two shows (messages.js).
+  // The lists, and beside them the open conversation (messages.js) and the settings (choices.js); one of them shows.
   const lists = el('div', 'alerts-lists');
   const talk = el('div', 'alerts-wrap msg-talk');
-  mount.replaceChildren(lists, talk);
+  const settings = el('div', 'alerts-wrap alerts-settings');
+  settings.hidden = true;
+  mount.replaceChildren(lists, talk, settings);
   const messages = createMessages({ list: lists, talk });
   let me = null;
   let timer = null;
   let keySection = null;
+  // The person's agents, read once for each sign-in and again when one is added, renamed or removed.
+  let people = [];
+  let reading = null;
+  const agents = () => people;
+  agents.ready = () => {
+    reading ||= api('/models/agents').then((data) => {
+      people = (Array.isArray(data) ? data : data?.agents || []).map((one) => ({ id: String(one.id), name: String(one.name ?? 'Agent') }));
+      news.agents(people);
+    }).catch(() => { reading = null; });
+    return reading;
+  };
+  const choices = createChoices({ place: settings, agents });
+  const news = createNews({ appRow: (item) => noticeRow(item), markRead });
+  // What stands before and after the person's own notifications; those stay in place, so an open filter is not closed by a refresh.
+  const before = el('div', 'alerts-slot');
+  const after = el('div', 'alerts-slot');
+  const wrap = el('div', 'alerts-wrap');
+  wrap.append(before, news.section, after);
   let help = { requests: [], count: 0 };
 
-  async function markRead(path, body, button) {
+  async function markRead(path, body, button = el('button')) {
     button.disabled = true;
     try {
       const response = await fetch(path, {
@@ -84,36 +108,54 @@ export function start(mount) {
 
   function list(items, path, label) {
     const list = el('ul', 'alerts-list');
-    for (const item of items) {
-      const row = el('li', 'alert-item');
-      row.dataset.severity = item.severity;
-      row.dataset.read = String(item.read_at !== null);
-      const top = el('div', 'alert-top');
-      top.append(el('span', 'alert-message', item.message));
-      if (item.action === 'check_model') {
-        const check = el('button', 'btn btn-sm', 'Check now');
-        check.type = 'button';
-        check.onclick = () => checkNow(item, check);
-        top.append(check);
-      }
-      // An entry about a plan or payment can be asked about; the answer comes as a conversation.
-      const reply = path === '/api/v3/notices/read' && item.kind.startsWith('billing_') && messages.replyTo();
-      if (reply) {
-        const ask = el('button', 'btn btn-sm', 'Reply');
-        ask.type = 'button';
-        ask.onclick = (event) => { requestTouchVibration(event); reply(noticeLabel(item.kind), item.message); };
-        top.append(ask);
-      }
-      if (item.read_at === null) {
-        const read = el('button', 'btn btn-sm', 'Mark read');
-        read.type = 'button';
-        read.onclick = () => markRead(path, {id: item.id}, read);
-        top.append(read);
-      }
-      row.append(top, el('span', 'alert-meta', when(item.created_at) + ' · ' + label(item)));
-      list.append(row);
-    }
+    list.append(...items.map((item) => rowOf(item, path, label)));
     return list;
+  }
+
+  /** The agents a model problem affects, each a link to its notification settings. */
+  function affected(item) {
+    const line = el('span', 'alert-reason', item.kind === 'model_recovered' ? 'Back for ' : 'Affects ');
+    item.agents.forEach((one, index) => {
+      const link = el('a', 'alerts-agent', one.name);
+      link.href = agentSettings(one.id);
+      line.append(index ? ', ' : '', link);
+    });
+    if (item.agents_more) line.append((item.agents.length ? ' and ' : '') + item.agents_more + (item.agents_more === 1 ? ' other agent' : ' other agents'));
+    return line;
+  }
+
+  const noticeRow = (item) => rowOf(item, '/api/v3/notices/read', (one) => noticeLabel(one.kind));
+
+  function rowOf(item, path, label) {
+    const row = el('li', 'alert-item');
+    row.dataset.severity = item.severity;
+    row.dataset.read = String(item.read_at !== null);
+    const top = el('div', 'alert-top');
+    top.append(el('span', 'alert-message', item.message));
+    if (item.action === 'check_model') {
+      const check = el('button', 'btn btn-sm', 'Check now');
+      check.type = 'button';
+      check.onclick = () => checkNow(item, check);
+      top.append(check);
+    }
+    // An entry about a plan or payment can be asked about; the answer comes as a conversation.
+    const reply = path === '/api/v3/notices/read' && item.kind.startsWith('billing_') && messages.replyTo();
+    if (reply) {
+      const ask = el('button', 'btn btn-sm', 'Reply');
+      ask.type = 'button';
+      ask.onclick = (event) => { requestTouchVibration(event); reply(noticeLabel(item.kind), item.message); };
+      top.append(ask);
+    }
+    if (item.read_at === null) {
+      const read = el('button', 'btn btn-sm', 'Mark read');
+      read.type = 'button';
+      read.onclick = () => markRead(path, {id: item.id}, read);
+      top.append(read);
+    }
+    row.append(top);
+    if (item.agents?.length || item.agents_more) row.append(affected(item));
+    row.append(el('span', 'alert-meta', when(item.created_at) + ' · ' + label(item)));
+    return row;
   }
 
   function header(title, unread, path) {
@@ -128,15 +170,14 @@ export function start(mount) {
     return head;
   }
 
-  /** The line that says where news from chats goes, with links to the chat list and to the
-   *  Manage account section for devices. */
-  function chatNews() {
-    const line = el('p', 'alerts-chat-news', 'News from your chats is not kept here. Chats that need you are marked in the chat list. ');
-    const chats = el('a', '', 'Open the chat list');
-    chats.href = '#/sessions';
+  /** The links to the settings of this page and to those of the devices. */
+  function links() {
+    const line = el('p', 'alerts-chat-news');
+    const own = el('a', '', 'Notification settings');
+    own.href = SETTINGS;
     const devices = el('a', '', 'Notifications on your devices');
     devices.href = '#/account';
-    line.append(chats, ' \u00b7 ', devices);
+    line.append(own, ' \u00b7 ', devices);
     return line;
   }
 
@@ -214,16 +255,6 @@ export function start(mount) {
     return line;
   }
 
-  function renderNotices(page) {
-    const section = el('section');
-    section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
-    section.append(chatNews());
-    section.append(page.notices.length
-      ? list(page.notices, '/api/v3/notices/read', item => noticeLabel(item.kind))
-      : el('p', 'alerts-empty', 'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.'));
-    return section;
-  }
-
   async function read(path) {
     const response = await fetch(path, {credentials: 'same-origin', cache: 'no-store'});
     if (!response.ok) throw Error('Notifications unavailable');
@@ -256,18 +287,16 @@ export function start(mount) {
     const notices = seenHere(all);
     const shown = section ? alerts : null;
     help = waiting;
-    const wrap = el('div', 'alerts-wrap');
-    if (help.count) wrap.append(renderHelp());
-    if (team?.counts.waiting_for_us) wrap.append(teamWaits(team.counts.waiting_for_us));
-    wrap.append(...conversations);
-    wrap.append(renderNotices(notices));
-    if (shown) wrap.append(...section.renderAlerts(shown, {el, header, list}));
+    await news.refresh(notices);
+    before.replaceChildren(links(), ...(help.count ? [renderHelp()] : []),
+      ...(team?.counts.waiting_for_us ? [teamWaits(team.counts.waiting_for_us)] : []), ...conversations);
+    after.replaceChildren(...(shown ? section.renderAlerts(shown, {el, header, list}) : []));
     // Kept across the minute's refresh, so a confirmation on screen is not lost.
     if (me.is_admin) {
       keySection ||= newKey();
-      wrap.append(keySection);
+      after.append(keySection);
     }
-    lists.replaceChildren(wrap);
+    if (wrap.parentNode !== lists) lists.replaceChildren(wrap);
   }
 
   async function syncIdentity() {
@@ -276,11 +305,15 @@ export function start(mount) {
     keySection = null;
     help = { requests: [], count: 0 };
     lists.replaceChildren();
+    reading = null;
+    choices.forget();
     const response = await fetch('/api/v3/auth/me', {credentials: 'same-origin'});
     me = response.ok ? await response.json() : null;
     if (!me?.csrf_token) return;
     const refresh = () => load().catch(error => { lists.textContent = error.message; });
     messages.show();
+    void choices.show();
+    void agents.ready();
     await refresh();
     timer = setInterval(() => {
       if (document.hidden) return;
@@ -294,6 +327,10 @@ export function start(mount) {
     load().catch(() => {});
     messages.refresh().catch(() => {});
   });
+  // An agent was made or renamed.
+  for (const change of ['v3:agents-changed', 'v3:agent-identity-changed']) {
+    window.addEventListener(change, () => { reading = null; if (me?.csrf_token) void agents.ready(); });
+  }
   // web/push/caused.js found the entry this browser just caused.
   window.addEventListener('v3-notices-changed', () => {
     if (me?.csrf_token) load().catch(() => {});

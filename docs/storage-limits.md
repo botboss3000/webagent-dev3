@@ -31,7 +31,9 @@ summary: Per-user storage limit - what is counted, levels and notices, the stora
   storage" shows them as their own part, Guest archive, deleted in the Guest archive card on each agent's Members & Access page.
 
 Not counted: the rest of `/workspaces` (administrator app development only), per-account
-compression dictionaries, own skills (per-agent records in the agent's database), and
+compression dictionaries, own skills (per-agent records in the agent's database), entries about
+agents on the Notifications page (`agent_news` in `db/app.db`: 30 days, at most 500 for each person;
+`docs/agent-notifications.md`), and
 notification devices (`push_device` in `db/app.db`: at most 10 turned on per person, a few
 hundred bytes each; the hourly clean-up deletes ended ones after 30 days and removed ones after
 a day, and their queued notifications, `push_job`, 2 days after they end;

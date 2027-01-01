@@ -6,7 +6,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_chat::shared::{Invitation, NewLink};
 use webagent_chat::shared_settings::{Settings, FILE};
 use webagent_host_core::StoreCore;
-use webagent_notifications::{help_alerts, staff_chats};
+use webagent_notifications::{agent_news, help_alerts, staff_chats};
 use webagent_storage_host::StorageStore;
 
 /// App-plane directory repository owned by Chat; the handle's core supplies the pool and codec.
@@ -400,6 +400,7 @@ impl SharedChatStore for StorageStore {
             directory_repository(self).forget_chat(sid).await?;
             let mut connection = self.app_pool.acquire().await?;
             help_alerts::forget_chat(&mut connection, sid).await?;
+            agent_news::forget_chat(&mut connection, sid).await?;
             staff_chats::forget_chat(&mut connection, sid).await
         })
     }
@@ -418,6 +419,7 @@ impl SharedChatStore for StorageStore {
             directory_repository(self).forget_person(user).await?;
             let mut connection = self.app_pool.acquire().await?;
             help_alerts::forget_person(&mut connection, user).await?;
+            agent_news::forget_person(&mut connection, user).await?;
             staff_chats::forget_person(&mut connection, user).await
         })
     }

@@ -472,6 +472,32 @@ pub fn body(text: Text<'_>) -> String {
     }
 }
 
+/// What the Notifications page says about one chat that waits for a usage limit.
+#[must_use]
+pub fn paused(daily: bool, by_itself: bool) -> String {
+    let why = if daily {
+        "Paused: the daily usage limit is reached."
+    } else {
+        "Paused: the model's usage limit is reached."
+    };
+    let next = if by_itself {
+        "It continues by itself."
+    } else {
+        "It waits until you continue it."
+    };
+    format!("{why} {next}")
+}
+
+/// And about one that goes on.
+#[must_use]
+pub fn went_on(limit: bool) -> &'static str {
+    if limit {
+        "Continued by itself after the usage limit."
+    } else {
+        "Continued by itself."
+    }
+}
+
 #[cfg(test)]
 #[path = "decide_tests.rs"]
 mod tests;

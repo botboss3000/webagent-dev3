@@ -6,21 +6,33 @@
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/pages/notifications/notifications.css"></head><body><meta name="viewport" content="width=device-width,initial-scale=1"><main id="tab-notifications"><div id="mount"></div></main></body></html>';
+const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/pages/notifications/notifications.css"><link rel="stylesheet" href="/web/pages/notifications/conversation.css"></head><body><meta name="viewport" content="width=device-width,initial-scale=1"><main id="tab-notifications"><div id="mount"></div></main></body></html>';
 const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/fixture'){res.setHeader('content-type','text/html');res.end(FIXTURE);return;}const file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+'/'))throw Error('bad');const data=await fs.readFile(file);res.setHeader('content-type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(data);}catch{res.statusCode=404;res.end('Not found');}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 
 // The page part: the server's answers, what this browser keeps, then the page. `caused` is
 // stored for `causedBy` (the person whose browser this is).
-async function setup({caused,causedBy='u1',notices,help={requests:[],count:0}}){
+async function setup({caused,causedBy='u1',notices,help={requests:[],count:0},news=[],agents=[],choices={revision:0,types:{},agents:{}}}){
  localStorage.clear();
  if(caused)localStorage.setItem('webagent.push.caused.'+causedBy,JSON.stringify(caused));
  const list=notices.map(n=>({severity:'info',created_at:1766400000,read_at:null,...n}));
- window.fixture={reads:0,list,help,checks:[],refuseCheck:false};
+ window.fixture={reads:0,list,help,checks:[],refuseCheck:false,news,asked:[],marked:[],choices,saves:[],conflict:null};
+ const known=[['needs',true,true,true],['resumed',true,true,false],['model',false,true,true],['security',false,'always','never']].map(([id,agent,page,phone])=>({id,agent,page,phone}));
  window.fetch=async(url,options={})=>{
   if(url==='/api/v3/auth/me')return new Response(JSON.stringify({user_id:'u1',csrf_token:'c',is_admin:false,role:'user'}));
   if(url==='/api/v3/notices'){fixture.reads+=1;return new Response(JSON.stringify({notices:list,unread:list.filter(n=>n.read_at===null).length}));}
   if(url==='/api/v3/staff-requests')return fixture.help?new Response(JSON.stringify(fixture.help)):new Response('{}',{status:503});
+  if(url==='/api/v3/models/agents')return new Response(JSON.stringify({agents}));
+  if(url.startsWith('/api/v3/notifications/agents?')||url==='/api/v3/notifications/agents'){
+   const q=new URL(url,location.href).searchParams;fixture.asked.push(q.toString());
+   const all=fixture.news.filter(n=>(!q.get('agent')||n.agent.id===q.get('agent'))&&(!q.get('type')||n.type===q.get('type'))&&(!q.get('before')||n.id<Number(q.get('before'))));
+   const entries=all.slice(0,2);return new Response(JSON.stringify({entries,next:all.length>2?entries.at(-1).id:null,unread:fixture.news.filter(n=>n.read_at===null).length}));}
+  if(url==='/api/v3/notifications/agents/read'){const b=JSON.parse(options.body);fixture.marked.push(b);for(const n of fixture.news)if(!b.id||b.id===n.id)n.read_at=1766400200;return new Response('{"marked":1}');}
+  if(url==='/api/v3/notifications/choices'){
+   if(options.method==='PUT'){const b=JSON.parse(options.body);fixture.saves.push(b);
+    if(fixture.conflict){fixture.choices=fixture.conflict;fixture.conflict=null;return new Response('{"error":"changed"}',{status:409});}
+    fixture.choices={...b,revision:b.revision+1};}
+   return new Response(JSON.stringify({...fixture.choices,known}));}
   if(url==='/api/v3/notices/read'){for(const n of list)n.read_at=1766400200;return new Response('{"marked":1}');}
   if(url==='/api/v3/notices/check'&&(options.method||'GET')==='POST'){
    if(fixture.refuseCheck)return new Response('{}',{status:500});
@@ -38,11 +50,12 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0}}){
 const read=page=>page.evaluate(()=>({
  heading:document.querySelector('#mount h2')?.textContent,
  rows:[...document.querySelectorAll('#mount .alert-item')].map(row=>({read:row.dataset.read,button:Boolean(row.querySelector('button')),meta:row.querySelector('.alert-meta').textContent.split(' · ').pop()})),
- empty:document.querySelector('#mount .alerts-empty')?.textContent||null,
- news:document.querySelector('#mount .alerts-chat-news')?.textContent||null,
+ empty:document.querySelector('#mount .alerts-news .alerts-empty')?.textContent||null,
  links:[...document.querySelectorAll('#mount .alerts-chat-news a')].map(a=>a.getAttribute('href')),
  key:Boolean(document.querySelector('#mount .alerts-push-key')),
 }));
+const AGENTS=[{id:'a1',name:'Basil'},{id:'b:2',name:'Cedar <b>'}];
+const entry=(id,type,agent,more={})=>({id,type,session_id:'chat '+id,agent,title:'Chat '+id,text:'Text '+id,severity:'info',created_at:1766400000+id,read_at:null,...more});
 const DEVICE={id:40,kind:'device',message:'Notifications were turned on for Chrome on Linux.'};
 const STORAGE={id:39,kind:'storage_level',message:'Storage is nearly full.'};
 let browser;const errors=[];
@@ -92,10 +105,8 @@ try{
  // Nothing yet: the empty text names device changes too.
  page=await open({notices:[]});
  seen=await read(page);
- assert.equal(seen.empty,'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.');
- // News from chats goes to devices: one line says so, with the chat list and the section.
- assert.equal(seen.news,'News from your chats is not kept here. Chats that need you are marked in the chat list. Open the chat list \u00b7 Notifications on your devices');
- assert.deepEqual(seen.links,['#/sessions','#/account']);
+ assert.equal(seen.empty,'Nothing new. What your agents did, security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.');
+ assert.deepEqual(seen.links,['#/notifications/settings','#/account']);
  // The new-key button is for administrators only.
  assert.equal(seen.key,false);
  await page.close();
@@ -150,6 +161,71 @@ try{
  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Could not check the model'));
  assert.equal(await page.getByRole('button',{name:'Could not check the model'}).isDisabled(),false);
  await page.close();
+
+ // What agents did stands with the app's own entries by time; filters, older ones and reading.
+ const NEWS=[entry(90,'needs',AGENTS[0],{severity:'warning',text:'<i>Refund?</i>'}),entry(80,'finished',AGENTS[1]),entry(70,'failed',AGENTS[0]),entry(60,'finished',AGENTS[0],{read_at:1766400100})];
+ const MODEL={...modelRows[0],created_at:1766400085,agents:[AGENTS[1]],agents_more:2};
+ for(const mobile of [false,true]){
+  page=await open({notices:[MODEL],news:NEWS,agents:AGENTS},mobile?{width:390,height:844}:{width:1200,height:800},mobile);
+  const messages=()=>page.locator('#mount .alerts-news .alert-message').allTextContents();
+  const shows=texts=>page.waitForFunction(t=>JSON.stringify([...document.querySelectorAll('#mount .alerts-news .alert-message')].map(n=>n.textContent))===t,JSON.stringify(texts));
+  await shows(['Chat 90',MODEL.message,'Chat 80']);
+  assert.equal(await page.locator('#mount .alerts-news h2').textContent(),'Your notifications (4 unread)');
+  assert.equal(await page.locator('#mount .alerts-news i, #mount .alerts-news b').count(),0,'text is shown as text');
+  assert.equal(await page.locator('.alert-item').nth(1).locator('.alert-reason').textContent(),'Affects Cedar <b> and 2 other agents');
+  assert.equal(await page.locator('.alert-item').nth(1).locator('.alert-reason a').getAttribute('href'),'#/notifications/settings/b%3A2');
+  assert.match(await page.locator('.alert-item').first().locator('.alert-meta').first().textContent(),/ · Basil · Needs you$/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'nothing spills sideways');
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/news-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
+  await page.getByRole('button',{name:'Show older'}).click();
+  await shows(['Chat 90',MODEL.message,'Chat 80','Chat 70','Chat 60']);
+  assert.equal(await page.getByRole('button',{name:'Show older'}).count(),0);
+  await page.getByRole('button',{name:'App',exact:true}).click();await shows([MODEL.message]);
+  await page.getByRole('button',{name:'Agents',exact:true}).click();await shows(['Chat 90','Chat 80']);
+  await page.getByRole('button',{name:'All',exact:true}).click();await shows(['Chat 90',MODEL.message,'Chat 80']);
+  await page.locator('select[aria-label="Type"]').selectOption('finished');await shows(['Chat 80','Chat 60']);
+  // An agent's own list holds the model problem that affects it.
+  await page.locator('select[aria-label="Type"]').selectOption('');await page.locator('select[aria-label="Agent"]').selectOption('b:2');
+  await shows([MODEL.message,'Chat 80']);
+  assert.equal(await page.getByRole('button',{name:'Mark all read'}).count(),0);
+  await page.locator('select[aria-label="Agent"]').selectOption('');await shows(['Chat 90',MODEL.message,'Chat 80']);
+  await page.locator('.alert-item').first().getByRole('button',{name:'Open chat'}).click();
+  await page.waitForFunction(()=>fixture.marked.length===1);
+  assert.deepEqual(await page.evaluate(()=>[fixture.marked,window.__webagentOpenSession]),[[{id:90}],'chat 90']);
+  await page.waitForFunction(()=>document.querySelector('.alerts-news h2').textContent==='Your notifications (3 unread)');
+  await page.getByRole('button',{name:'Mark all read'}).click();
+  await page.waitForFunction(()=>document.querySelector('.alerts-news h2').textContent==='Your notifications');
+  await page.close();
+
+  // Settings: each type's places, each agent on or off, and the agent's own page.
+  page=await open({notices:[],agents:AGENTS},mobile?{width:390,height:844}:{width:1200,height:800},mobile);
+  const go=hash=>page.evaluate(hash=>{location.hash=hash;},hash);
+  const settings=page.locator('.alerts-settings');
+  const press=name=>settings.getByRole('checkbox',{name,exact:true}).evaluate(box=>box.click());
+  const saved=count=>page.waitForFunction(count=>fixture.saves.length===count,count).then(()=>page.evaluate(()=>{const {types,agents}=fixture.choices;return{types,agents};}));
+  await go('#/notifications/settings');await settings.locator('[data-type="needs"]').waitFor();
+  assert.equal(await page.locator('.alerts-lists').isVisible(),false);
+  assert.deepEqual(await settings.locator('h2').allTextContents(),['From Your Agents','From The App','Agents']);
+  assert.deepEqual(await settings.locator('[data-type="security"] .alerts-way-fixed').allTextContents(),['Always','Not sent']);
+  assert.equal(await settings.getByRole('checkbox',{name:'Continued by itself: Phone'}).isChecked(),false);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'settings do not spill sideways');
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/settings-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
+  await press('Needs you: Phone');assert.deepEqual(await saved(1),{types:{needs:{phone:false}},agents:{}});
+  // Changed elsewhere meanwhile: made again on what is there now.
+  await page.evaluate(()=>{fixture.conflict={revision:9,types:{model:{page:false}},agents:{}};});
+  await press('Basil');assert.deepEqual(await saved(3),{types:{model:{page:false}},agents:{a1:{on:false}}});
+  await settings.getByRole('link',{name:'Basil'}).click();
+  await settings.getByText('Notifications From Basil').waitFor();
+  assert.equal(await settings.locator('section').nth(1).evaluate(node=>node.inert),true);
+  await press('Notifications');await saved(4);await page.waitForFunction(()=>!document.querySelectorAll('.alerts-settings section')[1].inert);
+  await press('Needs you: Phone');assert.deepEqual((await saved(5)).agents.a1.types,{needs:{phone:false}});
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/agent-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
+  await settings.getByRole('button',{name:'Use the general choices'}).click();await saved(6);
+  await page.waitForFunction(()=>document.querySelector('.alerts-settings [data-type="needs"] input[aria-label$="Phone"]').checked);
+  await go('#/notifications/settings/gone');await settings.getByText('This agent is not in your list of agents.').waitFor();
+  await go('#/notifications');await page.waitForFunction(()=>!document.querySelector('.alerts-lists').hidden&&document.querySelector('.alerts-settings').hidden);
+  await page.close();
+ }
  assert.deepEqual(errors,[]);
  console.log('notifications page fixture: all scenarios passed');
 }finally{await browser?.close();server.close();}

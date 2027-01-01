@@ -1,10 +1,11 @@
 //! Writing a push event in the transaction that saves its run (`docs/push-notifications.md`,
 //! "From the run to the queue"). The staged row holds ids and times and the recipient only;
 //! the relay turns it into one job per device instead of an event-list row
-//! ([`super::jobs::enqueue`]). A push never makes a run's save fail: a full staging table, a
-//! setting that is off or any error here skips the push.
+//! ([`super::jobs::enqueue`]) and an entry for the Notifications page
+//! ([`crate::agent_news::enqueue`]), whatever the audience setting: that is for devices only, and
+//! the sender reads it. A push never makes a run's save fail: a full staging table or any error
+//! here skips it.
 use super::events::run_event;
-use super::settings::{Audience, Settings};
 use crate::outbox::Source;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -13,31 +14,24 @@ use sqlx::{Sqlite, Transaction};
 /// Staged rows at or above which pushes are skipped (today's event refuses the save at 10,000).
 const MAX_STAGED: i64 = 9_000;
 
-/// Stage the push event the saved `run` gives, if any, under the live audience setting.
+/// Stage the push event the saved `run` gives, if any.
 pub async fn stage(tx: &mut Transaction<'_, Sqlite>, source: &Source<'_>, run: &Value) {
-    // The JSON check first: most saves give no event and cost no SQL and no file read.
-    if run_event(run, source.user_id).is_none() {
-        return;
-    }
-    let _ = stage_with(tx, source, run, Settings::live().audience).await;
+    let _ = try_stage(tx, source, run).await;
 }
 
-/// [`stage`] with the audience given. Returns whether a row was staged.
-pub async fn stage_with(
+/// [`stage`], returning whether a row was staged.
+pub(crate) async fn try_stage(
     tx: &mut Transaction<'_, Sqlite>,
     source: &Source<'_>,
     run: &Value,
-    audience: Audience,
 ) -> Result<bool> {
+    // The JSON check first: most saves give no event and cost no SQL.
     let Some(event) = run_event(run, source.user_id) else {
         return Ok(false);
     };
     let (Some(session), Some(run_id)) = (run["session_id"].as_str(), run["id"].as_str()) else {
         return Ok(false);
     };
-    if audience == Audience::Off {
-        return Ok(false);
-    }
     let staged: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notification_stage")
         .fetch_one(&mut **tx)
         .await?;

@@ -261,6 +261,7 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             .execute(&mut *tx)
             .await?;
         webagent_notifications::help_alerts::forget_agent(&mut tx, agent).await?;
+        webagent_notifications::agent_news::forget_agent(&mut tx, agent).await?;
         webagent_notifications::staff_chats::forget_agent(&mut tx, agent).await?;
         tx.commit().await?;
         // The catalog reads every referenced roster from its agent database, so take the

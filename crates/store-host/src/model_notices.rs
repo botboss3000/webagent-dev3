@@ -19,6 +19,8 @@ use webagent_notifications_host_storage::UserNotices;
 
 /// Delivered recovered or closed notice rows are deleted after this long.
 const NOTICE_RETENTION_SECONDS: u64 = 7 * 24 * 3600;
+/// Most agents a notice names.
+const NAMED_AGENTS: usize = 10;
 
 impl crate::Store {
     /// Bring the shared model health notice entries, the per-user notices and the model-problem
@@ -152,11 +154,14 @@ impl crate::Store {
             let Some((kind, severity, message, action, read)) = notice_text(&row, &catalog) else {
                 continue;
             };
+            let (agents, more) = self.affected_agents(&row, &catalog).await;
             let extra = json!({
                 "target": row.target,
                 "state": row.state,
                 "reason": row.reason,
                 "action": action,
+                "agents": agents,
+                "agents_more": more,
             });
             let delivered = match self.for_user(&row.user_id).await {
                 Ok(store) => {
@@ -195,6 +200,47 @@ impl crate::Store {
         repo.prune_model_health_notices(at.saturating_sub(NOTICE_RETENTION_SECONDS))
             .await?;
         Ok(())
+    }
+
+    /// The agents that use the model of `row`, as its reader may see them: those they own or are an
+    /// Operator of by name, at most [`NAMED_AGENTS`], and how many others.
+    async fn affected_agents(
+        &self,
+        row: &HealthNoticeRow,
+        catalog: &NoticeCatalog,
+    ) -> (Vec<Value>, usize) {
+        let Some(info) = catalog.targets.get(&row.target) else {
+            return (Vec::new(), 0);
+        };
+        let mut named = Vec::new();
+        for agent in &info.agents {
+            if named.len() == NAMED_AGENTS {
+                break;
+            }
+            // An agent that cannot be read is only counted: it must not hold up the notice.
+            if let Ok(Some(name)) = self.name_for(agent, &row.user_id).await {
+                named.push(json!({"id": agent, "name": name}));
+            }
+        }
+        let more = info.agents.len() - named.len();
+        (named, more)
+    }
+
+    /// The name of `agent` for its owner or an Operator, `None` for anybody else.
+    async fn name_for(&self, agent: &str, user: &str) -> Result<Option<String>> {
+        let owns = agent_owner(&self.app_pool, agent).await?.as_deref() == Some(user);
+        let theirs = owns
+            || self.agent_memberships(agent).await?.iter().any(|member| {
+                member["agent_operator"] == true && member["user_id"].as_str() == Some(user)
+            });
+        if !theirs {
+            return Ok(None);
+        }
+        let view = self.for_agent(agent).await?;
+        Ok(sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&view.agent_pool)
+            .await?)
     }
 
     async fn accounts_by_id(&self) -> Result<BTreeMap<String, Value>> {

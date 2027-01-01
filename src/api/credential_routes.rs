@@ -573,6 +573,10 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/push/stop"),
     // The side menu's unread counts and who waits for the caller as staff: their own sign-in only.
     none("/api/v3/notifications/counts").draft(),
+    // What agents did and what the person wants to hear about: their own sign-in only.
+    none("/api/v3/notifications/agents"),
+    none("/api/v3/notifications/agents/read"),
+    none("/api/v3/notifications/choices"),
     // Messages between a user and the administrators (webagent-app-messages).
     none("/api/v3/team-announcements/{number}"),
     none("/api/v3/team-announcements/{number}/read"),

@@ -1921,6 +1921,11 @@ async fn model_health_notices_follow_outage_recovery_close_and_check_now() {
     assert_eq!(admin_notices[0]["kind"], "model_inactive");
     assert_eq!(admin_notices[0]["severity"], "warning");
     assert_eq!(admin_notices[0]["action"], "check_model");
+    let affected = admin_notices[0]["agents"].as_array().unwrap();
+    assert!(
+        affected.iter().any(|agent| agent["id"] == "shared_default"),
+        "{admin}"
+    );
     assert_eq!(admin["unread"], 1);
     let id = admin_notices[0]["id"].as_i64().unwrap();
     let text = admin_notices[0]["message"].as_str().unwrap();

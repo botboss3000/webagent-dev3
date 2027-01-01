@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { openPopover } from '../components/popover/popover.js';
 import { confirmDialog } from '../components/confirm-dialog/confirm-dialog.js';
 import { renameEndsLinks, renameQuestion } from '../pages/agent/dashboard/short-name.js';
+import { agentSettings } from '../pages/notifications/kinds.js';
 import { menuItems } from './agent-sidebar-state.js';
 
 const LONG_PRESS_MS = 500;
@@ -47,8 +48,13 @@ async function clearSessions(agentId, erase) {
   return kept;
 }
 
-async function openInPanel(agentId) {
+/** On a phone the sidebar covers the page: put it away. */
+function closeDrawer() {
   if (document.body.classList.contains('menu-open')) document.getElementById('sidebar-button')?.click();
+}
+
+async function openInPanel(agentId) {
+  closeDrawer();
   const created = await api('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID() });
   const session = created.session || created;
   const panel = document.getElementById('chat-panel');
@@ -207,6 +213,7 @@ function show(row, x, y, { info, setPersonal, refresh }) {
     button.dataset.action = item.action;
     button.textContent = item.label;
     button.addEventListener('click', () => {
+      if (item.action === 'notifications') { close(); closeDrawer(); location.hash = agentSettings(agent.id); return; }
       if (item.action === 'rename') { close(); rename(row, agent, refresh); return; }
       if (item.action === 'delete') {
         // Lift the row first so the menu, which follows it, stays above the keyboard.

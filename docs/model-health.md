@@ -145,6 +145,9 @@ outage (`model_health:<outage>:<target>` reference), with the model's name and r
 
 While one of an owner's agents is stopped, that owner's own-model entries stay open.
 
+An open entry names the agents the problem affects: those with the model in their list that the
+reader owns or operates, at most 10 by name and the rest as a number (`agents`, `agents_more`).
+
 The notice kinds are `model_inactive` (warning, action `check_model`), `model_recovered` (info,
 read) and `model_closed` (info, read, no action). Recovery updates the same entry in place and
 marks it read; an agent-owner entry stays until the catalog model itself recovers. Deleted,
@@ -153,7 +156,8 @@ target is left open for the next tick when its agent catalog could not be read, 
 closed as deleted by mistake. Delivered recovered and closed notice rows are deleted after 7
 days, and rows of deleted accounts are removed. The
 Notifications page labels these kinds "Model inactive", "Model recovered" and "Model closed", and
-shows **Check now** on an inactive entry. `POST /api/v3/notices/check` with `{"id": <notice id>}`
+shows **Check now** on an inactive entry. Whether a person sees model problems there and gets them on
+their phone is their choice ([agent-notifications.md](agent-notifications.md)). `POST /api/v3/notices/check` with `{"id": <notice id>}`
 works for anyone who received the entry and asks for the same one-at-a-time probe as the Models
 page; the endpoint is closed to other notice kinds. A model that recovers, or a record cleared
 with Clear, also ends its open entry.
