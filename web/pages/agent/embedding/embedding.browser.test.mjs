@@ -1,5 +1,5 @@
 // Browser fixture: the Embedding Options page (page.js, widget-layout.js) on stubbed answers. The website
-// card's switch shows or hides the rest; the layout's values and units; edits wait for the one save pill,
+// card's switch shows or hides the rest; only the chosen layout's settings show; their values and units; edits wait for the one save pill,
 // which refuses an impossible size, writes only what changed on the look's latest revision and saves the
 // websites and page triggers in the same press. Phone (light) and desktop (dark), no sideways scroll.
 import http from 'node:http';
@@ -64,8 +64,20 @@ try{
   assert.match(await card('Code For Your Website').locator('.embed-tag').textContent(),/data-agent="one"/);
   assert.equal(await page.evaluate(()=>stub.puts.length),0,'nothing sent before Save');
   // Layout values as the look has them; a unit choice starts from a sensible share.
-  assert.deepEqual([await field('Panel width').inputValue(),await field('Window width').inputValue(),await field('Window height').inputValue()],['400','440','620']);
+  assert.deepEqual([await field('Window width').inputValue(),await field('Window height').inputValue()],['440','620']);
+  // Only the chosen layout's settings show; a refused size goes back to its last good one when its layout is left.
+  const shown=async(panel)=>{for(const title of ['Panel width','Panel side','When the panel opens','Panel starts open'])assert.equal(await layout.getByText(title,{exact:true}).isVisible(),panel,title);
+   for(const title of ['Window width','Window height'])assert.equal(await layout.getByText(title,{exact:true}).isVisible(),!panel,title);
+   assert.equal(await layout.getByText('Visitors can resize',{exact:true}).isVisible(),true);};
+  await shown(false);
+  await field('Window height').fill('700');await field('Window height').blur();
+  await field('Window width').fill('100');await field('Window width').blur();
   await layout.getByRole('radio',{name:/Side panel/}).check();
+  await shown(true);
+  await layout.getByRole('radio',{name:/Floating window/}).check();
+  assert.deepEqual([await field('Window width').inputValue(),await field('Window height').inputValue()],['440','700']);
+  await layout.getByRole('radio',{name:/Side panel/}).check();
+  assert.equal(await field('Panel width').inputValue(),'400');
   await layout.getByRole('combobox',{name:'Panel width unit',exact:true}).selectOption('%');
   assert.equal(await field('Panel width').inputValue(),'30');
   await field('Panel width').fill('250');await field('Panel width').blur();
@@ -73,7 +85,6 @@ try{
   await page.getByText('Panel width must be 10 to 100%.').first().waitFor();
   assert.equal(await page.evaluate(()=>stub.patches.length+stub.puts.length),0,'an impossible size is not sent');
   await field('Panel width').fill('35');await field('Panel width').blur();
-  await field('Window height').fill('700');await field('Window height').blur();
   await card('Page Triggers').getByRole('textbox',{name:'Rules'}).fill('[{"event":"cart"}]');
   await fits();
   if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'embedding-'+where+'.png'),fullPage:true});
