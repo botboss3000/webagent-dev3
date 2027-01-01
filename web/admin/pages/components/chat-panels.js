@@ -63,31 +63,28 @@ async function press(slot, label) {
   await button?.onclick?.();
 }
 
-// The panels an agent presents with ask_user_form (choice, form, status, to-do list), in
-// each state, drawn on the same card the chat uses.
-async function presentedPanels(module, reply) {
-  const card = (title, body) => module.createChatAction({ title, body });
-  const lines = (items) => {
-    const body = document.createElement('div');
-    body.className = 'message-content';
-    for (const text of items) body.append(Object.assign(document.createElement('p'), { textContent: text }));
-    return body;
+// The questions and panels an agent or the build auditor presents (choice, form, auditor's question, status, to-do list), in
+// each state, drawn by the chat's own panel code.
+async function presentedPanels() {
+  const { mountPanels } = await chatModule('panels/panels.js');
+  // A card of one type, drawn by the chat's own code; answering or dismissing it stays in the example.
+  const presented = (type, title, data, { answered, dismissed, displayOnly } = {}) => {
+    const surface = node('div');
+    const band = node('div');
+    const list = node('div');
+    surface.append(band, list);
+    const transcript = {
+      // In a chat an answered card waits hidden for its place on the user's side.
+      placeCards: () => { for (const card of list.children) card.hidden = false; },
+      setPanelAnswers() {},
+    };
+    const client = { answerComponent: async () => ({}), dismissComponent: async () => ({}) };
+    const panels = mountPanels({ surface, band, list, sessionId: 'specimen', client, refresh: async () => {}, transcript, request: async () => ({}) });
+    const lifecycle = answered ? { user_state: 'answered', answer: answered, message_run_id: 'run' } : dismissed ? { user_state: 'dismissed' } : {};
+    panels.components([{ revision: 1, component: { id: 'specimen-' + (presentedCount += 1), type, title, data, lifecycle, authority: displayOnly ? 'display_only' : 'user_reply' } }]);
+    return surface;
   };
-  const form = (prompt, fields, { paged = false, state, values = {}, comments = {} } = {}) => {
-    const body = document.createElement('div');
-    body.className = 'message-content';
-    if (prompt) body.append(Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: prompt }));
-    const dismiss = Object.assign(document.createElement('button'), { type: 'button', className: 'v3-reply-dismiss', textContent: 'Dismiss' });
-    body.append(reply.buildReplyForm({ fields, paged, state, values, comments, dismiss, addFiles: async () => 0, send: async () => {} }));
-    return body;
-  };
-  const replyCard = (title, body, state) => {
-    const node = card(title, body);
-    node.classList.add('v3-reply-panel');
-    if (state) node.classList.add('is-' + state);
-    return node;
-  };
-  const time = [{ name: 'choice', label: '', type: 'radio', options: ['08:00 (Recommended)', '07:00', '09:30'], required: true }];
+  const time = { prompt: 'When should the daily summary run?', options: [{ id: 'a', label: '08:00 (Recommended)' }, { id: 'b', label: '07:00' }, { id: 'c', label: '09:30' }] };
   const everyField = [
     { name: 'name', label: 'Name', type: 'text', hint: 'As it appears on the booking.', required: true },
     { name: 'notes', label: 'Notes', type: 'textarea', attach: true },
@@ -98,16 +95,21 @@ async function presentedPanels(module, reply) {
     { name: 'extras', label: 'Extras', type: 'multi', options: ['Parking', 'Late checkout', 'Airport pickup'], other: true },
   ];
   return [
-    ['choice', 'Choice', replyCard('Pick a time', form('When should the daily summary run?', time))],
-    ['choice-answered', 'Choice: answered', replyCard('Pick a time', form('When should the daily summary run?', time, { state: 'answered', values: { choice: '07:00' } }), 'answered')],
-    ['form', 'Form: every field type', replyCard('Booking details', form('A few details for the booking.', everyField))],
-    ['form-paged', 'Form: paged', replyCard('Booking details', form('One question per page.', everyField.slice(0, 3), { paged: true }))],
-    ['form-answered', 'Form: answered with a comment', replyCard('Booking details', form('A few details for the booking.', everyField.slice(4, 6), { state: 'answered', values: { room: 'Double', meal: 'None' }, comments: { meal: 'We eat out.' } }), 'answered')],
-    ['form-dismissed', 'Form: dismissed', replyCard('Booking details', form('A few details for the booking.', everyField.slice(0, 2), { state: 'dismissed' }), 'dismissed')],
-    ['status', 'Status', card('Build status', lines(['Compile: passed', 'Tests: running']))],
-    ['todo', 'To-do list', card('Release steps', lines(['☑ Write the change', '☐ Run the checks', '☐ Release']))],
+    ['choice', 'Choice', presented('choice', 'Pick a time', time)],
+    ['choice-answered', 'Choice: answered', presented('choice', 'Pick a time', time, { answered: { option_id: 'b' } })],
+    ['form', 'Form: every field type', presented('form', 'Booking details', { fields: everyField })],
+    ['form-paged', 'Form: paged', presented('form', 'Booking details', { fields: everyField.slice(0, 3), paged: true })],
+    ['form-answered', 'Form: answered with a comment', presented('form', 'Booking details', { fields: everyField.slice(4, 6) }, { answered: { values: { room: 'Double', meal: 'None' }, comments: { meal: 'We eat out.' } } })],
+    ['form-dismissed', 'Form: dismissed', presented('form', 'Booking details', { fields: everyField.slice(0, 2) }, { dismissed: true })],
+    ['audit-question', 'The build auditor asks', presented('audit_card', 'Question about your change', { prompt: 'Should the new page also open from the phone menu?', criterion: 'request-u1', choices: ['Yes', 'No'] })],
+    ['audit-finding', 'The build auditor asks about a finding', presented('audit_card', 'A change sent back three times', { prompt: 'This change was sent back 3 times. Still open: the page has no phone layout.', batch: 'finding', findings: [3], choices: ['Proceed anyway', 'Fix it first', 'Stop this change'] })],
+    ['audit-answered', 'The build auditor’s question: answered', presented('audit_card', 'Question about your change', { prompt: 'Should the new page also open from the phone menu?', criterion: 'request-u1', choices: ['Yes', 'No'] }, { answered: { choice: 'Yes' } })],
+    ['approval-display', 'Approval: for display only', presented('approval', 'Waiting for approval', { message: 'The release waits for the owner’s approval.' }, { displayOnly: true })],
+    ['status', 'Status', presented('status', 'Build status', { sections: [{ label: 'Compile', value: 'passed' }, { label: 'Tests', value: 'running' }] }, { displayOnly: true })],
+    ['todo', 'To-do list', presented('todo_list', 'Release steps', { items: [{ label: 'Write the change', done: true }, { label: 'Run the checks' }, { label: 'Release' }] }, { displayOnly: true })],
   ];
 }
+let presentedCount = 0;
 
 // The activity panel: the progress bar above the composer and its open "Tool calls this run" list,
 // with rows drawn by the chat's own activity and row code from sample tool events.
@@ -238,10 +240,8 @@ async function reviewCards() {
 export async function mountActionPanels(host) {
   linkCss(new URL('panels/panels.css', CHAT_BASE).href);
   let module;
-  let reply;
   try {
     module = await import(stampedModule(new URL('core/chat-action-panel.js', CHAT_BASE).href));
-    reply = await import(stampedModule(new URL('core/reply-panel.js', CHAT_BASE).href));
   } catch (error) {
     const slot = node('div');
     host.append(slot);
@@ -267,7 +267,7 @@ export async function mountActionPanels(host) {
     failed(slot, error);
   }
   try {
-    for (const [id, title, node] of await presentedPanels(module, reply)) host.append(panelCard(id, title, node));
+    for (const [id, title, node] of await presentedPanels()) host.append(panelCard(id, title, node));
   } catch (error) {
     const slot = node('div');
     host.append(slot);

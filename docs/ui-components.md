@@ -20,8 +20,8 @@ from the app's tokens (`web/shell/tokens.css`) and takes only the open chat's co
   of the chat with the chat's own code in a made-up chat, and `chat-panels.js` its question and approval cards.
   Choices over an example switch between its looks. A chat part also has the Chat designer's own list of
   settings under it (`part-options.js`), so a setting added there appears here by itself; nothing is saved.
-  An example changes nothing outside its card: code that looks for a chat on the whole page leaves out
-  what is inside `[data-chat-preview]`.
+  An example must change nothing outside its card: code that looks for a chat on the whole page must leave
+  out what is inside `[data-chat-preview]`.
 - **Tests:** in that folder, `component-usage.test.mjs` (inventory), `chat-kinds.test.mjs` (every kind of message,
   question and approval card in the chat's own code has an example) and `components.browser.test.mjs` (the page itself). A browser test that needs a live example opens this page through `__fixtures__/page-fixture.mjs`, which takes
   the frame and the style list from `web/index.html`. `tests/test_components_guide.py` checks this guide against the

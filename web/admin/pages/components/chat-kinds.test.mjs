@@ -34,8 +34,17 @@ test('every form of the approval card has an example', async () => {
   assert.deepEqual(missing(tools, (name) => panels.includes(`'${name}'`)), [], 'add an approval of this tool to PANEL_VARIANTS');
 });
 
+test('every type of question and panel an agent can present has an example', async () => {
+  const source = await read('panels/panels.js');
+  const render = source.slice(source.indexOf('function render('), source.indexOf('function renderAudit('));
+  const [, listed] = render.match(/!\[([^\]]*)\]\.includes\(spec\.type\)/);
+  const types = [...listed.matchAll(/'(\w+)'/g), ...render.matchAll(/spec\.type === '(\w+)'/g)].map(([, type]) => type);
+  assert.ok(types.length > 5 && types.includes('audit_card'), 'the panel names the types it draws');
+  assert.deepEqual(missing(types, (type) => panels.includes(`presented('${type}'`)), [], 'add an example of this type to presentedPanels in chat-panels.js');
+});
+
 test('every file of the chat that makes a card of its own has an example', async () => {
-  // The card's own code, the experiments, and the presented panels, whose forms chat-panels.js draws itself.
+  // The card's own code, the experiments, and the presented panels, which the test above covers.
   const apart = /^(core\/(approval-card|chat-action-panel)\.js|lab\/|panels\/panels\.js)/;
   const samples = panels + await read('chat-parts.js', import.meta.url);
   const files = (await readdir(CHAT, { recursive: true })).filter((path) => /\.js$/.test(path) && !apart.test(path));

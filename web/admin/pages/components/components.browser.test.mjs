@@ -361,9 +361,33 @@ test('the Components page opens each category as its own subpage', async () => {
         'automation-approval', 'messaging-approval', 'plan-approval', 'auto-mode-approval', 'auto-mode-confirm', 'issue-report',
         'run-waiting', 'run-recovery', 'sign-in', 'repository-notice', 'send-error',
         'review-checking', 'review-refused', 'review-refused-own', 'review-failed',
-        'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
+        'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed',
+        'audit-question', 'audit-finding', 'audit-answered', 'approval-display', 'status', 'todo',
         'activity', 'help-ask', 'outside-held', 'context-remedy', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is in the panels subpage at ${width}px`);
+      // Dismiss stands beside the question, never over its words.
+      const covered = await page.$$eval('.gallery-panel .v3-reply-dismiss:not([hidden])', (buttons) => buttons.filter((button) => {
+        const question = button.closest('.message-content').querySelector('.v3-reply-prompt, .v3-reply-field:not([hidden]) > .v3-reply-q');
+        const words = document.createRange();
+        words.selectNodeContents(question);
+        const box = button.getBoundingClientRect();
+        return [...words.getClientRects()].some((line) => line.right > box.left && line.bottom > box.top && line.top < box.bottom);
+      }).map((button) => button.closest('.gallery-panel').dataset.panel));
+      assert.deepEqual(covered, [], `no question runs under its Dismiss button at ${width}px`);
+      // A notice takes its colours from a real chat, never from an example that stands before it.
+      const notice = await page.evaluate(async () => {
+        const { showNotification } = await import('/web/chat/core/chat-action-panel.js');
+        const example = Object.assign(document.createElement('div'), { innerHTML: '<div data-chat-mount style="--bg-0: red"></div>' });
+        example.dataset.chatPreview = '1';
+        document.body.prepend(example);
+        showNotification({ key: 'fixture', title: 'Saved', timeout: 0 });
+        const host = document.querySelector('[data-notification-key="fixture"]').parentElement;
+        const colour = host.style.getPropertyValue('--bg-0');
+        host.remove();
+        example.remove();
+        return colour;
+      });
+      assert.notEqual(notice.trim(), 'red', 'a notice leaves an example’s colours alone');
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
       const refused = await page.$eval('.gallery-panel[data-panel="review-refused-own"] .message-admission-status', (node) => ({ text: node.textContent, border: getComputedStyle(node).borderTopWidth }));
       assert.deepEqual(refused, { text: 'We can only help with questions about our shop.', border: '1px' }, 'a refusal shows the owner’s text as the chat’s own card');
