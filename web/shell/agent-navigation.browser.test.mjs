@@ -214,6 +214,43 @@ test('an edge swipe and the back button go from an agent\'s pages to the main me
   await page.waitForFunction((alpha) => location.hash !== alpha, alpha);
   await back();
   await page.waitForFunction((alpha) => location.hash === alpha, alpha);
+
+  // Two pages pressed at once: the second opens and stays, and the next back press still counts.
+  await page.click('#sidebar-button');
+  await list('Alpha');
+  await settled();
+  const second = await page.evaluate(() => {
+    const [one, two] = document.querySelectorAll('#sidebar-nav .nav-agent-pages .nav-item:not([aria-current])');
+    one.click(); two.click();
+    return two.querySelector('.nav-label').textContent;
+  });
+  await closed();
+  const open = () => page.evaluate(() => document.querySelector('#sidebar-nav .nav-agent-pages [aria-current] .nav-label')?.textContent);
+  await page.waitForFunction((alpha) => location.hash !== alpha, alpha);
+  await settled();
+  assert.equal(await open(), second, 'the second page stays');
+  await back();
+  await page.waitForFunction((alpha) => location.hash === alpha, alpha);
+
+  // The administrators' pages: the same swipe and the same back.
+  await page.route('**/api/v3/auth/me', (route) => route.fulfill({ json: { is_admin: true, user_id: 'fixture', csrf_token: 'fixture' } }));
+  await page.reload();
+  await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+  await page.click('#sidebar-button');
+  await list('Alpha');
+  await page.click('#sidebar-nav .nav-agent-back');
+  await list('');
+  await settled();
+  for (const up of [() => swipeIn(200), back]) {
+    await page.click('#sidebar-nav [data-admin-row]');
+    await list('Administrator');
+    await settled();
+    const admin = await hash();
+    await up();
+    await list('');
+    await settled();
+    assert.equal(await hash(), admin, 'the page stays');
+  }
   assert.deepEqual(errors, []);
   await context.close();
 });

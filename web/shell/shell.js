@@ -394,12 +394,11 @@ let keepMenuOpen = false;
 let sidebarPick = 0;
 async function openFromSidebar(href, { stay = false } = {}) {
   const pick = ++sidebarPick;
-  // The page takes the drawer's history entry, so the entry of the list above it goes first.
-  if (listBack) {
-    dropListBack();
-    await backSettled();
-    if (pick !== sidebarPick) return;
-  }
+  // The page takes the drawer's history entry, so the entry of the list above it goes first. Every
+  // press waits for that: a second quick one finds it dropped but its step back still on the way.
+  dropListBack();
+  await backSettled();
+  if (pick !== sidebarPick) return;
   const url = new URL(window.location.href);
   url.hash = href;
   url.searchParams.delete('main');
