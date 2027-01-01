@@ -1323,13 +1323,13 @@ class BuildTests(unittest.TestCase):
                                                                        "phase": "dependency", "state": "running"}]}}
         value = host.job_progress(job, {}, now)
         self.assertEqual(value["verdict"], "waiting for compile slot behind job b703ab48 (queue-hold-alert, dependency), 500 s so far")
-        # A place in the line for memory (12-24) names who has waited longer.
+        # A place in the line for memory (12-24) names who was ordered earlier.
         job["resource_waiting"].update(resource="host_headroom", reason="waiting_in_line")
         job["resource_waiting"]["owners"][0]["first_because"] = "release"
         self.assertTrue(host.job_progress(job, {}, now)["verdict"].endswith("behind job b703ab48 (queue-hold-alert), a release"))
-        job["resource_waiting"]["owners"][0]["first_because"] = "waited longer"
+        job["resource_waiting"]["owners"][0]["first_because"] = "ordered earlier"
         self.assertEqual(host.job_progress(job, {}, now)["verdict"],
-                         "waiting for host_headroom, in line behind job b703ab48 (queue-hold-alert), which has waited longer")
+                         "waiting for host_headroom, in line behind job b703ab48 (queue-hold-alert), which was ordered earlier")
         self.assertEqual(value["idle_seconds"], 0)
 
     def test_progress_shows_overlapping_phases_and_files_late_steps_under_their_phase(self):

@@ -2451,7 +2451,10 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         self.assertFalse(self.broker._restore_queued_check(revoked))
         self.assertEqual(revoked["status"],"cancelled");self.assertIn("build permission changed",revoked["reason"])
         (Path(item["workspace_path"])/"README.md").write_text("changed after queueing\n")
-        changed=dict(first)
+        # It runs on the draft as it is now, unless it carries a release (README "A waiting check uses the newest draft").
+        newer=dict(first);self.assertTrue(self.broker._restore_queued_check(newer));self.assertNotEqual(args["expected_inputs_sha256"],newer["inputs_sha256"])
+        self.assertEqual(newer["inputs_sha256"],self.broker.check_runs.pop(first["job_id"])[4])
+        changed=dict(first);item["then_release"]={"check":first["job_id"]}
         self.assertFalse(self.broker._restore_queued_check(changed))
         self.assertEqual(changed["status"],"cancelled");self.assertIn("task changed since",changed["reason"]);self.assertIn("finished_at",changed)
         item["status"]="closed";closed=dict(first)

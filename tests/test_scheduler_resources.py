@@ -402,12 +402,25 @@ class ResourceTests(unittest.TestCase):
         s.controller_stop=("check-0",time.monotonic()-m.STOP_SECONDS);self.assertFalse(s.stop_under_way(set(),None))
         s.controller_stop=("check-0",time.monotonic());s.rows["check0"]["state"]="finished";s.freed_at=None;self.assertFalse(s.stop_under_way(set(),None))
         s.freed_at=time.monotonic();self.assertTrue(s.stop_under_way(set(),None))  # ended, its memory not read yet
-    def test_a_stopped_check_goes_first_among_checks(self):
+    def test_checks_wait_for_memory_in_queue_order_also_one_that_was_stopped(self):
+        """A stopped check starts to wait again last; it goes before the checks ordered after it, never before older ones."""
         start=self.line_scene(4,[8]);s=self.scheduler
-        old=start("old",6);self.in_line_or_waiting(old);again=start("again",6,preemptions=[{"at":time.time()}]);self.in_line_or_waiting(again)
-        self.until(lambda:len(s.waiters)==2)
-        self.assertEqual(["again"],[w["job_id"]for w in s.waiting_ahead(old,s.waiters["old"]["since"])])
-        self.assertEqual([],s.waiting_ahead(again,s.waiters["again"]["since"],True))
+        for name,placed in(("newer",300),("older",100),("again",200)):
+            self.in_line_or_waiting(start(name,6,created_at=placed,**({"preemptions":[{"at":time.time()}]}if name=="again"else{})))
+        self.until(lambda:len(s.waiters)==3);ahead=lambda name:[w["job_id"]for w in s.waiting_ahead({"job_id":name},s.waiters[name]["place"])]
+        self.assertEqual(([],["older"],["older","again"]),(ahead("older"),ahead("again"),ahead("newer")))
+        self.assertEqual((5,3,1),tuple(s.check_place(job,7)for job in({"line_place":5,"queue_key":3,"created_at":1},{"queue_key":3,"created_at":1},{"created_at":1})))
+    def test_a_stopped_check_on_its_way_back_keeps_later_checks_off_its_memory(self):
+        """Once the release moved on, a later check took the memory before the stopped one had got as far as asking for it."""
+        start=self.line_scene(12,[]);s=self.scheduler
+        back=[{"job_id":"back","task_id":"task-back","phase":"compile_test","estimate":9*G,"component":"back","since":0,"place":200}]
+        s.stopped_checks_line=lambda:back
+        newer=start("newer",9,created_at=300);self.in_line(newer)
+        self.assertEqual("back",newer["resource_waiting"]["owners"][0]["job_id"])
+        start("small",2,created_at=400);self.until(lambda:"small"in s.rows)     # both fit: nothing is held up
+        start("older",9,created_at=100);self.until(lambda:"older"in s.rows)     # ordered before it: not passed by it
+        self.end("older");self.end("small");back.clear();self.until(lambda:"newer"in s.rows)
+        s.stopped_checks_line=lambda:1/0;self.assertEqual([],s.stopped_line())
     def in_line_or_waiting(self,job):self.until(lambda:job.get("resource_waiting"))
     def stopping(self,ends_after,reads_after=.3):
         """A release waits beside two checks, one of them enough; a stopped check ends after a while and its memory is read
@@ -602,9 +615,9 @@ class ResourceTests(unittest.TestCase):
     def test_a_page_test_that_waits_for_something_else_holds_nobody_up(self):
         page,following=self.page_scene();s=self.scheduler;page("release","build_deploy");check=page("check")
         with s.condition:s.waiters["release"]["for_slot"]=False
-        self.assertEqual([],s.page_tests_ahead(check,{"check":True,"release":False,"since":time.time()}))
+        self.assertEqual([],s.page_tests_ahead(check,{"check":True,"release":False,"since":time.time(),"place":time.time()}))
         with s.condition:s.waiters["release"].update(for_slot=True,seen=time.monotonic()-m.WAITER_LOST_SECONDS-1)
-        self.assertEqual([],s.page_tests_ahead(check,{"check":True,"release":False,"since":time.time()}))
+        self.assertEqual([],s.page_tests_ahead(check,{"check":True,"release":False,"since":time.time(),"place":time.time()}))
     def test_a_held_page_test_says_who_goes_first(self):
         page,following=self.page_scene();s=self.scheduler;check=page("check")
         with s.condition:
@@ -658,7 +671,7 @@ class ResourceTests(unittest.TestCase):
         self.assertNotIn("second",s.rows)
         first["revoked"]=True
         self.until(lambda:"second"in s.rows);self.assertNotIn("first",s.waiters);self.assertIsInstance(first["error"],PermissionError)
-        s.waiters["ghost"]={"job_id":"ghost","task_id":None,"phase":"test","component":"g","estimate":10*G,"since":0,"for_memory":True,
+        s.waiters["ghost"]={"job_id":"ghost","task_id":None,"phase":"test","component":"g","estimate":10*G,"since":0,"place":0,"for_memory":True,
                             "slice_refused":False,"check":True,"release":False,"seen":time.monotonic()}
         self.assertEqual(1,len(s.waiting_ahead(second,time.time())))
         s.waiters["ghost"]["seen"]-=m.WAITER_LOST_SECONDS+1
@@ -675,10 +688,10 @@ class ResourceTests(unittest.TestCase):
 
     def test_who_waits_for_something_else_or_belongs_to_the_same_job_holds_nobody_up(self):
         start=self.line_scene(12,[10]);s=self.scheduler
-        waiter={"job_id":"other","task_id":None,"phase":"test","component":"o","estimate":12*G,"since":0,"for_memory":True,"slice_refused":False,
+        waiter={"job_id":"other","task_id":None,"phase":"test","component":"o","estimate":12*G,"since":0,"place":0,"for_memory":True,"slice_refused":False,
                 "check":True,"release":False,"seen":time.monotonic()+600}
         ahead=lambda **change:s.waiters.__setitem__("w",{**waiter,**change})or len(s.waiting_ahead({"job_id":"me"},time.time()))
-        self.assertEqual((1,0,0,0),(ahead(),ahead(for_memory=False),ahead(job_id="me"),ahead(since=time.time()+9)))
+        self.assertEqual((1,0,0,0),(ahead(),ahead(for_memory=False),ahead(job_id="me"),ahead(place=time.time()+9)))
         # The build slice refused it: how much it lacks is unknown, so nothing new gets in until something ends.
         self.assertTrue(s.delays({"estimate":G,"component":"m"},{**waiter,"estimate":G,"slice_refused":True}))
         self.end("check0");self.assertFalse(s.delays({"estimate":G,"component":"m"},{**waiter,"estimate":G,"slice_refused":True}));s.waiters.clear()

@@ -1071,6 +1071,7 @@ SLOT_WAIT_SECONDS=3*3600
 # on another task's module claim alone (host.py _scope_reason) stays a blocker at once.
 SLOT_WAITS=re.compile(r"waits for a free build|waits until no release build runs|is being prepared to start"
                       r"|waits: the last \d+ build slots are kept"
+                      r"|waits behind check \S+ .* keeps its place\Z"
                       r"|waits (?:for|behind) .*, (?:which holds|first in line for) the Rust build slot(?:, [\w:./-]+){0,2}\Z",re.S)
 # The task whose broker install a queued job waits for (host.py _check_held, _release_held and the drain wait).
 INSTALL_WAIT=re.compile(r"(?:install pending \(task |broker install of task |release of task )([^\s,:;)]+)")

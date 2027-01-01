@@ -214,7 +214,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    A check's lease (its host authorization) has two windows. Queued, the broker renews a local
    caller's check ("Time limit of waiting jobs"), an app session's stays valid
    for as long as the session renews its lease. At start the broker still refuses it when it was
-   revoked, its task changed ownership or its draft changed, then narrows the lease to the run
+   revoked, its task changed ownership or, for a check that carries a release, its draft changed, then narrows the lease to the run
    window: the check's own time limit ("Time limits") + 120 s (`page_test_minutes` + 120 s for `ui_test`); a test group keeps the lease that
    covers every repetition. Before 12-20 the run window counted from queueing, so a check that
    waited longer than that behind releases was cancelled unrun with `host job authorization
@@ -232,6 +232,16 @@ the live checkout or containers by hand. All commands below run **on the server*
    (`requeued_as` on the stale job). A queued job's `queue.blocker` names what runs ahead:
    kind `running_job` with `operation`, short `job_id` and a detail such as `running check
    for <task>` or `running release build for <task>` (`another task` for another caller).
+   **A waiting check uses the newest draft** (2027-01-01). A check that has not started yet keeps its place while its task is
+   edited: it reads the draft when it starts (`Broker._check_take_draft`, under the broker lock, so an edit is either in it or
+   came after the start), and its receipt then names those bytes (`inputs_sha256`, `changed_paths`, `lint_paths`;
+   `newer_draft.ordered` keeps the digest it was ordered with). Its evidence and the answer to a repeated request
+   (`_same_check`) count for the bytes it ran on only. An edit after the start ends it `stale` as before. A shared run reads its
+   members' drafts when it starts, and from then on they count as started. A check that carries a release
+   (`--then-release`) keeps the bytes it was ordered with, and its draft stays frozen; once that release is called off it follows the
+   draft like any other (`Broker._carries_release`). Selected tests and parts stay as
+   ordered: one that no longer matches fails with the same message as in a new check. A release order of a broker install is bound to its
+   own digest, so an edit still ends it. Once the task is no longer open, nothing newer is taken.
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
@@ -623,7 +633,8 @@ in `scheduler/pressure.jsonl` (each tick while PSI is over 1 % or free memory un
 reserve, else once a minute; rotated at 8 MB). A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
 A check put back in the queue follows its draft when only the broker moved that onto a new release (a clean merge, `_move_queued_checks`,
-`broker_moves`): it runs on the new version and keeps its release-when-passed. An edit by its owner, or a release that changed the same lines, ends it.
+`broker_moves`): it runs on the new version and keeps its release-when-passed. After an edit by its owner it runs on the edited draft (one that carries
+a release ends instead); a release that changed the same lines ends it.
 Same lines in `docs/*.md` pages alone end no check, queued or put back: the draft's bytes are unchanged, so the check's result still holds for them (#886). Only
 its release-when-passed ends, because that release could not merge. A conflict is told once, by the release that brought it, with its file and lines
 (`release.new_conflicts`, `conflicts_told`; #911); later releases that also touch the file are not named for it.
@@ -631,6 +642,11 @@ its release-when-passed ends, because that release could not merge. A conflict i
 event; `_start_next` rebuilds it from its draft (`_restore_queued_check`, also used after a broker
 restart) and it starts when headroom allows, but not before the release that stopped it has begun its effects, waits for
 the publication lock, or no longer runs (parked for its auditor, too; `_stopped_check_held`).
+It comes back before every check ordered after it, and passes none ordered before it. While it is held, later checks leave it a build slot and, when
+they compile Rust, a Rust check place (`_behind_stopped`; checks stopped in one shared run need one place), and until it
+compiles again they do not take memory it needs (`_stopped_checks_line`, with what its stopped compile was booked at; a later
+check that fits beside it goes on). Ordered again while it waits, its replacement takes over the stop as well as the place. If anything but that release keeps it waiting (an install, a pause), it holds no memory for itself.
+Case (2027-01-01): 5ed80a1b was held for release d195d7bb while two checks ordered later took both Rust check places.
 What it had compiled is not kept: a stopped compiler can leave a half-written unit (`warm_trusted_failure`). A test group queued without a task (the nightly opt-in
 groups) has no draft: it is rebuilt on the current published release, its `inputs_sha256` updated
 to that source, and its per-run limit kept (`test_run_timeout`); a cancelled one stays cancelled. Its task gets one
@@ -662,7 +678,7 @@ passed when run alone. So many open files hint at tests that close their databas
 
 Page tests share one slot (`ui-browser`), and it has an order (12-24: a full build waited 83 s and a page
 release 252 s for a check's page test; whoever looked first got the slot). When it comes free, a waiting release goes
-before a waiting check, among equals the longest waiting first (`Resources.page_tests_ahead`). A check that has waited
+before a waiting check; releases by how long they have waited, checks by their queue place (`Resources.page_tests_ahead`). A check that has waited
 `PAGE_TEST_TURN_SECONDS` (900) gets the next turn, the oldest first, and after it a waiting release goes again. A running page
 test is never stopped, and one that waits for memory, a CPU floor or disk holds nobody up. The receipt says `waiting_in_line` for
 `ui-browser` with the jobs that go first (`owners`).
@@ -676,12 +692,12 @@ says `page_test_beside`. Both settings are read live. A page test peaks at 1.5-2
 
 Waiting for memory has an order (12-24: check c133a4e4 waited 1,329 s while three checks that began waiting later got in;
 whoever looked first after memory came free took it). A check phase lets go first every phase of another job that waits
-for memory and is a release's, or a check's that has waited longer (`Resources.waiting_ahead`). It passes one only when
+for memory and is a release's, or a check's that was ordered earlier (`Resources.waiting_ahead`, `check_place`: the queue place, a shared run's is its first member's). It passes one only when
 that cannot start later for it (`Resources.delays`): for every set of the phases running now whose end would let the
 earlier one in, it must still get in, with a free place, beside the newcomer. So a small check uses memory a large one
 cannot use yet, and nobody starves. After a phase ends, none passes until free memory was read again
-(`FRESH_ROOM_SECONDS`, 5, at most): its memory is in no reading for that moment. A check whose wait timed out keeps its
-place when it is queued again (`line_since`); one stopped for a release goes before all other checks (`again`), the longest waiting of them first. A wait that ends in any way, a cancellation or a stop too, gives up its place, and
+(`FRESH_ROOM_SECONDS`, 5, at most): its memory is in no reading for that moment. A check whose wait timed out or that was stopped keeps its
+place. A wait that ends in any way, a cancellation or a stop too, gives up its place, and
 one not seen for `WAITER_LOST_SECONDS` (60) counts no more; a phase that waits for something else (a component, a CPU
 floor, disk, a release's compile) holds nobody up. Releases keep to no line and wait for no check. The receipt's
 `resource_waiting` and `last_resource_wait` say `waiting_in_line` with the jobs it lets go first (`owners`), and `ahead`
@@ -4037,7 +4053,7 @@ test filters and compile parts on that build (`Executor.combined_check`). Nobody
 - **Numbers**: the group is its own kind of check in the usual times. A check that ended in it counts from the group's start;
   that is written with its final status, so its own time limit and `then_release` never see the group's longer run.
 
-Tests: `tests/test_check_groups.py`.
+Tests: `tests/test_check_groups.py`, `tests/test_check_order.py`.
 
 ### Edited-waiter acquisition reconciliation
 

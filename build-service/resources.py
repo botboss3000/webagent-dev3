@@ -464,13 +464,33 @@ class Resources:
             ends|={(freed+memory,ended+1)for freed,ended in ends}
         return any(room+freed>=waiter["estimate"]and places+ended>=1 and not(held and not ended)and
                    (room+freed-phase["estimate"]<waiter["estimate"]or places+ended<2)for freed,ended in ends)
-    def waiting_ahead(self,job,since,again=False):
-        """The phases that wait for memory and go before a check that waits since then: a release's first, then a check's that
-        a release stopped before (`again`), then longest-waiting first. Not its own job's; not one that waits for something else, or whose thread is gone."""
+    @staticmethod
+    def check_place(job,since):
+        """A check's place in the queue, which is also its place in the line for memory: a shared run has its first member's
+        (line_place), a job without a record of its order counts from when it began to wait."""
+        return next((job[key]for key in("line_place","queue_key","created_at")if type(job.get(key))in(int,float)),since)
+    def stopped_need(self,job_id):
+        """What the compile of a check that is being stopped was booked at, for its place in the line until it compiles again."""
+        with self.lock:
+            rows=[r for r in self.rows.values()if r["job_id"]==job_id and r["phase"]in PARKABLE and r["state"]in {"admitted","running","parked"}]
+            row=max(rows,key=lambda r:r["estimate"],default=None)
+            return {key:row[key]for key in("phase","estimate","component")}if row else None
+    def stopped_line(self):
+        """Waiters for the checks the broker stopped that do not wait for memory themselves yet (Broker._stopped_checks_line)."""
+        hook=getattr(self,"stopped_checks_line",None)
+        try:rows=hook()if callable(hook)else[]
+        except Exception:return[]  # an unreadable answer never holds a check
+        waiting={w["job_id"]for w in self.waiters.values()};now=time.monotonic()
+        return[{"task_id":None,"for_memory":True,"for_slot":False,"slice_refused":False,"check":True,"release":False,"seen":now,**row}
+               for row in rows if row["job_id"]not in waiting]
+    def waiting_ahead(self,job,place):
+        """The phases that wait for memory and go before a check at this place: a release's first, then the checks ordered
+        before it, among them those the broker stopped that are still on their way back. Not its own job's; not one that waits for something
+        else, or whose thread is gone."""
         now=time.monotonic()
-        return sorted((w for w in self.waiters.values()if w["job_id"]!=job["job_id"]and w["for_memory"]
-                       and now-w["seen"]<WAITER_LOST_SECONDS and(w["release"]or w["check"]and(not w.get("again"),w["since"])<(not again,since))),
-                      key=lambda w:(not w["release"],not w.get("again"),w["since"]))
+        return sorted((w for w in[*self.waiters.values(),*self.stopped_line()]if w["job_id"]!=job["job_id"]and w["for_memory"]
+                       and now-w["seen"]<WAITER_LOST_SECONDS and(w["release"]or w["check"]and w["place"]<place)),
+                      key=lambda w:(not w["release"],w["place"]))
     def page_test_beside(self,job,estimate):
         """Whether a page test may start beside the one that runs (README "Release priority"): below the limit, with room
         left for a full compile above the reserve and above all that runs or waits for memory, and no release about to compile."""
@@ -485,17 +505,17 @@ class Resources:
         remaining=sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active)
         return self.host["available"]-self.reserve()-remaining>=estimate+room
     def page_test_rank(self,waiter):
-        """The order for the page test slot: a check whose turn it is, releases, other checks; the longest waiting first."""
+        """The order for the page test slot: a check whose turn it is, releases, other checks; releases by their wait, checks by their place."""
         turn=waiter["check"]and not self.check_had_turn and time.time()-waiter["since"]>=PAGE_TEST_TURN_SECONDS
-        return(0 if turn else 1 if waiter["release"]else 2,not waiter.get("again"),waiter["since"])
+        return(0 if turn else 1 if waiter["release"]else 2,waiter["place"])
     def page_tests_ahead(self,job,me):
         """Other jobs' page tests that wait for the slot itself (not for memory, a CPU floor or disk) and go before this one."""
         now=time.monotonic();mine=self.page_test_rank(me)
         return sorted((w for w in self.waiters.values()if w["job_id"]!=job["job_id"]and w["for_slot"]and now-w["seen"]<WAITER_LOST_SECONDS
                        and self.page_test_rank(w)<mine),key=self.page_test_rank)
-    def let_first(self,job,phase,since,again=False):
+    def let_first(self,job,phase,place):
         """Those of waiting_ahead that this check phase would delay, so it lets them go first."""
-        ahead=self.waiting_ahead(job,since,again);held=[]
+        ahead=self.waiting_ahead(job,place);held=[]
         for n,waiter in enumerate(ahead):
             held.append(not waiter["release"]and any(self.delays(waiter,earlier,held[k])for k,earlier in enumerate(ahead[:n])))
         return[w for w,behind in zip(ahead,held)if self.delays(phase,w,behind)]
@@ -525,11 +545,11 @@ class Resources:
         fixed=getattr(getattr(self.runner,"job_context",None),"phase_deadline",None)is not None  # its wait ends on time, whoever holds the component, and it stops no check
         progress=getattr(self.runner,"resource_progress",lambda _:None)
         disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();asked_at=None;slice_refused=False;release_ahead=False
-        # A check keeps to the line of phases waiting for memory (README "Release priority"): the longest-waiting first.
+        # A check keeps to the line of phases waiting for memory (README "Release priority"): in queue order.
         # A check queued again after a wait that timed out keeps the time it first waited since (line_since).
         in_line=job.get("operation")=="check"and not self.for_release(job);line=[];ahead={};other_wait=False;slot_line=[];for_slot=beside=False
         line_since=min(wait_since,(job.get("line_since")or{}).get(profile,wait_since))if in_line else wait_since
-        me={"check":in_line,"release":self.for_release(job),"since":line_since,"again":in_line and bool(job.get("preemptions"))}
+        me={"check":in_line,"release":self.for_release(job),"since":line_since,"place":self.check_place(job,line_since)if in_line else line_since}
         cancel_event=getattr(getattr(self.runner,"job_context",None),"event",None)
         def cancelled():return self.stop.is_set()or(cancel_event is not None and cancel_event.is_set())or job.get("revoked")or job.get("lease_until",float("inf"))<=time.time()
         with self.condition:
@@ -567,7 +587,7 @@ class Resources:
                 measured=not early and self.release_room(job,self.measured_need(profile,estimate))
                 if other_wait or not(measured or self.can_admit(estimate)):disk_wait=None;return False
                 if in_line:
-                    line=self.let_first(job,{"estimate":estimate,"component":component},line_since,me["again"])
+                    line=self.let_first(job,{"estimate":estimate,"component":component},me["place"])
                     if line:disk_wait=None;return False
                 if not self.initialized or hard_cap is not None:
                     # The protected ancestor must fit the complete admitted ceilings too.
@@ -619,12 +639,12 @@ class Resources:
                                     "seen":time.monotonic(),"for_memory":for_memory,"for_slot":for_slot,"slice_refused":slice_refused,**me}
                 # Who waits before it, for the receipt, the monitor and the Builds page.
                 who=lambda w:{"job_id":w["job_id"],"task_id":w["task_id"],"phase":w["phase"],"state":"waiting","since":w["since"],
-                               "first_because":"release"if w["release"]else"stopped before"if w["again"]else"waited longer"}
+                               "first_because":"release"if w["release"]else"ordered earlier"}
                 if slot_line:waiting.update(resource=component,reason="waiting_in_line",owners=[who(w)for w in slot_line[:16]])
                 if in_line and for_memory:
                     # `owners` name who it lets pass; `ahead` keeps everyone who was before it during this wait, also once admitted.
                     if line:waiting.update(reason="waiting_in_line",owners=[who(w)for w in line[:16]])
-                    for w in self.waiting_ahead(job,line_since,me["again"]):
+                    for w in self.waiting_ahead(job,me["place"]):
                         if len(ahead)<16:ahead.setdefault((w["job_id"],w["phase"]),who(w))
                     if ahead:waiting["ahead"]=list(ahead.values())
                 victims=[] if fixed or self.stop_under_way(asked,asked_at)or blockers or slot_line or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused,profile,time.monotonic()-wait_started,timeout)
@@ -656,6 +676,7 @@ class Resources:
                 job["line_since"].pop(profile)
                 if not job["line_since"]:job.pop("line_since")
             self.waiters.pop(name,None)  # from here on it counts as running
+            if compiler:job.pop("stopped_need",None)  # a check the broker stopped has its memory again
             if component==PAGE_TESTS:
                 if me["release"]:self.check_had_turn=False
                 elif self.page_test_rank(me)[0]==0:self.check_had_turn=True

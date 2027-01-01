@@ -304,6 +304,7 @@ class RequeuedCheckPlaceTests(unittest.TestCase):
     def test_a_stopped_check_whose_task_changed_ends_unrun_and_leaves_no_place_behind(self):
         item, _, job = self.requeued("restored")
         (Path(item["workspace_path"]) / "README.md").write_text("changed while the check waited\n")
+        item["then_release"] = {"check": job["job_id"]}  # a check that carries a release keeps to the bytes it was ordered with
         self.assertFalse(self.broker._restore_queued_check(job))
         self.assertEqual("cancelled", job["status"])
         self.assertIn("the task changed since", job["reason"])

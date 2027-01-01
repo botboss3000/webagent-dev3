@@ -1049,6 +1049,10 @@ def rejection_kind(error, text):
 
 
 
+# What a check's reply says about edits (README "A waiting check uses the newest draft").
+CHECK_DRAFT_NOTE=("You may go on editing while this check waits: it runs on the draft as it is when it starts. From then on edit nothing in "
+                  "this task until it ends: an edit makes its result stale.")
+CHECK_FROZEN_NOTE="Edit nothing in this task until the check ends: it releases exactly this draft when it passes, so edits are refused."
 # Speed hints (README "Speed hints and reused check results"): the user approved each wording on 2026-12-30.
 SAME_CHECK_HINT="This exact code already has a result for this check. Use that result, or change the code before checking again."
 BROAD_FILTER_HINT=("This filter matches a large part of the test suite and can take as long as all of it. Name the test or module you "
@@ -6197,7 +6201,7 @@ def job_progress(job, baselines, now):
                    + (", while a release compiles on the server" if lease.get("reason") == "sidekick_busy_release_compiling" else ""))
     if lease.get("reason") == "waiting_in_line" and owners:
         blocker = (f", in line behind job {str(owners[0].get('job_id'))[:8]} ({owners[0].get('task_id') or 'no task'}), "
-                   + ({"release": "a release", "stopped before": "which was stopped for a release before"}.get(owners[0].get("first_because"), "which has waited longer"))
+                   + ("a release" if owners[0].get("first_because") == "release" else "which was ordered earlier")
                    + (f", and {len(owners) - 1} more" if len(owners) > 1 else ""))
     verdict = (("waiting for compile slot" + blocker) if lease.get("state") == "waiting" and slot
                else f"waiting for {'the sidekick' if lease.get('resource') == 'sidekick' else lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
@@ -6864,6 +6868,7 @@ class Broker:
         self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
         self.resources.preempt_checks=self._preempt_checks
         self.resources.page_tests=self._page_tests
+        self.resources.stopped_checks_line=self._stopped_checks_line
         self.resources.release_compile_pending=self._release_compile_pending
         self.runner.release_compiling=lambda:self._release_compile_pending(started_too=True)
         # Live settings (README "Live settings"): the settings file as last taken over, and what still waits.
@@ -7388,7 +7393,7 @@ class Broker:
     # Actions that change broker state, each allowed only on an open incident of its own rule.
     STEWARD_ACTION_RULES={"resubmit_check":"check_dropped","kick_queue":"queued_idle"}
     # Check job fields a resubmitted check keeps; status, timing, log and results start fresh.
-    RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","default_limit","check_signature","inputs_sha256",
+    RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","default_limit","check_signature","check_kind","inputs_sha256",
         "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","fmt_write","changed_paths",
         "ui_test_selection","python_test_selection","check_parts","core_part_required","check_source","ownership_id","test_group","test_repeat",
         "test_run_timeout","audit_request")
@@ -10492,6 +10497,33 @@ class Broker:
         if (release.get("publication_wait") or {}).get("state")=="waiting":return None
         return "stopped for release %s (task %s) to free memory; starts by itself once that release switches or has ended"%(
             release["job_id"][:8],release.get("task_id"))
+    def _stopped_checks_line(self):
+        """The checks the broker stopped that have not compiled again yet, as waiters for memory (Resources.stopped_line), so
+        that a check ordered later does not take the memory they need before they are back. Only while nothing but that
+        release, or nothing at all, keeps the check: one that waits for anything else (an install, a pause, a place)
+        holds nobody up, and neither does one that runs on the sidekick or shares a run. Called under the resource lock,
+        so it reads the job map without the broker lock, as _release_compile_pending does."""
+        rows=[]
+        for job in list(self.jobs.values()):
+            need=job.get("stopped_need")
+            if not need or job.get("status")not in("queued","running")or job.get("check_group"):continue
+            reason=job.get("waiting_reason")if job["status"]=="queued"else None
+            if reason and not scheduler_module.ownership.MEMORY_WAIT.match(reason):continue
+            if job["status"]=="running"and(job.get("sidekick")or{}).get("decision")=="started":continue
+            # The first stop is on the record only once its containers are gone (_execute_check).
+            since=(job.get("preemptions")or[job.get("preempt_requeue")or{}])[-1].get("at")or job.get("created_at")or 0
+            rows.append({**need,"job_id":job["job_id"],"task_id":job.get("task_id"),"since":since,"place":self.resources.check_place(job,since)})
+        return rows
+    def _behind_stopped(self,job,stopped,limit):
+        """Why a check ordered after checks that wait for the release that stopped them must leave them their places, else None:
+        their build slots, and their Rust check places (12-31: both were taken by newer checks, so 5ed80a1b could not
+        have come back with its release). Checks stopped in one shared run need one place. stopped: place holder -> check."""
+        if not stopped:return None
+        active=[self.jobs[key]for key in self.active_jobs]
+        rust=sum(map(scheduler_module.rust_check,active))+sum(map(scheduler_module.rust_check,stopped.values()))
+        if len(active)+len(stopped)<limit and not(scheduler_module.rust_check(job)and rust>=CONFIG["scheduler"].get("max_rust_checks",4)):return None
+        first=next(iter(stopped.values()))
+        return "waits behind check %s (task %s), which was ordered earlier, was stopped for a release and keeps its place"%(first["job_id"][:8],first.get("task_id"))
     def _check_held(self,job):
         """Why a queued check must not start yet, else None. A pending install's hold, and (12-22) its drain too: a
         check started while the install waits for running work made it wait up to the helper's check bound again, so
@@ -10663,6 +10695,8 @@ class Broker:
                         if moves:
                             job.setdefault("moved_inputs", []).extend(moves)
                             job["inputs_sha256"] = digest
+                        elif not self._carries_release(job):
+                            self._check_redraft(job, root, blob, digest)
                         else:
                             reason = lost + " and the task changed since; nothing ran, run the check again"
         except Exception as error:
@@ -10684,6 +10718,55 @@ class Broker:
         self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
         self._save(job)
         return True
+
+    def _carries_release(self, job):
+        """Whether a check's pass would still release its task, so its draft is frozen. The job keeps what it was ordered with
+        (then_release) also after that release was called off; only the task's record says that it is still pending."""
+        item = self.work.get(self.check_key(job)) or {}
+        return (item.get("then_release") or {}).get("check") == job["job_id"]
+
+    def _check_redraft(self, job, root, blob, digest):
+        """Bind a check that has not started to the draft as it is now (README "A waiting check uses the newest draft"): what
+        was read from the draft when it was ordered is read again, so its receipt describes the bytes it runs on."""
+        if "changed_paths" in job:
+            base = (root / "baseline.tar").read_bytes()
+            changed = release.candidate(base, blob, base, context_digest, allow_empty=True)[1]
+            job["changed_paths"] = sorted(changed)
+            if "lint_paths" in job:
+                job["lint_paths"] = [name[3:] for name in changed if name.endswith(".rs") and (root / name).is_file()]
+        if job.get("ownership_id"):
+            value = self.scheduler.store.get(job["ownership_id"])
+            if value["epoch"] == job.get("ownership_epoch"):  # another owner's draft stays refused, by its epoch
+                job["source_generation"] = value["generation"]
+        # An earlier run that was stopped belongs to the old draft: its audit's verdict and its compile say nothing about this one.
+        for key in ("check_audit_id", "audit_timing", "audit_send_back", "phase_timings"):
+            job.pop(key, None)
+        job["newer_draft"] = {"ordered": (job.get("newer_draft") or {}).get("ordered") or job.get("inputs_sha256"), "at": time.time()}
+        job["inputs_sha256"] = digest
+
+    def _check_take_draft(self, call, shared=False):
+        """The call of a check that starts now (marked takes_draft by _start_next, or in a shared run), with the task's draft as it is now: the draft is settled here, under the
+        broker lock, and every later edit counts as made during the check. One that carries a release keeps the bytes it was ordered with (its draft is frozen)."""
+        job, item, root, blob, before, *rest = call
+        if not shared and not job.get("takes_draft"):
+            return call
+        if root is None or self._carries_release(job):
+            job.pop("takes_draft", None)
+            return call
+        ahead = self._tree_read_ahead(root)
+        with self.lock:
+            try:
+                if (item or {}).get("status") != "open":
+                    return call
+                now = self._tree_snapshot(root, ahead)
+                digest = context_digest(now)[0]
+                if digest == before:
+                    return call
+                self._check_redraft(job, root, now, digest)
+                return (job, item, root, now, digest, *rest)
+            finally:
+                job.pop("takes_draft", None)
+                self._save(job)
 
     @staticmethod
     def _moved_by_broker(item, before, after):
@@ -11649,6 +11732,7 @@ class Broker:
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
         reserved=set()
         wants=None  # (running jobs, whether a release is due) for the release_slots rule below
+        stopped={}  # earlier checks that wait for the release that stopped them: later ones leave them their places
         self._check_group_sweep()
         for job in pending:
             if self._check_group_of(job):continue  # runs with other checks now (README "Checks of several sessions together")
@@ -11657,7 +11741,9 @@ class Broker:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
                 reason=self._check_held(job)
                 if reason:
-                    job["waiting_reason"]=reason;continue
+                    job["waiting_reason"]=reason
+                    if self._stopped_check_held(job):stopped.setdefault(job["preemptions"][-1].get("group")or job["job_id"],job)
+                    continue
                 # The hold is over: its text must not outlive it (the Steward reads it as a current wait).
                 waited=job.pop("waiting_reason",None)
                 # Opt-in test groups are optional work: admitted only while no release build runs.
@@ -11666,20 +11752,27 @@ class Broker:
                 # Checks leave the last release_slots build slots while a release wants one (README "Release priority",
                 # #426). Before queue_eligible, so a check that waits here reserves no scope a release would wait for.
                 kept=min(CONFIG["scheduler"].get("release_slots",2),CONFIG["scheduler"]["max_phases"]//2)
-                if controlled and kept and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]-kept:
+                limit=CONFIG["scheduler"]["max_phases"]
+                if controlled and kept and len(self.active_jobs)+len(stopped)>=CONFIG["scheduler"]["max_phases"]-kept:
                     # Worked out once per set of running jobs: a release admitted earlier in this pass changes it.
                     if wants is None or wants[0]!=self.active_jobs:wants=(set(self.active_jobs),self._release_wants_slot(held,owners,pending))
                     if wants[1]:
-                        job["waiting_reason"]="waits: the last %d build slots are kept for releases"%kept;continue
+                        limit-=kept
+                        if len(self.active_jobs)>=limit:
+                            job["waiting_reason"]="waits: the last %d build slots are kept for releases"%kept;continue
+                if controlled and(reason:=self._behind_stopped(job,stopped,limit)):
+                    job["waiting_reason"]=reason;continue
                 if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                     # Its wait has a name too, e.g. the Rust check pool (max_rust_checks) in use.
                     job["waiting_reason"]=self._scope_reason(job,pending);continue
-                if waited and self._check_group_start(job,pending):
+                if waited and self._check_group_start(job,pending,stopped):
                     if len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
                     continue
                 call=self.check_runs.pop(job["job_id"])
                 self.active_jobs.add(job["job_id"]);self.active=next(iter(self.active_jobs),None)
                 job.update(status="running",phase="checking_source",started_at=time.time())
+                # Until its thread has read the draft, an edit is still one before the start (_check_take_draft).
+                if not self._carries_release(job):job["takes_draft"]=True
                 job.setdefault("phase_history",[]).append({"phase":"checking_source","at":job["started_at"]})
                 self._early_consider(job,call)
                 self._save(job);self.pool.submit(self._execute_check,*call)
@@ -13116,6 +13209,9 @@ class Broker:
                     continue
                 job["preempt_requeue"] = {"by": release_job["job_id"], "task": release_job.get("task_id"), "at": time.time(),
                                           "trigger": dict(trigger or {"rule": "unrecorded"})}
+                need = self.resources.stopped_need(job_id)
+                if need:
+                    job["stopped_need"] = need
                 self._save(job)
                 self.job_cancellations.setdefault(job_id, threading.Event()).set()
                 stopped.append(job_id)
@@ -13257,7 +13353,7 @@ class Broker:
         now = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
         stopped = []
         for job in running:
-            if job["inputs_sha256"] == now or job.get("check_source") == "published":
+            if job["inputs_sha256"] == now or job.get("check_source") == "published" or job.get("takes_draft"):
                 continue
             job["stale_edit"] = {"request_id": request_id, "paths": list(paths)[:20], "at": time.time()}
             self.job_cancellations.setdefault(job["job_id"], threading.Event()).set()
@@ -13587,18 +13683,20 @@ class Broker:
             return None
         return parts
 
-    def _check_group_start(self, head, pending):
+    def _check_group_start(self, head, pending, stopped=None):
         """Start head together with checks that wait behind it, when none of them could start beside it. True when a group
-        started. Chosen by the records only; the drafts are merged off the lock (_check_group_run). Caller holds self.lock."""
+        started. Chosen by the records only; the drafts are merged off the lock (_check_group_run). stopped: checks that
+        keep a place (_behind_stopped), which is then not free for the next check. Caller holds self.lock."""
         size = (self._merge_settings() or {}).get("check_merge_max_members", 3)
         mine = self._check_group_parts(head)
         if (type(size) is not int or size < 2 or mine is None or head.get("check_alone") or self.scheduler.mode != "enforce"
                 or not self.resources.enabled or self._authority_ended(head) or self._sidekick_takes(head)):
             return False
+        kept = list((stopped or {}).values())
         active = [self.jobs[key] for key in self.active_jobs if key in self.jobs]
         policy = CONFIG["scheduler"]
-        if (sum(map(scheduler_module.rust_check, active)) + 1 < policy.get("max_rust_checks", 4)
-                and len(self.active_jobs) + 1 < policy["max_phases"]):
+        if (sum(map(scheduler_module.rust_check, active + kept)) + 1 < policy.get("max_rust_checks", 4)
+                and len(self.active_jobs) + len(kept) + 1 < policy["max_phases"]):
             return False  # the next check has a place of its own
         members, parts = [head], list(mine)
         for job in pending:
@@ -13631,6 +13729,8 @@ class Broker:
                  # The download step only when every member may run it itself.
                  "dependency_fetch_allowed": all(m.get("dependency_fetch_allowed") for m in members),
                  "check_group_members": [m["job_id"] for m in members],
+                 # Its place in the line for memory is that of its earliest member.
+                 "line_place": min(self.resources.check_place(m, now) for m in members),
                  "summary": "Checks of %d tasks on one build: %s" % (len(members), ", ".join(str(m.get("task_id")) for m in members))}
         for member in members:
             others = [str(m.get("task_id")) for m in members if m is not member]
@@ -13679,6 +13779,14 @@ class Broker:
         fitting, merged, decided, error, stopped = [], None, False, None, False
         members = []
         try:
+            taken = []
+            for job, call in calls:
+                fresh = self._check_take_draft(call, shared=True)
+                with self.lock:
+                    if self.check_runs.get(job["job_id"]) is call:
+                        self.check_runs[job["job_id"]] = fresh
+                taken.append((job, fresh))
+            calls = taken
             for job, call in calls:
                 members.append({"job_id": job["job_id"], "task_id": job.get("task_id"), "parts": self._check_group_parts(job),
                                 "sources": ((call[2] / "baseline.tar").read_bytes(), call[3])})
@@ -13727,6 +13835,7 @@ class Broker:
         ended, report = [], []
         with self.lock:
             stopped_for = group.pop("preempt_requeue", None) if stopped else None
+            need = group.pop("stopped_need", None)
             for job, call in calls:
                 member = next((m for m in fitting if m["job_id"] == job["job_id"]), None)
                 if member is None or self._check_group_of(job) is not group:
@@ -13753,7 +13862,9 @@ class Broker:
                     continue
                 if stopped_for:
                     # As for a check stopped alone (#422): started again at once, the same release would stop it again.
-                    job.setdefault("preemptions", []).append({**stopped_for, "phase": group.get("phase")})
+                    job.setdefault("preemptions", []).append({**stopped_for, "phase": group.get("phase"), "group": group["job_id"]})
+                    if need:  # one place and one compile for all of them, as in the run that was stopped
+                        job["stopped_need"], need = need, None
                     self._save(job)
                 if self.jobs[job["job_id"]].get("status") == "queued":
                     report.append("%s gets its own turn" % job.get("task_id"))
@@ -15529,7 +15640,7 @@ class Broker:
                     if other.get("status") == "open" and self._draft_fingerprint(tree) != fingerprint:
                         with self.lock:
                             self._move_queued_checks(other, tree, item, "the draft changed while the release of task "
-                                                     + item["task_id"] + " was merged into it")
+                                                     + item["task_id"] + " was merged into it", edited=True)
                     continue
                 # #452: a draft already on this source (rebased first) merges to itself; swapping its folder anyway only
                 # opened a gap in which a running check's read failed with "No such file". Keep the folder, move the base.
@@ -15590,12 +15701,13 @@ class Broker:
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.",
                                        passive=True)
 
-    def _move_queued_checks(self, other, tree, item, why=None, new=None, docs_only=False):
+    def _move_queued_checks(self, other, tree, item, why=None, new=None, docs_only=False, edited=False):
         """#451, under the broker lock: a check of this draft that is queued (not started, or stopped and put back) follows a re-merge. After a
         clean merge with the owner's bytes unchanged (why None) it moves to the merged inputs, with its release-when-passed
         (_restore_queued_check rebuilds it from the draft at its turn; new is the merged digest, computed before the
         lock); otherwise it ends now with one note saying why. A conflict in docs pages alone (docs_only) ends no check: the
-        draft's bytes are unchanged, so the check's result still holds for them (#886). Only its release-when-passed ends."""
+        draft's bytes are unchanged, so the check's result still holds for them (#886). Only its release-when-passed ends. An edit by
+        the owner (edited, or found after a clean merge) ends only a check that carries a release: any other reads the draft when it starts."""
         if docs_only:
             check = (other.get("then_release") or {}).get("check")
             if (self.jobs.get(check) or {}).get("status") in ("queued", "running"):
@@ -15604,7 +15716,9 @@ class Broker:
         queued = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("status") == "queued"
                   and j.get("ownership_id") == other.get("key")
                   and (scheduler_module.never_started(j) or j.get("phase") == "queued_check")]  # or put back: it starts over
-        if why:  # one that runs now keeps its result, but does not start over if it is stopped (_restore_queued_check)
+        if edited:
+            queued = [j for j in queued if self._carries_release(j)]
+        if why and not edited:  # one that runs now keeps its result, but does not start over if it is stopped (_restore_queued_check)
             for job in self.jobs.values():
                 if job.get("operation") == "check" and job.get("status") == "running" and job.get("ownership_id") == other.get("key"):
                     job["draft_conflict"] = why
@@ -15618,6 +15732,8 @@ class Broker:
                     job.setdefault("moved_inputs", []).extend(moves)
                     job["inputs_sha256"] = new
                     self._save(job)
+                    continue
+                if not self._carries_release(job):
                     continue
                 why = "the draft was edited after the check was asked for"
             self.job_cancellations.get(job["job_id"], threading.Event()).set()
@@ -17647,7 +17763,8 @@ class Broker:
         result["diff"] = shown
         result["task_created"] = created
         checking = [j["job_id"][:8] for j in self.jobs.values() if j.get("operation") == "check"
-                    and j.get("task_id") == task_id and j["status"] in ("queued", "running") and self._owned(j, trusted, workspace)]
+                    and j.get("task_id") == task_id and (j["status"] == "running" and not j.get("takes_draft") or j["status"] == "queued" and j.get("check_group"))
+                    and self._owned(j, trusted, workspace)]
         if checking:
             result["warning"] = "check " + ", ".join(checking) + " is running on this task; this edit makes its result stale"
         # Status and the new digest first, so a cut-short result still shows them.
@@ -18658,10 +18775,11 @@ class Broker:
         policy=CONFIG.get("scheduler",{}).get("check_reactions")
         return {**_config_module.scheduler_defaults()["check_reactions"],**(policy if isinstance(policy,dict)else{})}
 
-    def _same_check(self,task_id,signature,trusted,workspace):
-        """The newest finished check of this task with the same source, kind and selection, else None."""
+    def _same_check(self,task_id,kind,inputs,trusted,workspace):
+        """The newest finished check of this task with the same source, kind and selection, else None. By the source it ran
+        on: a check that waited may have taken a newer draft than the one it was ordered with."""
         return max((j for j in self.jobs.values()if j.get("operation")=="check"and j.get("task_id")==task_id
-                    and j.get("check_signature")==signature and j.get("status")in{"completed","failed"}and self._owned(j,trusted,workspace)),
+                    and j.get("check_kind")==kind and j.get("inputs_sha256")==inputs and j.get("status")in{"completed","failed"}and self._owned(j,trusted,workspace)),
                    key=lambda j:j.get("finished_at")or 0,default=None)
 
     def _check_hints(self,item,task,selected,parts,changed,failed_before,settings):
@@ -18787,6 +18905,7 @@ class Broker:
         if then_release:signature+=[{"then_release":True}]
         if args.get("fmt_write")is True:signature+=[{"fmt_write":True}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
+        check_kind=hashlib.sha256(canonical([*signature[:2],*signature[3:]])).hexdigest()  # without the draft's digest (_same_check)
         # 12-30: a cold compile alone takes up to 750 s, so 600 (the default) means the compile limit for a check that
         # compiles; a shorter limit stays as asked. After the signature, so a retry matches when the setting changed.
         if args.get("timeout_seconds",600)==600 and(task in{"check","clippy","crate","combined"}or task=="test"and selected is not None):
@@ -18817,7 +18936,7 @@ class Broker:
                 if task=="crate"and lint_paths:executor_module.crate_packages(root/"v3",lint_paths,[])
             settings=self._check_reactions();same=None
             if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}and source=="draft"and not then_release and not fmt_write:
-                same=self._same_check(task_id,request_signature,trusted,workspace)
+                same=self._same_check(task_id,check_kind,before,trusted,workspace)
                 # A result of only the affected tests does not answer once that setting is off: the full suite was asked for.
                 if same and(same.get("affected_tests")or{}).get("scope")=="affected"and not settings["affected_tests"]:same=None
                 if same and settings["reuse_passed"]and same["status"]=="completed"and same.get("check_result"):
@@ -18841,7 +18960,7 @@ class Broker:
                 else:self.scheduler.submit(item,trusted,workspace,["build-service/resources.py"]if task in {"resource_probe","execution_probe"}else self._check_claim_paths(changed_paths),before)
                 ownership_value=self.scheduler.store.get(key)
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
-            job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
+            job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"check_kind":check_kind,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
                 "operation":"check","check_task":task,"check_timeout":timeout,**({"default_limit":True}if args.get("timeout_seconds",600)==600 else{}),"status":"queued","phase":"queued_check","created_at":time.time(),
                 # The local operator may run the locked download step (check=dependencies) itself, so its checks run it
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
@@ -18875,7 +18994,7 @@ class Broker:
         if request_id:
             return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
                     **({"superseded_job_ids":superseded,"superseded_note":"Cancelled this task's older queued check of the same kind; this check took its queue place."}if superseded else{}),
-                    "note":" ".join(["Edit nothing in this task until the check ends: an edit makes its result stale.",*hints]),
+                    "note":" ".join([CHECK_FROZEN_NOTE if then_release else CHECK_DRAFT_NOTE,*hints]),
                     **({"merge_note":merge_parts_note(parts)}if merge_parts_note(parts)else{}),**session_notice(item or {})}
         # Legacy synchronous callers wait outside the coordination lock.
         deadline=time.monotonic()+timeout
@@ -18965,6 +19084,9 @@ class Broker:
                     "feature_profile":other.get("feature_profile","default"),"status":"cancelled","superseded_by":job["job_id"],
                     "inputs_sha256":other.get("inputs_sha256"),"log_excerpt":reason}
                 self._save(other);places.append(other["created_at"]);superseded.append(other["job_id"])
+                # One the broker stopped hands on its stop too: its replacement waits for the same release.
+                for key in("preemptions","stopped_need"):
+                    if key in other and key not in job:job[key]=other[key]
             elif other.get("status")=="stale" and not other.get("requeued_as") and now-(other.get("finished_at") or 0)<=3600:
                 # A check stopped because its task changed is resubmitted at its original place.
                 other["requeued_as"]=job["job_id"];self._save(other);places.append(other["created_at"])
@@ -19007,8 +19129,13 @@ class Broker:
         job_id=job["job_id"];task_id=job["task_id"]
         with self.lock:
             job.update(status="running",phase="checking_source",started_at=time.time());self._save(job)
+        unread=None
+        if together is None:
+            try:job,item,root,blob,before,task,timeout,event=self._check_take_draft((job,item,root,blob,before,task,timeout,event))
+            except Exception as error:unread=error  # noqa: BLE001 - the check ends with it below
         window=self._check_seconds(job,timeout);timeout=timeout+more_seconds(job)if task=="ui_test"else window
         try:
+            if unread is not None:raise unread
             self._lease(job)
             # The queue wait had its own lease; the run window starts now. It only narrows the lease, and a
             # test group keeps the one that covers every repetition.
@@ -19163,7 +19290,7 @@ class Broker:
             job.pop("fmt_written",None)
             if after!=before:status="stale"
             if together is not None:job["started_at"]=together["started_at"]
-            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"+("; no broker test applies, none ran"if(job.get("python_test_result")or{}).get("status")=="not_applicable"else"")+("; passed together with "+", ".join(job["check_group"]["with"])if together is not None else"")if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
+            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"+("; no broker test applies, none ran"if(job.get("python_test_result")or{}).get("status")=="not_applicable"else"")+("; passed together with "+", ".join(job["check_group"]["with"])if together is not None else"")+("; ran on the draft as it was when the check started, newer than the one it was ordered with"if job.get("newer_draft")else"")if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
             if status=="cancelled"and self._audit_sent_back(job):
                 job.update(reason=log,audit_gate=job["audit_send_back"],ended_by_audit=True)
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}

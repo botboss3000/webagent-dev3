@@ -581,7 +581,8 @@ class BrokerSideTests(unittest.TestCase):
     def freeing(self, jobs, state, notes, hold=None):
         import functools, threading
         broker = types.SimpleNamespace(lock=threading.RLock(), jobs=jobs, job_cancellations={}, _maintenance=lambda: state, _save=lambda job: None,
-                                       _install_hold=lambda: hold, scheduler=types.SimpleNamespace(board=types.SimpleNamespace(call=notes.append)))
+                                       _install_hold=lambda: hold, resources=types.SimpleNamespace(stopped_need=lambda job_id: None),
+                                       scheduler=types.SimpleNamespace(board=types.SimpleNamespace(call=notes.append)))
         broker._preempt_checks = types.MethodType(self.host.Broker._preempt_checks, broker)
         free = functools.partial(self.host.Broker._install_frees_checks, broker)
         free.broker = broker
