@@ -217,11 +217,6 @@ pub(crate) async fn within_reach(store: &Store, agents: SessionsPerAgent) -> Res
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
 pub trait ChatSessionStoreExt {
-    async fn touch_session_activity(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        sid: &str,
-    ) -> Result<()>;
     fn summary_in(&self, session: &Value) -> Result<Value>;
     async fn ordered_sessions(&self) -> Result<Vec<Value>>;
     async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>>;
@@ -285,15 +280,6 @@ pub trait ChatSessionStoreExt {
     ) -> Result<()>;
 }
 impl ChatSessionStoreExt for Store {
-    /// Called only after a newly inserted public chat row, in its transaction.
-    async fn touch_session_activity(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        sid: &str,
-    ) -> Result<()> {
-        webagent_chat::session::touch_session_activity(self, tx, sid).await
-    }
-
     /// The public summary of one session document.
     fn summary_in(&self, session: &Value) -> Result<Value> {
         let mut summary = webagent_chat::session::public_session(session)?;
