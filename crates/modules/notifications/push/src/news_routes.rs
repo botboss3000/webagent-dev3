@@ -9,12 +9,15 @@ use webagent_access::identity::Identity;
 use webagent_app_state::App;
 use webagent_chat_host_storage::help_alerts::agent_name;
 use webagent_host_core::{bad, conflict, now, Api, ApiError};
-use webagent_notifications::agent_news::{self, Filter, Which};
+use webagent_notifications::agent_news::{self, Entry, Filter, Which};
 use webagent_notifications::choices::{self, Choices};
+use webagent_notifications_host_storage::UserNotices;
 use webagent_store_host::Store;
 
 /// Entries one answer holds.
 const ROWS: i64 = 50;
+/// Most of either kind one look for pop-ups gives.
+const FRESH: i64 = 20;
 
 /// The address's `before`, `agent`, `type` and `unread=1`.
 fn filter(asked: &HashMap<String, String>) -> Result<Filter<'_>, ApiError> {
@@ -55,6 +58,16 @@ async fn list_in(
     let entries = agent_news::list(pool, user, filter, ROWS).await?;
     let full = i64::try_from(entries.len()).is_ok_and(|count| count == ROWS);
     let next = entries.last().filter(|_| full).map(|entry| entry.id);
+    let rows = readable(store, user, entries).await?;
+    let unread = agent_news::unread(pool, user).await?;
+    Ok(Json(
+        json!({"entries": rows, "next": next, "unread": unread}),
+    ))
+}
+
+/// `entries` as the page shows them. One about a chat `user` can no longer see is removed.
+async fn readable(store: &Store, user: &str, entries: Vec<Entry>) -> Result<Vec<Value>, ApiError> {
+    let pool = &store.0.core.app_pool;
     let mut reach: HashMap<String, bool> = HashMap::new();
     let mut names: HashMap<String, Option<String>> = HashMap::new();
     let mut rows = Vec::with_capacity(entries.len());
@@ -90,10 +103,91 @@ async fn list_in(
             "created_at": entry.event_at, "read_at": entry.read_at,
         }));
     }
-    let unread = agent_news::unread(pool, user).await?;
-    Ok(Json(
-        json!({"entries": rows, "next": next, "unread": unread}),
-    ))
+    Ok(rows)
+}
+
+pub(crate) async fn fresh(
+    Extension(app): Extension<App>,
+    Query(asked): Query<HashMap<String, String>>,
+) -> Api {
+    fresh_in(&app.store, app.identity.as_deref(), &asked).await
+}
+
+/// What came since the last look of an open app, for its pop-ups: the address gives the `agents`,
+/// `notices` and `help` marks of the last answer. Without them it only gives the marks, so an app
+/// that was just opened shows nothing old. `agents` counts milliseconds, `notices` ids and `help`
+/// seconds. `asked` holds the people who ask for a person, as `GET /staff-requests` lists them.
+async fn fresh_in(
+    store: &Store,
+    identity: Option<&Identity>,
+    asked: &HashMap<String, String>,
+) -> Api {
+    let user = own_sign_in(identity)?;
+    let mark = |name: &str| {
+        asked
+            .get(name)
+            .map(|mark| mark.parse::<i64>().map_err(|_| bad("Invalid mark")))
+            .transpose()
+    };
+    let (agents_since, notices_since, help_since) =
+        (mark("agents")?, mark("notices")?, mark("help")?);
+    let pool = &store.0.core.app_pool;
+    let unread = store.0.unread_notices().await?;
+    let notices_at = unread.first().map_or(0, |(id, _)| *id);
+    let Json(waiting) = crate::staff_requests::list_in(&store.0, identity).await?;
+    let mut asked_for = waiting["requests"].as_array().cloned().unwrap_or_default();
+    let asked_at = |request: &Value| request["requested_at"].as_i64().unwrap_or_default();
+    let help_at = asked_for.iter().map(asked_at).max().unwrap_or_default();
+    let (Some(agents_since), Some(notices_since), Some(help_since)) =
+        (agents_since, notices_since, help_since)
+    else {
+        let agents_at = agent_news::newest(pool, user).await?;
+        return Ok(Json(json!({
+            "agents": agents_at, "notices": notices_at, "help": help_at,
+            "entries": [], "app": [], "asked": [],
+        })));
+    };
+    asked_for.retain(|request| asked_at(request) > help_since);
+    agent_news::mark_looked(pool, user, at()).await?;
+    let arrived = agent_news::arrived(pool, user, agents_since, FRESH).await?;
+    let agents_at = arrived.last().map_or(agents_since, |(shown, _)| *shown);
+    let mut app = Vec::new();
+    let mut entries = Vec::new();
+    if !arrived.is_empty() || notices_at > notices_since || !asked_for.is_empty() {
+        let (wanted, _) = choices::read(pool, user).await?;
+        asked_for.retain(|request| wanted.popup(choices::HELP, request["agent"]["id"].as_str()));
+        let wanted_entries = arrived
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .filter(|entry| wanted.popup(&entry.kind, Some(&entry.agent_id)))
+            .collect();
+        entries = readable(store, user, wanted_entries).await?;
+        let pops =
+            |kind: &str| choices::type_of_notice(kind).is_none_or(|kind| wanted.popup(kind, None));
+        let new = |id: i64, kind: &str| id > notices_since && pops(kind);
+        if unread.iter().any(|(id, kind)| new(*id, kind)) {
+            let page = store.0.notices().await?;
+            app = page["notices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|notice| {
+                    notice["read_at"].is_null()
+                        && new(
+                            notice["id"].as_i64().unwrap_or_default(),
+                            notice["kind"].as_str().unwrap_or_default(),
+                        )
+                })
+                .take(usize::try_from(FRESH).unwrap_or(0))
+                .cloned()
+                .collect();
+            app.reverse();
+        }
+    }
+    Ok(Json(json!({
+        "agents": agents_at, "notices": notices_at.max(notices_since),
+        "help": help_at.max(help_since), "entries": entries, "app": app, "asked": asked_for,
+    })))
 }
 
 /// Marks one entry (`{"id": n}`), an agent's (`{"agent": id}`) or all (`{}`) as read.
@@ -127,10 +221,11 @@ fn answer(choices: &Choices, revision: i64) -> Value {
     let mut answer = choices.view();
     answer["revision"] = json!(revision);
     answer["known"] = choices::types_view();
+    answer["defaults"] = choices::defaults_view();
     answer
 }
 
-/// Saves `{"revision", "types", "agents"}` over the revision it was read at.
+/// Saves `{"revision", "types", "agents", "stay", "sound"}` over the revision it was read at.
 pub(crate) async fn save(Extension(app): Extension<App>, Json(body): Json<Value>) -> Api {
     save_in(&app.store, app.identity.as_deref(), &body).await
 }

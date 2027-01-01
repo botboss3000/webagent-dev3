@@ -1,14 +1,20 @@
 // The Settings part of the Notifications page (#/notifications/settings): for each type whether it is
-// kept on the page and whether it goes to the person's phone, which agents notify at all, and each
-// agent's own page (#/notifications/settings/<agent id>), where an agent may differ from the general
+// kept on the page, pops up in the open app and with which sound, and whether it goes to the
+// person's phone, how long pop-ups stay, which agents notify at all, and each agent's own page (#/notifications/settings/<agent id>), where an agent may differ from the general
 // choices. Only what differs is saved (GET and PUT /notifications/choices).
 import { api } from '../../shell/api.js';
-import { createSwitch } from '../../components/config-controls/config-controls.js';
+import { createSelect, createStepper, createSwitch } from '../../components/config-controls/config-controls.js';
 import { createActionRow, createConfigList, createControlRow, createToggleRow } from '../../components/config-rows/config-rows.js';
-import { el } from './conversation.js';
+import { button, el } from './conversation.js';
+import { commonSound, play, setVolume, SOUNDS, volume } from '../../shell/pops/sound.js';
 import { agentSettings, KINDS, SETTINGS } from './kinds.js';
 
-const WAYS = [['page', 'This Page'], ['phone', 'Phone']];
+const WAYS = [['page', 'This Page'], ['popup', 'Pop-Up'], ['phone', 'Phone']];
+const STAYS = [['answer', 'What waits for your answer', 'Approvals, questions and people who ask for a person'], ['rest', 'Everything else', '']];
+// Where a pop-up starts that is changed from "until I close it" to a set time, and the limits (choices.rs, STAY_RANGE).
+const SET_TIME = 8;
+const SHORTEST = 3;
+const LONGEST = 600;
 
 /** Draws into `place` while the address is in Settings; `agents()` gives the person's `{id, name}`. */
 export function createChoices({ place, agents }) {
@@ -21,7 +27,7 @@ export function createChoices({ place, agents }) {
   /** Saves one change: `edit(choices)` makes it. Changed elsewhere meanwhile: made again on what is there now. */
   async function save(edit) {
     for (let tries = 0; ; tries += 1) {
-      const next = structuredClone({ revision: saved.revision, types: saved.types, agents: saved.agents });
+      const next = structuredClone({ revision: saved.revision, types: saved.types, agents: saved.agents, stay: saved.stay, sound: saved.sound });
       edit(next);
       try {
         saved = await api('/notifications/choices', 'PUT', next);
@@ -55,8 +61,10 @@ export function createChoices({ place, agents }) {
     const { row, slot } = createControlRow(list, { title, hint });
     row.dataset.type = known.id;
     const ways = el('div', 'alerts-ways');
-    const status = el('p', 'cfr-error');
-    status.setAttribute('role', 'status');
+    const status = statusLine();
+    const toggles = {};
+    // What the page does not keep never pops up.
+    const follow = () => toggles.popup?.setDisabled(holds(known, 'page', agent) === false);
     for (const [way, name] of WAYS) {
       const cell = el('div', 'alerts-way');
       cell.append(el('span', 'alerts-way-name', name));
@@ -73,13 +81,87 @@ export function createChoices({ place, agents }) {
             status.textContent = error.message;
           }
           toggle.setDisabled(false);
+          follow();
         } });
+        toggles[way] = toggle;
         toggle.element.dataset.inlineSwitch = '';
         cell.append(toggle.element);
       }
       ways.append(cell);
     }
+    follow();
+    const general = () => commonSound(saved, known.id, agent);
+    ways.append(soundPicker({ label: title + ': sound', status, own: () => (agent ? saved.agents[agent]?.types : saved.types)?.[known.id]?.sound || '', common: general,
+      shared: agent ? 'Common sound' : 'Same as the app', onSave: (id) => save((choices) => {
+        const types = agent ? ((choices.agents[agent] ||= {}).types ||= {}) : choices.types;
+        types[known.id] = { ...types[known.id], sound: id || undefined };
+      }) }));
     slot.append(ways);
+    row.append(status);
+  }
+
+  function statusLine() {
+    const status = el('p', 'cfr-error');
+    status.setAttribute('role', 'status');
+    return status;
+  }
+
+  /** A sound to choose, and a button to hear it. `shared` names the choice that follows `common()`; without it there is none. */
+  function soundPicker({ label, status, own, common, shared = '', onSave }) {
+    const box = el('div', 'alerts-sound');
+    const names = Object.entries(SOUNDS).map(([id, [name]]) => [id, name]);
+    const pick = createSelect({ label, options: [...(shared ? [['', `${shared} (${SOUNDS[common()][0]})`]] : []), ...names], value: own(), onChange: async (id) => {
+      status.textContent = '';
+      play(id || common());
+      try { await onSave(id); } catch (error) { pick.setValue(own()); status.textContent = error.message; }
+    } });
+    const hear = button('▶', 'btn btn-quiet btn-icon', () => play(own() || common()));
+    hear.setAttribute('aria-label', 'Play ' + label);
+    box.append(pick.element, hear);
+    return box;
+  }
+
+  function stayRow(list, [which, title, hint]) {
+    const { row, slot } = createControlRow(list, { title, hint });
+    row.dataset.stay = which;
+    const box = el('div', 'alerts-stay');
+    const status = statusLine();
+    const now = () => saved.stay[which] ?? saved.defaults.stay[which];
+    const set = async (seconds) => {
+      status.textContent = '';
+      try { await save((choices) => { choices.stay[which] = seconds; }); } catch (error) { status.textContent = error.message; }
+      show();
+    };
+    const seconds = createStepper({ label: title + ': seconds', value: now() || SET_TIME, min: SHORTEST, max: LONGEST, unit: 's', onChange: (value) => void set(Number(value)) });
+    const how = createSelect({ label: title, options: [['close', 'Until I close it'], ['time', 'For a set time']], onChange: (value) => void set(value === 'time' ? SET_TIME : 0) });
+    const show = () => {
+      how.setValue(now() ? 'time' : 'close');
+      seconds.element.hidden = !now();
+      if (now()) seconds.setValue(now());
+    };
+    show();
+    box.append(how.element, seconds.element);
+    slot.append(box);
+    row.append(status);
+  }
+
+  function volumeRow(list) {
+    const { slot } = createControlRow(list, { title: 'Volume on this device', hint: 'A browser stays silent until you first tap or click in the app' });
+    const range = el('input', 'alerts-volume');
+    range.type = 'range';
+    range.min = 0;
+    range.max = 100;
+    range.step = 5;
+    range.value = volume();
+    range.setAttribute('aria-label', 'Volume on this device');
+    range.addEventListener('change', () => { setVolume(Number(range.value)); play(saved.sound || saved.defaults.sound); });
+    slot.append(range);
+  }
+
+  function soundRow(list, { title, hint, ...options }) {
+    const { row, slot } = createControlRow(list, { title, hint });
+    const status = statusLine();
+    slot.append(soundPicker({ label: title, status, ...options }));
     row.append(status);
   }
 
@@ -107,6 +189,11 @@ export function createChoices({ place, agents }) {
     devices.href = '#/account';
     phone.append(devices);
     place.append(phone);
+    const corner = group('Pop-Ups In The Open App', 'The app\u2019s own appear at the top left, your agents\u2019 at the top right. How long they stay:');
+    for (const one of STAYS) stayRow(corner, one);
+    soundRow(corner, { title: 'App sound', hint: 'For every type and agent without a sound of its own', own: () => saved.sound || saved.defaults.sound, common: () => saved.defaults.sound,
+      onSave: async (id) => { await save((choices) => { choices.sound = id; }); draw(); } });
+    volumeRow(corner);
     const agentTypes = group('From Your Agents');
     const appTypes = group('From The App');
     for (const known of saved.known) typeRow(known.agent ? agentTypes : appTypes, known);
@@ -132,6 +219,9 @@ export function createChoices({ place, agents }) {
     const follow = () => { types.parentElement.inert = !isOn(id); types.parentElement.classList.toggle('alerts-off', !isOn(id)); };
     createToggleRow(list, { title: 'Notifications', hint: 'Off: it sends nothing to your devices and keeps nothing on the Notifications page', value: isOn(id),
       onSave: async (on) => { await setOn(id, on); follow(); } });
+    const shared = () => saved.sound || saved.defaults.sound;
+    soundRow(list, { title: 'Common sound', hint: 'For every type below without a sound of its own', shared: 'Same as the app', own: () => saved.agents[id]?.sound || '', common: shared,
+      onSave: async (sound) => { await save((choices) => { (choices.agents[id] ||= {}).sound = sound || undefined; }); draw(); } });
     for (const known of saved.known.filter((one) => one.agent)) typeRow(types, known, id);
     createActionRow(types, { title: 'Same as for all agents', hint: 'Takes back what you chose for this agent only', actions: [{ label: 'Use the general choices',
       onClick: async () => { await save((choices) => { if (choices.agents[id]) delete choices.agents[id].types; }); draw(); } }] });

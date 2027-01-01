@@ -1,0 +1,217 @@
+/* A notification as a card (card.js) and the two lists under the header's bell and chat button
+   (corner.js). A card about an agent takes its colours, border, corners, shadow and font from that
+   agent's chat look (look.js); what stands here is the app's own look. */
+.notice-pop {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 2px 11px;
+  padding: 11px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-elev);
+  color: var(--fg-1);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+/* An agent's accent can be light or dark: what stands on it is black or white to match. */
+.notice-pop[data-ap-look] { --on-accent: oklch(from var(--accent) clamp(0, (0.62 - l) * 1000, 1) 0 0); }
+
+.notice-pop[data-severity="warning"] { border-color: var(--warning, var(--border)); }
+.notice-pop[data-severity="critical"] { border-color: var(--danger); }
+
+.notice-pop-face {
+  position: relative;
+  height: 34px;
+}
+
+.notice-face {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--r-pill);
+  background: var(--bg-tint);
+  color: var(--fg-2);
+}
+
+.notice-pop-mark {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--bg-elev);
+  border-radius: 50%;
+  background: #a86f00;
+  color: #fff;
+  font: 600 10px/1 var(--font-sans);
+}
+.notice-pop[data-severity="critical"] .notice-pop-mark { background: #d42f2f; }
+
+.notice-pop-words { min-width: 0; }
+
+.notice-pop-open {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.notice-pop-open small,
+.notice-pop-open strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-pop-open small { color: var(--fg-2); font-size: 11.5px; }
+.notice-pop-open strong { font-weight: 600; }
+
+.notice-pop-open span,
+.notice-pop-detail {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.notice-pop-open span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.notice-pop-open:focus-visible,
+.notice-corner-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.notice-pop-close {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  margin: -4px -4px 0 0;
+}
+
+.notice-pop-answer {
+  display: flex;
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+.notice-pop-answer:empty { display: none; }
+
+/* Never cut: what stands here is what Approve approves. */
+.notice-pop-detail {
+  width: 100%;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+/* The app's own field, in the card's colours. */
+.notice-pop-reply {
+  --field-bg: var(--bg-tint);
+  --field-border: var(--border-strong, var(--border));
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+
+/* 16 px, or an iPhone zooms the page into the field. */
+.notice-pop-reply .ac-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  font-size: 16px;
+  user-select: text;
+}
+
+.notice-pop-done,
+.notice-pop-error {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.notice-pop-done { font-weight: 500; }
+.notice-pop-error { width: 100%; color: var(--danger); }
+
+.notice-corner {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.notice-corner-head,
+.notice-corner-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+
+.notice-corner-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.notice-corner-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.notice-corner-row:hover,
+.notice-corner-row:active { background: var(--bg-tint); }
+
+.notice-corner-words {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.notice-corner-words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notice-corner-words strong { font-weight: 400; }
+.notice-corner-row[data-read="false"] strong { font-weight: 600; }
+.notice-corner-words span { color: var(--fg-2); }
+.notice-corner-words small { color: var(--fg-3); }
+.notice-corner-empty { margin: 0; color: var(--fg-3); font-size: 13px; }
+
+/* Only the rows scroll: the buttons above and below stay in view. */
+.notice-corner-rows {
+  max-height: min(440px, calc(100dvh - 210px));
+  overflow-y: auto;
+}

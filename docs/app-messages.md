@@ -103,9 +103,10 @@ When a guest account expires, anything under its id is deleted too (`forget_pers
 A list shows at most 200 conversations and 50 announcements, a user's unopened ones first, then the
 newest. The number beside the Notifications link counts
 conversations with something new for the user, announcements they have not opened and, for an administrator, those waiting for the
-team. A new message or announcement also shows a short pop-up in the open app
-(`web/shell/message-popup.js`): once each per browser, one at a time, for 8 seconds, not while
-that conversation is on screen. Both come from `GET /notifications/counts`, read each minute
+team. A new message or announcement also pops up in the open app
+(`web/shell/message-popup.js`): once each per browser, unless the person switched that off, not while
+that conversation is on screen. Its time and sound are the person's choice
+([agent-notifications.md](agent-notifications.md), "Pop-ups"). Both come from `GET /notifications/counts`, read each minute
 ([push-notifications-implementation.md](push-notifications-implementation.md)). A device with
 notifications on also hears of a message, unless the message is read within 75 seconds
 ([push-notifications.md](push-notifications.md), "When a message arrives"). No email is sent.

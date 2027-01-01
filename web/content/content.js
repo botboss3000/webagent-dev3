@@ -1,9 +1,23 @@
-// The content shell: its own header (sidebar button left on phones and tablets, title centre, chat button right)
+// The content shell: its own header (sidebar button left on phones and tablets and the bell beside it, title centre, chat button right)
 // and the body region the router renders pages into. It owns no routing: the host mounts
 // the header, then sets the title on the elements it created and renders into #page-body.
 
 import { icon } from '../components/icon/icon.js';
 import { createSidebarButton } from '../components/sidebar-button/sidebar-button.js';
+
+/* The bell opens the app's newest notifications (web/shell/pops/corner.js, which also shows it). */
+function bellButton() {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'bell-button';
+  button.className = 'content-head-btn';
+  button.hidden = true;
+  button.setAttribute('aria-label', 'App notifications');
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.title = 'App notifications';
+  button.innerHTML = icon('bell', 18);
+  return button;
+}
 
 /* The chat button asks the host to show the chat; it never routes by itself. */
 function chatButton() {
@@ -64,7 +78,7 @@ export function mountContentHeader(host) {
   const header = document.createElement('header');
   header.className = 'content-head';
   header.append(
-    slot('content-head-left', sidebar),
+    slot('content-head-left', sidebar, bellButton()),
     slot('content-head-centre', title, note),
     slot('content-head-right', chatButton()),
   );

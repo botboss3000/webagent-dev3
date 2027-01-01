@@ -841,6 +841,7 @@ pub fn router() -> Router<App> {
         .route("/staff-requests", get(crate::staff_requests::list))
         .route("/notifications/counts", get(crate::counts::counts))
         .route("/notifications/agents", get(crate::news_routes::list))
+        .route("/notifications/fresh", get(crate::news_routes::fresh))
         .route("/notifications/agents/read", post(crate::news_routes::read))
         .route(
             "/notifications/choices",

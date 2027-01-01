@@ -201,6 +201,7 @@ GET /api/v3/notices
 GET /api/v3/notifications/agents
 GET /api/v3/notifications/choices
 GET /api/v3/notifications/counts
+GET /api/v3/notifications/fresh
 GET /api/v3/outside-agents/agents/{agent}/connections
 GET /api/v3/outside-agents/chats/{sid}/icon
 GET /api/v3/outside-connections

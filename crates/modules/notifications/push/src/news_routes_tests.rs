@@ -152,3 +152,47 @@ async fn only_a_persons_own_sign_in_is_answered() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn an_open_app_gets_only_what_came_since_its_last_look() {
+    let (_root, store) = chat(json!({"id":"r","session_id":"talk","status":"completed"})).await;
+    let who = olga();
+    let look = async |agents: &Value| {
+        let asked = HashMap::from([
+            ("agents".to_owned(), agents.to_string()),
+            ("notices".to_owned(), "0".to_owned()),
+            ("help".to_owned(), "0".to_owned()),
+        ]);
+        let Ok(Json(answer)) = fresh_in(&store, Some(&who), &asked).await else {
+            panic!("refused")
+        };
+        answer
+    };
+    entry(&store, "olga", "talk").await;
+    let Ok(Json(first)) = fresh_in(&store, Some(&who), &HashMap::new()).await else {
+        panic!("refused")
+    };
+    assert_eq!(first["entries"], json!([]), "nothing old pops up");
+    assert_eq!(first["asked"], json!([]));
+    assert_eq!(look(&first["agents"]).await["entries"], json!([]));
+    let since = look(&json!(0)).await;
+    assert_eq!(since["entries"][0]["session_id"], "talk");
+    assert_eq!(since["agents"], first["agents"]);
+    // Kept on the page, without a pop-up.
+    let quiet = json!({"types": {"failed": {"popup": false}}, "agents": {}, "revision": 0});
+    assert!(save_in(&store, Some(&who), &quiet).await.is_ok());
+    assert_eq!(look(&json!(0)).await["entries"], json!([]));
+    let asked = HashMap::from([
+        ("agents".to_owned(), "x".to_owned()),
+        ("notices".to_owned(), "0".to_owned()),
+    ]);
+    assert_eq!(
+        refused(fresh_in(&store, Some(&who), &asked).await),
+        StatusCode::BAD_REQUEST
+    );
+    let widget = someone("olga", Role::User, CredentialKind::Widget);
+    assert_eq!(
+        refused(fresh_in(&store, Some(&widget), &HashMap::new()).await),
+        StatusCode::FORBIDDEN
+    );
+}

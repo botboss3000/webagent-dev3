@@ -356,12 +356,13 @@ for (const viewport of VIEWPORTS) {
           // Both header controls must render at button size: a squeezed header once
           // collapsed these slots to zero width and the buttons became invisible.
           // Desktop: the sidebar has its own collapse button, so the header carries no sidebar button
-          // and the title starts at the page's edge. The chat button shows here too, where it hides
+          // and the bell starts at the page's edge, the title beside it. The chat button shows here too, where it hides
           // and shows the chat column.
           assert.equal(await page.locator('#sidebar-button').isVisible(), false, 'no sidebar button in the desktop header');
           assert.equal(await page.locator('#sidebar-toggle').isVisible(), true, 'the sidebar keeps its own button');
-          assert.equal(await page.evaluate(() => Math.round(document.querySelector('.content-head-centre').getBoundingClientRect().left
-            - document.querySelector('.content-head').getBoundingClientRect().left)), 24, 'the title starts at the page edge');
+          assert.equal(await page.locator('#bell-button').isVisible(), true, 'the bell shows');
+          assert.equal(await page.evaluate(() => Math.round(document.querySelector('#bell-button').getBoundingClientRect().left
+            - document.querySelector('.content-head').getBoundingClientRect().left)), 24, 'the bell starts at the page edge');
           assert.equal(
             await page.locator('.content-head-right #chat-button').isVisible(),
             true,

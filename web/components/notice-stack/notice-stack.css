@@ -1,0 +1,84 @@
+/* A corner of notification cards (notice-stack.js). The corner lets clicks through; its cards, the
+   gaps between them and its small controls do not. */
+.notice-stack {
+  position: fixed;
+  z-index: var(--z-transient);
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  width: min(340px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.notice-stack[data-side="left"] { left: 12px; }
+.notice-stack[data-side="right"] { right: 12px; }
+
+.notice-stack-cards {
+  position: relative;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.notice-stack-card {
+  position: absolute;
+  inset: 0 0 auto;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.3, 1), opacity 0.2s, height 0.2s;
+}
+
+.notice-stack-card.dragging { transition: none; }
+.notice-stack-card > * { transition: opacity 0.2s; }
+.notice-stack-card.behind > * { opacity: 0; }
+
+.notice-stack-control {
+  position: absolute;
+  z-index: 60;
+  right: 9px;
+  display: none;
+  gap: 5px;
+  transition: top 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.notice-stack.many .notice-stack-control { display: flex; }
+
+.notice-stack-control button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 7px 0 4px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--bg-elev);
+  color: var(--fg-1);
+  font: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The place to press reaches past the small pill. */
+.notice-stack-control button::after { content: ""; position: absolute; inset: -12px -2px -1px; }
+.notice-stack-control[data-way="down"] button::after { inset: -1px -2px -14px; }
+.notice-stack-control[data-way="up"] svg { transform: rotate(180deg); }
+.notice-stack-control .notice-stack-all { padding: 0 8px; }
+.notice-stack-control button:hover { background: var(--bg-tint); }
+.notice-stack-control button:disabled { visibility: hidden; }
+.notice-stack-control button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* A phone has one top edge: pops.js puts every card in the right corner there. */
+@media (max-width: 600px) {
+  .notice-stack { width: calc(100vw - 20px); }
+  .notice-stack[data-side="right"] { right: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice-stack-card,
+  .notice-stack-card > *,
+  .notice-stack-control { transition: none; }
+}

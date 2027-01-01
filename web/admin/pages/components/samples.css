@@ -380,3 +380,6 @@
   .g-part-options .cfr-row { flex-wrap: wrap; }
   .g-part-options .cd-control { flex: 1 1 100%; justify-content: flex-start; }
 }
+
+.g-notices { position: relative; height: 260px; }
+.g-notices .notice-stack { position: absolute; top: 20px; right: 10px; width: calc(100% - 20px); }

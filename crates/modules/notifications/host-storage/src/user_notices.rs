@@ -221,6 +221,7 @@ impl UserNotices for StorageStore {
                 if body["agents"].is_array() {
                     notice["agents"] = body["agents"].clone();
                     notice["agents_more"] = body["agents_more"].clone();
+                    notice["model"] = body["target"].clone();
                 }
                 notices.push(notice);
             }

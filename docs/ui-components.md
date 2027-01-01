@@ -49,6 +49,7 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | Setting categories, each opening its own page | `subpage-list` | Standard |
 | Tasks or steps with their state | `expand-list` | Standard |
 | A floating panel or menu | `popover` | Standard |
+| Cards that pop up in a corner | `notice-stack` | Standard |
 | Filter or search a list | `search-field` | Standard |
 | Find a setting on a page of settings | `page-search` | Standard |
 | A table of data, with a fixed main column and last column and side scrolling for the rest | `data-table` | Standard |

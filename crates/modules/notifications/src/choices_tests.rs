@@ -93,3 +93,39 @@ async fn a_save_over_an_older_revision_changes_nothing() {
         .unwrap();
     assert_eq!(read(&pool, "p").await.unwrap(), (Choices::default(), 0));
 }
+
+#[test]
+fn a_pop_up_follows_the_page_and_sounds_and_times_are_checked() {
+    let none = Choices::default();
+    assert!(none.popup(NEEDS, Some("a")) && !none.popup(RESUMED, Some("a")));
+    let choices = parsed(json!({
+        "types": {"finished": {"page": false}, "needs": {"sound": "bell"}},
+        "agents": {"a": {"sound": "knock", "types": {"failed": {"popup": false, "sound": "none"}}}},
+        "stay": {"answer": 30, "rest": 0}, "sound": "drop",
+    }));
+    // The page does not keep it, so nothing can pop up.
+    assert!(!choices.popup(FINISHED, None));
+    assert!(!choices.popup(FAILED, Some("a")) && choices.popup(FAILED, Some("b")));
+    assert_eq!(parsed(choices.view()), choices);
+    for (stay, sound) in [
+        (json!({"rest": 2}), json!("bell")),
+        (json!({"rest": 601}), json!("bell")),
+        (json!({"rest": "8"}), json!("bell")),
+        (json!({"all": 8}), json!("bell")),
+        (json!([8]), json!("bell")),
+        (json!({}), json!("siren")),
+        (json!({}), json!(1)),
+    ] {
+        let value = json!({"types": {}, "agents": {}, "stay": stay, "sound": sound});
+        assert!(Choices::parse(&value).is_err(), "{value}");
+    }
+    for value in [
+        json!({"types": {"needs": {"sound": "siren"}}, "agents": {}}),
+        json!({"types": {}, "agents": {"a": {"sound": "siren"}}}),
+    ] {
+        assert!(Choices::parse(&value).is_err(), "{value}");
+    }
+    let shipped = defaults_view();
+    let stay = shipped["stay"].clone();
+    assert!(parse_stay(&stay).is_ok() && sound(&shipped["sound"]).is_ok());
+}

@@ -71,6 +71,18 @@ pub struct Entry {
     pub read_at: Option<i64>,
 }
 
+fn entry(row: &SqliteRow) -> Entry {
+    Entry {
+        id: row.get("id"),
+        kind: row.get("type"),
+        agent_id: row.get("agent_id"),
+        session_id: row.get("session_id"),
+        body: row.get("body"),
+        event_at: row.get("event_at"),
+        read_at: row.get("read_at"),
+    }
+}
+
 /// Adds the event `staged` of `agent` for its person, inside the relay's transaction.
 pub async fn enqueue(conn: &mut SqliteConnection, staged: Staged<'_>, agent: &str) -> Result<u64> {
     Ok(sqlx::query(
@@ -221,16 +233,43 @@ pub async fn list(
         .fetch_all(pool)
         .await?
         .iter()
-        .map(|row: &SqliteRow| Entry {
-            id: row.get("id"),
-            kind: row.get("type"),
-            agent_id: row.get("agent_id"),
-            session_id: row.get("session_id"),
-            body: row.get("body"),
-            event_at: row.get("event_at"),
-            read_at: row.get("read_at"),
-        })
+        .map(entry)
         .collect())
+}
+
+/// When the newest entry of `person` reached the page, in milliseconds; 0 without one.
+pub async fn newest(pool: &SqlitePool, person: &str) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT COALESCE(MAX(shown_at),0) FROM agent_news WHERE person=?")
+            .bind(person)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// `person`'s unread entries that reached the page after `since`, oldest first, each with when it
+/// did. Of more than `limit` only the newest.
+pub async fn arrived(
+    pool: &SqlitePool,
+    person: &str,
+    since: i64,
+    limit: i64,
+) -> Result<Vec<(i64, Entry)>> {
+    let mut rows: Vec<(i64, Entry)> = sqlx::query(
+        "SELECT id,type,agent_id,session_id,body,event_at,read_at,shown_at FROM agent_news \
+         WHERE person=? AND shown_at>? AND due_at IS NULL AND read_at IS NULL \
+         ORDER BY shown_at DESC,id DESC LIMIT ?",
+    )
+    .bind(person)
+    .bind(since)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| (row.get("shown_at"), entry(row)))
+    .collect();
+    rows.reverse();
+    Ok(rows)
 }
 
 /// How many of `person`'s entries are unread.

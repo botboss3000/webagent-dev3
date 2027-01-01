@@ -18,9 +18,10 @@
 }
 
 /* The sidebar button opens the drawer, so it shows only where the sidebar is one (up to 900 px,
-   shell.css). Above that the sidebar has its own collapse button, and the title takes the edge. */
+   shell.css). Above that the sidebar has its own collapse button, and the bell takes the edge. */
 @media (min-width: 901px) {
-  .content-head-left {
+  .content-head-left .sidebar-button,
+  .content-head-left:has(> #bell-button[hidden]) {
     display: none;
   }
 }
@@ -91,6 +92,36 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background 0.12s ease, color 0.12s ease;
+}
+
+.content-head-btn[hidden] {
+  display: none;
+}
+
+/* Unread, written by web/shell/notification-count.js. An attribute, because the chat button's
+   content is drawn anew with each route. */
+.content-head-btn[data-unread] {
+  position: relative;
+}
+
+.content-head-btn[data-unread]::after {
+  content: attr(data-unread);
+  position: absolute;
+  z-index: 1;
+  top: calc(50% - 17px);
+  left: calc(50% + 2px);
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
 }
 
 .content-head-btn:hover {

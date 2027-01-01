@@ -360,6 +360,22 @@ const SPECIMENS = {
       stage.append(screen);
     });
   }),
+  // In a frame of its own instead of the page's corner.
+  'notice-stack': (body) => live(body, '../../../components/notice-stack/notice-stack.js', ({ createNoticeStack }) => {
+    linkCss(new URL('notice-stack/notice-stack.css', COMPONENTS_BASE).href);
+    const frame = node('div', 'g-frame g-notices');
+    const stack = createNoticeStack({ side: 'right', label: 'Sample notifications' });
+    let made = 0;
+    const add = () => {
+      made += 1;
+      const card = node('div', 'card');
+      card.append(paragraph('card-note', `Notification ${made}`));
+      stack.add('sample-' + made, card);
+    };
+    frame.append(stack.element);
+    body.append(pressable('Add one', add), frame);
+    for (let count = 0; count < 5; count += 1) add();
+  }),
   'control-popover-panel': (body) => live(body, '../../../components/control-popover-panel/control-popover-panel.js', ({ createControlPanel, panelActions }) => {
     linkCss(new URL('control-popover-panel/control-popover-panel.css', COMPONENTS_BASE).href);
     const panel = createControlPanel();

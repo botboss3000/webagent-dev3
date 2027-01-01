@@ -4,9 +4,9 @@
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const CSS=['shell/tokens.css','shell/shell.css','components/config-controls/config-controls.css','components/button/button.css','components/card/card.css','components/confirm-dialog/confirm-dialog.css','pages/notifications/notifications.css','pages/notifications/conversation.css','admin/pages/messages/messages.css'];
+const CSS=['shell/tokens.css','shell/shell.css','components/config-controls/config-controls.css','components/button/button.css','components/card/card.css','components/confirm-dialog/confirm-dialog.css','components/notice-stack/notice-stack.css','shell/pops/pops.css','pages/notifications/notifications.css','pages/notifications/conversation.css','admin/pages/messages/messages.css'];
 const page_=id=>'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+`</head><body style="overflow:auto"><main id="${id}"></main></body></html>`;
-let db,fail,sent,news_;
+let db,fail,sent,news_,wishes={};
 const reset=()=>{fail=null;sent=[];news_=[{number:7,subject:'<i>New</i> prices',text:'From May.\nThanks',tier:null,created_at:1766450000,unread:true,conversation:null,people:40,read:12,answers:2,author:PERSON}];db=[
  {id:'c1',subject:'<b>Plan</b>',state:'waiting_for_user',replies:true,unread:true,updated_at:1766400000,messages:[{number:1,from:'administrators',text:'Which plan?\n<i>Pro</i> or Plus',answer_needed:true,created_at:1766400000}]},
  {id:'c2',subject:'Old question',state:'closed',replies:false,unread:false,updated_at:1766300000,messages:[{number:0,from:'user',text:'Hi',created_at:1766300000}]}];};
@@ -17,6 +17,7 @@ function answer(method,url,body){
  const p=url.pathname.slice(7),admin=p.startsWith('/admin/');let m;
  if(p==='/auth/me')return[200,{user_id:'u1',csrf_token:'c',is_admin:false}];
  if(p==='/notices')return[200,{notices:[{id:1,kind:'billing_credit_low',severity:'info',message:'Your credit is low.',created_at:1766300000,read_at:null},{id:2,kind:'device',severity:'info',message:'A device',created_at:1766300000,read_at:null}],unread:2}];
+ if(p==='/notifications/choices')return[200,{revision:0,types:wishes,agents:{},stay:{},sound:null,defaults:{stay:{answer:0,rest:60},sound:'none'},known:['message','announce'].map(id=>({id,agent:false,page:'always',popup:true,phone:true}))}];
  if(p==='/staff-requests')return[200,{requests:[],count:0}];
  if(p==='/admin/access/accounts')return[200,{accounts:[{user_id:'u1',username:'maria',profile:{display_name:'Maria Holm'}}]}];
  if(method==='GET'&&p==='/team-messages')return[200,{conversations:db.map(c=>row(c)),may_start:true,announcements:news_}];
@@ -153,17 +154,22 @@ try{
   // The pop-up: once per message, not over its own conversation, and a tap opens it.
   page=await open('/user#/sessions',async()=>{window.popup=await import('/web/shell/message-popup.js');},mobile);
   const news=(number,list='messages')=>page.evaluate(([number,list])=>window.popup.newMessage({user_id:'u1'},{messages:{count:0,newest:null},team:null,announcements:{count:0,newest:null},[list]:{count:1,newest:{conversation:'c1',number,subject:'<b>Plan</b>'}}}),[number,list]);
-  const popup=page.locator('.message-popup');
-  await news(5);assert.equal(await popup.locator('.message-popup-open').textContent(),'New message<b>Plan</b>');assert.equal(await fits(page),true);await shot(page,'popup-'+size);
-  await popup.getByRole('button',{name:'Dismiss'}).click();await news(5);assert.equal(await popup.count(),0);
-  await news(6);await popup.locator('.message-popup-open').click();assert.equal(await page.evaluate(()=>location.hash),'#/notifications/c1');
-  await news(7);assert.equal(await popup.count(),0,'its conversation is on screen');
-  await news(8,'announcements');assert.match(await popup.textContent(),/^Announcement/);
-  await news(7,'team');assert.match(await popup.textContent(),/^Message for the team/);
-  // Two new things in one read: one pop-up now, the other with the next read, then neither.
+  const popup=page.locator('.notice-pop'),open_=text=>popup.filter({hasText:text}).locator('.notice-pop-open');
+  const count=number=>page.waitForFunction(number=>document.querySelectorAll('.notice-pop').length===number,number);
+  await news(5);assert.equal(await open_('New message').locator('span').textContent(),'<b>Plan</b>');assert.equal(await fits(page),true);await shot(page,'popup-'+size);
+  // A card takes no press until it has settled.
+  const settled=()=>page.waitForTimeout(450);await settled();
+  await popup.getByRole('button',{name:'Dismiss'}).click();await count(0);await news(5);await page.waitForTimeout(100);assert.equal(await popup.count(),0);
+  await news(6);await open_('New message').waitFor();await settled();await open_('New message').click();assert.equal(await page.evaluate(()=>location.hash),'#/notifications/c1');await count(0);
+  await news(7);await page.waitForTimeout(100);assert.equal(await popup.count(),0,'its conversation is on screen');
+  await news(8,'announcements');await open_('Announcement').waitFor();
+  await news(7,'team');await open_('Message for the team').waitFor();await count(2);
+  // Two new things in one read: one now, the other with the next read, then nothing more.
   const both=()=>page.evaluate(()=>window.popup.newMessage({user_id:'u1'},{team:null,announcements:{count:1,newest:{number:20,subject:'Prices'}},messages:{count:1,newest:{conversation:'c2',number:21,subject:'Help'}}}));
-  for(const title of [/^Announcement/,/^New message/]){await both();assert.equal(await popup.count(),1);assert.match(await popup.textContent(),title);}
-  await popup.getByRole('button',{name:'Dismiss'}).click();await both();assert.equal(await popup.count(),0);
+  await both();await open_('Prices').waitFor();await count(3);assert.equal(await open_('Help').count(),0);
+  await both();await open_('Help').waitFor();await both();await page.waitForTimeout(100);await count(4);
+  // Switched off on the Notifications page: nothing pops up.
+  wishes={message:{popup:false}};await news(30);await page.waitForTimeout(100);await count(4);wishes={};
   await page.close();
  }
  assert.deepEqual(errors,[]);

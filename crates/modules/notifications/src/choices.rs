@@ -1,6 +1,6 @@
 //! What a person wants to hear about (docs/agent-notifications.md): for each type of notification
-//! whether it is kept on their Notifications page and whether it goes to their phone, for each
-//! agent whether it notifies at all, and where an agent differs from the general choice. Only what
+//! whether it is kept on their Notifications page, pops up in the open app and with which sound,
+//! and whether it goes to their phone, for each agent whether it notifies at all, and where an agent differs from the general choice. Only what
 //! differs from the shipped choices is stored, so a new agent is on and a new type starts as
 //! shipped. The one reader and writer of `notification_choices` (application plane).
 use anyhow::{bail, Result};
@@ -25,14 +25,17 @@ pub struct Type {
     /// It comes from an agent, so an agent can differ from the general choice.
     pub agent: bool,
     pub page: Place,
+    /// A card in a corner of the open app; only for what the page keeps.
+    pub popup: Place,
     pub phone: Place,
 }
 
-const fn row(id: &'static str, agent: bool, page: Place, phone: Place) -> Type {
+const fn row(id: &'static str, agent: bool, page: Place, popup: Place, phone: Place) -> Type {
     Type {
         id,
         agent,
         page,
+        popup,
         phone,
     }
 }
@@ -46,21 +49,33 @@ pub const SCHEDULED: &str = "scheduled";
 pub const MESSAGE: &str = "message";
 pub const MODEL: &str = "model";
 
+const ON: Place = Place::Choice(true);
+const OFF: Place = Place::Choice(false);
+
 /// Every type, in the order the page shows them.
 pub const TYPES: [Type; 12] = [
-    row(NEEDS, true, Place::Choice(true), Place::Choice(true)),
-    row(HELP, true, Place::Choice(true), Place::Choice(true)),
-    row(FAILED, true, Place::Choice(true), Place::Choice(true)),
-    row(FINISHED, true, Place::Choice(true), Place::Choice(true)),
-    row(RESUMED, true, Place::Choice(true), Place::Choice(false)),
-    row(SCHEDULED, true, Place::Choice(true), Place::Choice(true)),
-    row(MESSAGE, false, Place::Always, Place::Choice(true)),
-    row("announce", false, Place::Always, Place::Never),
-    row(MODEL, false, Place::Choice(true), Place::Choice(true)),
-    row("security", false, Place::Always, Place::Never),
-    row("billing", false, Place::Choice(true), Place::Never),
-    row("storage", false, Place::Choice(true), Place::Never),
+    row(NEEDS, true, ON, ON, ON),
+    row(HELP, true, ON, ON, ON),
+    row(FAILED, true, ON, ON, ON),
+    row(FINISHED, true, ON, ON, ON),
+    row(RESUMED, true, ON, OFF, OFF),
+    row(SCHEDULED, true, ON, ON, ON),
+    row(MESSAGE, false, Place::Always, ON, ON),
+    row("announce", false, Place::Always, ON, Place::Never),
+    row(MODEL, false, ON, ON, ON),
+    row("security", false, Place::Always, ON, Place::Never),
+    row("billing", false, ON, ON, Place::Never),
+    row("storage", false, ON, OFF, Place::Never),
 ];
+
+/// The sounds a browser can make (web/shell/pops/sound.js); `none` makes none.
+pub const SOUNDS: [&str; 6] = ["chime", "bell", "drop", "knock", "rise", "none"];
+/// The app's sound until the person chooses another.
+const SOUND: &str = "chime";
+/// Seconds a pop-up stays, 0 until it is closed: one that waits for an answer, and any other.
+const STAY: [(&str, i64); 2] = [("answer", 0), ("rest", 8)];
+/// Seconds a person can choose for a pop-up that leaves by itself.
+const STAY_RANGE: std::ops::RangeInclusive<i64> = 3..=600;
 
 /// Most agents one person can have choices for.
 const MAX_AGENTS: usize = 500;
@@ -87,13 +102,45 @@ pub fn type_of_notice(kind: &str) -> Option<&'static str> {
 /// One person's choices, as checked by [`Choices::parse`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choices {
-    /// type → `{"page": bool, "phone": bool}`, either may be missing.
+    /// type → `{"page", "popup", "phone": bool, "sound": id}`, each may be missing.
     types: Map<String, Value>,
-    /// agent → `{"on": bool, "types": {…}}`, either may be missing.
+    /// agent → `{"on": bool, "sound": id, "types": {…}}`, each may be missing.
     agents: Map<String, Value>,
+    /// Seconds a pop-up stays, as [`STAY`] names them; what is missing is as shipped.
+    stay: Map<String, Value>,
+    /// The app's own sound.
+    sound: Option<String>,
 }
 
-/// `{"<type>": {"page"?: bool, "phone"?: bool}}`, without types that say nothing.
+fn sound(value: &Value) -> Result<&str> {
+    match value.as_str().filter(|id| SOUNDS.contains(id)) {
+        Some(id) => Ok(id),
+        None => bail!("Unknown sound"),
+    }
+}
+
+fn parse_stay(value: &Value) -> Result<Map<String, Value>> {
+    if value.is_null() {
+        return Ok(Map::new());
+    }
+    let Some(given) = value.as_object() else {
+        bail!("stay must be an object");
+    };
+    for (which, seconds) in given {
+        if !STAY.iter().any(|(known, _)| known == which) {
+            bail!("Unknown pop-up {which:?}");
+        }
+        if !seconds
+            .as_i64()
+            .is_some_and(|seconds| seconds == 0 || STAY_RANGE.contains(&seconds))
+        {
+            bail!("A pop-up stays from 3 to 600 seconds, or until it is closed");
+        }
+    }
+    Ok(given.clone())
+}
+
+/// `{"<type>": {"page"?, "popup"?, "phone"?: bool, "sound"?: id}}`, without types that say nothing.
 fn parse_types(value: &Value, only_agents: bool) -> Result<Map<String, Value>> {
     let Some(given) = value.as_object() else {
         bail!("Notification types must be an object");
@@ -104,13 +151,18 @@ fn parse_types(value: &Value, only_agents: bool) -> Result<Map<String, Value>> {
             bail!("Unknown notification type {id:?}");
         };
         let Some(ways) = ways.as_object() else {
-            bail!("A notification type holds page and phone");
+            bail!("A notification type holds page, popup, phone and sound");
         };
         for (way, on) in ways {
             let place = match way.as_str() {
+                "sound" => {
+                    sound(on)?;
+                    continue;
+                }
                 "page" => known.page,
+                "popup" => known.popup,
                 "phone" => known.phone,
-                _ => bail!("A notification type holds page and phone"),
+                _ => bail!("A notification type holds page, popup, phone and sound"),
             };
             if !on.is_boolean() || !matches!(place, Place::Choice(_)) {
                 bail!("{way} of {id:?} cannot be set");
@@ -145,7 +197,10 @@ impl Choices {
             let Some(choice) = choice.as_object().filter(|_| agent_id(id)) else {
                 bail!("Invalid agent choice");
             };
-            if let Some(unknown) = choice.keys().find(|key| *key != "on" && *key != "types") {
+            if let Some(unknown) = choice
+                .keys()
+                .find(|key| !["on", "sound", "types"].contains(&key.as_str()))
+            {
                 bail!("Unknown agent choice {unknown:?}");
             }
             let mut kept = Map::new();
@@ -155,6 +210,9 @@ impl Choices {
                     kept.insert("on".into(), json!(false));
                 }
                 Some(_) => bail!("on must be true or false"),
+            }
+            if let Some(own) = choice.get("sound") {
+                kept.insert("sound".into(), json!(sound(own)?));
             }
             if let Some(types) = choice.get("types") {
                 let types = parse_types(types, true)?;
@@ -166,12 +224,18 @@ impl Choices {
                 agents.insert(id.clone(), json!(kept));
             }
         }
-        Ok(Self { types, agents })
+        let app = Some(&value["sound"]).filter(|own| !own.is_null());
+        Ok(Self {
+            types,
+            agents,
+            stay: parse_stay(&value["stay"])?,
+            sound: app.map(sound).transpose()?.map(str::to_owned),
+        })
     }
 
     #[must_use]
     pub fn view(&self) -> Value {
-        json!({"types": self.types, "agents": self.agents})
+        json!({"types": self.types, "agents": self.agents, "stay": self.stay, "sound": self.sound})
     }
 
     /// Whether `agent` notifies at all. One the person never decided about does.
@@ -189,11 +253,12 @@ impl Choices {
         if agent.is_some_and(|agent| !self.on(agent)) {
             return false;
         }
-        let shipped = match if way == "page" {
-            known.page
-        } else {
-            known.phone
-        } {
+        let place = match way {
+            "page" => known.page,
+            "popup" => known.popup,
+            _ => known.phone,
+        };
+        let shipped = match place {
             Place::Always => return true,
             Place::Never => return false,
             Place::Choice(shipped) => shipped,
@@ -209,6 +274,13 @@ impl Choices {
     #[must_use]
     pub fn page(&self, kind: &str, agent: Option<&str>) -> bool {
         self.way(kind, agent, "page")
+    }
+
+    /// Whether type `kind`, from `agent` when it comes from one, pops up in the open app. What the
+    /// page does not keep never does.
+    #[must_use]
+    pub fn popup(&self, kind: &str, agent: Option<&str>) -> bool {
+        self.page(kind, agent) && self.way(kind, agent, "popup")
     }
 
     /// Whether type `kind`, from `agent` when it comes from one, goes to the phone.
@@ -248,9 +320,20 @@ pub fn types_view() -> Value {
     TYPES
         .iter()
         .map(|one| {
-            json!({"id": one.id, "agent": one.agent, "page": place(one.page), "phone": place(one.phone)})
+            json!({"id": one.id, "agent": one.agent, "page": place(one.page),
+                "popup": place(one.popup), "phone": place(one.phone)})
         })
         .collect()
+}
+
+/// What holds where the person chose nothing: how long a pop-up stays and the app's sound.
+#[must_use]
+pub fn defaults_view() -> Value {
+    let stay: Map<String, Value> = STAY
+        .iter()
+        .map(|(which, seconds)| ((*which).to_owned(), json!(seconds)))
+        .collect();
+    json!({"stay": stay, "sound": SOUND})
 }
 
 pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {

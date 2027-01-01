@@ -577,6 +577,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/notifications/agents"),
     none("/api/v3/notifications/agents/read"),
     none("/api/v3/notifications/choices"),
+    none("/api/v3/notifications/fresh"),
     // Messages between a user and the administrators (webagent-app-messages).
     none("/api/v3/team-announcements/{number}"),
     none("/api/v3/team-announcements/{number}/read"),

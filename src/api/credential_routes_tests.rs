@@ -705,6 +705,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         "/api/v3/notifications/agents",
         "/api/v3/notifications/agents/read",
         "/api/v3/notifications/choices",
+        "/api/v3/notifications/fresh",
         "/api/v3/team-announcements/{number}",
         "/api/v3/team-messages",
         "/api/v3/team-messages/{id}",

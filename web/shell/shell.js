@@ -1254,7 +1254,6 @@ async function boot() {
   // A signed-out visitor starts with the account section open, where signing in is offered.
   if (signedOut) accountPanel?.open({ immediate: true });
   renderNav();
-  if (!signedOut) startNotificationCount(state.me);
   // A visitor's first send made a guest account: reread the account and agents and redraw the sidebar.
   window.addEventListener('v3-guest-signed-in', async () => {
     state.me = await loadMe();
@@ -1262,7 +1261,7 @@ async function boot() {
     await loadAgentSidebar(state.agents, agentColor);
     if (roleHost) roleHost.textContent = 'Guest account';
     renderNav();
-    startNotificationCount(state.me);
+    startNotificationCount(state.me, () => state.agents);
     if (agentBrowser || !state.me?.user_id) return;
     agentBrowser = startBrowser();
     for (const [chat, { session, runs }] of heard) {
@@ -1275,6 +1274,8 @@ async function boot() {
   // The content shell renders its own header: sidebar button left, chat button right.
   const { mountContentHeader } = await contentModule;
   mountContentHeader(document.getElementById('content'));
+  // After the header: its bell and chat button carry the numbers.
+  if (!signedOut) startNotificationCount(state.me, () => state.agents);
 
   // The refresh component is the shell's refresh action: the header button runs the
   // hard refresh (administrators only, as in the app) and the pull gesture offers both

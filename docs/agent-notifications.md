@@ -1,7 +1,7 @@
 ---
 status: current
-summary: The Notifications page - what agents did and the app's own entries together, filters, the person's choices for each type and agent, how an entry about an agent is made, kept and removed, its routes, and the number in the side menu
-covers: crates/modules/notifications/src/agent_news.rs, crates/modules/notifications/src/choices.rs, crates/modules/notifications/push/src/news.rs, crates/modules/notifications/push/src/news_routes.rs, crates/modules/notifications/push/src/counts.rs, web/pages/notifications/notifications-page.js, web/pages/notifications/news.js, web/pages/notifications/choices.js, web/pages/notifications/kinds.js, web/shell/notification-count.js
+summary: The Notifications page - what agents did and the app's own entries together, filters, the person's choices for each type and agent, how an entry about an agent is made, kept and removed, its routes, the pop-ups and lists in the open app with their sounds and answers, and the unread numbers
+covers: crates/modules/notifications/src/agent_news.rs, crates/modules/notifications/src/choices.rs, crates/modules/notifications/push/src/news.rs, crates/modules/notifications/push/src/news_routes.rs, crates/modules/notifications/push/src/counts.rs, web/pages/notifications/notifications-page.js, web/pages/notifications/news.js, web/pages/notifications/choices.js, web/pages/notifications/kinds.js, web/shell/notification-count.js, web/shell/message-popup.js, web/shell/pops, web/components/notice-stack
 ---
 
 # Notifications about agents and the app
@@ -12,27 +12,32 @@ devices are described in [push-notifications.md](push-notifications.md).
 
 ## Types and choices
 
-`choices::TYPES` is the one list of types. Each has two places: the page, and the phone (every device
-with notifications on).
+`choices::TYPES` is the one list of types. Each has three places: the page, a pop-up in
+the open app, and the phone (every device with notifications on).
 
-| Type | From | Page | Phone |
-|---|---|---|---|
-| `needs` needs you (an approval or a question) | an agent | on | on |
-| `help` somebody in a chat asks for a person | an agent | on | on |
-| `failed` failed, paused by a limit or missing credit, or stopped with work left | an agent | on | on |
-| `finished` a run that lasted `finished_after_seconds`, or a background update | an agent | on | on |
-| `resumed` continued by itself after a wait | an agent | on | off |
-| `scheduled` reminders and scheduled tasks | an agent | on | on |
-| `message` messages from the team | the app | always | on |
-| `announce` announcements | the app | always | never |
-| `model` model problems | the app | on | on |
-| `security` account security and devices | the app | always | never |
-| `billing`, `storage` | the app | on | never |
+| Type | From | Page | Pop-up | Phone |
+|---|---|---|---|---|
+| `needs` needs you (an approval or a question) | an agent | on | on | on |
+| `help` somebody in a chat asks for a person | an agent | on | on | on |
+| `failed` failed, paused by a limit or missing credit, or stopped with work left | an agent | on | on | on |
+| `finished` a run that lasted `finished_after_seconds`, or a background update | an agent | on | on | on |
+| `resumed` continued by itself after a wait | an agent | on | off | off |
+| `scheduled` reminders and scheduled tasks | an agent | on | on | on |
+| `message` messages from the team | the app | always | on | on |
+| `announce` announcements | the app | always | on | never |
+| `model` model problems | the app | on | on | on |
+| `security` account security and devices | the app | always | on | never |
+| `billing` | the app | on | on | never |
+| `storage` | the app | on | off | never |
 
 "On" and "off" are where a new person starts; "always" and "never" cannot be changed. An agent can be
 switched off altogether, and for the types that come from an agent it can differ from the general
 choice. A new agent, own or shared, starts on. Only what differs is stored (`notification_choices` in
 `app.db`, one row for each person), so a changed start value reaches everybody who never chose.
+
+What is off on the page never pops up. Each type can have a sound of its own; otherwise it has the
+agent's common sound, and without one the app's. The app's sound and how long pop-ups stay belong to the
+same choices.
 
 A device gets something only when the person's choice and the device's own switch both allow it. Switching
 a type or agent off stops new entries about agents; the ones there already stay. The app's own entries of
@@ -69,8 +74,9 @@ Only a person's own sign-in, as for `GET /staff-requests`; each answers about th
 |---|---|
 | `GET /notifications/agents` | `{"entries": [{"id", "type", "agent": {"id", "name"}, "session_id", "title", "text", "severity", "created_at", "read_at"}], "next", "unread"}`, newest first, 50 at a time. `before=<next>` gives older ones; `agent`, `type` and `unread=1` filter |
 | `POST /notifications/agents/read` | Marks `{"id"}`, `{"agent"}` or, with `{}`, all as read: `{"marked"}` |
-| `GET /notifications/choices` | `{"revision", "types", "agents", "known"}`: what the person changed, and every type with what it starts as |
-| `PUT /notifications/choices` | Saves `{"revision", "types", "agents"}` as a whole; 409 when the revision is not the current one, 400 for anything unknown or not changeable. At most 500 agents |
+| `GET /notifications/fresh` | What came since the marks `agents`, `notices` and `help`, already without what the person does not want as a pop-up: `{"agents", "notices", "help", "entries", "app", "asked"}`, the first three being the next marks. Without marks it answers only the marks |
+| `GET /notifications/choices` | `{"revision", "types", "agents", "stay", "sound", "known", "defaults"}`: what the person changed, every type with what it starts as, and the shipped sound and times |
+| `PUT /notifications/choices` | Saves `{"revision", "types", "agents", "stay", "sound"}` as a whole; 409 when the revision is not the current one, 400 for anything unknown or not changeable. At most 500 agents |
 
 `GET /notices` lists the app's own entries without the types kept off the page. An entry about a model
 names the agents it affects ([model-health.md](model-health.md)).
@@ -90,13 +96,45 @@ notifications on, shows as read and is not counted here only (`web/push/caused.j
 Administrators also have the security alerts and **Make a new notification key**, which says that devices
 get nothing until the app is opened on them again and that a stolen key stays usable until then.
 
-**Notification settings** (`#/notifications/settings`) has a switch for each type and place, and the
-agents with a switch each. An agent's own page (`#/notifications/settings/<agent id>`) has what differs
+**Notification settings** (`#/notifications/settings`) has how long pop-ups stay, the app's
+sound and this device's volume, a switch for each type and place with its sound, and the agents with a
+switch each. An agent's own page (`#/notifications/settings/<agent id>`) has what differs
 for it, and **Use the general choices** takes that back. **Notifications** in an agent's menu in the side
 menu (right-click or long press) opens it. A change is saved at once; when the choices were changed
 elsewhere meanwhile, the page makes the change again on the newer ones.
 
-## The number in the side menu
+## Pop-ups
+
+While the page is on screen, `web/shell/pops/pops.js` asks `GET /notifications/fresh` every 10 seconds.
+What the app says appears at the top left, what agents did at the top right; on a phone both share one
+stack at the top. Nothing pops up about a chat that is on screen. Messages and announcements come from
+`notification-count.js` with its read each minute ([app-messages.md](app-messages.md)).
+
+- **Stay.** What waits for an answer (`needs`, `help`) stays until it is closed, everything else 8
+  seconds; the person can change both, from 3 to 600 seconds or until closed. The time stops while the
+  pointer or the keyboard is on the stack and while an answer is being written.
+- **Stack** (`web/components/notice-stack`). Three cards show; the others stand behind the last one. Small
+  arrows with a count on the right edge, the wheel or a drag move through them. **Close all** stands at
+  the bottom. A card swiped sideways by touch, touchpad or mouse is closed. Closing does not mark as read.
+- **Together.** Finished, failed, continued and scheduled work of one agent shares one card with a
+  count; a newer word about the same chat or model replaces the older card.
+- **Look.** A card about an agent wears that agent's chat look (`look.js`); the app's cards wear the app's.
+- **Answers** (`answers.js`). An approval has Approve and Deny with what would be done; one that must be
+  read first has only Deny and a way to the chat. A question has up to four choices or a reply field, and
+  a request for help a reply, which joins the chat and sends it. They use the chat's own routes and
+  rights. An answer that fails says why and keeps its buttons.
+- **Sound** (`sound.js`). Made in the browser: one sound for all that came together, in one tab, at this
+  device's volume. A browser stays silent until the first tap or click in the app.
+
+## The bell and the chat button
+
+The bell at the left of the page's header opens the app's newest notifications. The chat button opens
+and closes the chat; held down or right-clicked, it opens the agents' newest and the people who ask for a
+person. Both lists show 8 and have **Mark all read**, **See all** and **Settings**
+(`web/shell/pops/corner.js`).
+
+## The unread numbers
+
 
 `web/shell/notification-count.js` shows on every page, beside the Notifications link, how many entries
 are unread (the app's and the agents'), plus how many people ask for help, plus the conversations that
@@ -104,4 +142,5 @@ wait for the reader and the announcements they have not opened, at most "99+". U
 alerts are a dot beside it, not part of the number, because there can be hundreds. While the number is
 not zero the button that opens the side menu on a phone carries a dot too. It is read from
 `GET /notifications/counts` every minute while the app is on screen, when it comes back on screen, and
-after something was marked read; a failed read keeps the last number.
+after something was marked read; a failed read keeps the last number. The same read puts
+the agents' part, with the people who ask for help, on the chat button, and the rest on the bell.

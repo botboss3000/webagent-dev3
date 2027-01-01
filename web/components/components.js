@@ -95,6 +95,15 @@ export const components = [
     options: 'Above, below, on the roomier side or at the pointer; width; start or end aligned; closes when the page scrolls; from (whose look: a chat\'s or the app\'s). Menu rows: heading, item, text, divider, field; an item can be ticked, dangerous, press-again or off',
   },
   {
+    id: 'notice-stack',
+    title: 'Notice stack',
+    summary: 'The corner where notifications pop up: three cards show, the rest lie stacked behind them. A sideways swipe or Close all puts them away.',
+    css: 'notice-stack/notice-stack.css',
+    js: 'notice-stack/notice-stack.js',
+    group: 'block',
+    options: 'Left or right corner; how long a card stays, or until it is closed; held while it is being answered',
+  },
+  {
     id: 'tooltip',
     title: 'Tooltip',
     summary: 'The circled "?" help badge beside a label: hover previews its bubble, a click or tap pins it, Escape or an outside press closes it. Every hover text in the app, written as a title, shows in the same bubble (installHoverTips).',

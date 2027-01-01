@@ -12,12 +12,13 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 
 // The page part: the server's answers, what this browser keeps, then the page. `caused` is
 // stored for `causedBy` (the person whose browser this is).
-async function setup({caused,causedBy='u1',notices,help={requests:[],count:0},news=[],agents=[],choices={revision:0,types:{},agents:{}}}){
+async function setup({caused,causedBy='u1',notices,help={requests:[],count:0},news=[],agents=[],choices={revision:0,types:{},agents:{},stay:{},sound:null}}){
  localStorage.clear();
  if(caused)localStorage.setItem('webagent.push.caused.'+causedBy,JSON.stringify(caused));
  const list=notices.map(n=>({severity:'info',created_at:1766400000,read_at:null,...n}));
  window.fixture={reads:0,list,help,checks:[],refuseCheck:false,news,asked:[],marked:[],choices,saves:[],conflict:null};
- const known=[['needs',true,true,true],['resumed',true,true,false],['model',false,true,true],['security',false,'always','never']].map(([id,agent,page,phone])=>({id,agent,page,phone}));
+ const known=[['needs',true,true,true,true],['resumed',true,true,false,false],['model',false,true,true,true],['security',false,'always',true,'never']].map(([id,agent,page,popup,phone])=>({id,agent,page,popup,phone}));
+ const defaults={stay:{answer:0,rest:8},sound:'chime'};
  window.fetch=async(url,options={})=>{
   if(url==='/api/v3/auth/me')return new Response(JSON.stringify({user_id:'u1',csrf_token:'c',is_admin:false,role:'user'}));
   if(url==='/api/v3/notices'){fixture.reads+=1;return new Response(JSON.stringify({notices:list,unread:list.filter(n=>n.read_at===null).length}));}
@@ -32,7 +33,7 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0},ne
    if(options.method==='PUT'){const b=JSON.parse(options.body);fixture.saves.push(b);
     if(fixture.conflict){fixture.choices=fixture.conflict;fixture.conflict=null;return new Response('{"error":"changed"}',{status:409});}
     fixture.choices={...b,revision:b.revision+1};}
-   return new Response(JSON.stringify({...fixture.choices,known}));}
+   return new Response(JSON.stringify({...fixture.choices,known,defaults}));}
   if(url==='/api/v3/notices/read'){for(const n of list)n.read_at=1766400200;return new Response('{"marked":1}');}
   if(url==='/api/v3/notices/check'&&(options.method||'GET')==='POST'){
    if(fixture.refuseCheck)return new Response('{}',{status:500});
@@ -205,22 +206,34 @@ try{
   const saved=count=>page.waitForFunction(count=>fixture.saves.length===count,count).then(()=>page.evaluate(()=>{const {types,agents}=fixture.choices;return{types,agents};}));
   await go('#/notifications/settings');await settings.locator('[data-type="needs"]').waitFor();
   assert.equal(await page.locator('.alerts-lists').isVisible(),false);
-  assert.deepEqual(await settings.locator('h2').allTextContents(),['From Your Agents','From The App','Agents']);
+  assert.deepEqual(await settings.locator('h2').allTextContents(),['Pop-Ups In The Open App','From Your Agents','From The App','Agents']);
   assert.deepEqual(await settings.locator('[data-type="security"] .alerts-way-fixed').allTextContents(),['Always','Not sent']);
   assert.equal(await settings.getByRole('checkbox',{name:'Continued by itself: Phone'}).isChecked(),false);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'settings do not spill sideways');
   if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/settings-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
   await press('Needs you: Phone');assert.deepEqual(await saved(1),{types:{needs:{phone:false}},agents:{}});
   // Changed elsewhere meanwhile: made again on what is there now.
-  await page.evaluate(()=>{fixture.conflict={revision:9,types:{model:{page:false}},agents:{}};});
+  await page.evaluate(()=>{fixture.conflict={revision:9,types:{model:{page:false}},agents:{},stay:{},sound:null};});
   await press('Basil');assert.deepEqual(await saved(3),{types:{model:{page:false}},agents:{a1:{on:false}}});
+  // Not kept on the page: nothing to pop up either.
+  assert.equal(await settings.getByRole('checkbox',{name:'Model problems: Pop-Up'}).isDisabled(),false);
+  const choices=()=>page.evaluate(()=>{const {stay,sound,types}=fixture.choices;return{stay,sound,types};});
+  // How long pop-ups stay, the app's sound, and a type with its own.
+  const rest=settings.locator('[data-stay="rest"]');
+  assert.equal(await rest.locator('select').inputValue(),'time');await rest.locator('select').selectOption('close');await saved(4);
+  assert.deepEqual((await choices()).stay,{rest:0});assert.equal(await rest.getByRole('spinbutton').isVisible(),false);
+  await settings.getByLabel('App sound',{exact:true}).selectOption('bell');await saved(5);assert.equal((await choices()).sound,'bell');
+  const own=settings.getByLabel('Needs you: sound',{exact:true});
+  await page.waitForFunction(()=>document.querySelector('.alerts-settings [data-type="needs"] select').options[0].textContent==='Same as the app (Bell)');
+  await own.selectOption('none');await saved(6);assert.deepEqual((await choices()).types.needs,{sound:'none'});
+  await own.selectOption('');await saved(7);
   await settings.getByRole('link',{name:'Basil'}).click();
   await settings.getByText('Notifications From Basil').waitFor();
   assert.equal(await settings.locator('section').nth(1).evaluate(node=>node.inert),true);
-  await press('Notifications');await saved(4);await page.waitForFunction(()=>!document.querySelectorAll('.alerts-settings section')[1].inert);
-  await press('Needs you: Phone');assert.deepEqual((await saved(5)).agents.a1.types,{needs:{phone:false}});
+  await press('Notifications');await saved(8);await page.waitForFunction(()=>!document.querySelectorAll('.alerts-settings section')[1].inert);
+  await press('Needs you: Phone');assert.deepEqual((await saved(9)).agents.a1.types,{needs:{phone:false}});
   if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/agent-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
-  await settings.getByRole('button',{name:'Use the general choices'}).click();await saved(6);
+  await settings.getByRole('button',{name:'Use the general choices'}).click();await saved(10);
   await page.waitForFunction(()=>document.querySelector('.alerts-settings [data-type="needs"] input[aria-label$="Phone"]').checked);
   await go('#/notifications/settings/gone');await settings.getByText('This agent is not in your list of agents.').waitFor();
   await go('#/notifications');await page.waitForFunction(()=>!document.querySelector('.alerts-lists').hidden&&document.querySelector('.alerts-settings').hidden);
