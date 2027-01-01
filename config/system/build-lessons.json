@@ -1328,6 +1328,31 @@
       "approved_by": "API messaging callback",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "job-built-twice-real-executor",
+      "hint": "A release can start 2 or 3 times under one job id; execution/<job id> and its image receipts stay. FakeRunner.build never runs the executor: test a second and third start with Executor.engine and the earlier build's files on disk.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_waiting_reasons.py"
+      ],
+      "tests": [],
+      "errors": [
+        "Artifact source changed",
+        "Retained compiler receipt unavailable"
+      ],
+      "evidence": [
+        "job:73c10363",
+        "job:468e499a",
+        "task:parked-release-restart"
+      ],
+      "state": "active",
+      "approved_by": "Broker restart fixes",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
