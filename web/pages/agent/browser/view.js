@@ -9,6 +9,8 @@ import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
 import { chatNames } from './chat-names.js';
 import { createPoint } from './point.js';
+import { createOverlay } from './overlay.js';
+import { runsOf } from './page-link.js';
 import { door, ask } from './door.js';
 import { forget, keeps } from './store.js';
 import { createSiteBar, problemText, readRules } from './sites.js';
@@ -57,7 +59,7 @@ const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.
 
 /**
  * A browser with everything around it: { element, agent(call, answer), arrive(link), showTab(id),
- * inChat(id), tabs(chat), readAgain(), close() }. `element` may
+ * inChat(id), tabs(chat), readAgain(), answered(), freed(tab, ms), heard(chat, message), handBack(tab), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
  * (agent.js `run`) once the browser is ready. `chat` is the one the person has open, '' for none.
  */
@@ -255,6 +257,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (restarted) say('The website stopped responding, so the browser was restarted.', true);
     else say('');
     restarted = false;
+    tellRuns();
+    overlay.ready();
+    point.ready();
     inChat(chatNow);
     showDue();
   });
@@ -282,6 +287,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
       reload.setAttribute('aria-label', label);
     }
     drawTabs(state.tabs);
+    overlay.draw(state);
   });
 
   // ── A link that was pressed, and the chat the person is in ──
@@ -362,6 +368,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     canvas.setAttribute('aria-label', 'The website');
     empty.hidden = true;
     stage.replaceChildren(canvas, empty);
+    overlay.lay();
     listen(canvas);
   });
   function listen(canvas) {
@@ -459,17 +466,22 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     client.addEventListener('failed', ({ detail }) => { clearTimeout(timer); fail(new Error(detail.text)); }, { once: true });
   });
   let working = 0;
+  /** A question about a control stands: it stays pointed out until `answered`. */
+  let asking = false;
   async function agentCall(call, { yes, agreed }) {
     const tell = (text) => document.dispatchEvent(new CustomEvent('agent-browser:doing', { detail: { agentId: agent, chat: call.session, text } }));
     if (!element.dataset.ready) tell('The browser starts…');
     await ready();
     working++;
+    overlay.done();
     element.dataset.agent = 'working';
     const doing = `The agent ${DOING[call.args.action] || 'is working'}…`;
     say(doing);
     tell(doing);
     try {
       const got = await client.call('agent', { call, yes, agreed });
+      if (got.held) { say(''); tell(''); return got; }
+      asking = Boolean(got.ask);
       const asks = got.ask ? 'The agent asks you something.' : '';
       say(asks);
       if (asks) tell(asks);
@@ -477,9 +489,19 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     } catch {
       // The worker ended under it, so nobody knows how far the website got.
       throw Object.assign(new Error('The website stopped responding, so the browser was restarted. Open the page again.'), { started: true });
-    } finally { if (!--working) delete element.dataset.agent; }
+    } finally {
+      if (!--working) delete element.dataset.agent;
+      if (!asking) overlay.done();
+    }
   }
+  // ── Who has control (control.js) ──
+  const tellRuns = () => { if (element.dataset.ready) void run('runs', { chats: runsOf(agent) }); };
+  document.addEventListener('agent-browser:runs', tellRuns);
+  // Captured: the chat tells it to its own element only.
+  const onSent = ({ detail }) => { if (element.dataset.ready) void run('sent', { chat: detail.sessionId }); };
+  document.addEventListener('chat:sent', onSent, true);
 
+  const overlay = createOverlay({ element, stage, client, run });
   const point = createPoint({ agent, element, stage, client, say });
   add.before(point.button);
 
@@ -487,6 +509,12 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   return {
     element,
     agent: agentCall,
+    /** The person answered the agent's question. */
+    answered() { asking = false; overlay.done(); },
+    /** Resolves with what keeps the agent out of the tab, '' for nothing, at the latest after `ms`. */
+    freed: (tab, ms) => client.call('freed', { tab, ms }),
+    heard: (chat, message) => client.call('heard', { chat, message }),
+    async handBack(tab) { await ready(); await client.call('handBack', { id: tab }); },
     arrive,
     showTab: pickTab,
     inChat,
@@ -500,6 +528,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
       over.abort();
       document.removeEventListener('visibilitychange', onReturn);
       document.removeEventListener('browser-sites-changed', readAgain);
+      document.removeEventListener('agent-browser:runs', tellRuns);
+      document.removeEventListener('chat:sent', onSent, true);
+      overlay.close();
       watcher.disconnect();
       stopStrip();
       point.close();

@@ -32,5 +32,13 @@ export function takeWanted(agentId) {
 const CHATS = '__agentBrowserChats';
 export const setChat = (agentId, chat) => { (globalThis[CHATS] ??= new Map()).set(agentId, chat); };
 /** Another person uses this page now (a website's chat): nothing of the last one's stays. */
-export const forgetLinks = () => { globalThis[KEY] = null; globalThis[CHATS]?.clear(); };
+export const forgetLinks = () => { globalThis[KEY] = null; globalThis[CHATS]?.clear(); globalThis[RUNS] = null; };
 export const chatOf = (agentId) => globalThis[CHATS]?.get(agentId) || '';
+
+/** The chats on this page and whether a run of theirs is going on: agent → [{ id, live }], kept the same way. */
+const RUNS = '__agentBrowserRuns';
+export function setRuns(runs) {
+  globalThis[RUNS] = runs;
+  document.dispatchEvent(new CustomEvent('agent-browser:runs'));
+}
+export const runsOf = (agentId) => globalThis[RUNS]?.get(agentId) ?? [];

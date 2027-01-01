@@ -14,7 +14,9 @@ use webagent_access::browser_choice::{effective, Browser};
 use webagent_app_state::App;
 use webagent_browser::limits::Limits;
 use webagent_browser::{open, page as rules, stale, POLL_SECS};
+use webagent_chat_host_storage::shared_chat::SharedChatStore;
 use webagent_host_core::{now, ApiError};
+use webagent_store_host::own_messages::newest_own_message;
 use webagent_store_host::store::StoreExt;
 
 /// The largest result, as for the browser extension.
@@ -43,6 +45,22 @@ async fn in_use(app: &App, agent: &str) -> anyhow::Result<bool> {
     Ok(effective(&store.agent_abilities_for(agent).await?) == Browser::Page)
 }
 
+/// The person's newest message in the chat, `{seq, age}` with its age in seconds, or null. Who took
+/// control of a tab gives it back with a message, which may come from another window or device than
+/// the one with the tab. Its absence holds nothing up: the button is always there.
+async fn spoke(app: &App, user: &str, session: &str) -> Value {
+    let read = async {
+        let owner = app.store.shared_standing(session, user).await?;
+        let owner = owner.map_or_else(|| user.to_owned(), |(owner, _, _)| owner);
+        let store = app.store.for_user(&owner).await?;
+        newest_own_message(&store, session, user).await
+    };
+    match read.await {
+        Ok(Some((seq, at))) => json!({"seq":seq,"age":now().saturating_sub(at)}),
+        _ => Value::Null,
+    }
+}
+
 /// Gives the page that asks with `asks` the next call, if there is one for it ([`rules::offered_to`]).
 /// It is only offered: the page takes it with [`ack`] before it does anything.
 async fn next(app: &App, user: &str, agent: &str, asks: &Value) -> anyhow::Result<Option<Value>> {
@@ -65,7 +83,7 @@ async fn next(app: &App, user: &str, agent: &str, asks: &Value) -> anyhow::Resul
             app.store.put(&key, &call).await?;
             return Ok(Some(
                 json!({"id":call["id"],"session":call["session"],"args":call["args"],
-                "sites":call["sites"],"blocked":call["blocked"],"ask_sites":call["ask_sites"]}),
+                "sites":call["sites"],"blocked":call["blocked"],"ask_sites":call["ask_sites"],"look":call["look"]}),
             ));
         }
     }
@@ -106,7 +124,8 @@ pub(crate) async fn wait(
     }
     let until = Instant::now() + Duration::from_secs(POLL_SECS);
     loop {
-        if let Some(call) = next(&app, &user, agent, &input).await? {
+        if let Some(mut call) = next(&app, &user, agent, &input).await? {
+            call["spoke"] = spoke(&app, &user, call["session"].as_str().unwrap_or("")).await;
             return Ok(Json(json!({"call":call})));
         }
         if Instant::now() >= until {
@@ -120,7 +139,8 @@ pub(crate) async fn wait(
 }
 
 /// Takes the call offered to this page, so that only one page does it. A page asks again right
-/// before it does something the person took time to agree to: refused when the run no longer waits.
+/// before it does something the person took time to agree to, and while it waits for them to give the
+/// tab back: refused when the run no longer waits. Answers with what they wrote last ([`spoke`]).
 pub(crate) async fn ack(
     Extension(app): Caller,
     headers: HeaderMap,
@@ -130,7 +150,7 @@ pub(crate) async fn ack(
     let (user, agent) = (asker.user, asker.agent.as_str());
     let (page, id) = (text(&input, "page", 64)?, text(&input, "id", 64)?);
     let key = format!("{}{id}", rules::calls(&user, agent));
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let at = now();
     let mut call = app
         .store
@@ -151,9 +171,13 @@ pub(crate) async fn ack(
     app.store.put(&key, &call).await?;
     let key = rules::seen(&user, agent);
     let mut seen = app.store.get(&key).await?.unwrap_or(Value::Null);
-    rules::took(&mut seen, page, call["session"].as_str().unwrap_or(""), at);
+    let session = call["session"].as_str().unwrap_or("");
+    rules::took(&mut seen, page, session, at);
     app.store.put(&key, &seen).await?;
-    Ok(Json(json!({"taken":true})))
+    drop(guard);
+    Ok(Json(
+        json!({"taken":true,"spoke":spoke(&app, &user, session).await}),
+    ))
 }
 
 /// The app's address as this page has it open, which a browser names on every `POST`; `None` when

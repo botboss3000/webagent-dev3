@@ -7,7 +7,7 @@ import { isLiveRunStatus } from '../../../chat/core/run-status.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { chatNames } from './chat-names.js';
 import { ask as askApp } from './door.js';
-import { chatOf, forgetLinks, readLink, setChat, want } from './page-link.js';
+import { chatOf, forgetLinks, readLink, setChat, setRuns, want } from './page-link.js';
 import { keep, readKept } from './store.js';
 import { nowHere } from './visitor.js';
 
@@ -16,6 +16,15 @@ const ASK_MS = 90_000;
 const RETRY_MS = 5000;
 /** How long a taken call may wait for its chat's earlier one; the server waits two minutes in all. */
 const TURN_MS = 30_000;
+/** How long a call waits for the person to give the tab back, and how often the server is asked whether the run still does. */
+const CONTROL_MS = 60_000;
+const STILL_MS = 2500;
+const THEIRS = {
+  person: 'The person has control of this tab, so this was not done. Do not try again now: end your turn and tell them in the chat that you go on when they send a message. Then read the page first.',
+  point: 'The person is pointing at something in this tab and may be writing about it, so this was not done. Do not try again now: end your turn; their message comes in the chat.',
+  scroll: 'The person is scrolling in this tab, so this was not done. Do not try again now: end your turn and tell them in the chat that you go on when they send a message.',
+  closed: 'The browser was closed or started again while the person had this tab, so this was not done. Read the page before you go on.',
+};
 const NOT_AGREED = 'The person did not allow this, so it was not done. Do not ask again for the same thing.';
 const BUSY = 'The person was still answering another question, so this was not done. Try it once more.';
 const PAGE = crypto.randomUUID();
@@ -66,8 +75,18 @@ async function perform(agentId, userId, call, life) {
   let yes;
   for (let asked = 0; asked < 5; asked++) {
     const got = await view.agent(call, { yes, agreed });
+    if (got.held) {
+      const by = await controlBack(agentId, view, call, got.held, life);
+      if (by === null) return null;
+      if (by) return { error: THEIRS[by], started: false };
+      // When the person closed that tab, the call must not go to another one of the chat.
+      call.args = { ...call.args, tab: got.held.tab };
+      asked--;
+      continue;
+    }
     if (!got.ask) return got;
     const answer = await ask(agentId, call.session, got.ask, life);
+    view.answered();
     if (!answer) return got.output ? { output: got.output } : { error: answer === null ? BUSY : NOT_AGREED, started: false };
     // The run may have been stopped while the person thought about it.
     if ((await send(agentId, '/ack', { id: call.id }, life)).status !== 200) return null;
@@ -76,12 +95,43 @@ async function perform(agentId, userId, call, life) {
   return { error: 'The page kept changing while the person was asked. Read the page again.', started: false };
 }
 
+/** The server's word on the person's newest message, with the time it came: a call may wait before it is done. */
+const heardNow = (spoke) => spoke && { ...spoke, got: Date.now() };
+
+/** Chat → when a call of it last waited for the person to give a tab back. */
+const waited = new Map();
+/** Waits until the person gives the tab back: '' then, what keeps the agent out (THEIRS) when they do not, null when the run was stopped. */
+async function controlBack(agentId, view, call, { tab }, life) {
+  const until = call.taken + CONTROL_MS;
+  for (;;) {
+    waited.set(call.session, Date.now());
+    const left = until - Date.now();
+    const by = await view.freed(tab, Math.max(0, Math.min(STILL_MS, left))).catch(() => 'closed');
+    const still = await send(agentId, '/ack', { id: call.id }, life);
+    if (still.status !== 200) return null;
+    if (!by || by === 'closed') return by;
+    // A message of theirs from another window gives it back too.
+    call.spoke = heardNow(still.body.spoke);
+    await view.heard(call.session, call.spoke);
+    if (left <= 0) return view.freed(tab, 0).catch(() => 'closed');
+  }
+}
+
 /** The calls of each chat, one after another; those of other chats go on meanwhile. */
 const turns = new Map();
 async function work(agentId, userId, call, life) {
   if ((await send(agentId, '/ack', { id: call.id }, life)).status !== 200) return;
-  const taken = Date.now();
-  const turn = (turns.get(call.session) ?? Promise.resolve()).then(() => answer(agentId, userId, call, Date.now() - taken > TURN_MS, life))
+  call.taken = Date.now();
+  call.spoke = heardNow(call.spoke);
+  const turn = (turns.get(call.session) ?? Promise.resolve()).then(async () => {
+    let late = Date.now() - call.taken > TURN_MS;
+    // Behind a call that waited for the tab, this one is not too late: it goes on, or hears the same at once.
+    if (late && waited.get(call.session) > call.taken) {
+      if ((await send(agentId, '/ack', { id: call.id }, life)).status !== 200) return;
+      late = false;
+    }
+    await answer(agentId, userId, call, late, life);
+  })
     .catch((error) => console.warn('browser:', error?.message));
   turns.set(call.session, turn);
   void turn.then(() => { if (turns.get(call.session) === turn) turns.delete(call.session); });
@@ -206,6 +256,9 @@ export function linkAgentBrowser({ userId, agents, website = null }) {
     // A new run may find another setting than the last one did.
     if (next.live && (!chat.live || chat.agentId !== next.agentId)) off.delete(next.agentId);
     if (next.live) void follow(next.agentId);
+    const runs = new Map();
+    for (const { agentId, id, live } of chats.values()) if (id) runs.set(agentId, [...runs.get(agentId) ?? [], { id, live }]);
+    setRuns(runs);
   }
 
   /** The website's chat opens the page over its conversation, where a card stands ready for it. */

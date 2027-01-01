@@ -1,6 +1,6 @@
 ---
 status: living
-summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, how a chat in the app or on a website shows it, what the server passes on, its limits, what is kept on the device, and how to update the engine
+summary: The Browser page of an agent, a browser that runs in the person's own tab, for the person and the agent; how the agent works in it, who has control of a tab, how a chat in the app or on a website shows it, what the server passes on, its limits, what is kept on the device, and how to update the engine
 covers: web/pages/agent/browser/*, web/chat/browser/*, web/chat/controls/browser/*, web/chat/core/pointed.js, web/embed/browser.js, crates/modules/browser/relay/src/*, crates/modules/browser/src/page.rs, web/vendor/tinybrowser/README.md
 ---
 
@@ -23,6 +23,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Address bar, tabs, picture, files, messages, mouse, touch and keyboard | `view.js` on the page |
 | Starting, watching and ending the worker | `client.js` |
 | The agent's calls: fetching them, asking the person, sending results | `agent-link.js`, once for the whole app |
+| Who has control of a tab | `control.js` in the worker; `overlay.js` shows it over the website, with the agent's pointer, in the colours of `look.js` |
 | Pointing at something: the button, the outline and the message box | `point.js` on the page, `pointing.js` in the worker |
 | Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
 | Where the person may go, and the address bar of an agent kept to its sites | `sites.js` |
@@ -62,7 +63,7 @@ checked like a `hop`:
 | Route | Does |
 | --- | --- |
 | `work` | Waits up to 25 seconds for the next call. `off` means the agent's setting is another browser. |
-| `work/ack` | Takes the call, so only one page does it. Asked again after the person agreed to something: refused when the run was stopped. |
+| `work/ack` | Takes the call, so only one page does it. Asked again after the person agreed to something and while they have control: refused when the run was stopped. Answers with the number and age of the person's newest own message in the chat (`spoke`), never its words. |
 | `work/result` | The output (at most 200 KB), or an error with `started` when the website may already have been touched. |
 
 - The app asks for work only while a chat on the page has a live run with that agent, or its Browser page is shown. The browser then starts
@@ -71,7 +72,7 @@ checked like a `hop`:
 - Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
   never used instead. A taken call without a result after two minutes is reported as uncertain.
 - For whom: a signed-in person in their own chat. A visitor only with listed sites. Automations, webhooks, messages between agents and outside agents never use it.
-- Actions: `browser_read` tabs, open, navigate, read, scroll, close and `browser_input` click, type, press. A read lists the page as text with
+- Actions: `browser_read` tabs, open, navigate, read, scroll, close, your_turn and `browser_input` click, type, press. A read lists the page as text with
   a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`.
 - Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
   typing, Off for the rest; there are no rows to set them yet. An approval for another browser does not count here.
@@ -89,7 +90,7 @@ window or on another device, which has a browser of its own, it opens the addres
   those of its chat. The person sees and may use them all; what they press or open there is theirs, and on a website the agent may not use it sees nothing.
 - The page shows the tabs of one chat, or those the person opened. A menu leads to the others. Going to another chat brings that chat's tabs
   forward. The view does not change to the agent's tab within 10 seconds of the person using the browser, nor for a chat they are not in.
-- When all 20 are in use, the agent's tab that was unused for longest closes, never one that shows, that the person opened or acted in last, or in which a question waits.
+- When all 20 are in use, the agent's tab that was unused for longest closes, never one that shows, that the person opened, acted in last or has control of, or in which a question waits.
 - At most 6 tabs have their page loaded: the engine has room for 8 pages and needs one to change websites. The tab unused for longest sleeps, the agent's
   before the person's, and loads its page again when it is selected or the agent uses it; what was typed there is gone.
 - Each app window has its own tabs, also when several are open; a new window starts with those of the window that changed last. A window's tabs are
@@ -147,6 +148,27 @@ visit is stopped before it is sent. A frame from another address may load for th
 presses it unless its website is allowed. On an agent that somebody else owns, the person also agrees to each website once
 (kept on the device, encrypted, until **Clear browsing data**).
 
+### Who has control
+
+While a run of the tab's chat goes on, a bar floats over the website: what the agent does, and **Take over**. It looks as the
+extension's ([browser-extension-takeover.md](browser-extension-takeover.md)), in the agent's colours, lies over the picture in the app's own page, so the website cannot see or change it, and moves to
+the top when it would cover what the agent works on. Without a run there is no bar and nothing to take over.
+
+- **Stepping in** pauses that tab only. A click, a tap, a key, Back, Forward, Reload, an address or **Take over** gives the person control until they hand it back. Only scrolling
+  holds the agent until 5 seconds after the last scroll. Looking at a tab, switching, opening and closing are not stepping in.
+- **When it counts**: control is kept with the tab in the worker and asked right before each thing the agent sends to the website, also between two pieces of text and after the pointer has moved. A press that began ends. A text under way waits up to 20 seconds for somebody who only scrolls and then goes on.
+- **Waiting**: a call of the agent waits up to 60 seconds, and the run can be stopped meanwhile. Then it fails with nothing done; the agent ends its turn and says so in the chat. Later calls
+  of that run on the tab are refused at once until the tab is given back. `tabs` and `open` go on working.
+- **Hand back**: the button on the bar or under the card in the chat, or the person's next message in that chat, from any window or device. An automation's or another person's message does not count. From
+  elsewhere it arrives with the agent's next call. After it the agent must read the page again; only the number of an element the person pointed at still works.
+- **Your turn**: with `browser_read` `your_turn` the agent gives the tab to the person for what only they can do, such as a password or a robot check. Its line (at most 200 characters, shown as
+  text) stands on the bar and under the card. The fields the person types in then, and password fields in every case, are left out of what the agent reads, also when the page shows the password in plain letters; a field inside a frame of another website only when it looks like one for a secret.
+- **Point** holds the agent in that tab from the moment it is switched on until the message is sent or closed, or the browser leaves the page.
+- **The pointer** moves to a control before a press, with an outline and a ripple, only when the browser is in sight; otherwise the agent loses no time on it. With reduced motion set on the device nothing moves. While a card asks about a press,
+  that control stays outlined.
+- **Kept**: control, its line and the agent's look survive a reload of the app; scrolling and Point do not. What was typed by halves stays as it is.
+- A call that waited stays with its tab: when the person closed that one, it is refused. In another app window, which has a copy of the tabs, neither the bar nor the line under the card shows.
+
 ### The person stays in charge
 
 - A card asks before a press that may pay, send, delete or change an account, that sends a form, or whose control has no clear name. Enter in a text box asks too, except in a search
@@ -155,7 +177,7 @@ presses it unless its website is allowed. On an agent that somebody else owns, t
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
 - Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read.
-- A robot check is not worked around: the agent is told to ask the person. After "too many requests" it waits 30 seconds.
+- A robot check is not worked around: the agent is told to give the person the tab (`your_turn`). After "too many requests" it waits 30 seconds.
 
 Not available here: signing in from the vault, screenshots, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
 
@@ -164,7 +186,7 @@ Not available here: signing in from the vault, screenshots, scripts, `browser_te
 With **Point** in the bar the person chooses something on the website and writes to the agent about it.
 
 - The mouse outlines the control under it, or the text or part of the page when there is none. A press or tap chooses it and does not
-  reach the website; scrolling still does. Point goes off with the message, with Escape or when it is pressed again.
+  reach the website; scrolling still does. Point goes off with the message, with Escape or when it is pressed again. The agent waits in that tab meanwhile ([Who has control](#who-has-control)).
 - The agent's own message box then opens beside the element, on a phone at the bottom. It is the ordinary chat (`mountChat`) with its header and
   messages hidden, so its look, buttons, files and refusals are the chat's. Approvals and answers show in the chat only.
   Why a chat could not start or open shows in the page's status line, and the words stay in the box.
@@ -220,7 +242,7 @@ A website that blocks the worker for 20 seconds is ended and the browser starts 
 
 Cookies and website data are kept only on the device, encrypted, separately for each person and agent (`store.js`,
 IndexedDB `agent-browser`). The key is one the browser does not let scripts read out. They stay after signing out, and
-only the same person sees them again; a visitor's are deleted when somebody else uses the app there. The addresses, titles and small pictures of the open tabs are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
+only the same person sees them again; a visitor's are deleted when somebody else uses the app there. The addresses, titles and small pictures of the open tabs, and that the person has control of one, are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
 nothing. Downloaded files wait in the worker, at most 20 and 100 MB, until the person saves them or the browser ends.
 
 ## Page policy
@@ -244,7 +266,7 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `web/embed/embed-browser.browser.test.mjs` (the same in a website's chat; its refusals are in
+`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `control.test.mjs` and `control.browser.test.mjs` (who has control, the bar and the waiting call, desktop and phone), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `web/embed/embed-browser.browser.test.mjs` (the same in a website's chat; its refusals are in
 `the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent` in `src/api/embed.rs`), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

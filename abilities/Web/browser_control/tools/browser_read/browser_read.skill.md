@@ -7,6 +7,11 @@ then only tabs, open, navigate, read, scroll and close work, with `tab` (see `br
 The same goes for the browser inside the app (setting Browser page): a read gives numbered
 controls, 12,000 characters at a time (`next_offset`). There every call but read, scroll and close also returns
 `page_link`, a link that shows the person the open page; `page_link_note` says when to give it.
+There the person sees what you do and can take over a tab by clicking, typing or scrolling in it. A call then
+waits up to a minute; if they keep the tab it is refused with nothing done: end your turn and say in the
+chat that you go on when they send a message. After they had control, `read` before you click, type or press.
+For what only they can do (a password, a code, a robot check), call `your_turn` with `text`, one short line,
+and end your turn; never ask for the secret itself.
 Input (click,
 type, press, touch, wheel, pinch, hover) is `browser_input`; signing in from the vault is
 `browser_sign_in`; page testing (screen sizes, keyboard, dark mode, measuring, colours,
@@ -25,6 +30,7 @@ names the tool to use.
 | scroll | selector, dx, dy | container, position, target box |
 | screenshot | label | attachment |
 | close | - | ends the session |
+| your_turn | text, tab | gives the person control (only inside the app) |
 | script | steps | steps run in order; optional screenshot per step |
 
 ## Workflow

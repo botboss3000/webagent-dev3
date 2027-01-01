@@ -715,7 +715,7 @@ fn asked_against(mut allow: Vec<String>, site: &str, any: bool) -> Vec<String> {
     allow
 }
 
-/// The agent's name and saved widget colours for the extension's on-page overlay, or null when
+/// The agent's name and saved widget colours for what lies over the website while it works, or null when
 /// they cannot be read: the look is decoration and never holds up an action.
 async fn agent_look(app: &App, agent: &str) -> Value {
     read_look(app, agent).await.unwrap_or_default()
@@ -2529,11 +2529,12 @@ async fn page_action(
     let key = format!("{}{id}", rules::page::calls(&user, &agent));
     if app.store.get(&key).await?.is_none() {
         let ask_sites = needs_consent(&app.store, &user, &agent).await?;
+        let look = agent_look(app, &agent).await;
         app.store
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites.allow,"blocked":sites.block,
-                    "ask_sites":ask_sites,"state":"pending","created":now()}),
+                    "ask_sites":ask_sites,"look":look,"state":"pending","created":now()}),
             )
             .await?;
     }
@@ -3314,6 +3315,8 @@ mod tests {
             assert_eq!(call["args"]["url"], "https://shop.example/");
             assert_eq!(call["sites"], json!(["shop.example"]));
             assert_eq!(call["ask_sites"], false, "their own agent");
+            assert!(call["look"]["name"].is_string(), "{call}");
+            assert!(call["spoke"].is_null(), "nothing was written yet");
             let mine = json!({"page":"page-1","id":call["id"]});
             let other = json!({"page":"page-2","id":call["id"]});
             assert_eq!(
@@ -3323,11 +3326,37 @@ mod tests {
             );
             assert_eq!(ask("/ack", other.clone()).await.0, StatusCode::CONFLICT);
             assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
-            assert_eq!(
-                ask("/ack", mine.clone()).await.0,
-                StatusCode::OK,
-                "still asked"
-            );
+            // While it waits, the page hears of what the person writes meanwhile, and only of that.
+            for (id, by, run) in [
+                ("m1", "admin", Value::Null),
+                ("m2", "admin", json!({"id":"automation"})),
+                ("m3", "someone", Value::Null),
+            ] {
+                let run = json!({"id":id,"session_id":sid,"user_id":"admin","agent_id":"shared_default",
+                    "status":"queued","text":"go on","module_binding":run});
+                let mut tx = app.store.pool.begin().await.unwrap();
+                app.store
+                    .insert_chat(&mut tx, &sid, id, "user", &json!("go on"))
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                app.store.put(&format!("run:{id}"), &run).await.unwrap();
+                app.store
+                    .put(&format!("message_meta:{id}"), &json!({"author_id":by}))
+                    .await
+                    .unwrap();
+            }
+            let (status, still) = ask("/ack", mine.clone()).await;
+            assert_eq!(status, StatusCode::OK, "still asked");
+            assert!(still["spoke"]["seq"].as_i64().unwrap() > 0, "{still}");
+            assert!(still["spoke"]["age"].as_u64().unwrap() < 60, "{still}");
+            let first = still["spoke"]["seq"].clone();
+            let rows = app.store.chat_page(&sid, 0, 50).await.unwrap();
+            let of = |id: &str| {
+                let rows = rows["messages"].as_array().unwrap();
+                rows.iter().find(|row| row["run_id"] == id).unwrap()["seq"].clone()
+            };
+            assert_eq!(first, of("m1"), "not an automation's or another person's");
             assert_eq!(ask("/result", other).await.0, StatusCode::CONFLICT);
             let done = json!({"page":"page-1","id":call["id"],"output":{"tab":1,"url":"https://shop.example/"}});
             assert_eq!(ask("/result", done).await.0, StatusCode::OK);

@@ -3,6 +3,8 @@
 // browser over the conversation (stage.js). Needs nothing of the app around the chat.
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { readLink } from '../../pages/agent/browser/page-link.js';
+import { overlayLook } from '../../pages/agent/browser/look.js';
+import { controlText } from '../../pages/agent/browser/overlay.js';
 import { addStyles, pictureBox } from './pictures.js';
 import { cardPlace, cardTab, liveRun, runOfTab, siteOf, tabsOfChat } from './place.js';
 import { openStage } from './stage.js';
@@ -24,9 +26,23 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   let stage = null;
   let drawn = '';
   let shown = null;
-  const card = Object.assign(document.createElement('button'), { type: 'button', className: 'card card-action chat-browser-card' });
-  card.dataset.press = 'wide';
-  card.addEventListener('click', (event) => {
+  /** When the person last sent a message here: that hands a tab back, also one of a browser that does not run now. */
+  let sent = 0;
+  const card = Object.assign(document.createElement('div'), { className: 'chat-browser-card' });
+  const show = Object.assign(document.createElement('button'), { type: 'button', className: 'card card-action chat-browser-show' });
+  const control = Object.assign(document.createElement('div'), { className: 'chat-browser-control', hidden: true });
+  const says = Object.assign(document.createElement('span'), { className: 'chat-browser-says' });
+  const back = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm', textContent: 'Hand back' });
+  control.append(says, back);
+  card.append(show, control);
+  show.dataset.press = 'wide';
+  back.addEventListener('click', async (event) => {
+    requestTouchVibration(event);
+    back.disabled = true;
+    try { await (await import('../../pages/agent/browser/page.js')).handBack(agentId, userId, held().id); } catch (error) { says.textContent = error.message; }
+    back.disabled = false;
+  });
+  show.addEventListener('click', (event) => {
     requestTouchVibration(event);
     open(shown?.link ? { link: shown.link } : { tab: shown?.tab });
   });
@@ -58,6 +74,9 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     return run ? { site: siteOf(tab.url), text: tab.title, picture: tab.picture, run, tab: tab.id } : null;
   }
 
+  /** The tab of this chat the person has control of, as far as this window knows. */
+  const held = () => tabsOfChat(tabs, chat).find((tab) => tab.control && tab.control.since > sent);
+
   function paint() {
     if (!surface.isConnected || surface.dataset.session !== chat) { destroy(); return; }
     shown = what();
@@ -71,14 +90,17 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
       words.append(Object.assign(document.createElement('span'), { className: 'chat-browser-title', textContent: shown.site }),
         Object.assign(document.createElement('span'), { className: 'chat-browser-hint', textContent: shown.text || '' }),
         Object.assign(document.createElement('span'), { className: 'chat-browser-open', textContent: shown.link ? 'Open the page here' : 'Show the browser' }));
-      card.replaceChildren(pictureBox(shown.picture), words);
+      show.replaceChildren(pictureBox(shown.picture), words);
       card.toggleAttribute('data-busy', Boolean(shown.busy));
     }
+    const tab = held();
+    control.hidden = !tab;
+    if (tab) says.textContent = controlText(overlayLook(tab.look).name, tab.control.line);
     // Moving it drops the focus, so it moves only when it stands elsewhere.
     if (card.parentElement !== list || card.nextElementSibling !== next) {
-      const focused = document.activeElement === card;
+      const focused = card.contains(document.activeElement) ? document.activeElement : null;
       list.insertBefore(card, next);
-      if (focused) card.focus({ preventScroll: true });
+      focused?.focus({ preventScroll: true });
     }
   }
 
@@ -97,9 +119,11 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     doing = detail.text;
     paint();
   };
+  const onSent = () => { sent = Date.now(); paint(); };
   const warn = (error) => console.warn('browser:', error?.message);
   document.addEventListener('agent-browser:tabs', onTabs);
   document.addEventListener('agent-browser:doing', onDoing);
+  surface.addEventListener('chat:sent', onSent);
   const follow = new MutationObserver(paint);
   follow.observe(list, { childList: true });
   // A chat that closes without another one opening changes no row.
@@ -112,6 +136,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     ended = true;
     document.removeEventListener('agent-browser:tabs', onTabs);
     document.removeEventListener('agent-browser:doing', onDoing);
+    surface.removeEventListener('chat:sent', onSent);
     follow.disconnect();
     session.disconnect();
     stage?.close();

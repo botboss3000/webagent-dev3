@@ -78,3 +78,11 @@ test('an empty tab that slept is empty again, not waiting to be opened', async (
   await visiting(entry, async () => ({ ok: true }));
   assert.equal(entry.kept, null);
 });
+
+test('who has control survives a reload, scrolling does not', () => {
+  const tab = (control) => ({ id: 1, tab: { url: () => 'https://a.example/', title: () => '', isDisposed: () => false }, chat: 's', used: 1, seen: [], look: { name: 'Ada' }, control });
+  const kept = (control) => toKeep([tab(control)], null)[0];
+  assert.deepEqual(kept({ kind: 'person', since: 5, said: 0, line: '' }).look, { name: 'Ada' });
+  assert.equal('control' in kept({ kind: 'scroll', until: 9 }), false);
+  assert.equal('control' in kept(null), false);
+});

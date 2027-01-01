@@ -50,6 +50,6 @@ export function handDown(tabs, gone) {
 export const toKeep = (tabs, active, inChat = '') => tabs.filter((entry) => !entry.tab.isDisposed()).map((entry) => {
   const at = addressOf(entry);
   const url = blank(at) ? entry.opening || '' : at;
-  const { id, chat, mine, used, run, seen, kept } = entry;
-  return { id, chat, mine, used, run, seen, url, title: (kept?.title || entry.tab.title()).slice(0, 300), ok: kept ? kept.ok : entry.loaded === url, ...(entry === active ? { active: true, inChat } : {}) };
+  const { id, chat, mine, used, run, seen, kept, control, look } = entry;
+  return { id, chat, mine, used, run, seen, url, title: (kept?.title || entry.tab.title()).slice(0, 300), ok: kept ? kept.ok : entry.loaded === url, ...(control?.kind === 'person' ? { control, look } : {}), ...(entry === active ? { active: true, inChat } : {}) };
 }).filter(({ url }) => url);

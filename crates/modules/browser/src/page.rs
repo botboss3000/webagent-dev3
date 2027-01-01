@@ -118,12 +118,31 @@ pub fn add_link(output: &mut Value, action: &str, origin: &str, agent: &str, ses
     }
 }
 
+/// The most characters of the line that tells the person what to do.
+const TURN_CHARS: usize = 200;
+
 /// The action a call of the shared tool `tool` becomes, or why it cannot run there: the same
-/// ones as in the person's own browser ([`own::extension_call`]).
+/// ones as in the person's own browser ([`own::extension_call`]), and `your_turn`, which gives
+/// the tab to the person.
 ///
 /// # Errors
 /// The reason, for the agent.
 pub fn action(tool: &str, args: &Value) -> Result<Value, String> {
+    if tool == "browser_read" && args["action"] == "your_turn" {
+        let text = args["text"].as_str().unwrap_or("").trim();
+        if text.is_empty() {
+            return Err(
+                "your_turn needs text: one short line that tells the person what to do in the tab."
+                    .into(),
+            );
+        }
+        let line: String = text.chars().take(TURN_CHARS).collect();
+        let mut call = json!({"action":"your_turn","text":line});
+        if !args["tab"].is_null() {
+            call["tab"] = args["tab"].clone();
+        }
+        return Ok(call);
+    }
     own::extension_call(tool, args).map_err(|why| {
         why.replace("the person's own browser", "the browser inside the app")
             .replace("your own browser", "the browser inside the app")
@@ -191,6 +210,12 @@ mod tests {
             assert!(why.contains("the browser inside the app"), "{why}");
             assert!(!why.contains("own browser"), "{why}");
         }
+        assert!(action("browser_read", &json!({"action":"your_turn","text":" "})).is_err());
+        let turn = json!({"action":"your_turn","text":"é".repeat(300),"tab":2,"url":"x"});
+        assert_eq!(
+            action("browser_read", &turn),
+            Ok(json!({"action":"your_turn","text":"é".repeat(TURN_CHARS),"tab":2}))
+        );
         let click = action("browser_input", &json!({"action":"click","ref":"[24]"})).unwrap();
         assert_eq!(click, json!({"action":"click","ref":24}));
     }

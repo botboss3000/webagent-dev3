@@ -69,5 +69,5 @@ export function reasonToAsk(about, enter = false) {
 /** Whether a field is for a password, a one-time code or a card: the agent never types there. */
 export function isSecret({ type, autocomplete, hint }) {
   return type === 'password' || /one-time-code|(^|\s)cc-|password/i.test(autocomplete)
-    || /card.?(number|no\b)|\b(cvc|cvv|csc)\d?\b|\botp\b|one.?time.?(code|pass)/i.test(hint);
+    || /card.?(number|no\b)|\b(cvc|cvv|csc)\d?\b|\botp\b|one.?time.?(code|pass)|pass(word|code)|(verification|security|authentication|login|sms|2fa).?code/i.test(hint);
 }

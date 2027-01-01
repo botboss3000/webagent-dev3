@@ -154,7 +154,7 @@ async function check(phone) {
   assert.ok(phone || boxes[1] >= 80, String(boxes));
   await press(stage.getByLabel('Close the browser'));
   await stage.waitFor({ state: 'detached' });
-  assert.equal(await card.evaluate((node) => node === document.activeElement), true, 'the focus is back on the card');
+  assert.equal(await card.evaluate((node) => node.querySelector('.chat-browser-show') === document.activeElement), true, 'the focus is back on the card');
   assert.equal(await page.evaluate(() => window.starts), 1, 'one browser all along');
 
   // The Chat options row: the pictures first, a press opens that tab in the chat.

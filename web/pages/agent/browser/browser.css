@@ -89,7 +89,7 @@ button.agent-browser-place > svg { flex: none; }
 /* Pointing at something (point.js): a cover takes the presses, an outline shows what is meant, and the
    agent's own message box, a chat with its messages hidden, stands beside it. */
 .agent-browser-pointing { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; }
-.agent-browser-outline { position: absolute; z-index: 1; box-sizing: border-box; border: 2px solid #1a73e8; border-radius: 4px; background: rgb(26 115 232 / 14%); pointer-events: none; } /* one blue in both themes: it lies on the website */
+.agent-browser-outline { position: absolute; z-index: 1; box-sizing: border-box; border: 2px dashed var(--agent-accent, #7c5cff); border-radius: 4px; background: color-mix(in srgb, var(--agent-accent, #7c5cff) 14%, transparent); pointer-events: none; } /* the agent's colour in both themes: it lies on the website */
 .agent-browser-outline[hidden] { display: none; }
 .agent-browser-outline-name { position: absolute; bottom: 100%; left: -2px; max-width: 260px; padding: 2px 8px; overflow: hidden; border-radius: 4px; background: #1f1f1f; color: #fff; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .agent-browser-outline.is-low .agent-browser-outline-name { top: 100%; bottom: auto; }
@@ -106,3 +106,33 @@ button.agent-browser-place > svg { flex: none; }
 .agent-browser-comment-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-browser-comment-where { flex: none; max-width: 45%; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 500px) { .agent-browser-foot:has(> .agent-browser-see:not([hidden])) > .btn-quiet { display: none; } } /* one line, so the website keeps its size */
+/* Over the website while an agent works in its tab (overlay.js); the agent's colours are set there. Only the buttons take presses. */
+.agent-browser-overlay { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+.agent-browser-overlay [hidden] { display: none; }
+.agent-browser-overlay:not([data-working]) :is(.agent-browser-pointer, .agent-browser-target) { display: none; }
+.agent-browser-pointer { position: absolute; top: 0; left: 0; width: 22px; height: 22px; fill: var(--agent-accent); filter: drop-shadow(0 1px 2px rgb(0 0 0 / 50%)); transition: transform .35s cubic-bezier(.3, .7, .4, 1); }
+.agent-browser-pointer svg { display: block; }
+.agent-browser-target { position: absolute; box-sizing: border-box; border: 2px solid var(--agent-accent); border-radius: 4px; transition: all .2s; }
+.agent-browser-ring { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border: 3px solid var(--agent-accent); border-radius: 50%; animation: agent-browser-ring .5s ease-out forwards; }
+@keyframes agent-browser-ring { from { opacity: 1; transform: scale(.3); } to { opacity: 0; transform: scale(1.6); } }
+.agent-browser-control { position: absolute; bottom: 16px; left: 50%; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: max-content; max-width: min(92%, 560px); padding: 8px 12px; border-radius: 12px; background: var(--agent-bar); color: var(--agent-ink); font-size: 13px; line-height: 1.35; box-shadow: 0 4px 16px rgb(0 0 0 / 35%); transform: translateX(-50%); }
+.agent-browser-control.is-top { top: 16px; bottom: auto; }
+.agent-browser-control-dot { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--agent-accent); color: var(--agent-on-accent); font-size: 12px; font-weight: 600; }
+.agent-browser-control.is-person .agent-browser-control-dot { box-shadow: 0 0 0 2px var(--agent-bar), 0 0 0 4px #3fb950; }
+.agent-browser-control-text { flex: 1 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-browser-control.is-person .agent-browser-control-text { display: -webkit-box; overflow-wrap: anywhere; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.agent-browser-control-button { flex: none; padding: 4px 10px; border: 1px solid var(--agent-accent); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { .agent-browser-control-button:hover { background: var(--agent-accent); color: var(--agent-on-accent); } }
+.agent-browser-control-button:focus-visible { outline: 2px solid var(--agent-ink); outline-offset: 2px; }
+@media (max-width: 480px), (pointer: coarse) {
+  .agent-browser-control { bottom: 8px; gap: 8px; padding: 6px 8px; }
+  .agent-browser-control.is-top { top: 8px; }
+  .agent-browser-control-button { min-height: 44px; padding: 0 12px; }
+}
+/* The message box of Point has this place while it is open. */
+.agent-browser[data-pointing] .agent-browser-control { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-browser-pointer, .agent-browser-target { transition: none; }
+  .agent-browser-ring { animation: none; }
+}
+.agent-browser-aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

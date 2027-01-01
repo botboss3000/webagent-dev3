@@ -274,6 +274,7 @@ export function createPoint({ agent, element, stage, client, say }) {
     delete element.dataset.pointing;
     stopFollowing();
     void ask('unpick');
+    void ask('pointing', { on: false });
     cover.remove();
     throwAway();
     say('');
@@ -285,11 +286,16 @@ export function createPoint({ agent, element, stage, client, say }) {
     stopFollowing();
     button.setAttribute('aria-pressed', 'true');
     element.dataset.pointing = '';
+    void ask('pointing', { on: true });
     lay();
     say('Press something on the website to write about it.');
     boxFor(tabChat || chatOf(agent)).catch(() => { /* said when something is chosen */ });
   }
   button.addEventListener('click', () => (on ? off() : start()));
+  // Out of the page it is closed: the agent does not wait for somebody who left. It counts again when they come back.
+  const holds = () => { if (on) void ask('pointing', { on: element.isConnected }); };
+  const gone = new IntersectionObserver(holds);
+  gone.observe(stage);
   const keys = (event) => {
     if (!on || event.key !== 'Escape' || event.defaultPrevented || !element.isConnected || document.querySelector('.popover, dialog[open], [aria-modal="true"]')) return;
     event.preventDefault();
@@ -356,8 +362,11 @@ export function createPoint({ agent, element, stage, client, say }) {
       draw(at, about);
       keepUp(FOUND_MS);
     },
+    /** The browser started again and knows nothing of it. */
+    ready: holds,
     close() {
       off();
+      gone.disconnect();
       stopFollowing();
       document.removeEventListener('keydown', keys);
       sizes.disconnect();

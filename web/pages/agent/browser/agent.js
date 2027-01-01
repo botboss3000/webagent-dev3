@@ -2,6 +2,7 @@
 // browser"): reading a page as numbered controls, and pressing and typing by those numbers. The
 // website rules hold here, at every action and before a page is left; agent-link.js brings the
 // calls and asks the person.
+import { POINTED } from './control.js';
 import { isSecret, reasonToAsk, said, siteName, siteProblem } from './agent-rules.js';
 
 const MAX_NODES = 6000;
@@ -27,8 +28,15 @@ export const sameNode = (a, b) => a.node === b.node && a.frame === b.frame && a.
 const idOf = (handle) => `${handle.frame}:${handle.documentGeneration}:${handle.node}`;
 
 const refuse = (text) => new Error(text);
-/** From here on the numbers of what the person points at begin. */
-const POINTED = 100_000;
+/** How long the agent's pointer takes to get somewhere (browser.css), and a control is shown before it is pressed. */
+const MOVE_MS = 400;
+/** Typing goes in pieces, so the person can follow it and step in: at most this many, each of at least four characters. */
+/** A text under way waits at most this long for somebody who scrolls: other calls wait behind it. */
+const CALM_MS = 20_000;
+const PIECES = 150;
+const PIECE_MS = 25;
+const USED = 'The person used this page after you last read it. Read it again before you act on it.';
+const TOOK = 'The person took control of this tab while this was being done, so it may be done only in part. Your next call waits for them; then read the page again first.';
 /** How long a tab whose agent asked the person something is kept for the answer. */
 const ASKED_MS = 120_000;
 
@@ -37,6 +45,7 @@ const ASKED_MS = 120_000;
  * `show(entry)`, `open(entry, url)`, `send(entry, tag, val)`, `answerYes(question)`,
  * `inFlight(entry)`, `robotCheck(tab)`, `view()`, `personAt()`, when the person last pressed or
  * typed, `personProblem(url, entry)`, why they may not open an address in a tab, and `stopped(problem, entry)`, which tells them so.
+ * `control` is control.js; `shows(entry, what)`, `pace(entry, ms)` and `watched(entry)` let the person follow what is done (overlay.js).
  */
 export function createAgent(host) {
   /** The rules of each chat: { sites, blocked, agreed }, from its newest call. */
@@ -181,10 +190,9 @@ export function createAgent(host) {
     return handle;
   }
 
-  /** Where to press a control. Refuses when something else covers it, instead of pressing that. */
-  function aim(entry, ref) {
+  /** Where to press a control, and its `box`. Refuses when something else covers it, instead of pressing that. */
+  function aim(entry, ref, handle = find(entry, ref)) {
     const { tab } = entry;
-    const handle = find(entry, ref);
     // A control inside frames counts its position from its own frame, so each frame's is added.
     const hosts = [];
     for (let { frame } = handle; entry.frames.has(frame) && hosts.length < 8; { frame } = hosts.at(-1)) hosts.push(entry.frames.get(frame));
@@ -224,7 +232,10 @@ export function createAgent(host) {
       const x = inView(shift.x + box.x + box.width / 2, width);
       const y = inView(shift.y + box.y + box.height / 2, height);
       const hit = tab.hitTest(x, y);
-      if (hit && isIt(hit)) return { x, y };
+      if (hit && isIt(hit)) {
+        const { x: left, y: top, width: wide, height: tall } = whole ?? box;
+        return { x, y, box: { x: shift.x + left, y: shift.y + top, width: wide, height: tall } };
+      }
     }
     throw refuse(`Control ${ref} is hidden or covered by something else on the page.`);
   }
@@ -285,16 +296,89 @@ export function createAgent(host) {
     do { await later(60); } while (performance.now() < until && !entry.tab.isDisposed() && (entry.navigating || host.inFlight(entry)));
     await later(60);
   }
-  const press = (entry, spot) => {
+  /** Throws when the person has the tab; asked right before everything that is sent to the page. */
+  function free(entry) {
+    if (host.control.holds(entry)) throw Object.assign(refuse(TOOK), { held: entry });
+  }
+  // A press and its release go together: nobody steps in between them.
+  const press = (entry, { x, y }) => {
+    free(entry);
     touched = true;
-    entry.lastPress = { ...spot, hit: entry.tab.hitTest(spot.x, spot.y), at: performance.now() };
+    const spot = { x, y };
+    host.shows(entry, { ripple: spot });
+    entry.lastPress = entry.agentPress = { ...spot, hit: entry.tab.hitTest(spot.x, spot.y), at: performance.now() };
     for (const tag of ['pointer-move', 'pointer-down', 'pointer-up']) host.send(entry, tag, { ...spot, button: 0 });
   };
   const key = (entry, name, modifiers = 0) => {
+    free(entry);
     touched = true;
-    entry.lastPress = { key: { key: name, modifiers }, at: performance.now() };
+    entry.lastPress = entry.agentPress = { key: { key: name, modifiers }, at: performance.now() };
     for (const tag of ['key-down', 'key-up']) host.send(entry, tag, { key: name, modifiers });
   };
+
+  /** Somebody who only scrolls holds a text that is under way for a moment; it goes on afterwards. */
+  async function calm(entry) {
+    for (const until = performance.now() + CALM_MS; host.control.holder(entry) === 'scroll' && performance.now() < until;) await later(100);
+  }
+  /**
+   * The person uses the tab while they have control: what they fill in is kept from the agent also when the page shows a
+   * password in plain letters, and every field they type in when the agent asked them to (`your_turn`).
+   */
+  function keepSecret(entry, typed) {
+    if (host.control.holder(entry) !== 'person') return;
+    try {
+      for (const field of entry.tab.querySelectorAll('input[type=password]')) entry.secrets.add(idOf(field));
+      const field = typed && entry.control.line ? focused(entry) : null;
+      if (field) entry.secrets.add(idOf(field));
+    } catch { /* the page is just changing */ }
+  }
+
+  /** Brings the agent's pointer to a control, where the person can see it, before anything is pressed. */
+  async function lead(entry, ref, caption) {
+    const { box, ...spot } = aim(entry, ref);
+    host.shows(entry, { caption, box, spot });
+    await host.pace(entry, MOVE_MS);
+    free(entry);
+    here(entry);
+  }
+  /** The control the person is asked about stands out while they decide. */
+  function pointOut(entry, ref, handle) {
+    try {
+      const { box, ...spot } = aim(entry, ref, handle);
+      host.shows(entry, { box, spot });
+    } catch { /* covered, or switched off: said when it is pressed */ }
+  }
+
+  /** Types into the field `handle`, which has the keyboard. Stops when the page or the person takes it away. */
+  async function enter(entry, handle, text, caption) {
+    const letters = Array.from(text);
+    const size = host.watched(entry) ? Math.max(4, Math.ceil(letters.length / PIECES)) : 400;
+    for (let from = 0; from === 0 || from < letters.length; from += size) {
+      if (from) {
+        await calm(entry);
+        free(entry);
+        here(entry);
+        keepsKeyboard(entry, handle);
+      }
+      host.send(entry, 'insert-text', letters.slice(from, from + size).join(''));
+      host.shows(entry, { caption: `${caption}: ${letters.slice(Math.max(0, from + size - 60), from + size).join('')}` });
+      await host.pace(entry, PIECE_MS);
+    }
+  }
+  /** A page can move the keyboard while it is typed to, to a password field as well. */
+  function keepsKeyboard(entry, handle) {
+    if (handle.frame !== entry.main) { if (entry.tab.focusNode(handle)) return; }
+    else {
+      const now = focused(entry);
+      if (now && sameNode(now, handle)) return;
+      // Some fields make way for another one at the first letter.
+      if (now && now.documentGeneration === handle.documentGeneration) {
+        const it = describe(entry, now);
+        if ((it.field || it.editor) && !secret(entry, now, it.name)) return;
+      }
+    }
+    throw refuse('The page took the keyboard away while the text was typed, so it may be there only in part and nothing more was pressed. Read the page again.');
+  }
 
   /** Throws unless the agent may be on the page of `entry` right now. */
   function here(entry) {
@@ -325,7 +409,7 @@ export function createAgent(host) {
       ...(dialogs.length ? { dialogs } : {}),
       ...(files.length ? { files, files_note: 'The website offered these files; the person can save them on the Browser page.' } : {}),
       ...(opened.length ? { new_tabs: opened.map((item) => (problemAt(item, item.tab.url()) ? { tab: item.id } : about(item))) } : {}),
-      ...(host.robotCheck(entry.tab) ? { robot_check: 'This website wants to check that a person is here. Ask the person to do that on the Browser page of this agent, then read again.' } : {}),
+      ...(host.robotCheck(entry.tab) ? { robot_check: 'This website wants to check that a person is here. Call your_turn with what the person should do here; read again when they are done.' } : {}),
     };
   }
 
@@ -358,6 +442,7 @@ export function createAgent(host) {
     const mine = entry || unused || host.newTab();
     take(call, mine);
     acting = mine;
+    host.shows(mine, { caption: 'Opening ' + site });
     const got = await host.open(mine, url);
     if (!mine.tab.isDisposed()) await settle(mine, 3000);
     if (got.status === 429) tired.set(site, performance.now() + WAIT_429);
@@ -370,12 +455,17 @@ export function createAgent(host) {
 
   const actions = {
     read(entry, { offset = 0 }) {
+      free(entry);
+      host.shows(entry, { caption: 'Reading the page' });
       const text = read(entry);
+      entry.unread = false;
       const to = offset + PART;
       return { output: report(entry, { text: text.slice(offset, to), next_offset: to < text.length ? to : null }) };
     },
     async scroll(entry, { dy = 600 }) {
       const { width, height } = host.view();
+      free(entry);
+      host.shows(entry, { caption: 'Scrolling' });
       host.send(entry, 'wheel', { x: width / 2, y: height / 2, deltaX: 0, deltaY: dy });
       await settle(entry, 1500);
       const at = entry.tab.evaluate('Math.round(scrollY)', { timeoutMs: 500 });
@@ -384,9 +474,17 @@ export function createAgent(host) {
     async click(entry, { ref }, yes) {
       const handle = find(entry, ref);
       if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
+      const asks = () => {
+        const now = describe(entry, handle);
+        const why = reasonToAsk(now);
+        return why && yes !== now.mark ? ask(entry, 'Press ' + said(now), why, now.mark) : null;
+      };
       const it = describe(entry, handle);
-      const why = reasonToAsk(it);
-      if (why && yes !== it.mark) return ask(entry, 'Press ' + said(it), why, it.mark);
+      let question = asks();
+      if (question) { pointOut(entry, ref, handle); return question; }
+      await lead(entry, ref, 'Clicking ' + (it.name || it.shown || 'a control'));
+      question = asks(); // the page may have made it another button meanwhile
+      if (question) return question;
       press(entry, aim(entry, ref));
       await settle(entry);
       return afterPress(entry, { clicked: it.name || it.shown });
@@ -395,16 +493,32 @@ export function createAgent(host) {
       const handle = find(entry, ref);
       if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
       const it = describe(entry, handle);
-      if (secret(entry, handle, it.name)) throw refuse('Passwords, codes and card numbers are never typed by the agent here. Ask the person to type it on the Browser page of this agent.');
+      if (secret(entry, handle, it.name)) throw refuse('Passwords, codes and card numbers are never typed by the agent here. Call your_turn and say what the person should fill in here.');
       if (!it.field && !it.editor) throw refuse(`Control ${ref} is not a field to type in; use click.`);
       // Typing starts with a press, and anything can call itself a text box.
-      const why = (submit && reasonToAsk(it, true)) || (it.editor && reasonToAsk(it)) || '';
-      if (why && yes !== it.mark) return ask(entry, `Type into ${said(it)}${submit ? ' and press Enter' : ''}`, why, it.mark, String(text));
+      const asks = () => {
+        const now = describe(entry, handle);
+        const why = (submit && reasonToAsk(now, true)) || (now.editor && reasonToAsk(now)) || '';
+        return why && yes !== now.mark ? ask(entry, `Type into ${said(now)}${submit ? ' and press Enter' : ''}`, why, now.mark, String(text)) : null;
+      };
+      let question = asks();
+      if (question) { pointOut(entry, ref, handle); return question; }
+      const caption = 'Typing into ' + (it.name || 'a field');
+      await lead(entry, ref, caption);
+      question = asks();
+      if (question) return question;
+      if (secret(entry, handle, it.name)) throw refuse('This became a field for a secret, which only the person fills in.');
       press(entry, aim(entry, ref));
       if (!entry.tab.focusNode(handle)) throw refuse(`Control ${ref} does not take text.`);
       key(entry, ...(clear ? ['a', 2] : ['End']));
-      host.send(entry, 'insert-text', String(text));
-      if (submit) key(entry, 'Enter');
+      await enter(entry, handle, String(text), caption);
+      if (submit) {
+        await calm(entry);
+        free(entry);
+        here(entry);
+        keepsKeyboard(entry, handle);
+        key(entry, 'Enter');
+      }
       await settle(entry);
       return afterPress(entry, { typed_into: it.name || it.role, submitted: submit });
     },
@@ -416,7 +530,9 @@ export function createAgent(host) {
       const typing = Boolean(it?.field || it?.editor);
       const why = name === 'Enter' || (name === 'Space' && !typing) ? reasonToAsk(it, typing) : '';
       const mark = it?.mark ?? 'nothing';
-      if (why && yes !== mark) return ask(entry, `Press ${name}${it ? ' on ' + said(it) : ''}`, why, mark);
+      if (why && yes !== mark) { if (handle) pointOut(entry, ref, handle); return ask(entry, `Press ${name}${it ? ' on ' + said(it) : ''}`, why, mark); }
+      free(entry);
+      host.shows(entry, { caption: `Pressing ${name}${ref !== undefined && it ? ' on ' + (it.name || 'a control') : ''}` });
       if (ref !== undefined && !entry.tab.focusNode(handle)) throw refuse(`Control ${ref} does not take the keyboard.`);
       key(entry, ...PRESSES[name]);
       await settle(entry);
@@ -428,6 +544,7 @@ export function createAgent(host) {
   function take(call, entry) {
     entry.chat = call.session;
     entry.driver = 'agent';
+    if (call.look) entry.look = call.look;
     entry.mine = false;
     entry.used = Date.now();
     entry.run = { id: call.run || '', at: Date.now() }; // '' when the page does not know the run yet
@@ -445,15 +562,28 @@ export function createAgent(host) {
     return entry;
   }
 
+  /** The agent cannot or may not do the next step: the person gets the tab, and is told what to do. */
+  async function yourTurn(call, entry) {
+    if (!entry) throw refuse('This chat has no page open here yet; open the one the person should use first.');
+    here(entry);
+    take(call, entry);
+    host.show(entry);
+    if (entry.kept) await host.open(entry, entry.kept.url);
+    host.control.yourTurn(entry, call.args.text);
+    return { output: { ...about(entry), your_turn: 'The person has control of this tab now and sees your line at it. End your turn: tell them in the chat what to do there, and to send a message when it is done. Then read the page first. The fields they type in are left out of what you read.' } };
+  }
+
   async function act(call, yes) {
     const { session, args } = call;
     if (args.action === 'tabs') {
-      return { output: { tabs: mineOf(session).map((entry) => ({ ...(blank(placeAt(entry)) || !problemAt(entry, placeAt(entry)) ? about(entry) : { tab: entry.id, not_allowed: true }), current: entry === pick({ session, args: {} }) })) } };
+      return { output: { tabs: mineOf(session).map((entry) => ({ ...(blank(placeAt(entry)) || !problemAt(entry, placeAt(entry)) ? about(entry) : { tab: entry.id, not_allowed: true }), ...(host.control.holder(entry) === 'person' ? { person_has_control: true } : {}), current: entry === pick({ session, args: {} }) })) } };
     }
     if (args.action === 'open') return open(call, null);
     const entry = pick(call);
     // Where the person went on by themselves stays theirs.
     const theirs = entry?.driver === 'person' && !blank(placeAt(entry)) && problemAt(entry, placeAt(entry));
+    if (args.action === 'your_turn') return yourTurn(call, entry);
+    if (entry) free(entry);
     if (args.action === 'navigate') return open(call, theirs ? null : entry);
     if (!entry) throw refuse('This chat has no page open here yet; open one with navigate.');
     if (args.action === 'close') { if (theirs) here(entry); host.closeTab(entry); return { output: { closed: entry.id } }; }
@@ -462,6 +592,8 @@ export function createAgent(host) {
       const { question } = entry;
       entry.question = null;
       if (!question) throw refuse('The website no longer asks this.');
+      // What would be repeated is the last press in the tab, and that may be the person's by now.
+      if (entry.unread || entry.lastPress !== entry.agentPress) throw refuse(USED);
       take(call, entry);
       await host.answerYes({ tab: entry.id, ...question });
       touched = true;
@@ -469,6 +601,8 @@ export function createAgent(host) {
     }
     if (entry.navigating) await settle(entry, 10_000);
     here(entry);
+    free(entry);
+    if (entry.unread && ['click', 'type', 'press'].includes(args.action) && !(Number(args.ref) >= POINTED)) throw refuse(USED);
     if (yes === undefined) entry.dialogs = [];
     take(call, entry);
     acting = entry;
@@ -476,6 +610,7 @@ export function createAgent(host) {
       const site = siteName(entry.kept.url);
       const { problem } = await host.open(entry, entry.kept.url);
       if (!entry.tab.isDisposed()) await settle(entry, 3000);
+      free(entry);
       if (entry.kept) throw refuse(`${site} could not be opened again${problem ? ` (${problem})` : ''}, so nothing was done.`);
     }
     return actions[args.action](entry, args, yes);
@@ -484,14 +619,21 @@ export function createAgent(host) {
   let line = Promise.resolve();
   /**
    * Does one call of the agent: { output }, or { error, started }, or { ask } when the person must
-   * agree first; then it comes again with `yes`, the question's `mark`. One at a time.
+   * agree first; then it comes again with `yes`, the question's `mark`. { held: { tab, by } } when the person
+   * has the tab and nothing was done. One at a time, so nothing here waits for a person.
    */
   function run({ call, yes, agreed }) {
     rules.set(call.session, { sites: call.sites ?? [], blocked: call.blocked ?? [], agreed: call.ask_sites ? agreed ?? [] : null });
     const turn = line.then(async () => {
       touched = false;
+      host.control.called(call.session);
+      host.control.heard(call.session, call.spoke);
       try { return await act(call, yes); }
-      catch (error) { return { error: error?.message || String(error), started: touched }; }
+      catch (error) {
+        // Nothing was done yet: the call can wait until the person gives the tab back (agent-link.js).
+        if (error?.held && !touched) return { held: { tab: error.held.id, by: host.control.holder(error.held) || 'person' } };
+        return { error: error?.message || String(error), started: touched };
+      }
       finally { acting = null; }
     });
     line = turn;
@@ -522,7 +664,7 @@ export function createAgent(host) {
   const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
 
   return {
-    run, began, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
+    run, began, keepSecret, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
     about, numberOf, isControl: (role) => CONTROLS.has(role), isEditor: (role) => EDITORS.has(role),
   };
 }

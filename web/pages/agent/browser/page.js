@@ -72,6 +72,12 @@ export async function tabsOf(agentId, userId, chat) {
   return (running?.id === id && await running.view?.tabs(chat)) || readTabs(id);
 }
 
+/** The person gives the tab back in the chat (its card), also before the browser runs again after a reload. */
+export async function handBack(agentId, userId, tab) {
+  const view = await browserForAgent(agentId, userId);
+  await view?.handBack(tab);
+}
+
 /** Shows the browser in `host`, a place in a chat, at the tab or link asked for; false when it cannot.
  *  `lost` is called when it goes elsewhere. */
 export async function showInChat(host, { agentId, userId, tab, link, lost }) {

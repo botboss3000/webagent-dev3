@@ -121,6 +121,9 @@ export function createPointing({ agent, active, touched }) {
 
     drop() { picked = null; },
 
+    /** The tab of the chosen element, or undefined. */
+    chosen: () => picked?.entry,
+
     /** Looks for an element told earlier and brings it into view; its place, or null when it is not there. */
     find({ role, name, text = '', position, ref }) {
       const entry = open();

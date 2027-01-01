@@ -68,6 +68,7 @@ pub mod message_admission;
 pub mod model_notices;
 pub mod module_records;
 pub mod naming;
+pub mod own_messages;
 pub mod participation;
 pub mod review_context;
 pub mod review_late;

@@ -1,14 +1,20 @@
 /* The browser of a chat inside the chat: its card in the transcript (card.js), the pictures of its tabs in
    Chat options (pictures.js) and the browser opened over the conversation (stage.js). */
-.chat-browser-card {
+.chat-browser-card { width: min(100% - 16px, 380px); margin: 4px 8px; }
+.chat-browser-show {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: min(100% - 16px, 380px);
-  margin: 4px 8px;
+  width: 100%;
   padding: 8px;
   box-shadow: inset 0 0 0 1px var(--border);
 }
+/* Who has control of the tab, under the card: a button cannot stand in a button. */
+.chat-browser-control { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding-inline: 8px 0; color: var(--fg-1); font-size: 13px; }
+.chat-browser-control[hidden] { display: none; }
+.chat-browser-says { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-browser-control .btn { flex: none; }
+@media (pointer: coarse) { .chat-browser-control .btn { min-height: 44px; } }
 .chat-browser-picture {
   display: grid;
   flex: none;

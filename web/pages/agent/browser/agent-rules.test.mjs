@@ -59,6 +59,6 @@ test('Enter in a field sends its form', () => {
 
 test('fields for passwords, codes and cards are secret, others are not', () => {
   const secret = (its) => isSecret({ type: 'text', autocomplete: '', hint: '', ...its });
-  for (const its of [{ type: 'password' }, { autocomplete: 'one-time-code' }, { autocomplete: 'billing cc-number' }, { autocomplete: 'current-password' }, { hint: 'cardNumber' }, { hint: 'CVC' }]) assert.ok(secret(its), JSON.stringify(its));
-  for (const its of [{}, { autocomplete: 'email' }, { hint: 'Comment' }, { hint: 'postcode' }, { type: 'search', hint: 'q' }]) assert.equal(secret(its), false, JSON.stringify(its));
+  for (const its of [{ type: 'password' }, { autocomplete: 'one-time-code' }, { autocomplete: 'billing cc-number' }, { autocomplete: 'current-password' }, { hint: 'cardNumber' }, { hint: 'CVC' }, { hint: 'Verification code' }, { hint: 'user_password' }]) assert.ok(secret(its), JSON.stringify(its));
+  for (const its of [{}, { autocomplete: 'email' }, { hint: 'Comment' }, { hint: 'postcode' }, { hint: 'Discount code' }, { type: 'search', hint: 'q' }]) assert.equal(secret(its), false, JSON.stringify(its));
 });

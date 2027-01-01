@@ -34,8 +34,11 @@ const tabsId = (id, ...of) => JSON.stringify([...JSON.parse(id), 'open page', ..
 export async function readTabs(id) {
   const { id: here, from } = await thisWindow();
   await forgetAll(tabsId(id).slice(0, -1) + ',', Date.now() - WINDOW_MS);
-  const tabs = await readKept(tabsId(id, here)) ?? (from ? await readKept(tabsId(id, from)) : undefined) ?? await readKept(tabsId(id));
-  return Array.isArray(tabs) ? tabs : [];
+  const own = await readKept(tabsId(id, here));
+  if (Array.isArray(own)) return own;
+  const tabs = (from && from !== here ? await readKept(tabsId(id, from)) : undefined) ?? await readKept(tabsId(id));
+  // Another window's tabs: what the person has control of there is not given back here.
+  return Array.isArray(tabs) ? tabs.map(({ control, ...tab }) => tab) : [];
 }
 
 /**

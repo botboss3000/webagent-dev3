@@ -61,6 +61,7 @@ pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
         ("browser_read", "allowed_sites") => {
             return Err("In the person's own browser, browser_status lists the sites it may open, refuses and blocks; nothing was done.".into());
         }
+        ("browser_read", "your_turn") => return Err(NO_OWN_TURN.into()),
         ("browser_read" | "browser_input", _) => {
             return Err(format!(
                 "{tool} {action} is not available in the person's own browser yet. There: browser_read tabs, open, navigate, read, scroll, close; browser_input click, type, press."
@@ -141,6 +142,8 @@ fn server_only_refusal(key: &str) -> String {
     }
 }
 
+const NO_OWN_TURN: &str = "your_turn works only in the browser inside the app. Here, tell the person in the chat what to do in their browser; they take over by clicking the page and hand back with the button on it.";
+const NO_SERVER_TURN: &str = "your_turn works only in the browser inside the app: nobody sits at the server browser. For a sign-in use browser_sign_in; otherwise tell the person in the chat what you could not do.";
 const NO_OWN_PREVIEW: &str = "In the person's own browser, preview_task shows nothing: the preview of a task opens only in the server browser. The person can switch Live preview on at Builds.";
 const PREVIEW_ON_NAVIGATE: &str = "preview_task goes with navigate, as a call of its own; a script after it stays on that preview.";
 
@@ -151,6 +154,9 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
     let action = args["action"].as_str().unwrap_or("");
     if tool == "browser_read" && OWN_ONLY_READS.contains(&action) {
         return Err(format!("browser_read {action} works only in the person's own browser; in the server browser use navigate."));
+    }
+    if tool == "browser_read" && action == "your_turn" {
+        return Err(NO_SERVER_TURN.into());
     }
     // Only the names these two tools added for the own browser; browser_sign_in keeps its own
     // `submit` selector and every other tool its arguments.
@@ -266,6 +272,19 @@ mod tests {
             extension_call("browser_input", &json!({"action":"press","key":"Enter"})),
             Ok(json!({"action":"press","key":"Enter"}))
         );
+    }
+
+    #[test]
+    fn only_the_browser_inside_the_app_gives_control_to_the_person() {
+        let args = json!({"action":"your_turn","text":"Sign in"});
+        let own = extension_call("browser_read", &args).unwrap_err();
+        let server = server_args("browser_read", &args).unwrap_err();
+        for why in [own, server] {
+            assert!(
+                why.starts_with("your_turn works only in the browser inside the app"),
+                "{why}"
+            );
+        }
     }
 
     #[test]
