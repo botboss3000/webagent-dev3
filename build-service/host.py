@@ -459,7 +459,7 @@ def audit_known(broker,item):
 
 def audit_task(broker,audit_id):
     """The task record an audit belongs to, or None."""
-    return next((item for item in broker.work.values()if item.get("audit_id")==audit_id),None)if audit_id else None
+    return next((item for item in list(broker.work.values())if item.get("audit_id")==audit_id),None)if audit_id else None
 
 def job_task(broker,job):
     """The task record of a job, or None: the one that names it, else the one with its task id."""

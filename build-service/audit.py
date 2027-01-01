@@ -2255,13 +2255,16 @@ class AuditStore:
 
     def ended_chats(self, now=None):
         """Chats of auditors whose verdict no longer counts, for the app to stop: ended in the last STOP_CHAT_SECONDS and
-        not in use again by a later auditor."""
+        not in use again by a later auditor. One that ran out of time counts until a later auditor replaces it, and its chat
+        is never used again (resume_chat); a late audit's next try that only waits replaces nobody (newest_launch)."""
         now = _now() if now is None else now
         rows = self.db.execute(
-            "SELECT DISTINCT session_id FROM auditor_launches l WHERE status='superseded' AND kind='launch' AND "
+            "SELECT DISTINCT session_id FROM auditor_launches l WHERE (status='superseded' OR status='timed_out' AND EXISTS ("
+            "SELECT 1 FROM auditor_launches r WHERE r.audit_id=l.audit_id AND r.role=l.role AND r.kind='launch' AND "
+            "r.rowid>l.rowid AND (r.role<>'postbuild' OR r.status<>'pending'))) AND kind='launch' AND "
             "session_id IS NOT NULL AND finished_at>? AND NOT EXISTS (SELECT 1 FROM auditor_launches n WHERE "
             "n.audit_id=l.audit_id AND n.rowid>l.rowid AND n.kind='launch' AND (n.session_id=l.session_id OR "
-            "(n.role=l.role AND n.status='pending' AND COALESCE(n.waits_build,0)=0)))", (now - STOP_CHAT_SECONDS,))
+            "(l.status='superseded' AND n.role=l.role AND n.status='pending' AND COALESCE(n.waits_build,0)=0)))", (now - STOP_CHAT_SECONDS,))
         return [row["session_id"] for row in rows.fetchall()]
 
     def resume_chat(self, launch):
@@ -2362,10 +2365,11 @@ class AuditStore:
                 break
         return lost
 
-    def _try_again(self, row, now, wait=True):
-        """Start the auditor of an ended run again with a time limit of its own; False once the build's tries are used up."""
+    def _try_again(self, row, now, tries, wait=True):
+        """Start the auditor of an ended run again with a time limit of its own; False once the build's tries are used up.
+        The caller reads tries_for before it saves the run as ended: an error there then leaves the run open."""
         lost = max(1, self._lost_runs(row))
-        if lost >= self.tries_for(row["audit_id"]):
+        if lost >= tries:
             return False
         start = now + (AUDITOR_RETRY_DELAYS[min(lost, len(AUDITOR_RETRY_DELAYS)) - 1] if wait else 0)
         self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"], user_id=row["user_id"],
@@ -2390,9 +2394,10 @@ class AuditStore:
             # A late try that crashed or could not start: the next waits an hour, no short retries.
             self._late_next(row, "failed", now)
             return self._launch_view(self._row("auditor_launches", "id", launch_id))
+        tries = self.tries_for(row["audit_id"])
         with self.db:
             self.db.execute("UPDATE auditor_launches SET status='failed',finished_at=? WHERE id=?", (now, launch_id))
-        if row["status"] == "launched" and self._try_again(row, now, wait):
+        if row["status"] == "launched" and self._try_again(row, now, tries, wait):
             return self.launch_view(launch_id)
         if row["role"] == "dispute":
             self.settle_dispute(launch_id, "failed", "the dispute check could not run (" + _clip(reason, 300) + ")")
@@ -2592,9 +2597,10 @@ class AuditStore:
                                 "late_audit": self._audit(row["audit_id"])["late_audit"]})
                 continue
             if row["status"] == "launched":
+                tries = self.tries_for(row["audit_id"])
                 with self.db:
                     self.db.execute("UPDATE auditor_launches SET status='timed_out',finished_at=? WHERE id=?", (now, row["id"]))
-                if self._try_again(row, now, wait=False):
+                if self._try_again(row, now, tries, wait=False):
                     expired.append({"id": row["id"], "audit_id": row["audit_id"], "again": True})
                     continue
             try:

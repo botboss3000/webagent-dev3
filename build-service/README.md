@@ -2428,8 +2428,9 @@ too, and a busy broker is asked again. Only a broker that is down (no connection
 line on the board, or no install could repair that broker. Reverts and `MANUAL_INSTALL=1` ask nothing. The
 `host_service_deploy` afterwards is never held, because its broker is already live. One that changes only tests or this README
 has no install, so it is audited like a page release and waits for the verdict in the queue (`installs_broker`, #995). An auditor chat whose run ended without a verdict is reported
-by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`); one that ran out of time without working any more starts again at once. Each run has its own
-time, and its release waits for it (`AuditStore.waits_until`). After `audit_tries` runs in a row without a verdict (3; "Time limits"; one build's own number: "Settings for one build"), or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
+by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`); one that ran out of time without working any more starts again at once. A run that still works when its extra time ends
+counts as lost too, and the app then stops its chat (`AuditStore.ended_chats`). Each run has its own time, so with the defaults a release waits at most 3 times 25 minutes
+(`audit_minutes` and `audit_extra_minutes`) for its audit. Its release waits for it (`AuditStore.waits_until`). After `audit_tries` runs in a row without a verdict (3; "Time limits"; one build's own number: "Settings for one build"), or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
 with its own retries, without answering that question; once the release has ended it only closes that question, and the next finish starts the auditor; it no longer runs once that stage went without a verdict more than
 `scheduler.audit_timing.auditor_restarts` (2, live: `buildctl settings --set audit_timing.auditor_restarts=3`) times. An auditor that never started is not counted there. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
@@ -3326,7 +3327,7 @@ They hold for the task's queued and next jobs until its release is done, not for
 takes one back. None skips a test or an audit, moves the queue, or changes memory or CPU. The most each may be is
 `scheduler.build_settings_max` (live, changed only in the settings; the values are in the settings table); a higher value is refused, and a maximum lowered later cuts the next job's. The
 job record, the progress view and the Builds dashboard row carry `build_settings` with the reason; the monitor line
-names them. The Builds page does not draw them yet, and in-app agents have no action for them.
+names them. The Builds page does not draw them yet, and agents in the app can set only `audit_tries` (`build_release` `action=build_settings`).
 
 A completed release whose closeout (commit the released files, then
 `release_claims` with that commit) failed keeps its claims so `abandon` can
@@ -4383,7 +4384,7 @@ its range means the default.
 | `audit_tries` | 3 | 1-10 | How many auditor runs in a row may end without a verdict before one build's audit is given up ("When the audit runs"); a number, not minutes. A build may set its own |
 | `audit_pause_failures` | 3 | 2-100 | How many audits in a row may be given up without a verdict, or releases wait past their auditor's deadline, before the audits stop holding releases for an hour ("The off switch"); a number, not minutes |
 
-`audit_tries` and `audit_pause_failures` get their fields on the Builds page with the next app release (planned); until then the defaults hold.
+`audit_tries` and `audit_pause_failures` have their fields on the Builds page under Time Limits.
 
 `scheduler.park_after_minutes` still limits the install queue's front, and how long a failed release keeps its claims.
 

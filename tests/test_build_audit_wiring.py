@@ -1458,7 +1458,22 @@ class DeployHoldTests(unittest.TestCase):
             self.store.sweep_timeouts()
             self.assertEqual(self.store.launch_view(launch["id"])["status"], "timed_out")
             self.assertEqual(len(self.store.pending_launches()), left)  # the next one starts at once
+            # A replaced auditor's chat is stopped; the last one may still answer until the release is live.
+            self.assertEqual("chat-" + launch["id"] in self.store.ended_chats(), bool(left))
         self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+
+    def test_an_error_while_the_tries_are_read_loses_no_auditor(self):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        self.store.acknowledge_launch(launch["id"], "chat-1", "model")
+        self.expire([self.aid])
+        self.store.tries_for = mock.Mock(side_effect=RuntimeError("dictionary changed size during iteration"))
+        for end in (self.store.sweep_timeouts, lambda: self.store.fail_launch(launch["id"], "no connection")):
+            with self.assertRaises(RuntimeError):
+                end()
+            self.assertEqual(self.store.launch_view(launch["id"])["status"], "launched")
+        self.store.tries_for = lambda aid: 3
+        self.store.sweep_timeouts()
+        self.assertEqual(len(self.store.pending_launches()), 1)
 
     def test_a_build_sets_its_own_number_of_tries(self):
         self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid}
@@ -3586,11 +3601,22 @@ class LateAuditTests(HostAuditRequestTests):
         first = self.start(aid, "sess-1")
         with self.store.db:
             self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, first["id"]))
-        self.call({"action": "pending"})
+        self.assertNotIn("sess-1", self.call({"action": "pending"})["ended_chats"])
         [waiting] = self.launches(aid, "pending")
         self.verdict("sess-1", "pass", [finding("guide")])
         self.assertEqual(self.late(aid)["late_audit"], "passed")
         self.assertNotEqual(self.store.launch_view(waiting["id"])["status"], "pending")
+
+    def test_a_slow_chat_stops_once_the_next_try_has_started(self):
+        aid, _ = self.release()
+        self.due(aid)
+        first = self.start(aid, "sess-1")
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, first["id"]))
+        self.assertEqual(self.call({"action": "pending"})["ended_chats"], [])
+        self.due(aid)
+        self.start(aid, "sess-2")
+        self.assertEqual(self.store.ended_chats(), ["sess-1"])
 
     def test_each_proven_fault_is_filed_once(self):
         aid, job = self.release()
