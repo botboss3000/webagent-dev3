@@ -2872,8 +2872,8 @@ def checked_digests(item, current, kind=None):
               and (kinds is None or kind in kinds) else None)
     return {current} | ({origin} if origin else set())
 
-# Checks that read no docs page: cargo compiles and tests, and the page tests. A broker test may read one (test_components_guide.py).
-DOCS_FREE_CHECKS = frozenset({"test", "check", "combined", "ui_test"})
+# Checks that read no docs page: cargo compiles, lints and tests, and the page tests. A broker test may read one (test_components_guide.py).
+DOCS_FREE_CHECKS = frozenset({"test", "check", "combined", "crate", "fmt", "clippy", "ui_test"})
 _CODE_DIGESTS = {}
 
 def code_digest(blob):

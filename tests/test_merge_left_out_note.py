@@ -170,10 +170,14 @@ class EvidenceChoiceTests(unittest.TestCase):
                     self.finish(item, digest, if_checked=True)
 
     def test_a_docs_edit_hides_no_failed_check(self):
-        item, digest, check = self.edited("docs-after-red", "docs/r.md", rust_tests={"status": "failed"}, status="failed",
-                                          failure_kind="test", failing_tests=["suite::case"])
-        with self.assertRaisesRegex(ValueError, check["job_id"][:8] + " .*failed on these inputs"):
-            self.finish(item, digest, if_checked=True)
+        for kind in ("test", "crate", "fmt", "clippy"):
+            with self.subTest(kind=kind):
+                item, digest, check = self.edited("docs-after-red-" + kind, "docs/r.md")
+                red = {**check, "job_id": "red-" + kind, "check_task": kind, "status": "failed", "failure_kind": "contract",
+                       "rust_tests": {"status": "failed"} if kind == "test" else None, "created_at": check["created_at"] + 1}
+                self.broker.jobs[red["job_id"]] = red
+                with self.assertRaisesRegex(ValueError, red["job_id"][:8] + " .*failed on these inputs"):
+                    self.finish(item, digest, if_checked=True)
 
     def test_a_broker_test_check_still_needs_the_exact_inputs(self):
         check = {"check_task": "python_test", "inputs_sha256": "a", "code_sha256": "never read"}
