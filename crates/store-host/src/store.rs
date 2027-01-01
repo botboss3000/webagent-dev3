@@ -11,9 +11,6 @@ pub trait StoreExt: Sized {
     /// The first part of [`Self::open`], which itself checks no agent: everything before an agent's own database is opened, so
     /// that a start can check the agents first. [`Self::open_agents`] must follow.
     async fn open_before_agents(root: &Path) -> Result<Self>;
-    /// [`Self::open_before_agents`]; `move_accounts`: accounts that are still in the application
-    /// database get their own file now.
-    async fn open_moving(root: &Path, move_accounts: bool) -> Result<Self>;
     /// The rest of [`Self::open`]: open and update every agent that is not stopped, then every
     /// account.
     async fn open_agents(&self) -> Result<()>;
@@ -85,8 +82,6 @@ pub trait StoreExt: Sized {
         expected_revision: i64,
         receipt: Option<(&str, &str)>,
     ) -> Result<bool>;
-    /// Copy and verify the legacy single database into the split authorities once.
-    async fn migrate_legacy(&self, root: &Path) -> Result<()>;
     /// Write a document; run documents also update the run index in the same
     /// transaction. Every other key goes through `StoreCore::put`.
     async fn put(&self, key: &str, value: &Value) -> Result<()>;
@@ -233,9 +228,6 @@ impl StoreExt for Store {
         Ok(store)
     }
     async fn open_before_agents(root: &Path) -> Result<Self> {
-        Self::open_moving(root, place::MOVE_AT_START).await
-    }
-    async fn open_moving(root: &Path, move_accounts: bool) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         let codec = Codec::open(root)?;
         // A malformed file was refused by `Codec::open` above; a missing one keeps the default.
@@ -291,10 +283,10 @@ impl StoreExt for Store {
         let mut agent_states = HashMap::new();
         agent_states.insert("shared_default".to_owned(), shared_agent_pool.clone());
         let review_pool = webagent_storage_host::review::open_review_pool(root).await?;
-        // Before the first look into app.db, which another program's move may hold for long.
+        // Before the first look into app.db: one program at a time finds the accounts.
         let starting = place::starting(root).await?;
         let app_pool = open_pool(&root.join("db/app.db"), true, false).await?;
-        let accounts = place::find(root, &app_pool, &codec, starting, move_accounts).await?;
+        let accounts = place::find(root, &app_pool, &codec, starting).await?;
         // The Model Catalog's own database: catalog, platform roster, model keys and the
         // catalog's bridge link, sealed with its own data key and counted by the same
         // `plain_revisions` triggers app.db used to carry.
@@ -357,18 +349,9 @@ impl StoreExt for Store {
         if existing_key_table.is_some() {
             store.initialize_agent_encryption().await?;
         }
-        store.migrate_legacy(root).await?;
         store.migrate_session_metadata().await?;
         store.migrate_archived_status().await?;
         store.init_accounts().await?;
-        if let Some(lock) = accounts.to_move {
-            let moved =
-                place::move_out(root, &store.app_pool, &store.codec, lock, &place::go_on).await?;
-            store.accounts_pool = moved.pool;
-            store.accounts_place = moved.place;
-            // The same tables and checks, now in the new file.
-            store.init_accounts().await?;
-        }
         store.init_access_policy().await?;
         store.init_policy_tiers().await?;
         store.access_repository().ensure_account_ladder()?;
@@ -762,16 +745,6 @@ impl StoreExt for Store {
         }
         tx.commit().await?;
         Ok(true)
-    }
-    /// Copy and verify the legacy single database into the split authorities once.
-    async fn migrate_legacy(&self, root: &Path) -> Result<()> {
-        webagent_storage::migration::migrate_legacy_split(
-            root,
-            self.planes(),
-            self,
-            self.accounts_place.cipher.is_some(),
-        )
-        .await
     }
     /// Write a document; run documents also update the run index in the same
     /// transaction. Every other key goes through `StoreCore::put`.

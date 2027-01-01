@@ -57,7 +57,6 @@ The existing host tunnel unit (`webagent-development-tunnel.service`) serves
 production app container is stopped and kept as a rollback snapshot.
 
 On first start, open `/setup.html` to choose the v3 admin username and password.
-The retired test bootstrap credential is removed on the first launch of this setup flow.
 Open `/agent/shared_default/agent-models` to configure the default agent's Model page. Connect a fresh ChatGPT subscription there; v2 tokens are never imported.
 The default agent uses `gpt-6-luna` until you save another model. Choose a model supported by your account; a catalog name alone does not establish entitlement.
 Agent model settings store an explicit provider ID. The supported IDs are
@@ -351,17 +350,13 @@ tables with a smaller v3 column set and encrypted metadata, config, and prompt c
 On first open, v3 copies its own legacy agent docs and prompt_slots values into
 those tables in one transaction; the old rows remain for rollback but are no longer
 used for active reads or writes.
-The first split-storage start migrates encrypted legacy records, events, run
-indexes, session context, and chat history from `runtime.sqlite`. Migration is
-idempotent and marks completion only after every record is verified. The old
-database remains on disk for rollback. Preserve the whole data directory,
+Preserve the whole data directory,
 including its encryption key, for recovery. Do not inspect live session databases
 directly; use authenticated APIs.
 
 The accounts' own file has explicit `user_accounts` and `user_profiles` tables. An installation from before
 that file keeps the old rows in the app database, unread.
-On startup, v3 imports its existing admin login into those tables without changing
-the password hash or current sign-in generation. First-run setup creates the
+First-run setup creates the
 account and profile together. Authentication reads the account table, while
 `/api/v3/auth/me` exposes the profile and stable user ID. V3 still admits one
 administrator and routes that user's sessions to `user_data/admin/admin.db`;

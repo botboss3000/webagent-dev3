@@ -1,22 +1,21 @@
 ---
 status: living
 covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
-summary: Where the account records are stored: in a file of their own with its own key; the index, the one-time move, what every start checks, and the command that copies them back
+summary: Where the account records are stored: in a file of their own with its own key; the index, how a new installation makes it, and what every start checks
 ---
 
 # Account databases
 
 All accounts belong to one group, `app_accounts`. **Its records are in a file of their own,
-`user_accounts/app_accounts/app_accounts.db`.** An installation that still has them in `db/app.db` moves them
-once, at its next start (`MOVE_AT_START` in `crates/modules/accounts/host/src/place.rs`). Every start reads the
-marker in `db/app.db`, which decides where the accounts are; they have a connection of their own (`StoreCore::accounts_pool`).
+`user_accounts/app_accounts/app_accounts.db`.** Every start reads the marker (`accounts_place`) in `db/app.db`,
+which names the file; the accounts have a connection of their own (`StoreCore::accounts_pool`).
 
 ## The two files
 
 | In `user_accounts/app_accounts/app_accounts.db` | Stays in `db/app.db` |
 | --- | --- |
 | Accounts, profiles, their numbers, one-time tokens, second factors, passkeys, sign-in challenges, waiting password resets | `account_index`: which group an account belongs to |
-| Sign-in records (`docs` keys `auth:` and a digest) and the first administrator's old record | All other `docs`, also the old registration policy and the key for address lookups |
+| Sign-in records (`docs` keys `auth:` and a digest) | All other `docs`, also the old registration policy and the key for address lookups |
 | Tier index, tier changes waiting for billing, their counter | Billing's own records |
 | Mail of an account change until it is handed over | The mail outbox, notification devices |
 | Detail of the guest creation log | Its entries and daily counts |
@@ -33,60 +32,32 @@ for each side. A missing installation key is never replaced while this file exis
 **Index.** `account_index` is written after an account is made and cleared after it is deleted, each
 in its own transaction. Every start adds missing entries. Nothing decides access by it today.
 
-## The move
+## A new installation
 
-It runs once, at a start, while the start holds `user_accounts/move.lock`. Every start takes that lock
-before it opens `app.db` and keeps it until it knows where the accounts are, because step 2 holds `app.db`
-for longer than a connection waits. So a second program waits
-for it up to 60 seconds, then ends and has to be started again. `--recover-admin` never moves.
+A start without a marker, whose `app.db` holds no accounts, makes the file (`make` in
+`crates/modules/accounts/host/src/place.rs`): tables, key and description under the name `app_accounts.db.new`, written
+to the disk, then its real name, then the marker with the file's ID. **The marker is the turning point**: what a stop
+before it leaves holds no account and is made again.
 
-1. Refuse while another program uses the accounts (`user_accounts/use.lock`) or an agent loop
-   goes on reporting itself for 15 seconds, or when less than twice the size of `app.db` is free. Every
-   program holds its share of that lock while it runs. A web program from before the lock existed cannot be
-   noticed: stop it first.
-2. Take the write lock of `app.db` until the end. Make `app_accounts.db.moving`, copy all rows with
-   their numbers, each value sealed with the new key.
-3. Reopen it; compare the row count of each table and a digest of the opened content; run SQLite's
-   integrity check. The unfinished file never has a `-wal`, `-shm` or `-journal` beside it. A difference, or one record that cannot be opened, stops the start with nothing changed.
-   Only the rows of `account_tokens` that count wrong tries at a re-check (`wrong_try`,
-   `recheck_paused`) have an empty value, and it goes along as it is, here and on the way back.
-4. Write it to the disk, give it its name and write the folder, all before step 5.
-5. In `app.db`: fill the index, delete the old sign-in records, add triggers that refuse new and
-   changed old rows and account events, write the marker (`accounts_place`) with the file's ID, and
-   commit. **This commit is the turning point.**
+Every start holds `user_accounts/move.lock` from before it opens `app.db` until it has the accounts, so two
+programs starting together make one file. The second one waits up to 60 seconds, then ends and has to be started again.
+Every program holds its share of `user_accounts/use.lock` while it runs.
 
-An unknown `docs` key that starts with `auth:` but is no sign-in record (`auth:` and 64 hexadecimal
-digits) also stops the move, and its form is named, never the key. A look before the move, by the web program
-once it serves, is still in the code: it counts the records the move could not open and makes a trial copy in
-memory. It never runs now, because a start either moves the accounts first or ends. It was made for the
-release before the switch. `--accounts-check` lists, for the state folder it runs on, the rows
-per table, how many cannot be opened, such keys, and the kinds of events without a chat that would stay
-in `app.db` (`events_that_stay`): none of them may be about an account. It changes no record, but SQLite may leave files
-beside `app.db`: run it on a copy of a backup. After the move those rows are old: it
-answers `accounts_have_moved` and lists the unknown records of the accounts' file (`unknown_records`, see
-"Going back") without opening any value. The content of a mail that
-failed is not taken along: nobody sends it any more.
+A new installation also gets the account tables in `app.db`, empty: the version before this one looks into them. They go
+with the old rows (next section).
 
-| Stopped | The next start |
-| --- | --- |
-| Before the file has its name | Deletes the unfinished file, starts again |
-| Before the commit (no marker, file in state `copied`) | Sets the file aside (`app_accounts.db.aside-…`), starts again |
-| After the commit | Goes on with the file |
+## Older accounts
 
-A version that does not move the accounts ignores a file in state `copied` and uses `app.db`.
+This version does not read accounts in `app.db`. It refuses to start, and changes nothing, when `app.db` has no marker but
+holds accounts or the first administrator's old record (`docs` key `admin`), or when its marker says that they were
+copied back. Commit `91a861964` is the version that moves them: start it once on the same state folder, then this one.
+For a backup, docs/restore-development.md has the order.
+An old single database (`runtime.sqlite`) is no longer imported or looked for.
 
-The move is the one place that holds the write locks of both files: nobody else can use the new
-one yet. Other writers of `app.db` would wait five seconds and then get an error.
-A version from before the own file does not start after the move: at every start it adds the first
-administrator's row to `user_accounts` again if missing, from the old record (`docs` key `admin`), and
-the triggers refuse that before SQLite sees that the row exists. An installation without that record has no such protection.
-
-**Old single database.** A start imports `runtime.sqlite` completely and marks that before it moves the
-accounts; a stopped import is repeated first. When such a file turns up after the move and was never
-imported, the start refuses before it imports anything: its accounts are older.
-
-The other old rows stay in `app.db`, unread. Deleting an account deletes them too, and so does the
-end of a guest entry's detail.
+An installation whose accounts moved still has their old rows in `app.db`, unread, with triggers that refuse new and
+changed ones. Nothing removes them yet: also those of a person who deletes their account, and old details of guest
+entries, stay until a later release removes all of them. The accounts' file holds the first administrator's
+old record too, no longer read or updated.
 
 ## Every later start
 
@@ -95,7 +66,8 @@ end of a guest entry's detail.
 | Marker, and the file with its ID | Normal |
 | Marker changed while the program waited for the lock | Refuses; the next start reads it again |
 | Marker, but the file is missing, damaged or another one | Refuses and names the file; never makes an empty one |
-| No marker, but a file in use (an older `app.db` was put back) | Refuses. Put back the `app.db` that belongs to the file, or move the file away to go on with the older accounts |
+| No marker, but a file in use or with accounts (an older `app.db` was put back) | Refuses. Put back the `app.db` that belongs to the file |
+| No marker, or marked copied back, and accounts in `app.db` | Refuses ("Older accounts") |
 
 Not noticed: an older copy of the accounts file alone. It has the same ID, so blocked people and old
 passwords would count again. Always put back both files of one backup. Before
@@ -107,50 +79,16 @@ holds goes back with its file.
 `/health/ready` also reads the accounts' file. Afterwards an unreadable file is an error to every function that looks for an account, never "no such
 account": some callers delete a person's files when an account is gone.
 
-## Going back
+## Events
 
-A version from before the own file reads `app.db`. With every program of the app stopped, run the
-app's program with `--accounts-back` on the same state folder. It hands over waiting mail and makes
-sure that nobody else has the file open. Then in one transaction it removes the triggers, replaces the
-old rows with the current ones, compares them and marks them copied back; then it sets the file aside.
-It refuses to run as another user than the owner of `db/app.db`. Then start only a version that does not
-move the accounts, or they move again.
-
-Nobody else has the file open: SQLite writes the log (`-wal`) back into the file and deletes it only when
-no other connection is left, in any program. The command waits ten seconds for that and otherwise refuses;
-the file still decides then, and the command can be repeated. So a change that was only in the log comes back too, and one complete file gets
-its new name, with nothing beside it.
-
-| Stopped | What a repeat, or the next start, does |
-| --- | --- |
-| Before the commit | The file still decides; a repeat starts again |
-| After the commit, before the rename | Sets the file aside; the accounts are back already |
-| After the rename | Nothing is left to do |
-
-A failed mail comes back without its content; an older version may try it once more, fails and sends
-nothing.
-
-**Event numbers.** After the move both files count events on, so the same number can mean two events;
-the combined history sorts by time. At copy-back, events from before the move keep their number and
-newer ones get the next free numbers of `app.db`. No event is overwritten or left out: one list,
-`EVENT_KINDS` in `account_database.rs`, says which events are about accounts. The writer refuses a kind
-that is not in it, and a test compares it with the kinds the code writes.
-
-**Unknown records.** Before any change, copy-back stops when the file holds a table, a `docs` record or a
-kind of event that this version does not know, and lists them (of a key only the form). The app can then be
-started again as before. Go back with the newest version that used the file; if that one stops too, its lists
-in `account_database.rs` have to be completed first. SQLite's own tables do not count. A test looks for such
-records after a whole start.
-
-**New columns.** Copy-back writes the file's columns into the old tables. Until those are removed
-(step 4), a release that adds a column to an account table adds it to the old table too; the test
-`a_new_column_is_added_to_the_old_tables_too` reminds of it.
+Both files count events on, so the same number can mean two events; the combined history sorts by time. One list,
+`EVENT_KINDS` in `account_database.rs`, says which events are about accounts. The writer refuses a kind that is not in it,
+and a test compares it with the kinds the code writes.
 
 ## Copies
 
-Files set aside (`app_accounts.db.aside-…`) hold everybody's accounts as they were, with password
-hashes and sign-ins, also of people who deleted theirs. The app never deletes them; every start logs
-how many there are.
+Files that an older version set aside (`app_accounts.db.aside-…`) hold everybody's accounts as they were, with password
+hashes and sign-ins, also of people who deleted theirs. The app never deletes them.
 
 A backup put back brings back its accounts too: people blocked since then can sign in again, and
 passwords, passkeys and sign-ins that were ended since then count again. So before the app starts, with

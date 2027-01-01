@@ -2172,44 +2172,6 @@ async fn cloned_login_budgets_share_the_existing_window() {
 }
 
 #[tokio::test]
-async fn existing_admin_import_preserves_credentials_profiles_and_rollback_material() {
-    let f = Fixture::new().await;
-    let repo = f.repo();
-    let legacy = json!({"username":"imported-operator","password_hash":"legacy-fixture-hash","generation":"legacy-generation"});
-    let blob = f.codec.seal(&legacy).unwrap();
-    sqlx::query("INSERT INTO docs(key,value) VALUES('admin',?)")
-        .bind(&blob)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-    assert!(repo.legacy_admin_exists().await.unwrap());
-    repo.import_original_admin().await.unwrap();
-    repo.import_original_admin().await.unwrap();
-    let account = repo
-        .account_by_username("imported-operator")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(account["user_id"], "admin");
-    assert_eq!(account["password_hash"], legacy["password_hash"]);
-    assert_eq!(account["generation"], legacy["generation"]);
-    assert_eq!(
-        repo.user_profile("admin").await.unwrap().unwrap()["default_agent_id"],
-        "shared_default"
-    );
-    let retained: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='admin'")
-        .fetch_one(&f.pool)
-        .await
-        .unwrap();
-    assert_eq!(retained, blob);
-    let public = repo
-        .account_state_by_username("imported-operator")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(public.get("password_hash").is_none());
-}
-#[tokio::test]
 async fn trusted_browser_issuance_keeps_inspected_generation_and_account_status() {
     let f = Fixture::new().await;
     let id = f.active("trusted-browser-owner").await;
@@ -3594,17 +3556,6 @@ mod email_verification {
         let paused = reauth(json!({"password": words}), 3_400).await;
         assert!(refusal(paused).1.contains("24 hours"));
         assert_eq!(h.notices.lock().unwrap().len(), 1);
-        // The rows that count these tries have an empty value, and the accounts' move and its way
-        // back let exactly these go along unopened.
-        let empty: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT purpose,COUNT(*) FROM account_tokens WHERE value=x'' GROUP BY purpose
-            ORDER BY purpose DESC",
-        )
-        .fetch_all(&f.pool)
-        .await
-        .unwrap();
-        let [tries, pause] = crate::account_tokens::WITHOUT_VALUE;
-        assert_eq!(empty, [(tries.to_owned(), 10), (pause.to_owned(), 1)]);
     }
 
     #[tokio::test]
@@ -6389,22 +6340,4 @@ async fn the_account_list_version_moves_when_an_account_is_added() {
     assert_eq!(r.account_list_version().await.unwrap(), one);
     r.fixture_guest().await.unwrap();
     assert_ne!(r.account_list_version().await.unwrap(), one);
-}
-
-#[tokio::test]
-async fn the_bootstrap_credential_without_a_generation_is_removed_and_a_real_one_kept() {
-    let f = Fixture::new().await;
-    let r = f.repo();
-    // No document: nothing to do.
-    r.retire_bootstrap_credential().await.unwrap();
-    let temporary = json!({"username":"operator","password_hash":"fixture-hash"});
-    store_document(&f, "admin", &temporary).await;
-    assert!(r.legacy_admin_exists().await.unwrap());
-    r.retire_bootstrap_credential().await.unwrap();
-    assert!(!r.legacy_admin_exists().await.unwrap());
-    r.retire_bootstrap_credential().await.unwrap();
-    let real = json!({"username":"operator","password_hash":"fixture-hash","generation":"kept"});
-    store_document(&f, "admin", &real).await;
-    r.retire_bootstrap_credential().await.unwrap();
-    assert!(r.legacy_admin_exists().await.unwrap());
 }

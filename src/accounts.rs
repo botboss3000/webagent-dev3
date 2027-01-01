@@ -23,8 +23,7 @@ pub async fn recover_admin() -> Result<()> {
     anyhow::ensure!(first == second, "The two passwords differ; nothing changed");
     // No agent's database: a damaged one must not keep the administrator out, and it is opened
     // only after the check at start.
-    // Nor does it ever move the accounts.
-    let store = Store::open_moving(&webagent_configuration::paths::state(), false).await?;
+    let store = Store::open_before_agents(&webagent_configuration::paths::state()).await?;
     let username = recover_admin_with(&store, first).await?;
     println!("{}", recovered_line(&username));
     Ok(())

@@ -173,9 +173,7 @@ pub(crate) async fn login_admitted<C: RecordCodec, H: Host>(
     Ok(response)
 }
 pub async fn setup_status<C: RecordCodec>(repo: &Repository<'_, C>) -> Api {
-    Ok(Json(
-        json!({"initialized":repo.has_admin_account().await?||repo.legacy_admin_exists().await?}),
-    ))
+    Ok(Json(json!({"initialized":repo.has_admin_account().await?})))
 }
 pub async fn setup_admin<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
@@ -201,7 +199,7 @@ pub async fn setup_admin<C: RecordCodec, H: Host>(
         return Err(bad("Password must be at least 8 characters"));
     }
     let _guard = host.gate().lock().await;
-    if repo.has_admin_account().await? || repo.legacy_admin_exists().await? {
+    if repo.has_admin_account().await? {
         return Err(Error::Public(
             StatusCode::CONFLICT,
             "Admin already exists".into(),
