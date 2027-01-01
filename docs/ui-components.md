@@ -142,7 +142,9 @@ The setting rows' other parts, all with the fields' soft fill, 6px corners and n
 - `createValuesRow`: a setting that can have a value per layout, with its ticks, a way back to the app's value and its fields.
 - `createOrderRow`: a thing in an order, with arrows to move it and its actions.
 
-A list of web addresses is `createAddressRow` (`config-rows.js`): a field for each, an empty one for the next, and
+A list of short texts, such as starter questions, is `createListRow` (`config-rows.js`): a field for each with a remove
+button, and an empty one for the next, which appears once the last is filled, until there are `max`. Its value is an array.
+Never make a numbered row for each. A list of web addresses is `createAddressRow`, with the same fields and
 `google.com` completed to `https://www.google.com` when its field is left (`web-address.js`). Never ask for addresses in
 one text box.
 

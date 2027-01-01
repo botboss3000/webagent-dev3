@@ -97,7 +97,7 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   patch. The row names the template the draft
   matches, or "<template> (changed)" once a part is edited. **Start with controls preset** below it is described
   under Controls per member level.
-- **Show session list** and **Show chat options** (beside the layouts) draw those open over the sample
+- **Session shelf** and **Chat options** (beside the layouts, on the same row on every screen; on a phone each name takes two lines) draw those open over the sample
   (`designer-screens.js`, from the chat's own parts with sample content; the list has one row with its menu and one
   swiped aside). Pressing an action there lights its row in the part's Content. The session list has Content only.
 

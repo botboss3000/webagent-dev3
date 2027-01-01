@@ -87,12 +87,13 @@ body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
   .list-row.cfr-row.cfr-brief:not(.cfr-stacked) > .list-control.list-control { margin-top: 0; }
 }
 .cfr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-/* A row of web addresses: a field each with its remove button, which the empty field for the next has no use for. */
-.cfr-addresses { display: grid; gap: 6px; }
-.cfr-address { display: flex; align-items: center; gap: 4px; }
-.cfr-address > .ac-input { flex: 1 1 auto; width: auto; min-width: 0; margin-block: 0; }
-.cfr-address > .ac-input[aria-invalid="true"] { --field-border: var(--danger); --field-focus: var(--danger); }
-.cfr-address:last-child > .ac-input:placeholder-shown + .btn { visibility: hidden; }
+/* A row of fields for a list (createListRow, createAddressRow): a field each with its remove button, which the empty
+   field for the next has no use for. */
+.cfr-fieldlist { display: grid; gap: 6px; }
+.cfr-fieldlist-item { display: flex; align-items: center; gap: 4px; }
+.cfr-fieldlist-item > .ac-input { flex: 1 1 auto; width: auto; min-width: 0; margin-block: 0; }
+.cfr-fieldlist-item > .ac-input[aria-invalid="true"] { --field-border: var(--danger); --field-focus: var(--danger); }
+.cfr-fieldlist-item:last-child > .ac-input:placeholder-shown + .btn { visibility: hidden; }
 /* A form's buttons sit together at the right by default; its message takes the free space on the left. */
 .cfr-form-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 12px; }
 .cfr-form-bar > .ac-input { flex: 0 1 260px; min-width: 0; }

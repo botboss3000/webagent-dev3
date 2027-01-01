@@ -418,6 +418,7 @@ const SPECIMENS = {
     const brief = rows.createBriefRow(list, { title: 'Brief row', hint: 'createBriefRow: one line of its hint until it is pressed, for a list of things that open; its field here is a state field', field: state }).row;
     brief.addEventListener('click', (event) => { if (!event.target.closest('button')) brief.classList.toggle('list-row-open'); });
     rows.createAddressRow(list, { title: 'Address row', hint: 'createAddressRow: a field per web address, completed when it is left', value: 'https://www.example.com', onSave: saved });
+    rows.createListRow(list, { title: 'List row', hint: 'createListRow: a field per text, and an empty one for the next until there are enough', each: 'Question', value: ['Where is my order?'], max: 4, maxLength: 120, placeholder: 'Enter a question', onSave: saved });
     rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: the rich-text editor', value: 'Be brief and **plain**.', minHeight: 80, onSave: saved });
     rows.createReadTextRow(list, { title: 'Read text row', hint: 'createReadTextRow: read-only text', value: 'Assembled by the server; not editable here.', minHeight: 40 });
     rows.createActionRow(list, { title: 'Action row', hint: 'createActionRow: buttons', actions: [{ label: 'Test', onClick: () => {} }, { label: 'Apply', kind: 'primary', onClick: () => {} }, { label: 'Remove', kind: 'danger', onClick: () => {} }] });

@@ -300,7 +300,7 @@ export const components = [
   {
     id: 'config-rows',
     title: 'Config rows',
-    summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Rows can open in a group, hold a value per layout, or stand in an order. Also the All Settings page builder.',
+    summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Rows can open in a group, hold a value per layout, stand in an order, or hold a list that grows a field at a time. Also the All Settings page builder.',
     css: 'config-rows/config-rows.css',
     js: 'config-rows/config-rows.js',
     group: 'block',
@@ -442,7 +442,7 @@ export const components = [
   {
     id: 'rich-text-editor',
     title: 'Rich text editor',
-    summary: 'A Markdown editor with a hideable formatting toolbar, default text and a character limit.',
+    summary: 'The large text box: a Markdown editor with the setting rows\' field look, a hideable formatting toolbar, default text and a character limit.',
     js: 'rich-text-editor/rich-text-editor.js',
     group: 'feature',
   },

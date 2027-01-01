@@ -354,42 +354,41 @@ export function createLongTextRow(list, {title, hint, tip, hover = true, value =
     setValue: next => { editor.setValue(next); saved = next; }, setDisabled: editor.setDisabled};
 }
 
-/** A row of web addresses: a field for each with a button that takes it away, and one empty field for the
- *  next, which appears as soon as the last one is filled.
- *  A typed address is completed when its field is left (web-address.js): "google.com" becomes
- *  "https://www.google.com". `kind` is 'website', 'page' or 'site' (ADDRESSES). The value is one text, as
- *  saved: an address per line, without the fields that hold none; those say so and keep their text.
- *  `control` is aria-invalid while there is such a field; onInvalid() runs when that changes. */
-export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'Enter url', disabled = false,
-  onInvalid, key, form, onSave, draft} = {}) {
+/* A row of fields for a list of short texts: one for each, with a button that takes it away, and one empty field for
+   the next, which appears as soon as the last one is filled, until there are `max`. `split(value)` and `join(texts)`
+   turn the saved value into texts and back. `as` is how one text is handled: show(text) as it is shown,
+   complete(typed) as it should read once its field is left, save(shown) as it is saved ('' for one that can't be),
+   problem(typed) what to say then. */
+function fieldsRow(list, {title, hint, tip, hover, value, placeholder, disabled, each, remove, inputMode = 'text', maxLength, max = Infinity,
+  split, join, as, unique = false, pasted = split, onInvalid, key, form, onSave, draft}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   const commit = saver({key, form, onSave, control, error, draft});
-  const as = ADDRESSES[kind];
-  const split = text => String(text ?? '').split(as.between).filter(Boolean);
-  const group = node('div', 'cfr-addresses');
+  const once = texts => (unique ? [...new Set(texts)] : texts);
+  const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const group = node('div', 'cfr-fieldlist');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', title);
   let saved = value, given = value, off = disabled, timer = null;
-  const fields = () => [...group.querySelectorAll('.cfr-address > input')];
-  // An address nobody touched is saved as it was, whatever it is shown as.
+  const fields = () => [...group.querySelectorAll('.cfr-fieldlist-item > input')];
+  // A text nobody touched is saved as it was, whatever it is shown as.
   const read = input => (input.value === input.dataset.shown ? input.dataset.saved : (shown => shown && as.save(shown))(as.complete(input.value)));
   const wrong = input => Boolean(input.value.trim()) && !read(input);
   const getValue = () => {
-    const all = [...new Set(fields().map(read).filter(Boolean))];
-    // The same addresses are the same text, however the saved one was written.
-    return [saved, given].find(text => JSON.stringify([...new Set(split(text))]) === JSON.stringify(all)) ?? all.join('\n');
+    const all = once(fields().map(read).filter(Boolean));
+    // The same texts are the same value, however the saved one was written.
+    return [saved, given].find(one => alike(once(split(one)), all)) ?? join(all);
   };
   const check = () => {
     const bad = fields().filter(wrong), before = group.hasAttribute('aria-invalid');
     for (const input of fields()) if (bad.includes(input)) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
     if (bad.length) group.setAttribute('aria-invalid', 'true'); else group.removeAttribute('aria-invalid');
-    error.textContent = bad.length ? `“${bad[0].value.trim()}” is not a web address, so it isn’t saved.` : '';
+    error.textContent = bad.length ? as.problem(bad[0].value.trim()) : '';
     if (before !== bad.length > 0) onInvalid?.();
   };
   const send = () => {
     clearTimeout(timer);
     const next = getValue();
-    if (next === saved && !form) return;
+    if (alike(next, saved) && !form) return;
     const previous = saved;
     saved = next;
     void commit(next, previous, setValue).then(() => { if (fields().some(wrong)) check(); });
@@ -401,29 +400,36 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
     check();
   };
   function add(text = '', after = null) {
-    const item = node('div', 'cfr-address'), input = node('input', 'ac-input'), away = node('button', 'btn btn-icon btn-quiet');
-    Object.assign(input, {type: 'text', inputMode: 'url', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, placeholder, disabled: off,
-      value: text && as.show(text)});
+    const item = node('div', 'cfr-fieldlist-item'), input = node('input', 'ac-input'), away = node('button', 'btn btn-icon btn-quiet');
+    Object.assign(input, {type: 'text', inputMode, autocomplete: 'off', placeholder, disabled: off, value: text && as.show(text)});
+    if (inputMode === 'url') Object.assign(input, {autocapitalize: 'off', spellcheck: false});
+    if (maxLength) input.maxLength = maxLength;
     Object.assign(input.dataset, {saved: text, shown: input.value});
-    input.setAttribute('aria-label', title + ' address');
+    input.setAttribute('aria-label', each);
     input.addEventListener('input', () => { room(input); clearTimeout(timer); timer = setTimeout(send, 700); });
     input.addEventListener('blur', () => leave(input));
     input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); next(); } });
-    // Several pasted at once each get a field.
+    // Several pasted at once each get a field, as far as there is room.
     input.addEventListener('paste', event => {
-      const [first, ...rest] = split(event.clipboardData?.getData('text'));
+      const [first, ...rest] = pasted(event.clipboardData?.getData('text') || '').map(one => (maxLength ? one.slice(0, maxLength) : one));
       if (!rest.length || input.value.trim()) return;
       event.preventDefault();
       input.value = first;
       let last = item;
-      for (const one of rest) { last = add('', last); last.firstChild.value = one; leave(last.firstChild); }
+      for (const one of rest) {
+        if (fields().filter(field => field.value.trim()).length >= max) break;
+        const spare = fields().length >= max ? fields().find(field => !field.value.trim()) : null;
+        last = spare ? spare.parentElement : add('', last);
+        last.firstChild.value = one;
+        leave(last.firstChild);
+      }
       room(input);
       leave(input);
     });
     away.type = 'button';
     away.innerHTML = icon('close', 15);
     away.title = 'Remove';
-    away.setAttribute('aria-label', 'Remove this address');
+    away.setAttribute('aria-label', remove);
     away.disabled = off;
     away.addEventListener('click', event => {
       requestTouchVibration(event);
@@ -439,15 +445,15 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
     return item;
   }
   const empty = () => fields().filter(input => !input.value.trim());
-  // Always one empty field: a new one under the last when all are filled, and no second one when `here` is emptied.
+  // Always one empty field, while there is room: a new one under the last when all are filled, and no second one when `here` is emptied.
   function room(here = null) {
     const free = empty();
-    if (!free.length) add();
+    if (!free.length) { if (fields().length < max) add(); }
     else for (const input of free) if (free.includes(here) ? input !== here : input !== free.at(-1)) input.parentElement.remove();
   }
   const next = () => empty()[0]?.focus();
-  function setValue(text) {
-    saved = given = text ?? '';
+  function setValue(now) {
+    saved = given = now;
     group.replaceChildren();
     for (const one of split(saved)) add(one);
     room();
@@ -457,7 +463,30 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
   setValue(value);
   if (form && key) form.set(key, value, true);
   return {row, control: group, getValue, setValue,
-    setDisabled: next => { off = !!next; for (const part of control.querySelectorAll('input, button')) part.disabled = off; }};
+    setDisabled: to => { off = !!to; for (const part of control.querySelectorAll('input, button')) part.disabled = off; }};
+}
+
+/** A row for a list of short texts, such as starter questions: a field for each with a button that takes it away, and
+ *  an empty one for the next, which appears once the last is filled, until there are `max`. The value is an array of
+ *  texts, trimmed, without the empty ones. `each` names one of them aloud ("Starter question"). */
+export function createListRow(list, {title, hint, tip, hover = false, value = [], placeholder = 'Add another', each = title, max, maxLength,
+  disabled = false, key, form, onSave, draft} = {}) {
+  const tidy = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+  return fieldsRow(list, {title, hint, tip, hover, value, placeholder, disabled, each, remove: 'Remove this one', max, maxLength,
+    split: texts => (texts || []).map(tidy).filter(Boolean), join: texts => texts, pasted: text => text.split(/\n/).map(tidy).filter(Boolean),
+    as: {show: text => text, complete: tidy, save: text => text, problem: () => ''}, key, form, onSave, draft});
+}
+
+/** A row of web addresses, in fields as createListRow's. A typed address is completed when its field is left
+ *  (web-address.js): "google.com" becomes "https://www.google.com". `kind` is 'website', 'page' or 'site' (ADDRESSES).
+ *  The value is one text, as saved: an address per line, without the fields that hold none; those say so and keep
+ *  their text. `control` is aria-invalid while there is such a field; onInvalid() runs when that changes. */
+export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'Enter url', disabled = false,
+  onInvalid, key, form, onSave, draft} = {}) {
+  const {between, show, complete, save} = ADDRESSES[kind];
+  return fieldsRow(list, {title, hint, tip, hover, value: value ?? '', placeholder, disabled, each: title + ' address', remove: 'Remove this address', inputMode: 'url', unique: true,
+    split: text => String(text ?? '').split(between).filter(Boolean), join: all => all.join('\n'),
+    as: {show, complete, save, problem: typed => `“${typed}” is not a web address, so it isn’t saved.`}, onInvalid, key, form, onSave, draft});
 }
 
 /** A read-only text row (skills, prompt slots): the shared editor without its toolbar. */

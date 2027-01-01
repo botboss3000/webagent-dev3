@@ -54,6 +54,18 @@ try{
    const wide=host.scrollWidth<=host.clientWidth;host.remove();return {closed,rows:2,said,wide};
   });
   assert.deepEqual(parts,{closed:0,rows:2,said:[40,'phonetrue','reset','later','remove'],wide:true});
+  // A list: one empty field, the next once it is filled, none past the most there can be, and room again after a removal.
+  const grown=await page.evaluate(async()=>{
+   const host=document.createElement('div');document.getElementById('host').after(host);const said=[];
+   const list=rowsModule.createListRow(rowsModule.createConfigList(host),{title:'Questions',each:'Question',max:3,maxLength:20,onSave:async v=>said.push(v)});
+   const fields=()=>[...list.control.querySelectorAll('input')],counts=[fields().length];
+   for(const text of ['one',' two ','three']){const at=fields().at(-1);at.focus();at.value=text;at.dispatchEvent(new Event('input',{bubbles:true}));at.blur();counts.push(fields().length);}
+   list.control.querySelector('button').click();counts.push(fields().length);
+   const out={counts,said,left:fields().map(one=>one.value),hidden:getComputedStyle(fields().at(-1).nextElementSibling).visibility,wide:host.scrollWidth<=host.clientWidth};host.remove();return out;
+  });
+  assert.deepEqual(grown,{counts:[1,2,3,3,3],said:[['one'],['one','two'],['one','two','three'],['two','three']],left:['two','three',''],hidden:'hidden',wide:true});
+  // The large text box has the fields' look.
+  assert.deepEqual(await page.locator('.rte').first().evaluate(box=>{const s=getComputedStyle(box),f=getComputedStyle(document.querySelector('[aria-label="Name"]'));return [s.borderTopWidth,s.borderTopLeftRadius,s.backgroundColor===f.backgroundColor];}),['0px','6px',true]);
   // The rows' fields: a filled box, no line around it, small corners; a dropdown's words, and its open list's, end at the right.
   const drawn=await page.evaluate(()=>['Mode','Name','Limit'].map(name=>{const s=getComputedStyle(document.querySelector('[aria-label="'+name+'"]'));return [s.borderTopColor,s.borderTopLeftRadius,s.backgroundColor!=='rgba(0, 0, 0, 0)'];}));
   assert.deepEqual(drawn,Array(3).fill(['rgba(0, 0, 0, 0)','6px',true]));

@@ -389,6 +389,15 @@ try{
   assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
   await save();
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
+  // The layouts and the two boxes stand on one row, inside the page, on a narrow phone too.
+  const size=page.viewportSize();
+  for(const width of touch?[320,360,412]:[size.width]){
+   await page.setViewportSize({width,height:size.height});
+   const tops=await page.locator('.cd-tops').evaluate(row=>{const at=row.getBoundingClientRect(),parts=[...row.querySelectorAll('.cd-view,.cd-screen-tick')].map(one=>one.getBoundingClientRect());
+    return {fits:parts.every(one=>one.left>=at.left-1&&one.right<=at.right+1),row:parts.every(one=>one.top<parts[0].bottom&&one.bottom>parts[0].top),apart:parts.every((one,i)=>!i||one.left>=parts[i-1].right-1)};});
+   assert.deepEqual(tops,{fits:true,row:true,apart:true},'one row at '+width);
+  }
+  await page.setViewportSize(size);
   // The Widget layout keeps the three buttons too.
   await page.locator('.cd-view[data-view="widget"]').click();
   await openPart('Header');

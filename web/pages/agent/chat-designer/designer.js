@@ -52,7 +52,7 @@ const SLIDE_CSS = '/web/components/shelf/shelf.css';
 const WINDOW_CSS = new URL('../../../chat/widget/window.css', import.meta.url).href;
 const VIEWS = [['desktop', 'Desktop'], ['mobile', 'Phone'], ['widget', 'Widget']];
 // What opens over the chat, and the box that shows it open in the sample.
-const SCREENS = [['sessions', 'Show session list'], ['options', 'Show chat options']];
+const SCREENS = [['sessions', 'Session shelf'], ['options', 'Chat options']];
 const COMPONENT_TITLES = {frame: 'Chat Card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your Messages',
   'bubble.agent': 'Agent Messages', composer: 'Message Box', controls: 'Message box controls', chips: 'Chips',
   'widget.window': 'Widget Window', 'widget.launcher': 'Widget Launcher', styles: 'Style'};

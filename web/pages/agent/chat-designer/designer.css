@@ -28,11 +28,12 @@
 
 /* The sample chat. */
 .cd-toolbar { display: grid; gap: 10px; }
-.cd-tops { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; }
-.cd-screen-ticks { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; }
-.cd-screen-tick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; font-weight: 600; color: var(--fg-2); cursor: pointer;
-  -webkit-tap-highlight-color: transparent; }
-.cd-screen-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+/* The layouts and what opens over the sample, always on one row. */
+.cd-tops { display: flex; align-items: center; justify-content: center; container: cd-tops / inline-size; }
+.cd-screen-ticks { display: flex; flex: none; gap: 14px; margin-left: 16px; }
+.cd-screen-tick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; font-weight: 600; line-height: 1.15; white-space: nowrap;
+  color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cd-screen-tick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 /* What the chat opens over itself, open in the sample: the session list or the Chat options panel over the dimmed chat. */
 .cd-screen { position: absolute; inset: 0; z-index: 60; overflow: hidden; border-radius: inherit; background: rgb(0 0 0 / .35); }
 .cd-screen .chat-shelf { position: absolute; inset: 0 0 0 auto; box-sizing: border-box; width: min(360px, 88%); }
@@ -40,9 +41,26 @@
 .cd-screen .popover { transition: none; position: absolute; width: 280px; max-width: calc(100% - 24px); overflow-y: auto; }
 .cd-screen .cd-screen-menu { position: relative; z-index: 2; width: 220px; max-height: none; margin: 4px 0 8px 28px; }
 .cd-screen-empty { margin: 0; padding: 12px; }
-.cd-views { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
+.cd-views { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
 .cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
   border-radius: var(--r-pill); cursor: pointer; }
+/* On a phone each box's name takes two short lines, so all five still fit beside each other. */
+@container cd-tops (max-width: 450px) {
+  .cd-view { padding-inline: 7px; }
+  .cd-screen-ticks { gap: 8px; margin-left: 8px; }
+  .cd-screen-tick { gap: 4px; }
+  .cd-screen-tick input { width: 14px; height: 14px; }
+  .cd-screen-tick span { width: min-content; white-space: normal; }
+}
+@container cd-tops (min-width: 346px) and (max-width: 450px) {
+  .cd-view { padding-inline: 8px; }
+  .cd-screen-ticks { gap: 12px; margin-left: 14px; }
+}
+@container cd-tops (max-width: 325px) {
+  .cd-view { padding-inline: 5px; }
+  .cd-view, .cd-screen-tick { font-size: 11px; }
+  .cd-screen-ticks { gap: 4px; margin-left: 4px; }
+}
 .cd-view[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
 /* The sample sits on the page as it is: no card, frame or corners of its own, so every corner and
    edge in view is the chat design's. The widget's window is the design's too (its radius is set
