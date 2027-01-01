@@ -575,10 +575,11 @@
       "evidence": [
         "job:9297af22"
       ],
-      "state": "active",
+      "state": "retired",
       "approved_by": "Shelf repairs",
       "approved_at": "2026-12-31",
-      "review_after": "2027-01-30"
+      "review_after": "2027-01-30",
+      "retired_reason": "The compiler already names each place that misses the new field."
     },
     {
       "id": "guest-access-own-agent",
@@ -604,7 +605,7 @@
     },
     {
       "id": "shelf-runs-in-three-places",
-      "hint": "Adding a control or action to the chat shelf? The same file also runs in the app's corner chat and in website widgets, where `request` is not the app's `api`. Decide for each place whether it belongs there, and test it there.",
+      "hint": "Adding a control, label or swipe to the chat shelf? The same file runs in the app's corner chat and in website widgets, where `request` is not the app's `api`: test each. Then run every test in web/chat/session/; several share its words.",
       "moments": [
         "edit"
       ],
@@ -615,7 +616,8 @@
       "tests": [],
       "errors": [],
       "evidence": [
-        "job:20ff9678"
+        "job:20ff9678",
+        "job:12dd02d5-a3d7-46f4-833a-3e8d67eb438f"
       ],
       "state": "active",
       "approved_by": "Shelf repairs",
@@ -1351,6 +1353,28 @@
       ],
       "state": "active",
       "approved_by": "Broker restart fixes",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "touchpad-steps-in-one-go",
+      "hint": "Testing a touchpad swipe on the shelf? Dispatch all its wheel events in one evaluate call: a pause over 120 ms ends the gesture, and a busy server makes such pauses between mouse.wheel calls. See gesture() in shelf-groups.browser.test.mjs.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "web/chat/session/*.browser.test.mjs"
+      ],
+      "tests": [
+        "web/chat/session/shelf-groups.browser.test.mjs"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:949ec68c-0b81-4b0d-bc93-9cf5682b329e"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
     }
