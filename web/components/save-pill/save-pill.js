@@ -116,7 +116,14 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
   });
   seen.observe(host);
   // Its layout width, so the slide's scaling doesn't count.
-  const width = new ResizeObserver(([{borderBoxSize}]) => slot.style.setProperty('--save-width', borderBoxSize[0].inlineSize + 'px'));
+  let saveWidth = 0, room = 0;
+  const width = new ResizeObserver(([{borderBoxSize}]) => {
+    saveWidth = borderBoxSize[0].inlineSize;
+    slot.style.setProperty('--save-width', saveWidth + 'px'); tighten();
+  });
+  // On a closed sheet's line with no room for both, Save stands alone: the level is back once the sheet opens or
+  // nothing waits. 46 is the level's padding, gap and caret there, 12 the margins around Save (save-pill.css).
+  const tighten = () => el.classList.toggle('is-tight', room > 0 && changes.length > 0 && !!level && levelName.scrollWidth + 46 + saveWidth + 12 > room);
   width.observe(split);
 
   function toggle(button, content, options) {
@@ -183,7 +190,7 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
       const name = level.levels.find((item) => item.id === level.value)?.name || level.value;
       levelName.textContent = name; levelButton.setAttribute('aria-label', (level.label || 'Member level to edit') + ': ' + name);
     }
-    el.classList.toggle('is-busy', busy);
+    el.classList.toggle('is-busy', busy); tighten();
     if (idle) { shown = 0; return; }     // the number stays while Save slides away
     const many = changes.length === 1 ? '1 unsaved change' : changes.length + ' unsaved changes';
     count.textContent = String(changes.length); title.textContent = many;
@@ -249,7 +256,8 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
     raise(on, right = 0, beside = 0) {
       el.style.setProperty('--save-pill-right', right + 'px');
       el.style.setProperty('--save-pill-max', beside + 'px');
-      el.classList.toggle('is-beside', on && beside > 0);
+      room = on ? beside : 0;
+      el.classList.toggle('is-beside', room > 0); tighten();
       if (gone || on === el.classList.contains('is-raised')) return;
       open?.popover.close();
       el.classList.toggle('is-raised', on);

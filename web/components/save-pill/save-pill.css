@@ -31,6 +31,8 @@ body:not(.light-mode) .save-pill { --pill-bg: color-mix(in oklab, var(--bg-elev)
 .save-pill.is-raised.is-beside { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: var(--save-pill-max); }
 .save-pill.is-beside .save-pill-level { padding: 0 11px 0 15px; }
 .save-pill.is-beside .save-pill-split { margin: 4px; }
+/* No room for both there: only Save. Kept in place, so its name can still be measured. */
+.save-pill.is-tight .save-pill-level { visibility: hidden; width: 0; padding: 0; overflow: hidden; }
 .save-pill[hidden] { display: none; }
 .save-pill.is-away { opacity: 0; transform: translateY(16px) scale(0.96); visibility: hidden; transition: opacity 0.2s ease, transform 0.28s ease-in, visibility 0s 0.28s; }
 /* The column the pill floats in is only positioned on narrow screens (shell.css). */

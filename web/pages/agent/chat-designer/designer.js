@@ -1936,14 +1936,23 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const box = page.getBoundingClientRect();
       return {left: Math.max(0, Math.round(box.left)), right: Math.max(0, Math.round(window.innerWidth - box.right))};
     }
+    // How wide the heading is on one line.
+    function headingWidth() {
+      const heading = panel.querySelector('.cd-heading');
+      if (!heading) return 0;
+      Object.assign(heading.style, {width: '0', whiteSpace: 'nowrap'});
+      const wide = heading.scrollWidth;
+      Object.assign(heading.style, {width: '', whiteSpace: ''});
+      return wide;
+    }
     function fit() { if (!sheet() && !panel.hidden) place(); }
     function place() {
       panel.classList.toggle('is-sheet', sheet());
       if (sheet()) {
         // The save pill floats over the sheet's foot; the last options scroll clear of it. Closed, it
-        // stands on the heading's line and leaves the heading 72 px at least.
+        // stands on the heading's line in what the whole heading leaves: 16 px before it and 28 after it.
         const {left, right} = column();
-        pill.raise(true, right, folded ? Math.max(160, window.innerWidth - left - right - 32 - 84) : 0);
+        pill.raise(true, right, folded ? Math.max(150, window.innerWidth - left - right - 44 - headingWidth()) : 0);
         panel.style.setProperty('--pill-room', pill.room() + 'px');
         panel.style.setProperty('--sheet-left', left + 'px');
         panel.style.setProperty('--sheet-right', right + 'px');

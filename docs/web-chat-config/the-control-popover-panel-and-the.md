@@ -157,7 +157,8 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   have there. It starts closed to
   its handle and heading, and closes to them with every pick, so the message box and the sample have the room; a tap or a
   swipe up on either opens it low, with a picked action's row in view. Closed it is one line tall (68 px), with the save pill
-  at the heading's right. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
+  at the heading's right; where the whole heading, the level and Save don't fit on that line, only Save shows there and the level
+  is back once the sheet opens or nothing waits. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; each tap on the handle
   takes the next height: closed, low, tall, and closed again. In a narrow page column on a wider screen the sheet keeps to that column, starts
