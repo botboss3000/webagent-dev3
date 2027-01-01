@@ -96,6 +96,8 @@ try{
    await page.evaluate(()=>document.activeElement.blur());};
   await fill('Allowed websites','https://example.com','google.com','dev.webagent.live','nonsense');
   assert.deepEqual(await group('Allowed websites').getByRole('textbox').evaluateAll(all=>all.map(one=>one.value)),['https://example.com','https://www.google.com','https://dev.webagent.live','nonsense']);
+  const right=button=>button.evaluate(one=>Math.round(one.getBoundingClientRect().right)),away=group('Allowed websites').getByRole('button',{name:'Remove this address'}).last();
+  assert.equal(await right(plus('Allowed websites')),await right(away),'the + stands under the remove buttons');
   await page.getByText('“nonsense” is not a web address, so it isn’t saved.').waitFor();
   await fill('Allowed websites','https://example.com','https://shop.example');
   for(const [text,why] of [['https://shop.example.evil.test/','The return page https://shop.example.evil.test/ is not on an allowed website.'],['https://shop.example/#a','The return page https://shop.example/#a can’t contain #.'],['https://shop.example/a https://shop.example/b','https://shop.example has more than one return page.']]){

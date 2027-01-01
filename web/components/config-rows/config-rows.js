@@ -332,9 +332,9 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
   }
   // The next address: the empty field there is, or a new one.
   const next = () => (fields().find(input => !input.value.trim()) || add().firstChild).focus();
-  const more = node('button', 'btn btn-icon cfr-address-add');
+  const more = node('button', 'btn btn-icon btn-quiet cfr-address-add');
   more.type = 'button';
-  more.innerHTML = icon('plus', 16);
+  more.innerHTML = icon('plus', 15);
   more.title = 'Add an address';
   more.setAttribute('aria-label', 'Add an address: ' + title);
   more.disabled = off;
