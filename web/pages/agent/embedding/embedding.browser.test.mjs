@@ -91,8 +91,12 @@ try{
   await page.evaluate(()=>{stub.embed={...stub.embed,revision:stub.embed.revision+1,config:{...stub.embed.config,new_guests_per_day:5}};});
   await card('Your website').getByRole('textbox',{name:'Allowed websites'}).fill('https://example.com\nhttps://shop.example');
   const pages=card('Your website').getByRole('textbox',{name:'Return pages'});
+  let listOpen=false;
   for(const [text,why] of [['https://shop.example.evil.test/','The return page https://shop.example.evil.test/ is not on an allowed website.'],['https://shop.example/#a','The return page https://shop.example/#a can’t contain #.'],['https://shop.example/a\nhttps://shop.example/b','https://shop.example has more than one return page.']]){
-   await pages.fill(text);await page.getByText(why).first().waitFor();
+   await pages.fill(text);
+   // The reason stands in the pill's list, which the first refusal opens; the list of the last Save may still be closing.
+   if(!listOpen){await page.locator('.save-pill-popover').waitFor({state:'detached'});await page.locator('.save-pill-more').click();listOpen=true;}
+   await page.getByText(why).first().waitFor();
   }
   assert.equal(await page.evaluate(()=>stub.puts.length),2,'a refused return page is not sent');
   await pages.fill('https://shop.example/help');

@@ -208,7 +208,7 @@ async function fits(page, what) {
 
 let browser;
 try {
-  browser = await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_EXECUTABLE} : {});
+  browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_EXECUTABLE || undefined});
   for (const viewport of [{width: 390, height: 844}, {width: 1280, height: 900}]) {
     const phone = viewport.width < 768;
     const label = phone ? 'phone' : 'desktop';

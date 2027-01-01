@@ -30,6 +30,9 @@ const PANEL_VARIANTS = [
   ['tool-approval-repeat', 'Tool approval: the same call again', approval({ repeat_of: 'earlier', repeat_warning: 'This call already ran. Running it again may write the file twice.', repeat_reason: 'The first result was cut off.' })],
   ['tool-approval-locked', 'Tool approval: someone else decides', approval({ can_decide: false, waiting_message: 'Waiting for Ann to decide' })],
   ['tool-approval-remote', 'Tool approval: a tool of a connected service', approval({ name: 'mcp_call_tool', arguments: { connection_id: 'calendar', tool: 'create_event' } })],
+  ['tool-approval-held', 'Tool approval: held by the safety check', approval({ guard_hold: true, guard: { line: 'Safety check: your last message did not ask for this.', can_save: true } })],
+  ['tool-approval-next', 'Tool approval: one more after an earlier one', approval({ new_intent_confirmation: true, separate_from: 'file_write' })],
+  ['tool-approval-asked', 'Tool approval: asked by a team member', approval({ asked_by: 'Cy asks for this in Ann’s chat.' })],
   ['automation-approval', 'Automation approval', approval({ name: 'automation_create', arguments: { title: 'Weekly report' }, automation_tools: [{ tool: 'message_send', purpose: 'Send the report', only: { to: 'ann@example.com' } }] })],
   ['messaging-approval', 'Agent message approval', approval({ name: 'message_session', messaging_binding: { source_title: 'Order 1042 delivery', target_title: 'Weekly report', target_agent_id: 'report-helper', delivery: 'when it is free' }, arguments: {} })],
   ['plan-approval', 'Plan approval', approval({ name: 'set_execution_mode', arguments: { mode: 'auto', plan: { title: 'Move the shop page', goal: 'The shop page opens in under a second.', criteria: 'The page opens in under a second.', notes: 'Nothing is deleted.', checklist: [{ label: 'Measure the page' }, { label: 'Shrink the pictures' }] } } })],
@@ -42,6 +45,14 @@ const PANEL_VARIANTS = [
     const { createRecoveryDetails } = await chatModule('core/recovery-details.js');
     ui.showRun({ run: { id: 'recovery', status: 'recovery', uncertain: true, pending: { id: 'call', call_id: 'call', name: 'file_write', arguments: { path: 'notes.md' }, interruption: { reason: 'timeout' } } },
       canControl: true, expanded: new Set(), renderRecovery: createRecoveryDetails, cancel: async () => {}, recover: async () => {} });
+  }],
+  ['sign-in', 'Sign in, on a website', async (ui, slot) => {
+    const { openWidgetSignIn } = await chatModule('core/sign-in-panel.js');
+    openWidgetSignIn({ querySelector: (selector) => (selector === '#chat-action-panel' ? slot : null) }, { agent: 'Shop helper', message: 'Your chats stay with your account.', signIn() {}, guest() {} });
+  }],
+  ['repository-notice', 'Repository status, for administrators', async (ui, slot) => {
+    const { repositoryNoticeRenderer } = await chatModule('core/administrator-notices.js');
+    repositoryNoticeRenderer({ querySelector: () => slot, ownerDocument: document })('Repository changed. Review before editing.');
   }],
   ['send-error', 'Message not sent', (ui) => ui.showSendError({ message: 'The model is unavailable. Try again in a moment.', retry: async () => {} })],
 ];

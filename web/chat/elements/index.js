@@ -7,9 +7,9 @@ import {readActivity,saveActivity,forgetActivity} from '../core/conversation-cac
 
 // UI preview captures: `/app?session_id=<id>&ui_sample=activity` replaces the session's activity with one
 // fixed sample group after its first message, so screenshots never depend on live work. Static text only;
-// no journal is read. The chat configurator's mock chat (chat/preview) uses the same sample.
+// no journal is read. A made-up chat (data-chat-preview: the chat configurator's, a Components page example) uses the
+// same sample; the real chats beside it never do.
 const sampleUrl=new URLSearchParams(location.search).get('ui_sample')==='activity';
-const sample=()=>sampleUrl||Boolean(document.querySelector('[data-chat-preview]'));
 const ok=output=>JSON.stringify({status:'success',output});
 const failed=output=>JSON.stringify({status:'error',output});
 const SAMPLE_EVENTS=[
@@ -57,6 +57,7 @@ let session=null, publicState=null, container=null, error='', enabled=false;
 let summaries=new Map(), requested=new Set(), cursor=null, timer=0, busy=false, pending=false, generation=0;
 let lastSeq=null, nextAllowed=0, runSignature=null, savedSignature='';
 const nodes=new Map(), clusters=new Map();
+const sample=()=>sampleUrl||Boolean(container?.closest('[data-chat-preview]'));
 let ellipsis=null;
 // Load each element-owned stylesheet once across session changes.
 function styles() {

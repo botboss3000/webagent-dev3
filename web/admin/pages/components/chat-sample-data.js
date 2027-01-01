@@ -95,3 +95,37 @@ export async function detailsOf(mountDetails, sessionId) {
   await new Promise((resolve) => setTimeout(resolve, 50));
   return details;
 }
+
+// The messages of the message cards, by look.
+const ago = (seconds) => Math.floor(Date.now() / 1000) - seconds;
+const said = (role, content, more = {}) => ({ id: `sample-${role}`, seq: 1, role, content, created_at: ago(300), ...more });
+const LONG_REPLY = '**Your order is on its way.**\n\nIt left the warehouse this morning:\n\n- two shirts\n- one scarf\n\nThe tracking code is `AB-1042`.';
+
+export const USER_LOOKS = {
+  plain: () => [said('user', 'Can you check my order?')],
+  long: () => [said('user', Array.from({ length: 14 }, (_, line) => `Line ${line + 1} of a long message.`).join('\n'))],
+  other: () => [said('user', 'I can take this one.', { author_id: 'bo', author_name: 'Bo' })],
+  staff: () => [said('user', 'Hello, this is the shop.', { author_id: 'cy', author_name: 'Cy', author_staff: true })],
+  withdrawn: () => [said('user', 'Never mind.', { withdrawn: true })],
+};
+export const AGENT_LOOKS = {
+  plain: () => [said('assistant', LONG_REPLY)],
+  after_stop: () => [said('assistant', 'I had already sent the letter.', { message_kind: 'after_stop' })],
+  agent_message: () => [said('assistant', 'The report is ready.', { role: 'agent', message_kind: 'agent_message', author_name: 'Report helper' })],
+  not_reviewed: () => [said('assistant', 'We open at nine.', { not_reviewed: true })],
+};
+export const NOTICE_LOOKS = {
+  background: () => [said('agent', '', { message_kind: 'agent_message', platform_notice: { notices: [
+    { source: 'sub_agent', title: 'Read the invoices', status: 'completed', reply: 'All twelve are paid.' },
+    { source: 'build', title: 'Shop page', status: 'failed', reason: 'A test failed', reply: '' },
+    { source: 'tool', title: 'Weekly export', status: 'slow', reply: '' },
+  ] } })],
+  stopped: () => [said('notice', { status: 'stopped' })],
+  failed: () => [said('notice', { status: 'failed', error: 'The model did not answer' }, { run_id: 'run' })],
+  resumable: () => [said('notice', { status: 'paused', guidance: 'It goes on by itself in a few minutes.', waits: true, can_stop: true, resumable: true }, { run_id: 'run' })],
+  audit: () => [said('notice', { kind: 'audit', text: 'The build passed its audit. One label could be clearer.' })],
+  system: () => [said('system', 'Ann joined the chat')],
+};
+
+/** Every made-up message the cards can show; chat-kinds.test.mjs compares their kinds with the chat's own list. */
+export const sampleMessages = () => [USER_LOOKS, AGENT_LOOKS, NOTICE_LOOKS].flatMap((looks) => Object.values(looks).flatMap((make) => make()));

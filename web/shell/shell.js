@@ -173,9 +173,10 @@ function placeDrawer() {
 }
 
 /* The view whose corners the drawers open inside: the chat card the chat view (or, at tablet
-   widths, the chat page in the content body) is showing, else the content panel. */
+   widths, the chat page in the content body) is showing, else the content panel. A Components page
+   example is no chat to open in. */
 function drawerFrame() {
-  const chat = document.querySelector('#chat-view .chat-surface') || document.querySelector('#page-body .chat-surface');
+  const chat = document.querySelector('#chat-view .chat-surface') || document.querySelector('#page-body .chat-surface:not([data-chat-preview] *)');
   if (chat?.getClientRects().length) return chat;
   return document.getElementById('content');
 }

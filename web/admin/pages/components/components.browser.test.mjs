@@ -206,6 +206,28 @@ test('the Components page opens each category as its own subpage', async () => {
       })));
       assert.deepEqual(chatSamples.filter((sample) => /needs the running chat/.test(sample.text)).map((sample) => sample.id), [], `every chat sample draws at ${width}px`);
 
+      // The samples leave the app around them alone: text in a sample's message box does not hide the app's own
+      // corner button, and a dragged sample button stays in its card.
+      const launcherCard = page.locator('.spl-detail-body .gallery-card[data-component="launcher"]');
+      const sampleButton = launcherCard.locator('.wa-launcher-main');
+      await sampleButton.scrollIntoViewIfNeeded();
+      const at = await sampleButton.boundingBox();
+      await page.mouse.move(at.x + 20, at.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 20, at.y - 120, { steps: 4 });
+      await page.mouse.up();
+      assert.deepEqual(await page.evaluate(() => {
+        const button = Object.assign(document.createElement('div'), { className: 'wa-chat-launcher' });
+        document.body.append(button);
+        const field = document.querySelector('[data-chat-preview] .composer-input[placeholder]');
+        const had = field.value;
+        field.value = 'A draft';
+        const seen = getComputedStyle(button).visibility;
+        field.value = had;
+        button.remove();
+        return { seen, saved: Object.keys(localStorage).filter((key) => /launcher.*position/.test(key)) };
+      }), { seen: 'visible', saved: [] }, `the samples change nothing outside their cards at ${width}px`);
+
       // A chat part offers the Chat designer's settings for it: one changes the sample, Reset undoes it.
       await page.waitForFunction(() => [...document.querySelectorAll('.spl-detail-body .gallery-card .g-part-settings')].length >= 20);
       const bubbleCard = page.locator('.spl-detail-body .gallery-card[data-component="bubble-user"]');
@@ -335,8 +357,9 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.deepEqual(panels.map((panel) => panel.id), [
         'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site',
         'tool-approval', 'tool-approval-remember', 'tool-approval-repeat', 'tool-approval-locked', 'tool-approval-remote',
+        'tool-approval-held', 'tool-approval-next', 'tool-approval-asked',
         'automation-approval', 'messaging-approval', 'plan-approval', 'auto-mode-approval', 'auto-mode-confirm', 'issue-report',
-        'run-waiting', 'run-recovery', 'send-error',
+        'run-waiting', 'run-recovery', 'sign-in', 'repository-notice', 'send-error',
         'review-checking', 'review-refused', 'review-refused-own', 'review-failed',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
         'activity', 'help-ask', 'outside-held', 'context-remedy', 'activity-group', 'activity-group-open', 'mini-transcript',
