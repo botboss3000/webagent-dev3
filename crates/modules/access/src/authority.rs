@@ -256,7 +256,13 @@ pub const AGENT_CHANGE_TOOLS: &[&str] = &[
 
 /// Tools that write only what the chat itself shows: its task list, reply buttons and the page the
 /// caller is on. They run for staff in somebody else's chat without a question to its owner.
-pub const CHAT_ONLY_TOOLS: &[&str] = &["offer_choices", "set_app_view", "task_list_write"];
+pub const CHAT_ONLY_TOOLS: &[&str] = &[
+    "offer_choices",
+    // Opens a panel that only the asking editor sees and answers; the answer decides.
+    "request_site",
+    "set_app_view",
+    "task_list_write",
+];
 
 /// [`LiveAccess::not_here`] of a person who joined a chat and sees all of it.
 pub const NOT_FOR_JOINED: &[&[&str]] = &[OWNER_ONLY_TOOLS];

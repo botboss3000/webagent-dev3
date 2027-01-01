@@ -43,11 +43,12 @@ async function unpack(data, name) {
  * hears that the app itself no longer lets this person browse here; `log(text)` keeps a line.
  * `mayVisit(url, from)` resolves null for a visit that must not be sent, else { frame }: whether it is for
  * a part of a page; `from` is the address that redirected to it. `chats()` lists the chats whose sites
- * count, for the server's own check, and `onNotAllowed()` hears that it refused a visit. In the chat on a
+ * count, for the server's own check, and `onNotAllowed()` hears that it refused a visit. `onAsk(url)` hears every
+ * address before it is asked for. In the chat on a
  * website `signIn` is { token, renew(used) }: that chat's sign-in, sent as a header and never in an address,
  * and how to get the next one ('' for none). Without it the app's cookie and CSRF token are used.
  */
-export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => ({ frame: false }), chats = () => [], onNotAllowed = () => {}, signIn = null }) {
+export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => ({ frame: false }), chats = () => [], onNotAllowed = () => {}, onAsk = () => {}, signIn = null }) {
   let token = signIn?.token ?? '';
   let reading = null;
   let quietUntil = 0;
@@ -130,15 +131,17 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
       throw new TypeError(problem);
     };
     init.signal?.throwIfAborted();
-    let more = {};
+    // The server holds a visitor's every request to the lists, those of these chats too.
+    let more = { chats: chats() };
     if (visit) {
       const from = redirects.get(bare(url));
       redirects.delete(bare(url));
       // "No content" leaves the page that is showing.
       const may = await mayVisit(url, from);
       if (!may) return new Response(null, { status: 204 });
-      more = { frame: may.frame, chats: chats() };
+      more.frame = may.frame;
     }
+    onAsk(url);
     const about = encoder.encode(JSON.stringify({ method, url, headers, encodings: ENCODINGS, ...more }));
     const packet = new Uint8Array(4 + about.length + body.length);
     new DataView(packet.buffer).setUint32(0, about.length);
@@ -154,7 +157,7 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
     if (!answer.ok) fail(answer.status === 429 ? 'limit' : 'refused');
     const start = 4 + new DataView(bytes.buffer).getUint32(0);
     const meta = JSON.parse(decoder.decode(bytes.subarray(4, start)));
-    if (meta.error === 'not_allowed') onNotAllowed();
+    if (visit && meta.error === 'not_allowed') onNotAllowed();
     if (meta.error) fail(meta.error);
     let data = bytes.subarray(start);
     const packed = meta.headers.filter(([name]) => name === 'content-encoding').map(([, value]) => value.trim().toLowerCase()).join(',');
@@ -204,7 +207,8 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
 
     async #open(url, protocols, origin, cookie) {
       const name = names.get(hostOf(origin)) || lastName;
-      const answer = await send(SOCKET, 'application/json', JSON.stringify({ url, origin, cookie: cookie ?? '', agent: name }));
+      onAsk(url);
+      const answer = await send(SOCKET, 'application/json', JSON.stringify({ url, origin, cookie: cookie ?? '', agent: name, chats: chats() }));
       if (!answer.ok) throw new Error('refused (' + answer.status + ')');
       const { ticket } = await answer.json();
       if (this.#ended) return;

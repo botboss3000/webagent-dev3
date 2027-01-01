@@ -9,6 +9,7 @@ import { chatNames } from './chat-names.js';
 import { ask as askApp } from './door.js';
 import { chatOf, forgetLinks, readLink, setChat, want } from './page-link.js';
 import { keep, readKept } from './store.js';
+import { nowHere } from './visitor.js';
 
 /** How long a question to the person stays; the server waits two minutes for a result. */
 const ASK_MS = 90_000;
@@ -133,12 +134,13 @@ function followLinks(userId, agents, openLink, signal) {
 }
 
 /**
- * Starts it for the signed-in person; `agents()` lists their agents as the shell knows them. A website's chat
+ * Starts it for the signed-in person or a visitor (`userId` is visitor.js `keptAs`); `agents()` lists their agents as the shell knows them. A website's chat
  * (web/embed/browser.js) has no Browser page and may be closed or change its person: it gives `website`, with
  * `visible()`, whether the person sees the chat, and `asks(chat)`, which hears that the agent asks them something.
  * Returns { session(surface, session), runs(surface, runs), end() }: `end` stops everything of this person.
  */
 export function linkAgentBrowser({ userId, agents, website = null }) {
+  void nowHere(userId);
   const mine = new AbortController();
   const { signal } = mine;
   const life = { signal, asks: website?.asks ?? (() => {}) };

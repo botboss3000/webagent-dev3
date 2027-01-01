@@ -16,5 +16,5 @@ Send `site` (a host such as `example.com`; it covers its subdomains) and a one-s
 The panel offers Allow for this agent (saved to the agent's list for every user), Allow for
 me (this conversation, or all my conversations with this agent, for 1, 8 or 24 hours; it then
 expires) and Dismiss. Allow for me opens the site in the server browser and the one inside the app, never in the
-person's own browser; say so when the agent uses the own browser (Browser setting Own or Both). Every request is recorded in the action log. Never ask again for a site
+person's own browser; say so when the agent uses the own browser (Browser setting Own or Both). In a chat with a visitor, This conversation also opens the site for the visitor, in this chat only; the visitor does not see the panel. Every request is recorded in the action log. Never ask again for a site
 the user dismissed; after a grant expires, ask again only when the user's request needs it.

@@ -97,6 +97,7 @@ the visitor is signed in when the call returns; no second sign-in is needed. Age
 not copied by the upgrade: access records re-evaluate against the agent's own policy and the new
 role, which is why the account generation rotates and old guest sessions end. In chats of other people the
 person joined as a guest, the "(guest)" mark stays until they join that chat again.
+What the browser inside the app kept for the guest on this device is deleted ([browser-visitors.md](browser-visitors.md)).
 
 ## Signing in instead of signing up
 

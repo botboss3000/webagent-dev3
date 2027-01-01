@@ -13,13 +13,14 @@ browser, the person's own browser with the extension, and the Browser page insid
 
 | Setting | Key | Means |
 | --- | --- | --- |
-| Browser | `browser` | The browser the agent works in. **Server** is a private browser on the server. **Own** is the browser of the person in the chat, through the extension; automations, outside agents and visitors never use it, and signing in, `browser_test` and `browser_record` do not work there. **Both** (server or own): a chat has no browser until the agent or the person picks one in Chat options. **Browser page** works while the person has the app, or its chat on a website, open, for the same people as Own; it reads, clicks and types only. |
+| Browser | `browser` | The browser the agent works in. **Server** is a private browser on the server. **Own** is the browser of the person in the chat, through the extension; automations, outside agents and visitors never use it, and signing in, `browser_test` and `browser_record` do not work there. **Both** (server or own): a chat has no browser until the agent or the person picks one in Chat options. **Browser page** works while the person has the app, or its chat on a website, open, for the same people as Own and for visitors when sites are listed ([browser-visitors.md](browser-visitors.md)); it reads, clicks and types only. |
 | Sign in to this app | `sign_in_app` | The server browser opens this app signed in as the person chatting, with only their permissions. It also needs `config/browser/browser-pages.json` to allow it, the app's address among the allowed sites, and an agent of the person's own or the app's. Settings, Administrator, Builds and Host Admin pages stay closed. |
-| Unrestricted | `unrestricted` | Off by default. On: any public website opens. Allowed sites is then hidden in the settings; what it holds is kept. |
+| Unrestricted | `unrestricted` | Off by default. On: any public website opens. Allowed sites is then hidden in the settings, except with Browser page, where visitors still keep to it; what it holds is kept. |
 | Allowed sites | `allow_sites` | Hosts separated by commas or new lines, in any letters: `bücher.example` is kept as `xn--bcher-kva.example`, the form addresses have. Each covers its subdomains. An empty list opens nothing, the app itself included. |
+| Helper addresses | `helper_sites` | Only with Browser page: addresses that supply files to the listed sites when a visitor browses; never opened as a page. Exactly the name written, or `*.name` for its subdomains too. |
 | Blocked sites | `block_sites` | Written the same way. Never opens, whatever else is allowed. |
 
-A setting's `hidden_when: { "other_key": value }` in an ability's file hides its row while the other setting has that value
+A setting's `hidden_when: { "other_key": value }` in an ability's file hides its row while the other setting has that value (or one of a list of values)
 (`buildManifestSettings` in `web/pages/agent/abilities/administrator.js`). It works for every ability.
 
 ## What stays closed when Unrestricted is on
@@ -46,6 +47,7 @@ extension's (`siteAllowed`) and the page's (`siteProblem`). Nobody can type it: 
 
 ## The person on the Browser page
 
+This is for people with an account; for visitors the server checks every address, files included ([browser-visitors.md](browser-visitors.md)).
 The same sites hold for the person's own browsing there, blocked ones included.
 
 | The agent | The address bar | New tab (+) |

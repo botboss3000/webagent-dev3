@@ -2,7 +2,8 @@
 //! this browser"). The run leaves each call for one person and one agent; an open page of the app
 //! waits here for the next one, takes it, does it in its own browser and sends the result. Only
 //! a page that is signed in as that person, with that agent, sees it.
-use crate::{admitted, agent_of, Caller};
+use crate::limiter::{waits, Counts};
+use crate::{admitted, Caller};
 use axum::extract::Extension;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::Json;
@@ -11,6 +12,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use webagent_access::browser_choice::{effective, Browser};
 use webagent_app_state::App;
+use webagent_browser::limits::Limits;
 use webagent_browser::{open, page as rules, stale, POLL_SECS};
 use webagent_host_core::{now, ApiError};
 use webagent_store_host::store::StoreExt;
@@ -77,8 +79,20 @@ pub(crate) async fn wait(
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let user = admitted(&app, &headers).await?;
-    let agent = agent_of(&headers)?;
+    let asker = admitted(&app, &headers).await?;
+    let _place = if asker.visitor {
+        let waiting = Counts::waiting(&asker.user, &asker.owner, &Limits::live().visitors.each);
+        let Some(place) = waits().place(&waiting, false) else {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many windows wait for the agent at once".into(),
+            ));
+        };
+        Some(place)
+    } else {
+        None
+    };
+    let (user, agent) = (asker.user, asker.agent.as_str());
     text(&input, "page", 64)?;
     if !in_use(&app, agent).await? {
         return Ok(Json(json!({"off":true})));
@@ -112,8 +126,8 @@ pub(crate) async fn ack(
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let user = admitted(&app, &headers).await?;
-    let agent = agent_of(&headers)?;
+    let asker = admitted(&app, &headers).await?;
+    let (user, agent) = (asker.user, asker.agent.as_str());
     let (page, id) = (text(&input, "page", 64)?, text(&input, "id", 64)?);
     let key = format!("{}{id}", rules::calls(&user, agent));
     let _guard = app.gate.lock().await;
@@ -159,8 +173,8 @@ pub(crate) async fn result(
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let user = admitted(&app, &headers).await?;
-    let agent = agent_of(&headers)?;
+    let asker = admitted(&app, &headers).await?;
+    let (user, agent) = (asker.user, asker.agent.as_str());
     let (page, id) = (text(&input, "page", 64)?, text(&input, "id", 64)?);
     if serde_json::to_vec(&input["output"]).map_or(0, |bytes| bytes.len()) > MAX_RESULT {
         return Err(ApiError(

@@ -48,6 +48,9 @@
   border-radius: 10px;
   background: transparent;
 }
+.ab-rows.ab-rows > .list-row[hidden] {
+  display: none;
+}
 .ab-rows.ab-rows > .list-row:not(:has(> .ab-row-icon)) {
   --tile: 0px;
 }
@@ -933,4 +936,36 @@ body.light-mode .ac-state-flag[data-tone="request"] {
 }
 .ab-prompts-title + .ab-prompts-note {
   padding-top: 2px;
+}
+
+/* What a site asks for (web/pages/agent/abilities/browser-needs.js). */
+.browser-needs-found {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 0 4px 10px;
+}
+.browser-needs-found[hidden] {
+  display: none;
+}
+.browser-needs-host {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 32px;
+  padding: 6px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.browser-needs-warning {
+  display: block;
+  font-size: 12px;
+  color: var(--warning);
+}
+@media (pointer: coarse) {
+  .browser-needs-host {
+    min-height: 44px;
+    align-items: center;
+  }
 }

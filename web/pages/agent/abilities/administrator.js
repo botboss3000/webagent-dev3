@@ -123,12 +123,13 @@ function buildManifestSettings({ ability, data, request, scope, levelId, status 
     check: all => declared.some(item => (item.type === 'number' || item.type === 'range')
       && Number.isInteger(item.step ?? 1) && !Number.isInteger(all[item.key]))
       ? 'Use a whole number within each setting\'s range.' : '' });
-  // `hidden_when: { key: value }`: a setting that means nothing while those others hold these values.
+  // `hidden_when: { key: value }`: a setting that means nothing while those others hold these values; a
+  // list of values means any of them.
   // What it holds is kept and still saved.
   const rows = new Map();
   const showRows = () => {
     for (const { hidden_when: when, key } of declared) {
-      if (when) rows.get(key).hidden = Object.entries(when).every(([other, its]) => values[other] === its);
+      if (when) rows.get(key).hidden = Object.entries(when).every(([other, its]) => [its].flat().includes(values[other]));
     }
   };
   const added = (item, made) => { rows.set(item.key, made.row); return markable(made, ability, item.key); };
@@ -142,7 +143,9 @@ function buildManifestSettings({ ability, data, request, scope, levelId, status 
         options: (item.options || []).map(choice => [choice.value, choice.label]) })).getValue();
     } else if (item.type === 'text') {
       values[item.key] = String(value(item) ?? '');
-      added(item, createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 }));
+      const made = added(item, createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 }));
+      // Another part of the page (browser-needs.js) adds to the text, as if it had been typed here.
+      if (enabled) made.row._write = async text => { await saves(text); made.setValue(text); };
     } else {
       values[item.key] = added(item, createNumberRow(panel, { ...options, value: value(item), min: item.min, max: item.max,
         step: item.step || 1 })).getValue();

@@ -78,7 +78,7 @@ export function siteRequest(snapshot,identity){
   if(!request||request.destination!=='site_allow'||request.actor_id!==identity?.user_id)return null;
   if(typeof request.request_id!=='string'||!/^[a-f0-9]{64}$/.test(request.request_id))return null;
   if(typeof request.host!=='string'||!/^[a-z0-9.-]{1,253}$/.test(request.host))return null;
-  return {requestId:request.request_id,host:request.host,reason:typeof request.reason==='string'?request.reason.slice(0,300):''};
+  return {requestId:request.request_id,host:request.host,reason:typeof request.reason==='string'?request.reason.slice(0,300):'',...(request.visitors_too===true?{visitorsToo:true}:{})};
 }
 
 export function createAppViewDispatcher(){

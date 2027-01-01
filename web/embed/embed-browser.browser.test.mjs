@@ -47,7 +47,9 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
   let site = null;
   const asked = []; // every request of the browser: { path, address, bearer, agent, body }
   const work = { waiting: [], results: [] };
-  const signs = { made: 0, good: '', who, refuse: false };
+  // Every sign-in given out stays good, as on the server, until a test takes them back by setting `good`.
+  const given = new Set();
+  const signs = { made: 0, newest: '', get good() { return this.newest; }, set good(value) { given.clear(); this.newest = value; }, who, refuse: false };
   const loaded = [];
   const api = ({ method, at, url }) => {
     if (at.endsWith('/descriptor')) return [200, descriptor(size)];
@@ -55,7 +57,7 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
     if (at.endsWith('/resume')) {
       if (signs.down) return [503, { error: 'Later' }];
       if (signs.refuse) return [401, { error: 'Authentication required' }];
-      signs.good = `sign-in-${++signs.made}`;
+      given.add(signs.newest = `sign-in-${++signs.made}`);
       return [200, { token: signs.good, resume_token: 'returning', expires_at: Date.now() / 1000 + 3600, browser: signs.who.browser, user: { user_id: signs.who.user, is_guest: signs.who.guest } }];
     }
     if (at.endsWith('/main-chat/open')) return [200, {}];
@@ -97,7 +99,7 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
         asked.push({ path, address: request.url(), bearer, agent: headers['x-browser-agent'], cookie: headers.cookie, body: sent });
         if (signs.drop === path) { signs.drop = ''; return route.abort('connectionreset').catch(() => {}); }
         const json = (value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) }).catch(() => {});
-        if (bearer !== signs.good) return json({ error: 'Authentication required' }, 401);
+        if (!given.has(bearer)) return json({ error: 'Authentication required' }, 401);
         if (path === 'rules') return json({ unrestricted: true, sites: [], blocked: [] });
         if (path === 'work/result') work.results.push(sent);
         if (path !== 'work') return json({});
@@ -105,8 +107,8 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
         return json({ call: work.waiting.shift() ?? null });
       });
       await page.goto(`http://127.0.0.1:${site.address().port}/`);
-    } }, async (given) => {
-    const { page, press } = given;
+    } }, async (tools) => {
+    const { page, press } = tools;
     const frame = page.frameLocator('iframe');
     await frame.locator('#chat-panel[data-session="s1"] .bubble-row').first().waitFor({ state: 'attached' });
     const launch = async () => { await press(page.locator('.wa-launcher-main')); await frame.locator('.composer-input').waitFor(); };
@@ -115,7 +117,7 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
     const call = async (id, args) => { const before = work.results.length; work.waiting.push({ id, session: 's1', args, sites: [], blocked: [] }); await until(() => work.results.length > before, `a result for ${id}`); return work.results.at(-1); };
     const shot = async (label) => { if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/widget-browser-${label}-${width}.png` }); } };
     try {
-      await body({ ...given, frame, launch, options, until, call, shot, asked, work, signs, loaded, card: frame.locator('.chat-browser-card'), stage: frame.locator('.chat-browser-stage') });
+      await body({ ...tools, frame, launch, options, until, call, shot, asked, work, signs, loaded, card: frame.locator('.chat-browser-card'), stage: frame.locator('.chat-browser-stage') });
       // Whatever happened: the sign-in was in no address, no cookie went along, and every request named the chat's agent.
       for (const { address, cookie, agent, path } of asked) {
         assert.doesNotMatch(address, /sign-in-/, 'no sign-in in an address');
@@ -196,7 +198,7 @@ for (const width of [360, 1280]) {
   });
 }
 
-test('visitors have nothing of it, and nothing of it is loaded for them', async () => {
+test('visitors without it have nothing of it, and nothing of it is loaded for them', async () => {
   await onWebsite({ who: { user: 'gus', guest: true, browser: false } }, async ({ page, frame, launch, options, asked, loaded, card }) => {
     await launch();
     await page.waitForTimeout(700);
@@ -206,6 +208,45 @@ test('visitors have nothing of it, and nothing of it is loaded for them', async 
     await options();
     await frame.locator('.chat-options-row').first().waitFor();
     assert.equal(await frame.locator('.chat-options-row', { hasText: 'Browser' }).count(), 0);
+  });
+});
+
+const keptHere = (frame) => frame.locator('body').evaluate(() => new Promise((done) => {
+  const open = indexedDB.open('agent-browser', 1);
+  open.onupgradeneeded = () => { open.result.createObjectStore('keys'); open.result.createObjectStore('browsers'); };
+  open.onsuccess = () => { const all = open.result.transaction('browsers').objectStore('browsers').getAllKeys(); all.onsuccess = () => { open.result.close(); done(all.result); }; };
+}));
+
+test('a visitor whose agent has it browses too, and nothing of theirs stays for whoever comes next', async () => {
+  await onWebsite({ who: { user: 'v1', guest: true, browser: true } }, async ({ page, frame, launch, call, asked, card, until, signs }) => {
+    await launch();
+    await call('c1', SHOP);
+    await card.waitFor();
+    assert.ok(asked.some(({ path }) => path === 'hop'));
+    await page.waitForTimeout(300);
+    const own = await keptHere(frame);
+    assert.ok(own.length && own.every((key) => key.startsWith('["visitor:v1"')), own.join(' '));
+    // An account in the same chat window, also one made out of the visitor's own.
+    signs.who = { user: 'v1', guest: false, browser: true };
+    await page.reload();
+    const before = asked.length;
+    await until(() => asked.slice(before).some(({ path }) => path === 'work'), 'the next one is here');
+    const left = async () => (await keptHere(frame)).filter((key) => key.includes('visitor:'));
+    for (let i = 0; i < 20 && (await left()).length; i++) await page.waitForTimeout(250);
+    assert.deepEqual(await left(), []);
+  });
+});
+
+test('a visitor who cannot come back leaves nothing', async () => {
+  await onWebsite({ who: { user: 'v1', guest: true, browser: true } }, async ({ page, frame, launch, call, signs }) => {
+    await launch();
+    await call('c1', SHOP);
+    await page.waitForTimeout(300);
+    assert.ok((await keptHere(frame)).length);
+    signs.refuse = true;
+    signs.good = 'none';
+    for (let i = 0; i < 40 && (await keptHere(frame)).length; i++) await page.waitForTimeout(250);
+    assert.deepEqual(await keptHere(frame), []);
   });
 });
 

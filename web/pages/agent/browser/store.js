@@ -1,6 +1,8 @@
 // The cookies and website data of each person's browser with each agent, kept on this device only
 // (docs/browser-page.md). They are encrypted with a key the browser never lets a script read out.
 
+import { mayKeep } from './visitor.js';
+
 const MAX_BYTES = 20e6;
 const wait = (request) => new Promise((done, fail) => {
   request.onsuccess = () => done(request.result);
@@ -52,6 +54,7 @@ export async function readKept(id) {
 
 /** Keeps `state` for `id`; a device that keeps nothing starts afresh next time. */
 export async function keep(id, state) {
+  if (!mayKeep(id)) return;
   if (!await keeps()) { meanwhile.set(id, state); return; }
   try {
     const { table, key } = await open();
@@ -59,17 +62,18 @@ export async function keep(id, state) {
     if (plain.length > MAX_BYTES) return;
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: label(id) }, key, plain);
+    if (!mayKeep(id)) return; // the visitor left meanwhile
     await wait(table('browsers', 'readwrite').put({ iv, data, at: Date.now() }, id));
   } catch { /* nothing is kept on this device */ }
 }
 
-/** Forgets everything whose id starts with `start` and that was kept before `before`. */
-export async function forgetAll(start, before = Infinity) {
-  if (before === Infinity) for (const id of meanwhile.keys()) if (id.startsWith(start)) meanwhile.delete(id);
+/** Forgets everything whose id starts with `start`, that was kept before `before` and that `also` agrees to. */
+export async function forgetAll(start, before = Infinity, also = () => true) {
+  if (before === Infinity) for (const id of meanwhile.keys()) if (id.startsWith(start) && also(id)) meanwhile.delete(id);
   try {
     const { table } = await open();
     for (const id of await wait(table('browsers').getAllKeys())) {
-      if (!id.startsWith(start)) continue;
+      if (!id.startsWith(start) || !also(id)) continue;
       const { at = 0 } = await wait(table('browsers').get(id)) ?? {};
       if (at < before) await wait(table('browsers', 'readwrite').delete(id));
     }

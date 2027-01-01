@@ -35,6 +35,8 @@ let active = null;
 let chatNow = '';
 /** Where the person may go with this agent (sites.js), for the chat they are in. */
 let rules = NOWHERE;
+/** The addresses asked for, while this browser finds out what a site needs (needs.js); otherwise null. */
+let asked = null;
 
 // ── Files a website offers: the page stays, the file waits here until the person saves it. ──
 const files = [];
@@ -69,6 +71,7 @@ async function start(message) {
   paper = canvas.getContext('2d', { alpha: false });
   view = message.view;
   ({ rules } = message);
+  if (message.needs) asked = new Set();
   if (message.website) signIn = { token: message.token, renew: askToken };
   const [modules, fonts] = await Promise.all([
     Promise.all(WASM.map(async (name) => [name, await WebAssembly.compileStreaming(load(name))])),
@@ -87,6 +90,7 @@ async function start(message) {
     mayVisit: agent.mayVisit,
     chats: () => [...new Set([chatNow, ...tabs.map((entry) => entry.chat)])].filter(Boolean),
     onNotAllowed: () => post('outdated'),
+    onAsk: (url) => { if (asked) asked.add(hostOf(url)); },
   });
   browser = await createTinyBrowser({
     instantiate,
@@ -621,6 +625,8 @@ const commands = {
     const got = active.tab.evaluate(SELECTION, { timeoutMs: 500 });
     return typeof got === 'string' ? got.slice(0, 1e6) : '';
   },
+  /** needs.js: every address asked for since the start. */
+  asked: () => [...asked ?? []],
   ping: () => true,
 };
 

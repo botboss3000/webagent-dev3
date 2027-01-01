@@ -77,6 +77,9 @@ pub(crate) fn client() -> Option<&'static reqwest::Client> {
     CLIENT.as_ref()
 }
 
+/// The longest name a website can have.
+const MAX_NAME: usize = 253;
+
 /// Whether `url` may be asked for at all: http or https on its usual port, by name or by a public
 /// IPv4 address, and never this app (`own`, its hosts). A name's addresses are checked when it is
 /// looked up; an address written as numbers is never looked up, so it is checked here.
@@ -89,6 +92,10 @@ pub(crate) fn allowed(url: &reqwest::Url, own: &[String]) -> bool {
     };
     if let Ok(address) = host.parse::<std::net::Ipv4Addr>() {
         return egress::public(address.into());
+    }
+    // Measured as the limiter keeps it: only the one dot a full name may end with is left out.
+    if host.strip_suffix('.').unwrap_or(host).len() > MAX_NAME {
+        return false;
     }
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     !host.starts_with('[') && !own.contains(&host)
@@ -128,6 +135,17 @@ mod tests {
         ] {
             assert!(!ok(url), "{url}");
         }
+    }
+
+    #[test]
+    fn a_name_longer_than_any_website_has_is_refused() {
+        let ok = |name: String| allowed(&format!("https://{name}/").parse().unwrap(), &[]);
+        let long = "a.".repeat(126) + "b";
+        assert_eq!(long.len(), 253);
+        assert!(ok(long.clone()) && ok(long.clone() + "."));
+        assert!(!ok(long + "b"));
+        assert!(!ok("a.".repeat(100_000) + "b"));
+        assert!(!ok("x".to_owned() + &".".repeat(100_000)));
     }
 
     #[test]

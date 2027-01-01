@@ -5,7 +5,8 @@ edition = "2021"
 publish = false
 
 # What the browser on an agent's Browser page needs from the server (docs/browser-page.md): one
-# request to a public website at a time, live connections, and the engine's own files.
+# request to a public website at a time, live connections, and the engine's own files. The two chat
+# crates say who is in a chat: a site approved there counts for its visitor.
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -23,8 +24,10 @@ uuid = { version = "1", features = ["v4"] }
 webagent-access = { path = "../../access" }
 webagent-access-host-storage = { path = "../../access/host-storage" }
 webagent-accounts = { path = "../../accounts" }
+webagent-app-chat-access = { path = "../../chat/access" }
 webagent-app-state = { path = "../../../app-state" }
 webagent-browser = { path = ".." }
+webagent-chat-host-storage = { path = "../../chat/host-storage" }
 webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }
 webagent-platform = { path = "../../../platform" }

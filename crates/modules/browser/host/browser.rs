@@ -1798,24 +1798,44 @@ async fn once_sites(store: &Store, sid: &str, agent: &str) -> Result<Vec<String>
 /// Remember `site` for `seconds` (at most a day) in the record under `key`, dropping expired
 /// grants and keeping the newest [`rules::ONCE_SITES_MAX`].
 async fn grant_site(store: &Store, key: &str, site: &str, seconds: u64) -> Result<u64> {
+    grant_site_by(store, key, site, seconds, None).await
+}
+
+/// [`grant_site`], by somebody other than the record's owner when `by` names them.
+async fn grant_site_by(
+    store: &Store,
+    key: &str,
+    site: &str,
+    seconds: u64,
+    by: Option<&str>,
+) -> Result<u64> {
     let at = now();
     let expires = at + seconds.clamp(3600, SITE_GRANT_MAX_SECS);
-    let mut grants: Vec<(String, u64)> = rules::grants::live(store.get(key).await?, at)
+    let mut grants: Vec<rules::grants::Grant> = rules::grants::given(store.get(key).await?, at)
         .into_iter()
-        .filter(|(host, expires)| host != site && *expires != u64::MAX)
+        .filter(|grant| {
+            (grant.host != site || grant.by.as_deref() != by) && grant.expires != u64::MAX
+        })
         .collect();
-    grants.push((site.to_owned(), expires));
+    grants.push(rules::grants::Grant {
+        host: site.to_owned(),
+        expires,
+        by: by.map(str::to_owned),
+    });
     let skip = grants.len().saturating_sub(rules::ONCE_SITES_MAX);
     let grants: Vec<Value> = grants[skip..]
         .iter()
-        .map(|(host, expires)| json!({"host": host, "expires_at": expires}))
+        .map(|grant| match &grant.by {
+            Some(by) => json!({"host": grant.host, "expires_at": grant.expires, "by": by}),
+            None => json!({"host": grant.host, "expires_at": grant.expires}),
+        })
         .collect();
     store.put(key, &json!({"grants": grants})).await?;
     Ok(expires)
 }
 
 /// Ask the user to allow a site for Browser Control: an agent editor gets the Allow site panel
-/// in this conversation; anyone else is told the owner must add it. The agent never edits the
+/// in this conversation, also in one of somebody else that they joined; anyone else is told the owner must add it. The agent never edits the
 /// list itself.
 async fn request_site(
     app: &App,
@@ -1850,6 +1870,11 @@ async fn request_site(
     let agent = host.session_agent_id(call.sid).await?;
     let mut allow = list("allow_sites");
     allow.extend(once_sites(&store, call.sid, &agent).await?);
+    if visits_by_list(&app.store, &user, &agent, &visibility).await? {
+        allow = page_sites(app, call.sid, &user, &agent, &visibility)
+            .await?
+            .allow;
+    }
     let any = any_site(&app.store, &user, &agent, &visibility).await?;
     let allow = asked_against(allow, &site, any);
     let reply = |state: &str, message: String| {
@@ -1870,10 +1895,12 @@ async fn request_site(
     if !may_edit_sites(&store, &user, &agent).await? {
         return reply("owner_needed", format!("Only the agent's owner or an administrator can allow sites. Ask the user to have the owner add {site} under Browser Control, Allowed sites."));
     }
-    // The panel is the chat owner's, so another person of a shared chat could never answer it.
-    if host.store().current_user_id() != user {
-        return reply("owner_needed", format!("This chat belongs to someone else, so it cannot show the Allow site panel. Ask the user to allow {site} in a chat of their own with this agent, or under Browser Control, Allowed sites."));
-    }
+    // A site allowed in a chat or for the agent also opens for visitors there. Said also while none
+    // is listed: the first one gives them the browser.
+    let for_visitors =
+        access::browser_choice::effective(&visibility) == access::browser_choice::Browser::Page;
+    // In somebody else's chat (staff who joined a visitor's) the panel shows only to the person who
+    // may answer it: `actor_id` keeps it from everybody else in the chat, its owner included.
     let request_id = digest(&json!([call.sid, call.run_id, call.pending_id]));
     let _guard = host.gate().lock().await;
     let panel = json!({
@@ -1885,6 +1912,7 @@ async fn request_site(
         "run_id": call.run_id,
         "host": site,
         "reason": reason,
+        "visitors_too": for_visitors,
         "created_at": now(),
     });
     webagent_person_requests::open_panel(host.store(), call.sid, &panel).await?;
@@ -1956,6 +1984,22 @@ pub(crate) struct SiteDecision {
     hours: Option<u64>,
 }
 
+/// The store with the panels of chat `sid`: `actor`'s own, or the chat owner's when `actor` is in
+/// that chat now; `None` when they are not.
+async fn panel_store(app: &App, actor: &str, sid: &str) -> Result<Option<Store>> {
+    use webagent_chat_host_storage::shared_chat::SharedChatStore;
+    let own = app.store.for_user(actor).await?;
+    let Some((owner, agent, _)) = own.shared_standing(sid, actor).await? else {
+        return Ok(Some(own));
+    };
+    if owner == actor {
+        return Ok(Some(own));
+    }
+    let store = app.store.for_user(&owner).await?;
+    let access = crate::shared_chat::live_access(&store, actor, sid, &agent).await?;
+    Ok(access.admitted().then_some(store))
+}
+
 /// Answer the open Allow site panel; only the agent's editors may allow, as `request_site` checked.
 pub(crate) async fn decide_site(
     State(app): State<App>,
@@ -1972,7 +2016,10 @@ pub(crate) async fn decide_site(
         ));
     }
     let closed = || ApiError(StatusCode::CONFLICT, "Site request already closed".into());
-    let store = app.store.for_user(&actor).await?;
+    let own = app.store.for_user(&actor).await?;
+    let store = panel_store(&app, &actor, &body.session)
+        .await?
+        .ok_or_else(closed)?;
     let key = format!("core_ui:{}", body.session);
     let saved = store.module_state(&key).await?;
     let state = &saved["state"];
@@ -1992,7 +2039,7 @@ pub(crate) async fn decide_site(
             json!({"allowed": true, "saved": added, "site": site})
         }
         "once" | "remember" => {
-            if !may_edit_sites(&store, &actor, &agent).await? {
+            if !may_edit_sites(&own, &actor, &agent).await? {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
                     "Only the agent's owner or an administrator can allow sites".into(),
@@ -2016,7 +2063,12 @@ pub(crate) async fn decide_site(
             } else {
                 rules::grants::chat_key(&body.session)
             };
-            let expires = grant_site(&store, &key, &site, hours * 3600).await?;
+            let expires = grant_site(&own, &key, &site, hours * 3600).await?;
+            // For the visitor whose chat this is: in the chat's own record, under the name of the
+            // person who allowed it (`webagent_browser_relay::visitor_sites`).
+            if scope == "chat" && store.current_user_id() != actor {
+                grant_site_by(&store, &key, &site, hours * 3600, Some(&actor)).await?;
+            }
             json!({"allowed": true, "remembered": scope, "expires_at": expires, "site": site})
         }
         "dismiss" => json!({"dismissed": true}),
@@ -2511,6 +2563,21 @@ async fn page_action(
 /// What a call gets when no page of the person's app took it.
 const PAGE_CLOSED: &str = "The browser inside the app runs on the person's own device and no open page of the app answered, so nothing was done. Ask them to keep the app open in their web browser, at this chat or at this agent's Browser page, then try again.";
 
+/// Whether `user` browses inside the app as a visitor, who has the owner's lists and nothing else.
+async fn visits_by_list(
+    store: &Store,
+    user: &str,
+    agent: &str,
+    visibility: &Value,
+) -> Result<bool> {
+    use access::browser_choice::{effective, Browser};
+    if effective(visibility) != Browser::Page {
+        return Ok(false);
+    }
+    let access = store.live_access(user, agent).await?;
+    Ok(access.principal.role == webagent_access::Role::Guest)
+}
+
 /// The websites the agent may use in the browser inside the app for this chat.
 async fn page_sites(
     app: &App,
@@ -2519,6 +2586,15 @@ async fn page_sites(
     agent: &str,
     visibility: &Value,
 ) -> Result<rules::OwnSites> {
+    if visits_by_list(&app.store, user, agent, visibility).await? {
+        let lists = webagent_browser_relay::visitor_sites(&app.store, user, agent, &[sid]).await?;
+        // The call goes to the visitor's own device: the owner's other blocked sites stay unsaid.
+        return Ok(rules::OwnSites {
+            block: lists.blocked_within(),
+            refused: Vec::new(),
+            allow: lists.sites.allow,
+        });
+    }
     let store = app.store.for_user(user).await?;
     Ok(rules::page::sites(
         &visibility["settings"][rules::SERVER_ABILITY],

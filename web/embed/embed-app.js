@@ -144,6 +144,7 @@ async function resume() {
       for (const key of RESUME_KEYS) if (readKey(key) === token) writeKey(key, '');
     }
   }
+  if (!RESUME_KEYS.some(readKey)) browser.nobody();
   return false;
 }
 
@@ -254,7 +255,7 @@ const transport = {
   welcome: descriptor.welcome || null,
   starterRow: true,
 };
-// The browser in this chat, for a signed-in person whose level has it (docs/browser-page.md).
+// The browser in this chat, for a person whose level has it (docs/browser-page.md).
 const browser = createWidgetBrowser({
   root, agentId, request, transport, meta: descriptor.agent,
   signIn: () => (credential && Date.now() / 1000 < expires ? { token: credential, userId: identity.user_id } : null),
@@ -433,7 +434,7 @@ function adopt(value) {
   credential = value.token;
   expires = value.expires_at;
   identity = { ...value.user, is_admin: false };
-  void browser.person(identity.user_id, value.browser === true);
+  void browser.person(identity.user_id, value.browser === true, identity.is_guest === true);
 }
 
 // The files the chat is drawn from now: the public ones are a visitor's.

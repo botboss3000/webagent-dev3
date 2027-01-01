@@ -54,7 +54,7 @@ permission; elsewhere "deny" means a person refusing a request (an approval deci
 
 **Staff in somebody else's chat.** In a run that staff of the agent asked for in a chat they joined, a tool that changes something (its
 definition is no read, or `record` `ledger_guarded`; one without a definition counts as changing) becomes Ask where it would be Allow, and the
-chat's owner decides. Tools that write only what the chat shows (`CHAT_ONLY_TOOLS`: `task_list_write`, `offer_choices`, `set_app_view`)
+chat's owner decides. Tools that write only what the chat shows (`CHAT_ONLY_TOOLS`: `task_list_write`, `offer_choices`, `set_app_view`, and `request_site`, whose panel only the asking editor sees and answers)
 keep their permission. This is `LiveAccess::staff_in_chat` (`crates/modules/access/src/authority.rs`), set by the chat's `live_access`
 and also when it cannot be told whose chat a call belongs to; it only narrows. The approval covers that call and nothing an automation
 does later ([shared-conversations.md](shared-conversations.md), "What staff may do in somebody else's chat").

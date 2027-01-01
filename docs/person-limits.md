@@ -132,6 +132,9 @@ the owner's plan sets `visitor_daily_turns`, that ceiling replaces the guest acc
 an administrator's agent, the guest's own account limit stays. Registered members always keep
 their own account limits as well.
 
+What visitors load in the browser inside the app counts against the agent's owner in the same way, in megabytes a day
+([browser-visitors.md](browser-visitors.md), "Limits").
+
 ## Guest limits
 
 The settings below are in `config/access/policy.json` and on Administrator → User policy

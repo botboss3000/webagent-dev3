@@ -36,6 +36,100 @@ impl Default for PageLimits {
 
 const MEGABYTE: u64 = 1024 * 1024;
 
+/// What several visitors may load together: from one client address, with one agent, or all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedLimits {
+    pub requests_per_second: u32,
+    pub live_connections: usize,
+    pub bytes_per_day: u64,
+}
+
+impl SharedLimits {
+    const fn of(requests_per_second: u32, live_connections: usize, megabytes: u64) -> Self {
+        Self {
+            requests_per_second,
+            live_connections,
+            bytes_per_day: megabytes * MEGABYTE,
+        }
+    }
+
+    fn parse(value: &Value) -> Result<Self> {
+        only(
+            value,
+            &[
+                "requests_per_second",
+                "live_connections",
+                "megabytes_per_day",
+            ],
+        )?;
+        let number = |key, max| bounded(value, key, 1, max);
+        Ok(Self::of(
+            u32::try_from(number("requests_per_second", 5000)?)?,
+            usize::try_from(number("live_connections", 250)?)?,
+            number("megabytes_per_day", 10_000_000)?,
+        ))
+    }
+}
+
+/// The same browser for people without an account (docs/browser-visitors.md): tighter for each,
+/// and together too, since anybody can become a new visitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VisitorLimits {
+    pub each: PageLimits,
+    pub address: SharedLimits,
+    pub agent: SharedLimits,
+    pub all: SharedLimits,
+    /// The visitors of all agents of one owner, who pays for them.
+    pub owner_bytes_per_day: u64,
+}
+
+impl Default for VisitorLimits {
+    fn default() -> Self {
+        Self {
+            each: PageLimits {
+                requests_burst: 200,
+                requests_per_second: 10,
+                site_burst: 120,
+                site_per_second: 6,
+                live_connections: 3,
+                bytes_per_day: 200 * MEGABYTE,
+            },
+            address: SharedLimits::of(20, 8, 600),
+            agent: SharedLimits::of(60, 40, 5_000),
+            all: SharedLimits::of(150, 120, 20_000),
+            owner_bytes_per_day: 10_000 * MEGABYTE,
+        }
+    }
+}
+
+impl VisitorLimits {
+    fn parse(value: &Value) -> Result<Self> {
+        only(
+            value,
+            &["each", "address", "agent", "all", "owner_megabytes_per_day"],
+        )?;
+        Ok(Self {
+            each: PageLimits::parse(&value["each"])?,
+            address: SharedLimits::parse(&value["address"])?,
+            agent: SharedLimits::parse(&value["agent"])?,
+            all: SharedLimits::parse(&value["all"])?,
+            owner_bytes_per_day: bounded(value, "owner_megabytes_per_day", 1, 10_000_000)?
+                * MEGABYTE,
+        })
+    }
+}
+
+/// Refuses anything but an object with keys of `keys`.
+fn only(value: &Value, keys: &[&str]) -> Result<()> {
+    let known = value
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| keys.contains(&key.as_str())));
+    if !known {
+        bail!("Unknown browser page limit");
+    }
+    Ok(())
+}
+
 impl PageLimits {
     fn parse(value: &Value) -> Result<Self> {
         const KEYS: [&str; 6] = [
@@ -46,12 +140,7 @@ impl PageLimits {
             "live_connections",
             "megabytes_per_day",
         ];
-        if !value
-            .as_object()
-            .is_some_and(|object| object.keys().all(|key| KEYS.contains(&key.as_str())))
-        {
-            bail!("Unknown browser page limit");
-        }
+        only(value, &KEYS)?;
         let number = |key, max| -> Result<u32> { Ok(u32::try_from(bounded(value, key, 1, max)?)?) };
         Ok(Self {
             requests_burst: number("requests_burst", 5000)?,
@@ -77,6 +166,7 @@ pub struct Limits {
     /// told to update.
     pub min_extension_version: (u32, u32, u32),
     pub page: PageLimits,
+    pub visitors: VisitorLimits,
 }
 
 impl Default for Limits {
@@ -90,6 +180,7 @@ impl Default for Limits {
             max_wait_seconds: 600,
             min_extension_version: (0, 2, 0),
             page: PageLimits::default(),
+            visitors: VisitorLimits::default(),
         }
     }
 }
@@ -111,7 +202,7 @@ impl Limits {
         let Some(object) = value.as_object() else {
             bail!("Browser limits must be an object");
         };
-        const KEYS: [&str; 9] = [
+        const KEYS: [&str; 10] = [
             "_instructions",
             "schema_version",
             "max_running_per_app",
@@ -121,6 +212,7 @@ impl Limits {
             "max_wait_seconds",
             "min_extension_version",
             "page",
+            "visitors",
         ];
         if object.keys().any(|key| !KEYS.contains(&key.as_str())) {
             bail!("Unknown browser limit");
@@ -146,6 +238,10 @@ impl Limits {
             None => PageLimits::default(),
             Some(page) => PageLimits::parse(page)?,
         };
+        let visitors = match value.get("visitors") {
+            None => VisitorLimits::default(),
+            Some(visitors) => VisitorLimits::parse(visitors)?,
+        };
         Ok(Self {
             per_app: usize::try_from(per_app)?,
             per_user: usize::try_from(per_user)?,
@@ -154,6 +250,7 @@ impl Limits {
             max_wait_seconds,
             min_extension_version,
             page,
+            visitors,
         })
     }
 
@@ -207,6 +304,22 @@ mod tests {
             page.replace(":9", ":0"),
             page.replace("site_burst", "sites"),
             r#""page":3"#.to_owned(),
+        ] {
+            assert!(Limits::parse(format!("{base},{wrong}}}").as_bytes()).is_err());
+        }
+        let shared = r#"{"requests_per_second":3,"live_connections":2,"megabytes_per_day":1}"#;
+        let each = page.replace("\"page\":", "\"each\":");
+        let visitors = format!(
+            r#""visitors":{{{each},"address":{shared},"agent":{shared},"all":{shared},"owner_megabytes_per_day":9}}"#
+        );
+        let read = Limits::parse(format!("{base},{visitors}}}").as_bytes()).unwrap();
+        assert_eq!(read.visitors.each.site_burst, 7);
+        assert_eq!(read.visitors.address, SharedLimits::of(3, 2, 1));
+        assert_eq!(read.visitors.owner_bytes_per_day, 9 * MEGABYTE);
+        for wrong in [
+            visitors.replace("\"address\"", "\"adress\""),
+            visitors.replace(":3", ":0"),
+            visitors.replace(",\"owner_megabytes_per_day\":9", ""),
         ] {
             assert!(Limits::parse(format!("{base},{wrong}}}").as_bytes()).is_err());
         }

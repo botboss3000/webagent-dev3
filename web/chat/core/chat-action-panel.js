@@ -392,6 +392,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const reach=group('Allow for me in','site-reach',[['chat','this chat'],['agent','all my chats with this agent']]);
     const span=group('For','site-hours',[['1','1 hour'],['8','8 hours'],['24','24 hours']]);
     pickers.append(reach,span);
+    if(detail.visitorsToo){const too=document.createElement('p');too.className='chat-action-message';too.textContent='“This chat” and “Allow for this agent” also open it for people without an account who have the browser: those in this chat, or all visitors of the agent.';pickers.append(too);}
     const picked=set=>(set.inputs.find(input=>input.checked)||set.inputs[0]).value;
     body.append(pickers,status);
     const decide=decision=>async()=>{

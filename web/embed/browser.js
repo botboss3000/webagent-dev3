@@ -1,5 +1,6 @@
-// The browser of a person signed in to the chat on a website (docs/browser-page.md, "In a website's chat"):
-// starts it for them and stops it when they leave. Nothing of it is loaded for anybody else, and the website's
+// The browser of a person in the chat on a website (docs/browser-page.md, "In a website's chat"), also of a visitor
+// where the agent's owner gives it to visitors (docs/browser-visitors.md): starts it for them and stops it when
+// they leave. Nothing of it is loaded for anybody else, and the website's
 // page hears no address, title or picture of it.
 import { setDoor } from '../pages/agent/browser/door.js';
 
@@ -8,6 +9,13 @@ const STYLES = ['card/card.css', 'list/list.css'].map((name) => new URL('../comp
 
 const RETRY_MS = 5000;
 
+/** Nobody has the browser here now: what it kept for a visitor goes. Loads a file only when there is something. */
+function forgetVisitor() {
+  let kept = null;
+  try { kept = localStorage.getItem('agent-browser-visitor'); } catch { /* nothing is kept here */ }
+  if (kept) void import('../pages/agent/browser/visitor.js').then(({ nowHere }) => nowHere('')).catch((error) => console.warn('browser:', error?.message));
+}
+
 /**
  * `root` is the chat, `agentId` its one agent. `signIn()` gives the present { token, userId }, or null when there is
  * none that still counts; `renew()` makes a new one; `lost()` tells whether nobody can be signed in again without the
@@ -15,7 +23,7 @@ const RETRY_MS = 5000;
  * tells whether the person sees the chat and `asks(chat)` hears that the agent asks them something.
  */
 export function createWidgetBrowser({ root, agentId, signIn, renew, lost, request, transport, meta, openChat, visible, asks }) {
-  /** Whose browser it is: { userId, link }. */
+  /** Whose browser it is: { userId, guest, link }. */
   let now = null;
   let runs = [];
   let again = 0;
@@ -33,7 +41,7 @@ export function createWidgetBrowser({ root, agentId, signIn, renew, lost, reques
       const its = good() || (await renew(), good());
       if (now !== whose) return '';
       if (its?.userId === whose.userId) return its.token;
-      if (its || lost()) end();
+      if (its || lost()) { end(); if (!its) forgetVisitor(); }
       return '';
     },
   });
@@ -46,17 +54,18 @@ export function createWidgetBrowser({ root, agentId, signIn, renew, lost, reques
   }
 
   return {
-    /** Somebody signed in or was renewed: `has` tells whether they have the browser here. */
-    async person(userId, has) {
-      if (has && now?.userId === userId) return;
+    /** Somebody signed in or was renewed: `has` tells whether they have the browser here, `guest` that they are a visitor. */
+    async person(userId, has, guest) {
+      // The same account can have become a person's own: their browser starts afresh.
+      if (has && now?.userId === userId && now.guest === guest) return;
       end();
-      if (!has || !userId) return;
-      const mine = now = { userId, link: null };
+      if (!has || !userId) { forgetVisitor(); return; }
+      const mine = now = { userId, guest, link: null };
       for (const href of STYLES) if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
       try {
-        const { linkAgentBrowser } = await import('../pages/agent/browser/agent-link.js');
+        const [{ linkAgentBrowser }, { keptAs }] = await Promise.all([import('../pages/agent/browser/agent-link.js'), import('../pages/agent/browser/visitor.js')]);
         if (now !== mine) return;
-        mine.link = linkAgentBrowser({ userId, agents: () => [{ id: agentId, browserControl: true }], website: { visible, asks } });
+        mine.link = linkAgentBrowser({ userId: keptAs(userId, guest), agents: () => [{ id: agentId, browserControl: true }], website: { visible, asks } });
         // The chat may have opened while this was loading.
         if (!root.dataset.session) return;
         mine.link.session(root, { id: root.dataset.session, agent_id: agentId });
@@ -66,11 +75,13 @@ export function createWidgetBrowser({ root, agentId, signIn, renew, lost, reques
         if (now !== mine) return;
         now = null;
         // A dropped connection, for example: once more in a while, unless somebody else came or this one left.
-        again = setTimeout(() => { void this.person(userId, has); }, RETRY_MS);
+        again = setTimeout(() => { void this.person(userId, has, guest); }, RETRY_MS);
       }
     },
     /** The chat's runs, as last heard. */
     runs(items) { runs = items; },
     end,
+    /** Nobody is here, and the last visitor cannot come back. */
+    nobody() { end(); forgetVisitor(); },
   };
 }

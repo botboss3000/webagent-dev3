@@ -32,6 +32,7 @@ import { installLayoutDebug } from './layout-debug.js';
 import { paintNotificationCount, startNotificationCount } from './notification-count.js';
 import { createAgentNav } from './agent-nav.js';
 import { linkAgentBrowser } from '../pages/agent/browser/agent-link.js';
+import { keptAs, nowHere } from '../pages/agent/browser/visitor.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -1201,7 +1202,14 @@ async function boot() {
     await loadAgentSidebar(state.agents, agentColor);
   }
   // The agent's browser on this page (docs/browser-page.md) hears the chats, so it starts before they mount.
-  if (!signedOut && state.me?.user_id && state.me.role !== 'guest') linkAgentBrowser({ userId: state.me.user_id, agents: () => state.agents });
+  const startBrowser = () => linkAgentBrowser({ userId: keptAs(state.me.user_id, state.me.role === 'guest'), agents: () => state.agents });
+  let agentBrowser = !signedOut && state.me?.user_id ? startBrowser() : null;
+  /** What a signed-out visitor's chat said before their first message made them a guest: chat → { session, runs }. */
+  const heard = new Map();
+  if (signedOut) {
+    void nowHere('');
+    for (const what of ['session', 'runs']) document.addEventListener('chat:' + what, ({ target, detail }) => { if (!agentBrowser) heard.set(target, { ...heard.get(target), [what]: detail[what] }); });
+  }
   // The chat column is the same for members and visitors; a visitor's first send signs in as a guest.
   // It mounts while the first page renders; the curtain lifts once both are drawn.
   const chatColumn = chatShellConfig.then(mountChatColumn);
@@ -1242,6 +1250,13 @@ async function boot() {
     if (roleHost) roleHost.textContent = 'Guest account';
     renderNav();
     startNotificationCount(state.me);
+    if (agentBrowser || !state.me?.user_id) return;
+    agentBrowser = startBrowser();
+    for (const [chat, { session, runs }] of heard) {
+      if (session) agentBrowser.session(chat, session);
+      if (runs) agentBrowser.runs(chat, runs);
+    }
+    heard.clear();
   });
 
   // The content shell renders its own header: sidebar button left, chat button right.

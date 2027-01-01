@@ -10,7 +10,7 @@ Agents → an agent → Browser (next to Artifacts) is a browser that runs insid
 extension is needed, and no browser runs on the server for it. The engine is
 [tinybrowser](https://www.npmjs.com/package/@tinybrowser/wasm) (WebAssembly, MIT licence).
 
-Everybody who has Browser Control with the agent sees the page. Visitors do not. The person can always use it. In a chat on
+Everybody who has Browser Control with the agent sees the page, visitors only where the agent lists sites for them ([browser-visitors.md](browser-visitors.md)). The person can always use it. In a chat on
 a website the same people have the browser in the chat, without the page ([In a website's chat](#in-a-websites-chat)). The
 agent works in it when Browser Control's Browser setting is **Browser page** (`page`); with another choice its tools drive the server browser
 or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)).
@@ -49,9 +49,9 @@ All are under `/api/v3`.
 | `GET /browser/page/engine/{name}` | The engine's WebAssembly files and fonts. |
 
 Every `hop` and every ticket names the agent in `x-browser-agent`, and the access is read again each time: a signed-in
-person (not a visitor, an outside agent or another credential; the chat on a website has its own rule, below) who may use the agent and has Browser Control there.
+person (not an outside agent or another credential; visitors and the chat on a website have their own rules) who may use the agent and has Browser Control there.
 The `POST` routes need the request token; the live connection needs the app's own `Origin` and the ticket's person.
-A connection that is already open is not checked again; it ends with the page, or after 10 minutes without traffic.
+A connection that is already open is checked again every 15 seconds; otherwise it ends with the page, or after 10 minutes without traffic.
 
 ## The agent in this browser
 
@@ -70,7 +70,7 @@ checked like a `hop`:
   for the chat in the last 2 minutes goes first, since it has its tabs; then the one with the chat on screen; the others after 2 to 5 seconds (`offered_to`).
 - Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
   never used instead. A taken call without a result after two minutes is reported as uncertain.
-- For whom: a signed-in person in their own chat. Automations, webhooks, messages between agents, outside agents and visitors never use it.
+- For whom: a signed-in person in their own chat. A visitor only with listed sites. Automations, webhooks, messages between agents and outside agents never use it.
 - Actions: `browser_read` tabs, open, navigate, read, scroll, close and `browser_input` click, type, press. A read lists the page as text with
   a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`.
 - Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
@@ -120,11 +120,12 @@ A chat shows the browser of its agent itself, on every screen size, for an agent
 ### In a website's chat
 
 The chat of the widget ([chat-widget.md](chat-widget.md)) has the card, the opened browser, Point and Chat options → Browser for a person who
-connected their account and has Browser Control with the agent at their member level for the website. The answer that signs the widget in says so (`browser`,
-in `src/api/embed.rs`). A visitor, or a person without it, gets nothing of it, and none of its files are loaded for them. The engine is loaded with the first call or press that needs it.
+connected their account and has Browser Control with the agent at their member level for the website, and for a visitor where the agent
+gives it to visitors ([browser-visitors.md](browser-visitors.md)). The answer that signs the widget in says so (`browser`,
+in `src/api/embed.rs`). Anybody without it gets nothing of it, and none of its files are loaded for them. The engine is loaded with the first call or press that needs it.
 
-- **Which routes**: `hop`, `rules`, `socket`, `work`, `work/ack`, `work/result` and `engine`, for the widget's own agent only. The server refuses a
-  visitor, another agent, another website, an expired or withdrawn sign-in and an outside agent, each time.
+- **Which routes**: `hop`, `rules`, `socket`, `work`, `work/ack`, `work/result` and `engine`, for the widget's own agent only. The server refuses a visitor
+  without it, another agent, another website, an expired or withdrawn sign-in and an outside agent, each time.
 - **The sign-in** goes in the `Authorization` header, never in an address. When it has run out the chat gets the next one and the request is sent once more. A live connection
   cannot carry a header, so its ticket alone admits it, once and within 15 seconds, from the app's own `Origin`; the person's access is read again then.
 - **No Browser page there**: the button that leads to it is missing, and a link to the page in a message opens it over the conversation.
@@ -190,7 +191,8 @@ With **Point** in the bar the person chooses something on the website and writes
 ## Limits
 
 `page` in `config/browser/browser-limits.json` (read live) holds, for one person: requests at once and per second, the
-same for each website, live connections, and megabytes a day. A little over the pace waits up to 8 seconds, further over
+same for each website, live connections, and megabytes a day; `visitors` holds the tighter ones of visitors
+([browser-visitors.md](browser-visitors.md)). A little over the pace waits up to 8 seconds, further over
 is refused, so a heavy page loads slower and no website sees a flood from the server's address. Fixed in the code: 48
 requests at once for one person and 384 for everybody, 256 live connections for everybody. The page itself sends at most
 24 at once and lets the rest wait their turn. The counts are kept in memory, so a restart starts them afresh.
@@ -218,7 +220,7 @@ A website that blocks the worker for 20 seconds is ended and the browser starts 
 
 Cookies and website data are kept only on the device, encrypted, separately for each person and agent (`store.js`,
 IndexedDB `agent-browser`). The key is one the browser does not let scripts read out. They stay after signing out, and
-only the same person sees them again. The addresses, titles and small pictures of the open tabs are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
+only the same person sees them again; a visitor's are deleted when somebody else uses the app there. The addresses, titles and small pictures of the open tabs are kept in the same way. **Clear browsing data** on the page deletes them, the tabs kept for other app windows too. A private window keeps
 nothing. Downloaded files wait in the worker, at most 20 and 100 MB, until the person saves them or the browser ends.
 
 ## Page policy

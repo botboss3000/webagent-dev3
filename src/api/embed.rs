@@ -2335,7 +2335,8 @@ mod tests {
         );
     }
     /// Somebody signed in to the chat on a website has the browser with that chat's agent. A
-    /// visitor, another agent, another website, an expired sign-in and an outside agent have not.
+    /// visitor (no site is listed here), another agent, another website, an expired sign-in and an
+    /// outside agent have not.
     #[tokio::test]
     async fn the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent() {
         use tower::ServiceExt;
@@ -2546,6 +2547,74 @@ mod tests {
         assert_eq!(connect(LIVE, &late, page, "").await, StatusCode::FORBIDDEN);
         let (status, _) = call(&signed_in, "POST", "rules", own, session).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    /// A website's visitor has the browser where the owner gave it to visitors and listed a site,
+    /// and only with the chat's own agent on the chat's own website.
+    #[tokio::test]
+    async fn a_websites_visitor_browses_only_what_the_owner_listed() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        crate::runtime_tests::grant_everywhere(&app, "browser_control").await;
+        let list = |sites: &'static str| {
+            let app = app.clone();
+            async move {
+                let store = app.store.for_agent("shared_default").await.unwrap();
+                let mut saved = store.agent_abilities_for("shared_default").await.unwrap();
+                let revision = saved["revision"].as_u64().unwrap();
+                saved["settings"]["browser_control"] =
+                    json!({"browser":"page","unrestricted":true,"allow_sites":sites});
+                store.save_agent_abilities(&saved, revision).await.unwrap();
+            }
+        };
+        let come = || async {
+            let page = Json(json!({"origin":"https://example.com"}));
+            let agent = Path("shared_default".into());
+            guest(State(app.clone()), agent, None, widget_page(), page)
+                .await
+                .unwrap()
+                .0
+        };
+        assert_eq!(come().await["browser"], false, "no site is listed");
+        list("shop.invalid").await;
+        let visitor = come().await;
+        assert_eq!(visitor["browser"], true);
+        let token = visitor["token"].as_str().unwrap().to_owned();
+        let user = visitor["user"]["user_id"].as_str().unwrap().to_owned();
+        let revision = allowed(&app, "shared_default", "https://example.com")
+            .await
+            .unwrap()["revision"]
+            .clone();
+        let generation = app.store.account_by_id(&user).await.unwrap().unwrap();
+        let elsewhere = format!("{}{}", uuid(), uuid());
+        let key = format!("embed:credential:{}", digest(&json!(elsewhere)));
+        let doc = json!({"id":"c","credential_key":key,"agent_id":"shared_default",
+            "origin":"https://other.example","revision":revision,"user_id":user,
+            "generation":generation["generation"],"expires":now()+3600});
+        app.store.put(&key, &doc).await.unwrap();
+        let ask = |token: String, agent: &'static str, path: &'static str| {
+            use tower::ServiceExt;
+            let body = json!({"session":"","url":"wss://other.invalid/"});
+            let request = Request::post(format!("/api/v3/browser/page/{path}"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-browser-agent", agent)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move { router(app).oneshot(request).await.unwrap().status() }
+        };
+        let own = "shared_default";
+        assert_eq!(ask(token.clone(), own, "rules").await, StatusCode::OK);
+        let unlisted = ask(token.clone(), own, "socket").await;
+        assert_eq!(unlisted, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            ask(token.clone(), "other-agent", "rules").await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(ask(elsewhere, own, "rules").await, StatusCode::UNAUTHORIZED);
+        list("").await;
+        assert_eq!(ask(token, own, "rules").await, StatusCode::FORBIDDEN);
     }
     /// A visitor's own chat has sharing as in the app: a link, the people's messages, removing
     /// somebody and answering the agent that asks for staff. A person who joined it has none of

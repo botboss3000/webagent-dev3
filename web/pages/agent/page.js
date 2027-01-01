@@ -16,6 +16,7 @@ import { renderConnections } from './connections/page.js';
 import { renderMembers } from './members/page.js';
 import { renderArtifacts } from './artifacts/page.js';
 import { renderBrowser } from './browser/page.js';
+import { keptAs } from './browser/visitor.js';
 import { renderPermissionsActions } from './permissions-actions/page.js';
 import { findMissing, renderStopped } from './stopped/page.js';
 
@@ -42,7 +43,7 @@ const VIEWS = {
   connections: (host, agentId) => renderConnections(host, api, { agentId }),
   members: (host, agentId, agent) => renderMembers(host, api, { agentId, owned: agent?.owned === true }),
   artifacts: (host, agentId) => renderArtifacts(host, api, { agentId }),
-  browser: (host, agentId, agent, ctx) => renderBrowser(host, { agentId, userId: ctx.me?.user_id || '' }),
+  browser: (host, agentId, agent, ctx) => renderBrowser(host, { agentId, userId: keptAs(ctx.me?.user_id || '', ctx.me?.role === 'guest') }),
   'permissions-actions': (host, agentId) => renderPermissionsActions(host, api, { agentId }),
 };
 

@@ -59,9 +59,29 @@
         "type": "text",
         "default": "",
         "max_length": 4000,
-        "hint": "The only sites the agent may open, subdomains included.",
+        "hint": "The only sites the agent may open, subdomains included. Visitors always keep to them.",
         "hidden_when": {
-          "unrestricted": true
+          "unrestricted": true,
+          "browser": [
+            "server",
+            "own",
+            "both"
+          ]
+        }
+      },
+      {
+        "key": "helper_sites",
+        "label": "Helper addresses",
+        "type": "text",
+        "default": "",
+        "max_length": 4000,
+        "hint": "Only supply files to the allowed sites when visitors use the browser; never opened as a page.",
+        "hidden_when": {
+          "browser": [
+            "server",
+            "own",
+            "both"
+          ]
         }
       },
       {

@@ -14,6 +14,7 @@ pub mod page;
 pub mod pages;
 pub mod queue;
 pub mod split;
+pub mod visitors;
 
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -133,13 +134,13 @@ pub const LINK_SECS: u64 = 120;
 /// The longest allowlist setting accepted, in characters.
 pub const SITES_MAX_CHARS: usize = 2000;
 
-/// Hosts from the agent's `sites` setting: separated by commas, spaces or new lines, with
+/// Hosts from the agent's `sites` setting: separated by commas, semicolons, spaces or new lines, with
 /// any pasted scheme, path or port dropped. `*.` prefixes are accepted and mean the same
 /// as the bare host, which already covers its subdomains. Each has the form it has in a page's
 /// address, so a name in other letters is its `xn--` one.
 pub fn sites(setting: &str) -> Vec<String> {
     setting
-        .split(|c: char| c == ',' || c.is_whitespace())
+        .split(|c: char| matches!(c, ',' | ';' | '\u{ff0c}' | '\u{3001}') || c.is_whitespace())
         .filter_map(|entry| {
             let entry = entry.trim().to_ascii_lowercase();
             let entry = entry
@@ -832,7 +833,7 @@ mod tests {
     #[test]
     fn sites_accept_pasted_urls_and_wildcards() {
         assert_eq!(
-            sites("https://crm.example.com/login, *.Example.org\nlocalhost:3000 nothost"),
+            sites("https://crm.example.com/login; *.Example.org\nlocalhost:3000，nothost"),
             ["crm.example.com", "example.org", "localhost"]
         );
         assert!(sites("").is_empty());
