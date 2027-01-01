@@ -59,7 +59,7 @@
     },
     {
       "id": "route-needs-row",
-      "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it. Routes in a new file? Also list that file under MOUNTS in credential_routes_tests.rs. The error names what is missing.",
+      "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it. New file, or a new router fn in a file: add a MOUNTS row in credential_routes_tests.rs, else it gets the prior prefix.",
       "moments": [
         "edit",
         "failure"
@@ -79,7 +79,8 @@
         "job:57695a27",
         "job:511f8af1",
         "job:b3177b1a",
-        "job:c95256f5"
+        "job:c95256f5",
+        "job:5ed6ac6e"
       ],
       "state": "active",
       "approved_by": "user",
