@@ -4715,7 +4715,7 @@ It is a release request made early, so:
 #### Which check finish --if-checked relies on (#420)
 
 Per check kind (`check_task`): a red result on these inputs blocks the finish only when it is newer than that kind's
-newest pass; a newer red still wins. A `ui_test` pass counts only as a full selection; kinds never outweigh each other.
+newest pass (a red `crate`, `fmt` or `clippy` result always blocks, see "Docs pages" below); a newer red still wins. A `ui_test` pass counts only as a full selection; kinds never outweigh each other.
 A pass outweighs a red check only when it covers at least what the red one ran: same feature profile, the same or
 more `check_parts`, and for `test_filter`, `python_test_selection` and `ui_test_selection` a full run, a superset
 list or an equal value; a lighter pass never hides a failure. Cancelled, stale and interrupted checks count as
@@ -4730,7 +4730,9 @@ Docs pages (#1018, 2027-01-01): a `test`, `check`, `combined` or `ui_test` resul
 differ between the inputs it ran on and the draft now; those checks read no docs page. `check_counts` compares the check's
 `code_sha256` (`code_digest`: the inputs without those pages, recorded when it starts) with the draft's, and through
 `checks_carried` also after one re-merge that reaches no check of that kind. It works both ways: a check that failed, a
-`crate`, `fmt` or `clippy` one included, still refuses the release after a docs edit, until a newer pass outweighs it. `evidence_choice.docs_changed_since` marks a pass kept
+`crate`, `fmt` or `clippy` one included, still refuses the release after a docs edit. A newer pass outweighs a failed `test`,
+`check`, `combined` or `ui_test` check. A failed `crate`, `fmt` or `clippy` check is never outweighed, because those kinds are
+not release evidence: it refuses `finish --if-checked` until a file other than a docs page changes. `evidence_choice.docs_changed_since` marks a pass kept
 this way. Every other file needs a new check, ability skills and `README.md` included, and a `python_test` check always needs
 the exact inputs, because a broker test may read a page. A docs edit while the check still runs ends it as before. The
 release runs its own tests and docs checks in any case.
