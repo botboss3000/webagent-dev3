@@ -18,7 +18,7 @@ const MAX_MODES = 20;
 const BUILT_IN_MODE = 'ask';
 // No choice of this agent's own: new chats follow the app-wide default.
 const APP_DEFAULT = '';
-const START_TIP = 'A mode does not change what tools may do: permissions and approvals still apply, and Auto runs tools set to ask without asking. To keep everyone else in one mode, choose it here and switch the Mode control off for the levels below Operator: in the Chat Designer, pick the level at the bottom right, then press the message box and choose Content.';
+const START_TIP = 'A mode doesn’t change what tools may do, but Auto runs tools set to ask without asking. To keep everyone in one mode, hide the Mode control for lower levels in the Chat Designer.';
 // The mode whose row the "Confirm before Auto" switch follows.
 const AUTO_MODE = 'auto';
 const node = (tag, className = '', text = '') => {

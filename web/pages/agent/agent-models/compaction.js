@@ -92,15 +92,15 @@ export function createCatalogLimits(draft) {
       const below = Math.round((1 - n / full()) * 100);
       return tokens(n) + (below > 0 ? ' (automatic, ' + below + '% below ' + tokens(full()) + ')' : ' (automatic)');
     };
-    add('ceiling_tokens', 'The most one call may hold on this model, request and reply together. Blank is automatic and follows the model\u2019s limit; a number here becomes the limit on every agent, which an agent may only lower.',
+    add('ceiling_tokens', 'The most one call may hold on this model, on every agent. Blank follows the model’s limit.',
       () => {
         const own = limit('ceiling_tokens').current;
         if (own == null) return automatic();
         return tokens(own) + ' (set here' + (full() && full() < own ? ', held at ' + tokens(full()) : '') + ')';
       });
-    add('output_tokens', 'Room kept for the reply inside the ceiling; each call asks the provider for at most this much. '
+    add('output_tokens', 'Room kept for the reply inside the ceiling. '
       + (model()?.max_output_tokens ? 'The model allows up to ' + tokens(model().max_output_tokens) + '.' : ''), number('output_tokens'));
-    add('trigger_tokens', 'Request size at which older history is summarized in the background while the run keeps working.', number('trigger_tokens'));
+    add('trigger_tokens', 'Request size at which older history is summarized in the background.', number('trigger_tokens'));
     add('cache_timeout_minutes', 'How long the provider keeps this model\u2019s prompt cache. Blank uses the provider\u2019s own value.', number('cache_timeout_minutes', ' min'));
     const delRow = body.querySelector('.ac-saved-del-row');
     if (delRow) delRow.before(section); else body.append(section);

@@ -1,7 +1,7 @@
 {
   "display_name": "Multi-Device Worker",
   "kind": "service",
-  "description": "Lets this machine take part in multi-device control — heartbeating its presence and claiming remote-control jobs addressed to it. Turn off to keep this machine out of the device pool. Applies after a restart.",
+  "description": "Lets this machine take jobs sent to it from other devices. Applies after a restart.",
   "tools": [],
   "icon": "monitor-smartphone",
   "color": "#bb9af7",

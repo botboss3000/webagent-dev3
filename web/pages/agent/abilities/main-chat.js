@@ -10,7 +10,7 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
   section.classList.add('main-chat-settings');section.dataset.agentId=agentId;
   // Shown on the Main Notes ability's page; its toggle turns Main Chat on or off and the server archives or recreates it.
   const about=document.createElement('div');about.className='ab-help';
-  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Turning this ability off removes the notes and their guidance from every chat and archives Main Chat; the notes are kept. These settings apply to all sessions for this agent after Save.';about.append(hint);
+  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Turning this off removes the notes from every chat and archives Main Chat; the notes are kept. Settings here apply to every chat of this agent.';about.append(hint);
   const form=document.createElement('form');body.append(form);
   // Rows only collect edits here: nothing saves until the explicit Save below, which also guards deactivation.
   const list=createConfigList(form,{label:'Main Chat settings'});list.classList.add('ab-rows');
@@ -20,16 +20,16 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
   const text=(key,title)=>{const row=createTextRow(list,{title,maxLength:200});row.control.required=true;row.control.dataset.mainChatField=key;fields.set(key,row);};
   const choice=(key,title,options)=>{const row=createSelectRow(list,{title,options});row.control.dataset.mainChatField=key;fields.set(key,row);};
   text('chat_name','Main Chat name');text('notes_name','Main Notes name');
-  choice('write_mode','Notes write approval',[['automatic','Automatic writes and edits (default)'],['new_topics','Approve new topics and scope changes'],['every_write','Approve every write or edit']]);
-  choice('schedule_approval','Scheduling approval',[['tool','Follow the tool permission and chat mode (default)'],['each','Approve each schedule'],['recurring','Approve recurring schedules only'],['free','Schedule freely']]);
+  choice('write_mode','Notes write approval',[['automatic','Automatic'],['new_topics','New topics and scopes'],['every_write','Every change']]);
+  choice('schedule_approval','Scheduling approval',[['tool','Follow tool permission'],['each','Every schedule'],['recurring','Recurring only'],['free','Never ask']]);
   // Texts from prompts/main_chat.json; {chat} and {notes} become the two names above.
-  for(const [key,title,description]of [['contribute','Notes guidance','Sent ahead of the notes in this agent’s working sessions while the Main Notes ability is on.'],['review','Main Chat prompt','Sent only in this agent’s Main Chat while the Main Notes ability is on.']]){
-    const row=createLongTextRow(list,{title,hint:description+' Leave empty and Save to use the default from main_chat.json, shown in grey.',minHeight:160});
+  for(const [key,title,description]of [['contribute','Notes guidance','Sent before the notes in this agent’s working chats.'],['review','Main Chat prompt','Sent only in Main Chat.']]){
+    const row=createLongTextRow(list,{title,hint:description+' Leave empty for the default, shown in grey.',minHeight:160});
     row.row.dataset.mainChatSkill=key;row.editor.area.dataset.mainChatSkillInput=key;
-    const warning=document.createElement('p');warning.className='main-chat-skill-warning';warning.style.color='var(--danger, #dc2626)';warning.setAttribute('role','alert');warning.textContent='Fallback skill is not available. Enter an agent-specific override or ask the app administrator to update main_chat.json.';warning.hidden=true;
+    const warning=document.createElement('p');warning.className='main-chat-skill-warning';warning.style.color='var(--danger, #dc2626)';warning.setAttribute('role','alert');warning.textContent='The default text is missing. Enter your own, or ask the app administrator to fix it.';warning.hidden=true;
     row.row.append(warning);editors.set(key,{row,warning});fallbacks[key]='';
   }
-  const policy=document.createElement('p');policy.className='ac-hint';policy.textContent='The notes read/write tools belong to the Main Notes ability and follow their tool permissions. Saving notes or editing skills never authorizes execution.';about.append(policy);
+  const policy=document.createElement('p');policy.className='ac-hint';policy.textContent='The tools follow their own permissions. Saving notes never lets the agent run anything.';about.append(policy);
   dressSettings(list.querySelectorAll(':scope > .cfr-row'));
   const status=document.createElement('p');status.className='ac-hint';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   const save=document.createElement('button');save.type='submit';save.className='btn';save.textContent='Save Main Chat';save.disabled=true;

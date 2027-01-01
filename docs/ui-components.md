@@ -111,6 +111,15 @@ A row that opens, such as an agent's skill or tool, is `createBriefRow` (`config
 hint stays on one line until it is pressed. A control that names a state and opens a menu, such as "On request", is
 `createStateField` (`config-controls.js`): a dropdown's box in the state's colour, placed as a dropdown is.
 
+Words in a row stay short. A hint or a note is one or two sentences, and leaves out what the title or the choices
+already say; a choice is a few words, its effect told in the hint. Keep the warning a person needs before they
+change the setting. An ability's own settings, in its `<ability_id>.json`, follow the same rule. This is not for what the agent
+reads: a tool's or skill's `description` and the texts it is sent. Test: `tests/test_setting_texts.py`.
+
+A chart that reads the finger leaves an up or down swipe to the page: its area has `touch-action: pan-y`, and it asks
+`createChartTouch` (`web/components/models/chart-touch.js`) whether a press is a tap or a sideways move before it shows
+anything. Test: `chart-touch.test.mjs` beside it.
+
 A number field with arrows (`createStepper`, or a `createNumberRow`) shows commas, "4,000", also while typing, and
 reports the plain number (`config-controls/number-text.js`). Never draw arrows on a field of your own.
 

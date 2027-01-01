@@ -1,7 +1,7 @@
 {
   "display_name": "Scheduler",
   "kind": "service",
-  "description": "Runs automations on their schedules. Turn off to pause every scheduled automation run app-wide. Applies after a restart.",
+  "description": "Runs automations on their schedules; off, every schedule is paused. Applies after a restart.",
   "tools": [],
   "icon": "alarm-clock",
   "color": "#7dcfff",

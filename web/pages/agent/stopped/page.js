@@ -38,10 +38,10 @@ export function renderStopped(host, request, row, reload) {
   fact('Agent ID', row.id);
   fact('Folder created', row.folder_created_at && date(row.folder_created_at));
   card.append(title,
-    text('This agent does not run and its settings can’t be opened, because its database did not pass the check. Other agents are not affected.'),
+    text('This agent is stopped because its database did not pass the check. Other agents are not affected.'),
     facts);
   if (row.can_check) {
-    card.append(text('To repair it, stop the app on its server, replace the agent’s database together with its -wal and -shm files with a good copy, start the app and check again. The agent returns only if it passes.'));
+    card.append(text('Stop the app, replace the agent’s database and its -wal and -shm files with a good copy, then start the app and check again.'));
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn';

@@ -61,7 +61,7 @@ export async function renderEmbedding(host, request, {agentId}) {
   own.add(createToggleRow, website.list, 'enabled', {title: 'Show the chat on websites', hint: 'Visitors chat with this agent there.'});
   const origins = own.add(createAddressRow, website.list, 'allowed_origins', {title: 'Allowed websites',
     hint: 'Type https:// first for a website without www.', onInvalid: changed, clean: lines});
-  const pages = own.add(createAddressRow, website.list, 'return_pages', {title: 'Return pages', hint: 'Where people go on after they join a chat by a link made on that website. One page for each website, and it must show the chat. Without one they stay in the app.',
+  const pages = own.add(createAddressRow, website.list, 'return_pages', {title: 'Return pages', hint: 'Where people go after joining a chat by a link; one page per website, showing the chat. Without one they stay in the app.',
     kind: 'page', onInvalid: changed, clean: lines});
   parts.push({
     changes: own.changes, reset: own.reset, collect: own.collect, problems: () => [...own.refused().map(() => 'One of the addresses is not a web address.'), ...pageProblems(own.now.return_pages, own.now.allowed_origins)],

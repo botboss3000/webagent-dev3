@@ -13,7 +13,7 @@ const node = (tag, cls = '', text = '') => {
 
 export function buildOwnLevels({ data, levelId, canEdit, request, scope, status }) {
   const content = node('div', 'ab-help');
-  content.append(node('p', 'ac-hint', "What each tool may do in the person's own browser, when this agent uses it (Browser setting Own or Both). Default keeps this level's server-browser permission, but never more than the limit shown."));
+  content.append(node('p', 'ac-hint', "What each tool may do in the person's own browser. Default follows this level's server browser, never past the limit shown."));
   const list = node('div', 'ab-rows');
   content.append(list);
   for (const [tool, label, ceiling] of TOOLS) {

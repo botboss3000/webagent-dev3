@@ -62,15 +62,15 @@ function buildOptimizationControls({ ability, data, request, scope, levelId, sta
   if (!enabled) panel.append(node('p', 'ac-hint', 'Optimization settings are read-only while viewing another capability level.'));
   const help = node('div', 'ab-help');
   const say = text => help.append(node('p', '', text)), command = text => help.append(node('pre', 'ab-raw-definition', text));
-  say('Start a chat with this agent and send /optimize followed by a code optimization goal. The account and agent need permission for Optimization and Codebase Admin; permitted Discoverable abilities activate automatically.');
+  say('Send /optimize and your goal in a chat with this agent. Both you and the agent need permission for Optimization and Codebase Admin.');
   command('/optimize Optimize for reduced RAM usage.');
-  say('You can use the command without flags: it uses the saved settings on this page. Select Memory priority to favor lower peak RAM. Resource limits are the benchmark environment’s budget, not the desired resource use of the optimized code.');
-  say('Cold builds may exceed the default 1024 MiB RAM budget. Use 4096 MiB for a cold build and increase Total runtime if needed. Optional flags override only one request and do not change saved settings:');
+  say('Without flags it uses the settings on this page. Memory priority favors lower peak RAM.');
+  say('A cold build can need more than the default 1024 MiB RAM and more Total runtime. Flags change one request only:');
   command('/optimize --priority=memory --ram_mb=4096 --cpu_cores=2 --total_seconds=1800 Reduce RAM usage in the agent loop.');
-  say('Each experiment runs the full correctness suite, then predefined v3 workloads: Quick measures 3 tests, Standard 6, and Extended 10. Your text describes the optimization goal; sample tasks such as “update this page” are not replayed as benchmark workloads.');
-  say('Review the measured results and candidate changes before requesting a separate release. Prompt and skill optimization, and automatic candidate deployment, are excluded.');
+  say('Each experiment runs the full test suite, then a fixed benchmark: 3 tests for Quick, 6 for Standard, 10 for Extended.');
+  say('Check the measured results and changes before you ask for a release. Nothing is released by itself.');
   panel.append(blockRow({ icon: INFO_ICON, name: 'How to use Optimization', content: help,
-    desc: 'The settings are defaults for /optimize requests; each experiment makes a candidate to review' }));
+    desc: 'Each experiment makes a candidate to review' }));
   const current = { priority: 'balanced', attempts: 3, total_seconds: 900, profiling: 'both',
     cpu_cores: 1, ram_mb: 1024, coverage: 'standard', max_slowdown_percent: 0,
     max_memory_regression_percent: 0, allow_dependencies: false, ...(data.settings?.[ability.id] || {}) };
@@ -162,7 +162,7 @@ export function buildAdministratorControls({ ability, data, repository, request,
     onSave: next => saveSettings({ ability, data, request, scope, status, settings: { [key]: next }, before: { [key]: !next } }) }), ability, key);
   const forms = node('div');
   const repositories = desc => panel.append(blockRow({ icon: BRANCH_ICON, name: 'Repository connections', desc, content: forms }));
-  forms.append(node('p', 'ac-hint', 'Repository connections belong to this agent. Only the connection owner can edit it. Tokens are write-only.'));
+  forms.append(node('p', 'ac-hint', 'Only the person who made a connection can edit it. Tokens are never shown again.'));
   if (repository?.load_failed || !repository || repository.agent_id !== data.agent_id) {
     repositories('Repository connections unavailable. Reload the page to retry.');
     return panel;
@@ -187,7 +187,7 @@ export function buildAdministratorControls({ ability, data, repository, request,
       : 'New connection (maximum 8 per agent)'));
     form.append(row('Connection ID', id), row('HTTPS repository URL', url,
       'No embedded credentials, query or fragment.'), row('Username', username),
-      row('New token', token, 'Use a repository-scoped token. Changing URL or username clears the saved credential unless replaced.'),
+      row('New token', token, 'Use a token for this repository only. A new URL or username clears the saved one.'),
       row('Revoked', revoked));
     const submit = node('button', 'btn btn-sm', connection ? 'Save connection' : 'Add connection');
     submit.type = 'button'; submit.disabled = !editable;
@@ -202,7 +202,7 @@ export function buildAdministratorControls({ ability, data, repository, request,
           /[\x00-\x20\x7f]/.test(url.value) ||
           !username.value || username.value.length > 128 || /[^\x21-\x7e]|['"\\@:]/.test(username.value) ||
           (secret && (secret.length < 8 || secret.length > 512 || /[^\x21-\x7e]/.test(secret)))) {
-        status.textContent = 'Use a connection ID, a clean HTTPS repository URL, a valid username and an 8–512 character token if supplied.';
+        status.textContent = 'Check the connection ID, HTTPS repository URL and username. A token has 8 to 512 characters.';
         return;
       }
       submit.disabled = true;

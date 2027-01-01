@@ -366,7 +366,7 @@ body {
    needle's tip is measured against — so the crosshair marks the area the locator
    actually reads, not just the drawn disc. */
 .agent-context-composition-primary:has(.agent-context-composition-chart:not(.is-loading):not(.is-empty)) { cursor: crosshair; }
-.agent-context-composition-chart { touch-action: none; outline: none; }
+.agent-context-composition-chart { touch-action: pan-y; outline: none; }
 .agent-context-composition-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .agent-context-composition-node {
   position: absolute;

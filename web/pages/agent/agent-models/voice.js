@@ -82,7 +82,7 @@ export function createVoice(host, {request, agentId, identity, draft, canEditMod
     edit({enabled: value === LOCAL});
   }
   const speaker = createSelectRow(list, {title: 'Voice model', draft: true, onSave: choose,
-    hint: 'Speaks the agent’s replies. Lists the models in the table that have voice. The web chat can’t read replies aloud yet.'});
+    hint: 'Speaks the agent’s replies. The web chat can’t read them aloud yet.'});
   speaker.control.dataset.modelSlot = 'role:voice';
   const groups = [...new Set(voices.map((voice) => voice.group))];
   const voice = createSelectRow(list, {title: 'Voice', draft: true, value: now.voice, disabled: !canManage, hint: 'Press the speaker beside a name to hear it.',
@@ -91,11 +91,11 @@ export function createVoice(host, {request, agentId, identity, draft, canEditMod
     onSave: async (value) => edit({voice: value})});
   voice.control.dataset.field = 'voice';
   const listener = createSelectRow(list, {title: 'Dictation model', draft: true, disabled: !canEditModels,
-    hint: 'Turns speech into text. Lists the models in the table that have transcription.',
+    hint: 'Turns speech into text.',
     onSave: (value) => saveSlot(draft, 'role', 'dictation', value)});
   listener.control.dataset.modelSlot = 'role:dictation';
   const cleanup = createToggleRow(list, {title: 'Clean up dictation', draft: true, disabled: !canManage,
-    hint: 'After you stop dictating, the Modes default model removes filler and repeated words and fixes punctuation, unless you changed the text meanwhile.',
+    hint: 'Removes filler words and fixes punctuation after you stop dictating.',
     onSave: async (on) => {
       // Back to the saved choice: the agent's own value if it had one, else the app's again.
       if (on === cleans(saved)) {

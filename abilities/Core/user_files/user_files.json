@@ -8,7 +8,7 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Native V3 implementation. Current schemas, live policy and configured model/module availability determine callable behavior.",
+  "migration_note": "What works depends on this agent's models and permissions.",
   "owner_tier": [
     "free",
     "administrator"

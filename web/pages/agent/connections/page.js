@@ -34,7 +34,7 @@ export async function renderConnections(host, send, {agentId, levelId = 'operato
   const sharingCard = node('section', 'card');
   const draw = () => { drawConnections(); showChanges(); };
   sharingCard.append(node('h2', 'card-title', 'Shared Conversations'),
-    node('p', 'card-hint', 'The same on every level. Whether the team can read a chat depends on the privacy mode it was started with.'));
+    node('p', 'card-hint', 'The same on every level. Each chat’s privacy mode decides whether the team can read it.'));
   const sharing = createSharedChat(sharingCard, {request: send, agentId, path, identity, changed: () => showChanges()});
   if (sharing) stack.append(sharingCard);
   const ladder = () => data?.capability_levels || {};

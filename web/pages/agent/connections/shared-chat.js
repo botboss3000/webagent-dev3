@@ -7,7 +7,7 @@ import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {saveIdentity} from '../agent-models/identity-save.js';
 
 const FIELDS = [
-  ['shareable', 'Allow sharing chats', 'People can invite others to their chats, and joining is announced there. While this is off, people who joined a chat can’t open it.'],
+  ['shareable', 'Allow sharing chats', 'People can invite others to their chats. Off: those who joined can’t open them.'],
   ['help', 'Enable Request help', 'Adds a button to the chat that asks a person from the team to join.'],
 ];
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);

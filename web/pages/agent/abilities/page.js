@@ -1,4 +1,3 @@
-import { brand } from '../../../shared-assets/brand/brand.js';
 import { agentWideOff, toolOnForAgent } from './agent-wide.js';
 import { buildSourceControlControls } from "./source-control.js";
 import { buildAuthorizedAccess } from "./authorized-access.js";
@@ -535,8 +534,8 @@ export async function renderAbilities(host, send, options) {
     if (notYetAvailable(ability)) {
       // One still on can be switched off, but not back on until it is available: say so before the click.
       config.body.append(node('p', 'v3-ability-note', ability.visibility === 'off'
-        ? `Not available yet: ${brand.name} cannot use this yet, so it cannot be switched on.`
-        : `Not available yet: ${brand.name} cannot use this yet. It is on now; switched off, it cannot be switched on again until it is available.`));
+        ? 'Not available yet, so it can’t be switched on.'
+        : 'Not available yet. If you switch it off, you can’t switch it on again until it is.'));
     } else if (ability.migration_note) config.body.append(node('p', 'v3-ability-note', ability.migration_note));
     detail.append(config.element);
   };

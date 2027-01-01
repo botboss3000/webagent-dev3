@@ -318,19 +318,19 @@ function _buildToolStateControl(toolMeta, opts) {
     if (roleBlocked) out.push({ info: true, className: 'v3-role-note', label: 'Not available to this level' });
     if (agentOff) {
       out.push({ info: true, className: 'v3-agent-off-note',
-        label: 'Off for the whole agent: no level can use it until it is turned back on here.' });
+        label: 'Off for the whole agent, on every level.' });
       if (canEdit && typeof onAgentOn === 'function') out.push({ label: 'Turn on for the whole agent',
         action: onAgentOn });
     }
     if (toolMeta.tierBlocked) out.push({ info: true, className: 'v3-tier-note',
-      label: 'Unavailable on the agent owner’s tier: the agent sees this tool, but calls fail until the owner upgrades.' });
+      label: 'Not in the agent owner’s plan: calls fail until they upgrade.' });
     if (showResultDeduplication) {
       out.push({ separator: true });
       out.push({ info: true, className: 'ac-tool-state-head', label: 'Result context' });
       out.push({ label: 'Suppress identical results', checkbox: true,
         checked: resultDeduplication, disabled: !canEdit || savingResultDeduplication,
         keepOpen: true, action: saveResultDeduplication });
-      out.push({ info: true, label: 'Uses this agent’s tool result settings. Every call executes and saves its original output; only successful exact repeats can become references. Does not grant permission or skip actions.' });
+      out.push({ info: true, label: 'A repeated result points to the earlier one. The call itself still runs.' });
     }
     const policies = toolMeta.advanced_policies;
     const policiesItem = advancedPolicyItem(policies, toolMeta.repeats, toolMeta.everyone);
@@ -347,7 +347,7 @@ function _buildToolStateControl(toolMeta, opts) {
         disabled: !canEdit || savingExecution, keepOpen: true,
         action: () => saveExecution('duplicate_protection', value),
       });
-      out.push({ info: true, label: 'Saved and uncertain actions remain protected. A matching additional action needs fresh user intent and specific authorization.' });
+      out.push({ info: true, label: 'Saved and uncertain actions stay protected. Repeating one needs a new request from you.' });
     }
     if (showExecution) {
       out.push({ separator: true });
@@ -367,7 +367,7 @@ function _buildToolStateControl(toolMeta, opts) {
       }
       if (backgroundCapable) out.push({
         info: true,
-        label: 'Background results that arrive after the run ends wake the agent; only the second Stop cancels them.',
+        label: 'Late background results wake the agent. Only a second Stop cancels them.',
       });
       if (!backgroundCapable) out.push({ info: true, label: backgroundReason });
       out.push({

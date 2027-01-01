@@ -120,6 +120,17 @@ try{
    assert.ok(s.moreShown);
    await page.click('[data-model-analytics-list-more]');s=await state();
    assert.ok(s.rows.every(r=>r.shown),label+': +3 more opens the list');
+   // A swipe up over the bars scrolls the page and reads nothing; a tap reads the day under it.
+   await page.evaluate(()=>{document.body.style.paddingBottom='1200px';document.querySelector('.ac-model-analytics-hover-layer').scrollIntoView({block:'center'});});
+   const plot=await page.locator('.ac-model-analytics-hover-layer').boundingBox(),x=plot.x+plot.width/2,y=plot.y+plot.height*0.7;
+   const from=await page.evaluate(()=>scrollY),sum=(await state()).sum,cdp=await context.newCDPSession(page);
+   const finger=(type,at)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:at===null?[]:[{x,y:at}]});
+   await finger('touchStart',y);for(let step=1;step<=8;step++)await finger('touchMove',y-step*12);await finger('touchEnd',null);await page.waitForTimeout(200);
+   assert.ok(await page.evaluate(()=>scrollY)>from,label+': the page scrolled');
+   assert.equal((await state()).sum,sum,label+': and the chart read nothing');
+   const now=await page.locator('.ac-model-analytics-hover-layer').boundingBox();
+   await page.touchscreen.tap(now.x+now.width/2,now.y+now.height/2);
+   assert.match((await state()).sum,/(Mon|Tue|Wed|Thu|Fri|Sat|Sun), /,label+': a tap reads a day');
   }else{
    assert.ok(s.rows.every(r=>r.shown)&&!s.moreShown,label+': a wide chart shows every row');
    // Pointing at a day swaps the header and the list to that day.

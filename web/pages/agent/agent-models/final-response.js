@@ -35,9 +35,9 @@ export function createFinalResponse(host, {request, agentId, identity, draft, ca
     rows[key] = besideOpenRows(createToggleRow(list, {title, hint, draft: true, disabled, onSave: async (on) => { now[key] = on; refresh(); changed(); }}));
     rows[key].control.dataset.finalKey = key;
   };
-  toggle('promote', 'Promote all messages', 'Every message becomes a chat bubble. Off: the agent chooses which working messages to show, with the publish_main_message tool.');
+  toggle('promote', 'Promote all messages', 'Every message becomes a chat bubble. Off: the agent chooses which working messages to show.');
   const writer = besideOpenRows(createSelectRow(list, {title: 'Run status model', draft: true, disabled: !canEditModels,
-    hint: 'Writes the flag and the statement a finished run leaves, and suggests next prompts. With both off, it suggests none.',
+    hint: 'Writes the flag, the statement and the next prompts.',
     onSave: (value) => saveSlot(draft, 'role', ROLE, value)}));
   writer.control.dataset.modelSlot = 'role:' + ROLE;
   toggle('flag', 'Run completion flag', 'Marks how the run ended' + (Array.isArray(flags) && flags.length ? ': ' + flags.map((flag) => flag.replaceAll('_', ' ')).join(', ') : '') + '.');

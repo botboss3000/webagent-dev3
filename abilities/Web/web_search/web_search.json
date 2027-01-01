@@ -18,14 +18,14 @@
         "label": "Tavily",
         "type": "boolean",
         "default": true,
-        "hint": "AI-agent search with page reading. Free plan: 1,000 credits a month. Needs the tavily_api_key credential."
+        "hint": "Search with page reading, 1,000 free credits a month. Needs the tavily_api_key credential."
       },
       {
         "key": "brave_enabled",
         "label": "Brave Search",
         "type": "boolean",
         "default": false,
-        "hint": "Independent web index. About $5 of free credit a month (roughly 1,000 searches) and Brave attribution on your site. Needs the brave_search_api_key credential."
+        "hint": "Independent web index, about 1,000 free searches a month. Needs the brave_search_api_key credential and Brave attribution on your site."
       },
       {
         "key": "wikipedia_enabled",
@@ -53,7 +53,7 @@
         "label": "Fall back to the next provider",
         "type": "boolean",
         "default": true,
-        "hint": "ON tries the next enabled provider when one fails, has no key or is over its cap. OFF stops at the first failure."
+        "hint": "Tries the next provider when one fails, has no key or is over its cap."
       },
       {
         "key": "max_results",
@@ -87,6 +87,6 @@
       }
     ]
   },
-  "migration_note": "Executable plugin (requests_v1). Providers are declared in plugin.json; the host makes each provider call, adds the caller's vault key and counts monthly use, so the sandboxed plugin never sees keys or the network.",
+  "migration_note": "The app makes each search itself and counts monthly use, so keys never reach the plugin.",
   "skill_summary": "Web search across switchable providers, and reading one page as text, with explicit error codes and recovery hints."
 }

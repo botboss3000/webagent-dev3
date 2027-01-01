@@ -22,29 +22,29 @@
         "options": [
           {
             "value": "server",
-            "label": "Server browser — the app's own private browser"
+            "label": "Server browser"
           },
           {
             "value": "own",
-            "label": "Own browser — the person's browser, through the browser extension"
+            "label": "Own browser"
           },
           {
             "value": "both",
-            "label": "Both — the agent picks per chat and says why; the person can switch"
+            "label": "Both, agent picks"
           },
           {
             "value": "page",
-            "label": "Browser page — a browser inside this app, on the person's own device; nothing to install"
+            "label": "Browser page"
           }
         ],
-        "hint": "Which browser this agent's browser tools drive. Own uses the browser of the person in the chat, through the browser extension; it is never used by automations, outside agents or visitors without an account, and sign-in, browser_test and browser_record are not available there yet. Under Both (server or own) a chat has no browser until the agent or the person picks one in Chat options. Browser page works while the person has the app open, for the same people as Own; it shows on the agent's Browser page, and reads, clicks and types only."
+        "hint": "Server is the app's private browser, Own the person's through the browser extension, and Browser page one inside the app. Automations and visitors can only use Server."
       },
       {
         "key": "sign_in_app",
         "label": "Sign in to this app",
         "type": "boolean",
         "default": true,
-        "hint": "Opening this app signs the browser in as the person chatting, with only their own permissions, when config/browser/browser-pages.json also allows it, and only on the person's own agents and the app's; settings, Administrator, Builds and Host Admin pages stay closed. Turn off to keep this agent signed out."
+        "hint": "Opens this app signed in as the person chatting, with their own permissions. Settings and administrator pages stay closed."
       },
       {
         "key": "allow_sites",
@@ -62,7 +62,7 @@
         "format": "sites",
         "default": "",
         "max_length": 4000,
-        "hint": "Sites the agent may never open; each covers its subdomains. Internal and private addresses are always blocked. In the person's own browser, with an extension older than 0.14.0, a blocked host also closes the hosts above it (blocking admin.example.com closes example.com there)."
+        "hint": "Sites the agent may never open, with their subdomains. Private addresses are always blocked."
       }
     ]
   },

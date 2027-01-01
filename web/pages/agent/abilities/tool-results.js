@@ -21,7 +21,7 @@ const OPTIONS = [
 export function addToolResultRows(list, results) {
   const { identity, known } = results;
   const repeats = createToggleRow(list, { title: 'Duplicate tool results', value: results.leavesOut(), disabled: !known,
-    hint: known ? 'A result that is exactly the same as an earlier one points to it instead of being sent again, for tools set to “Suppress identical results”. The same on every level.'
+    hint: known ? 'A repeat of an earlier result points to it instead of being sent again. Works for tools set to “Suppress identical results”, on every level.'
       : 'Not available until the app is updated.' });
   Object.assign(repeats.row.dataset, { draftKey: 'results/duplicates', draftFit: 'row' });
   repeats.control.id = 'tool-result-deduplication-enabled';
@@ -29,8 +29,8 @@ export function addToolResultRows(list, results) {
   repeats.control.addEventListener('change', event => { event.stopPropagation(); results.set(repeats.control.checked); });
   const policy = identity.tool_output_policy || identity.tool_output_defaults || {};
   const limits = createToggleRow(list, { title: 'Lifetime/budget retention', value: !known && policy.enabled === true, disabled: true,
-    hint: known ? 'Being built, so it is off. It will shorten results that are old or large. Press to see the saved values.'
-      : 'These saved values don’t change what the app does until it is updated.' });
+    hint: known ? 'Not ready yet. Press to see the saved values.'
+      : 'Has no effect until the app is updated.' });
   limits.control.id = 'tool-output-enabled';
   makeRowExpandable(limits.row, { load: () => [savedLimits(policy, identity.tool_output_eligible_tools || [])] });
 }

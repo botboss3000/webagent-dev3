@@ -8,7 +8,7 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Native V3 implementation over the configuration composer (POST /api/v3/config/propose and /apply).",
+  "migration_note": "Changes are proposed first, then applied.",
   "owner_tier": [
     "free",
     "administrator"

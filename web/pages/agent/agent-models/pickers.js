@@ -9,8 +9,8 @@ import {createConfigList, createSelectRow} from '../../../components/config-rows
 // and dictation models on Voice, beside the settings they serve.
 export const SYSTEM_SLOTS = [
   ['session_naming', 'Session naming', 'Names new chats.', 'text'],
-  ['decision', 'Critical tool guard', 'Checks critical tool calls before they run. With no Decision default, the System default checks them.', 'decision'],
-  ['scout', 'Scout', 'Picks the parts of a large file, search or log the agent asked about. Decision models only.', 'decision'],
+  ['decision', 'Critical tool guard', 'Checks critical tool calls before they run.', 'decision'],
+  ['scout', 'Scout', 'Finds the right part of a large file or log. Decision models only.', 'decision'],
   ['helper', 'Helper', 'Writes short Scout summaries with line references.', 'text'],
   ['image', 'Image generation', 'Generates images. Image models only.', 'image'],
 ];

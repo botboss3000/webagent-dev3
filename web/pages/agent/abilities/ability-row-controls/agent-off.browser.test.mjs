@@ -59,7 +59,7 @@ test('an agent-wide Off shows on the level row with the way to turn it back on',
       await page.keyboard.press('Escape');
       await page.waitForTimeout(300);
       const off = await menu('off');
-      assert.match(off.text, /Off for the whole agent: no level can use it until it is turned back on here\./, JSON.stringify(off));
+      assert.match(off.text, /Off for the whole agent, on every level\./, JSON.stringify(off));
       assert.match(off.text, /Turn on for the whole agent/);
       if (off.checked.length) assert.ok(off.checked.some(label => /off/i.test(label)), JSON.stringify(off));
       // The level's own approval (Allow) stays as saved under the agent-wide Off.

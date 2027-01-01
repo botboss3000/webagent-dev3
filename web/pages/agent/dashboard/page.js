@@ -91,9 +91,9 @@ function drawUsage(stack, data) {
 
 function drawPeople(stack, data, agentId) {
   const {card, list} = section(stack, 'People Using This Agent');
-  figureRow(list, 'People in the last 30 days', 'Members and visitors with a message here. New people are refused at the limit; those counted keep working.',
+  figureRow(list, 'People in the last 30 days', 'Members and visitors with a message here. At the limit, new people are refused.',
     ...against(data.users.last_30_days));
-  figureRow(list, 'People at once', 'People with a run going or waiting in line now. Past the limit new people wait in line; nobody is refused.',
+  figureRow(list, 'People at once', 'People with a run going or waiting now. Past the limit, new people wait in line.',
     ...against(data.users.at_once));
   for (const level of data.users.levels || []) {
     if (level.operator) continue;
