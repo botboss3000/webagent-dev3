@@ -26,8 +26,9 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   Editing a task never deploys; only an explicit finish builds, tests, deploys
   and promotes, and only when the user's request authorises release.
   A request to make, fix or write a change authorises its release unless the
-  user said draft only: finish it without asking again. An unreleased draft is
-  not a finished edit; never report it, or mark its step, as done.
+  user said draft only or asked to review it first (next section): finish it
+  without asking again. An unreleased draft is not a finished edit; never
+  report it, or mark its step, as done.
 - Live files (the `.json` and `.md` files listed in `/code/live-files.json`) are
   read by the running app and are edited in place; any other direct checkout
   edit changes nothing and shows up as drift.
@@ -42,6 +43,24 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   repeat an uncertain finish, deployment or external write.
 - File tools and commands reach only this session's workspace and the
   checkout's source; use the app's APIs for app data, never its databases.
+
+## When the user asks to review the draft first
+
+Only when the user asks ("let me see it first", "draft it for my review"); otherwise
+release as usual and do not offer a review.
+
+1. Write the whole draft in its broker task. Start no checks, no `finish` and no other
+   broker job, and do not use `then_release`.
+2. For a page change, look at it yourself with `browser_read` `navigate` and
+   `preview_task`, at phone and desktop width. If your browser cannot do that, say so.
+3. Tell the user it is ready and not checked or released yet: what changed, a link to each
+   changed page, and that they see it with **Live preview** switched on at the
+   [Builds page](/app?tab=builds), after reloading the page. Live preview shows page
+   changes only: for back-end parts, say what changes and that it can be tried only after
+   the release. A task with both starts unchecked there, so ask them to check it.
+4. Ask them to say "release" or what to change, mark the step `blocked` with "waits for
+   your review", and end your turn. Change the same task and repeat until they agree.
+5. Their "release" covers the checks, the audit and the release: run them without asking again.
 
 ## Standing rules
 
