@@ -142,7 +142,7 @@ for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
 }
 
 test('Links: the app’s own agent also shows the address of the app', () => withPage({}, 'app_agent', async page => {
-  assert.deepEqual(await card(page).locator('.oa-address-text').allInnerTexts(), ['https://dev.webagent.example/mcp', 'https://dev.webagent.example/agent/basil-ember/mcp']);
+  assert.deepEqual(await card(page).locator('.oa-address code').allInnerTexts(), ['https://dev.webagent.example/mcp', 'https://dev.webagent.example/agent/basil-ember/mcp']);
 }));
 
 test('a Tool guard that is off is named, with a link to Abilities', async () => {

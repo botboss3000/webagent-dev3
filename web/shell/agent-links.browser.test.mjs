@@ -67,7 +67,7 @@ for (const [name, width] of [['desktop', 1280], ['phone', 390]]) {
     const page = await start(t, '/agent/basil-ember/abilities');
     await page.at('/agent/basil-ember/abilities');
     assert.equal(await page.route(), '/agents/agent-b/abilities');
-    await page.waitForFunction(() => document.getElementById('page-title').textContent === 'Beta');
+    await page.waitForFunction(() => document.getElementById('page-title').textContent === 'Beta > Abilities');
     await page.evaluate(() => { location.hash = '#/agents/shared_default/members'; });
     await page.at('/agent/webagent/members');
     await page.evaluate(() => { location.hash = '#/agents/agent-b/members'; });
