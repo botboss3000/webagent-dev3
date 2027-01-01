@@ -1381,10 +1381,11 @@
       "evidence": [
         "job:949ec68c-0b81-4b0d-bc93-9cf5682b329e"
       ],
-      "state": "active",
+      "state": "retired",
       "approved_by": "Shelf repairs",
       "approved_at": "2027-01-01",
-      "review_after": "2027-01-31"
+      "review_after": "2027-01-31",
+      "retired_reason": "The test file now has gesture(), which every touchpad test there uses."
     },
     {
       "id": "raw-sql-on-a-transaction",
@@ -1404,6 +1405,27 @@
       ],
       "state": "active",
       "approved_by": "Account databases: step 1",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "page-test-wait-ran-out-once",
+      "hint": "A wait ran out once in a page test? Run five copies at once with taskset -c 0,1, logging presses and failed requests. Often the page moved before the press, or net::ERR_NETWORK_CHANGED dropped its files. See builds-task-links.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "page.waitForFunction: Timeout",
+        "locator.waitFor: Timeout"
+      ],
+      "evidence": [
+        "job:949ec68c-0b81-4b0d-bc93-9cf5682b329e",
+        "job:05d4b8c1-4700-4885-b42f-88d15d629038"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
     }
