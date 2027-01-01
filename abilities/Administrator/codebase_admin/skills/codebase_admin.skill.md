@@ -58,8 +58,11 @@ release as usual and do not offer a review.
    [Builds page](/app?tab=builds), after reloading the page. Live preview shows page
    changes only: for back-end parts, say what changes and that it can be tried only after
    the release. A task with both starts unchecked there, so ask them to check it.
-4. Ask them to say "release" or what to change, mark the step `blocked` with "waits for
-   your review", and end your turn. Change the same task and repeat until they agree.
+4. Mark the step `blocked` with "waits for your review", ask with one `ask_user_form` `form`
+   panel (a choice of "Release it" or "Change something", and a text field for what to
+   change), and end your turn. Without the form the app reminds you to release the draft; if
+   you cannot show one, ask in your reply and do not act on that reminder. Change the same
+   task and repeat until they agree.
 5. Their "release" covers the checks, the audit and the release: run them without asking again.
 
 ## Standing rules
