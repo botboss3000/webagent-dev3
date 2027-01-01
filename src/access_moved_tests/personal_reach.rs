@@ -688,3 +688,120 @@ async fn the_grant_list_is_refused_in_a_shared_chat() {
         "invalid_arguments: Use an owner-private conversation for your GitHub or GitLab access"
     );
 }
+
+/// Runs `cf_account` connect in chat `sid` of `view`'s person as an approved, running call.
+async fn cloudflare_connect(view: &App, sid: &str, agent: &str) -> Result<Value> {
+    let args = json!({"action":"connect"});
+    let (rid, pending) = approved_call(view, sid, agent, "cloudflare", "cf_account", &args).await;
+    crate::cloudflare::execute(
+        &Host(view),
+        Call {
+            sid,
+            run_id: &rid,
+            generation: "fixture",
+            pending_id: &pending,
+        },
+        "cf_account",
+        &args,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+/// Alice's own Cloudflare key is not used on Bob's agent: connect refuses the name before any
+/// call to Cloudflare, opens no box and saves no account state.
+#[tokio::test]
+async fn connect_never_uses_a_cloudflare_key_outside_the_agents_reach() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    allow(&app, &p.bobs, "cloudflare", &["cf_account"]).await;
+    let view = as_user(&app, &p.alice).await;
+    view.store
+        .put(
+            "core_vault:cloudflare",
+            &json!({"name":"cloudflare","revision":1,"origin":"https://api.cloudflare.com",
+                "value":"fixture","owner":p.alice}),
+        )
+        .await
+        .unwrap();
+    let sid = chat_with(&view, &p.bobs).await;
+    let refused = cloudflare_connect(&view, &sid, &p.bobs).await.unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "invalid_arguments: This agent can't use the key name \"cloudflare\"; pass another credential name"
+    );
+    let panel = view.store.get(&format!("core_ui:{sid}")).await.unwrap();
+    assert!(panel.is_none_or(|p| p["state"]["destination"] != "credential"));
+}
+
+/// With no key saved, connect opens the credential box itself, with the name, origin, label and
+/// link it fixes, though `request_credential` is off; the box saves while `cf_account` is allowed.
+#[tokio::test]
+async fn connect_opens_the_cloudflare_box_and_its_own_permission_saves_it() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    allow(&app, &p.own, "cloudflare", &["cf_account"]).await;
+    set_tool(&app, &p.own, "request_credential", Permission::Off).await;
+    let view = as_user(&app, &p.alice).await;
+    let sid = chat_with(&view, &p.own).await;
+    let opened = cloudflare_connect(&view, &sid, &p.own).await.unwrap();
+    assert_eq!(opened["output"]["requested"], true, "{opened}");
+    assert!(opened["output"]["reason"].is_string(), "{opened}");
+    let panel = view.store.module_state(&format!("core_ui:{sid}")).await;
+    let state = panel.unwrap()["state"].clone();
+    for (field, expected) in [
+        ("destination", "credential"),
+        ("credential_name", "cloudflare"),
+        ("credential_origin", "https://api.cloudflare.com"),
+        ("credential_label", "Cloudflare API token"),
+        ("requested_by", "cf_account"),
+        ("actor_id", p.alice.as_str()),
+    ] {
+        assert_eq!(state[field], expected, "{field}");
+    }
+    assert!(state["credential_url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://dash.cloudflare.com/"));
+    let save = || {
+        crate::tools::core_vault::save(
+            State(app.clone()),
+            axum::Extension(json!({"_user_id":p.alice})),
+            axum::extract::Path((sid.clone(), "cloudflare".to_owned())),
+            Json(
+                serde_json::from_value(json!({"request_id":state["request_id"],
+                    "expected_revision":0,"value":"fixture"}))
+                .unwrap(),
+            ),
+        )
+    };
+    set_tool(&app, &p.own, "cf_account", Permission::Off).await;
+    assert_eq!(
+        save().await.unwrap_err().0,
+        axum::http::StatusCode::FORBIDDEN
+    );
+    assert!(view
+        .store
+        .get("core_vault:cloudflare")
+        .await
+        .unwrap()
+        .is_none());
+    set_tool(&app, &p.own, "cf_account", Permission::Auto).await;
+    save().await.unwrap();
+    let saved = view.store.get("core_vault:cloudflare").await.unwrap();
+    assert_eq!(saved.unwrap()["owner"], p.alice.as_str());
+}
+
+/// Sets `tool` to `permission` at every level of `agent`.
+async fn set_tool(app: &App, agent: &str, tool: &str, permission: Permission) {
+    let mut levels = app.store.capability_levels(agent).await.unwrap();
+    for id in ["operator", "member", "visitor"] {
+        let mut level = levels.levels[id].clone();
+        level.tool_permissions.insert(tool.into(), permission);
+        levels = app
+            .store
+            .save_capability_level(agent, level, levels.revision)
+            .await
+            .unwrap();
+    }
+}

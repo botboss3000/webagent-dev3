@@ -38,9 +38,17 @@
       },
       "rules": {
         "type": "array",
-        "maxItems": 50,
+        "maxItems": 100,
         "items": {
           "type": "object"
+        }
+      },
+      "remove_rules": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "maxLength": 256
         }
       }
     },
@@ -56,7 +64,8 @@
       "expected_revision": "The revision widget_status gave for that record: revision for enable/disable/sites, look.revision for look, levels.revision for levels, triggers.revision for triggers.",
       "site": "For add_site/remove_site an https website (apex and www are added or removed together); for add_preview/remove_preview one exact preview host such as abc.my-site.pages.dev.",
       "patch": "look: a merge patch on the web overlay, {widget.layout|widget.window|widget.launcher: {common|widget: {...}}, theme: {widget: {...}}}; levels: {who: {control_id: level}}.",
-      "rules": "triggers: the whole new rule list, which replaces every rule: start from triggers.rules in widget_status and keep the ones not being changed."
+      "rules": "triggers: the whole new rule list, which replaces every rule: start from triggers.rules in widget_status and keep the ones not being changed.",
+      "remove_rules": "triggers: the ids of stored rules the new list leaves out on purpose, after the user asked to delete them. A left-out rule not named here refuses the write; a renamed rule counts as left out."
     },
     "actions": {
       "add_preview": "Allow a preview address only while the user checks the preview; remove_preview it once the site is published.",

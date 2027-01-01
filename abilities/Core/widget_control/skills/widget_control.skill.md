@@ -33,7 +33,8 @@ means somebody else saved: read `widget_status` again, never guess.
 - `levels` with `patch` `{who: {control_id: level}}`: which member level gets each chat control.
 - `triggers` with the whole `rules` list: page events that become suggestions the visitor taps.
   It replaces every rule, so start from `triggers.rules` in `widget_status`, keep the rules you are
-  not changing, and send the full list.
+  not changing, and send the full list. A stored rule you leave out must be named in `remove_rules`
+  (only when the user wants it deleted); otherwise nothing is saved.
 
 These writes are recorded and checked by the critical guard; they apply straight away unless the
 guard stops one. Saving the switch or the sites signs open widget visitors out of their current
@@ -46,7 +47,9 @@ id in it, that the site is allowed and the widget on, and that the site's Conten
 permits the app, and that the owner's plan serves the widget (`plan` false: visitors see the chat
 as paused). When a policy blocks it, `csp_changes` gives each whole line to use: `replace` that
 directive in the named policy with the `line`, or `add` the line when the policy has no such
-directive. The lines keep the site's own sources. Show them to the user and change the site only
+directive. The lines keep the site's own sources. `nonce` means no line helps: the site's code must put its own
+per-page nonce on the loader tag. A nonce changes on every page view, so never write a fixed one;
+`'nonce-PER_PAGE_NONCE'` in a line stands for the site's own. Show them to the user and change the site only
 after their yes. A `loader_tag` detail that says only 512 KiB were read means the tag may sit
 further down a large page: check the page source before adding it again.
 

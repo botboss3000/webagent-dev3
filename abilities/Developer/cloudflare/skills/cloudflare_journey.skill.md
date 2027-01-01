@@ -45,5 +45,7 @@ it and tell the user.
 
 When `widget_verify` says the policy blocks the widget, show the user each `csp_changes` line and
 where the header is set (a `_headers` file, a Worker, or a page `<meta>` tag): `replace` means that
-directive is swapped for the line, `add` means the line is new. Change it only after the user says
+directive is swapped for the line, `add` means the line is new. `nonce` means the code that makes the
+site's per-page nonce (usually a Worker) must also put it on the loader tag; never write a fixed
+nonce. Change it only after the user says
 yes, then verify again.

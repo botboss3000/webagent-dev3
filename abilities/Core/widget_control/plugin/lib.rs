@@ -259,7 +259,15 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
                 .get("rules")
                 .filter(|r| r.is_array())
                 .ok_or("rules required: a list")?;
-            let body = json!({"rules": rules, "expected_revision": revision(args)?});
+            let expected = revision(args)?;
+            let stored = host
+                .request("agents.widget_triggers.read", agent(), json!({}))
+                .await?;
+            if stored["revision"] != expected {
+                return Err("The trigger rules changed: read widget_status again".into());
+            }
+            removals_named(&stored["rules"], rules, args.get("remove_rules"))?;
+            let body = json!({"rules": rules, "expected_revision": expected});
             let saved = host
                 .request("agents.widget_triggers.write", agent(), body)
                 .await?;
@@ -267,6 +275,46 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
                 "rules": saved["rules"].as_array().map_or(0, Vec::len)}))
         }
         _ => Err("Unknown widget settings action".into()),
+    }
+}
+
+/// The ids of a list of trigger rules.
+fn rule_ids(rules: &Value) -> Vec<&str> {
+    rules
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect()
+}
+
+/// A triggers write replaces every rule, so a stored rule it leaves out must be named in
+/// `remove_rules`, and a named one must not be in the new list.
+fn removals_named(stored: &Value, rules: &Value, named: Option<&Value>) -> Result<(), String> {
+    let kept = rule_ids(rules);
+    let named: Vec<&str> = named
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(both) = named.iter().find(|id| kept.contains(*id)) {
+        return Err(format!(
+            "Nothing was saved: rule {both} is in both rules and remove_rules"
+        ));
+    }
+    let dropped: Vec<&str> = rule_ids(stored)
+        .into_iter()
+        .filter(|id| !kept.contains(id) && !named.contains(id))
+        .collect();
+    if dropped.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Nothing was saved: rules leaves out stored rules {}. Add them from widget_status, \
+             or name the ones to delete in remove_rules",
+            dropped.join(", ")
+        ))
     }
 }
 
@@ -298,13 +346,17 @@ fn look_patch_valid(patch: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// The value of `name="…"` (or single quotes) in one tag's text.
+/// The value of `name="…"` (or single quotes) in one tag's text; `data-name` is another attribute.
 fn attribute(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let mut from = 0;
     while let Some(found) = lower[from..].find(name) {
-        let at = from + found + name.len();
+        let start = from + found;
+        let at = start + name.len();
         from = at;
+        if !lower[..start].ends_with(|c: char| c.is_whitespace() || c == '"' || c == '\'') {
+            continue;
+        }
         let rest = tag[at..].trim_start();
         let Some(rest) = rest.strip_prefix('=') else {
             continue;
@@ -364,6 +416,32 @@ fn source_allows(sources: &[&str], origin: &str) -> bool {
     })
 }
 
+/// Whether a source list has `'strict-dynamic'`: for scripts, browsers then ignore its addresses.
+fn strict_dynamic(sources: &[&str]) -> bool {
+    sources
+        .iter()
+        .any(|source| source.eq_ignore_ascii_case("'strict-dynamic'"))
+}
+
+/// Whether CSP source list `sources` lets the loader script from `app` run, where its tags on
+/// the page carry `nonces`.
+fn script_allowed(sources: &[&str], app: &str, nonces: &[String]) -> bool {
+    nonces
+        .iter()
+        .any(|nonce| !nonce.is_empty() && sources.contains(&format!("'nonce-{nonce}'").as_str()))
+        || (!strict_dynamic(sources) && source_allows(sources, app))
+}
+
+/// A policy from a `<meta>` tag, with the characters HTML may write as entities.
+fn decoded(policy: &str) -> String {
+    policy
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
 /// The first of `names` that a policy sets (later names are fallbacks), with its sources.
 fn directive<'a>(policy: &'a str, names: &[&'static str]) -> Option<(&'static str, Vec<&'a str>)> {
     for name in names {
@@ -381,7 +459,15 @@ fn directive<'a>(policy: &'a str, names: &[&'static str]) -> Option<(&'static st
 /// blocks `need`: the whole line to use and whether it replaces that directive or is new.
 /// A specific directive replaces `default-src` for its kind, so one taken from `default-src` keeps
 /// its sources (or the site's own files would be blocked) and is added as a new line.
+/// A nonce is new for each page view, so the line holds [`NONCE`] in its place. No line lets a
+/// script in under `'strict-dynamic'`: the loader tag needs the nonce instead.
 fn csp_change(need: &str, found: &str, sources: &[&str], app: &str) -> Value {
+    if need == "script" && strict_dynamic(sources) {
+        return json!({"directive": found, "change": "nonce", "note":
+            "'strict-dynamic' makes browsers ignore addresses, so no policy line helps. The site's \
+             code must put the nonce it makes for each page view on the loader tag too \
+             (nonce=\"...\"), the same one this directive lists; never a fixed value."});
+    }
     let (name, change) = if found == "default-src" {
         let name = match need {
             "script" => "script-src",
@@ -393,14 +479,26 @@ fn csp_change(need: &str, found: &str, sources: &[&str], app: &str) -> Value {
     } else {
         (found, "replace")
     };
+    let is_nonce = |source: &str| source.to_ascii_lowercase().starts_with("'nonce-");
     let mut kept: Vec<&str> = sources
         .iter()
-        .copied()
         .filter(|source| !source.eq_ignore_ascii_case("'none'"))
+        .map(|source| if is_nonce(source) { NONCE } else { *source })
         .collect();
     kept.push(app);
-    json!({"directive": name, "change": change, "line": format!("{name} {}", kept.join(" "))})
+    let mut line =
+        json!({"directive": name, "change": change, "line": format!("{name} {}", kept.join(" "))});
+    if kept.contains(&NONCE) {
+        line["note"] = json!(format!(
+            "{NONCE} stands for the nonce the site's code makes for each page view: keep that \
+             code, never write a fixed value."
+        ));
+    }
+    line
 }
+
+/// Stands in a proposed policy line for the site's own nonce, which differs on every page view.
+const NONCE: &str = "'nonce-PER_PAGE_NONCE'";
 
 /// What the widget needs from a site's Content-Security-Policy: (need, directives tried in order).
 const CSP_NEEDS: [(&str, &[&str]); 4] = [
@@ -517,16 +615,25 @@ async fn verify<H: Host + Sync>(host: &H, url: &str) -> Result<Value, String> {
         if attribute(meta, "http-equiv")
             .is_some_and(|v| v.eq_ignore_ascii_case("content-security-policy"))
         {
-            policies.extend(attribute(meta, "content"));
+            policies.extend(attribute(meta, "content").map(|policy| decoded(&policy)));
         }
     }
+    let nonces: Vec<String> = scripts
+        .iter()
+        .filter_map(|tag| attribute(tag, "nonce"))
+        .collect();
     let mut blocked = Vec::new();
     let mut changes = Vec::new();
     for (need, names) in CSP_NEEDS {
         // Every policy must allow it: the browser applies each one.
         for (index, policy) in policies.iter().enumerate() {
             if let Some((found, sources)) = directive(policy, names) {
-                if !source_allows(&sources, &app) {
+                let allowed = if need == "script" {
+                    script_allowed(&sources, &app, &nonces)
+                } else {
+                    source_allows(&sources, &app)
+                };
+                if !allowed {
                     if !blocked.contains(&need) {
                         blocked.push(need);
                     }
@@ -555,7 +662,7 @@ async fn verify<H: Host + Sync>(host: &H, url: &str) -> Result<Value, String> {
         "checks": checks,
         // Propose these to the user; change the site's policy only after their yes. Each names
         // the policy (index into `policies`), the directive and whether its line replaces that
-        // directive or is added.
+        // directive, is added, or (`nonce`) the loader tag must carry the page's nonce instead.
         "policies": policies,
         "csp_changes": changes,
         "embed_code": settings["install"]["embed_code"],
@@ -585,6 +692,7 @@ mod tests {
         csp: Vec<String>,
         /// The owner's trial has ended, and the page answer was cut at the size limit.
         paused: bool,
+        rules: Value,
     }
 
     impl Fake {
@@ -594,6 +702,7 @@ mod tests {
                 html: html.into(),
                 csp: csp.iter().map(|c| (*c).to_owned()).collect(),
                 paused: false,
+                rules: json!([]),
             }
         }
         fn settings(&self) -> Value {
@@ -627,7 +736,10 @@ mod tests {
                 }
                 "widget.site_check" => Ok(json!({"status": 200, "html": self.html,
                     "content_security_policy": self.csp, "truncated": self.paused})),
-                _ => Ok(json!({"revision": 1, "rules": []})),
+                "agents.widget_triggers.write" => {
+                    Ok(json!({"revision": 2, "rules": body["rules"]}))
+                }
+                _ => Ok(json!({"revision": 1, "rules": self.rules})),
             };
             std::future::ready(answer)
         }
@@ -809,6 +921,109 @@ mod tests {
             lines("script-src-elem 'self'; script-src 'self' https://app.example"),
             json!(["replace script-src-elem 'self' https://app.example"])
         );
+    }
+
+    /// The script changes and whether the whole policy check passed, for a loader tag with `extra`.
+    fn strict(policy: &str, extra: &str) -> (bool, Value) {
+        let html = format!(
+            "<script src='https://app.example/web/embed/loader.js' data-agent='a1' {extra}></script>"
+        );
+        let answer = run(
+            &Fake::new(&html, &[policy]),
+            "widget_verify",
+            json!({"url": "https://site.example/"}),
+        )
+        .unwrap();
+        let passed = answer["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["check"] == "content_security_policy" && c["ok"] == true);
+        (passed, answer["csp_changes"].clone())
+    }
+
+    #[test]
+    fn a_strict_policy_needs_the_pages_nonce_on_the_loader_tag() {
+        let policy = "script-src 'nonce-Ab1' 'strict-dynamic' https: https://app.example";
+        for extra in ["", "nonce='ab1'", "nonce=''", "data-nonce='Ab1'"] {
+            let (passed, changes) = strict(policy, extra);
+            assert!(!passed, "{extra}");
+            assert_eq!(changes[0]["change"], "nonce", "{extra}");
+            assert!(changes[0]["line"].is_null(), "{extra}");
+            assert!(!changes.to_string().contains("Ab1"), "{extra}");
+        }
+        assert_eq!(strict(policy, "nonce='Ab1'"), (true, json!([])));
+        // The same under default-src, which scripts fall back to.
+        let (_, changes) = strict("default-src 'nonce-Ab1' 'strict-dynamic'", "");
+        assert_eq!(changes[0]["directive"], "default-src");
+        assert_eq!(changes[0]["change"], "nonce");
+        // Without 'strict-dynamic' an address still works, and so does the nonce.
+        assert!(strict("script-src 'nonce-Ab1' https://app.example", "").0);
+        assert!(strict("script-src 'nonce-Ab1'", "nonce=\"Ab1\"").0);
+    }
+
+    #[test]
+    fn a_proposed_line_never_holds_a_real_nonce() {
+        let (passed, changes) = strict("script-src 'self' 'nonce-Ab1'", "");
+        assert!(!passed);
+        assert_eq!(
+            changes[0]["line"],
+            "script-src 'self' 'nonce-PER_PAGE_NONCE' https://app.example"
+        );
+        assert!(changes[0]["note"].is_string());
+    }
+
+    #[test]
+    fn a_meta_policy_written_with_entities_keeps_its_sources() {
+        let html = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src &#x27;self&#x27; &#39;none&#39;\">";
+        let answer = run(
+            &Fake::new(html, &[]),
+            "widget_verify",
+            json!({"url": "https://site.example/"}),
+        )
+        .unwrap();
+        assert_eq!(
+            answer["csp_changes"][0]["line"],
+            "frame-src 'self' https://app.example"
+        );
+    }
+
+    #[test]
+    fn a_triggers_write_names_every_rule_it_removes() {
+        let mut host = Fake::new("", &[]);
+        host.rules = json!([{"id": "cart"}, {"id": "exit"}]);
+        let save = |rules: Value, remove: Value, revision: u64| {
+            host.seen.lock().unwrap().clear();
+            let answer = run(
+                &host,
+                "widget_settings_write",
+                json!({"action": "triggers", "rules": rules, "remove_rules": remove,
+                    "expected_revision": revision}),
+            );
+            let wrote = host
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(name, _, _)| name == "agents.widget_triggers.write");
+            assert_eq!(wrote, answer.is_ok());
+            answer
+        };
+        let refused = save(json!([{"id": "cart"}]), json!([]), 1).unwrap_err();
+        assert!(
+            refused.contains("exit") && !refused.contains("cart"),
+            "{refused}"
+        );
+        // A renamed rule is a new one: the old id still has to be named.
+        assert!(save(json!([{"id": "cart"}, {"id": "leave"}]), json!([]), 1).is_err());
+        assert!(save(json!([{"id": "cart"}, {"id": "exit"}]), json!(["exit"]), 1).is_err());
+        assert!(save(json!([{"id": "cart"}]), json!(["exit"]), 9).is_err());
+        assert_eq!(
+            save(json!([{"id": "cart"}]), json!(["exit"]), 1).unwrap()["rules"],
+            1
+        );
+        let more = json!([{"id": "cart"}, {"id": "exit"}, {"id": "new"}]);
+        assert_eq!(save(more, json!([]), 1).unwrap()["rules"], 3);
     }
 
     #[test]

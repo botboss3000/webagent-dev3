@@ -31,7 +31,8 @@ Follow these steps in order. Say in one short line what you do at each step.
    - `plan` false: the owner's plan does not serve the widget now; tell the user.
    - `allowed_site` false: add the site (step 3).
    - `content_security_policy` false: show the user each `csp_changes` line, whether it replaces
-     a directive or is added, and where the policy is set; apply them only after the user says
+     a directive or is added (or, for `nonce`, that the loader tag needs the site's own per-page
+     nonce), and where the policy is set; apply them only after the user says
      yes, then verify again.
 6. **Finish.** Once the live site passes, `remove_preview` any preview address you added, and tell
    the user the widget is live, with the page address.
