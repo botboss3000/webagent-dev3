@@ -1,8 +1,8 @@
 'use strict';
 
-// What the chat opens over itself, drawn open in the Chat Designer's sample: the session list (one
-// row held, with its menu, and one swiped aside, with its buttons) and the Chat options panel. The
-// rows are made from the chat's own parts and styles with sample content, and nothing in them acts:
+// What the chat opens over itself, drawn open in the Chat Designer's sample: the session list (plain
+// rows, the second swiped aside with its buttons and the third with its menu over the rows below) and the
+// Chat options panel. The rows are made from the chat's own parts and styles with sample content, and nothing in them acts:
 // the designer reads which one was pressed from data-screen-item ("menu.pin", "options.attach").
 
 import {agentAvatarElement} from '../../../components/agent-avatar/agent-avatar.js';
@@ -29,13 +29,26 @@ const OPTION_VALUES = {mode: 'Standard', 'context-summary': '24%', 'sub-agents':
 const OPENS_LIST = new Set(['mode', 'browser', 'models', 'context-summary', 'chat-configurator']);
 
 const ago = seconds => Math.floor(Date.now() / 1000) - seconds;
+// More than the tallest sample holds, so rows fill the list and stand behind the menu, as in the chat.
 const SESSIONS = [
-  {id: 's1', title: 'Order 1042 delivery', notification: 'It should arrive on Thursday.', last_active_at: ago(120)},
-  {id: 's2', title: 'Opening hours', notification: 'We open at nine on weekdays.', last_active_at: ago(2700), pinned: true},
-  {id: 's3', title: 'Return a jacket', notification: 'I have sent the return label.', last_active_at: ago(10800)},
-  {id: 's4', title: 'Gift ideas', notification: 'Three picks under $40.', last_active_at: ago(90000)},
-  {id: 's5', title: 'Change my address', notification: 'Your address is updated.', last_active_at: ago(260000)},
-];
+  ['Order 1042 delivery', 'It should arrive on Thursday.', 120],
+  ['Opening hours', 'We open at nine on weekdays.', 2700],
+  ['Return a jacket', 'I have sent the return label.', 10800],
+  ['Gift ideas', 'Three picks under $40.', 21600],
+  ['Change my address', 'Your address is updated.', 43200],
+  ['Size guide', 'A medium should fit you.', 90000],
+  ['Missing parcel', 'The courier found it.', 180000],
+  ['Discount code', 'The code works until Sunday.', 260000],
+  ['Cancel order 1038', 'The order is cancelled.', 350000],
+  ['Store in town', 'The nearest one is on Mill Road.', 430000],
+  ['Refund status', 'It was paid back on Monday.', 520000],
+  ['Warranty question', 'You have two years.', 610000],
+  ['Wool care', 'Wash it cold, by hand.', 870000],
+  ['Gift wrapping', 'We can wrap it for you.', 1300000],
+  ['Invoice copy', 'I sent it to your inbox.', 1900000],
+  ['Back in stock', 'The blue one is here again.', 2400000],
+].map(([title, notification, age], index) => ({id: 's' + (index + 1), title, notification, last_active_at: ago(age)}));
+const SWIPED = 1, HELD = 2; // the second row stands swiped aside, the third has its menu open
 
 /** The open `kind` over a dimmed chat. `shown`: the actions of each list the edited level has, as
  *  {menu, swipe, options: [{id, title}]}; `sheet`: Chat options as the phone's bottom sheet. */
@@ -59,19 +72,18 @@ function sessionList({menu = [], swipe = []}, agent) {
   SESSIONS.forEach((item, index) => {
     const row = node('button', 'chat-shelf-row');
     row.type = 'button';
-    const avatar = node('span', 'session-row-agent-icon' + (item.pinned ? ' sess-title-agent-warning' : ''));
+    const avatar = node('span', 'session-row-agent-icon');
     avatar.append(agentAvatarElement(agent, 18));
     row.append(avatar, fillBlock(createBlock(), item));
-    const held = index === 1 && menu.length > 0;
-    if (held) row.setAttribute('aria-current', 'true');
-    list.append(index === 0 && swipe.length ? swiped(row, swipe) : row);
-    if (held) list.append(heldMenu(menu));
+    if (index === SWIPED && swipe.length) list.append(swiped(row, swipe));
+    else if (index === HELD && menu.length) list.append(held(row, menu));
+    else list.append(row);
   });
   shelf.append(head, list);
   return shelf;
 }
 
-// The first row, swiped aside: its buttons stand at the right edge.
+// A row swiped aside: its buttons stand at the right edge.
 function swiped(row, swipe) {
   const wrap = node('div', 'chat-shelf-swipe');
   wrap.dataset.swipeRow = 'open';
@@ -86,6 +98,14 @@ function swiped(row, swipe) {
   wrap.style.setProperty('--actions-w', width + 'px');
   wrap.style.setProperty('--swipe-x', -width + 'px');
   wrap.append(actions, row);
+  return wrap;
+}
+
+// A held row with its menu, which stands over the rows below and scrolls with them.
+function held(row, menu) {
+  const wrap = node('div', 'cd-screen-held');
+  row.setAttribute('aria-current', 'true');
+  wrap.append(row, heldMenu(menu));
   return wrap;
 }
 

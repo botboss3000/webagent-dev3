@@ -75,6 +75,16 @@ try{
   const placed=id=>pop.locator(`.cd-placed-row[data-control="${id}"]`);
   const press=locator=>locator.evaluate(b=>b.click());
 
+  // The open session shelf: a plain row, one swiped aside, then plain rows, which carry on behind the third one's menu.
+  const shelfTick=page.locator('.cd-screen-tick input[data-screen="sessions"]');
+  await until(async()=>await shelfTick.isEnabled(),'the boxes can be ticked');await press(shelfTick);
+  await page.locator('.cd-screen-menu').waitFor();
+  const shelfRows=await page.locator('.cd-screen .chat-shelf-list').evaluate(list=>{const all=[...list.children],menu=list.querySelector('.cd-screen-menu').getBoundingClientRect(),box=one=>one.getBoundingClientRect();
+   return {kinds:all.slice(0,4).map(one=>one.classList[0]),even:all.slice(1).every((one,i)=>Math.abs(box(one).top-box(all[i]).bottom)<2),behind:all.slice(3).filter(one=>box(one).top<menu.bottom).length,past:box(all.at(-1)).bottom>menu.bottom,wide:list.scrollWidth<=list.clientWidth};});
+  assert.deepEqual(shelfRows.kinds,['chat-shelf-row','chat-shelf-swipe','cd-screen-held','chat-shelf-row']);
+  assert.ok(shelfRows.even&&shelfRows.past&&shelfRows.wide&&shelfRows.behind>=2,'rows stand behind the menu: '+JSON.stringify(shelfRows));
+  await press(shelfTick);await page.locator('.cd-screen').waitFor({state:'detached'});
+
   // Chat options holds Tasks; the message box takes it over, and Chat options has it no more.
   await content('Chat Options');
   assert.equal(await placed('tasks').count(),1,'Tasks starts in Chat options');
