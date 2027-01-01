@@ -264,6 +264,19 @@ class WaitingReasonTests(unittest.TestCase):
         self.built_again(job, blob)
         self.assertTrue(verified.exists())
 
+    def test_a_release_that_builds_again_cannot_be_bumped(self):
+        """#975: a bump removes the build folder, but the queued record of a later start still names the images built there."""
+        job = self.asked_then_moved()
+        verified = self.receipts(job, (self.state / job["job_id"] / "candidate.tar").read_bytes())
+        self.start()
+        job["status"] = "running"  # as _run sets it
+        self.assertIn("image_receipts", json.loads((self.state / job["job_id"] / "queued.json").read_text()))
+        with self.broker.lock:
+            self.assertFalse(self.broker._bump_available(job))
+            with self.assertRaisesRegex(ValueError, "rebuild or decision path and cannot be bumped"):
+                self.broker._queue_move_subject(job, True, [], "back", None)
+        self.assertTrue(verified.exists())
+
     def test_an_earlier_build_that_cannot_be_removed_ends_the_release_with_the_reason(self):
         job = self.asked_then_moved()
         _name, (_job, blob) = self.start()[0]
