@@ -1287,6 +1287,27 @@
       "approved_by": "Browser for visitors build",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "browser-call-waits",
+      "hint": "Letting a browser call wait and run again? Fix its tab, the message's time and the last press before the wait. Test: the person closes that tab, presses elsewhere, wrote just before stepping in, and has a second window.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/agent-link.js",
+        "web/pages/agent/browser/control.js"
+      ],
+      "evidence": [
+        "job:645aa959",
+        "job:2b4bcddf"
+      ],
+      "state": "active",
+      "approved_by": "Browser controls build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30",
+      "tests": [],
+      "errors": []
     }
   ]
 }
