@@ -74,10 +74,22 @@ export function isShown({ order = [], starred = [], shelf_shown = [], shelf_hidd
   return shelf_shown.includes(id) || ((starred.includes(id) || !order.includes(id)) && !shelf_hidden.includes(id));
 }
 
-/** The shelf's ticks with one agent's changed; the star stays as it is. Agents no longer listed are dropped. */
-export function toggleShown(saved, id) {
+/** The shelf's ticks with one agent ticked or unticked; the star stays as it is. Agents no longer listed are dropped. */
+export function setShown(saved, id, on) {
   const others = (ids = []) => ids.filter((other) => other !== id && saved.order.includes(other));
   const [shown, hidden] = [others(saved.shelf_shown), others(saved.shelf_hidden)];
-  (isShown(saved, id) ? hidden : shown).push(id);
+  (on ? shown : hidden).push(id);
   return { shelf_shown: shown, shelf_hidden: hidden };
+}
+
+/** `arrange` with the shelf's ticks. While the person has starred agents unticked there, they chose whose
+ *  sessions show, so an agent the saved order does not know yet arrives unticked. */
+export function admit(agents, saved = {}) {
+  const view = arrange(agents, saved);
+  const { order = [], mine = [], shelf_shown = [], shelf_hidden = [] } = saved;
+  const known = view.order.filter((id) => order.includes(id) && !mine.includes(id));
+  const stars = known.filter((id) => view.starred.includes(id));
+  const choosing = known.length > 0 && !(stars.length && stars.every((id) => isShown(saved, id)));
+  const fresh = choosing ? view.order.filter((id) => !order.includes(id) && !shelf_shown.includes(id) && !shelf_hidden.includes(id)) : [];
+  return { ...view, shelf_shown, shelf_hidden: [...shelf_hidden, ...fresh] };
 }

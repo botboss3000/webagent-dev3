@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, visibleIds, moveBy, moveTo, toggleStar, menuItems, isShown, toggleShown } from './agent-sidebar-state.js';
+import { arrange, visibleIds, moveBy, moveTo, toggleStar, menuItems, isShown, setShown, admit } from './agent-sidebar-state.js';
 
 const actions = (agent) => menuItems(agent).map((item) => item.action);
 
@@ -56,14 +56,29 @@ test('the session shelf shows the starred agents until a tick decides, and a tic
   let saved = { order: ['a', 'b', 'c'], starred: ['a', 'b'] };
   const shown = () => saved.order.filter((id) => isShown(saved, id)).join('');
   assert.equal(shown(), 'ab');
-  saved = { ...saved, ...toggleShown(saved, 'c') };
-  saved = { ...saved, ...toggleShown(saved, 'a') };
+  saved = { ...saved, ...setShown(saved, 'c', true) };
+  saved = { ...saved, ...setShown(saved, 'a', false) };
   assert.equal(shown(), 'bc');
   assert.deepEqual(saved.starred, ['a', 'b']);
   assert.equal(shown(saved = { ...saved, starred: ['a', 'b', 'c'] }), 'bc');
   assert.equal(shown(saved = { ...saved, starred: [] }), 'c');
   assert.equal(isShown(saved, 'new'), true, 'an agent not saved yet counts as starred');
   assert.equal(isShown({ ...saved, shelf_hidden: ['new'] }, 'new'), false);
-  saved = { ...saved, ...toggleShown({ ...saved, order: ['b', 'c'] }, 'c') };
+  saved = { ...saved, ...setShown({ ...saved, order: ['b', 'c'] }, 'c', false) };
   assert.deepEqual([saved.shelf_shown, saved.shelf_hidden], [[], ['c']], 'an agent that is gone is forgotten');
+});
+
+test('a new agent arrives ticked while nothing is unticked, and unticked once the person chose', () => {
+  const ticks = (list, saved) => { const view = admit(agents(...list), saved); return view.order.filter((id) => isShown(view, id)).join(''); };
+  const all = { order: ['a', 'b'], starred: ['a', 'b'] };
+  assert.equal(ticks(['a', 'b', 'n']), 'abn', 'nothing saved yet');
+  assert.equal(ticks(['a', 'b', 'n'], all), 'abn');
+  assert.equal(ticks(['a', 'b', 'n'], { ...all, shelf_hidden: ['a'] }), 'b');
+  assert.equal(ticks(['a', 'b', 'n'], { ...all, starred: ['a'], shelf_hidden: ['b'] }), 'an', 'an unstarred agent was never ticked');
+  assert.equal(ticks(['a', 'b', 'n'], { ...all, mine: ['a'], shelf_hidden: ['a'] }), 'bn', 'an archived agent is no choice');
+  assert.equal(ticks(['a', 'b', 'n'], { ...all, starred: [] }), '');
+  // Met twice, as the page draws again, it stays as it came.
+  const once = admit(agents('a', 'b', 'n'), { ...all, shelf_hidden: ['a'] });
+  assert.deepEqual(admit(agents('a', 'b', 'n'), once), once);
+  assert.deepEqual(once.shelf_hidden, ['a', 'n']);
 });

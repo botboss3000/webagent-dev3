@@ -52,6 +52,8 @@ const OVER_W = 24;
 const WHEEL_END_MS = 120;
 // How long the shelf waits after a page of rows could not be read before it asks again.
 const READ_AGAIN_MS = 3000;
+// How often an open agent list reads the agents again.
+const ROSTER_MS = 10000;
 
 let open = null;
 // Each swipe frame's Archive button disarm, so closing the row also cancels an armed Archive.
@@ -74,7 +76,8 @@ export async function prefetchShelf({ agentId, request = api, agents = null, pro
   addShelfStyles();
   if (agents) {
     await loadSidebar();
-    if (!lastRoster) lastRoster = agentList(await agents());
+    // Only a list just read: an older one would take a new agent out of the sidebar again.
+    if (!lastRoster) { lastRoster = agentList(await agents()); sidebar?.meetAgents(lastRoster); }
   }
   const scope = agents ? { without: hiddenAgents(savedAgents()) } : { agent: agentId };
   if (!keptGroups(request, scope)) keepGroups(request, scope, await readGroups(request, scope, drawnGroups(readMode()), { profile }));
@@ -164,9 +167,19 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     if (!choicesPromise) {
       const version = choicesVersion;
       choicesPromise = Promise.resolve().then(agents)
-        .then((body) => {
+        .then(async (body) => {
           const list = agentList(body);
-          if (version === choicesVersion) lastRoster = agentChoices = list;
+          await loadSidebar();
+          if (version !== choicesVersion) return list;
+          const same = JSON.stringify(list) === JSON.stringify(lastRoster);
+          lastRoster = agentChoices = list;
+          setRoster(list);
+          // The agent shown alone may be gone.
+          if (supportsFilter && agentFilter !== null && !list.some((agent) => agent.id === agentFilter)) agentFilter = null;
+          // An agent made or removed since the page loaded joins or leaves the ticks' order.
+          sidebar?.meetAgents(list);
+          // An unchanged list stays as it is, under a finger dragging in it too.
+          if (!same) redrawChoices();
           return list;
         })
         .catch((error) => {
@@ -175,6 +188,19 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
         });
     }
     return choicesPromise;
+  }
+  /** Reads the agents again, unless a reading is on its way. */
+  function rereadChoices() {
+    if (agentChoices) { choicesVersion += 1; agentChoices = null; choicesPromise = null; }
+    return loadChoices();
+  }
+  /** What the agents decide: the heading, an open list and, when other agents are left out now, the rows. */
+  function redrawChoices() {
+    if (open !== done) return;
+    syncHead();
+    drawFilter();
+    drawPicker();
+    if (hidden !== null && hidden !== JSON.stringify(scopeNow())) void load();
   }
   // The agents as the sidebar sorts them, from the roster read last until this one's arrives.
   const sorted = () => sortAgents(agentChoices || lastRoster || [], savedAgents());
@@ -601,17 +627,15 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const agents = sorted();
     if (!agents.starred.length) filterState.more = true;
     fill(filterMenuBox, filterRows(agents, {
-      chosen: agentFilter, label: labelNow(), saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
+      chosen: agentFilter, saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
       onChange: (change) => {
         // A tick answers for all agents again, not for the one shown alone.
-        if (!change.order) agentFilter = null;
+        if (typeof change === 'function') agentFilter = null;
         sidebar?.changeAgentSidebar(change);
       },
       onPick: (id) => {
         // The name of the agent shown alone goes back to the ticked ones.
         agentFilter = id === agentFilter ? null : id;
-        const saved = savedAgents();
-        if (id === null && (saved?.shelf_shown?.length || saved?.shelf_hidden?.length)) sidebar.changeAgentSidebar({ shelf_shown: [], shelf_hidden: [] });
         filterMenu?.close();
       },
     }));
@@ -623,7 +647,10 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     menu.className = 'chat-shelf-agents';
     menu.append(agentNote('Loading agents…'));
     menu.addEventListener('contextmenu', (event) => event.preventDefault());
-    mount(menu, openPopover({ anchor, content: menu, placement: 'below', width: 280, ...options, onClose: () => mount(null, null) }));
+    mount(menu, openPopover({ anchor, content: menu, placement: 'below', width: 280, ...options, onClose: () => { clearInterval(rereading); mount(null, null); } }));
+    // An agent made meanwhile, here or anywhere, joins the open list by itself.
+    const rereading = setInterval(() => { void rereadChoices().catch(() => {}); }, ROSTER_MS);
+    void rereadChoices().catch(() => {});
     if (!agentChoices && !lastRoster) {
       try { await loadChoices(); } catch (error) {
         menu.replaceChildren(agentNote('Agents unavailable: ' + error.message));
@@ -631,7 +658,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       }
     }
     draw();
-    menu.querySelector('[aria-current="true"], button')?.focus({ preventScroll: true });
+    (menu.querySelector('[aria-current="true"]') || menu.querySelector('.chat-shelf-agent'))?.focus({ preventScroll: true });
   }
   async function openAgents() {
     // A second click on + while the agent picker is open selects the current
@@ -664,7 +691,8 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       if (!box) showChoice();
     }, drawFilter);
   }
-  let hidden = '';
+  // Whose sessions the rows on screen are, as scopeNow() said it; null before the first reading.
+  let hidden = null;
   /** The heading's list closed: the heading and the rows take the agent chosen in it. */
   function showChoice() {
     if (open !== done) return;
@@ -673,11 +701,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }
   // A tick, or a star or new order made in the sidebar, shows at once.
   window.addEventListener('v3:agent-sidebar-changed', () => {
-    if (!supportsFilter) return;
-    syncHead();
-    drawFilter();
-    drawPicker();
-    if (agentFilter === null && hidden !== JSON.stringify(scopeNow())) void load();
+    if (supportsFilter) redrawChoices();
   }, { signal: rosterEvents.signal });
 
   // A new or changed agent joins an open shelf's filter and New session picker at once,
@@ -688,12 +712,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const version = choicesVersion;
     agentChoices = null;
     choicesPromise = null;
-    void loadChoices().then(() => {
-      if (version !== choicesVersion) return;
-      syncHead();
-      drawPicker();
-      drawFilter();
-    }).catch((error) => {
+    void loadChoices().catch((error) => {
       if (version !== choicesVersion) return;
       for (const box of [agentMenuBox, filterMenuBox]) box?.replaceChildren(agentNote('Agents unavailable: ' + error.message));
     });
@@ -1012,6 +1031,20 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       if (group.rows || old?.count !== group.count) groups[key] = group;
     }
   }
+  // Agents met in an answer that the roster did not list: read once, then taken as they are
+  // (a chat shared by someone else belongs to an agent outside the roster).
+  const metAgents = new Set();
+  /** Reads the roster when rows name an agent it lacks; true when that changes whose sessions show. */
+  async function meetNewAgents(page) {
+    if (!supportsFilter) return false;
+    const listed = new Set((agentChoices || lastRoster || []).map((agent) => agent.id));
+    const fresh = Object.values(page.groups).flatMap((group) => group.rows || []).map((item) => item.agent_id)
+      .filter((id) => id && !listed.has(id) && !metAgents.has(id));
+    if (!fresh.length) return false;
+    for (const id of fresh) metAgents.add(id);
+    await rereadChoices().catch(() => {});
+    return hidden !== JSON.stringify(scopeNow());
+  }
   /**
    * Reads the current choice's sessions: the rows kept from last time show at once, then what is
    * drawn is read, then the other groups' first rows, so opening one or changing the view is instant.
@@ -1035,6 +1068,8 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const read = async (keys) => {
       const most = Math.max(PAGE_SIZE, ...keys.map((key) => groups[key]?.rows?.length || 0));
       const page = await readGroups(request, scope, keys, { limit: Math.min(MOST_ROWS, most), profile });
+      if (run !== generation) return false;
+      if (await meetNewAgents(page)) { if (run === generation) void load(); return false; }
       if (run !== generation) return false;
       const play = watchPlaces(list);
       adopt(page);
@@ -1093,7 +1128,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }
   window.addEventListener('resize', () => layoutSectionStick(), { signal: rosterEvents.signal });
   if (supportsFilter) {
-    void loadChoices().then((choices) => { setRoster(choices); syncHead(); if (!busy() && list.querySelector('.chat-shelf-row')) draw(); }).catch(() => {});
+    void loadChoices().then(() => { syncHead(); if (!busy() && list.querySelector('.chat-shelf-row')) draw(); }).catch(() => {});
   }
   void load();
 }

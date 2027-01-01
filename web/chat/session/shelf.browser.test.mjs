@@ -86,7 +86,7 @@ try {
       });
       window.openIt();
     }, light);
-    // The heading lists the agents: All Visible first, then each starred agent.
+    // The heading lists each starred agent.
     const filter = page.locator('.chat-shelf-filter');
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
     // The shelf is a shared slide-in shelf: it slides in from the right while its backdrop
@@ -205,8 +205,8 @@ try {
     }
     await filter.click();
     await page.waitForSelector('.popover .chat-shelf-agent');
-    assert.deepEqual(await page.locator('.popover .chat-shelf-agent-name').allInnerTexts(), ['All Visible', 'WebAgent', 'Beta'], 'without saved stars every agent shows');
-    assert.equal(await page.locator('.popover .chat-shelf-agent[aria-current="true"]').innerText(), 'All Visible', 'All Visible is the default');
+    assert.deepEqual(await page.locator('.popover .chat-shelf-agent-name').allInnerTexts(), ['WebAgent', 'Beta'], 'without saved stars every agent shows');
+    assert.equal(await page.locator('.popover .chat-shelf-agent[aria-current="true"]').count(), 0, 'no agent is shown alone');
     assert.equal(await filter.innerText(), 'All Visible');
     assert.equal(await page.locator('.popover [role="checkbox"]').count(), 0, 'no ticks where they could not be saved');
     // The filter's agent rows carry the same stored placeholder.
@@ -219,10 +219,10 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 1);
     assert.match(await page.locator('.chat-shelf-row').innerText(), /Beta session/);
     assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), true, 'the heading shows an applied filter');
-    // Returning to All Visible restores their sessions.
+    // Pressing the name again restores everybody's sessions.
     await filter.click();
     await page.waitForSelector('.popover .chat-shelf-agent');
-    await page.locator('.popover .chat-shelf-agent', { hasText: 'All Visible' }).click();
+    await page.locator('.popover .chat-shelf-agent', { hasText: 'Beta' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
     assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), false, 'All Visible clears the filter mark');

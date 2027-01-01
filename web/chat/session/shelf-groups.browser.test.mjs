@@ -1,5 +1,5 @@
 // The session shelf with several agents: only the starred ones' sessions until
-// a tick says otherwise, one order shared with the sidebar, the lists with one agent, the list view without settled sessions, a change
+// a tick says otherwise, agents made elsewhere that join the list by themselves, one order shared with the sidebar, the lists with one agent, the list view without settled sessions, a change
 // that shows before the server answers and goes back when refused, a whole section settled from its
 // heading, the top of the list and its faded edge after a change of view, rows that leave behind the
 // headings, and a finger's and a touchpad's swipe. Real shelf, sidebar state and session
@@ -31,6 +31,8 @@ try {
     const context = await browser.newContext({ hasTouch: touch, isMobile: touch, viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
+    // An open agent list reads the agents again every ten seconds; here every fifth of one.
+    await page.addInitScript(() => { const every = window.setInterval; window.setInterval = (fn, ms) => every(fn, ms === 10000 ? 200 : ms); });
     await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.pointer = matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine'; }));
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -45,13 +47,18 @@ try {
       window.fetch = async (url, { method = 'GET', body } = {}) => {
         let answer = {};
         if (url.endsWith('/user/agent-sidebar')) {
-          if (method === 'PUT') { const change = JSON.parse(body); puts.push(change); saved = { ...change, revision: saved.revision + 1 }; }
+          if (method === 'PUT') {
+            const change = JSON.parse(body);
+            if (change.expected_revision !== saved.revision) return new Response('{"error":"changed"}', { status: 409, headers: { 'content-type': 'application/json' } });
+            puts.push(change); saved = { ...change, revision: saved.revision + 1 };
+          }
           answer = saved;
         } else if (url.endsWith('/auth/me')) answer = { csrf_token: 'fixture' };
         return new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } });
       };
       window.agentList = [['alpha', 'Alpha'], ['beta', 'Beta'], ['gamma', 'Gamma']].map(([id, name]) => ({ id, name, avatar_color: '#1D4ED8' }));
-      sidebar.wireAgentSidebar(document.getElementById('sidebar'), { redraw() {}, reload: async () => {}, refresh: async () => {} });
+      // `take` only keeps the list, as the app's sidebar does while it shows one agent's pages.
+      sidebar.wireAgentSidebar(document.getElementById('sidebar'), { redraw() {}, take: (list) => { window.taken = list; }, reload: () => sidebar.loadAgentSidebar(agentList, (colour) => colour), refresh: async () => {} });
       await sidebar.loadAgentSidebar(agentList, (colour) => colour);
       const row = (id, agent, extra = {}) => ({ id, title: id, agent_id: agent, status: 'active', last_active_at: 100, metadata_revision: 1, ...extra });
       window.rows = [row('a1', 'alpha', { last_active_at: 300 }), row('a2', 'alpha', { last_active_at: 200 }), row('b1', 'beta', { last_active_at: 250 }),
@@ -79,6 +86,8 @@ try {
       window.started = [];
       window.openIt = () => openShelf({ agentId: 'alpha', current: 'a1', trigger: document.getElementById('trigger'), request, agents: async () => ({ agents: agentList }),
         startAgent: async (agent) => { started.push(agent); }, select() {} });
+      window.openShelfSlow = (list) => openShelf({ agentId: 'alpha', current: 'a1', trigger: document.getElementById('trigger'), request,
+        agents: async () => { await new Promise((resolve) => setTimeout(resolve, 300)); return { agents: list }; }, startAgent: async () => {}, select() {} });
       window.openIt();
     });
     const shown = () => page.locator('.chat-shelf-row').evaluateAll((all) => all.map((el) => el.dataset.id));
@@ -131,9 +140,9 @@ try {
     assert.equal(await page.locator('.popover').count(), 0);
     await press(page.locator('.chat-shelf-filter'));
     await item('Beta').waitFor();
-    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show hidden']);
+    assert.deepEqual(await names(), ['Alpha', 'Beta', 'Show hidden']);
     await press(item('Show hidden'));
-    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show less', 'Gamma']);
+    assert.deepEqual(await names(), ['Alpha', 'Beta', 'Show less', 'Gamma']);
     assert.equal(await page.locator('.popover [aria-label^="Star"], .popover [aria-label^="Unstar"]').count(), 0, 'no stars here');
     // A tick shows an agent's sessions at once; it moves no agent and changes no star.
     const line = (id) => page.locator(`.chat-shelf-agent-row[data-agent-row="${id}"]`);
@@ -145,7 +154,7 @@ try {
     await rowsAre(['g1', 'a1', 'b1', 'a2']);
     assert.equal(await heading.innerText(), 'All Visible');
     await page.waitForFunction(() => puts.length === 1 && puts[0].starred.join() === 'alpha,beta' && puts[0].shelf_shown.join() === 'gamma' && !puts[0].shelf_hidden.length);
-    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show less', 'Gamma'], 'the agents keep their places');
+    assert.deepEqual(await names(), ['Alpha', 'Beta', 'Show less', 'Gamma'], 'the agents keep their places');
     await press(tick('alpha'));
     await rowsAre(['g1', 'b1']);
     assert.equal(await heading.innerText(), 'Some Agents');
@@ -160,11 +169,13 @@ try {
     await press(tick('beta'));
     await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent.startsWith('No agent is ticked'));
     assert.equal(await heading.innerText(), 'No Agents');
-    await press(item('All Visible'));
+    await press(tick('beta'));
+    await press(tick('alpha'));
     await rowsAre(['a1', 'b1', 'a2']);
-    await closed();
     assert.equal(await heading.innerText(), 'All Visible');
-    await page.waitForFunction(() => puts.length === 7 && !puts[6].shelf_shown.length && !puts[6].shelf_hidden.length);
+    await page.waitForFunction(() => puts.length === 8 && puts[7].shelf_shown.join() === 'beta,alpha' && puts[7].shelf_hidden.join() === 'gamma');
+    await page.keyboard.press('Escape');
+    await closed();
     await press(heading);
     await item('Gamma').waitFor();
     assert.equal(await ticked(), 'true,true,false');
@@ -181,9 +192,9 @@ try {
     } else {
       await page.mouse.move(...path_[0]); await page.mouse.down(); await page.mouse.move(...path_[1]); await page.mouse.move(...path_[2]); await page.mouse.up();
     }
-    await page.waitForFunction(() => puts.length === 8 && puts[7].order.join() === 'gamma,alpha,beta');
+    await page.waitForFunction(() => puts.length === 9 && puts[8].order.join() === 'gamma,alpha,beta');
     await press(item('Show less'));
-    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show hidden']);
+    assert.deepEqual(await names(), ['Alpha', 'Beta', 'Show hidden']);
     if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/agents-${touch ? 'phone' : 'desktop'}.png` });
     // A name shows that agent alone, until it is pressed again.
     await press(item('Beta'));
@@ -420,6 +431,77 @@ try {
     await page.evaluate(() => { rows = [{ ...rows.find((row) => row.agent_id === 'beta'), run_status: null, status: 'active', settled: true }]; localStorage.setItem('v3:sessions-mode', 'list'); openIt(); });
     await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent.startsWith('No active sessions. Settled'));
     assert.equal(await page.locator('.chat-shelf-section-head').count(), 0);
+
+    // Agents made elsewhere after the page loaded: each tick is its own, also while they have no sessions.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+    await page.evaluate(async () => {
+      localStorage.setItem('v3:sessions-mode', 'section');
+      window.agent = (id, name) => ({ id, name, avatar_color: '#15803D' });
+      window.chat = (id, agent_id, at) => ({ id, title: id, agent_id, status: 'active', last_active_at: at, metadata_revision: 1 });
+      agentList = [agent('alpha', 'Alpha'), agent('beta', 'Beta')];
+      saved = { order: ['alpha', 'beta'], starred: ['alpha', 'beta'], hide_unstarred: false, revision: 50 };
+      await sidebar.loadAgentSidebar(agentList, (colour) => colour);
+      rows = [chat('a1', 'alpha', 300), chat('b1', 'beta', 200)];
+      agentList = [...agentList, agent('one', 'Check one'), agent('two', 'Check two')];
+      openIt();
+    });
+    await rowsAre(['a1', 'b1']);
+    await press(heading);
+    await item('Check two').waitFor();
+    assert.equal(await ticked(), 'true,true,true,true', 'while nothing is unticked a new agent comes ticked');
+    await press(tick('one'));
+    await press(tick('two'));
+    assert.equal(await ticked(), 'true,true,false,false');
+    await press(tick('one'));
+    assert.equal(await ticked(), 'true,true,true,false', 'a tick changes no other');
+    await press(tick('alpha'));
+    await rowsAre(['b1']);
+    // While the list is open a new agent joins it by itself, unticked, and its session stays away.
+    await page.evaluate(() => { rows.push(chat('f1', 'fresh', 400)); agentList = [...agentList, agent('fresh', 'Fresh')]; });
+    await item('Fresh').waitFor();
+    assert.equal(await ticked(), 'false,true,true,false,false');
+    await rowsAre(['b1']);
+    await press(tick('fresh'));
+    await rowsAre(['f1', 'b1']);
+    await press(tick('fresh'));
+    await rowsAre(['b1']);
+    // Another tab saved meanwhile: its order is taken over and this tab's tick still counts.
+    await page.evaluate(() => { saved = { ...saved, order: ['beta', 'alpha', 'one', 'two', 'fresh'], revision: 90 }; });
+    await press(tick('alpha'));
+    await page.waitForFunction(() => saved.revision === 91 && saved.order[0] === 'beta' && saved.shelf_shown.includes('alpha') && saved.shelf_hidden.join() === 'two,fresh');
+    await rowsAre(['a1', 'b1']);
+    // An agent that is gone leaves the list.
+    await page.evaluate(() => { agentList = agentList.filter(({ id }) => id !== 'two'); });
+    await item('Check two').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await closed();
+    // A session of an agent made while the shelf was closed never shows, not even for a moment.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+    await page.evaluate(() => {
+      rows.push(chat('l1', 'later', 500));
+      const late = agentList = [...agentList, agent('later', 'Later')];
+      window.flashed = false;
+      new MutationObserver(() => { if (document.querySelector('.chat-shelf-row[data-id="l1"]')) flashed = true; }).observe(document.body, { childList: true, subtree: true });
+      // The agents answer after the sessions.
+      openShelfSlow(late);
+    });
+    await page.waitForFunction(() => calls.length && document.querySelectorAll('.chat-shelf-row').length === 2);
+    await page.waitForTimeout(700);
+    await rowsAre(['a1', 'b1']);
+    assert.equal(await page.evaluate(() => flashed), false);
+    await press(heading);
+    await item('Later').waitFor();
+    assert.equal(await tick('later').getAttribute('aria-checked'), 'false');
+    // The next chat to open fetches the shelf ahead; its older agent list takes nothing from the sidebar.
+    const kept = await page.evaluate(async () => {
+      const { prefetchShelf } = await import('/web/chat/session/shelf.js');
+      sidebar.syncAgentSidebar([...agentList, agent('newest', 'Newest')]);
+      await prefetchShelf({ agentId: 'alpha', request, agents: async () => ({ agents: agentList }) });
+      return sidebar.agentSidebar().order;
+    });
+    assert.ok(kept.includes('newest'), 'the agent just made stays: ' + kept);
     assert.deepEqual(errors, []);
     await context.close();
   }

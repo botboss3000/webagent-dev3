@@ -32,13 +32,19 @@ out, also when they need input. The heading reads **All Visible**, the agent's n
 shows, **Some Agents**, or **No Agents** (`shownLabel` in `shelf-agents.js`). It opens the list: the agents
 starred in the sidebar in its order, the unstarred ones under **Show hidden**, each with a drag handle
 and a tick. An agent shows while it is starred until its tick is changed; from then on the tick decides,
-whatever happens to the star (`isShown` and `toggleShown` in `web/shell/agent-sidebar-state.js`). The list changes no
+whatever happens to the star (`isShown` and `setShown` in `web/shell/agent-sidebar-state.js`). The list changes no
 star. A tick moves no agent in the list, and the sessions behind it follow at once.
-**All Visible** at the top of the list takes every changed tick back. A name shows that agent alone until
-the name is pressed again, a tick is changed, or the shelf closes.
+A name shows that agent alone until the name is pressed again, a tick is changed, or the shelf closes.
+
+An agent made since the page loaded, here or elsewhere, joins the list by itself: the shelf reads the agents when it
+opens, every ten seconds while a list is open, and when a session it reads belongs to an agent it does not know,
+before it draws that session. It hands them to the sidebar (`meetAgents`). The new agent comes ticked, except while
+a starred agent is unticked: then the person chose whose sessions show, and it waits unticked (`admit` in
+`agent-sidebar-state.js`). A session shared from an agent outside the account's list shows always.
 
 The ticks are saved per account with the sidebar's order and stars, as `shelf_shown` and `shelf_hidden` of
-`/user/agent-sidebar` (`crates/modules/webapp/host/agent_sidebar.rs`); a save without them keeps the stored ones. Where the sidebar is
+`/user/agent-sidebar` (`crates/modules/webapp/host/agent_sidebar.rs`); a save without them keeps the stored ones.
+A tick made while another tab had saved first is made again on top of that tab's state. Where the sidebar is
 not loaded (the browser extension's panel) every agent shows and the list has no ticks. A new
 order is the sidebar's own (`agentSidebar`, `changeAgentSidebar` and the `v3:agent-sidebar-changed` event in
 `web/shell/agent-sidebar.js`), so it shows in both places. The + button lists the starred agents, the others under

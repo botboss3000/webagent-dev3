@@ -47,6 +47,8 @@ import { band, rubberBand, springTransition } from '../rubber-band/rubber-band.j
 const MOBILE = '(max-width: 800px)';
 const drawers = [];
 let gesture = null;
+// Undoes the hold on the page's own scrolling, while a swipe has it.
+let unfreeze = null;
 
 const value = (item) => (typeof item === 'function' ? item() : item);
 const isMobile = () => {
@@ -118,8 +120,34 @@ function settle(held, closing) {
   else panel.style.boxShadow = '';
 }
 
+/* Stops what the finger began on from scrolling for the rest of the touch. A phone that took the first few
+   pixels as a scroll goes on with it whatever the page answers; nothing that may scroll ends it. */
+function freeze(target) {
+  const held = [];
+  for (let node = target; node?.style && node.nodeType === 1; node = node.parentElement) {
+    if (node.scrollHeight <= node.clientHeight || !/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+    held.push([node, node.style.overflowY]);
+    node.style.overflowY = 'hidden';
+  }
+  return () => { for (const [node, before] of held) node.style.overflowY = before; };
+}
+
+function thaw() {
+  unfreeze?.();
+  unfreeze = null;
+}
+
+// From here on the touch moves the drawer or the view only.
+function claim(event) {
+  if (event.cancelable) { event.preventDefault(); return; }
+  // Too late to refuse the scroll: it is stopped, and the page's own touch scrolling never hears of the move.
+  unfreeze ||= freeze(gesture.target);
+  event.stopPropagation?.();
+}
+
 function onStart(event) {
   gesture = null;
+  thaw();
   if (!isMobile() || !event.touches || event.touches.length !== 1) return;
   const touch = event.touches[0];
   const open = openDrawer();
@@ -141,6 +169,8 @@ function onStart(event) {
 function onMove(event) {
   if (!gesture) return;
   if (!event.touches || event.touches.length !== 1) { cancel(); return; }
+  // The page already changed under the finger: the rest of the touch does nothing.
+  if (gesture.spent) { claim(event); return; }
   const touch = event.touches[0];
   const dx = touch.clientX - gesture.startX;
   const dy = touch.clientY - gesture.startY;
@@ -165,7 +195,7 @@ function onMove(event) {
       else gesture.waiting = true;
     }
   }
-  if (event.cancelable) event.preventDefault();
+  claim(event);
   const onY = gesture.axis === 'Y';
   const d = onY ? dy : dx;
   gesture.dx = d;
@@ -201,7 +231,7 @@ function onMove(event) {
     return;
   }
   // Without one it fires once the swipe has come far enough in.
-  if (inward >= distance) { const fire = gesture.opener.trigger; gesture = null; fire(); }
+  if (inward >= distance) { const fire = gesture.opener.trigger; gesture.spent = true; fire(); }
 }
 
 /* The followed views: one element, or a strip of [{element, base}] (the phone's two views),
@@ -220,6 +250,7 @@ function releasePage(followers, animate) {
 }
 
 function onEnd() {
+  thaw();
   if (!gesture) return;
   const { held, dir, followers, opener, inward } = gesture;
   gesture = null;
@@ -240,6 +271,7 @@ function onEnd() {
 }
 
 function cancel() {
+  thaw();
   const { held, followers, opener } = gesture || {};
   gesture = null;
   if (followers) {

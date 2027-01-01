@@ -201,6 +201,22 @@ async function loadMe() {
   }
 }
 
+// The roster's agents as the sidebar and the pages use them.
+function agentEntries(list) {
+  return list.map((agent) => ({
+    id: String(agent.id ?? agent.agent_id ?? agent.name),
+    name: String(agent.name ?? 'Agent'),
+    shortName: String(agent.short_name || ''),
+    avatarColor: agentColor(agent.avatar_color),
+    avatarImage: agent.avatar_image || '',
+    owned: Boolean(agent.owned ?? agent.is_owner),
+    // The agent pages show operator pages to managers and owner pages to owners.
+    canManage: agent.can_manage === true,
+    // Browser Control on for this person: the agent has its Browser page.
+    browserControl: agent.browser_control === true,
+  }));
+}
+
 // The caller's agents from the API. A failed read returns an empty list and sets
 // state.agentsFailed, so the sidebar says it could not load them and offers Retry.
 async function loadAgents() {
@@ -210,20 +226,7 @@ async function loadAgents() {
     if (response.ok) {
       const body = await response.json();
       const list = Array.isArray(body) ? body : body.agents || [];
-      {
-        return list.map((agent) => ({
-          id: String(agent.id ?? agent.agent_id ?? agent.name),
-          name: String(agent.name ?? 'Agent'),
-          shortName: String(agent.short_name || ''),
-          avatarColor: agentColor(agent.avatar_color),
-          avatarImage: agent.avatar_image || '',
-          owned: Boolean(agent.owned ?? agent.is_owner),
-          // The agent pages show operator pages to managers and owner pages to owners.
-          canManage: agent.can_manage === true,
-          // Browser Control on for this person: the agent has its Browser page.
-          browserControl: agent.browser_control === true,
-        }));
-      }
+      return agentEntries(list);
     }
   } catch {
     /* reported below */
@@ -1098,6 +1101,8 @@ async function boot() {
     wireAgentSidebar(sidebarNav, {
       redraw: renderNav,
       reload: () => loadAgentSidebar(state.agents, agentColor),
+      // The session shelf read the roster: agents made or removed elsewhere show here too.
+      take: (list) => { state.agents = agentEntries(list); state.agentsFailed = false; renderNav(); },
       // After an agent is renamed, archived, deleted or left, reread the roster and redraw.
       refresh: async () => {
         state.agents = await loadAgents();

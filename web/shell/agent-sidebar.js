@@ -1,11 +1,11 @@
 // The sidebar's agent rows: the agent link and a new-chat button, plus a drag handle and star
 // while editing, and the archived agents. Order, stars and the agents the caller archived for
 // themselves (`mine`, saved as `archived`) are saved per user. The session shelf's agent list shows
-// and changes the same order, and keeps its own ticks here (agentSidebar, changeAgentSidebar); every change says
-// `v3:agent-sidebar-changed` on window.
+// and changes the same order, keeps its own ticks here (agentSidebar, changeAgentSidebar) and
+// hands over the agents it reads (meetAgents); every change says `v3:agent-sidebar-changed` on window.
 import { api } from './api.js';
 import { icon } from '../components/icon/icon.js';
-import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
+import { admit, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
 import { wireAgentMenu } from './agent-menu.js';
 
 let sidebar = { order: [], starred: [], mine: [], shelf_shown: [], shelf_hidden: [], hide_unstarred: false, revision: 0, loaded: false };
@@ -19,15 +19,28 @@ let editing = false;
 
 // Saves a change of the order or stars and redraws the sidebar; set by wireAgentSidebar.
 let applyChange = null;
+// Takes over an agent list read elsewhere, redrawing the sidebar; set by wireAgentSidebar.
+let takeAgents = null;
 
 const tellChanged = () => window.dispatchEvent(new Event('v3:agent-sidebar-changed'));
 
 /** The saved order, stars and shelf ticks and the agents archived for the caller only (`mine`); `loaded` false while unread. */
 export const agentSidebar = () => sidebar;
 
-/** Applies and saves `{ order }`, as the sidebar's own handle does, or the shelf's ticks `{ shelf_shown, shelf_hidden }`. */
+/** Applies and saves `{ order }`, as the sidebar's own handle does, or the shelf's ticks as a function of
+    the saved state, `(saved) => ({ shelf_shown, shelf_hidden })`: made again when another tab saved first. */
 export function changeAgentSidebar(change) {
   applyChange?.(change);
+}
+
+/** Brings the sidebar in step with `list`, the account's agents as just read: agents made or removed
+    elsewhere since the page loaded join or leave its order. */
+export function meetAgents(list) {
+  if (!list.length || (list.length === sidebar.order.length && list.every((agent) => sidebar.order.includes(agent.id)))) return;
+  // The order first: the sidebar's own drawing leaves it alone while it shows one agent's pages.
+  syncAgentSidebar(list);
+  takeAgents?.(list);
+  tellChanged();
 }
 
 const shownIds = () => visibleIds({ ...sidebar, hide_unstarred: !editing }).filter((id) => !sidebar.mine.includes(id));
@@ -39,7 +52,7 @@ export async function loadAgentSidebar(agents, colorOf) {
     api('/models/agents?archived=true').catch(() => null),
   ]);
   const mine = Array.isArray(saved?.archived) ? saved.archived.filter((id) => typeof id === 'string') : [];
-  sidebar = { ...arrange(agents, saved || {}), mine, shelf_shown: saved?.shelf_shown || [], shelf_hidden: saved?.shelf_hidden || [], revision: saved?.revision ?? 0, loaded: Boolean(saved) };
+  sidebar = { ...admit(agents, { ...saved, mine }), mine, revision: saved?.revision ?? 0, loaded: Boolean(saved) };
   const active = new Set(agents.map((agent) => agent.id));
   const list = Array.isArray(rest) ? rest : rest?.agents || [];
   stopped = (rest?.stopped || []).map((agent) => ({ id: String(agent.id), name: `${agent.name || agent.id} (stopped)` }));
@@ -51,7 +64,7 @@ export async function loadAgentSidebar(agents, colorOf) {
 
 // Keep the saved order in step with a changed roster (a new or removed agent).
 export function syncAgentSidebar(agents) {
-  sidebar = { ...sidebar, ...arrange(agents, sidebar) };
+  sidebar = { ...sidebar, ...admit(agents, sidebar) };
 }
 
 function control(className, iconName, label) {
@@ -133,7 +146,8 @@ async function newChatWith(agentId) {
 }
 
 // Star, filter, new-chat, keyboard reorder and drag on the sidebar's agent rows.
-export function wireAgentSidebar(host, { redraw, reload, refresh }) {
+export function wireAgentSidebar(host, { redraw, reload, refresh, take = null }) {
+  takeAgents = take;
   // Archive or restore an agent for the caller only; a stale save reloads and reports it.
   const setPersonal = async (id, on) => {
     const mine = sidebar.mine.filter((item) => item !== id);
@@ -155,13 +169,28 @@ export function wireAgentSidebar(host, { redraw, reload, refresh }) {
     setPersonal,
     refresh: refresh || (async () => { await reload(); redraw(); }),
   });
+  // The changes given as functions that no save has carried yet.
+  let unsaved = [];
+  const apply = (change) => Object.assign(sidebar, typeof change === 'function' ? change(sidebar) : change);
   const update = (change, focus) => {
-    Object.assign(sidebar, change);
+    apply(change);
+    if (typeof change === 'function') unsaved.push(change);
     redraw();
     if (focus) host.querySelector(focus)?.focus();
     tellChanged();
-    saving = saving.then(save).then(async (result) => {
-      if (result === 'stale') { await reload(); redraw(); }
+    saving = saving.then(async () => {
+      for (let tries = 0; ; tries += 1) {
+        const sent = [...unsaved];
+        const result = await save();
+        if (result !== 'stale') { unsaved = unsaved.filter((one) => !sent.includes(one)); return; }
+        // Another tab saved first: its state, with this tab's ticks made again on top, twice at most.
+        await reload();
+        if (tries === 2) unsaved = [];
+        for (const one of unsaved) apply(one);
+        redraw();
+        if (!unsaved.length) return;
+        tellChanged();
+      }
     });
   };
   applyChange = update;

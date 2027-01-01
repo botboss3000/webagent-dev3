@@ -358,7 +358,7 @@ try {
     await page.evaluate(() => { window.rows.push({ id: 'beta', title: 'Beta chat', agent_id: 'agent-b', status: 'active', last_active_at: 70, metadata_revision: 1 }); });
     await page.locator('.chat-shelf-filter').click();
     await page.waitForSelector('.chat-shelf-agents .chat-shelf-agent');
-    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'All Visible' }).click();
+    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'Beta' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction((count) => document.querySelectorAll('.chat-shelf-section-head').length === count, expectedHeads);
     await page.locator('.chat-shelf-filter').click();
