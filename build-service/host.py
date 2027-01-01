@@ -21920,7 +21920,8 @@ class Broker:
                     self._save(job)
                     continue
                 extra = self.audit.extra_time(job["audit_id"])
-                if extra and (job.get("audit_gate") or {}).get("reason") != gate["reason"]:
+                if extra and (job.get("park_expires_at", 0) < extra[0]
+                              or (job.get("audit_gate") or {}).get("reason") != gate["reason"]):
                     # Its auditor got extra time: the release stays parked as long, and says why.
                     job.update(park_expires_at=max(job.get("park_expires_at", 0), extra[0]), audit_gate=gate,
                                progress_note="Parked until the build audit decides: " + str(gate["reason"])[:200])

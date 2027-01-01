@@ -145,6 +145,16 @@ class ExtraTimeTests(unittest.TestCase):
         host.Broker._resume_parked(broker, False)
         self.assertEqual((job["status"], len(broker.submitted)), ("queued", 1))
 
+    def test_a_release_that_parks_during_the_extra_time_waits_until_it_ends(self):
+        # The extra time is longer than the normal limit here, so it ends after the release's own parking time.
+        with mock.patch.object(host, "build_limit_seconds", lambda name: 2 * LIMIT if name == "audit_extra_minutes" else LIMIT):
+            self.works_at_its_limit()
+            broker, job = self.holder.parked_broker()
+        self.assertLess(job["park_expires_at"], self.store.extra_time(self.aid)[0])
+        with mock.patch.object(host.time, "time", return_value=job["park_expires_at"] + 1):
+            host.Broker._resume_parked(broker, False)
+        self.assertEqual((job["status"], job["park_expires_at"]), ("parked", self.store.extra_time(self.aid)[0]))
+
     def test_a_release_that_cannot_park_waits_as_long(self):
         self.works_at_its_limit()
         for kind in ({"operation": "build_deploy", "fast_lane": {"audit_first": True}}, {"operation": "ui_deploy"}):
