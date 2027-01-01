@@ -1247,6 +1247,26 @@
       "approved_by": "API messaging callback",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "landing-press-measured",
+      "hint": "Landing page demos: locator.click() on a busy page scrolls it to another demo, then times out. Wait until the button rests and is on top, then page.mouse.click() at its measured middle (see press() in landing.browser.test.mjs).",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/landing/*.browser.test.mjs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "issue 865",
+        "job:2a02435c"
+      ],
+      "state": "active",
+      "approved_by": "Shared conversation feature review",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
     }
   ]
 }
