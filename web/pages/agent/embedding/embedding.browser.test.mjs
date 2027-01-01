@@ -78,6 +78,14 @@ try{
   assert.deepEqual([await field('Window width').inputValue(),await field('Window height').inputValue()],['440','700']);
   await layout.getByRole('radio',{name:/Side panel/}).check();
   assert.equal(await field('Panel width').inputValue(),'400');
+  // A number shows its commas while it is typed, with the caret kept at its digit, and its arrows still work.
+  await field('Panel width').fill('');await field('Panel width').pressSequentially('1500');
+  assert.equal(await field('Panel width').inputValue(),'1,500');
+  await field('Panel width').press('ArrowUp');assert.equal(await field('Panel width').inputValue(),'1,501');
+  await field('Panel width').press('End');await field('Panel width').press('Backspace');assert.equal(await field('Panel width').inputValue(),'150');
+  await field('Panel width').fill('1200');await field('Panel width').blur();
+  assert.equal(await field('Panel width').inputValue(),'1,200');assert.equal(await field('Panel width').getAttribute('aria-invalid'),null);
+  await field('Panel width').fill('400');await field('Panel width').blur();
   await layout.getByRole('combobox',{name:'Panel width unit',exact:true}).selectOption('%');
   assert.equal(await field('Panel width').inputValue(),'30');
   await field('Panel width').fill('250');await field('Panel width').blur();

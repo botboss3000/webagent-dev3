@@ -37,11 +37,8 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 .ctl-select { cursor: pointer; }
 
 /* ── Number stepper: a back and forward arrow inside the field, the value centred between ── */
-.ac-num-stepper { position: relative; display: inline-flex; height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); align-items: center; }
+.ac-num-stepper { position: relative; display: inline-flex; width: calc(96px + (var(--ctl-unit-ch, 0) + var(--ctl-prefix-ch, 0)) * 1ch); height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); align-items: center; }
 .ac-num-stepper > input.ac-config-num { width: 100%; box-sizing: border-box; height: 100%; margin: 0; text-align: center; padding-left: 20px; padding-right: 20px; }
-/* The arrows replace the browser's own spin buttons. */
-.ac-config-num::-webkit-inner-spin-button, .ac-config-num::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
-.ac-config-num { -moz-appearance: textfield; appearance: textfield; }
 .ac-num-step { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; width: 18px; padding: 0; border: none; background: transparent; color: var(--fg-3); cursor: pointer; transition: color .12s ease; }
 .ac-num-step.ac-num-down { left: 0; }
 .ac-num-step.ac-num-up { right: 0; }

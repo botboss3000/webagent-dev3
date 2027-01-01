@@ -11,6 +11,7 @@
 
 import { joinList } from '../select-list/select-list.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { groupTyped, numberText, textNumber } from './number-text.js';
 
 const ARROW = d => '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
 
@@ -92,12 +93,12 @@ export function createTextField({label = '', value = '', placeholder = '', maxLe
 export function createStepper({label = '', value = 0, min, max, step = 1, unit = '', prefix = '', disabled = false, onInput, onChange} = {}) {
   const element = node('span', 'ac-num-stepper');
   const input = node('input', 'ac-input ac-config-num');
-  input.type = 'number';
-  input.inputMode = 'numeric';
-  input.value = String(value);
-  if (min != null) input.min = String(min);
-  if (max != null) input.max = String(max);
-  input.step = String(step);
+  // A browser's own number field can't show commas, so this is a text field that does its work.
+  input.type = 'text';
+  input.inputMode = Number.isInteger(step) ? 'numeric' : 'decimal';
+  input.autocomplete = 'off';
+  input.setAttribute('role', 'spinbutton');
+  input.value = numberText(value);
   input.disabled = disabled;
   if (label) input.setAttribute('aria-label', label);
   const down = node('button', 'ac-num-step ac-num-down');
@@ -116,31 +117,62 @@ export function createStepper({label = '', value = 0, min, max, step = 1, unit =
     input.before(node('span', 'ac-num-affix ac-num-' + side, text));
   }
   const clamp = number => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, number));
+  const now = () => textNumber(input.value);
+  const say = (name, number) => { if (number == null || !Number.isFinite(number)) input.removeAttribute(name); else input.setAttribute(name, String(number)); };
   const paint = () => {
-    down.disabled = disabled || (min != null && Number(input.value) <= min);
-    up.disabled = disabled || (max != null && Number(input.value) >= max);
+    say('aria-valuenow', input.value === '' ? null : now());
+    say('aria-valuemin', min);
+    say('aria-valuemax', max);
+    down.disabled = disabled || (min != null && now() <= min);
+    up.disabled = disabled || (max != null && now() >= max);
   };
+  // In range and on a step, counted from the lowest value.
+  const fits = number => {
+    const steps = (number - (min ?? 0)) / step;
+    return clamp(number) === number && Math.abs(steps - Math.round(steps)) < 1e-6;
+  };
+  let typing = false;
   const settle = () => {
-    const number = clamp(Number(input.value));
-    if (!Number.isFinite(number) || !input.checkValidity()) { input.setAttribute('aria-invalid', 'true'); return; }
+    typing = false;
+    const number = input.value.trim() === '' ? clamp(0) : now();
+    if (!Number.isFinite(number) || !fits(number)) { input.setAttribute('aria-invalid', 'true'); return; }
     input.removeAttribute('aria-invalid');
-    input.value = String(number);
+    input.value = numberText(number);
     paint();
     onChange?.(number);
   };
   const nudge = (event, direction) => {
     requestTouchVibration(event);
-    input.value = String(clamp((Number(input.value) || 0) + direction * step));
+    input.value = numberText(clamp((now() || 0) + direction * step));
     settle();
   };
-  input.addEventListener('input', () => { if (input.value !== '') onInput?.(Number(input.value)); });
+  input.addEventListener('beforeinput', event => {
+    if (event.inputType === 'insertText' && /[^\d.,\s-]/.test(event.data || '')) event.preventDefault();
+  });
+  input.addEventListener('input', event => {
+    typing = true;
+    if (!event.isComposing) {
+      const typed = groupTyped(input.value, input.selectionStart ?? input.value.length);
+      if (typed.text !== input.value) { input.value = typed.text; input.setSelectionRange(typed.caret, typed.caret); }
+    }
+    if (Number.isFinite(now()) && input.value !== '') onInput?.(now());
+  });
   input.addEventListener('change', settle);
+  // Writing the commas can keep the browser from seeing a change, so the field says it itself.
+  const done = () => { if (typing) input.dispatchEvent(new Event('change', {bubbles: true})); };
+  input.addEventListener('blur', done);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') done();
+    if (input.readOnly || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    nudge(event, event.key === 'ArrowUp' ? 1 : -1);
+  });
   down.addEventListener('click', event => nudge(event, -1));
   up.addEventListener('click', event => nudge(event, 1));
   paint();
-  return {element, input, getValue: () => Number(input.value),
-    setValue: next => { input.value = String(next); paint(); },
-    setRange: (low, high) => { min = low; max = high; input.min = String(low); input.max = String(high); paint(); },
+  return {element, input, getValue: () => (Number.isFinite(now()) ? now() : 0),
+    setValue: next => { input.value = numberText(next); paint(); },
+    setRange: (low, high) => { min = low; max = high; paint(); },
     setDisabled: off => { disabled = !!off; input.disabled = disabled; paint(); }};
 }
 

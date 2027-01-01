@@ -4,6 +4,7 @@
 // The switch, prompt, options and limits wait in the page's save pill; the two review models are
 // part of the shared model draft (`roster.roles.review_decision` and `roster.roles.manager`).
 import {createActionRow, createConfigList, createLongTextRow, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {numberText} from '../../../components/config-controls/number-text.js';
 import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {NONE, saveSlot, slotOptions} from './pickers.js';
 import {besideOpenRows, createOpenRow} from '../../shared/settings-look/open-rows.js';
@@ -110,18 +111,18 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
 
   const limitRows = new Map();
   const refused = (row) => row.control.getAttribute('aria-invalid') === 'true';
-  const wrongNumber = (row) => 'Enter a whole number from ' + row.control.min + ' to ' + row.control.max + '.';
+  const wrongNumber = (key) => 'Enter a whole number from ' + numberText(LIMITS.find(([id]) => id === key)[2]) + ' to ' + numberText(most[key]) + '.';
   const limits = defaults && most ? createOpenRow(list, {id: 'review-limits', title: 'Limits', hint: 'Length, pictures, reviews a day and how sure the decision model must be.',
     build: (body) => {
       body.append(paragraph('Each review asks a model at your cost. How many messages a person may send a day is set per member level in the agent’s access settings.'));
       const inner = createConfigList(body, {plain: true});
       for (const [key, title, min, unit, hint] of LIMITS) {
         const row = createNumberRow(inner, {title, min, max: most[key], unit, disabled, draft: true, hover: false, value: limitOf(now, key),
-          hint: (hint ? hint + ' ' : '') + 'Default ' + defaults[key] + ', at most ' + most[key] + '.',
+          hint: (hint ? hint + ' ' : '') + 'Default ' + numberText(defaults[key]) + ', at most ' + numberText(most[key]) + '.',
           onSave: async (value) => { setLimit(now.limits, key, value); refresh(); changed(); }});
         // A number out of range stays in its field, said under it, and stops Save.
         row.control.addEventListener('change', () => {
-          row.row.querySelector('.cfr-error').textContent = refused(row) ? wrongNumber(row) : '';
+          row.row.querySelector('.cfr-error').textContent = refused(row) ? wrongNumber(key) : '';
           changed();
         });
         limitRows.set(key, row);
@@ -182,7 +183,7 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
         undo: undo(() => { if (key in saved.limits) now.limits[key] = saved.limits[key]; else delete now.limits[key]; })})),
     ],
     problems: () => [
-      ...[...limitRows].filter(([, row]) => refused(row)).map(([key, row]) => LIMITS.find(([id]) => id === key)[1] + ': ' + wrongNumber(row).replace('Enter', 'enter')),
+      ...[...limitRows].filter(([, row]) => refused(row)).map(([key]) => LIMITS.find(([id]) => id === key)[1] + ': ' + wrongNumber(key).replace('Enter', 'enter')),
       ...(now.enabled && !now.criteria.trim() ? ['Enter an acceptance prompt before you switch on the review of incoming messages.'] : []),
       ...(limits && editedLimits().length && limitOf(now, 'refuse_percent') < limitOf(now, 'accept_percent') ? ['The certainty to refuse can’t be lower than the certainty to accept.'] : []),
     ],

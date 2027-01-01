@@ -5,6 +5,7 @@
 // page's save pill.
 import {createChoiceRow, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {getAt, mergePatch, nest} from '../../../components/appearance/appearance-model.js';
+import {numberText} from '../../../components/config-controls/number-text.js';
 import {createRowDraft} from '../../shared/settings-look/row-draft.js';
 
 /** The page's settings: key → where the value sits under a component's widget layer. A size covers two keys. */
@@ -97,7 +98,7 @@ export async function createWidgetLayout(made, request, {agentId, changed}) {
     problems: () => draft.refused().map(key => {
       const {unit} = draft.now[key];
       const {min, max} = RANGES[key][unit];
-      return TITLES[key] + ' must be ' + min + ' to ' + max + (unit === '%' ? '%.' : ' px.');
+      return TITLES[key] + ' must be ' + numberText(min) + ' to ' + numberText(max) + (unit === '%' ? '%.' : ' px.');
     }),
     async save() {
       const patch = layoutPatch(draft.saved, draft.now);

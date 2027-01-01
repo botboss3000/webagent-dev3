@@ -450,7 +450,7 @@ const SPECIMENS = {
       createSwitch({ label: 'Switch', value: true }).element,
       createSelect({ label: 'Menu', options: [['a', 'First'], ['b', 'Second']], value: 'a' }).element,
       createTextField({ label: 'Text', placeholder: 'Type here' }).element,
-      createStepper({ label: 'Number', value: 3, min: 0, max: 9 }).element,
+      createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100 }).element,
     );
     body.append(row, createChoiceCards({ label: 'Choice', options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element);
     const more = document.createElement('div');
