@@ -12,8 +12,8 @@ test('old tab links map to the new routes', () => {
   assert.equal(at('?tab=automation').hash, '#/automations');
   assert.equal(at('?tab=app&appView=models').hash, '#/admin/model-catalog');
   assert.equal(at('?tab=app&appView=files').hash, '#/admin/file-manager');
-  assert.equal(at('?tab=agents&agent=shared_default&agentView=model').hash, '#/agents/shared_default/agent-models');
-  assert.equal(at('?tab=agents&agent=shared_default&agentView=abilities').hash, '#/agents/shared_default/abilities');
+  // One agent's old address no longer opens that agent.
+  assert.equal(at('?tab=agents&agent=shared_default&agentView=abilities').hash, '#/sessions');
   assert.equal(at('?tab=agents&agentScope=sessions').hash, '#/sessions');
   assert.equal(at('?tab=agents&agentView=create').hash, '#/agents/new');
   assert.equal(at('?tab=components').hash, '#/admin/components');
@@ -55,23 +55,4 @@ test('the first page: a phone link with a session opens its chat, desktop shows 
 
 test('the old Host Admin address opens the Builds page, which holds it now', () => {
   assert.equal(at('?tab=host-admin').hash, '#/admin/builds');
-});
-
-test('the former Identity sections and moved pages open the pages that hold them now', () => {
-  const agent = '?tab=agents&agent=shared_default&agentView=';
-  assert.equal(at(agent + 'identity&identitySection=member-access').hash, '#/agents/shared_default/members');
-  assert.equal(at(agent + 'identity&identitySection=chat-modes').hash, '#/agents/shared_default/agent-models');
-  assert.equal(at(agent + 'identity&identitySection=profile').hash, '#/agents/shared_default/dashboard');
-  assert.equal(at(agent + 'identity&identitySection=shared-conversations').hash, '#/agents/shared_default/connections');
-  assert.equal(at(agent + 'identity&identitySection=website-chat-widget').hash, '#/agents/shared_default/embedding');
-  assert.equal(at(agent + 'identity&identitySection=instructions').hash, '#/agents/shared_default/abilities');
-  // An unknown section, or none: Identity's main part, the Chat Designer.
-  assert.equal(at(agent + 'identity&identitySection=nope').hash, '#/agents/shared_default/chat-designer');
-  assert.equal(at(agent + 'identity').hash, '#/agents/shared_default/chat-designer');
-  assert.equal(at(agent + 'guest-archive').hash, '#/agents/shared_default/members');
-  assert.equal(at(agent + 'members').hash, '#/agents/shared_default/members');
-  // The Config directory is gone: the agent's landing page opens.
-  assert.equal(at(agent + 'config').hash, '#/agents/shared_default');
-  assert.equal(at('?tab=agents&agent=shared_default').hash, '#/agents/shared_default');
-  assert.equal(at(agent + 'constructor').hash, '#/agents/shared_default/constructor');
 });

@@ -2,9 +2,7 @@
   "name": "maps_geocode",
   "description": "Nominatim forward/reverse geocoding or local great-circle distance in km/miles",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

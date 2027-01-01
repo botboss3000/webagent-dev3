@@ -33,5 +33,15 @@ pub const CONFIG_CONTROLLER: &[&str] = &[
     "change_agent_setting",
     "change_app_setting",
 ];
+/// Account tools (crates/modules/accounts/host/account_tools.rs, docs/account-ability.md).
+pub const ACCOUNT: &[&str] = &[
+    "read_account",
+    "change_account",
+    "end_account_access",
+    "list_models",
+    "change_model",
+];
 /// Web search and read (crates/modules/abilities/host/web_search.rs).
 pub const WEB_SEARCH: &[&str] = &["web_search", "web_read"];
+/// Widget Control (crates/modules/abilities/host/widget_control.rs).
+pub const WIDGET_CONTROL: &[&str] = &["widget_status", "widget_settings_write", "widget_verify"];

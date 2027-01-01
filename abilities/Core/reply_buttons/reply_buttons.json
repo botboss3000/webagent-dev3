@@ -10,6 +10,11 @@
   "config": {},
   "migration_note": "Pressing a button sends a normal message.",
   "skill_summary": "Show up to 8 reply buttons for short, clear options.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "loaded",
+    "visitor": "loaded"
+  },
   "owner_tier": [
     "free",
     "administrator"

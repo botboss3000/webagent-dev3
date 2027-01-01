@@ -1014,7 +1014,7 @@ if(hero&&cv){
     near2.forEach((e,k)=>{const x=X+(i0+k-cam)*gap,c=e.c;e.here=!mo&&i0+k===at;c.on=ptr.on;c.x=(ptr.x-x)/sc;c.y=(ptr.y-Y)/sc;c.vx=ptr.vx/sc;c.vy=ptr.vy/sc;e.step(dt,t);pops(e,dt)});
     ORB.step(dt,t);AIR.step(dt,t,ptr,(cam-was)*gap);air+=(clamp(abs(cam-was)/max(dt,.001)*1.25)-air)*near(dt,5);was=cam;lay();T.step(dt,ptr,small?46:62,1300);ptr.vx*=1-6*dt;ptr.vy*=1-6*dt;
   }
-  const tick=n=>{id=0;if(!on)return;const dt=min(.034,(n-last)/1000||.016);last=n;if(veil)t+=dt;else if(still1()&&!reduced())hold(dt);else{step(dt);draw()}if(!reduced())id=requestAnimationFrame(tick)};
+  const tick=n=>{id=0;if(!on)return;/* a busy device can hand over a frame dated before the start; time never runs back */const dt=clamp((n-last)/1000||.016,0,.034);last=n;if(veil)t+=dt;else if(still1()&&!reduced())hold(dt);else{step(dt);draw()}if(!reduced())id=requestAnimationFrame(tick)};
   const scene=()=>{STILL.on=true;for(let i=0;i<3;i++)lot(at).step(.016,t);cam=at;lay();for(const a of [T.dx,T.dy,T.vx,T.vy])a.fill(0);T.step(.001);draw();STILL.on=false};
   const still=()=>{size();if(!w)return;BUSY.a=STILL.a=1;lot(at).pop=lot(at).said?1:0;scene()};
   const kick=()=>{size();if(!w)return;if(reduced()){/* a walk that was under way ends where it was going */if(mo){const f=mo.f;mo=null;cam=at;f?.()}still();return}if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};

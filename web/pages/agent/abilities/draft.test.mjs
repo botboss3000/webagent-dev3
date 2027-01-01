@@ -262,33 +262,6 @@ test('waiting skill changes show at their level and below; the plain names of se
   assert.deepEqual(await modes('operator'), ['on_request', 'loaded']);
 });
 
-test('the search switch waits for Save, can be undone, and goes when someone else set it meanwhile', async () => {
-  const puts = []; let findable = false;
-  const draft = createAbilityDraft(async (path, method = 'GET', body) => {
-    if (method === 'GET') return {revision: 1, abilities: [], tool_modes: {}, skill_visibility: {}, capability_levels: {revision: 1, order: [], levels: {}}, outside_agents: {enabled: true, findable}};
-    puts.push([path, body]); findable = body.findable; return body;
-  });
-  const read = async () => (await draft.request('/agents/a/abilities')).outside_agents.findable;
-  const press = value => draft.request('/models/agents/a/findable', 'PUT', {findable: value});
-  assert.equal(await read(), false);
-  await press(true);
-  assert.equal(await read(), true);
-  assert.deepEqual(puts, []);
-  assert.deepEqual(draft.changes().map(change => change.label), ['Can be found by name → on']);
-  draft.changes()[0].undo();
-  assert.equal(await read(), false);
-  await press(true);
-  await press(false);
-  assert.equal(draft.changes().length, 0);
-  await press(true);
-  await draft.save();
-  assert.deepEqual(puts, [['/models/agents/a/findable', {findable: true}]]);
-  assert.equal(draft.changes().length, 0);
-  await press(false);
-  findable = false;
-  await read();
-});
-
 test('a new prompt slot waits for Save, and one taken meanwhile is held back', async () => {
   const state = server(), slots = [{slot_name: 'system', content: 'One'}], sent = [];
   const draft = createAbilityDraft(async (path, method = 'GET', body) => {

@@ -8,6 +8,8 @@
 // Staff of the chat's agent who may join it are asked first: opening a link joins nothing by itself.
 
 import { api } from './api.js';
+import { openRoute, sessionInAddress } from './agent-address.js';
+import { showSession } from '../chat/session/address.js';
 import { confirmDialog } from '../components/confirm-dialog/confirm-dialog.js';
 
 export const UNAVAILABLE = 'This chat isn\u2019t available. It was deleted or belongs to another account.';
@@ -31,11 +33,7 @@ async function showRefusal(host, text = UNAVAILABLE) {
 
 /** The address bar names the chat `host` shows, not the refused one, so a reload asks nothing. */
 function restoreAddress(host, refused) {
-  const url = new URL(window.location.href);
-  if (url.searchParams.get('session_id') !== refused) return;
-  if (host.dataset.session) url.searchParams.set('session_id', host.dataset.session);
-  else url.searchParams.delete('session_id');
-  history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+  if (sessionInAddress(window.location.href) === refused) showSession(host, host.dataset.session);
 }
 
 /**
@@ -69,7 +67,7 @@ export async function openInChat(id) {
   const panel = document.getElementById('chat-panel');
   if (window.matchMedia('(max-width: 800px)').matches || typeof panel?.openSession !== 'function') {
     const page = document.querySelector('.chat-page');
-    if (window.location.hash.startsWith('#/chat') && typeof page?.openSession === 'function') {
+    if (openRoute().startsWith('/chat') && typeof page?.openSession === 'function') {
       const row = await chatRow(id);
       return row ? page.openSession(row) : openRefused(page, id);
     }

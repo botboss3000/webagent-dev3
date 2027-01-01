@@ -181,9 +181,13 @@ mod tests {
     #[test]
     fn a_list_the_person_could_not_judge_is_refused() {
         let tool = |critical: bool| -> ToolDefinition {
-            serde_json::from_value(json!({"name":"send","description":"d","effect":"write",
-                "critical":critical,"parameters":{"type":"object","properties":{"to":{}}}}))
-            .unwrap()
+            let mut tool: ToolDefinition = serde_json::from_value(json!({"name":"send",
+                "description":"d","effect":"write",
+                "record":if critical {"ledger_guarded"} else {"kept"},
+                "parameters":{"type":"object","properties":{"to":{}}}}))
+            .unwrap();
+            tool.apply_record();
+            tool
         };
         let (critical, plain) = (tool(true), tool(false));
         let verdict = |entry: Value| {
@@ -205,10 +209,11 @@ mod tests {
 
     #[test]
     fn a_remote_tool_call_is_approved_only_for_one_connection_and_tool() {
-        let call: ToolDefinition = serde_json::from_value(json!({"name":"mcp_call_tool",
-            "description":"d","effect":"write","critical":true,"parameters":{"type":"object",
+        let mut call: ToolDefinition = serde_json::from_value(json!({"name":"mcp_call_tool",
+            "description":"d","effect":"write","record":"ledger_guarded","parameters":{"type":"object",
             "properties":{"connection_id":{},"tool":{},"arguments":{}}}}))
         .unwrap();
+        call.apply_record();
         let verdict = |entry: Value| {
             check_with("schedule_task", &json!({"critical_tools":[entry]}), |_| {
                 Some(&call)

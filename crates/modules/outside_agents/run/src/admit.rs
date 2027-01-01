@@ -24,7 +24,6 @@ use webagent_outside_agents::{child_of, Connection, Way};
 use webagent_outside_agents_host::held;
 use webagent_outside_agents_host_storage::{allowed, move_label};
 use webagent_storage_host::requester_quota::limit_refusal;
-use webagent_store_host::participation::ParticipationStoreExt;
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 

@@ -18,6 +18,8 @@
      whole and the content fades beside it. The fade is a mask over the whole box, so two kinds
      are left out by themselves: a box that paints its own background, frame or shadow (a menu, a
      card), and a scroller while a fixed layer inside it is open, which the mask would cut off.
+     New content (a view that was switched, a panel that opened) is measured before it is first
+     painted and starts with its fade in place; a fade that comes or goes while scrolling is eased.
    - Firefox (fine pointer): Firefox offers only auto/thin widths and its overlay bars fade
      when idle, so each scroller's native bar is hidden and the same persistent thumb is
      drawn as a positioned child, keeping the scroller's own clipping and stacking. */
@@ -160,6 +162,13 @@ function pastEdges(top, view, content) {
     el.toggleAttribute('data-wa-above', on && above && depth.top >= 0);
     el.toggleAttribute('data-wa-below', on && below && depth.bottom >= 0);
   }
+  /** Measures `el` with its fade put in place at once instead of eased in. */
+  function edgesNow(el) {
+    el.setAttribute('data-wa-now', '');
+    edges(el);
+    void getComputedStyle(el).getPropertyValue('--wa-fade-top'); // taken up while nothing is eased
+    el.removeAttribute('data-wa-now');
+  }
   function fade(el, cs) {
     const choice = el.closest('[data-wa-fade]')?.dataset.waFade;
     const asked = el.dataset.waFade === 'on';
@@ -172,10 +181,11 @@ function pastEdges(top, view, content) {
       for (const edge of ['top', 'bottom']) setDepth(el, edge, 0);
     }
     if (!on) return;
-    const sizes = new ResizeObserver(() => edges(el));
+    // The first rows that do not fit bring their fade with them.
+    const sizes = new ResizeObserver(() => (el.hasAttribute('data-wa-fading') ? edges(el) : edgesNow(el)));
     for (const box of [el, ...el.children]) sizes.observe(box);
     faded.set(el, sizes);
-    edges(el);
+    edgesNow(el);
   }
   // One measure per scroller and frame, before the frame is painted.
   const due = new Set();
@@ -222,6 +232,30 @@ function pastEdges(top, view, content) {
     for (const el of [...faded.keys()]) if (el.isConnected) measure(el); else { faded.get(el).disconnect(); faded.delete(el); }
     for (const el of layers) if (!el.isConnected) layers.delete(el);
   }
+  // New content is marked in the frame that first paints it, before the slower pass over every change.
+  // Of what is added deep inside a faded scroller (an answer being written, a table's rows) only the
+  // element and its children are looked at, for a pinned heading. Very large additions wait.
+  const MOST_EARLY = 6000;
+  const early = new Set();
+  let earlyFrame = 0;
+  function markEarly() {
+    earlyFrame = 0;
+    const scrollers = new Set();
+    for (const el of early) {
+      if (!el.isConnected) continue;
+      const scroller = el.parentElement?.closest('[data-wa-fading]');
+      const deep = scroller && scroller !== el.parentElement;
+      const inside = deep ? el.children : el.getElementsByTagName('*');
+      if (inside.length > MOST_EARLY) continue;
+      const known = pins.size;
+      mark(el);
+      for (const child of inside) mark(child);
+      if (faded.has(el.parentElement)) scrollers.add(el.parentElement);
+      else if (deep && pins.size > known) scrollers.add(scroller);
+    }
+    early.clear();
+    for (const el of scrollers) edgesNow(el);
+  }
   const queue = el => { pending.add(el); timer ||= setTimeout(flush, 120); };
   // A layer that opens is found before the next frame, so its first one is not cut off.
   const touched = new Set();
@@ -245,7 +279,10 @@ function pastEdges(top, view, content) {
       for (const n of changed) {
         queue(n);
         if (masked || layers.has(n)) touched.add(n);
-        if (r.type !== 'attributes') faded.get(r.target)?.observe(n);
+        if (r.type === 'attributes') continue;
+        faded.get(r.target)?.observe(n);
+        early.add(n);
+        earlyFrame ||= requestAnimationFrame(markEarly);
       }
       if (!r.removedNodes.length) continue;
       if (faded.has(r.target)) measure(r.target);

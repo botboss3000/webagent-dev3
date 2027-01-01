@@ -30,11 +30,12 @@ impl StorageStore {
         order: &[String],
         starred: &[String],
         archived: &[String],
+        shelf: (Option<&[String]>, Option<&[String]>),
         hide_unstarred: bool,
         expected: u64,
     ) -> Result<Option<Value>> {
         webagent_webapp::preferences::Repository::new(&self.pool, self)
-            .save_sidebar(order, starred, archived, hide_unstarred, expected)
+            .save_sidebar(order, starred, archived, shelf, hide_unstarred, expected)
             .await
     }
 }

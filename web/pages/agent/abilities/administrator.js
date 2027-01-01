@@ -123,24 +123,38 @@ function buildManifestSettings({ ability, data, request, scope, levelId, status 
     check: all => declared.some(item => (item.type === 'number' || item.type === 'range')
       && Number.isInteger(item.step ?? 1) && !Number.isInteger(all[item.key]))
       ? 'Use a whole number within each setting\'s range.' : '' });
+  // `hidden_when: { key: value }`: a setting that means nothing while those others hold these values; a
+  // list of values means any of them.
+  // What it holds is kept and still saved.
+  const rows = new Map();
+  const showRows = () => {
+    for (const { hidden_when: when, key } of declared) {
+      if (when) rows.get(key).hidden = Object.entries(when).every(([other, its]) => [its].flat().includes(values[other]));
+    }
+  };
+  const added = (item, made) => { rows.set(item.key, made.row); return markable(made, ability, item.key); };
   for (const item of declared) {
-    const options = { title: item.label, hint: item.hint || '', disabled: !enabled, draft: true, onSave: save(item.key) };
+    const saves = save(item.key);
+    const options = { title: item.label, hint: item.hint || '', disabled: !enabled, draft: true, onSave: next => saves(next).finally(showRows) };
     if (item.type === 'boolean') {
-      values[item.key] = markable(createToggleRow(panel, { ...options, value: value(item) === true }), ability, item.key).getValue();
+      values[item.key] = added(item, createToggleRow(panel, { ...options, value: value(item) === true })).getValue();
     } else if (item.type === 'select') {
-      values[item.key] = markable(createSelectRow(panel, { ...options, value: value(item),
-        options: (item.options || []).map(choice => [choice.value, choice.label]) }), ability, item.key).getValue();
+      values[item.key] = added(item, createSelectRow(panel, { ...options, value: value(item),
+        options: (item.options || []).map(choice => [choice.value, choice.label]) })).getValue();
     } else if (item.type === 'text' && item.format === 'sites') {
       values[item.key] = String(value(item) ?? '');
-      markable(createAddressRow(panel, { ...options, kind: 'site', value: values[item.key] }), ability, item.key);
+      added(item, createAddressRow(panel, { ...options, kind: 'site', value: values[item.key] }));
     } else if (item.type === 'text') {
       values[item.key] = String(value(item) ?? '');
-      markable(createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 }), ability, item.key);
+      const made = added(item, createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 }));
+      // Another part of the page (browser-needs.js) adds to the text, as if it had been typed here.
+      if (enabled) made.row._write = async text => { await saves(text); made.setValue(text); };
     } else {
-      values[item.key] = markable(createNumberRow(panel, { ...options, value: value(item), min: item.min, max: item.max,
-        step: item.step || 1 }), ability, item.key).getValue();
+      values[item.key] = added(item, createNumberRow(panel, { ...options, value: value(item), min: item.min, max: item.max,
+        step: item.step || 1 })).getValue();
     }
   }
+  showRows();
   return panel;
 }
 export function buildAdministratorControls({ ability, data, repository, request, scope,

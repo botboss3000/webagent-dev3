@@ -767,6 +767,21 @@ impl<
             return Ok(BuildPoll::Waiting(progress));
         }
         let mut output = ended_output(task, &job_id, state, job, progress);
+        if state == "completed" && job["operation"] != "check" {
+            // Only the status action lists the hints to answer; without it the notice goes out as it is.
+            let status = crate::tools::transport::execute_host_trusted(
+                "build_work",
+                &json!({"action":"status","job_id":job_id}),
+                sid,
+                socket,
+                Some(trusted.clone()),
+                CancellationToken::new(),
+            )
+            .await;
+            if let Ok(status) = status {
+                output["lessons_to_answer"] = status["output"]["lessons_to_answer"].clone();
+            }
+        }
         if state == "completed" {
             let health = crate::tools::transport::execute_host_trusted(
                 "v3_build_status",
@@ -1719,6 +1734,21 @@ fn ended_summary(output: &Value, job_id: &str) -> String {
             reason.chars().take(300).collect::<String>()
         ));
     }
+    // Only asked for: nothing waits for the answers (docs/build-lessons.md "Answers").
+    let to_answer = &output["lessons_to_answer"];
+    let ids: Vec<&str> = to_answer["ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !ids.is_empty() {
+        text.push_str(&format!(
+            "\nHints to answer with lesson_answer: {}. {}",
+            ids.join(", "),
+            to_answer["how"].as_str().unwrap_or("")
+        ));
+    }
     // The broker's summary (since broker 8b8d99f) names the release commit and each stage,
     // so the agent needs no status read to report them.
     let summary = &output["summary"];
@@ -2261,6 +2291,10 @@ mod tests {
         assert_eq!(output["failing_tests"], json!(["t::a"]));
         assert_eq!(output["lessons"], job["lessons"]);
         assert_eq!(output["lessons_note"], job["lessons_note"]);
+        let mut output = output;
+        output["lessons_to_answer"] = json!({"ids":["cargo-lock"],"how":"Say once for each."});
+        assert!(ended_summary(&output, "j1")
+            .contains("Hints to answer with lesson_answer: cargo-lock. Say once for each."));
         let follow = json!({"pending":{"arguments":{"action":"finish"}}});
         assert_eq!(
             next_step(&follow, &output).unwrap(),
@@ -2268,6 +2302,7 @@ mod tests {
         );
         let plain = ended_output(None, "j2", "completed", &json!({}), None);
         assert!(plain.get("next_step").is_none());
+        assert!(!ended_summary(&plain, "j2").contains("Hints to answer"));
     }
 
     #[test]

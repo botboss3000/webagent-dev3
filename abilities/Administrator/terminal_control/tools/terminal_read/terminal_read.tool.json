@@ -2,9 +2,9 @@
   "name": "terminal_read",
   "description": "Read bounded PTY output and receive a fresh observation sequence",
   "effect": "read",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   },
   "default_policy": {
     "operator": "allow",

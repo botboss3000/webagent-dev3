@@ -44,8 +44,9 @@ test('the two manifests differ only where the browsers do', () => {
 test('both drivers offer the same operations to the shared core', () => {
   const keys = driver => Object.keys(driver).sort();
   assert.deepEqual(keys(chromeDriver), keys(firefoxDriver));
-  // Pinch only in Chrome: Firefox's driver says it has none, and core.js refuses it there first.
-  const chromeOnly = ['pinch'];
+  // Pinch and the page settings (0.18.0) only in Chrome: Firefox's driver says it has none, and core.js
+  // refuses them there first.
+  const chromeOnly = ['pinch', 'emulate'];
   for (const method of chromeOnly) assert.equal(firefoxDriver[method], null, method);
   for (const method of new Set([...read('core.js').matchAll(/driver\.(\w+)\(/g)].map(m => m[1]))) {
     if (chromeOnly.includes(method)) continue;
@@ -97,6 +98,7 @@ test('the packed manifests hold the brand\'s addresses', () => {
     assert.equal(manifest.homepage_url, 'https://app.example.com');
     assert.deepEqual(manifest.content_scripts[0].matches, ['https://app.example.com/*', 'https://example.com/*']);
     assert.ok(!text.includes('webagent.live'), file);
+    if (file.includes('chrome')) assert.deepEqual(manifest.host_permissions.slice(2), ['wss://app.example.com/*', 'wss://example.com/*']);
   }
 });
 

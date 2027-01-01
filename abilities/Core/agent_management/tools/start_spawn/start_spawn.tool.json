@@ -18,7 +18,7 @@
       },
       "agent_id": {
         "type": "string",
-        "maxLength": 128
+        "maxLength": 200
       },
       "title": {
         "type": "string",
@@ -41,5 +41,11 @@
       "spawn",
       "parallel"
     ]
+  },
+  "hints": {
+    "arguments": {
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
   }
 }

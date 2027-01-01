@@ -14,6 +14,7 @@ pub mod broker_failures;
 pub mod broker_sleep;
 pub mod dashboard;
 pub mod find_ranking;
+pub mod live_preview;
 pub mod notices;
 pub mod opt_in_tests;
 pub mod queue_hold;

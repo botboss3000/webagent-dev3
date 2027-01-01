@@ -10,6 +10,11 @@
   "config": {},
   "migration_note": "Needs no keys. Whether a provider is available is checked with each call.",
   "skill_summary": "Current weather, geocoding and great-circle distance with explicit provider errors.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "off",
+    "visitor": "off"
+  },
   "owner_tier": [
     "free",
     "administrator"

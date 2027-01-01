@@ -2,9 +2,7 @@
   "name": "list_agent_templates",
   "description": "List available safe agent creation templates.",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

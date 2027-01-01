@@ -33,5 +33,5 @@
       "unsubscribe"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

@@ -125,15 +125,15 @@ the higher one in force counts. `write_tier_sources` (`crates/modules/access/src
 What billing hears (`reported`): the higher tier in force, its source (`grant`, `paid`, `both`, `none`)
 and the ends still in force. Everything not above Free is `free` with `none`.
 
-| Table (`app.db`, plain columns) | Holds |
+| Table (plain columns; in `app.db`, the three marked "accounts" in the accounts' own file, [account-databases.md](account-databases.md)) | Holds |
 | --- | --- |
 | `billing_link` | The one row above and what is for sale (`offers`, asked by `can_buy`) |
 | `billing_purchases_blocked` | The accounts whose last plan summary says that buying is paused; `can_buy` is false for them |
 | `billing_catalog_access` | Billing's switch per account: allowed, or `no_balance` / `used_up` |
-| `tier_changes` | Numbered changes waiting for billing. A greeting drops those that waited 400 days |
-| `tier_change_counter` | One row: the last change number, which always rises, and whether changes are kept. Billing's first greeting switches keeping on before it stores the connection, so that no change is missed |
+| `tier_changes` (accounts) | Numbered changes waiting for billing. A greeting drops those that waited 400 days |
+| `tier_change_counter` (accounts) | One row: the last change number, which always rises, and whether changes are kept. Billing's first greeting switches keeping on before it stores the connection, so that no change is missed |
 | `billing_applied` | References of notices and alerts already stored, so that a repeat adds no second one. Kept 400 days |
-| `account_tiers` | Accounts above Free with their grants and `since` (empty: not known) |
+| `account_tiers` (accounts) | Accounts above Free with their grants and `since` (empty: not known) |
 
 `billing_link::schema` creates them at each start of the API and the loop, before the first access read.
 The tier index, the tier changes and their counter belong to the account records: they are written in the account's
@@ -181,7 +181,7 @@ Unix socket and listens, the app connects. Lines, messages and their checks are 
 - Logs name the type and the error code of a message, never its content, a link or a reason. An administrator's
   change is one line: the type, who did it, the account or held payment it is about, and the result. Billing keeps the lasting record.
 
-What a model call depends on is always read from `app.db`, so a slow, stuck or missing billing program holds up
+What a model call depends on is always read from the app's own databases (`app.db` and the accounts' own file), so a slow, stuck or missing billing program holds up
 no call. The records stay in `catalog_calls` until they are confirmed ([model-usage.md](model-usage.md)).
 
 | Fault | What happens |
@@ -190,11 +190,12 @@ no call. The records stay in `catalog_calls` until they are confirmed ([model-us
 | Connected, but nothing is confirmed | The same minutes, from the oldest unconfirmed call; buy buttons stay |
 | Billing lost its position, or is a new installation | It starts at the oldest kept call; the floor starts now |
 | One account cannot be read when the API starts | No connection for anybody, with an alert at once; then as without a connection |
-| `app.db` locked | Nothing is half written; the message or greeting is repeated |
+| `app.db` or the accounts' own file locked | Within one file nothing is half written; the message or greeting is repeated. A paid grant's deadline in `app.db` can stay too early after that, never too late: when it passes, the app looks at the account and sets the right one |
 
 ## What people see
 
-All routes refuse guests, widgets, outside links and agent browsers. A refusal is `error` (a code) with
+All routes refuse guests, widgets, outside links and agent browsers; only the view-only sign-in of a
+draft check ([live-preview.md](live-preview.md)) may read `GET /api/v3/billing`. A refusal is `error` (a code) with
 `message` (what the person reads).
 
 | Route | Answer |

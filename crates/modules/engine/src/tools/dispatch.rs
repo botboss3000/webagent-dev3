@@ -151,7 +151,7 @@ impl<
                     &name,
                     &definition.parameters,
                     &tools::arguments::for_schema(
-                        definition.critical || definition.duplicate_protection.is_some(),
+                        definition.ledgered || definition.duplicate_protection.is_some(),
                         &args,
                     ),
                     definition.usage_hint.as_deref(),

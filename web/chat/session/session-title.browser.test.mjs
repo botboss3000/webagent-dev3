@@ -27,7 +27,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/chat/chat.css">
 <link rel="stylesheet" href="/web/chat/header/header.css"><link rel="stylesheet" href="/web/chat/controls/session-title/session-title.css">
 <link rel="stylesheet" href="/web/chat/composer/composer.css"><link rel="stylesheet" href="/web/chat/composer-above.css">
-<link rel="stylesheet" href="/web/components/control-box/control-box.css">
+<link rel="stylesheet" href="/web/components/control-box/control-box.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css">
 <script src="/web/vendor/marked.min.js"></script><script src="/web/vendor/purify.min.js"></script>
 <body class="has-unread" style="margin:0"><div id="chat-panel" style="height:100vh;display:flex;flex-direction:column"></div>
 <script type="module">
@@ -174,6 +174,21 @@ for (const touch of [false, true]) {
       assert.equal(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('button.chat-session-title'), [x, y]), true);
       if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
       await page.locator('.chat-shelf').waitFor();
+      // The shelf lies over the header: held or right-clicked there, it opens no session menu, and the browser none.
+      await page.waitForTimeout(500);
+      await page.evaluate(() => { window.menus = []; window.addEventListener('contextmenu', (event) => menus.push(event.defaultPrevented)); });
+      for (const at of [middle(await page.locator('.chat-shelf-head h2').boundingBox()), [20, y]]) {
+        if (!touch) await page.mouse.click(...at, { button: 'right' });
+        else {
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at[0], y: at[1] }] });
+          await page.waitForTimeout(700);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+        }
+        assert.equal(await page.locator('.popover').count(), 0, 'no menu over the shelf');
+        assert.equal(await page.locator('.chat-shelf').count(), 1, 'the shelf stays open');
+      }
+      assert.ok(!(await page.evaluate(() => menus)).includes(false), "never the browser's own menu");
       await page.evaluate(() => document.querySelector('.chat-shelf-backdrop').click());
       await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
       // The menu settles and archives (asking twice), through the transport.

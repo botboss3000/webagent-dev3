@@ -25,16 +25,16 @@ mod tests {
             "/oauth/token",
             "/oauth/register",
             "/.well-known/oauth-authorization-server",
-            "/a/helper/a2a/.well-known/agent-card.json",
+            "/agent/helper/a2a/.well-known/agent-card.json",
         ] {
             assert!(counted_by_address(path), "{path}");
         }
-        // Hosted assistants call agents from shared addresses, so `/a/` is counted elsewhere.
+        // Hosted assistants call agents from shared addresses, so `/agent/{name}/mcp` and `/a2a` are counted elsewhere.
         for path in [
             "/app",
             "/web/shell/main.js",
-            "/a/helper/mcp",
-            "/a/helper/a2a",
+            "/agent/helper/mcp",
+            "/agent/helper/a2a",
         ] {
             assert!(!counted_by_address(path), "{path}");
         }

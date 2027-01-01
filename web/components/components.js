@@ -229,6 +229,13 @@ export const components = [
     group: 'behaviour',
   },
   {
+    id: 'highlight-release',
+    title: 'Highlight release',
+    summary: 'While text is highlighted, the next press only takes the highlight away and clicks nothing. Installed once per page.',
+    js: 'highlight-release/highlight-release.js',
+    group: 'behaviour',
+  },
+  {
     id: 'press',
     title: 'Press',
     summary: 'Android-style press: shrink and a fading tint on down, spring back and fade out on release, vibration on touch, cancel on drag-off.',
@@ -467,18 +474,43 @@ export const components = [
 ];
 
 // The chat's controls and elements live under chat/; their `js` and `css` are relative to
-// web/chat/. Each is drawn from its own create function, so the specimen is the real control.
+// web/chat/. The Components page draws each with the chat's own code, in a made-up chat
+// (web/admin/pages/components/chat-parts.js). Every control of chat/controls/registry.js has an entry
+// here, or is covered by one that shows several (components.browser.test.mjs).
 export const chatComponents = [
+  { id: 'header', title: 'Chat header', summary: 'The rows of buttons, name and title over the messages; an agent chooses which stand where.', js: 'header/header.js', css: 'header/header.css' },
+  { id: 'composer', title: 'Message box', summary: 'The bar with the message field and its buttons. It grows from empty, to one line, to several.', js: 'composer/composer.js', css: 'composer/composer.css' },
   { id: 'send', title: 'Send', summary: 'The right-pointing triangle: the emphatic action that sends the message.', js: 'controls/send/send.js', css: 'composer/composer.css' },
   { id: 'stop', title: 'Stop', summary: 'The square that stops a running reply.', js: 'controls/stop/stop.js', css: 'composer/composer.css' },
   { id: 'mic', title: 'Dictate', summary: 'The microphone that records speech into the message.', js: 'controls/mic/mic.js', css: 'composer/composer.css' },
   { id: 'attach', title: 'Attach', summary: 'The plus that adds files and media to the message.', js: 'controls/attach/attach.js', css: 'composer/composer.css' },
   { id: 'input', title: 'Message input', summary: 'The composer\'s text field; behaviour comes from config.', js: 'controls/input/input.js', css: 'controls/input/input.css' },
   { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
-  { id: 'context-summary', title: 'Context summary', summary: 'The ring that fills with the share of the model\'s context this session has used; pressing it opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
+  { id: 'models', title: 'Models', summary: 'The button that names the chat’s model and opens the model list and the effort slider.', js: 'controls/models/models.js', css: 'controls/models/models.css' },
+  { id: 'chat-options', title: 'Chat options', summary: 'The agent’s picture in the message box; it opens the list of everything the chat can change or show.', js: 'controls/chat-options/chat-options.js', css: 'controls/chat-options/chat-options.css' },
+  { id: 'browser', title: 'Browser', summary: 'The Chat options row for the agent’s browser: its open tabs as pictures, and which browser it uses.', js: 'controls/browser/browser.js', css: 'browser/chat-browser.css' },
+  { id: 'details', title: 'Session details', summary: 'Seven buttons, each opening one panel: sub-agents, tasks, issues, builds, artifacts, actions and Main Notes. A button shows only when it has something to open.', js: 'controls/details/details.js', css: 'session/details.css' },
+  { id: 'progress', title: 'Progress', summary: 'The line above the message box that says what a running reply is doing.', js: 'controls/progress/progress.js', css: 'core/composer-progress.css' },
+  { id: 'run-activity', title: 'Run activity', summary: 'The space above the message box: progress while a reply runs, then suggested next messages.', js: 'controls/run-activity/run-activity.js', css: 'composer-above.css' },
+  { id: 'staged-files', title: 'Files waiting to be sent', summary: 'The row of chosen files inside the message box, each with its preview and a remove button.', js: 'session/attachments.js', css: 'session/attachments.css' },
+  { id: 'context-summary', title: 'Context summary', summary: 'The ring around the Chat options button that fills as the session nears automatic compaction, and the Context row inside Chat options that opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
   { id: 'chat-configurator', title: 'Chat Designer', summary: 'The Chat options row that opens the agent’s Chat Designer page.', js: 'controls/chat-configurator/chat-configurator.js' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
+  { id: 'agent-name', title: 'Agent name', summary: 'The agent’s name in the header, with an optional line and dot under it.', js: 'controls/agent-name/agent-name.js', css: 'header/header.css' },
+  { id: 'agent-avatar', title: 'Agent picture (chat header)', summary: 'The agent’s picture in the header.', js: 'controls/agent-avatar/agent-avatar.js', css: 'header/header.css' },
+  { id: 'new-session', title: 'New session', summary: 'The plus in the header that starts a new session.', js: 'controls/new-session/new-session.js', css: 'header/header.css' },
+  { id: 'session-button', title: 'Sessions button', summary: 'The menu button that opens the list of sessions.', js: 'controls/session-button/session-button.js', css: 'header/header.css' },
+  { id: 'session-row', title: 'Session in the list', summary: 'One row of the session list: picture, title, last message and time.', js: 'controls/session-dropdown/row.js', css: 'controls/session-dropdown/row.css' },
+  { id: 'share', title: 'Share', summary: 'The button and panel that make links inviting others into a chat.', js: 'controls/share/share.js', css: 'sharing/sharing.css' },
+  { id: 'request-help', title: 'Request help', summary: 'The button and panel that ask a person from the agent’s team to join.', js: 'controls/request-help/request-help.js', css: 'sharing/sharing.css' },
+  { id: 'people', title: 'People', summary: 'The button and panel with the people in a chat and their messages to each other.', js: 'controls/people/people.js', css: 'sharing/sharing.css' },
+  { id: 'window-buttons', title: 'Window buttons', summary: 'Move, minimize, dock and close, shown only in a corner chat’s header.', js: 'controls/window/window.js', css: 'header/header.css' },
+  { id: 'launcher', title: 'Chat launcher', summary: 'The round button that opens a corner chat, with its count and a new message beside it.', js: 'widget/window.js', css: 'widget/window.css' },
+  { id: 'welcome', title: 'Welcome', summary: 'The greeting and starter questions of an empty chat.', js: 'messages/welcome.js', css: 'messages/messages.css' },
+  { id: 'bubble-user', title: 'Your message', summary: 'A person’s message, and how it looks when long, taken back or written by somebody else. Press it for the buttons under it.', js: 'messages/bubble.js', css: 'messages/messages.css' },
+  { id: 'bubble-agent', title: 'Agent message', summary: 'The agent’s reply. Press it for the buttons under it.', js: 'messages/bubble.js', css: 'messages/messages.css' },
+  { id: 'notice-row', title: 'Lines between messages', summary: 'What the chat itself says: finished background work, a stopped or failed run, a build audit, a status line.', js: 'messages/notice-rows.js', css: 'messages/messages.css' },
   { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },
   { id: 'table', title: 'Table', summary: 'A Markdown table in an agent reply: scrolls sideways, pins its first columns, sits on the chat\'s own background and takes the chat panel\'s rounded corners.', js: 'messages/rich.js', css: 'messages/messages.css' },
 ];

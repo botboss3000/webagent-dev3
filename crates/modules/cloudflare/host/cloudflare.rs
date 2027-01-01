@@ -52,6 +52,8 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 /// The state cache key prefix, in the caller's own store.
 const STATE: &str = "cloudflare:state:";
+/// Where the user creates the scoped API token the credential box asks for.
+const TOKEN_PAGE: &str = "https://dash.cloudflare.com/profile/api-tokens";
 
 /// The ability's limits (`abilities/Developer/cloudflare/limits.json`), read on every call
 /// so an edit applies at the next one.
@@ -965,11 +967,15 @@ async fn execute_body(
     if let Some(reply) = action_problem(name, args) {
         return Ok(reply);
     }
-    if let Some(reply) = key_outside_reach(host, call.sid, name, args).await? {
+    // cf_account connect handles a missing key itself, by opening the credential box.
+    // A key outside the agent's reach is never read: connect opens the box with that reason.
+    let connecting = name == "cf_account" && args["action"] == "connect";
+    let outside = key_outside_reach(host, call.sid, name, args).await?;
+    if let Some(reply) = outside.clone().filter(|_| !connecting) {
         return Ok(reply);
     }
     match name {
-        "cf_account" => account_tool(host, args).await,
+        "cf_account" => account_tool(host, call, &run, args, outside).await,
         "cf_pages_read" => pages_read_tool(host, args).await,
         "cf_workers_read" => workers_read_tool(host, args).await,
         "cf_zone_read" => zone_read_tool(host, args).await,
@@ -1011,10 +1017,16 @@ async fn execute_body(
     }
 }
 
-async fn account_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+async fn account_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    outside: Option<Value>,
+) -> Result<Value> {
     let q: AccountArgs = webagent_abilities::tool_arguments::read("cf_account", args)?;
     match q.action.as_str() {
-        "connect" => connect(host, &picked(args, &["credential"])).await,
+        "connect" => connect(host, call, run, &picked(args, &["credential"]), outside).await,
         "summary" => summary(host, &picked(args, &["credential", "account_id"])).await,
         other => bail!("action must be connect or summary, not {other}"),
     }
@@ -1680,14 +1692,12 @@ fn credential_refusal(kind: &str, name: &str, detail: &str) -> Value {
         "status": "error",
         "error_kind": kind,
         "output": format!(
-            "{detail} Store a Cloudflare API token as credential \"{name}\": call request_credential \
-             with name \"{name}\", origin \"{}\", label \"Cloudflare API token\" and \
-             create_url \"https://dash.cloudflare.com/profile/api-tokens\". Use a scoped API \
-             token, never a Global API Key.",
-            rules::CREDENTIAL_ORIGIN
+            "{detail} cf_account connect opens a box for the user to save a scoped Cloudflare \
+             API token as credential \"{name}\" (never a Global API Key). {}",
+            webagent_native_tools::vault::MISSING_HINT
         ),
         "credential": name,
-        "next": "request_credential",
+        "next": "cf_account connect",
         // Answered before any request to Cloudflare.
         "no_effect": true
     })
@@ -1735,16 +1745,16 @@ async fn key_outside_reach(
             continue;
         }
         let detail = format!(
-            "No credential named \"{key}\" is available to this agent. If request_credential \
-             refuses that name, request the key under another name and pass that name."
+            "No credential named \"{key}\" is available to this agent. If that name is refused, \
+             use another name and pass that name."
         );
         return Ok(Some(if is_token {
             credential_refusal("credential_missing", &key, &detail)
         } else {
             json!({"status": "error", "error_kind": "credential_missing", "no_effect": true,
                 "output": format!(
-                "{detail} Ask the user to save it with request_credential in this chat, under a \
-                 name this agent can use."
+                "{detail} {} Use a name this agent can use.",
+                webagent_native_tools::vault::MISSING_HINT
             )})
         }));
     }
@@ -2019,11 +2029,43 @@ async fn account(
     }
 }
 
-async fn connect(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+/// Verify the saved token, or, when it is missing or unusable, open the credential box for
+/// it with the fixed name, origin, label and token page.
+/// `outside` is the refusal for a saved key this agent may not reach: then the key is not read.
+async fn connect(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    outside: Option<Value>,
+) -> Result<Value> {
     let args: ConnectArgs = webagent_abilities::tool_arguments::read("cf_connect", args)?;
-    let credential = match credential(host, args.credential.as_deref()).await? {
+    let found = match outside {
+        Some(reply) => Err(reply),
+        None => credential(host, args.credential.as_deref()).await?,
+    };
+    let credential = match found {
         Ok(credential) => credential,
-        Err(reply) => return Ok(reply),
+        Err(reply) => {
+            let name = credential_name(args.credential.as_deref());
+            let mut opened = webagent_native_tools::vault::open_form(
+                host,
+                call,
+                run,
+                "cf_account",
+                &name,
+                rules::CREDENTIAL_ORIGIN,
+                "Cloudflare API token",
+                Some(TOKEN_PAGE),
+            )
+            .await?;
+            opened["output"]["reason"] = reply["output"].clone();
+            opened["output"]["next"] = json!(
+                "The user saves a scoped Cloudflare API token (never a Global API Key) in the box \
+                 shown in this chat; then call cf_account connect again."
+            );
+            return Ok(opened);
+        }
     };
     let api = Api::new(&credential.value);
     let verify = api.get(rules::verify_path(), "").await?;
@@ -4439,9 +4481,11 @@ async fn vault_value(
         return Ok(Err(json!({
             "status": "error",
             "error_kind": "credential_missing",
-            "output": format!("No credential named \"{name}\" is stored. Save the secret with request_credential first."),
-            "credential": name,
-            "next": "request_credential"
+            "output": format!(
+                "No credential named \"{name}\" is stored. {}",
+                webagent_native_tools::vault::MISSING_HINT
+            ),
+            "credential": name
         })));
     };
     if record["origin"].as_str() != Some(rules::CREDENTIAL_ORIGIN) {

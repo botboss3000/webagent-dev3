@@ -588,6 +588,45 @@ class CapturedBackendRestorationTests(ConcurrentUIEntryTests):
                     self.assertFalse(any(c[0]=="promote"for c in case.runner.calls))
                 finally:case.tearDown()
 
+    def unhealthy_release(self,lost=None):
+        """A release whose new API never gets healthy, after its browser moved; `lost` is a browser call that fails in the restore."""
+        import copy
+        host=fixtures.host;api=host.TARGETS[0];runner=self.runner
+        old=copy.deepcopy(runner.containers[api]);old.update(Id="b"*64,Name="/"+host.BROWSER,Image="sha256:"+"0"*64);old["State"]["Status"]="running"
+        runner.containers[host.BROWSER]=old
+        before=runner.containers[api]["Image"];create,healthy,rename,start=runner.create,runner.healthy,runner.rename,runner.start
+        def make(name,image,previous,release_root=None,as_name=None):
+            if name!=host.BROWSER:return create(name,image,previous,release_root,as_name)
+            runner.containers[as_name]={**copy.deepcopy(previous),"Id":"c"*64,"Name":"/"+as_name,"Image":image,"State":{"Status":"created"}}
+        def move(name,target):
+            # Docker refuses a name that is taken; this is what left the browser stopped on 12-31.
+            if target in runner.containers:raise RuntimeError("Conflict. The container name is already in use")
+            return rename(name,target)
+        def begin(name):
+            if lost and name==host.BROWSER and runner.containers[name]["Id"]=="b"*64:raise RuntimeError("fixture start failure")
+            return start(name)
+        runner.create,runner.rename,runner.start=make,move,begin
+        runner.healthy=lambda name,image:runner.containers[name]["Image"]==before if name==api else runner.containers[name]["State"]["Status"]=="running" if name==host.BROWSER else healthy(name,image)
+        self.predecessor=runner.current_asset_id()
+        self.change("captured-backend-task","src/main.rs","fn main() {}\n","fn main() { let _x=3; }\n")
+        job=self.finish("captured-backend-task");row=self.wait([job])[0]
+        self.assertEqual((row["status"],row["phase"]),("failed","publication_reconciled"),row.get("reason"))
+        self.verify_originals(job)
+        return job,row,self.broker.jobs[job]
+
+    def test_automatic_restore_brings_the_browser_of_the_version_before_back(self):
+        browser=fixtures.host.BROWSER;job,row,record=self.unhealthy_release()
+        self.assertEqual((self.runner.containers[browser]["Id"],self.runner.containers[browser]["State"]["Status"]),("b"*64,"running"))
+        self.assertEqual(self.runner.containers[browser+"-failed-build-"+job]["Id"],"c"*64)
+        self.assertNotIn(browser+"-pre-build-"+job,self.runner.containers)
+        self.assertEqual((record["browser_sync"]["status"],record["automatic_rollback"]["status"]),("restored","restored"))
+        self.assertNotIn("not running",row["reason"])
+
+    def test_automatic_restore_names_a_browser_that_stays_stopped(self):
+        browser=fixtures.host.BROWSER;job,row,record=self.unhealthy_release(lost=True)
+        self.assertEqual((record["automatic_rollback"]["status"],record["automatic_rollback"]["not_running"]),("incomplete",[browser]))
+        self.assertIn("not running: "+browser,row["reason"]);self.assertIn("fixture start failure",record["browser_sync"]["reason"])
+
     def test_automatic_restore_skips_after_a_healthy_new_consumer(self):
         loop=fixtures.host.TARGETS[1];healthy=self.runner.healthy
         self.runner.healthy=lambda name,expected:False if name==loop else healthy(name,expected)

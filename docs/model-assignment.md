@@ -130,7 +130,7 @@ Grok and Antigravity bridges pass text only, so the public catalog never adds im
 - Usage-limit auto-resume is per model: `auto_resume_on_usage_reset` on the catalog entry
   (copied into the adopted entry) or the owner's own entry, bridge models only, carried on
   each candidate; `failure.rs` reads the failing candidate's value (see
-  [context-assembly.md](context-assembly/session-task-list-in-context.md#bridge-harnesses-claude-opencode-muse-freebuff)).
+  [context-assembly.md](context-assembly/session-task-list-in-context.md#bridge-harnesses-claude-opencode-kilo-freebuff)).
 - Vision: a candidate with the `vision` capability receives sent images directly; others
   get the stored text description.
 

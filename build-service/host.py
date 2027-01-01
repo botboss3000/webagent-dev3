@@ -95,7 +95,7 @@ def lessons_sibling():
 
 # Time limits an administrator edits on the Builds page (config/system/build-limits.json, README "Time limits"): the
 # allowed minutes of each. Read at each use, so a change needs no broker restart.
-BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60)}
+BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60), "audit_extra_minutes": (0, 30)}
 
 
 def build_limit_seconds(name):
@@ -106,7 +106,9 @@ def build_limit_seconds(name):
     except (OSError, ValueError, AttributeError):
         value = None
     if type(value) is not int or not low <= value <= high:
-        value = 20 if name == "check_compile_minutes" else CONFIG.get("scheduler", {}).get("park_after_minutes", 15)
+        value = {"check_compile_minutes": 20, "audit_extra_minutes": 10}.get(name)
+        if value is None:
+            value = CONFIG.get("scheduler", {}).get("park_after_minutes", 15)
     return value * 60
 
 
@@ -217,6 +219,23 @@ UI_FOLLOW_SECONDS = 15  # how often a release looks whether another one went liv
 UI_RECIPE_VERSION = 1
 # Loaded into each node --test child of the UI fixture container (NODE_OPTIONS --require): it lists the
 # /candidate paths the fixture read, so a pass is reused while every one of them is byte-identical.
+# A listing with everything below it (`recursive`) counts every folder below as listed: node walks them without calling
+# readdir again, so a new nested file was not seen and an older pass was reused (12-31, component-usage.test.mjs).
+UI_DEEP_CALL = " if (into === listed && rest[0] && rest[0].recursive) deep(target);"
+UI_DEEP_WALK = r"""  const list = fs.readdirSync;
+  const deep = value => {
+    const top = resolve(value);
+    if (!top || !top.startsWith(ROOT)) return;
+    const waiting = [top];
+    while (waiting.length) {
+      const folder = waiting.pop();
+      listed.add(folder);
+      let entries = [];
+      try { entries = list(folder, {withFileTypes: true}); } catch { /* the test's own call reports it */ }
+      for (const entry of entries) if (entry.isDirectory()) waiting.push(path.join(folder, entry.name));
+    }
+  };
+"""
 UI_TRACER = r"""'use strict';
 // Records the /candidate paths one node --test child touches, so the broker can reuse a passing
 // UI fixture while every file it read is unchanged. Only test children record; the runner does not.
@@ -236,10 +255,10 @@ if (process.env.NODE_TEST_CONTEXT && file.startsWith(ROOT)) {
     } catch { return null; }
   };
   const note = (value, into) => { const full = resolve(value); if (full && full.startsWith(ROOT)) into.add(full); };
-  const wrap = (owner, name, into) => {
+""" + UI_DEEP_WALK + r"""  const wrap = (owner, name, into) => {
     const original = owner[name];
     if (typeof original !== 'function') return;
-    const wrapped = function (target, ...rest) { note(target, into); return original.call(this, target, ...rest); };
+    const wrapped = function (target, ...rest) { note(target, into);""" + UI_DEEP_CALL + r""" return original.call(this, target, ...rest); };
     for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(original))) {
       if (key !== 'prototype') Object.defineProperty(wrapped, key, descriptor);
     }
@@ -465,6 +484,11 @@ def more_seconds(job):
 def held_place(job):
     """The queue place a release keeps for its fix (README "A failed release keeps its place"): {until, tries_left}, or
     why it has none. Only a release that failed on its own or was sent back, before any deployment effect."""
+    if job and job.get("withdrawn"):
+        # Taken back by its owner to edit it (README "Withdraw for edits"): nothing failed, so no tries are counted.
+        until=(job.get("finished_at")or 0)+60*policy_group("failed_release_hold")["audit_hold_minutes"]
+        if job.get("status")=="cancelled"and not job.get("effects_started")and time.time()<until:return{"until":until,"tries_left":None}
+        return"the hold time ended"
     if(not job or job.get("operation")not in RELEASE_OPERATIONS or job.get("status")!="failed"or job.get("effects_started")
        or job.get("cancel_request")or job.get("revoked")):return"no failed release"
     settings=policy_group("failed_release_hold");since=job.get("queued_since")or job.get("created_at")or 0
@@ -656,6 +680,12 @@ AGENT_FIELD_BYTES = 1500
 # The whole in-app job view stays under this, below the 8192-byte tool result budget with the
 # broker_context wrapper: many mid-sized fields can add up past it (issue 320).
 AGENT_VIEW_BYTES = 6500
+# Build lessons fill an in-app reply up to this size, and get this much even in a fuller one (_lessons_after).
+# lessons_note, broker_id, task_created, broker_context and the app's envelope come on top (about 800 bytes).
+AGENT_REPLY_BYTES = 7200
+LESSONS_LEAST_BYTES = 900
+ANSWER_LESSONS = ("If build_work lists the action lesson_answer, say once for each: helped, not_needed (it did not apply) or "
+                  "wrong (with a reason), and in missing the id of a lesson you added or what one should have said.")
 AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "failing_tests", "failure_line",
               "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note",
               "lessons", "lessons_note")
@@ -1083,6 +1113,17 @@ def session_notice(item):
     return {"session_missing":{"missing":missing,"note":"Required on every build, though nothing waits for it: say which session made this one, so "
         "its card can name and open it. Add what is missing, also after the finish: buildctl.py session-details "+str(item.get("task_id"))+" "
         +" ".join("--"+key+" "+key.upper()for key in missing)+' ("none" where there is none).'}}
+
+def session_identity(item):
+    """What stays the same for a task's owning chat when its title changes: its id, else what task_session finds."""
+    provenance=item.get("provenance")or{}
+    # An operator task's provenance names the shared operator, not the chat; that chat gives its own id.
+    own=session_details(item).get("id") if provenance.get("origin")=="operator" else provenance.get("session_id")
+    return str(own) if own else task_session(item)
+
+def report_owner(item):
+    """(the owning chat's lasting id, since when it owns the task): lessons.Store.remember_reporters."""
+    return session_identity(item),max((entry["at"] for entry in item.get("owner_history")or() if entry.get("event")=="takeover"),default=0)
 
 def refresh_session_names(work, session_id, name):
     """Copy a chat's current title onto every task it owns; a chat titled after begin stops showing as unknown."""
@@ -2500,6 +2541,8 @@ def worker_container_body(api, image):
     # The same environment the API's launcher gives its own worker, and nothing else.
     env = ["PATH=/usr/bin:/bin", "LANG=C.UTF-8", "V3_TOOL_SOCKET=/runtime/worker/tools.sock",
            "V3_TOOL_CLIENT_UID=" + str(CONFIG["app_uid"])]
+    # A fast release's image sets deeper thread stacks (Executor.light_stacks); the worker runs the same program.
+    env += [value for value in api.get("Config", {}).get("Env") or [] if value.startswith("RUST_MIN_STACK=")]
     if Path(runtime, "browser").is_dir():
         mounts.append({"Type": "bind", "Source": runtime + "/browser", "Target": "/runtime/browser", "ReadOnly": False})
         env.append("V3_BROWSER_HOST=/runtime/browser/host.sock")
@@ -3256,7 +3299,18 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
 """.replace("MOLD_BINARY_HASH",executor_module.MOLD_SHA256)
         images=job.get("images") if publication_id is None else {role:previous[role]["Image"]for role in ("api","loop")}
         if not images or set(images)!={"api","loop"}:raise ValueError("Runtime preflight requires both candidate images")
-        results=[];plans=[]
+        plans=[];runs=[]
+        # The checks only read, each in its own container, so they run at once (20-40 s one after another under load).
+        shared=getattr(self,"job_context",None)
+        context={key:value for key,value in vars(shared).items()if key not in {"phase_container","observation_scope","verification_id","last_observation"}}if shared is not None else {}
+        def runtime_mount_check(role,identity,uid,gid,argv,name):
+            for key,value in context.items():setattr(shared,key,value)
+            try:output=self.command(argv,timeout=60)
+            finally:subprocess.run(["docker","rm","-f",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+            value=json.loads(output)
+            if identity in {"application","worker_catalog"}and not isinstance(value.get("catalog_version"),str):raise ValueError("Candidate runtime catalog validator unavailable")
+            if identity=="worker"and(not value.get("files")or value.get("runtime_files")!=1):raise ValueError("Worker runtime source unreadable or incomplete")
+            return {"role":role,"identity":identity,"uid":uid,"gid":gid,"status":"passed"}
         allowed={"/opt/v3/config","/opt/v3/ui","/opt/v3/abilities","/opt/v3/assets",
             }
         for role in ("api","loop"):
@@ -3281,12 +3335,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 argv=["docker","run","--rm","--name",name,"--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
                     "--pids-limit","64","--memory","512m","--memory-swap","512m","--cpus","1","--user",str(uid)+":"+str(gid),"--tmpfs","/tmp:rw,size=64m,mode=1777"]
                 for source,target in mounts:argv.extend(["--mount","type=bind,src="+source+",dst="+target+",readonly"])
-                try:output=self.command([*argv,"--entrypoint",entry,image,*arguments],timeout=60)
-                finally:subprocess.run(["docker","rm","-f",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
-                value=json.loads(output)
-                if identity in {"application","worker_catalog"}and not isinstance(value.get("catalog_version"),str):raise ValueError("Candidate runtime catalog validator unavailable")
-                if identity=="worker"and(not value.get("files")or value.get("runtime_files")!=1):raise ValueError("Worker runtime source unreadable or incomplete")
-                results.append({"role":role,"identity":identity,"uid":uid,"gid":gid,"status":"passed"})
+                runs.append((role,identity,uid,gid,[*argv,"--entrypoint",entry,image,*arguments],name))
+        # Leaving the pool waits for every check, so none outlives a failed one; the first failure is raised.
+        with concurrent.futures.ThreadPoolExecutor(len(runs))as pool:
+            results=[one.result()for one in [pool.submit(runtime_mount_check,*run)for run in runs]]
         release.verify_publication(root,selected,manifest["candidate_sha256"])
         if publication_id and self.current_asset_id()!=publication_id:raise ValueError("Published source changed during runtime preflight")
         for role,name in zip(("api","loop"),TARGETS):
@@ -3719,22 +3771,6 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 left.append(name)
         return left
 
-    def promote_live_ui(self, before, after, changed, base=None):
-        # The app deliberately serves the checkout in live-editing mode.
-        # Once this release is active/healthy, promote only conflict-free UI
-        # before checking served bytes. Final full promotion stays checked.
-        # Live settings moved to config/ (2026-11-20); the old place stays a fallback.
-        settings = next((p for p in (self.source / "config/webapp/app-settings.json",
-                                     self.source / "crates/modules/webapp/app-settings.json") if p.exists()),
-                        self.source / "config/webapp/app-settings.json")
-        try:
-            enabled = json.loads(settings.read_text())["development"]["live_ui_editing"] is True
-        except (OSError, ValueError, KeyError, TypeError):
-            enabled = False
-        if enabled:
-            self.promote_checkout(before, after, [p for p in changed if p.startswith(UI_SOURCE_PREFIXES)], base)
-        return enabled
-
     def checkout_matches(self, blob, changed):
         return release.checkout_matches(self.source, blob, changed, context_digest, standalone=True)
 
@@ -4107,6 +4143,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         os.replace(temporary,store/(key+".json"))
 
     @staticmethod
+    def in_ui_trees(rel):
+        """One of the page folders a test sees, or something in it. The folder itself counts: a test may list all of web/."""
+        return(rel+"/").startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))
+
+    @staticmethod
     def ui_tree_reader(root):
         """(file, folder) readers of one frozen candidate, each path read once: a file's digest ('missing', 'folder') and a
         folder's names. ValueError when a path is unsafe to judge (a symlink or outside the UI trees)."""
@@ -4115,7 +4156,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         # the stamped ones move on any web change (one release-wide version in every module import).
         plain=release.web_unstamper(root/"v3/web")
         def inside(rel):
-            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:raise ValueError("Outside the UI trees")
+            if not Runner.in_ui_trees(rel)or ".."in Path(rel).parts:raise ValueError("Outside the UI trees")
             return root/rel
         @functools.lru_cache(maxsize=None)
         def linked(path):return path!=root and(path.is_symlink()or linked(path.parent))
@@ -4242,7 +4283,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         concurrency=CONFIG.get("scheduler",{}).get("ui_test_concurrency",1)
         serial="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"
         recipe=serial+(":test-concurrency="+str(concurrency)if concurrency!=1 else"")
-        recipe_sha256=hashlib.sha256(canonical({"version":UI_RECIPE_VERSION,"tracer":UI_TRACER,
+        recipe_sha256=hashlib.sha256(canonical({"version":UI_RECIPE_VERSION,
+            # Without the deep listing, which voids only the passes it concerns (trace_key), not those of every test.
+            "tracer":UI_TRACER.replace(UI_DEEP_WALK,"").replace(UI_DEEP_CALL,""),
             "command":release.ui_test_command("/mount",str(image),CONFIG["app_uid"],CONFIG["app_gid"],[],[],1)})).hexdigest()
         environment={"uid":CONFIG["app_uid"],"gid":CONFIG["app_gid"]}
         job=getattr(self.job_context,"job",None)
@@ -4251,10 +4294,14 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         fixtures={};pending=[];reused=[];store=STATE/"ui-test-evidence";trace_store=STATE/"ui-test-traces"
         probe=(job or {}).get("check_source")=="published"
         reader=Runner.ui_tree_reader(Path(root));traces=None
+        def lists_deep(test):
+            files={test,*evidence.get("test_inputs",{}).get(test,{}).get("static_inputs",())}
+            return any(b"recursive"in(Path(root)/rel).read_bytes()for rel in files if rel.endswith((".js",".mjs"))and(Path(root)/rel).is_file())
         def trace_key(test):
             # The policy version too: raising ui_policy.VERSION voids traced passes, whose file lists came from its rules.
             return hashlib.sha256(canonical({"test":test,"image":image,"recipe":serial,"recipe_sha256":recipe_sha256,
-                "environment":environment,"policy":evidence.get("test_inputs",{}).get(test,{}).get("version")})).hexdigest()
+                "environment":environment,"policy":evidence.get("test_inputs",{}).get(test,{}).get("version"),
+                **({"deep_listing":1}if lists_deep(test)else{})})).hexdigest()
         def traced_pass(test):
             # A fixture whose reads the static graph cannot bound is reused only while every
             # file one of its passing runs read (and every folder it listed) is byte-identical.
@@ -4305,7 +4352,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if not isinstance(row,dict)or row.get("unsafe")or not isinstance(row.get("test"),str):continue
                 rel=lambda value:value.removeprefix("/candidate/")
                 # Only the UI trees are mounted: any other /candidate path is absent in every run.
-                mounted=lambda value:isinstance(value,str)and rel(value).startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))
+                mounted=lambda value:isinstance(value,str)and Runner.in_ui_trees(rel(value))
                 files,folders=reads.setdefault(rel(row["test"]),(set(),set()))
                 files.update(rel(p)for p in row.get("touched",())if mounted(p))
                 folders.update(rel(p)for p in row.get("listed",())if mounted(p))
@@ -4948,14 +4995,16 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             failure=None
             try:built=self._package_roles(job,blob,artifacts,roles)
             except BaseException as error:failure=error
-            compiler_log=tests.result()
+            compiler_log=tests.result();settled=time.monotonic()
             # Tests passed: a packaging failure still leaves a resumable compiler checkpoint.
             job["compiler_checkpoint"]={"source_sha256":image_reuse_module.digest(blob),"compiler_receipt_sha256":image_reuse_module.source_receipt(self,job,blob),"recipe":image_reuse_module.recipe_receipt(self)}
             if failure is not None:raise failure
             for name,(image,package_log,context_sha256) in built.items():
                 self.retain_image(image,job_id)
-                job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256)
+                job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256,job["compiler_checkpoint"]["compiler_receipt_sha256"])
                 job.setdefault("images",{})[name]=image
+            # Time from the last test to the next release step, beside the executor's own part of it.
+            job.setdefault("after_tests",{})["receipts_seconds"]=round(time.monotonic()-settled,3)
             if role=="api":
                 # RELEASE CRITICAL PATH item 4 (12-20): the browser follower image builds beside the next steps (loop
                 # image reuse, plugin stage, UI) instead of before them (52-65 s on the critical path in 7d7b1e05 and
@@ -5024,7 +5073,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if path.exists():raise ValueError("Packaging context requires reconciliation")
                 contexts[role]=path
                 with host_phase(job,"packaging_"+role):
-                    self.executor.package(blob,artifacts,lambda data:release.entries(data,context_digest),role=role,destination=path,recipe_transform=transform)
+                    self.executor.package(blob,artifacts,lambda data:release.entries(data,context_digest),role=role,destination=path,recipe_transform=transform,**({"deep_stacks":True}if job.get("release_mode")=="light"else{}))
             images=self._build_packaged(contexts,job_id)
             digests={}
             for role,path in contexts.items():
@@ -5541,6 +5590,18 @@ def call_labelled(label, function, *args):
         return function(*args)
     finally:
         _LOCK_LABEL.name = outer
+
+
+
+_LIVE_PREVIEW_LOCK = threading.Lock()
+def _live_preview_module():
+    """live_preview.py, loaded on first use; the install that brings it runs without it, and the next install copies it."""
+    try:
+        module = sibling("live_preview")
+    except FileNotFoundError:
+        raise ValueError("Live preview is not installed yet") from None
+    return module
+
 
 
 
@@ -7474,7 +7535,7 @@ class Broker:
     # What the broker itself writes when a release moves an open draft onto the new source, when a task is suspended and when
     # its session is gone: nobody worked on the task then.
     BROKER_FIELDS = frozenset({"base_inputs_sha256", "broker_moves", "checks_carried", "ownership_epoch", "suspended_epoch",
-                               "suspended_by", "orphan_notice", "orphan_release", "builder_state"})
+                               "suspended_by", "orphan_notice", "orphan_release", "builder_state", "conflicts_told"})
 
     @classmethod
     def _work_content(cls, item):
@@ -10327,9 +10388,9 @@ class Broker:
 
     # Removes every container labelled with this job; False when docker could not confirm, so the job is not rerun.
     def _clear_check_scratch(self, job_id):
-        """A requeued check runs again under its own job ID, and its source extract refuses an existing
-        folder ('release snapshot already exists'), so the first run's scratch goes first. False (logged)
-        leaves the check interrupted instead of requeued."""
+        """A requeued check, or a release that builds again on newer source, runs again under its own job ID, and its
+        source extract refuses an existing folder ('release snapshot already exists'), so the first run's scratch goes
+        first. False (logged) leaves the check interrupted instead of requeued, and fails the release."""
         try:
             for area in ("checks", "execution"):
                 path = self.state / area / job_id
@@ -11147,6 +11208,7 @@ class Broker:
                     view["phase_history"] = job.get("phase_history", [])[-32:]
                     if job.get("audit_timing"):
                         view["audit_timing"] = dict(job["audit_timing"])
+                    view.update({key: job[key] for key in ("fast_lane", "fast_lane_reason") if job.get(key)})
                     view.update({key: dict(job[key]) for key in self.BUILD_VIEW if job.get(key)})
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
@@ -11744,11 +11806,17 @@ class Broker:
                 release_root = folder / "release"
                 (folder / "candidate.tar").write_bytes(candidate)
                 (folder / "admitted_base.tar").write_bytes(live)
-                if release_root.exists() and context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest and resuming:
+                # Started before and back in the queue (a decision, or its audit's question to the user, #926): the live
+                # source may have moved since, so it gets a folder of its own, made from its sealed draft.
+                again = resuming or job.get("rebuild_on_resume")
+                if release_root.exists() and again and context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest:
                     release_root = folder / ("release-" + digest)
+                    for key in ("python_gate", "python_gate_choice", "legacy_image_proof"):
+                        job.pop(key, None)  # the earlier start's proof for other source: the tests and images are made again
+                    job["build_leftovers"] = True
                 if release_root.exists():
                     if context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest:
-                        raise ValueError("prepared release changed across broker restart")
+                        raise ValueError("the release folder prepared at an earlier start no longer matches this release; finish again")
                 else:
                     moved = False
                     if ready is not None and ready["digest"] == digest:
@@ -12547,7 +12615,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -13414,6 +13482,7 @@ class Broker:
                  "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
+                 **({key: head[key] for key in ("release_mode", "fast_lane")} if head.get("fast_lane") else {}),
                  **({"merge_precheck": precheck} if precheck else {}),
                  "merge_route": next((route for route in ("unchecked", "compile")
                                       if any(scheduler_module.merge_route(m) == route for m in members)), "test")}
@@ -13479,9 +13548,11 @@ class Broker:
     @staticmethod
     def _check_group_parts(job):
         """What a check asks for as parts of a combined check, or None when it must run on its own: full suites (also a
-        filter as broad as one), lints and every kind that compiles no Rust."""
+        filter as broad as one), a build that only times itself (executor BUILD_PROFILES), lints and every kind that
+        compiles no Rust."""
         kind, name = job.get("check_task"), job.get("test_filter")
-        if job.get("operation") != "check" or job.get("check_source") == "published":
+        if (job.get("operation") != "check" or job.get("check_source") == "published"
+                or kind == "check" and job.get("feature_profile") in executor_module.BUILD_PROFILES):
             return None
         parts = (["test:" + name] if kind == "test" and name else ["compile:" + (job.get("feature_profile") or "default")]
                  if kind == "check" else list(job.get("check_parts") or ()) if kind == "combined" else [])
@@ -14179,7 +14250,7 @@ class Broker:
             pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
             head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
                          and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
-            if head is None or head.get("release_mode") == "stable":
+            if head is None or head.get("release_mode", "dev") != "dev":
                 return None
             signature = (build["job_id"], build.get("inputs_sha256"),
                          tuple((job["job_id"], job.get("inputs_sha256"), job.get("status")) for job in pending
@@ -14637,7 +14708,7 @@ class Broker:
             reason = None
             if head is None:
                 reason = "nothing is queued behind it"
-            elif head.get("operation") != "build_deploy" or head.get("release_mode") == "stable" or not head.get("isolated"):
+            elif head.get("operation") != "build_deploy" or head.get("release_mode", "dev") != "dev" or not head.get("isolated"):
                 reason = "another kind of release starts first"
             elif self._maintenance().get("drained") or self._install_hold() is not None or self._install_owner():
                 reason = "a broker install is waiting or not released yet"
@@ -15412,14 +15483,20 @@ class Broker:
                 try:
                     merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout)
                 except release.SourceConflict as conflict:
-                    lines = "; ".join(r["path"] + " lines " + ", ".join(r.get("base_lines") or ["?"]) for r in conflict.conflicts[:10])
+                    rows, told = release.new_conflicts(conflict.conflicts, released, other.get("conflicts_told") or {})
+                    with self.lock:
+                        other["conflicts_told"] = told
+                    if not rows:
+                        continue  # an earlier release's conflict, told and acted on then
+                    lines = release.conflict_places(rows)
                     self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
                                        + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.",
                                        # #385: a suspended task's chat is not woken for each overlapping release; it reads this on return.
                                        passive=self._suspended(other))
                     with self.lock:
                         self._move_queued_checks(other, tree, item, "the release of task " + item["task_id"]
-                                                 + " changed the same lines as the draft")
+                                                 + " changed the same lines as the draft: " + lines,
+                                                 docs_only=all(r["path"].startswith("docs/") and r["path"].endswith(".md") for r in rows))
                     continue
                 if not self._remerge_still_open(other, tree, fingerprint):
                     if other.get("status") == "open" and self._draft_fingerprint(tree) != fingerprint:
@@ -15475,7 +15552,7 @@ class Broker:
             broker_log("draft re-merge after %s: %d draft(s) re-checked under the broker lock, longest hold %.0f ms"
                        % (job["job_id"][:8], len(holds), 1000 * max(holds)))
         self._save_work()
-        self._check_queued_releases(item, live, checkout)
+        self._check_queued_releases(item, live, checkout, released)
         # Two open drafts that change the same file each hear about the other once.
         for name, paths in drafts.items():
             for peer, peer_paths in drafts.items():
@@ -15486,11 +15563,17 @@ class Broker:
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.",
                                        passive=True)
 
-    def _move_queued_checks(self, other, tree, item, why=None, new=None):
+    def _move_queued_checks(self, other, tree, item, why=None, new=None, docs_only=False):
         """#451, under the broker lock: a check of this draft that is queued (not started, or stopped and put back) follows a re-merge. After a
         clean merge with the owner's bytes unchanged (why None) it moves to the merged inputs, with its release-when-passed
         (_restore_queued_check rebuilds it from the draft at its turn; new is the merged digest, computed before the
-        lock); otherwise it ends now with one note saying why."""
+        lock); otherwise it ends now with one note saying why. A conflict in docs pages alone (docs_only) ends no check: the
+        draft's bytes are unchanged, so the check's result still holds for them (#886). Only its release-when-passed ends."""
+        if docs_only:
+            check = (other.get("then_release") or {}).get("check")
+            if (self.jobs.get(check) or {}).get("status") in ("queued", "running"):
+                self._then_release_end(other, "not released: " + why + ". The check goes on", note=True)
+            return
         queued = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("status") == "queued"
                   and j.get("ownership_id") == other.get("key")
                   and (scheduler_module.never_started(j) or j.get("phase") == "queued_check")]  # or put back: it starts over
@@ -15520,7 +15603,7 @@ class Broker:
                 self._draft_notice(other, "Automatic: queued check " + job["job_id"][:8] + " ended before it started: " + why
                                    + ". Nothing ran; run the check again on the draft.")
 
-    def _check_queued_releases(self, item, live, checkout):
+    def _check_queued_releases(self, item, live, checkout, released):
         """#523: after a release goes live, each other task's queued release is merged onto it the way its start
         will merge it; one that no longer merges tells its owner now instead of at its turn. The list is taken
         under the broker lock, the merges run outside it (#474) and the notice is re-checked under it. The queue
@@ -15536,9 +15619,11 @@ class Broker:
                                   context_digest, allow_empty=True, checkout=checkout)
                 continue
             except release.SourceConflict as conflict:
-                files = sorted({r["path"].removeprefix("v3/") for r in conflict.conflicts})
-                lines = "; ".join(r["path"].removeprefix("v3/") + " lines " + ", ".join(r.get("base_lines") or ["?"])
-                                  for r in conflict.conflicts[:10])
+                rows, told = release.new_conflicts(conflict.conflicts, released, (self.jobs.get(job_id) or {}).get("conflicts_told") or {})
+                if not rows:
+                    continue  # an earlier release's conflict, told then
+                files = sorted({r["path"] for r in conflict.conflicts})
+                lines = release.conflict_places(rows)
             except Exception as error:  # noqa: BLE001 - its own start merges it again and reports there
                 broker_log("queued release " + job_id[:8] + " merge test failed: " + type(error).__name__)
                 continue
@@ -15547,6 +15632,8 @@ class Broker:
                 owner = next((w for w in self.work.values() if w.get("task_id") == task_id), None)
                 if job.get("status") != "queued" or owner is None:
                     continue
+                job["conflicts_told"] = told
+                self._save(job)
             self._draft_notice(owner, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your "
                                "queued release " + job_id[:8] + ": " + lines + ". It stays in the queue but will not merge at its "
                                "turn. Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])
@@ -17821,7 +17908,7 @@ class Broker:
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if action == "begin":
-            allowed |= {"purpose", "on"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
+            allowed |= {"purpose", "on", "alternative_of", "version"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
         if "paths" in args and action != "begin":
             raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
@@ -18346,6 +18433,7 @@ class Broker:
                  "user_id":trusted["user_id"],"workspace":workspace,"task_id":item["task_id"],"operation":"build_deploy",
                  "isolated":True,"status":"preparing_retry","phase":"retry_prepared","created_at":time.time(),
                  "retry_of":prior["job_id"],"retry_preparation":preparation,
+                 **({key:prior[key]for key in("release_mode","fast_lane")}if prior.get("fast_lane")else{}),
                  "inputs_sha256":prior["inputs_sha256"],"base_inputs_sha256":prior["base_inputs_sha256"],
                  "changed_paths":prior["changed_paths"],"release_root":prior["release_root"],
                  "publication_policy_version":prior.get("publication_policy_version",0),
@@ -19049,7 +19137,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","build_settings","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","withdraw","build_settings","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -19173,29 +19261,6 @@ class Broker:
     def _lessons_loaded(self):
         return lessons_sibling().load(self._lessons_path())
 
-    def _lessons_helped(self, store, completed=None, jobs=None):
-        """lesson id -> distinct tasks that saw it and later had a completed job."""
-        try:
-            if completed is None:
-                completed = {}
-                for job in (jobs if jobs is not None else list(self.jobs.values())):
-                    if job.get("status") != "completed":
-                        continue
-                    task = job.get("task_id")
-                    if task:
-                        completed[task] = max(completed.get(task, 0), job.get("finished_at") or job.get("created_at") or 0)
-            first = {}
-            for row in store.shown_rows():
-                key = (row["lesson_id"], row["task_id"])
-                first[key] = min(first.get(key, row["at"]), row["at"])
-            helped = {}
-            for (lesson_id, task), at in first.items():
-                if completed.get(task, 0) >= at:
-                    helped[lesson_id] = helped.get(lesson_id, 0) + 1
-            return helped
-        except Exception:  # noqa: BLE001 - a view without the count is still useful
-            return {}
-
     def _lessons_for_auditor(self, paths):
         """Active edit lessons that match the changed paths, for the auditor's message (max 5)."""
         return lessons_for_auditor(paths)
@@ -19207,21 +19272,17 @@ class Broker:
             broker_log("lessons module unavailable: " + type(exc).__name__)
             return set()
 
-    def _lessons_hints(self, task_id, moment, paths=(), tests=(), error="", job_id=None):
-        """Match outside the lock under 200 ms and record which lessons this task saw."""
+    def _lessons_hints(self, task_id, moment, paths=(), tests=(), error="", job_id=None, max_bytes=None):
+        """Match outside the lock under 200 ms and record which lessons this task saw. One left out for the limits is
+        not recorded, so a later reply can still show it."""
+        limits = policy_group("lesson_hints")
+        if max_bytes is not None:
+            limits["reply_bytes"] = min(limits["reply_bytes"], max_bytes)
         try:
             module = lessons_sibling()
         except Exception as exc:  # noqa: BLE001 - no module yet, or a load fault, never fails a reply
             broker_log("lessons module unavailable: " + type(exc).__name__)
             return None
-        try:
-            completed = {}
-            for job in list(self.jobs.values()):
-                if job.get("status") == "completed" and job.get("task_id"):
-                    completed[job["task_id"]] = max(completed.get(job["task_id"], 0),
-                                                       job.get("finished_at") or job.get("created_at") or 0)
-        except Exception:
-            completed = {}
         box = {}
 
         def work():
@@ -19230,14 +19291,14 @@ class Broker:
                 loaded = module.load(self._lessons_path())
                 if not loaded.get("enabled") or not loaded.get("lessons"):
                     return None
-                helped = self._lessons_helped(store, completed)
+                helped = {key: row["helped"] for key, row in store.answer_counts(loaded["lessons"]).items()}
                 flagged = store.open_flag_ids()
                 matched = module.match(loaded["lessons"], moment, paths, tests, error, helped=helped)
                 if task_id:
                     already = store.shown_once(task_id, moment)
                     matched = [lesson for lesson in matched
                                if (lesson["id"], module.hint_digest(lesson["hint"])) not in already]
-                picked = module.select(matched, moment, flagged)
+                picked = module.select(matched, flagged, limits[moment], limits["reply_bytes"], store.meta("outdated"))
                 if not picked:
                     return None
                 return [(entry, lesson) for entry, lesson in zip(picked, matched)]
@@ -19289,7 +19350,7 @@ class Broker:
         moment = args.get("moment") or ("failure" if (tests or error) else "edit")
         if moment not in module.MOMENTS:
             raise ValueError("moment must be edit or failure")
-        box = {}
+        box, limits = {}, policy_group("lesson_hints")
 
         def work():
             try:
@@ -19303,7 +19364,7 @@ class Broker:
                     flagged = module.Store(self.work_dir / "lessons.sqlite", timeout=0.2).open_flag_ids()
                 except Exception:
                     flagged = set()
-                return module.select(matched, moment, flagged)
+                return module.select(matched, flagged, limits[moment], limits["reply_bytes"])
             except Exception as exc:  # noqa: BLE001 - a lookup fault answers with no hints
                 box["error"] = exc
                 return []
@@ -19324,6 +19385,57 @@ class Broker:
         if not entries:
             return {"lessons": []}
         return {"lessons": entries, "lessons_note": module.LESSONS_NOTE}
+
+    def _lessons_task(self, task_id, trusted, workspace):
+        """The caller's own task, open or closed. Call it with the lock held."""
+        _, item = self._task_lookup(task_id, trusted, workspace)
+        if item is None:
+            item = next((i for i in self.work.values()
+                         if i.get("task_id") == task_id and i.get("user_id") == trusted.get("user_id")
+                         and i.get("workspace") == workspace), None)
+        if item is None:
+            raise ValueError("No task with that id for you")
+        if item.get("user_id") != trusted.get("user_id") or item.get("workspace") != workspace:
+            raise PermissionError("Only the task's owner may report on its lessons")
+        return item
+
+    def lessons_answer(self, args, trusted, workspace):
+        """What a task's owner says about the lessons it was shown, and what is still unanswered (docs/build-lessons.md)."""
+        module = lessons_sibling()
+        extra = set(args) - {"action", "task_id", "answers", "missing", "broker_id", "request_id"}
+        if extra:
+            raise ValueError("Unexpected lesson_answer argument: " + ", ".join(sorted(map(str, extra))))
+        secrets = getattr(self.runner, "secrets", ()) or ()
+        answers, missing = args.get("answers") or [], args.get("missing") or ""
+        if not isinstance(missing, str) or len(missing) > 500:
+            raise ValueError("missing must be a text of at most 500 characters")
+        if not isinstance(answers, list) or len(answers) > 60:
+            raise ValueError("answers must be a list of at most 60 answers")
+        clean = {}
+        for row in answers:
+            if not isinstance(row, dict) or set(row) - {"lesson_id", "answer", "reason"} \
+                    or not isinstance(row.get("lesson_id"), str) or row.get("answer") not in module.ANSWERS:
+                raise ValueError("each answer needs lesson_id and answer (" + ", ".join(module.ANSWERS) + ")")
+            reason = row.get("reason") or ""
+            if not isinstance(reason, str) or len(reason) > 500 or row["answer"] == "wrong" and len(reason.strip()) < 10:
+                raise ValueError("reason is at most 500 characters; an answer of wrong needs one of at least 10")
+            clean[row["lesson_id"]] = (row["answer"], scrub(reason.strip(), secrets)[:500])
+        with self.lock:
+            item = self._lessons_task(args.get("task_id"), trusted, workspace)
+            task_id, session, owner = item["task_id"], task_session(item) or item["task_id"], report_owner(item)
+        store = self._lessons_store(timeout=2.0)
+        never = [lesson_id for lesson_id in clean if not store.was_shown(task_id, lesson_id)]
+        if never:
+            raise ValueError("That task was never shown: " + ", ".join(never)[:300])
+        lessons = {lesson["id"]: lesson for lesson in self._lessons_loaded()["lessons"]}
+        if clean or missing.strip():
+            store.answer(task_id, session, [(lesson_id, module.rule_digest(lessons[lesson_id]) if lesson_id in lessons else "",
+                                             answer, reason) for lesson_id, (answer, reason) in clean.items()],
+                         scrub(missing.strip(), secrets)[:500])
+            store.remember_reporters({task_id: owner})
+        left = store.unanswered(task_id).get(task_id, [])
+        return {"ok": True, "task_id": task_id, "saved": len(clean),
+                "to_answer": [{"id": lesson_id, "hint": lessons[lesson_id]["hint"]} for lesson_id in left if lesson_id in lessons]}
 
     def lessons_flag(self, args, trusted, workspace):
         module = lessons_sibling()
@@ -19356,15 +19468,7 @@ class Broker:
                     task_id = proof_job.get("task_id")
             if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                 raise ValueError("task_id is required unless the proof names a job")
-            key, item = self._task_lookup(task_id, trusted, workspace)
-            if item is None:
-                item = next((i for i in self.work.values()
-                             if i.get("task_id") == task_id and i.get("user_id") == trusted.get("user_id")
-                             and i.get("workspace") == workspace), None)
-            if item is None:
-                raise ValueError("No task with that id for you")
-            if item.get("user_id") != trusted.get("user_id") or item.get("workspace") != workspace:
-                raise PermissionError("Only the task's owner may flag a lesson for it")
+            item = self._lessons_task(task_id, trusted, workspace)
             if item.get("status") != "open":
                 closed_at = item.get("finished_at") or item.get("closed_at")
                 if not isinstance(closed_at, (int, float)):
@@ -19374,13 +19478,14 @@ class Broker:
                     raise ValueError("A closed task can flag a lesson only within 90 days")
             if proof_job is not None and proof_job.get("task_id") != task_id:
                 raise ValueError("The job named as proof does not belong to that task")
-            session = task_session(item) or ""
+            session, owner = task_session(item) or "", report_owner(item)
         try:
             store = self._lessons_store(timeout=2.0)
             if not store.was_shown(task_id, lesson_id):
                 raise ValueError("That task was never shown that lesson")
             digest = store.shown_digest(task_id, lesson_id) or ""
             flag = store.flag(task_id, lesson_id, digest, session, reason, proof)
+            store.remember_reporters({task_id: owner})
         except module.LessonError as error:
             raise ValueError(str(error))
         return {"ok": True, "task_id": task_id, "flag": flag}
@@ -19389,15 +19494,17 @@ class Broker:
         lessons = loaded.get("lessons") or []
         ids = [lesson["id"] for lesson in lessons]
         stats = store.stats(ids)
-        helped = self._lessons_helped(store, jobs=jobs)
+        counts, outdated, automatic = self._lessons_counts(store, lessons), store.meta("outdated") or {}, store.auto_retired()
         active, retired = [], []
         for lesson in lessons:
             row = dict(lesson)
             own = stats.get(lesson["id"], {"shown": 0, "tasks": 0, "flags": 0})
             row["shown"] = own.get("shown", 0)
-            row["helped"] = helped.get(lesson["id"], 0)
+            row.update(counts[lesson["id"]])
             row["flags"] = own.get("flags", 0)
-            row["outdated"] = module.outdated_lesson_names(lesson, SOURCE)
+            row["outdated"] = outdated.get(lesson["id"]) or []
+            if lesson.get("state") == "retired" and lesson["id"] in automatic:
+                row["auto_retired"] = {key: automatic[lesson["id"]][key] for key in ("kind", "at")}
             (active if lesson.get("state") == "active" else retired).append(row)
         by_id = {lesson["id"]: lesson for lesson in lessons}
         flags = []
@@ -19407,10 +19514,10 @@ class Broker:
             row["hint"] = lesson["hint"] if lesson else "(lesson removed)"
             job_id = flag["proof"][4:] if isinstance(flag.get("proof"), str) and flag["proof"].startswith("job:") else None
             row["proof_job_ids"] = [job_id] if job_id else []
-            row["proof_names_missing"] = module.outdated_lesson_names(lesson, SOURCE) if lesson else []
+            row["proof_names_missing"] = outdated.get(flag["lesson_id"]) or []
             own = stats.get(flag["lesson_id"], {"shown": 0, "tasks": 0, "flags": 0})
             row["shown"] = own.get("shown", 0)
-            row["helped"] = helped.get(flag["lesson_id"], 0)
+            row["helped"] = counts.get(flag["lesson_id"], {}).get("helped", 0)
             flags.append(row)
         limit = CONFIG.get("scheduler", {}).get("candidate_tasks", 3) if isinstance(CONFIG.get("scheduler"), dict) else 3
         if not isinstance(limit, int) or limit < 1:
@@ -19418,7 +19525,69 @@ class Broker:
         return {"enabled": loaded.get("enabled", False), "file_error": loaded.get("file_error"),
                 "broken": loaded.get("broken") or [], "active": active, "retired": retired,
                 "flagged": flags, "suggested": store.candidates(min_tasks=limit, now=time.time(), state="new"),
-                "candidate_tasks": limit}
+                "candidate_tasks": limit, "missing": store.missing_notes(time.time() - 30 * 86400),
+                "unanswered": self._lessons_unanswered(store, jobs), "pruning": policy_group("lesson_pruning")}
+
+    def _lessons_unanswered(self, store, jobs=None):
+        """Tasks released in the last 14 days that left hints unanswered, newest first."""
+        released = {}
+        for job in (jobs if jobs is not None else list(self.jobs.values())):
+            if self._job_promoted(job) and job.get("task_id"):
+                released[job["task_id"]] = max(released.get(job["task_id"], 0), job.get("finished_at") or 0)
+        sessions = {item.get("task_id"): task_session(item) or "" for item in list(self.work.values())}
+        since = time.time() - 14 * 86400
+        rows = [{"task_id": task_id, "session": sessions.get(task_id, ""), "lessons": ids, "released_at": released[task_id]}
+                for task_id, ids in store.unanswered(since=since).items() if released.get(task_id, 0) >= since]
+        return sorted(rows, key=lambda row: -row["released_at"])[:30]
+
+    def _lessons_counts(self, store, lessons):
+        """Store.answer_counts with two reports of one chat counted once, whatever its title was each time."""
+        store.remember_reporters({item.get("task_id"): report_owner(item) for item in list(self.work.values())})
+        return store.answer_counts(lessons)
+
+    def _lessons_upkeep(self):
+        """After a release: find lessons whose files or names are gone, and retire the ones the rules name
+        (docs/build-lessons.md "Pruning"). A retired lesson stays in the file and can be brought back."""
+        module, store = lessons_sibling(), self._lessons_store()
+        raw = self._lessons_path().read_bytes()
+        document = module.validate_document(json.loads(raw))
+        active = [lesson for lesson in document["lessons"] if lesson["state"] == "active"]
+        store.note_restored([lesson["id"] for lesson in active])
+        listed = subprocess.run(["git", "-C", str(SOURCE), "ls-files", "-co", "--exclude-standard", "-z"],
+                                capture_output=True, timeout=60, check=True).stdout.decode("utf-8", "replace").split("\0")
+        files = [name for name in listed if name and (SOURCE / name).exists()]
+        known, outdated, gone = store.meta("files_seen") or {}, module.outdated_lesson_names(active, SOURCE), set()
+        automatic = store.auto_retired()
+        # A retired lesson keeps its entry, so one brought back later is still known to have had files.
+        seen = {lesson["id"]: known[lesson["id"]] for lesson in document["lessons"]
+                if lesson["state"] != "active" and lesson["id"] in known}
+        for lesson in active:
+            if not lesson["paths"]:
+                continue
+            rule = module.hint_digest("\n".join(lesson["paths"]))  # the files alone: new wording changes nothing here
+            if module.paths_exist(lesson, files):
+                seen[lesson["id"]] = rule
+            elif known.get(lesson["id"]) == rule:  # they existed before, so this is no lesson about a file still to come
+                seen[lesson["id"]] = rule
+                if lesson["tests"] or lesson["errors"] or automatic.get(lesson["id"], {}).get("kind") == "files":
+                    outdated[lesson["id"]] = lesson["paths"] + outdated.get(lesson["id"], [])
+                else:
+                    gone.add(lesson["id"])
+        store.set_meta("files_seen", seen)
+        store.set_meta("outdated", outdated)
+        limits = policy_group("lesson_pruning")
+        retire = module.to_retire(active, self._lessons_counts(store, active), gone, limits) if limits["enabled"] else []
+        if retire:
+            reasons = {lesson_id: reason for lesson_id, _, reason in retire}
+            for lesson in document["lessons"]:
+                if lesson["id"] in reasons:
+                    lesson.update(state="retired", retired_reason=reasons[lesson["id"]])
+            self.live_file_write({"path": "config/system/build-lessons.json",
+                                  "content": json.dumps(module.validate_document(document), indent=2, ensure_ascii=False) + "\n",
+                                  "expected_sha256": hashlib.sha256(raw).hexdigest()})
+            store.record_retired(retire)
+            broker_log("lessons retired by the rules: " + ", ".join(sorted(reasons)))
+        return retire
 
     def _lessons_collect(self):
         module = lessons_sibling()
@@ -19475,21 +19644,27 @@ class Broker:
             self._lessons_scanning = False
 
     def lessons_tick(self):
-        """Daily, on the server tick and outside the lock: collect candidates and prune old rows."""
+        """On the server tick and outside the lock: the upkeep after each release, and once a day candidates and old rows."""
         try:
             store = self._lessons_store(timeout=0.5)
             now = time.time()
-            last = store.meta("last_candidates_at")
-            if isinstance(last, (int, float)) and now - last < 86400:
-                return
-            if not self._lessons_scan_start():
+            due = [(work, name, now) for work, name, last, wait in (
+                (self._lessons_upkeep, "upkeep_at", max([job.get("finished_at") or 0 for job in list(self.jobs.values())
+                                                         if self._job_promoted(job)] or [0]), 0),
+                (self._lessons_collect, "last_candidates_at", now, 86400))
+                if (store.meta(name) or 0) + wait < last]
+            if not due or not self._lessons_scan_start():
                 return
 
             def run():
                 try:
-                    self._lessons_collect()
-                except Exception as error:  # noqa: BLE001
-                    broker_log("lessons candidate scan failed: " + type(error).__name__ + ": " + str(error)[:160])
+                    for work, name, at in due:
+                        if name == "upkeep_at":  # first, so a failing run waits for the next release; the scan keeps its own
+                            store.set_meta(name, at)
+                        try:
+                            work()
+                        except Exception as error:  # noqa: BLE001
+                            broker_log("lessons " + name + " failed: " + type(error).__name__ + ": " + str(error)[:160])
                 finally:
                     self._lessons_scan_done()
 
@@ -20011,11 +20186,141 @@ class Broker:
         if not isinstance(held_place(prior), dict):
             return {}
         since = prior.get("queued_since") or prior.get("created_at") or 0
-        tries = (prior.get("kept_place") or {}).get("tries", 0) + (0 if prior.get("ended_by_audit") else 1)
+        tries = (prior.get("kept_place") or {}).get("tries", 0) + (0 if prior.get("ended_by_audit") or prior.get("withdrawn") else 1)
         same_lane = (operation in HOT_OPERATIONS) == (prior.get("operation") in HOT_OPERATIONS)
         return {"queued_since": since, "queue_key": scheduler_module.queue_key(
             prior if same_lane else {"created_at": since, "operation": operation}, HOT_OPERATIONS),
             "kept_place": {"from": prior["job_id"], "tries": tries}}
+
+    def withdraw_release(self, args, trusted, workspace):
+        """Take a queued release back to edit it without losing its queue place (README "Withdraw for edits"): the job
+        ends, the task opens again with its draft, other builds go on, and the next finish gets the old place."""
+        if set(args) != {"action", "task_id", "request_id"} or not isinstance(args["request_id"], str) \
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,72}", args["request_id"]):
+            raise ValueError("withdraw takes task_id and a stable request_id")
+        task_id = args["task_id"]
+        with self.lock:
+            item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
+            if not item or not self._owned(item, trusted, workspace):
+                raise ValueError("task_id not registered in this session")
+            job = self.jobs.get(item.get("job_id") or (item.get("failed_jobs") or [""])[-1]) or {}
+            if item.get("status") != "open" or not job.get("withdrawn"):  # else a repeat: answer it again
+                if not (item.get("status") == "closed" and job.get("withdrawn") and self.scheduler.failed_release(item)):
+                    if job.get("operation") not in RELEASE_OPERATIONS or job.get("status") != "queued" or job.get("batch_parent") or job.get("batch_members"):
+                        raise ValueError("withdraw takes back a release that still waits in the queue; this task has "
+                                         + ("a release that is " + str(job.get("status")) + (" (" + str(job["phase"]) + ")" if job.get("phase") else "")
+                                            + ". Once it started, cancel it and reopen the task: the fix then queues normally" if job else "no release")
+                                         + (". The task is open: edit it and finish" if item.get("status") == "open" else ""))
+                    # Marked first: from the moment the job ends its place is kept, whatever happens to the reopen.
+                    job["withdrawn"] = {"at": time.time()}
+                    self._cancel_job({"job_id": job["job_id"], "request_id": args["request_id"], "expected_job_ids": [job["job_id"]]},
+                                     trusted, workspace)
+                    job["reason"] = "withdrawn for edits by its owner; its queue place is kept"
+                    self._save(job)
+                row = self.scheduler.store.get(item["key"])  # a refused request ID is used up, so each revision has its own
+                reopened = self.scheduler.handle({"action": "reopen", "task_id": task_id, "expected_revision": row["revision"],
+                                                  "expected_epoch": row["epoch"], "request_id": "%s-%d" % (args["request_id"], row["revision"])}, trusted, workspace)
+            else:
+                reopened = {}
+            hold = held_place(job)
+            minutes = max(0, round((hold["until"] - time.time()) / 60)) if isinstance(hold, dict) else 0
+            return {**reopened, "task_id": task_id, "status": "open", "withdrawn_job_id": job["job_id"], "failed_job_id": job["job_id"],
+                    "place_kept_minutes": minutes,
+                    "next": ("Edit the draft and finish again within %d min: the new release takes the old queue place. Later it queues normally. "
+                             "Other builds go ahead meanwhile." % minutes) if minutes else "Its queue place is no longer kept; finish queues normally."}
+
+    # ---- Live preview (live_preview.py, docs/live-preview.md): a view of every task's page edits, never a build step.
+    def live_preview(self):
+        """The preview's broker half, made on first use; the install that brings live_preview.py copies it one install later."""
+        with _LIVE_PREVIEW_LOCK:
+            if "_live_preview" not in self.__dict__:
+                self._live_preview = _live_preview_module().LivePreview(self, ASSET_ROOT, self._preview_rows, log=broker_log, record=_record_cost)
+            return self._live_preview
+
+    def live_preview_start(self):
+        """After a start: go on for the administrators who left the preview on."""
+        with contextlib.suppress(ValueError):
+            preview = self.live_preview()
+            if preview.active(time.time()):
+                preview.start()
+
+    def _preview_rows(self):
+        """The tasks the preview may show, first in line first: releases that run or wait for their audit, then the queue
+        in its order, then open tasks by start time. A failed or sent-back release stays while its fix is open or its
+        place is kept."""
+        with self.lock:
+            places = {job["job_id"]: place for place, job in enumerate(self._queue_order()[0], 1)}
+            found = []
+            for item in list(self.work.values()):
+                if item.get("mode") != "isolated" or item.get("status") not in ("open", "closed") or not item.get("workspace_path"):
+                    continue
+                closed = item["status"] == "closed"
+                job = self.jobs.get(item.get("job_id") if closed else (item.get("failed_jobs") or [""])[-1]) or {}
+                status, place = job.get("status"), None
+                if closed and status in ("running", "parked", "needs_decision", "preparing_retry"):
+                    state, line = "audit" if status == "parked" else "releasing", (0, job.get("started_at") or 0)
+                elif closed and status == "queued":
+                    place = places.get(job["job_id"])
+                    state, line = "queued", (1, place or 0)
+                elif closed and not (isinstance(held_place(job), dict) and self.scheduler.failed_release(item)):
+                    continue
+                else:
+                    state = ("sent_back" if job.get("ended_by_audit") else "failed") if status == "failed" else "editing"
+                    line = (2, item.get("created_at") or 0)
+                edits = [row for row in (item.get("applies") or {}).values() if row.get("status") == "success"]
+                paths = {path.removeprefix("v3/") for row in edits for path in row.get("paths") or ()}
+                if not any(path.startswith(("web/", "config/web/")) for path in paths):
+                    continue
+                parent = self._task_named(item["stacked_on"]) if item.get("stacked_on") else None
+                details = session_details(item)
+                provenance = item.get("provenance") or {}
+                found.append((line, {
+                    "key": item["key"], "task_id": item["task_id"], "tree": item["workspace_path"], "state": state, "queue_place": place,
+                    "summary": re.sub(r"\s*\[[^\]]*\borigin=[^\]]*\]", "", str(item.get("summary") or ""))[:200],
+                    "session": task_session(item), "session_link": details.get("link"),
+                    "session_id": provenance.get("session_id") if provenance.get("origin") == "webagent" else None,
+                    "alternative": item.get("alternative"), "on": (parent or {}).get("key"), "others": sorted(paths),
+                    # Changes with every write to the draft: an apply, or the broker moving it onto a new release.
+                    "token": hashlib.sha256(canonical([len(edits), item.get("base_inputs_sha256"), len(item.get("broker_moves") or ()),
+                                                       item.get("last_activity_at")])).hexdigest()[:16]}))
+            return [row for _, row in sorted(found, key=lambda pair: (pair[0], pair[1]["key"]))]
+
+    def live_preview_request(self, args, trusted, workspace):
+        """Requests of the app for a signed-in administrator, and of the local operator for a task's own preview pass.
+        Never under the broker lock: the preview takes its own lock first and this one inside it."""
+        if not self.administrator(trusted):
+            raise PermissionError("administrator live preview denied")
+        self._incoming_lease(trusted)
+        action, preview, user = args.get("action"), self.live_preview(), trusted["user_id"]
+        takes = {"view": (), "switch": ("on",), "leave_out": ("task", "out"), "pick": ("group", "task"), "pass": ("task_id",),
+                 "redeem": ("pass", "session"), "open": ("task_id", "session"), "close": ("session",)}
+        if action not in takes or set(args) != {"action", *takes[action]} or not all(
+                isinstance(args[name], bool if name in ("on", "out") else str) and len(str(args[name])) <= 200 for name in takes[action]):
+            raise ValueError("live preview takes one of " + ", ".join(name + (" with " + " and ".join(wants) if wants else "")
+                                                                             for name, wants in takes.items()))
+        if trusted.get("local_caller") and action != "pass":
+            raise PermissionError("a local operator only asks for a task's preview pass")
+        if action == "view":
+            return preview.view(user)
+        if action == "switch":
+            return preview.switch(user, args["on"])
+        if action == "redeem":
+            return preview.redeem(args["pass"], args["session"])
+        if action == "close":
+            return preview.close_view(args["session"])
+        rows = self._preview_rows()
+        if action in ("pass", "open"):
+            row = next((row for row in rows if row["task_id"] == args["task_id"]), None)
+            with self.lock:
+                item = self.work.get(row["key"]) if row else None
+                # An agent sees its own chat's task only; an operator any operator task.
+                mine = item is not None and item.get("user_id") == user and (trusted.get("local_caller") or item.get("workspace") == workspace)
+            if not mine:
+                raise ValueError("task " + args["task_id"] + " is not an open task of this session with page edits (web/ or config/web/)")
+            return preview.new_pass(row["key"]) if action == "pass" else preview.open_view(row["key"], args["session"])
+        if not any(row["key"] == args["task"] for row in rows):
+            raise ValueError("this task is no longer open; look at the Live preview list again")
+        return preview.leave_out(user, args["task"], args["out"]) if action == "leave_out" else preview.pick(user, args["group"], args["task"])
 
     PLACE_NOTE_SECONDS = 900  # a failure older than this when first seen (an install, a long stop) wakes nobody
 
@@ -20881,8 +21186,8 @@ class Broker:
 
     def _audit_queue_wait(self, job):
         """Why a release stays queued for its audit, or None: it waits in the queue, not in a build slot or under the
-        publication lock, while others pass it. One that cannot park waits until the audit decides or its waiting limit
-        passes; any release waits for as long as the audit waits for the user's answer."""
+        publication lock, while others pass it. One that cannot park, and a fast release, waits until the audit decides or
+        its waiting limit passes (a fast release then builds and parks like any other); any release waits for as long as the audit waits for the user's answer."""
         if not job.get("audit_id") or not audit_known(self, audit_task(self, job["audit_id"])):
             return None
         try:
@@ -20890,7 +21195,9 @@ class Broker:
             gate = self.audit.deploy_gate(job["audit_id"])
             if gate.get("decision") != "hold":
                 return None
-            if (job.get("operation") not in HOT_OPERATIONS or time.time() >= job.get("audit_wait_until", 0)) and (
+            first = job.get("operation") in HOT_OPERATIONS or (job.get("fast_lane") or {}).get("audit_first") is True
+            extra = self.audit.extra_time(job["audit_id"])
+            if (not first or time.time() >= max(job.get("audit_wait_until", 0), extra[0] if extra else 0)) and (
                     self.audit.snapshot(job["audit_id"])["state"] not in ("awaiting_user", "prebuild_hold")):
                 return None
         except Exception as error:  # noqa: BLE001 - one unreadable audit must not stop the queue; its own gate reports it
@@ -21285,9 +21592,55 @@ class Broker:
                         when, why = "late", "checks start no audit (audit_checks is off)"
                     elif not self._audit_check_requests(job):
                         when, why = "late", "the task has no user request stored yet, so its audit waits for the finish"
+                    elif self._fast_lane_expected(job):
+                        when, why = "early", "it may become a fast release, which waits for its audit before it builds"
+                elif (job.get("fast_lane") or {}).get("audit_first"):
+                    when, why = "early", "a fast release waits for its audit before it builds"
                 job["audit_timing"] = {"when": when, "why": why, "at": time.time()}
                 self._save(job)
             return job["audit_timing"]["when"]
+
+    def _fast_lane_on(self, settings):
+        """Why releases go fast now (scheduler.fast_lane.mode), or None: always, or auto while the broker is backed up."""
+        if settings["mode"] != "auto":
+            return "fast releases are always on" if settings["mode"] == "always" else None
+        when, why = scheduler_module.audit_timing(
+            {**self._audit_timing_settings(), "mode": "auto"},
+            *scheduler_module.audit_load(self.jobs.values(), self.active_jobs, time.time()),
+            self.__dict__.get("_audit_busy_at"), time.time())
+        return why if when == "early" else None
+
+    def _fast_lane_expected(self, job):
+        """Whether a check's task would release fast by the files it changes; the finish decides (_fast_lane_mark)."""
+        settings = policy_group("fast_lane")
+        paths = list(job.get("changed_paths") or [])
+        return bool(paths and settings["audit_first"] and self._fast_lane_on(settings)
+                    and any(scheduler_module.rust_path(path) for path in paths)
+                    and scheduler_module.fast_lane_paths(paths, self._fast_lane_risky(paths), settings["route_additions"]) is None)
+
+    @staticmethod
+    def _fast_lane_risky(paths):
+        tier, _reasons, files = audit_sibling().starting_tier(paths)
+        return files if tier == "high" else []
+
+    def _fast_lane_mark(self, job, paths, base_blob, task_blob):
+        """Decide once, when a release is ordered, whether it is fast (README "Fast releases"): job["fast_lane"] says so
+        and release_mode light builds it. A release that stays full keeps the reason in fast_lane_reason."""
+        settings = policy_group("fast_lane")
+        if job.get("operation") != "build_deploy" or job.get("release_mode", "dev") != "dev" or job.get("rebuild"):
+            return
+        on = self._fast_lane_on(settings)
+        if on is None:
+            return
+        why = scheduler_module.fast_lane_paths(paths, self._fast_lane_risky(paths), settings["route_additions"])
+        if why is None:
+            before, after = release.entries(base_blob, context_digest), release.entries(task_blob, context_digest)
+            why = next((found for path in paths if (found := scheduler_module.fast_lane_change(
+                path, before.get(path, (0, None))[1], after.get(path, (0, None))[1]))), None)
+        if why is not None:
+            job["fast_lane_reason"] = "full release: " + why
+            return
+        job.update(release_mode="light", fast_lane={"why": on, "audit_first": settings["audit_first"], "at": time.time()})
 
     def _audit_check_requests(self, job):
         """Whether the user's own request is known before the finish: a local task's stored requests, or the app's
@@ -21388,7 +21741,8 @@ class Broker:
             for job in list(self.jobs.values()):
                 if (job.get("status") == "queued" and job.get("operation") == "build_deploy" and job.get("audit_id")
                         and "audit_timing" not in job and self.audit.waiting_for_build(job["audit_id"]) is not None
-                        and self._audit_proven(job) and self._audit_timing(job) == "early"):
+                        and ((job.get("fast_lane") or {}).get("audit_first") or self._audit_proven(job))
+                        and self._audit_timing(job) == "early"):
                     self._audit_start_waiting(job)
         except Exception as error:  # noqa: BLE001 - never stops the queue
             broker_log("queued audits not timed: " + type(error).__name__ + ": " + str(error)[:200])
@@ -21476,10 +21830,12 @@ class Broker:
             # A built release parks instead of holding its build slot while the auditor works.
             self._park_job(job, gate)
             return False
-        # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit.
+        # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit, and as long as an
+        # auditor works in its extra time.
         # The limit counts from the finish, so time spent queued for the audit is not waited again.
         deadline = job.get("audit_wait_until") or time.time() + build_limit_seconds("audit_minutes")
-        while gate.get("decision") == "hold" and time.time() < deadline and not job.get("cancel_request"):
+        while (gate.get("decision") == "hold" and not job.get("cancel_request")
+               and time.time() < max(deadline, (self.audit.extra_time(audit_id) or (0,))[0])):
             with self.lock:
                 job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
                 self._save(job)
@@ -21547,6 +21903,7 @@ class Broker:
             self.audit.sweep_timeouts()
         except Exception as error:
             broker_log("audit timeout sweep failed: " + type(error).__name__)
+        drained = self._maintenance().get("drained")
         for job in parked:
             self._audit_skip_unassigned(job["audit_id"])
             gate = self._audit_gate(job["audit_id"])
@@ -21562,6 +21919,13 @@ class Broker:
                                rebuild_on_resume=audit_sibling().TEXT_REBUILD)
                     self._save(job)
                     continue
+                extra = self.audit.extra_time(job["audit_id"])
+                if extra and (job.get("park_expires_at", 0) < extra[0]
+                              or (job.get("audit_gate") or {}).get("reason") != gate["reason"]):
+                    # Its auditor got extra time: the release stays parked as long, and says why.
+                    job.update(park_expires_at=max(job.get("park_expires_at", 0), extra[0]), audit_gate=gate,
+                               progress_note="Parked until the build audit decides: " + str(gate["reason"])[:200])
+                    self._save(job)
                 if time.time() < job.get("park_expires_at", 0):
                     continue
                 minutes = round((job.get("park_expires_at", now) - job.get("parked_at", now)) / 60)
@@ -21573,6 +21937,8 @@ class Broker:
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": now})
                 self._save(job)
                 continue
+            if drained:
+                continue  # the broker is about to stop, which would cut it off (#926); parked, it outlives the restart
             if controlled and len(self.active_jobs) >= CONFIG["scheduler"]["max_phases"]:
                 return False
             if not controlled and (self.active is not None or self.active_ui is not None):
@@ -21587,7 +21953,8 @@ class Broker:
 
     def _rebase_resumed(self, job, blob):
         """Rebase a resumed release onto current source; changed inputs go back to the pre-build audit, and a
-        rebase that touches compiled inputs drops the parked build so the release rebuilds. Returns (blob, proceed)."""
+        rebase that touches compiled inputs drops the parked build: back in its queue place, the release starts again on
+        current source (#926: 468e499a built its old source a second time here, then failed). Returns (blob, proceed)."""
         base = job.get("base_inputs_sha256")
         if not base or context_digest(self._current_release_blob())[0] == base:
             return blob, True
@@ -21596,10 +21963,10 @@ class Broker:
         except ValueError as error:
             with self.lock:
                 job.pop("audit_resume", None)
-                job["rebuild_on_resume"] = "Source moved while parked; rebuilding on current source: " + str(error)[:200]
-                job["progress_note"] = "Rebuilding on current source after parking"
+                job.update(status="queued", phase="waiting", progress_note="Rebuilding on current source after parking",
+                           rebuild_on_resume="Source moved while parked; rebuilding on current source: " + str(error)[:200])
                 self._save(job)
-            return blob, True
+            return blob, False
         audit_id = job.get("audit_id")
         # A sent-back release resumes too: the gate that follows ends it with its findings.
         if audit_id and self.audit.deploy_gate(audit_id).get("deploy"):
@@ -21612,6 +21979,21 @@ class Broker:
             self._park_job(job, {"decision": "hold", "reason": "rebased onto current source; the pre-build audit checks the changed inputs"})
             return blob, False
         return blob, True
+
+    def _audit_rebuilt(self, job, blob):
+        """A release that builds again on newer source keeps its verdict, and the user's answer, only while its own change
+        is still the one they were given for; otherwise it is audited again and waits for that before it goes live."""
+        audit_id = job.get("audit_id")
+        if not audit_id or not audit_known(self, audit_task(self, audit_id)) or not job.get("audit_inputs"):
+            return
+        if self._audit_gate(audit_id).get("decision") not in ("allow", "hold"):
+            return  # sent back or stopped: it ends with those findings
+        change = self._resume_change(job, blob)
+        if change == job["audit_inputs"]:
+            return
+        job["audit_inputs"] = change
+        job.pop("audit_passed", None)
+        self._audit_begin(audit_id, change, job.get("changed_paths") or [], job.get("operation"))
 
     def _parked_views(self):
         """The Builds page's waiting releases: each parked release, its deadline and whether +5 min is still allowed."""
@@ -21654,26 +22036,37 @@ class Broker:
         local = getattr(getattr(self, "lock", None), "_local", None)
         if getattr(local, "depth", 0):
             return result
-        first = result.pop("_first_edit", False)
-        if first and result.get("status") == "success":
-            paths = [p for p in result.get("paths") or [] if isinstance(p, str)]
-            task_id = result.get("task_id")
-            if paths and task_id and "lessons" not in result:
-                hints = self._lessons_hints(task_id, "edit", paths=paths)
-                if hints:
-                    result = {**result, **hints}
+        applied = result.pop("_applied", False)
         if not isinstance(request, dict):
             return result
+        room = None
+        if (request.get("trusted") or {}).get("local_caller") is not True:
+            # An in-app agent's reply must fit its tool result budget, whatever the setting allows.
+            used = len(json.dumps(result, ensure_ascii=False, default=str).encode())
+            room = max(LESSONS_LEAST_BYTES, AGENT_REPLY_BYTES - used)
         args = request.get("arguments") if isinstance(request.get("arguments"), dict) else {}
+        plan = result.get("release_plan") if args.get("action") == "preflight" else None
+        paths = result.get("paths") if applied else plan.get("changed_paths") if isinstance(plan, dict) else None
+        paths = [p for p in paths or [] if isinstance(p, str)]
+        if paths and result.get("task_id") and "lessons" not in result:
+            hints = self._lessons_hints(result["task_id"], "edit", paths=paths, max_bytes=room)
+            if hints:
+                result = {**result, **hints}
         answer = result.get("answer") if isinstance(result.get("answer"), dict) else None
         target = answer if answer is not None and "status" in answer and "job_id" in answer else result
         if request.get("name") in ("build_work", "v3_build_work") and args.get("action") == "begin" \
                 and result.get("task_id") and result.get("status") == "open" and "lessons" not in result:
             paths = [p for p in args.get("paths") or [] if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
             if paths:
-                hints = self._lessons_hints(result["task_id"], "edit", paths=paths)
+                hints = self._lessons_hints(result["task_id"], "edit", paths=paths, max_bytes=room)
                 if hints:
                     result = {**result, **hints}
+        if room is not None and args.get("action") in ("status", "wait") and target.get("status") == "completed" \
+                and target.get("task_id") and self._job_promoted(self.jobs.get(target.get("job_id"))):
+            left = self._lessons_store(timeout=0.2).unanswered(target["task_id"]).get(target["task_id"])
+            if left:
+                asked = {"lessons_to_answer": {"ids": left[:12], "how": ANSWER_LESSONS}}
+                result = {**result, **asked} if target is result else {**result, "answer": {**target, **asked}}
         if isinstance(target, dict) and target.get("status") == "failed" and target.get("job_id"):
             kind = target.get("failure_kind")
             if kind not in self._lessons_excluded_kinds():
@@ -21685,7 +22078,7 @@ class Broker:
                 error = "" if tests else (target.get("failure_line") if isinstance(target.get("failure_line"), str) else "")
                 if (tests or error) and "lessons" not in target:
                     hints = self._lessons_hints(target.get("task_id"), "failure", tests=tests,
-                                                error=error, job_id=target.get("job_id"))
+                                                error=error, job_id=target.get("job_id"), max_bytes=room)
                     if hints:
                         if target is result:
                             result = {**result, **hints}
@@ -21729,6 +22122,7 @@ class Broker:
         """Run a task's auditor again after it gave no verdict (too slow, crashed); a verdict is never asked for again."""
         if not item.get("audit_id"):
             raise ValueError("this task has no audit")
+        limit = policy_group("audit_timing")["auditor_restarts"]
         snap = self.audit.snapshot(item["audit_id"])
         stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
         if stage and not audit_on(self, item):  # only pre-build (and its disputes) run again
@@ -21738,10 +22132,10 @@ class Broker:
                 raise ValueError("this task's release has ended, so there is nothing to audit now: reopen the task and finish "
                                  "again, and its auditor starts by itself")
             # Its open question closes; the auditor starts with the next finish, also of the same change.
-            self.audit.reopen_unanswered(snap["id"])
+            self.audit.reopen_unanswered(snap["id"], limit)
             self.audit.end_prebuild(snap["id"])
             return
-        self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
+        self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"], limit))
 
     def _late_audit_handout(self, launches):
         """Keep at most one due late audit in the list, with the current pre-build auditor, and only while its draft
@@ -21802,7 +22196,8 @@ class Broker:
         if not self.__dict__.get("_audit_answered"):
             return
         try:
-            item = next((i for audit_id in self.audit.unanswered_audits() for i in list(self.work.values())
+            limit = policy_group("audit_timing")["auditor_restarts"]
+            item = next((i for audit_id in self.audit.unanswered_audits(limit) for i in list(self.work.values())
                          if i.get("audit_id") == audit_id and i.get("status") != "abandoned"
                          and (i.get("audit_for") not in ("release", "check") or self._audit_live_job(audit_id))), None)
             if item is None:
@@ -21884,7 +22279,7 @@ class Broker:
             report_launches, report_running = self._report_pending()
             return {"launches": launches + report_launches, "expired": expired, "cards": cards, "feedback": feedback,
                     "verdicts": verdicts, "open_audits": open_audits, "closed_cards": closed_cards,
-                    "running": self.audit.running_launches() + report_running,
+                    "running": self.audit.running_launches(ask=True) + report_running,
                     "ended_chats": self.audit.ended_chats(),
                     "builder_notes": self._audit_builder_notes(owners),
                     "resolved_issues": self.audit.pending_resolutions()}
@@ -22018,6 +22413,12 @@ class Broker:
             failed = self.audit.fail_launch(args.get("launch_id"), args.get("reason"))
             self._audit_wake_queue()
             return {"launch": failed}
+        if action == "launch_working":
+            # Asked of the app by ask_working in `pending`, in the last minutes before an auditor's limit.
+            if set(args) != {"action", "launch_id", "working"}:
+                raise ValueError("launch_working takes launch_id and working")
+            return {"launch": self.audit.report_working(args["launch_id"], args["working"],
+                                                        build_limit_seconds("audit_extra_minutes"))}
         if action == "later_messages":
             if set(args) - {"action", "audit_id", "messages"}:
                 raise ValueError("later_messages takes audit_id and messages")
@@ -22605,6 +23006,7 @@ class Broker:
         if name in {"broker_events","steward_event","broker_incidents","steward_action","steward_dismiss"}:return self.steward_request(name,trusted,workspace,args)
         # Read-only, and its health probes can wait 90 s: never under the broker lock.
         if name == "v3_build_uncertain_check":return self.uncertain_check_request(args,trusted,workspace)
+        if name == "v3_build_preview":return self.live_preview_request(args,trusted,workspace)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
             return self.production.handle(name,trusted,args)
         if name == "v3_build_progress" and workspace == ADMIN_WORKSPACE and self.administrator(trusted):
@@ -22704,6 +23106,8 @@ class Broker:
             if set(args)-{"action","task_id","task_key","reason","request_id"}:
                 raise ValueError("stack_alone takes task_id (an administrator also task_key, reason, request_id)")
             return self.stack_alone(args.get("task_id"),trusted,workspace,args.get("task_key"),args.get("reason"))
+        if name in("build_work","v3_build_work")and args.get("action")=="withdraw":
+            return self.withdraw_release(args,trusted,workspace)
         if name in("build_work","v3_build_work")and args.get("action")=="build_settings":
             return self.build_settings(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="session_details":
@@ -22722,11 +23126,13 @@ class Broker:
         if name=="v3_build_audit_switch":return self._audit_switch(args,trusted)
         if name=="v3_build_audit_handover":return self._audit_handover(args,trusted)
         # Build lessons match, read and scan outside the broker lock; matching has its own 200 ms bound.
-        if name in ("build_work","v3_build_work") and args.get("action") in ("lessons","lesson_flag","lesson_admin"):
+        if name in ("build_work","v3_build_work") and args.get("action") in ("lessons","lesson_flag","lesson_answer","lesson_admin"):
             if args.get("action")=="lessons":
                 return self.lessons_lookup(args,trusted,workspace)
             if args.get("action")=="lesson_flag":
                 return self.lessons_flag(args,trusted,workspace)
+            if args.get("action")=="lesson_answer":
+                return self.lessons_answer(args,trusted,workspace)
             return self.lessons_admin(args,trusted)
         with self.lock:
             if name == "build_service_maintenance":
@@ -23414,12 +23820,12 @@ class Broker:
                 self._save_work()
                 out = dict(receipt)
                 if receipt.get("status") == "success":
-                    out["_first_edit"] = bool(first)
+                    out["_applied"] = True
                 return out
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
                 if args.get("action") == "begin":
-                    extra -= {"purpose", "on"}  # purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
+                    extra -= {"purpose", "on", "alternative_of", "version"}  # purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     # The Builds page sends a request_id with every control (#402), so a double press acts once.
                     extra -= {"task_key", "reason", "request_id"}
@@ -23689,7 +24095,9 @@ class Broker:
                     on = args.get("on")
                     if on is not None and (not isinstance(on, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", on)):
                         raise ValueError("begin on takes the task ID of an open task to stack on")
-                    if set(args) - {"purpose", "on"} not in (
+                    versions = (_live_preview_module().alternative(args.get("alternative_of"), args.get("version"))
+                                if args.get("alternative_of") is not None or args.get("version") is not None else None)
+                    if set(args) - {"purpose", "on", "alternative_of", "version"} not in (
                             {"action", "task_id", "summary"},
                             {"action", "task_id", "summary", "mode"},
                             {"action", "task_id", "summary", "paths"},
@@ -23716,6 +24124,9 @@ class Broker:
                         if on is not None and on != item.get("stacked_on"):
                             raise ValueError("begin on stacks only a new task; this task is " + (
                                 "stacked on " + item["stacked_on"] if item.get("stacked_on") else "not stacked"))
+                        if versions and item["status"] == "open" and item.get("alternative") != versions:
+                            item["alternative"] = versions  # labelled later: the versions still form one group
+                            self._save_work()
                         # A repeated begin also carries the current digest the next write expects.
                         digest = (context_digest(release.snapshot(Path(item["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
                                   if item.get("workspace_path") and item["status"] == "open" else None)
@@ -23737,7 +24148,7 @@ class Broker:
                         raise ValueError("coordination registry full; administrator maintenance required")
                     item = {"task_id": task_id, "user_id": trusted["user_id"],
                             "workspace": workspace, "summary": summary, "status": "open",
-                            **({"purpose": purpose} if purpose else {}),
+                            **({"purpose": purpose} if purpose else {}), **({"alternative": versions} if versions else {}),
                             "created_at": time.time(), "mode": mode, "key": key, "applies": {},
                             "provenance":{"origin":"operator"if trusted.get("local_caller")else"webagent",
                                 "session_id":None if trusted.get("local_caller")else workspace,
@@ -24209,6 +24620,7 @@ class Broker:
                     job.update(ownership_id=item["key"],ownership_epoch=item.get("ownership_epoch"),source_generation=item.get("source_generation",0),
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
+                    self._fast_lane_mark(job,current_changed,base_blob,task_blob)
                     self._apply_build_settings(item,job)
                     if check_evidence is not None:job["check_evidence"]=check_evidence
                     job["evidence_choice"]=evidence_choice
@@ -24985,7 +25397,6 @@ class Broker:
             job["effects_started"] = True
             self._save(job)
         self.runner.activate_assets(job["job_id"])
-        self.runner.promote_live_ui(self._current_release_blob(), blob, job["changed_paths"], self._task_base(job))
         self._phase(job, "checking_ui")
         self.runner.verify_ui(job["changed_paths"])
         for role, name in zip(("api", "loop"), TARGETS):
@@ -25190,6 +25601,15 @@ class Broker:
                 if not proceed:
                     return
             if not job.get("audit_resume"):
+                if job.get("build_leftovers"):
+                    # The executor refuses a build folder made from other source. Gigabytes: removed here, without the lock.
+                    # A release already rebuilt on this source keeps its folder: its image receipts need it.
+                    built = {row.get("source_sha256") for row in (job.get("image_receipts") or {}).values()}
+                    if built != {image_reuse_module.digest(blob)} and not self._clear_check_scratch(job["job_id"]):
+                        raise ValueError("the folder of this release's earlier build could not be removed, so it cannot build again; finish again")
+                    job.pop("build_leftovers")
+                if job.get("rebuild_on_resume"):
+                    self._audit_rebuilt(job, blob)
                 self._audit_start_job(job)
             self._retry_failed_first(job)
             if job["operation"]=="host_service_deploy":
@@ -25423,7 +25843,6 @@ class Broker:
                 self._check_health_and_browser(job)
                 self._sync_worker(job)
                 if self.runner.ui_hot_swappable():
-                    self.runner.promote_live_ui(self._current_release_blob(), blob, job.get("changed_paths", ()), self._task_base(job))
                     self._phase(job, "checking_ui")
                     with host_phase(job,"checking_ui"):
                         self.runner.verify_ui(job.get("changed_paths", ()))
@@ -25686,7 +26105,7 @@ class Broker:
             return
         job_id = job["job_id"]
         backup, candidate = BROWSER + "-pre-build-" + job_id, BROWSER + "-candidate-build-" + job_id
-        moved = started = False
+        stopped = moved = started = False
         try:
             previous = runner.inspect_recovery(BROWSER)
             if previous is None:
@@ -25697,6 +26116,7 @@ class Broker:
                 return
             with host_phase(job, "syncing_browser"):
                 runner.create(BROWSER, image, previous, None, as_name=candidate)
+                stopped = True
                 runner.stop(BROWSER)
                 runner.rename(BROWSER, backup)
                 moved = True
@@ -25717,6 +26137,7 @@ class Broker:
                     runner.rename(candidate, BROWSER + "-failed-build-" + job_id)
                 if moved:
                     runner.rename(backup, BROWSER)
+                if stopped:
                     runner.start(BROWSER)
                     restored = True
             except Exception as restore_error:
@@ -25724,6 +26145,48 @@ class Broker:
             job["browser_sync"] = {"status": "failed", "reason": reason, "restored": restored}
         finally:
             self._save(job)
+
+    def _restore_browser(self, job):
+        """Undo this release's `_sync_browser`: the browser container it moved aside comes back and
+        runs, and the release's own one is kept under its failed name. Never raises; the outcome
+        replaces `job["browser_sync"]`."""
+        runner = self.runner
+        if not hasattr(runner, "inspect_recovery"):
+            return
+        backup, failed = BROWSER + "-pre-build-" + job["job_id"], BROWSER + "-failed-build-" + job["job_id"]
+        try:
+            if runner.inspect_recovery(backup) is not None:
+                if runner.inspect_recovery(BROWSER) is not None:
+                    runner.stop(BROWSER)
+                    runner.rename(BROWSER, failed)
+                runner.rename(backup, BROWSER)
+            browser = runner.inspect_recovery(BROWSER)
+            if browser is None:
+                return
+            if browser["State"]["Status"] != "running":
+                runner.start(BROWSER)
+            if not runner.healthy(BROWSER, browser["Image"]):
+                raise RuntimeError("browser container not healthy after the restore")
+            job["browser_sync"] = {"status": "restored", "image": browser["Image"]}
+        except Exception as error:  # noqa: BLE001 - recorded; the app itself is already back
+            job["browser_sync"] = {"status": "failed", "reason": scrub(str(error), runner.secrets)[:300], "restored": False}
+
+    def _stopped_containers(self, job):
+        """The app's containers that should run and don't, or can't be read. One that does not exist is not
+        counted, nor the worker while the API runs its own."""
+        if not hasattr(self.runner, "inspect_recovery"):
+            return []
+        stopped = []
+        for name in (*TARGETS, BROWSER, WORKER):
+            if name == WORKER and (job.get("worker_sync") or {}).get("status") in ("off", "stopped"):
+                continue
+            try:
+                found = self.runner.inspect_recovery(name)
+                if found is not None and found["State"]["Status"] != "running":
+                    stopped.append(name)
+            except Exception:  # noqa: BLE001 - not known to run
+                stopped.append(name)
+        return stopped
 
     def _auto_restore(self, job):
         """Bring the exact captured predecessor back after a failed replacement; record either outcome."""
@@ -25735,9 +26198,13 @@ class Broker:
                 # auto_restore_backend puts promoted settings back first (ui_publication._reconcile).
                 result = self.ui_publication.auto_restore_backend(job)
                 outcome = {"status": "restored", "restored_release_id": result.get("restored_release_id")}
-                self._sync_browser(job)
+                self._restore_browser(job)
                 self._sync_worker(job)
                 note = "; the captured predecessor containers were restored automatically and the candidates quarantined"
+                stopped = self._stopped_containers(job)
+                if stopped:
+                    outcome.update(status="incomplete", not_running=stopped)
+                    note += ", but not running: " + ", ".join(stopped) + " (see browser_sync and worker_sync)"
             except Exception as restore_error:
                 outcome = {"status": "failed", "reason": scrub(str(restore_error), self.runner.secrets)[:300]}
                 note = ("; automatic restoration did not complete (" + outcome["reason"] + "); reconcile with recover "
@@ -25896,6 +26363,8 @@ class Broker:
                 broker_log("audit thread still running at shutdown: " + opener.name)
 
     def shutdown(self):
+        if "_live_preview" in self.__dict__:
+            self._live_preview.stop()
         self.__dict__.setdefault("_install_watch_stop", threading.Event()).set()
         watcher = self.__dict__.get("_install_watcher")
         if watcher is not None and watcher is not threading.current_thread():
@@ -25928,7 +26397,7 @@ SLEEP_SETTLE_SECONDS = 1
 # anybody uses the broker. The Builds page shares v3_build_dashboard; its next read wakes a sleeping broker.
 PASSIVE_REQUESTS = frozenset(("v3_build_audit.pending", "v3_build_audit.steward_pending",
                               "v3_build_audit.later_messages", "v3_production.list", "v3_supply_chain", "v3_opt_in_tests",
-                              "v3_build_dashboard"))
+                              "v3_build_dashboard", "v3_build_preview.view"))
 # Read-only operations an operator caller may share with an identical in-flight request.
 COALESCED_READS = {"v3_build_status", "v3_build_progress", "v3_worker_job", "v3_build_leftovers",
                    "build_work.status", "build_work.reservations", "v3_build_work.status"}
@@ -25977,7 +26446,7 @@ async def serve(broker, listener, quiet=None, mark=None):
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
                     raise ValueError("unknown operator identity")
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "build_service_settings", "v3_production", "v3_build_audit"):
+                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_preview", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "build_service_settings", "v3_production", "v3_build_audit"):
                     raise ValueError("local caller operation denied")
                 if request["name"] == "v3_build_audit" and (request.get("arguments") or {}).get("action") not in OPERATOR_AUDIT_ACTIONS:
                     raise ValueError("local callers use only these audit actions: " + ", ".join(OPERATOR_AUDIT_ACTIONS))
@@ -26125,6 +26594,7 @@ def main():
     threading.Thread(target=broker.scheduler.journal_rescan, name="journal-fill", daemon=True).start()
     # Closeouts the last restart cut off, listed while the broker was built; then the ones that had failed.
     threading.Thread(target=broker.closeouts_after_start, name="closeout-resume", daemon=True).start()
+    threading.Thread(target=broker.live_preview_start, name="live-preview-start", daemon=True).start()
     broker.woken()
     async def run():
         quiet = asyncio.Event()

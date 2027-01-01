@@ -167,9 +167,6 @@ class FakeRunner:
         files.update({name: value for name, value in host.release.entries(after, host.context_digest).items() if name in changed})
         self.blob = host.release.archive(files, host.context_digest)
 
-    def promote_live_ui(self, before, after, changed, base=None):
-        return False
-
     def commit_release(self, paths, message):
         self.calls.append(("commit_release", tuple(paths), message))
         return "c" * 40
@@ -537,6 +534,7 @@ class BuildTests(unittest.TestCase):
             held.append(self.broker.lock.held_here())
             return real(*args)
         ask = lambda **more: self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task", **more})
+        ask()  # its build lessons show once, so the answers compared below carry none
         with patch.object(host.release, "checkout_drift", counted):
             early = ask()
             self.assertEqual([False, False], held)
@@ -1153,32 +1151,6 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError,"authorization changed"):
             self.call("v3_build_work",dict(action="decide",task_id="sync-task",sync_decision="proceed",expected_sync_digest=report["digest"]))
         self.assertFalse(self.runner.calls)
-
-    def test_live_ui_promotes_only_ui_and_keeps_conflict_check(self):
-        root=Path(self.temp.name)/"live-checkout"
-        (root/"crates/modules/webapp").mkdir(parents=True)
-        (root/"ui").mkdir()
-        (root/"crates/modules/webapp/app-settings.json").write_text('{"development":{"live_ui_editing":true}}')
-        (root/"ui/app.js").write_text("old")
-        (root/"README.md").write_text("old")
-        before=context(extra={"v3/ui/app.js":"old","v3/README.md":"old"})
-        after=context(extra={"v3/ui/app.js":"new","v3/README.md":"new"})
-        runner=host.Runner(source=root)
-        self.assertTrue(runner.promote_live_ui(before,after,["v3/ui/app.js","v3/README.md"]))
-        self.assertEqual("new",(root/"ui/app.js").read_text())
-        self.assertEqual("old",(root/"README.md").read_text())
-        (root/"ui/app.js").write_text("another writer")
-        with self.assertRaisesRegex(ValueError,"checkout changed"):
-            runner.promote_live_ui(before,after,["v3/ui/app.js"])
-        self.assertEqual("another writer",(root/"ui/app.js").read_text())
-
-    def test_live_ui_setting_is_read_from_config_first(self):
-        root=Path(self.temp.name)/"config-checkout"
-        (root/"config/webapp").mkdir(parents=True)
-        (root/"crates/modules/webapp").mkdir(parents=True)
-        (root/"config/webapp/app-settings.json").write_text('{"development":{"live_ui_editing":false}}')
-        (root/"crates/modules/webapp/app-settings.json").write_text('{"development":{"live_ui_editing":true}}')
-        self.assertFalse(host.Runner(source=root).promote_live_ui(context(),context(),[]))
 
     def test_proceed_does_not_overwrite_promotion_conflict(self):
         before=context(extra={"v3/README.md":"old"})

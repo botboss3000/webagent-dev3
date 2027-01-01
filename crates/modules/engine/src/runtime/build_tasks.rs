@@ -229,8 +229,10 @@ pub fn draft_nudge(run: &mut Value) -> Option<String> {
     Some(format!(
         "Broker work edited in this run is not released: {}. An unreleased draft is not a \
          finished change. If the user asked for this change, release it now with build_work \
-         finish (after the check it needs) instead of asking; ask only if they said draft \
-         only. If it waits on claims or a running build, say so in your reply.",
+         finish (after the check it needs) instead of asking. Leave it unreleased only if \
+         they said draft only or asked to review it first: then start no check or release and \
+         say that it waits for their word. If it waits on claims or a running build, say so in \
+         your reply.",
         drafts.join(", ")
     ))
 }
@@ -611,6 +613,7 @@ mod tests {
         assert_eq!(run["broker_drafts"], json!(["t1"]));
         let nudge = draft_nudge(&mut run).unwrap();
         assert!(nudge.contains("t1") && nudge.contains("build_work"));
+        assert!(nudge.contains("asked to review it first"));
         assert!(draft_nudge(&mut run).is_none());
     }
 

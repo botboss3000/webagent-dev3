@@ -96,7 +96,7 @@ A third index is on `session_id`. No state column: the state is always read from
 
 Section `outside_agents` of `config/access/policy.json`, one section for all parts; keys and defaults are in section 3.2. A new top-level section is kept by today's
 release (`crates/modules/access/src/configuration.rs`, test `saved_policy_extensions_survive_validation`), so the separate file proposed earlier is not needed.
-The two settings `ask_for_administrator_writes` and `ask_for_tools` are dropped (C1): a tool that should ask gets `critical` in its `tool.json`.
+The two settings `ask_for_administrator_writes` and `ask_for_tools` are dropped (C1): a tool that should ask gets `record` `ledger_guarded` in its `tool.json`.
 
 ## 5. Starting a call: `start_call`
 
@@ -176,8 +176,8 @@ Checked by reading, not by running an old release. Every release below is safe o
 | Rule | Test (crate) |
 |---|---|
 | An outside run never reaches a model | an outside run in phase `model` ends cancelled; the test provider counts 0 calls over success, refusal, card, restart, cancel; `tokens_for` on an outside run is an error (engine, models) |
-| A critical tool asks exactly when the app's rule says so | for every definition with `critical: true`: guard enforcing -> `waiting_approval` in modes Ask, Auto, custom Auto; level guard off or agent mode record or off -> follows the mode, recorded, 0 model calls; the same through the batch path; the scheduler pass in Auto leaves the card |
-| No critical tool can be a script step | `step_kind_allowed` is false for every definition with `critical: true` |
+| A critical tool asks exactly when the app's rule says so | for every definition with `record` `ledger_guarded`: guard enforcing -> `waiting_approval` in modes Ask, Auto, custom Auto; level guard off or agent mode record or off -> follows the mode, recorded, 0 model calls; the same through the batch path; the scheduler pass in Auto leaves the card |
+| No critical tool can be a script step | `step_kind_allowed` is false for every definition with `record` `ledger_guarded` |
 | The outside agent can't approve | belongs to the credential part; here: no function in this crate sets `decision` (test on the public functions) |
 | A watch cannot carry its own permission | `watch_sessions` from an ask chat and from a chat it opened, text "delete everything", guard enforcing: the critical call waits for the person, and no guard model is asked; connection cancelled: nothing starts; changed by the person: an ordinary automation again |
 | Access is live | turn off each of: app switch, level switch, connection, account, membership, ability, tool: before claim, while the card waits, between approval and dispatch -> not run (7 x 3 cases for each kind, two real accounts) |

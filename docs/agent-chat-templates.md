@@ -25,7 +25,7 @@ default because the overlay validator refuses resolved-only keys.
 
 ## Changing an existing agent's style
 
-The agent's **Chat designer** page (`web/pages/agent/chat-designer/`, `#/agents/<id>/chat-designer`)
+The agent's **Chat designer** page (`web/pages/agent/chat-designer/`, `/agent/<name>/chat-designer`)
 offers the same templates above its sample chat (**Start with template**). The shared helpers are in
 `web/pages/shared/chat-templates/templates.js`.
 Picking one is a draft: it replaces the whole draft with the template's look. A template brings its own

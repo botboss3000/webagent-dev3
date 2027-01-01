@@ -148,7 +148,7 @@ impl Case {
         let name = params["name"].as_str().or(params["taskId"].as_str());
         let request = Request::builder()
             .method("POST")
-            .uri("/a/helper/mcp")
+            .uri("/agent/helper/mcp")
             .header("authorization", format!("Bearer {}", self.token))
             .header("content-type", "application/json")
             .header("mcp-protocol-version", CURRENT)
@@ -309,7 +309,7 @@ async fn the_older_form_always_gets_text() {
     params["requestState"] = json!("ignored");
     let request = Request::builder()
         .method("POST")
-        .uri("/a/helper/mcp")
+        .uri("/agent/helper/mcp")
         .header("authorization", format!("Bearer {}", case.token))
         .header("content-type", "application/json");
     let (_, body) = case.respond(request, "tools/call", &params).await;

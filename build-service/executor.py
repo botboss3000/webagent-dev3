@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import base64,contextlib,ctypes,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
+import base64,concurrent.futures,contextlib,ctypes,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 import importlib.util
 # The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
@@ -7,11 +7,20 @@ _mask_spec=importlib.util.spec_from_file_location("v3_board_masking_executor",Pa
 _masking=importlib.util.module_from_spec(_mask_spec);_mask_spec.loader.exec_module(_masking)
 # core: the release compile_test core-features check (no administrator, no local worker), so a check catches
 # unguarded optional-crate uses before the release does (#264).
+# The Cargo profile of a fast release: the app's own code unoptimised, libraries at the dev profile's level, no debug
+# checks (the live app never runs with them). Given on the command line, so the app's Cargo.toml needs no change; its own
+# name gives it its own target/light folder, apart from the test build's target/debug.
+LIGHT_PROFILE_ARGS=("--profile","light","--config",'profile.light.inherits="dev"',"--config","profile.light.debug-assertions=false",
+                    "--config","profile.light.overflow-checks=false")
 FEATURE_PROFILES={"default":(),"live":("--no-default-features","--features","live-context"),
                   "core":("-p","webagent-v3","--bin","webagent-v3","--no-default-features","--features","linked-context,stable-abilities"),
                   # stable: what `rebuild --mode stable` compiles (live_recipe(stable=True): ability crates linked, no
                   # dev-boundaries), type-checked in the dev profile, so without its optimization and thin LTO.
-                  "stable":("--workspace","--no-default-features","--features","webagent-v3/live-context,webagent-v3/stable-abilities")}
+                  "stable":("--workspace","--no-default-features","--features","webagent-v3/live-context,webagent-v3/stable-abilities"),
+                  # light: the live app as a fast release builds it (live_recipe(light=True), README "Fast releases"). It
+                  # times and proves that build; it is no release evidence.
+                  "light":("--workspace",*LIGHT_PROFILE_ARGS,"--no-default-features","--features","webagent-v3/live-context,webagent-v3/dev-boundaries")}
+BUILD_PROFILES=("light",)  # profiles that generate the programs; the others only type-check
 def check_profile(value=None):
     """Only fixed feature sets may select a compiler recipe; arbitrary Cargo arguments are forbidden."""
     if value is None:return "default"
@@ -82,11 +91,12 @@ def check_argv(task,profile=None):
     if task not in {"check","test"}or(selected!="default"and task!="check"):
         raise ValueError("Feature profiles apply only to compile checks")
     if task=="test":return["cargo","test","--locked","--offline","--no-run"]
+    if selected in BUILD_PROFILES:return["cargo","build","--locked","--offline",*FEATURE_PROFILES[selected]]
     return["cargo","check","--locked","--offline",*(["--tests"]if selected in CHECK_TESTS_PROFILES else[]),*FEATURE_PROFILES[selected]]
 CHECK_TESTS_PROFILES=("default","live")  # compile checks that build test targets; their checks record tests_compiled
 
 COMBINED_PARTS_LIMIT=16
-COMPILE_PARTS=tuple("compile:"+profile for profile in FEATURE_PROFILES)
+COMPILE_PARTS=tuple("compile:"+profile for profile in FEATURE_PROFILES if profile not in BUILD_PROFILES)
 PARTS_TEXT=", ".join(("dependencies",*COMPILE_PARTS))+" or test:<filter>"
 COMBINED_COVERED="compile:default covered by the combined check's whole-workspace test build"
 def check_parts(value):
@@ -121,6 +131,7 @@ RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"
 # Rust test harness threads need explicit stack headroom: an overflow aborts the
 # whole binary (853 tests) and costs a retry, while the extra stack is virtual.
 TEST_STACK_BYTES=32*1024*1024
+LIGHT_STACK_ENV="ENV RUST_MIN_STACK="+str(TEST_STACK_BYTES)
 # Files one test process may hold open: the app's suite runs in one process and held 775 to 872 at the default 1024 (12-24).
 TEST_OPEN_FILES=4096
 # Suite and retained-binary replays run the whole workspace harness; parallel
@@ -329,6 +340,7 @@ STABLE_FEATURE="stable-abilities"  # root feature a stable release adds to link 
 # tests and checks have it and --no-default-features builds do not: a DEV live compile adds it when the captured root
 # Cargo.toml declares it; a stable release never does, and the core-features check stays without it.
 DEV_BOUNDARY_FEATURE="dev-boundaries"
+HASH_THREADS=4  # files artifact_hashes reads at once
 # Log text that makes a Cargo exit 101 a killed, crashed or starved compiler rather than a code error: the warm target
 # is then never handed on (warm_trusted_failure), since a unit may have been cut off mid-write.
 # What one kept check folder may need before its first return records its size (debug deps about 6 GB, 12-21).
@@ -342,8 +354,10 @@ def snapshot_compiles(boundaries=False):
     """SNAPSHOT_COMPILES with the dev live compile's boundary feature when the app declares it."""
     return SNAPSHOT_COMPILES+(",webagent-v3/"+DEV_BOUNDARY_FEATURE if boundaries else "")
 # Cargo profile and target directory of the deployed live binary: stable releases use the
-# root's [profile.stable] (thin LTO, opt-level 3); dev releases keep the release profile.
-def live_profile(stable=False):return "stable"if stable else"release"
+# root's [profile.stable] (thin LTO, opt-level 3); dev releases keep the release profile; fast ones use LIGHT_PROFILE_ARGS.
+def live_profile(mode="dev"):return{"stable":"stable","light":"light"}.get(mode,"release")
+# Every folder a build writes below its target.
+PROFILE_FOLDERS=("debug","release","stable","light")
 # The test step's own programs, which the compiler image lacks (#659): the static build of the ripgrep version the app
 # image installs. Mounted as a file, so the compiler image and every result kept for it stay as they are.
 TEST_RG_URL="https://github.com/BurntSushi/ripgrep/releases/download/13.0.0/ripgrep-13.0.0-x86_64-unknown-linux-musl.tar.gz"
@@ -660,10 +674,12 @@ COMPILE_FAILURE_MARKERS=("error[E","could not compile")
 
 
 METADATA_SCRIPT="cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"
+# The Mold files the API image carries; they need neither program.
+MOLD_FILES_SCRIPT=("set -e\nmkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\n"
+    "install -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/")
 def mold_script(linked,profile):
-    """The linker proof's commands: Mold comments of the linked and live binaries and the packaged Mold."""
-    return ("set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+profile+"/webagent-v3 > /output/live-comment.txt\n"
-            "mkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/")
+    """The linker proof's commands: Mold comments of the linked and live binaries."""
+    return ("set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+profile+"/webagent-v3 > /output/live-comment.txt")
 
 
 class Executor:
@@ -2646,7 +2662,7 @@ class Executor:
         remaining=max(1,left())
         # The authority lease was sized at queue time; extend it past any admission wait.
         if not job.get("revoked")and"lease_until"in job:job["lease_until"]=max(job["lease_until"],time.time()+remaining+120)
-        recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else"")
+        recipe="engine:rust1.90:"+("check"if task=="check"else"compile_test")+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else":light-v2"if profile=="light"else"")
         there=None
         if filtered:
             selected=test_filter(job.get("test_filter"))
@@ -3433,7 +3449,7 @@ class Executor:
         here as before. Each file is copied to a temporary name, hash-checked, then renamed into place; if anything
         fails, every file this touched is removed, so Cargo finds those outputs missing and rebuilds them (never a
         truncated or foreign file under a fresh fingerprint). Nothing happens in "observe" or "off" or a stable release."""
-        if job.get("release_mode")=="stable"or self.ahead_mode()!="on":return None
+        if job.get("release_mode","dev")!="dev"or self.ahead_mode()!="on":return None
         record=job["compile_ahead"]={"decision":"not_used"};touched=[]
         try:
             found=self.ahead_result(job,before,application,legacy_automation,record)
@@ -3485,7 +3501,7 @@ class Executor:
         """compile_ahead "observe": after this release's own compile, compare each stored binary with the one compiled
         here: "identical" (same bytes), "expected_difference" (every loaded section identical; only the root's local
         symbol suffixes and the build-id differ, as measured) or "different". Records, never adopts, never fails."""
-        if job.get("release_mode")=="stable"or self.ahead_mode()!="observe":return
+        if job.get("release_mode","dev")!="dev"or self.ahead_mode()!="observe":return
         record=job["compile_ahead"]={"decision":"not_observed"}
         try:
             found=self.ahead_result(job,before,application,legacy_automation,record)
@@ -3639,18 +3655,20 @@ class Executor:
         if path.is_symlink():raise ValueError("Artifact symlink")
         with path.open("rb")as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
     @staticmethod
-    def artifact_hashes(folder):
-        """Bind every packaged output, including descriptors and offline registry, to its exact bytes."""
+    def artifact_hashes(folder,tests=True):
+        """Bind every packaged output, including descriptors and offline registry, to its exact bytes. About 1.4 GB in
+        15,000 files, read several times per release, so HASH_THREADS files are read at once. tests=False leaves out what
+        the test build adds, which may still be arriving while a fast release's images are made."""
         if folder.is_symlink():raise ValueError("Artifact symlink")
-        hashes={}
+        files=[]
         for path in sorted(folder.rglob("*")):
+            if not tests and path.relative_to(folder).parts[0]in("tests","test-support","test-manifest.json"):continue
             if path.is_symlink():raise ValueError("Artifact symlink")
-            if path.is_file():
-                digest=hashlib.sha256()
-                with path.open("rb")as stream:
-                    for chunk in iter(lambda:stream.read(1024*1024),b""):digest.update(chunk)
-                hashes[path.relative_to(folder).as_posix()]=digest.hexdigest()
-        return hashes
+            if path.is_file():files.append(path)
+        def digest(path):
+            with path.open("rb")as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
+        with concurrent.futures.ThreadPoolExecutor(HASH_THREADS)as pool:
+            return dict(zip([path.relative_to(folder).as_posix()for path in files],pool.map(digest,files)))
     @staticmethod
     def rust_inputs(files):
         """Detect all core Rust/Cargo source changes and added files, independent of old compiler dependencies."""
@@ -3740,7 +3758,7 @@ class Executor:
         """Read Cargo make-style dependencies, excluding its environment/comment metadata.
         units (warm_units) limits the read to those dep-info files; None reads every one, as before."""
         dependencies=set()
-        for profile in ("debug","release","stable"):
+        for profile in PROFILE_FOLDERS:
             for path in(target/profile/"deps").glob("*.d"):
                 if units is not None and path not in units:continue
                 for line in path.read_text().replace(chr(92)+chr(10)," ").splitlines():
@@ -3754,7 +3772,7 @@ class Executor:
         # The root test binary writes the proof through its ignored hook; a filter that
         # matches nothing writes no file, which the caller detects.
         if mode=="linked"and linked is not None and re.fullmatch(r"/output/artifacts/tests/webagent_v3-[a-f0-9]{16}",linked):return ["sh","-c","set -e\ntest ! -L /output/stable/linked-smoke-result.json\nrm -f /output/stable/linked-smoke-result.json\nWEBAGENT_CONTEXT_SMOKE_OUT=/output/stable/linked-smoke-result.json "+linked+" engine_components::smoke_probe::context_smoke_to_file --exact --ignored --test-threads=1"]
-        if mode=="live"and profile in {"release","stable"}:return ["sh","-c","set -e\ntest ! -L /output/stable/live-smoke-result.json\n/output/target/"+profile+"/webagent-v3 --context-smoke > /output/stable/live-smoke-result.json"]
+        if mode=="live"and profile in {"release","stable","light"}:return ["sh","-c","set -e\ntest ! -L /output/stable/live-smoke-result.json\n/output/target/"+profile+"/webagent-v3 --context-smoke > /output/stable/live-smoke-result.json"]
         raise ValueError("Fixed context smoke mode required")
     @staticmethod
     def smoke_artifact(path):
@@ -3799,13 +3817,13 @@ class Executor:
         """Share optimized dependency objects while keeping the linked executable as a frozen artifact."""
         return ["cargo","build","--release","--locked","--offline","--bin","webagent-v3"]
     @staticmethod
-    def live_recipe(stable=False,incremental=False,boundaries=False):
+    def live_recipe(stable=False,incremental=False,boundaries=False,light=False):
         """The deployed release build; a stable release also links ability crates (STABLE_FEATURE) under the stable profile.
 
         An incremental dev build keeps the root's incremental state instead of cleaning it; Cargo's
         fingerprints (with restored source mtimes) still decide what rebuilds."""
         # boundaries (DEV_BOUNDARY_FEATURE) applies to dev only: a stable release never passes it.
-        features="webagent-v3/live-context"+(",webagent-v3/"+STABLE_FEATURE if stable else ",webagent-v3/"+DEV_BOUNDARY_FEATURE if boundaries else "");profile="--profile stable"if stable else"--release"  # dev keeps its exact recipe (snapshot keys bind it)
+        features="webagent-v3/live-context"+(",webagent-v3/"+STABLE_FEATURE if stable else ",webagent-v3/"+DEV_BOUNDARY_FEATURE if boundaries else "");profile="--profile stable"if stable else shlex.join(LIGHT_PROFILE_ARGS)if light else"--release"  # dev keeps its exact recipe (snapshot keys bind it)
         clean=""if incremental and not stable else"cargo clean "+profile+" --package webagent-v3 --locked --offline\n"
         return ["sh","-c","set -e\n"+clean+"cargo build --workspace "+profile+" --locked --offline --no-default-features --features "+features]
     def linked_dependencies(self,metadata,target,files):
@@ -3929,10 +3947,10 @@ class Executor:
           pre-activation build_deploy newer than the newest completed job (packaging-only retry);
         - unselectable receipts are deleted before their artifacts, so cached_engine never sees one dangling;
         - output/cargo, previous-cargo-* and workspace-target are never read after a job ends.
-        Symlinks are refused, never followed; the seed lock is held; failures are recorded, never fatal."""
+        Symlinks are refused, never followed; the seed lock is held; failures are recorded, never fatal.
+        It runs beside the rest of the release, so the job gets the finished record only."""
         state=Path(self.config["state_root"]);folder=state/"execution";cache=state/"engine-artifacts";recipe=self.compiler_recipe()
         record={"removed":[],"bytes":0,"artifacts_removed":[],"receipts_removed":0,"scratch_bytes":0,"refused":[]}
-        job["execution_target_prune"]=record
         def size(path):return self.live_size(path.rglob("*"),lambda p:p.is_file()or p.is_symlink())if path.is_dir()else path.lstat().st_size
         def remove(path):
             freed=size(path);shutil.rmtree(path)if path.is_dir()else path.unlink();return freed
@@ -3993,6 +4011,7 @@ class Executor:
                 record["kept_seeds"]=sorted(kept);record["kept_artifacts"]=sorted(keep_artifacts&set(states))
         except (OSError,ValueError)as error:
             record["error"]=type(error).__name__+": "+str(error)[:300]
+        with self.job_lock():job["execution_target_prune"]=record
         getattr(self.runner,"resource_progress",lambda _:None)(job)
         return record
     @staticmethod
@@ -4138,14 +4157,14 @@ class Executor:
             return host
         except (OSError,ValueError,KeyError,TypeError):return None
     @staticmethod
-    def stale_incremental(target,since,host):
-        """Incremental folders of target/release that no build reads again. A private execution target is written only
+    def stale_incremental(target,since,host,profile="release"):
+        """Incremental folders of target/<profile> (the live build's) that no build reads again. A private execution target is written only
         by its own job, so a folder holding a session written at or after `since` (that job's start) is one that job's
         compile used. For a crate the job compiled, every other folder of that crate is an older unit identity (its
         -C metadata changed with a dependency or feature change) and is dropped. Kept: every folder of a crate the job
         did not compile (a fresh unit's folder is untouched), of a host crate (two units may be current) and all
         folders when since or host is None."""
-        folder=Path(target)/"release"/"incremental"
+        folder=Path(target)/profile/"incremental"
         if since is None or host is None or folder.is_symlink()or not folder.is_dir():return[]
         crates={};busy=set()  # busy: something vanished during the look, so a compiler is at work on that crate (#614)
         for entry in folder.iterdir():
@@ -4186,7 +4205,7 @@ class Executor:
         job's captured files lack (a moved or deleted input). Cargo rebuilds a unit with no fingerprint, and attestation
         (compiler_dependencies, core_dependencies) then reads only dep-info whose local sources exist. Returns the count."""
         removed=0
-        for profile in ("debug","release","stable"):
+        for profile in PROFILE_FOLDERS:
             folder=target/profile;deps=folder/"deps"
             if deps.is_symlink():raise ValueError("Compiler cache symlink")
             if not deps.is_dir():continue
@@ -4534,7 +4553,7 @@ class Executor:
         units=self.message_units(target,messages)
         record=job["warm_target"]
         if units is None:record.update(proof="fallback_all_dep_info");return None
-        for profile in ("debug","release","stable"):
+        for profile in PROFILE_FOLDERS:
             for info in (target/profile/"deps").glob("*.d"):
                 if not info.is_symlink()and info.stat().st_mtime_ns>=own["since_ns"]:units.add(info)
         record.update(proof="cargo_messages",proof_units=len(units),message_files=len(messages))
@@ -4675,7 +4694,7 @@ class Executor:
             elif target.is_symlink()or not target.is_dir():reason="target_missing"
             if reason is None:
                 os.sync()
-                for folder in self.stale_incremental(target,own["since_ns"]/1e9,self.host_crates(own["output"]/"dependency-metadata.json")):shutil.rmtree(folder)
+                for folder in self.stale_incremental(target,own["since_ns"]/1e9,self.host_crates(own["output"]/"dependency-metadata.json"),live_profile(job.get("release_mode","dev"))):shutil.rmtree(folder)
             with self.target_lock():
                 marker=slot/"in-use.json"
                 if reason is None and (marker.exists()or self.warm_read(slot/"state.json").get("last_job_id")!=own["base_job"]):reason="a_release_used_the_warm_folder_meanwhile"
@@ -4728,7 +4747,7 @@ class Executor:
                 elif reason is None and (slot/"target").exists():reason="slot_occupied"
                 if reason is None:
                     # Incremental folders this job's compile replaced are never read again (stale_incremental).
-                    dropped=self.stale_incremental(target,own["since_ns"]/1e9,self.host_crates(own["output"]/"dependency-metadata.json"))
+                    dropped=self.stale_incremental(target,own["since_ns"]/1e9,self.host_crates(own["output"]/"dependency-metadata.json"),live_profile(job.get("release_mode","dev")))
                     for folder in dropped:shutil.rmtree(folder)
                     self.warm_write(slot/"sources.json",own["sources"])
                     self.warm_write(slot/"state.json",{"recipe":self.compiler_recipe(),"mode":job.get("release_mode","dev"),
@@ -5599,12 +5618,15 @@ exit 0
             except(OSError,ValueError)as error:return unavailable(str(error))
             result["published"]={"source_sha256":job["base_inputs_sha256"]};result["live_changed"]=[name.removeprefix("v3/")for name in moved][:20]
             base_app_blob=self.runner.execution_application_blob(base_blob)
-            mode="stable"if job.get("release_mode")=="stable"else"dev"
-            temporary.mkdir(parents=True);base_output.mkdir(parents=True)
-            cached=self.cached_engine(base_app_blob,base_output,mode,deadline)
+            # A fast and a full dev build make their test programs the same way, so either answers; a stable one does not.
+            mode=job.get("release_mode","dev");modes=[mode]if mode=="stable"else[mode,"light"if mode=="dev"else"dev"]
+            temporary.mkdir(parents=True);base_output.mkdir(parents=True);cached=None
+            for kept in modes:
+                cached=cached or self.cached_engine(base_app_blob,base_output,kept,deadline)
             if time.monotonic()>=deadline:return unavailable(late)
             if not cached:
-                other=[name.removeprefix("v3/")for name in self.kept_tests_built_from_other(base_app_blob,mode,moved)]
+                other=min(filter(None,(self.kept_tests_built_from_other(base_app_blob,kept,moved)for kept in modes)),key=len,default=[])
+                other=[name.removeprefix("v3/")for name in other]
                 if other:
                     result["suspect_live"]=other[:20]
                     return unavailable("the kept tests were built before a settings file was edited live, and that edit may be the cause: "+", ".join(other[:5]))
@@ -5694,7 +5716,8 @@ exit 0
         blob=self.runner.execution_application_blob(blob)
         root.mkdir(parents=True,exist_ok=True);extract(source,blob);application=source/"v3";output.mkdir(exist_ok=True)
         stable_release=job.get("release_mode")=="stable";job["cargo_incremental"]=not stable_release
-        cached=self.cached_engine(blob,output,"stable"if stable_release else"dev")
+        light_release=job.get("release_mode")=="light";profile=live_profile(job.get("release_mode","dev"))
+        cached=self.cached_engine(blob,output,job.get("release_mode","dev"))
         if cached:
             artifacts,old=cached;logs="Verified compiler artifacts reused; locked Rust tests previously passed on identical compiled inputs.\n"
             manifest=self.test_manifest(artifacts)
@@ -5803,12 +5826,12 @@ exit 0
         def release(release_cargo):
             # live_recipe() stays byte-identical (snapshot keys bind it); --timings is added only to the run here.
             argv,_=with_timings(self.live_recipe(stable_release,job["cargo_incremental"],
-                boundaries=not stable_release and declared_feature(application,DEV_BOUNDARY_FEATURE)),"compile_release")
+                boundaries=not stable_release and declared_feature(application,DEV_BOUNDARY_FEATURE),light=light_release),"compile_release")
             argv=self.warm_argv(job,argv,"compile_release")
             compiled=False
             try:
                 # Compiled ahead on the sidekick for exactly these inputs (scheduler.sidekick.compile_ahead "on"): adopt it.
-                ahead_source=self.runner.execution_compile_digest(source)if not stable_release and not early_run and self.ahead_mode()in("on","observe")else None
+                ahead_source=self.runner.execution_compile_digest(source)if not stable_release and not light_release and not early_run and self.ahead_mode()in("on","observe")else None
                 adopted=None if early_run else self.ahead_adopt(job,ahead_source,application,output,legacy_automation)
                 if adopted is not None:compiled=True;return adopted
                 if early_run:self.early_compile_wait(job)
@@ -5945,18 +5968,49 @@ exit 0
                         if not Executor.suite_test_failure(again):raise
                         test_failure=again
         stable=output/"stable"
+        def mold_proof(app,cargo_home=None,files=True):
+            """Both linker comments; with files also the packaged Mold (a fast release made that before its images)."""
+            script=mold_script(state["linked"],profile)+("\n"+MOLD_FILES_SCRIPT if files else"")
+            return self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",script],"engine:rust1.90:mold-proof",60,cargo_home=cargo_home)
+        def mold_files(app,cargo_home):
+            return self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",MOLD_FILES_SCRIPT],"engine:rust1.90:mold-files",60,cargo_home=cargo_home)
+        def compare_modes():
+            """The live and the linked program gave the same prepared results."""
+            proof=state["proof"];live_proof=self.live_smoke(self.smoke_artifact(stable/"live-smoke-result.json"),proof)
+            job["optimized_mode_equivalence"]={"status":"passed","linked":proof,"live":live_proof,"linked_profile":"debug"}
+            (stable/"mode-equivalence.json").write_text(json.dumps(job["optimized_mode_equivalence"],sort_keys=True)+"\n")
+        def linked_proofs(artifacts,compiled_inputs):
+            """What the artifacts say about the linked program: its smoke, and the linker of both programs (mold_proof)."""
+            linked=state["linked"];shutil.copytree(stable,artifacts/"stable")
+            # Built-input attestation for UI rebases now names the deployed (live) closure.
+            job["linked_stable"]={"mode":"linked","profile":"debug","compiled_inputs":compiled_inputs,"smoke":state["proof"],"deployed":False}
+            (artifacts/"stable/smoke.json").write_text(json.dumps(job["linked_stable"],sort_keys=True)+"\n")
+            comments={}
+            for mode in ("linked","live"):
+                body=(output/(mode+"-comment.txt")).read_bytes()
+                if len(body)>32768 or not re.search(rb"\bmold 1\.10\.1\b",body):raise ValueError("Optimized "+mode+" root ELF lacks required Mold linker comment")
+                comments[mode]=body.decode("utf-8","strict")
+            job["linker_proof"]={"compiler_recipe":self.compiler_recipe(),"comments":comments,
+                "linked_sha256":hashlib.sha256((output/linked.removeprefix("/output/")).read_bytes()).hexdigest(),"linked_profile":"debug","linked_binary":linked,
+                "live_sha256":hashlib.sha256((artifacts/"webagent-v3").read_bytes()).hexdigest(),"mold_sha256":MOLD_SHA256}
+            (artifacts/"stable/linker-proof.json").write_text(json.dumps(job["linker_proof"],sort_keys=True)+"\n")
+        # A fast release's images do not wait for the linked program, which the test build makes: late holds the proofs
+        # that need it until the tests have ended. They come before the artifacts are attested, kept or deployed.
+        late=None
         def finish_compile(base,cargo_home,registry):
             """The steps after the compile that complete and attest its artifacts, reading the source tree at base
             (the captured source, or the compile's private copy); returns (artifacts, dependencies, log)."""
-            app=base/"v3";text=live_log;linked,proof=state["linked"],state["proof"]
+            nonlocal late
+            app=base/"v3";text=live_log;with_linked=state.get("proof")is not None
+            if not with_linked:stable.mkdir(exist_ok=True)
             # RELEASE CRITICAL PATH (12-20): the core metadata reads only the source and the Cargo home, and the linker
             # proof only the two binaries that exist by now, so both containers run beside the live smoke instead of
             # one after another after it (317 s for 60 s of container work in job 7d7b1e05). They write different
             # files from it (core-metadata.json, *-comment.txt, compiler/); a job's phases may overlap.
-            side={"metadata":self.background(lambda:self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",METADATA_SCRIPT],"engine:rust1.90:metadata",cargo_home=cargo_home),"engine-metadata"),
-                  "mold":self.background(lambda:self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",mold_script(linked,live_profile(stable_release))],"engine:rust1.90:mold-proof",60,cargo_home=cargo_home),"mold-proof")}
+            side={"metadata":self.background(lambda:self.phase(job,"engine_metadata","dependency",app,output,["sh","-c",METADATA_SCRIPT],"engine:rust1.90:metadata",cargo_home=cargo_home),"engine-metadata")}
+            side["mold"]=self.background(lambda:(mold_proof if with_linked else mold_files)(app,cargo_home),"mold-proof")
             try:
-                live_text=self.phase(job,"live_smoke","test",app,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
+                live_text=self.phase(job,"live_smoke","test",app,output,self.smoke_recipe("live",profile=profile),"engine:rust1.90:live-smoke",90)
             finally:
                 # Both side containers end before anything reads their files or the folders are reused; a failure is
                 # reported after the live smoke's own (cancel and lease errors first).
@@ -5965,26 +6019,23 @@ exit 0
                     try:done[key]=("",handle.result())
                     except BaseException as error:done[key]=(error,None)
                 # A cancel or lease error stops the release whatever else failed (it replaces a live smoke error).
-                for key in ("metadata","mold"):
+                for key in side:
                     if isinstance(done[key][0],PermissionError):raise done[key][0]
-            for key in ("metadata","mold"):
+            for key in side:
                 if done[key][0]!="":raise done[key][0]
             text+=live_text
-            live_proof=self.live_smoke(self.smoke_artifact(stable/"live-smoke-result.json"),proof)
-            job["optimized_mode_equivalence"]={"status":"passed","linked":proof,"live":live_proof,"linked_profile":"debug"}
-            (stable/"mode-equivalence.json").write_text(json.dumps(job["optimized_mode_equivalence"],sort_keys=True)+"\n")
+            if with_linked:compare_modes()
             getattr(self.runner,"resource_progress",lambda _:None)(job)
             if self.runner.execution_source_digest(base)!=before:raise ValueError("Compilation changed application inputs")
             artifacts=output/"artifacts";artifacts.mkdir(exist_ok=True)
-            self.collect_runtime_artifacts(app,output,artifacts,legacy_automation,self.context_component_recipe(blob),live_profile(stable_release))
-            shutil.copytree(stable,artifacts/"stable")
+            self.collect_runtime_artifacts(app,output,artifacts,legacy_automation,self.context_component_recipe(blob),profile)
             # Preserve the offline optimization registry independently of optional abilities.
             target=artifacts/"optimization-cargo/registry";target.parent.mkdir()
             shutil.copytree(registry,target)
             units=self.warm_units(job,output)
             dependencies=self.compiler_dependencies(output/"target",units)
             metadata=self.metadata_receipt(output/"core-metadata.json")
-            core=self.core_dependencies(metadata,output/"target",live_profile(stable_release),units)
+            core=self.core_dependencies(metadata,output/"target",profile,units)
             (artifacts/"core-inputs.txt").write_text("\n".join(sorted(core))+"\n")
             files=self.runner.execution_entries(blob);compiled_inputs={}
             for name in core:
@@ -5993,30 +6044,20 @@ exit 0
                 if relative not in files:raise ValueError("Compiled input absent from captured source")
                 compiled_inputs[relative]=hashlib.sha256(files[relative][1]).hexdigest()
             if "v3/src/main.rs"not in compiled_inputs:raise ValueError("Live root dependency attestation missing")
-            # Built-input attestation for UI rebases now names the deployed (live) closure.
-            job["linked_stable"]={"mode":"linked","profile":"debug","compiled_inputs":compiled_inputs,"smoke":proof,"deployed":False}
-            (artifacts/"stable/smoke.json").write_text(json.dumps(job["linked_stable"],sort_keys=True)+"\n")
             if "v3/src/main.rs"not in {self.local_dependency(name)for name in dependencies}:raise ValueError("Compiler dependency attestation missing")
-            text+=done["mold"][1]
-            comments={}
-            for mode in ("linked","live"):
-                body=(output/(mode+"-comment.txt")).read_bytes()
-                if len(body)>32768 or not re.search(rb"\bmold 1\.10\.1\b",body):raise ValueError("Optimized "+mode+" root ELF lacks required Mold linker comment")
-                comments[mode]=body.decode("utf-8","strict")
+            # The API image copies the packaged Mold, so it belongs to what a fast release's images are made from.
             if hashlib.sha256((output/"compiler/mold").read_bytes()).hexdigest()!=MOLD_SHA256:raise ValueError("Packaged Mold executable differs from compiler")
-            shutil.copytree(output/"compiler",artifacts/"compiler")
-            job["linker_proof"]={"compiler_recipe":self.compiler_recipe(),"comments":comments,
-                "linked_sha256":hashlib.sha256((output/linked.removeprefix("/output/")).read_bytes()).hexdigest(),"linked_profile":"debug","linked_binary":linked,
-                "live_sha256":hashlib.sha256((artifacts/"webagent-v3").read_bytes()).hexdigest(),"mold_sha256":MOLD_SHA256}
-            (artifacts/"stable/linker-proof.json").write_text(json.dumps(job["linker_proof"],sort_keys=True)+"\n")
+            shutil.copytree(output/"compiler",artifacts/"compiler");text+=done["mold"][1]
+            if with_linked:linked_proofs(artifacts,compiled_inputs)
+            else:late=compiled_inputs
             return artifacts,dependencies,text
         early=None;early_error=None
         if early_wanted:
             try:
-                if linked_ready():
+                if light_release or linked_ready():
                     started=time.time()
                     artifacts,dependencies,text=finish_compile(linked_source,release_cargo,release_cargo/"registry")
-                    early=(artifacts,dependencies,text,self.artifact_hashes(artifacts))
+                    early=(artifacts,dependencies,text,self.artifact_hashes(artifacts)if late is None else self.artifact_hashes(artifacts,tests=False))
                     job["early_packaging"]={"decision":"beside_tests","finished_at":round(time.time(),3),"seconds":round(time.time()-started,3)}
                 else:job["early_packaging"]={"decision":"after_tests","reason":"the test half ended without the linked proof"}
             except PermissionError:
@@ -6035,19 +6076,28 @@ exit 0
                 artifacts,dependencies,text=finish_compile(root/"source",None,cargo/"registry");hashes=self.artifact_hashes(artifacts)
             else:
                 artifacts,dependencies,text,hashes=early
-                if self.artifact_hashes(artifacts)!=hashes:raise ValueError("Compiled artifacts changed while the tests ran")
+                if(self.artifact_hashes(artifacts)if late is None else self.artifact_hashes(artifacts,tests=False))!=hashes:raise ValueError("Compiled artifacts changed while the tests ran")
+                if late is not None:
+                    text+=mold_proof(application,files=False);compare_modes();linked_proofs(artifacts,late)
+                    # The test build ended after the compile, so the units it read are inputs of this release too.
+                    dependencies=set(dependencies)|set(self.compiler_dependencies(output/"target",self.warm_units(job,output)))
+                    hashes=self.artifact_hashes(artifacts)
             logs+=text
             return artifacts,dependencies,hashes
         def settle():
-            """settle_work, then the warm target goes back to its slot or is discarded (no-op when not owned)."""
+            """settle_work, then the warm target goes back to its slot or is discarded (no-op when not owned). Old
+            targets are deleted beside the rest of the release: nothing in it waits for that."""
             try:value=settle_work()
             except BaseException as error:
                 self.warm_target_return(job,error);raise
-            self.warm_target_return(job);return value
+            self.warm_target_return(job)
+            # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
+            self.background(lambda:self.prune_execution_targets(job),"prune-targets")
+            return value
         def settle_work():
             """Join the tests, then attest, retain and record; nothing is kept with a test proof before they pass."""
             nonlocal logs
-            join_tests()
+            join_tests();joined=time.monotonic()
             # Record only: what a narrower pass key would have skipped, and how each executable did.
             self.record_test_skip_shadow(job,blob,application,output,selection,state.get("manifest"),suite_output,state.get("shadow_first"),test_failure is None)
             logs+=core_log
@@ -6084,10 +6134,9 @@ exit 0
                 raise test_failure
             artifacts,dependencies,hashes=finish()
             self.retain_engine(job,blob,dependencies,hashes,logs)
-            # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
-            self.prune_execution_targets(job)
             receipt={"inputs_sha256":inputs,"artifacts":hashes,"log":logs,"test_proof":self.test_proof(blob,job)}
             temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
+            job["after_tests"]={"engine_seconds":round(time.monotonic()-joined,3)}
             return logs
         if early is not None:return early[0],self.background(settle,"engine-tests")
         logs=settle()
@@ -6108,8 +6157,16 @@ exit 0
             raise ValueError("Reviewed runtime Python COPY contract required")
         return dockerfile.replace(source,normalized)
 
-    def package(self,blob,artifacts,entries,role=None,destination=None,recipe_transform=None):
-        """Stream the runtime stage's declared artifact closure; retained tests stay only in the compiler cache."""
+    @staticmethod
+    def light_stacks(dockerfile):
+        """Unoptimised code needs the deeper thread stacks the tests run with (test_stack_env): the default 2 MB overflow.
+        As an image default it reaches every replaced container and leaves with the next full release's image."""
+        changed,count=re.subn(r"^ENTRYPOINT ",LIGHT_STACK_ENV+"\nENTRYPOINT ",dockerfile,flags=re.M)
+        if not count:raise ValueError("Runtime image has no entry point to set up for a fast release")
+        return changed
+    def package(self,blob,artifacts,entries,role=None,destination=None,recipe_transform=None,deep_stacks=False):
+        """Stream the runtime stage's declared artifact closure; retained tests stay only in the compiler cache.
+        deep_stacks: the image of a fast release (light_stacks)."""
         files=entries(blob);dockerfile=files["v3/Dockerfile"][1].decode()
         prefixes=None
         if role is not None:
@@ -6137,6 +6194,7 @@ exit 0
         else:
             dockerfile=dockerfile[:start]+"FROM "+("scratch"if role=="loop"else RUST)+" AS tested_builder\nCOPY scheduler-out /out\n"+dockerfile[end:]
         dockerfile=self.runtime_python_modes(dockerfile)
+        if deep_stacks:dockerfile=self.light_stacks(dockerfile)
         files["v3/Dockerfile"]=(0o644,dockerfile.encode())
         stream=io.BytesIO()if destination is None else Path(destination).open("xb")
         try:

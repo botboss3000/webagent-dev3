@@ -61,6 +61,8 @@ body.light-mode {
     mask: linear-gradient(to bottom, #000 var(--wa-fade-top-at, 0px), transparent var(--wa-fade-top-at, 0px), #000 calc(var(--wa-fade-top-at, 0px) + var(--wa-fade-top)), #000 calc(100% - var(--wa-fade-bottom-at, 0px) - var(--wa-fade-bottom)), transparent calc(100% - var(--wa-fade-bottom-at, 0px)), #000 calc(100% - var(--wa-fade-bottom-at, 0px))) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
       linear-gradient(#000, #000) right / var(--wa-fade-strip) 100% no-repeat;
   }
+  /* New content starts with its fade in place (scrollbars.js). */
+  [data-wa-fading][data-wa-now] { transition: none; }
   [data-wa-above] { --wa-fade-top: var(--wa-fade-size); }
   [data-wa-below] { --wa-fade-bottom: var(--wa-fade-size); }
   @media (hover: hover) and (pointer: fine) { [data-wa-fading] { --wa-fade-strip: var(--wa-scrollbar-size); } }

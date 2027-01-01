@@ -4,13 +4,20 @@
 import { createTinyBrowser, instantiate } from '../../../vendor/tinybrowser/engine.js';
 import { createRelay, hostOf } from './relay.js';
 import { createAgent, sameNode } from './agent.js';
+import { createControl } from './control.js';
+import { addressOf, blank, handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+import { asksSecret, holdsSecret, shrink } from './picture.js';
+import { createPointing } from './pointing.js';
+import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
 
 const ENGINE = '/api/v3/browser/page/engine/';
 const WASM = ['tinybrowser.core.wasm', 'tinybrowser.core2.wasm', 'tinybrowser.core3.wasm'];
 const FONTS = ['inter', 'inter-ext', 'inter-cyrillic', 'inter-greek', 'symbols'];
 const NAV_TIMEOUT = 30_000;
-const MAX_TABS = 8;
+const MAX_TABS = 20;
+// The engine has room for 8 pages at once and needs one to go to another website.
+const MAX_AWAKE = 6;
 const MAX_FILES = 20;
 const MAX_FILE_BYTES = 100e6;
 
@@ -25,6 +32,12 @@ let paper;
 let view = { width: 800, height: 600, scale: 1 };
 let tabs = [];
 let active = null;
+/** The chat with this agent that the person has open; '' for none. Kept with the tabs, so a reload shows the same tab. */
+let chatNow = '';
+/** Where the person may go with this agent (sites.js), for the chat they are in. */
+let rules = NOWHERE;
+/** The addresses asked for, while this browser finds out what a site needs (needs.js); otherwise null. */
+let asked = null;
 
 // ── Files a website offers: the page stays, the file waits here until the person saves it. ──
 const files = [];
@@ -37,8 +50,18 @@ function keepFile(name, bytes, url, entry) {
   post('file', { file });
 }
 
+/** The sign-in of a website's chat (relay.js `signIn`), or null in the app. The page has it and renews it. */
+let signIn = null;
+const asking = [];
+const askToken = (used) => new Promise((done) => { asking.push(done); post('token', { used }); });
+
 async function load(name) {
-  const answer = await fetch(ENGINE + name);
+  const get = () => fetch(ENGINE + name, signIn ? { credentials: 'omit', headers: { authorization: 'Bearer ' + signIn.token } } : {});
+  let answer = await get();
+  if (signIn && answer.status === 401) {
+    signIn.token = await askToken(signIn.token) || signIn.token;
+    answer = await get();
+  }
   if (answer.ok) return answer;
   const { error } = await answer.json().catch(() => ({}));
   throw new Error(error || 'The browser could not be loaded.');
@@ -48,12 +71,16 @@ async function start(message) {
   canvas = message.canvas;
   paper = canvas.getContext('2d', { alpha: false });
   view = message.view;
+  ({ rules } = message);
+  if (message.needs) asked = new Set();
+  if (message.website) signIn = { token: message.token, renew: askToken };
   const [modules, fonts] = await Promise.all([
     Promise.all(WASM.map(async (name) => [name, await WebAssembly.compileStreaming(load(name))])),
     Promise.all(FONTS.map(async (name) => new Uint8Array(await (await load(name + '.woff2')).arrayBuffer()))),
   ]);
   relay = createRelay({
     agent: message.agent,
+    signIn,
     log,
     onRefused: () => post('refused'),
     onVisit: (url, headers, bytes) => {
@@ -62,6 +89,9 @@ async function start(message) {
       return Boolean(name);
     },
     mayVisit: agent.mayVisit,
+    chats: () => [...new Set([chatNow, ...tabs.map((entry) => entry.chat)])].filter(Boolean),
+    onNotAllowed: () => post('outdated'),
+    onAsk: (url) => { if (asked) asked.add(hostOf(url)); },
   });
   browser = await createTinyBrowser({
     instantiate,
@@ -81,17 +111,38 @@ async function start(message) {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...(storageState ? { storageState } : {}),
   });
-  addTab(context.createTab());
+  restore(message.tabs || [], message.reopen);
   post('ready');
+  wakeActive();
   loop().catch((error) => post('broken', { text: error?.message || String(error) }));
 }
 
 // ── Tabs ──
 let nextTab = 1;
-function addTab(tab, show = true) {
-  const main = tab.frames().find((frame) => frame.parent === undefined)?.id ?? 0n;
+// A tab that sleeps has no page in the engine: it takes no memory, and opens again when it is selected.
+const ASLEEP = {
+  id: -1, url: () => 'about:blank', title: () => '', isDisposed: () => false, canGoBack: () => false, canGoForward: () => false,
+  frames: () => [], setViewport() {}, setDeviceScaleFactor() {}, stopLoading() {}, dispose() {}, evaluate: () => '', hitTest: () => null, dispatchInput() {},
+};
+
+/** A tab with the engine's `tab`, or a sleeping one. */
+function addTab(tab = ASLEEP, show = true) {
   // `driver` is who acts in the tab, `chat` the chat whose agent opened it (agent.js).
-  const entry = { id: nextTab++, tab, main, navigating: 0, driver: 'person', chat: '', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '' };
+  // `mine`: the person opened it or acted in it last. `kept`: { url, title, ok } while it sleeps.
+  // `control`, `pointing` and `unread`: control.js; `look`: the agent's name and colours, as its last call gave them.
+  // `seen`: the addresses links were given for. `run`: { id, at }, the agent's run that used it last.
+  const entry = { id: nextTab++, navigating: 0, driver: 'person', chat: '', mine: false, run: null, kept: null, seen: [], used: Date.now(), nextRef: 1, dialogs: [], files: [], left: '', control: null, pointing: false, unread: false, look: null };
+  attach(entry, tab);
+  tabs.push(entry);
+  if (show) active = entry;
+  touch();
+  return entry;
+}
+
+function attach(entry, tab) {
+  const main = tab.frames().find((frame) => frame.parent === undefined)?.id ?? 0n;
+  Object.assign(entry, { tab, main, asleep: tab === ASLEEP, refs: new Map(), frames: new Map(), secrets: new Set(), host: '', chrome: false, loaded: '', arrived: false });
+  if (entry.asleep) return;
   tab.addBinding(HAND_OVER);
   tab.addPreloadScript(KEEP_DOWNLOADS);
   tab.setEventListener(({ frame, event }) => {
@@ -104,14 +155,76 @@ function addTab(tab, show = true) {
       entry.arrived = true;
       entry.refs = new Map();
       entry.secrets.clear();
+      entry.before = null;
+      entry.filled = false;
     }
   });
   tab.setPromptHandler((prompt) => answerPrompt(entry, prompt));
   fit(tab);
-  tabs.push(entry);
-  if (show) active = entry;
-  touch();
-  return entry;
+}
+
+/** Puts the tabs unused for longest to sleep until fewer than `most` have a page in the engine. */
+function sleepUntil(most) {
+  while (tabs.filter((entry) => !entry.asleep).length >= most) {
+    const entry = toSleep(tabs, active, needed);
+    if (!entry) return;
+    entry.kept ??= { url: entry.tab.url(), title: entry.tab.title().slice(0, 300), ok: true };
+    entry.tab.dispose();
+    attach(entry, ASLEEP);
+  }
+}
+
+/** The tabs of the last time, not opened yet. After a website broke the browser (`reopen` false) none opens by itself. */
+function restore(kept, reopen) {
+  for (const { id, chat, mine, used, run, seen, control = null, look = null, url, title, ok, active: shown, inChat } of kept.slice(0, MAX_TABS)) {
+    const entry = addTab(ASLEEP, false);
+    Object.assign(entry, { id, chat, mine, used, run, seen, control, look, kept: { url, title, ok: ok && reopen } });
+    if (shown || !active) active = entry;
+    if (shown) chatNow = inChat || '';
+  }
+  nextTab = Math.max(0, ...tabs.map(({ id }) => id)) + 1;
+  if (!active) addTab(context.createTab());
+}
+
+// ── Where the person may go (sites.js) ──
+const problemOf = (url, entry) => (blank(url) ? null : personProblem(url, rules, agent.sitesOf(entry)));
+const closed = (problem) => ({ ok: false, reason: 'not-allowed', problem });
+
+/** The person was about to be led to a website that is not allowed: the page stays, and they are told. */
+function stopped(problem, entry) {
+  // A link that opens a new tab leaves an empty one behind.
+  const left = entry ?? tabs.find((item) => item.from && Date.now() - item.openedAt < 5000 && blank(addressOf(item)));
+  if (left) left.halted = problem;
+  if (!left?.opening) post('stopped', { problem });
+  if (left?.from && !left.opening && blank(addressOf(left))) setTimeout(() => {
+    if (!tabs.includes(left) || !blank(addressOf(left)) || left.navigating) return;
+    const back = left === active && tabs.find((item) => item === left.from);
+    closeTab(left);
+    if (back) { active = back; touch(); }
+  }, 0);
+}
+
+/** Opens the page of a sleeping tab again, unless its website is no longer allowed. */
+function wake(entry) {
+  const problem = problemOf(entry.kept.url, entry);
+  if (problem) return closed(problem);
+  entry.driver = 'person';
+  return openPage(entry, entry.kept.url);
+}
+
+/** Whether another tab fits, after closing the agent's longest unused one when there are too many. */
+function makeRoom() {
+  if (tabs.length < MAX_TABS) return true;
+  const oldest = toClose(tabs, active, needed);
+  if (!oldest) return false;
+  closeTab(oldest);
+  return true;
+}
+
+function createTab(show) {
+  if (!makeRoom()) throw new Error(`Up to ${MAX_TABS} tabs can be open; close one first.`);
+  sleepUntil(MAX_AWAKE);
+  return addTab(context.createTab(), show);
 }
 
 function fit(tab) {
@@ -120,9 +233,10 @@ function fit(tab) {
 }
 
 function closeTab(entry) {
+  handDown(tabs, entry);
   tabs = tabs.filter((item) => item !== entry);
   if (!entry.tab.isDisposed()) entry.tab.dispose();
-  if (active === entry) active = tabs.at(-1) || addTab(context.createTab());
+  if (active === entry) active = lastUsed(tabs, entry.chat) || lastUsed(tabs) || addTab(context.createTab());
   touch();
 }
 
@@ -169,6 +283,7 @@ function step(entry) {
   try {
     const { inFlight, delayMs, events } = entry.tab.step();
     if (events.length) changedAt = performance.now();
+    if (!inFlight) entry.loaded = entry.tab.url();
     const wait = Math.min(inFlight ? 120 : 1000, delayMs === null ? 1000 : Math.max(delayMs, 4));
     return { busy: Boolean(inFlight) || (delayMs !== null && delayMs < 250), wait };
   } catch (error) {
@@ -182,35 +297,71 @@ async function loop() {
     let wait = 1000;
     let busy = false;
     for (const entry of [...tabs]) {
-      if (entry.tab.isDisposed()) continue;
+      if (entry.asleep || entry.tab.isDisposed()) continue;
       if (entry.tab.isClosed()) { closeTab(entry); continue; }
       const did = step(entry);
       busy ||= did.busy;
       wait = Math.min(wait, did.wait);
     }
     for (const opened of context.takeOpenedTabs()) {
-      if (tabs.length >= MAX_TABS) { opened.tab.dispose(); continue; }
       const from = tabs.find((item) => item.tab.id === opened.opener) ?? active;
+      if (!makeRoom()) { opened.tab.dispose(); continue; }
+      sleepUntil(MAX_AWAKE);
       const entry = addTab(opened.tab, from === active);
       if (from.driver === 'agent') Object.assign(entry, { driver: 'agent', chat: from.chat, fresh: true });
+      else Object.assign(entry, { mine: true, from, openedAt: Date.now() });
     }
     const now = performance.now();
     const rest = Math.max(40, paintCost * 2);
     const recent = now - changedAt < 700;
-    if ((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) await paint();
+    const late = active?.unpictured && now - active.picturedAt > PICTURE_MS; // the last change came too soon after a picture
+    if (((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) || late) await paint();
     if (recent) wait = Math.min(wait, rest);
     tell();
     await sleep(wait);
   }
 }
 
+/** The engine paints one picture at a time. */
+let painting = Promise.resolve();
+function render(entry) {
+  const turn = painting.then(() => entry.tab.render(view.width, view.height));
+  painting = turn.catch(() => {});
+  return turn.then(({ width, height, rgba }) => new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height));
+}
+
+// ── Small pictures of the tabs (picture.js), for the chat; client.js keeps them. ──
+const PICTURE_MS = 1000;
+/** Sends the picture of `entry`, just painted on `source`; at most one a second unless `now`. */
+function picture(entry, source, now = false) {
+  if (blank(addressOf(entry))) return undefined;
+  entry.unpictured = !now && performance.now() - (entry.picturedAt ??= -Infinity) < PICTURE_MS;
+  if (entry.unpictured) return undefined;
+  entry.picturedAt = performance.now();
+  if (entry.filled || holdsSecret(entry.tab)) { post('picture', { tab: entry.id, picture: '' }); return undefined; }
+  return shrink(source).then((made) => post('picture', { tab: entry.id, picture: made }));
+}
+/** The same for a tab that does not show, or shows but was not painted since. */
+async function pictureOf(entry) {
+  if (entry.asleep || entry.tab.isDisposed()) return;
+  try {
+    const image = await render(entry);
+    const whole = new OffscreenCanvas(image.width, image.height);
+    whole.getContext('2d').putImageData(image, 0, 0);
+    await picture(entry, whole, true);
+  } catch (error) { log('picture: ' + error.message); }
+}
+
 async function paint() {
   if (!active || active.tab.isDisposed()) return;
+  const entry = active;
   const began = performance.now();
+  if (active.asleep) { paper.fillStyle = '#fff'; paper.fillRect(0, 0, canvas.width, canvas.height); paintedAt = began; return; }
   try {
-    const { width, height, rgba } = await active.tab.render(view.width, view.height);
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-    paper.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height), 0, 0);
+    const image = await render(entry);
+    if (canvas.width !== image.width || canvas.height !== image.height) Object.assign(canvas, { width: image.width, height: image.height });
+    paper.putImageData(image, 0, 0);
+    picture(entry, canvas)?.catch((error) => log('picture: ' + error.message));
   } catch (error) { log('paint: ' + error.message); }
   paintedAt = performance.now();
   paintCost = paintCost * 0.6 + (paintedAt - began) * 0.4;
@@ -219,12 +370,14 @@ async function paint() {
 let told = '';
 function tell() {
   if (!active || active.tab.isDisposed()) return;
+  tellKept();
+  holdPointed();
   const { tab } = active;
   const state = {
-    url: tab.url(), title: tab.title(), back: tab.canGoBack(), forward: tab.canGoForward(),
-    agent: active.driver === 'agent',
+    url: addressOf(active), title: active.kept?.title ?? tab.title(), unopened: Boolean(active.kept), problem: active.kept ? problemOf(active.kept.url, active) : null, back: tab.canGoBack(), forward: tab.canGoForward(),
+    agent: active.driver === 'agent', control: control.shown(active),
     loading: active.navigating > 0 || browser.bridge.inFlightCount > 0,
-    tabs: tabs.map((item) => ({ id: item.id, title: item.tab.isDisposed() ? '' : item.tab.title() || item.tab.url(), active: item === active })),
+    tabs: tabs.map((item) => ({ id: item.id, chat: item.chat, title: item.tab.isDisposed() ? '' : item.kept?.title || item.tab.title() || addressOf(item), active: item === active })),
   };
   const text = JSON.stringify(state);
   if (text === told) return;
@@ -232,15 +385,26 @@ function tell() {
   post('state', { state });
 }
 
+let toldKept = '';
+function tellKept() {
+  const list = toKeep(tabs, active, chatNow);
+  const text = JSON.stringify(list);
+  if (text === toldKept) return;
+  toldKept = text;
+  post('tabs', { tabs: list });
+}
+
 // ── Opening pages ──
 async function travel(entry, run) {
   entry.stopper?.abort();
   const stopper = new AbortController();
   entry.stopper = stopper;
+  entry.halted = null;
   entry.navigating++;
   touch();
   try {
     const result = await run({ waitUntil: 'load', timeoutMs: NAV_TIMEOUT, maxSteps: 1_000_000, maxIdleSteps: 1_000_000, signal: stopper.signal });
+    if (entry.halted) return { ...closed(entry.halted), status: null };
     return { ok: result.ok, reason: result.reason, status: entry.tab.isDisposed() ? null : entry.tab.lastResponse()?.status ?? null };
   } finally {
     entry.navigating--;
@@ -274,21 +438,30 @@ function retryLink(entry) {
   void openPage(entry, url).catch((error) => log('open again: ' + error.message));
 }
 
-async function openPage(entry, url) {
+function openPage(entry, url) {
+  if (entry.asleep) {
+    sleepUntil(MAX_AWAKE);
+    attach(entry, context.createTab());
+  }
+  return visiting(entry, () => visitPage(entry, url));
+}
+
+async function visitPage(entry, url) {
+  const byAgent = entry.driver === 'agent';
   const host = hostOf(url);
   const open = async () => {
     entry.host = '';
     nameFor(entry, host);
     entry.opening = url.split('#')[0];
     const got = await travel(entry, (options) => entry.tab.navigate(url, options)).finally(() => { entry.opening = ''; });
-    return { ...got, problem: got.ok ? '' : relay.visited(url)?.problem || '' };
+    return { ...got, problem: got.ok ? '' : got.problem || relay.visited(url)?.problem || '' };
   };
   entry.retried = url;
   const first = await open();
   if (!host || asChrome.has(host) || entry.tab.isDisposed() || first.status === 429 || first.problem) return first;
   const empty = first.reason === 'timeout' && entry.tab.text().trim().length < 40;
   const refused = first.reason === 'navigation-failed' || REFUSES.includes(first.status) || empty;
-  if (!refused || robotCheck(entry.tab)) return first;
+  if (!refused || robotCheck(entry.tab) || (byAgent && control.holder(entry) === 'person')) return first;
   asChrome.add(host);
   const second = await open();
   if (!second.ok || second.status >= 400) asChrome.delete(host);
@@ -313,22 +486,26 @@ function send(entry, tag, val) {
   touch();
 }
 
-/** The person acts in a tab themselves: it is theirs until the agent's next call. */
+/** The person acts in a tab themselves. While its agent is at work that takes control (control.js). */
 let personAt = -Infinity;
 function theirs(entry) {
+  control.stepIn(entry, 'act');
   entry.driver = 'person';
+  entry.mine = true;
+  entry.used = Date.now();
   personAt = performance.now();
   return entry;
 }
 
 function input({ tag, val }) {
   const entry = active;
-  if (!entry || entry.tab.isDisposed()) return;
+  if (!entry || entry.asleep || entry.tab.isDisposed()) return;
   const at = performance.now();
   if (['pointer-down', 'key-down', 'insert-text'].includes(tag)) theirs(entry);
+  if (tag === 'wheel') control.stepIn(entry, 'scroll');
   if (tag === 'pointer-down') entry.lastPress = { x: val.x, y: val.y, hit: entry.tab.hitTest(val.x, val.y), at };
   if (tag === 'key-down') entry.lastPress = { key: val, at };
-  send(entry, tag, val);
+  agent.byPerson(entry, tag, () => send(entry, tag, val));
 }
 
 /** Repeats the press a website asked about, now with Yes ready; only on the very same thing. */
@@ -354,46 +531,132 @@ const traverse = (by) => () => {
   return travel(entry, (options) => entry.tab.traverseHistory(by, options));
 };
 
+const control = createControl({ tabs: () => tabs });
+/** Whether the person sees the browser now (overlay.js): then the agent's pointer takes its time. */
+let onScreen = false;
+
 const agent = createAgent({
+  control,
+  /** Shows what the agent does in the tab the person looks at: { caption, box, spot, ripple } (overlay.js). */
+  shows: (entry, what) => { if (entry === active) post('act', { what }); },
+  /** Gives the person `ms` to follow that, where they can see it. */
+  pace: (entry, ms) => later(onScreen && entry === active ? ms : 0),
+  watched: (entry) => onScreen && entry === active,
   tabs: () => tabs,
-  newTab: () => {
-    if (tabs.length >= MAX_TABS) throw new Error(`Up to ${MAX_TABS} tabs can be open; close one first.`);
-    return addTab(context.createTab(), false);
-  },
+  newTab: () => createTab(false),
   closeTab,
-  show: (entry) => { active = entry; touch(); },
+  // Another chat working in the background does not take the picture away, nor does the agent from a person who has control.
+  show: (entry) => { if ((!chatNow || chatNow === entry.chat) && !control.holds(active)) active = entry; touch(); },
   open: openPage,
   send,
   answerYes,
   inFlight: (entry) => browser.bridge.inFlightFor(entry.tab.owner()),
   robotCheck,
+  asksSecret,
   view: () => view,
   personAt: () => personAt,
+  personProblem: problemOf,
+  stopped,
 });
 
+// The person points at something: the agent does not take the picture away meanwhile.
+const pointing = createPointing({ agent, active: () => active, touched: () => { personAt = performance.now(); } });
+
+/** A tab that must stay as it is: a call needs it, or the person has control of it. */
+const needed = (entry) => agent.busy(entry) || control.holds(entry);
+
+/** Point is on: it holds the tab of what was chosen, until then the one that shows. */
+let pointsAt = false;
+function holdPointed() {
+  const held = pointsAt ? pointing.chosen() ?? active : null;
+  for (const entry of tabs) entry.pointing = entry === held;
+}
+
+/** Opens the tab that shows when it only waited for that; one that broke the browser waits for the person. */
+function wakeActive() {
+  if (active.kept?.ok && !problemOf(active.kept.url, active)) void wake(active).catch((error) => log('open again: ' + error.message));
+}
+
+/** Opens what the person asked for in the tab `into()` gives, when they may go there. */
+function openFor(url, into) {
+  const problem = problemOf(url, active);
+  return problem ? closed(problem) : openPage(theirs(into()), url);
+}
+const emptyTab = () => {
+  if (active.navigating || !blank(addressOf(active))) commands.newTab();
+  return active;
+};
+
 const commands = {
-  agent: agent.run,
-  open: ({ url }) => openPage(theirs(active), url),
-  // A link or a return to the page: shows the tab that is there already, else opens the address.
-  visit: ({ url, ifEmpty = false }) => {
-    const unused = !active.navigating && /^about:/.test(active.tab.url());
-    if (ifEmpty && (tabs.length > 1 || !unused)) return { ok: true };
-    const there = tabs.find(({ tab }) => !tab.isDisposed() && tab.url() === url);
-    if (there) { commands.tab(there); return { ok: true }; }
-    if (!unused) commands.newTab();
-    return openPage(theirs(active), url);
+  agent: async (args) => {
+    const got = await agent.run(args);
+    const its = lastUsed(tabs, args.call.session);
+    if (its && its !== active) void pictureOf(its);
+    return got;
   },
+  /** New pictures of the tabs of one chat; the sleeping ones keep theirs. */
+  pictures: async ({ chat }) => { for (const entry of tabs.filter((item) => item.chat === chat)) await pictureOf(entry); },
+  /** Resolves with what keeps the agent out of the tab, '' for nothing; waits `ms` at most for that. */
+  async freed({ tab, ms }) {
+    const held = () => { const entry = tabs.find(({ id }) => id === tab); return entry ? control.holder(entry) : ''; };
+    for (const until = performance.now() + ms; held() && performance.now() < until;) await later(100);
+    return held();
+  },
+  takeOver: () => { theirs(active); touch(); },
+  /** Gives the tab `id`, or the one that shows, back to the agent. */
+  handBack: ({ id } = {}) => { const entry = id ? tabs.find((item) => item.id === id) : active; if (entry) control.back(entry); touch(); },
+  runs: ({ chats }) => { control.runs(chats); touch(); },
+  sent: ({ chat }) => { control.sent(chat); touch(); },
+  heard: ({ chat, message }) => { control.heard(chat, message); touch(); },
+  screen: ({ on }) => { onScreen = on; },
+  pointing: ({ on }) => { pointsAt = on; holdPointed(); touch(); },
+  point: pointing.point,
+  pick: (at) => { const got = pointing.pick(at); holdPointed(); return got; },
+  picked: pointing.picked,
+  unpick: pointing.drop,
+  find: pointing.find,
+  open: ({ url }) => openFor(url, () => active),
+  // A link: shows its tab, or opens the address.
+  visit: ({ url, chat, tab }) => {
+    const there = linked(tabs, { url, chat, tab });
+    if (there) return commands.tab(there);
+    return openFor(url, emptyTab);
+  },
+  /** Where the person may go now: read again by the page (view.js). */
+  rules: (next) => { ({ rules } = next); touch(); wakeActive(); },
+  /** The person went to another chat: its tabs come forward, when it has any. */
+  chat: ({ id }) => {
+    if (id === chatNow) return { ok: true };
+    chatNow = id;
+    const its = id && active.chat !== id && lastUsed(tabs, id);
+    if (!its) return { ok: true };
+    active = its;
+    touch();
+    wakeActive(); // one whose site is allowed in that chat only opens once its rules are here
+    return { ok: true };
+  },
+  /** Shows the tabs of one chat, or ('') the person's own. */
+  group: ({ chat }) => commands.tab(lastUsed(tabs, chat) || active),
   back: traverse(-1),
   forward: traverse(1),
-  reload: () => { const entry = theirs(active); return travel(entry, (options) => entry.tab.reload(options)); },
+  reload: () => { const entry = theirs(active); return entry.kept ? wake(entry) : travel(entry, (options) => entry.tab.reload(options)); },
   stop: () => { active.stopper?.abort(); active.tab.stopLoading(); touch(); },
   answerYes,
-  tab: ({ id }) => { active = tabs.find((item) => item.id === id) || active; personAt = performance.now(); touch(); },
-  newTab: () => {
-    if (tabs.length >= MAX_TABS) throw new Error(`Up to ${MAX_TABS} tabs can be open.`);
-    theirs(addTab(context.createTab()));
+  tab: ({ id }) => {
+    active = tabs.find((item) => item.id === id) || active;
+    active.used = Date.now();
+    personAt = performance.now();
+    touch();
+    return active.kept ? wake(active) : { ok: true };
   },
-  closeTab: ({ id }) => { const entry = tabs.find((item) => item.id === id); if (entry) closeTab(entry); },
+  newTab: ({ url } = {}) => { if (url) return openFor(url, emptyTab); theirs(createTab(true)); return true; },
+  closeTab: ({ id }) => {
+    const entry = tabs.find((item) => item.id === id);
+    if (!entry) return { ok: true };
+    const shown = entry === active;
+    closeTab(entry);
+    return shown && active.kept ? wake(active) : { ok: true };
+  },
   size: (size) => { view = size; for (const { tab } of tabs) fit(tab); touch(); },
   save: () => ({ asChrome: [...asChrome], storage: context.exportStorageState() }),
   file: ({ id }) => {
@@ -405,6 +668,8 @@ const commands = {
     const got = active.tab.evaluate(SELECTION, { timeoutMs: 500 });
     return typeof got === 'string' ? got.slice(0, 1e6) : '';
   },
+  /** needs.js: every address asked for since the start. */
+  asked: () => [...asked ?? []],
   ping: () => true,
 };
 
@@ -413,6 +678,7 @@ self.onmessage = async ({ data }) => {
     try { await start(data); } catch (error) { post('failed', { text: error?.message || String(error) }); }
     return;
   }
+  if (data.type === 'token') { asking.shift()?.(data.token); return; }
   if (data.type === 'input') {
     try { input(data); } catch (error) { log('input: ' + error.message); }
     return;

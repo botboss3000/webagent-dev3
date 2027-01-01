@@ -485,7 +485,7 @@ class OverlappedPackagingTests(unittest.TestCase):
         patches=[patch.object(host,"CONFIG",{**host.CONFIG,"state_root":str(root)}),
                  patch.object(host.image_reuse_module,"source_receipt",lambda runner,job,blob:"receipt"),
                  patch.object(host.image_reuse_module,"recipe_receipt",lambda runner:"recipe"),
-                 patch.object(host.image_reuse_module,"record",lambda runner,job,blob,role,image,digest:{"role":role,"image_id":image})]
+                 patch.object(host.image_reuse_module,"record",lambda runner,job,blob,role,image,digest,receipt:{"role":role,"image_id":image})]
         for item in patches:item.start();self.addCleanup(item.stop)
         return runner,job,daemons,root
     def test_api_build_packages_both_images_and_records_only_after_tests(self):

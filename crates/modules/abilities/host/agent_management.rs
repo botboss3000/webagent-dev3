@@ -1,6 +1,7 @@
 //! Agent Management runs as an ability plugin (`abilities/Core/agent_management`)
 //! through `crate::extension_plugins`. This file keeps its tool list for schemas and the
 //! startup check, and the route bridge its host requests (and Orchestration) go through.
+use crate::tools::native::{agents_called, orchestration};
 use crate::{api, shared_chat, App, CancellationToken};
 use anyhow::{anyhow, Result};
 use axum::{body::Body, Extension};
@@ -53,6 +54,43 @@ pub async fn request(app: &App, method: &str, path: String, body: Value) -> Resu
     }
     Ok(result)
 }
+/// The id of the agent `wanted` names, by id, short name or exact display name, among those the person
+/// can use. With `sid`, only within the reach of that session's agent. An id is given back as it
+/// is: what follows checks the access to it.
+pub async fn agent_named(app: &App, sid: Option<&str>, wanted: &str) -> Result<String> {
+    if app.store.agent_ids().await?.iter().any(|id| id == wanted) {
+        return Ok(wanted.to_owned());
+    }
+    let mut list = request(app, "GET", "/models/agents".into(), json!({})).await?;
+    if let Some(sid) = sid {
+        list = agents_in_reach(app, sid, list).await?;
+    }
+    let agents = list["agents"].as_array().map_or(&[][..], Vec::as_slice);
+    agents_called::pick(agents, wanted).map_err(|refused| anyhow!("invalid_arguments: {refused}"))
+}
+
+/// The agents of an agent list whose owners are within the reach of session `sid`'s agent.
+pub async fn agents_in_reach(app: &App, sid: &str, mut list: Value) -> Result<Value> {
+    let host = crate::tools::native_host::Host(app);
+    // Why an agent was stopped is for people on its page, never for another agent.
+    if let Some(answer) = list.as_object_mut() {
+        answer.remove("stopped");
+    }
+    let reach = orchestration::reach(&host, sid).await?;
+    if reach.all() {
+        return Ok(list);
+    }
+    let mut kept = Vec::new();
+    for agent in list["agents"].as_array().cloned().unwrap_or_default() {
+        let id = agent["id"].as_str().unwrap_or("");
+        if crate::tools::native::agent_owner_in_reach(&host, &reach, id).await? {
+            kept.push(agent);
+        }
+    }
+    list["agents"] = Value::Array(kept);
+    Ok(list)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn execute(
     app: &App,

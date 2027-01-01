@@ -33,8 +33,9 @@
 //     enabled: () => bool }                 whether the edge may open it now
 // It returns a remover. Zone, lock and reverse distance are edge_swipe in
 // config/web/rubber-band.json. Listens in the capture phase so a page that stops a touch
-// cannot hide it; a sideways drag is claimed (preventDefault) so it neither scrolls nor lets
-// Chrome go back, and an up-down one is left to scroll.
+// cannot hide it; a sideways drag is claimed for its whole length (preventDefault), so it neither
+// scrolls nor lets Chrome go back, and an up-down one is left to scroll. What scrolls or stretches by
+// script (rubber-band.js, footer-gesture-forward.js) leaves a claimed move alone.
 // Bottom: the up-down part must be at least horizontal_ratio of the sideways part, and only an
 // upward swipe opens (a downward one from the edge is left alone).
 // A row marked [data-swipe-row] (the session shelf's swipe actions) keeps its own leftward

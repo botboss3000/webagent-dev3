@@ -23,6 +23,8 @@ statements and 199 decryptions to about 459, 139, 65 and 171. What was built:
   both accounts after the agent's record. The reading before it is the last one of an earlier check, or one more
   statement when none is kept or an account changed: `crates/modules/access/src/account_looks.rs`);
 - one access read per check;
+- no access read where its answer was not used or already there (#902): the deduplication settings, the skill
+  lookup's controls and the Main Notes of a call, which take the step's answer (not in the built-in Designer);
 - no re-read of a run's stored input rows when its counter proves them;
 - the notice delete only when a notice can exist.
 
@@ -39,10 +41,10 @@ The items below were weighed and not built. Savings are per span.
     - the run's revision counter and update time would differ, because there are fewer saves.
   - What would have to be true: fault-injection points inside the dispatch fence, so that
     crash-point tests can prove the state before and after the merged save. None exist today.
-- **The dispatch fence's own repeated access reads** (the model grant, the candidate and the
-  deduplication fingerprint each read the caller's access again).
-  - Benefit: about -12 statements and -9 decryptions (estimate: three access reads), plus one model
-    grant read (-2 and -2).
+- **The dispatch fence's own repeated access reads** (the model grant, the context comparison and
+  the candidate each read the caller's access again; the deduplication fingerprint no longer does).
+  - Benefit: one access read if the first two shared one (measured 12-31: one of the three
+    asked right before a call).
   - Risk that stopped it: one read at the last position would reorder the fence's decisions (stop
     before restart and so on), and the dispatch fences must stay unchanged.
 - **Keeping an absent ability state** (and other absent counted documents) against its counter.

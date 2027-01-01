@@ -29,6 +29,14 @@ impl Prepared {
         ))
     }
 
+    /// The full text of each attached text file (the secret guard reads it).
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.records
+            .iter()
+            .filter_map(|(_, record)| record["text"].as_str())
+            .filter(|text| !text.is_empty())
+    }
+
     /// The stored records of the attached pictures.
     pub fn pictures(&self) -> impl Iterator<Item = &Value> {
         self.records

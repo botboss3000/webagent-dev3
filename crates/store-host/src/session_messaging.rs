@@ -66,28 +66,20 @@ impl SessionMessagingStoreExt for Store {
         &self,
         connection: &mut sqlx::SqliteConnection,
     ) -> Result<usize> {
+        let mut agents = crate::session::SessionsPerAgent::new();
         let now = i64::try_from(webagent_host_core::now()).unwrap_or(i64::MAX);
         if let Some((facts, _)) =
             webagent_storage::revisions::read_session_facts(connection, |raw| self.unseal(raw), now)
                 .await
         {
-            return Ok(facts
-                .iter()
-                // Hidden Designer sessions never count towards the person's limit (as in live_session_count).
-                .filter(|s| {
-                    s.status.as_deref() != Some("deleted")
-                        && !s.has(webagent_storage::revisions::FLAG_HIDDEN)
-                })
-                .count());
-        }
-        let mut live = 0;
-        for raw in webagent_storage::docs::scan(connection, "session:").await? {
-            let session = self.decode_document(connection, &raw).await?;
-            if session["status"] != "deleted" && session["designer_hidden"] != true {
-                live += 1;
+            crate::session::count_facts(&mut agents, &facts);
+        } else {
+            for raw in webagent_storage::docs::scan(connection, "session:").await? {
+                let session = self.decode_document(connection, &raw).await?;
+                crate::session::count_record(&mut agents, &session);
             }
         }
-        Ok(live)
+        crate::session::within_reach(self, agents).await
     }
 
     /// Commit an authorized send and optional new session in the owner's user transaction.

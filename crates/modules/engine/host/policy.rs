@@ -172,9 +172,10 @@ impl webagent_engine::runtime::ports::MainGuidance<crate::store::Store> for Nati
         sid: &'a str,
         requester: &'a str,
         basis: &'a str,
+        access: Option<&'a crate::access::authority::LiveAccess>,
     ) -> impl std::future::Future<Output = Result<(Vec<(String, String)>, Vec<(u64, String)>)>> + Send + 'a
     {
-        crate::main_chat::notes_context_store(store, agent, sid, requester, basis)
+        crate::main_chat::notes_context_store(store, agent, sid, requester, basis, access)
     }
     fn session_tasks<'a>(
         &'a self,

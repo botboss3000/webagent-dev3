@@ -19,7 +19,7 @@ import buildctl  # noqa: E402
 host = qm.host
 scheduler = qm.scheduler
 config = host._config_module
-SETTINGS = {"mode": "auto", "busy_waiting_jobs": 3, "busy_wait_minutes": 15, "calm_minutes": 10,
+SETTINGS = {"mode": "auto", "busy_waiting_jobs": 3, "busy_wait_minutes": 15, "calm_minutes": 10, "auditor_restarts": 2,
             "audit_checks": True, "stop_on_send_back": True}
 REVISE = [{"criterion": "request-1", "verdict": "not met", "evidence": "README.md lacks it", "required_change": "Add it",
            "user_input_needed": False, "harm": "broken behaviour"}]

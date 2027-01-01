@@ -173,5 +173,5 @@
       "update automation"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

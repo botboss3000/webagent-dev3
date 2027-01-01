@@ -40,6 +40,34 @@ pub struct Pages {
     /// decides (a test account is refused administrator pages and other accounts' data).
     /// Never read from the file; only the app's trusted authority sets it.
     pub persona: bool,
+    /// A browser that checks its own draft of this app: every page but [`CLOSED_IN_DRAFTS`]
+    /// and other conversations. Its sign-in reads only, and the app decides what. Never read
+    /// from the file; only the app's trusted authority sets it.
+    pub draft: bool,
+}
+
+/// The pages a draft check never opens, each with everything below it: passwords and sign-ins,
+/// keys and connections, approvals, and the files of this computer. `*` is any one part.
+const CLOSED_IN_DRAFTS: [&str; 8] = [
+    "account",
+    "profile",
+    "join",
+    "admin/host-admin",
+    "admin/file-manager",
+    "admin/files",
+    "agents/*/connections",
+    "agents/*/permissions-actions",
+];
+
+/// Whether a draft check may show the app's page `route` (without a leading `/`).
+#[must_use]
+pub fn open_in_drafts(route: &str) -> bool {
+    !CLOSED_IN_DRAFTS.iter().any(|closed| {
+        let mut shown = route.split(['/', '?']);
+        closed
+            .split('/')
+            .all(|part| shown.next().is_some_and(|here| part == "*" || here == part))
+    })
 }
 
 impl Default for Pages {
@@ -52,6 +80,7 @@ impl Default for Pages {
             landing_tab: "session-metrics".into(),
             app_pages: vec![metrics],
             persona: false,
+            draft: false,
         }
     }
 }
@@ -119,6 +148,7 @@ impl Pages {
                 })
                 .collect::<Result<_>>()?,
             persona: false,
+            draft: false,
         };
         let landing = [("tab".to_owned(), pages.landing_tab.clone())];
         if !pages.allows(&landing) {
@@ -155,18 +185,20 @@ impl Pages {
     #[must_use]
     pub fn from_authority(value: &Value) -> Option<Self> {
         let rules = value.as_object()?;
-        let persona = match rules.get("persona") {
-            None => false,
-            Some(Value::Bool(true)) => true,
-            Some(_) => return None,
+        let flag = |name: &str| match rules.get(name) {
+            None => Some(false),
+            Some(Value::Bool(true)) => Some(true),
+            Some(_) => None,
         };
-        if rules.len() != 2 + usize::from(persona) {
+        let (persona, draft) = (flag("persona")?, flag("draft")?);
+        if (persona && draft) || rules.len() != 2 + usize::from(persona || draft) {
             return None;
         }
         let file = json!({"schema_version": 1, "sign_in_app": true,
             "landing_tab": rules.get("landing_tab")?, "app_pages": rules.get("app_pages")?});
         let mut pages = Self::parse(&serde_json::to_vec(&file).ok()?).ok()?;
         pages.persona = persona;
+        pages.draft = draft;
         Some(pages)
     }
 
@@ -180,6 +212,17 @@ impl Pages {
             landing_tab: "app".into(),
             app_pages: vec![any],
             persona: true,
+            draft: false,
+        }
+    }
+
+    /// The rules of a browser that checks its own draft ([`Pages::draft`]).
+    #[must_use]
+    pub fn draft_check() -> Self {
+        Self {
+            persona: false,
+            draft: true,
+            ..Self::test_persona()
         }
     }
 
@@ -189,6 +232,9 @@ impl Pages {
         let mut value = json!({"landing_tab": self.landing_tab, "app_pages": self.app_pages});
         if self.persona {
             value["persona"] = json!(true);
+        }
+        if self.draft {
+            value["draft"] = json!(true);
         }
         value
     }
@@ -257,6 +303,39 @@ mod tests {
         assert!(!pages.allows(&query(&[("tab", "agents"), ("agentView", "model")])));
         assert!(pages.allows(&query(&[("tab", "app")])));
         assert!(!pages.allows(&query(&[("tab", "app"), ("appView", "settings")])));
+    }
+
+    #[test]
+    fn a_draft_check_opens_every_page_but_keys_sign_ins_and_approvals() {
+        let draft = Pages::from_authority(&Pages::draft_check().authority()).unwrap();
+        assert!(draft.draft && !draft.persona);
+        for open in [
+            "admin/builds",
+            "admin/issues/12",
+            "agents/one/abilities",
+            "agents",
+            "sessions",
+            "accounts",
+        ] {
+            assert!(open_in_drafts(open), "{open}");
+        }
+        for closed in [
+            "account",
+            "account/security",
+            "admin/file-manager?path=x",
+            "agents/one/connections",
+            "agents/one/permissions-actions/x",
+        ] {
+            assert!(!open_in_drafts(closed), "{closed}");
+        }
+        let mut both = Pages::test_persona().authority();
+        both["draft"] = json!(true);
+        assert!(Pages::from_authority(&both).is_none());
+        // The file can never switch it on.
+        assert!(Pages::parse(
+            br#"{"schema_version":1,"sign_in_app":true,"landing_tab":"wiki","app_pages":[{"tab":"wiki"}],"draft":true}"#
+        )
+        .is_err());
     }
 
     #[test]

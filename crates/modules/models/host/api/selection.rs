@@ -14,6 +14,7 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
+pub(crate) use model_draft::{default_model, set_default_model};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use webagent_access_host_storage::AccessRepositoryStore;

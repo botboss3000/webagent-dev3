@@ -9,7 +9,7 @@ use webagent_outside_agents::{Connection, EndReason, Way};
 use webagent_outside_agents_host::{Answer, Failure};
 use webagent_outside_protocols::{a2a_router, schema, Post};
 
-const ADDRESS: &str = "/a/helper/a2a";
+const ADDRESS: &str = "/agent/helper/a2a";
 
 /// The app as an outside agent that signed in sees it.
 pub(super) struct Outside {
@@ -116,7 +116,7 @@ async fn answer_with(
 }
 
 async fn card(app: &App, agent: &str) -> (StatusCode, Value) {
-    let address = format!("/a/{agent}/a2a/.well-known/agent-card.json");
+    let address = format!("/agent/{agent}/a2a/.well-known/agent-card.json");
     let request = Request::get(address).body(Body::empty()).unwrap();
     let (status, body) = answer(app, request).await;
     (status, serde_json::from_slice(&body).unwrap())
@@ -458,7 +458,7 @@ async fn a_token_opens_its_own_address_alone_and_other_requests_start_nothing() 
     let outside = Outside::new().await;
     let app = &outside.app;
     let hello = message("m-1", json!([{"text":"Hello"}]));
-    let elsewhere = outside.request("/a/never-made/a2a", "SendMessage", &hello);
+    let elsewhere = outside.request("/agent/never-made/a2a", "SendMessage", &hello);
     assert_eq!(answer(app, elsewhere).await.0, StatusCode::UNAUTHORIZED);
     let mut unsigned = outside.request(ADDRESS, "SendMessage", &hello);
     unsigned.headers_mut().remove("authorization");

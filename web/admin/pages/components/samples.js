@@ -17,19 +17,11 @@ import { installHoverTips, tipBadge } from '../../../components/tooltip/tooltip.
 import { createConfigText } from '../../../components/config-text/config-text.js';
 import { createSwitch } from '../../../components/config-controls/config-controls.js';
 import { stampedModule } from '../../../shell/version.js';
+import { chatPartSample, drawnParts } from './chat-parts.js';
+import { mountActionPanels, panelCard } from './chat-panels.js';
+import { CHAT_BASE, COMPONENTS_BASE, failed, linkCss, live, node, paragraph, pressable, whenShown, withChoices } from './sample-tools.js';
 import { applyChatLook } from '../../../components/appearance/chat-look.js';
 import { ENTRY_FILES, placesOf, readComponentUsage, servedAt } from './component-usage.js';
-const COMPONENTS_BASE = new URL('../../../components/', import.meta.url);
-
-// Draws a specimen with the component's own module; one that needs the running app says so.
-async function live(body, path, draw) {
-  try {
-    draw(await import(stampedModule(new URL(path, import.meta.url).href)));
-  } catch {
-    body.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This part needs the running app to draw.' }));
-  }
-}
-
 // The colours of a made-up agent, the same in both themes, so a chat's look is plainly not the app's.
 const CHAT_LOOK = { theme: { base: { light: '#1d3a2f', dark: '#1d3a2f' }, accent: { light: '#7fd1a5', dark: '#7fd1a5' } } };
 
@@ -76,12 +68,12 @@ const SPECIMENS = {
       value: () => (ceiling == null ? '200,000 (default)' : ceiling.toLocaleString()),
       edit: {kind: 'number', current: () => ceiling, placeholder: () => '200,000 (default)', onSave: (n) => { ceiling = n ?? null; }}});
   },
-  'agent-avatar': `
-    <div class="g-row">
-      ${agentAvatarHtml({ name: brand.name, avatar_color: '#1D4ED8' }, 24)}
-      ${agentAvatarHtml({ name: 'Builds', avatar_color: '#15803D' }, 24)}
-      ${agentAvatarHtml({ name: 'Notes', avatar_color: '#B91C1C' }, 24)}
-    </div>`,
+  'agent-avatar': (body) => withChoices(body, [{ key: 'size', label: 'Size', options: [['24', '24'], ['18', '18'], ['40', '40']] }, { key: 'picture', label: 'With a picture' }], (stage, { size, picture }) => {
+    const row = node('div', 'g-row');
+    row.innerHTML = [[brand.name, '#1D4ED8'], ['Builds', '#15803D'], ['Notes', '#B91C1C']]
+      .map(([name, avatar_color]) => agentAvatarHtml({ name, avatar_color, ...(picture ? { avatar_image: '/web/chat-images/button-compass-dial.svg' } : {}) }, Number(size))).join('');
+    stage.append(row);
+  }),
   // Every recipe in config/web/styles.json, painted by the appearance resolver itself, with the
   // keys it sets. A new recipe or key shows up here without editing this file.
   appearance: async (body) => {
@@ -114,7 +106,7 @@ const SPECIMENS = {
       <span class="badge" style="background: var(--accent); color: var(--bg-0)">agent overlay</span>
       <span class="badge" style="border: var(--border-width) solid var(--border)">resolved by the server</span>
     </div>`,
-  popover: (body) => bothLooks(body, (stage) => { stage.innerHTML = `
+  popover: (body) => { bothLooks(body, (stage) => { stage.innerHTML = `
     <div class="popover is-open" data-panel="popup" style="position: static; width: 240px; max-width: 100%;" role="listbox" aria-label="Specimen">
       <div style="padding: 10px 12px;"><b>Ask</b><br><small>Investigate and recommend.</small></div>
       <div style="padding: 10px 12px;"><b>Plan</b><br><small>Agree the plan first.</small></div>
@@ -130,7 +122,13 @@ const SPECIMENS = {
         <button type="button" class="popover-item is-danger is-armed" role="menuitem"><span>Press again to confirm</span></button>
         <div class="popover-field"><label for="g-popover-field">A field</label><input id="g-popover-field" class="ac-input" placeholder="Type here"></div>
       </div>
-    </div>`; }),
+    </div>`; });
+    return live(body, '../../../components/popover/popover.js', ({ openPopover }) => withChoices(body, [
+      { key: 'placement', label: 'Opens', options: [['auto', 'Where there is room'], ['above', 'Above'], ['below', 'Below']] }, { key: 'align', label: 'Lines up with', options: [['start', 'The left edge'], ['end', 'The right edge']] },
+    ], (stage, choice) => {
+      stage.append(pressable('Open a real one', (anchor) => openPopover({ anchor, content: paragraph('popover-text', 'Escape or a press outside closes it.'), label: 'Sample', width: 220, ...choice })));
+    }));
+  },
   'session-menu': (body) => bothLooks(body, (stage) => { stage.innerHTML = `
     <div class="popover is-open" data-panel="popup" style="position: static; width: max-content;" role="menu" aria-label="Specimen">
       <div class="session-menu">
@@ -156,6 +154,17 @@ const SPECIMENS = {
       b('Working', 'is-working') + b('Done', 'is-done'),
     ].map((row) => `<div class="g-row">${row}</div>`).join('');
     body.lastElementChild.append(createButton({ label: 'Archive', kind: 'danger', size: 'lg', stacked: true, iconHtml: icon('archive', 18), confirm: 'Archive?', onPress: () => {} }).element);
+    // Every option of createButton, tried on one button.
+    return withChoices(body, [
+      { key: 'kind', label: 'Kind', options: [['', 'Ordinary'], ['primary', 'Primary'], ['quiet', 'Quiet'], ['danger', 'Danger']] },
+      { key: 'size', label: 'Size', options: [['', 'Medium'], ['sm', 'Small'], ['lg', 'Large']] },
+      { key: 'icon', label: 'Icon' }, { key: 'stacked', label: 'Icon above' }, { key: 'block', label: 'Whole width' }, { key: 'confirm', label: 'Ask for a second press' },
+    ], (stage, choice) => {
+      const { element } = createButton({ label: 'Try me', kind: choice.kind || undefined, size: choice.size || undefined, stacked: choice.stacked,
+        iconHtml: choice.icon || choice.stacked ? icon('archive', 18) : '', confirm: choice.confirm ? 'Press again' : undefined, onPress: () => {} });
+      if (choice.block) element.classList.add('btn-block');
+      stage.append(element);
+    });
   }),
   card: `
     <div class="grid" style="--grid-min: 180px">
@@ -194,6 +203,9 @@ const SPECIMENS = {
       <button type="button" class="btn btn-quiet btn-icon" aria-label="Round press">${icon('plus', 18)}</button>
       <button type="button" class="btn">Wide press</button>
     </div>`,
+  'highlight-release': `
+    <p>Highlight some of these words, then press the line below: the first press only takes the highlight away.</p>
+    <details><summary>Press me</summary>This opened, so the press was a real one.</details>`,
   'sidebar-button': `
     <button type="button" class="btn btn-quiet btn-icon" aria-label="Menu" title="Menu">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M9.5 3v18"/></svg>
@@ -285,12 +297,14 @@ const SPECIMENS = {
       return { available: true, more: false, connections: list };
     });
   }),
-  'account-sign-in': (body) => live(body, '../../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => {
-    const form = createAccountSignIn({ register: true }).element;
+  'account-sign-in': (body) => live(body, '../../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => withChoices(body, [
+    { key: 'register', label: 'Form', options: [['new', 'Create account'], ['old', 'Sign in']] }, { key: 'forgot', label: 'Forgot password' },
+  ], (stage, { register, forgot }) => {
+    const form = createAccountSignIn({ register: register === 'new', forgot }).element;
     form.inert = true;
     form.style.maxWidth = '360px';
-    body.append(form);
-  }),
+    stage.append(form);
+  })),
   'confirm-dialog': (body) => live(body, '../../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => bothLooks(body, (stage) => {
     const text = 'Nothing happens either way.';
     for (const [label, options] of [
@@ -325,20 +339,18 @@ const SPECIMENS = {
   // Opens inside the box, as a phone's session list opens inside the chat card.
   shelf: (body) => live(body, '../../../components/shelf/shelf.js', ({ createShelf }) => {
     linkCss(new URL('shelf/shelf.css', COMPONENTS_BASE).href);
-    const stage = document.createElement('div');
-    stage.className = 'g-frame g-shelf-stage';
-    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Open the shelf' });
-    button.addEventListener('click', () => {
-      const panel = Object.assign(document.createElement('div'), { className: 'card g-shelf-panel' });
-      const backdrop = Object.assign(document.createElement('div'), { className: 'g-shelf-backdrop' });
-      const shelf = createShelf({ side: 'left', panel, backdrop });
-      const done = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Close' });
-      for (const node of [done, backdrop]) node.addEventListener('click', () => shelf.close());
-      panel.append(done);
-      shelf.open(stage);
+    return withChoices(body, [{ key: 'side', label: 'Side', options: [['left', 'Left'], ['right', 'Right'], ['bottom', 'Bottom']] }], (stage, { side }) => {
+      const screen = node('div', 'g-frame g-shelf-stage');
+      screen.append(pressable('Open the shelf', () => {
+        const panel = node('div', 'card g-shelf-panel');
+        const backdrop = node('div', 'g-shelf-backdrop');
+        const shelf = createShelf({ side, panel, backdrop });
+        backdrop.addEventListener('click', () => shelf.close());
+        panel.append(pressable('Close', () => shelf.close()));
+        shelf.open(screen);
+      }));
+      stage.append(screen);
     });
-    stage.append(button);
-    body.append(stage);
   }),
   'control-popover-panel': (body) => live(body, '../../../components/control-popover-panel/control-popover-panel.js', ({ createControlPanel, panelActions }) => {
     linkCss(new URL('control-popover-panel/control-popover-panel.css', COMPONENTS_BASE).href);
@@ -447,29 +459,39 @@ const SPECIMENS = {
       <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
     </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
-  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createChoiceCards }) => {
-    const row = document.createElement('div');
-    row.className = 'g-row';
+  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createChoiceCards }) => withChoices(body, [
+    { key: 'disabled', label: 'Switched off' },
+  ], (stage, { disabled }) => {
+    const row = node('div', 'g-row');
     row.append(
-      createSwitch({ label: 'Switch', value: true }).element,
-      createSelect({ label: 'Menu', options: [['a', 'First'], ['b', 'Second']], value: 'a' }).element,
-      createTextField({ label: 'Text', placeholder: 'Type here' }).element,
-      ...[['Off', 'off'], ['On request', 'request'], ['Loaded', 'loaded']].map((shown) => { const state = createStateField(); state.show(...shown); return state.element; }),
-      createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100 }).element,
+      createSwitch({ label: 'Switch', value: true, disabled }).element,
+      createSelect({ label: 'Menu', options: [['a', 'First'], ['b', 'Second']], value: 'a', disabled }).element,
+      createTextField({ label: 'Text', placeholder: 'Type here', disabled }).element,
+      ...[['Off', 'off'], ['On request', 'request'], ['Loaded', 'loaded']].map((shown) => { const state = createStateField({ disabled }); state.show(...shown); return state.element; }),
+      createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100, disabled }).element,
     );
-    body.append(row, createChoiceCards({ label: 'Choice', options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element);
-    const more = document.createElement('div');
+    const more = node('div');
     more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone"><code class="ac-input ac-input-text">https://example.com/a-text-to-copy</code>';
-    body.append(more);
+    for (const field of more.children) field.disabled = disabled;
+    stage.append(row, createChoiceCards({ label: 'Choice', disabled, options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element, more);
+  })),
+  // The picker on its own, and as a colour field opens it.
+  'colour-picker': (body) => live(body, '../../../components/colour-picker/colour-picker.js', ({ createColourPicker, openColourPicker }) => {
+    const said = paragraph('card-note', '#1D4ED8');
+    const onInput = (hex) => { said.textContent = hex; };
+    body.append(createColourPicker({ value: '#1D4ED8', label: 'Sample colour', onInput }).element, said,
+      pressable('Open it by a button', (anchor) => openColourPicker({ anchor, value: said.textContent, label: 'Sample colour', onInput })));
   }),
-  'expand-list': (body) => live(body, '../../../components/expand-list/expand-list.js', ({ createExpandList }) => {
+  'expand-list': (body) => live(body, '../../../components/expand-list/expand-list.js', ({ createExpandList }) => withChoices(body, [
+    { key: 'status', label: 'First row', options: [['in-progress', 'In progress'], ['pending', 'Pending'], ['completed', 'Completed'], ['need-help', 'Needs help'], ['failed', 'Failed'], ['cancelled', 'Cancelled']] },
+  ], (stage, { status }) => {
     const list = createExpandList({ label: 'Specimen tasks' });
     list.update([
-      { id: 't1', title: 'Move the components', status: 'in-progress', subtasks: [{ id: 's1', title: 'Rewrite imports', status: 'completed' }, { id: 's2', title: 'Add specimens', status: 'pending' }] },
+      { id: 't1', title: 'Move the components', status, subtasks: [{ id: 's1', title: 'Rewrite imports', status: 'completed' }, { id: 's2', title: 'Add specimens', status: 'pending' }] },
       { id: 't2', title: 'Release', status: 'pending', subtasks: [] },
     ]);
-    body.append(list.element);
-  }),
+    stage.append(list.element);
+  })),
   'grab-handle': (body) => live(body, '../../../components/grab-handle/grab-handle.js', ({ createGrabHandle }) => {
     const panel = document.createElement('div');
     panel.className = 'card';
@@ -482,17 +504,42 @@ const SPECIMENS = {
     panel.append(grab.element, more);
     body.append(panel);
   }),
-  models: (body) => live(body, '../../../components/models/delete-control.js', ({ resetDeleteBtn, advanceDeleteBtn }) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn';
-    resetDeleteBtn(button, { label: 'Delete specimen' });
-    button.addEventListener('click', () => advanceDeleteBtn(button, {}));
-    const note = document.createElement('p');
-    note.className = 'card-note';
-    note.textContent = 'Two-press delete: the first press arms it, the second confirms. The model table and analytics draw on the Models pages.';
-    body.append(button, note);
-  }),
+  // The four parts the model pages share, each on made-up models: nothing here is saved or read.
+  models: async (body) => {
+    for (const name of ['models-base', 'model-table', 'model-menu', 'model-analytics', 'save-indicator', 'reference']) linkCss(new URL(`models/${name}.css`, COMPONENTS_BASE).href);
+    const part = (title) => {
+      const stage = node('div', 'g-model-part');
+      body.append(paragraph('card-note', title), stage);
+      return stage;
+    };
+    const [table, analytics, slider, remove] = ['Model table', 'Use of each model', 'Effort slider', 'Two-press delete: the first press arms it, the second confirms'].map(part);
+    const models = ['sample-large', 'sample-small'];
+    await live(slider, '../../../components/models/effort-slider.js', ({ createEffortSlider }) => {
+      const effort = createEffortSlider({ onCommit() {} });
+      effort.set({ levels: ['low', 'medium', 'high'], value: 'medium', defaultEffort: 'medium' });
+      slider.append(effort.element);
+    });
+    await live(remove, '../../../components/models/delete-control.js', ({ resetDeleteBtn, advanceDeleteBtn }) => {
+      const button = pressable('', () => advanceDeleteBtn(button, {}));
+      resetDeleteBtn(button, { label: 'Delete specimen' });
+      remove.append(button);
+    });
+    const answer = async (data) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+    // Both measure themselves, so they are drawn once the card is on the page.
+    whenShown(analytics, () => void live(analytics, '../../../components/models/model-analytics.js', ({ initModelAnalytics }) => {
+      const days = Array.from({ length: 7 }, (_, index) => ({ date: new Date(Date.now() - (6 - index) * 864e5).toISOString().slice(0, 10),
+        models: Object.fromEntries(models.map((model, at) => [model, { usage_tokens: (index + 2) * (at ? 400 : 1500), cost_usd: (index + 2) * (at ? 0.01 : 0.06) }])) }));
+      const chart = initModelAnalytics(analytics, { fetchFn: () => answer({ models, days }), apiPath: (path) => path, scope: 'user', agentId: 'sample' });
+      chart?.setModelLabels(models.map((model, at) => ({ model, display_name: at ? 'Sample small' : 'Sample large' })));
+    }));
+    whenShown(table, () => void live(table, '../../../components/models/model-table.js', ({ mountModelTable }) => {
+      const roster = models.map((model, at) => ({ entry_id: model, provider: 'openai', model, display_name: at ? 'Sample small' : 'Sample large', enabled: true, context_window: at ? 128000 : 400000 }));
+      return mountModelTable(table, { agentLocalRoster: true, fetchFn: () => answer({}), adapter: {
+        loadPresets: async () => [], loadConfig: async () => ({ provider: '', roster, role_assignments: { standard: models[0], system_default: models[0] } }),
+        fetchModels: async () => ({ models: [] }), fetchModelInfo: async () => ({}), fetchModelUsage: async () => ({}), saveRoster: async () => ({}),
+      } }).reload();
+    }));
+  },
   'page-compat': `
     <div class="g-row">
       <span class="health-dot health-dot-green"></span><span class="health-dot health-dot-orange"></span><span class="health-dot health-dot-red"></span>
@@ -569,23 +616,31 @@ const SPECIMENS = {
     width.className = 'plan-cards'; body.append(width);
     mountPlanCredit(width, { content: SPECIMEN_CREDIT, plans: SPECIMEN_PLANS.plans, own: 'small', action: (amount) => ({ label: amount === 'other' ? 'Add another amount' : `Add $${amount} credit` }) });
   }),
-  'silk-lines': (body) => live(body, '../../../components/silk-lines/silk-lines.js', ({ mountSilkLines }) => {
-    const heading = document.createElement('div'), spot = document.createElement('span');
+  'silk-lines': (body) => live(body, '../../../components/silk-lines/silk-lines.js', ({ mountSilkLines }) => withChoices(body, [
+    { key: 'drawing', label: 'Drawing', options: [['tag', 'Price tag'], ['bubble', 'Speech bubble'], ['key', 'Key'], ['plug', 'Plug']] },
+  ], (stage, { drawing }) => {
+    const heading = node('div'), spot = node('span');
     heading.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:36px'; spot.style.cssText = 'width:110px;height:104px';
-    heading.append(spot); body.append(heading); mountSilkLines(heading, { drawing: 'tag', spot });
-  }),
-  'plan-panel': (body) => live(body, '../../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
-    renderPlanPanel(body, { plan: { tier: 'plus', name: 'Plus', until: Date.now() / 1000 + 86400 * 30, source: 'paid' },
+    heading.append(spot); stage.append(heading); mountSilkLines(heading, { drawing, spot });
+  })),
+  'plan-panel': (body) => live(body, '../../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => withChoices(body, [
+    { key: 'state', label: 'Plan', options: [['renews', 'Paid, renews'], ['ends', 'Paid, ends'], ['payment_failed', 'Payment failed'], ['owed', 'Money owed'], ['free', 'Free']] },
+  ], (stage, { state }) => {
+    const day = 86400, now = Date.now() / 1000;
+    const free = state === 'free';
+    renderPlanPanel(stage, { plan: free ? { tier: 'free', name: 'Free' } : { tier: 'plus', name: 'Plus', until: now + day * 30, source: 'paid' },
       billing: { configured: true, connected: true, test_mode: true, offers: [{ code: 'credit_5', kind: 'credit', label: '$5 credit', renews: false }],
-        summary: { allowance_cents: 1500, allowance_used_cents: 421, credit_cents: 500, owed_cents: 0, ready_cents: 12, period_ends: Date.now() / 1000 + 86400 * 20, renewal: 'renews', renewal_at: Date.now() / 1000 + 86400 * 28 } },
+        summary: { allowance_cents: free ? 0 : 1500, allowance_used_cents: free ? 0 : 421, credit_cents: 500, owed_cents: state === 'owed' ? 230 : 0, ready_cents: 12, period_ends: now + day * 20,
+          renewal: ['ends', 'payment_failed'].includes(state) ? state : free ? '' : 'renews', renewal_at: now + day * 28 } },
       open: async () => { throw new Error('Specimen'); } });
-  }),
+  })),
   'remaining-control-feedback': `
     <p class="card-note">Runs by itself when loaded: setup, private access and embed sign-in pages link it to get the press highlight and vibration.</p>`,
-  'rich-text-editor': (body) => live(body, '../../../components/rich-text-editor/rich-text-editor.js', ({ createRichTextEditor }) => {
-    const editor = createRichTextEditor({ value: '**Bold** and _italic_ text.', label: 'Specimen editor', minHeight: 80 });
-    body.append(editor.element);
-  }),
+  'rich-text-editor': (body) => live(body, '../../../components/rich-text-editor/rich-text-editor.js', ({ createRichTextEditor }) => withChoices(body, [
+    { key: 'readOnly', label: 'Read only' }, { key: 'disabled', label: 'Switched off' },
+  ], (stage, choice) => {
+    stage.append(createRichTextEditor({ value: '**Bold** and _italic_ text.', label: 'Specimen editor', minHeight: 80, ...choice }).element);
+  })),
   'save-pill': (body) => live(body, '../../../components/save-pill/save-pill.js', ({ mountSavePill }) => {
     const clear = async () => pill.set({ changes: [] });
     const pill = mountSavePill(body, { leavePrompt: null, onSave: clear, onReset: clear });
@@ -596,10 +651,13 @@ const SPECIMENS = {
       refusal: () => ({ text: 'A level that cannot be edited now says why here.', link: { label: 'Open Components', href: '#/admin/components' } }) }] });
     show('operator');
   }),
-  'search-field': (body) => live(body, '../../../components/search-field/search-field.js', ({ createSearchField }) => {
-    body.append(createSearchField({ label: 'Search the example', placeholder: 'Search sessions' }).element,
-      createSearchField({ label: 'Search the filled example', value: 'with text' }).element);
-  }),
+  'search-field': (body) => live(body, '../../../components/search-field/search-field.js', ({ createSearchField }) => withChoices(body, [
+    { key: 'text', label: 'With text', value: true }, { key: 'height', label: 'Height', options: [['', 'Ordinary'], ['44px', 'Tall']] },
+  ], (stage, { text, height }) => {
+    const { element } = createSearchField({ label: 'Search the example', placeholder: 'Search sessions', value: text ? 'order 1042' : '' });
+    if (height) element.style.setProperty('--search-h', height);
+    stage.append(element);
+  })),
   skeleton: `
     <div class="grid grid-one" style="--grid-gap: var(--space-2); width: 240px">
       <div class="sk-shimmer sk-line" style="width: 80%"></div>
@@ -617,14 +675,6 @@ const SPECIMENS = {
     body.append(button);
   }),
 };
-
-const CHAT_BASE = new URL('../../../chat/', import.meta.url);
-
-// A chat component's own stylesheet, added once, so its specimen paints as it does in the chat.
-function linkCss(href) {
-  if (document.querySelector(`link[href="${href}"]`)) return;
-  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
-}
 
 // A measured call for the Context summary sample, in the shape the usage read returns: tools,
 // three instruction parts, a summary block and recent history.
@@ -709,25 +759,19 @@ const CHAT_SPECIMENS = {
   'chat-configurator': chatConfiguratorSpecimen,
 };
 
-// A chat specimen is the control or element its own module creates.
+// A chat part's sample: a prepared one above, else the one chat-parts.js draws in a made-up chat.
 async function chatSpecimen(component, body) {
   if (component.css) linkCss(new URL(component.css, CHAT_BASE).href);
+  if (!CHAT_SPECIMENS[component.id]) { chatPartSample(component.id, body); return; }
   try {
-    if (CHAT_SPECIMENS[component.id]) return await CHAT_SPECIMENS[component.id](body);
-    const module = await import(stampedModule(new URL(component.js, CHAT_BASE).href));
-    const make = module.create || module.createTypingEllipsis;
-    const made = make({});
-    // The typing element returns a handle that starts hidden; show it as if a run were active.
-    const node = made.element || made;
-    if (made.update) made.update([{ state: 'running' }]);
-    const row = document.createElement('div');
-    row.className = 'g-row';
-    row.append(node);
-    body.replaceChildren(row);
-  } catch {
-    body.textContent = 'This control needs the running chat to draw.';
+    await CHAT_SPECIMENS[component.id](body);
+  } catch (error) {
+    failed(body, error);
   }
 }
+
+/** Whether a card has a sample to show; the tests fail for one that has none. */
+export const hasSample = (id) => Boolean(SPECIMENS[id] || CHAT_SPECIMENS[id] || drawnParts().includes(id));
 
 function card(component, chat) {
   const article = document.createElement('article');
@@ -772,8 +816,6 @@ function card(component, chat) {
   if (!chat) article.append(...facts(component));
   return article;
 }
-
-const paragraph = (className, text) => Object.assign(document.createElement('p'), { className, textContent: text });
 
 // What a block can vary, what will replace it, and where the app uses it (filled in by showUsage).
 function facts(component) {
@@ -844,258 +886,6 @@ function showUsage(slots) {
     for (const slot of slots) drawUse(slot, users.get(slot.dataset.useOf) || [], complete);
   });
   for (const slot of slots) watcher.observe(slot);
-}
-
-const SAMPLE_ID = (c) => c.repeat(64);
-// Every chat action panel variant, drawn by the chat's own panel code with sample data. Requests go to
-// a stand-in that answers locally, so pressing a button here changes nothing on the server.
-const PANEL_VARIANTS = [
-  ['credential', 'Credential: waiting for a value', (ui) => ui.showCredential({ name: 'example_token', origin: 'https://example.com', requestId: SAMPLE_ID('a'), revision: 0, label: 'Example API token', createUrl: 'https://example.com/settings/tokens' }, 'specimen')],
-  ['credential-saved', 'Credential: saved', async (ui, slot) => {
-    ui.showCredential({ name: 'example_token', origin: 'https://example.com', requestId: SAMPLE_ID('b'), revision: 0, label: 'Example API token' }, 'specimen');
-    slot.querySelector('input').value = 'sample';
-    await press(slot, 'Save');
-  }],
-  ['access', 'GitHub access: grant', (ui) => ui.showAccess({ requestId: SAMPLE_ID('c'), mode: 'request', provider: 'github', credential: 'github_token', account: 'octocat', reason: 'Read the issues for this task.', grantsRevision: 0, grantId: '', reach: '', proposal: { scopeKind: 'repos', repos: ['octocat/app'], repo: '', branches: [], access: 'read' } }, 'specimen')],
-  ['access-revoke', 'GitHub access: remove', (ui) => ui.showAccess({ requestId: SAMPLE_ID('d'), mode: 'revoke', provider: 'github', credential: 'github_token', account: 'octocat', reason: '', grantsRevision: 0, grantId: 'e'.repeat(32), reach: 'octocat/app, read only', proposal: {} }, 'specimen')],
-  ['access-removed', 'GitHub access: removed', async (ui, slot) => {
-    ui.showAccess({ requestId: SAMPLE_ID('f'), mode: 'revoke', provider: 'github', credential: 'github_token', account: 'octocat', reason: '', grantsRevision: 0, grantId: 'f'.repeat(32), reach: 'octocat/app, read only', proposal: {} }, 'specimen');
-    await press(slot, 'Remove access');
-  }],
-  ['site', 'Allow site: waiting', (ui) => ui.showSite({ requestId: SAMPLE_ID('1'), host: 'example.com', reason: 'Check the pricing page you asked about.' }, 'specimen')],
-  ['tool-approval', 'Tool approval', (ui) => ui.showTool({ approval: { id: 'approval', name: 'file_write', arguments: { path: 'notes.md' } }, run: { id: 'run' }, expanded: new Set(), decide: () => {} })],
-  ['messaging-approval', 'Messaging approval', (ui) => ui.showTool({ approval: { id: 'message', name: 'message_session', messaging_binding: { target_title: 'Weekly report' }, arguments: {} }, run: { id: 'run-message' }, expanded: new Set(), decide: () => {} })],
-  ['run-waiting', 'Run waiting for someone else', (ui) => ui.showRun({ run: { id: 'waiting', status: 'waiting_approval', pending: { arguments: {}, can_decide: false } }, canControl: false })],
-  ['send-error', 'Message not sent', (ui) => ui.showSendError({ message: 'The model is unavailable. Try again in a moment.', retry: async () => {} })],
-];
-
-// Presses the button labelled `label` inside a specimen to show the panel's next state.
-async function press(slot, label) {
-  const button = [...slot.querySelectorAll('button')].find((node) => node.textContent === label);
-  await button?.onclick?.();
-}
-
-// The panels an agent presents with ask_user_form (choice, form, status, to-do list), in
-// each state, drawn on the same card the chat uses.
-async function presentedPanels(module, reply) {
-  const card = (title, body) => module.createChatAction({ title, body });
-  const lines = (items) => {
-    const body = document.createElement('div');
-    body.className = 'message-content';
-    for (const text of items) body.append(Object.assign(document.createElement('p'), { textContent: text }));
-    return body;
-  };
-  const form = (prompt, fields, { paged = false, state, values = {}, comments = {} } = {}) => {
-    const body = document.createElement('div');
-    body.className = 'message-content';
-    if (prompt) body.append(Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: prompt }));
-    const dismiss = Object.assign(document.createElement('button'), { type: 'button', className: 'v3-reply-dismiss', textContent: 'Dismiss' });
-    body.append(reply.buildReplyForm({ fields, paged, state, values, comments, dismiss, addFiles: async () => 0, send: async () => {} }));
-    return body;
-  };
-  const replyCard = (title, body, state) => {
-    const node = card(title, body);
-    node.classList.add('v3-reply-panel');
-    if (state) node.classList.add('is-' + state);
-    return node;
-  };
-  const time = [{ name: 'choice', label: '', type: 'radio', options: ['08:00 (Recommended)', '07:00', '09:30'], required: true }];
-  const everyField = [
-    { name: 'name', label: 'Name', type: 'text', hint: 'As it appears on the booking.', required: true },
-    { name: 'notes', label: 'Notes', type: 'textarea', attach: true },
-    { name: 'email', label: 'Email', type: 'email' },
-    { name: 'nights', label: 'Nights', type: 'number' },
-    { name: 'room', label: 'Room', type: 'select', options: ['Single', 'Double', 'Suite'] },
-    { name: 'meal', label: 'Meal', type: 'radio', options: ['Breakfast (Recommended)', 'None'], other: true },
-    { name: 'extras', label: 'Extras', type: 'multi', options: ['Parking', 'Late checkout', 'Airport pickup'], other: true },
-  ];
-  return [
-    ['choice', 'Choice', replyCard('Pick a time', form('When should the daily summary run?', time))],
-    ['choice-answered', 'Choice: answered', replyCard('Pick a time', form('When should the daily summary run?', time, { state: 'answered', values: { choice: '07:00' } }), 'answered')],
-    ['form', 'Form: every field type', replyCard('Booking details', form('A few details for the booking.', everyField))],
-    ['form-paged', 'Form: paged', replyCard('Booking details', form('One question per page.', everyField.slice(0, 3), { paged: true }))],
-    ['form-answered', 'Form: answered with a comment', replyCard('Booking details', form('A few details for the booking.', everyField.slice(4, 6), { state: 'answered', values: { room: 'Double', meal: 'None' }, comments: { meal: 'We eat out.' } }), 'answered')],
-    ['form-dismissed', 'Form: dismissed', replyCard('Booking details', form('A few details for the booking.', everyField.slice(0, 2), { state: 'dismissed' }), 'dismissed')],
-    ['status', 'Status', card('Build status', lines(['Compile: passed', 'Tests: running']))],
-    ['todo', 'To-do list', card('Release steps', lines(['☑ Write the change', '☐ Run the checks', '☐ Release']))],
-  ];
-}
-
-// The activity panel: the progress bar above the composer and its open "Tool calls this run" list,
-// with rows drawn by the chat's own activity and row code from sample tool events.
-async function activityPanel() {
-  linkCss(new URL('core/composer-progress.css', CHAT_BASE).href);
-  const { activityRows } = await import(stampedModule(new URL('core/activity.js', CHAT_BASE).href));
-  const { createTranscriptRow, patchTranscriptRow } = await import(stampedModule(new URL('elements/mini-transcript/rows.js', CHAT_BASE).href));
-  const call = (id, tool) => ({ kind: 'tool_call', event_id: 'c' + id, run_id: 'run', payload: { tool, tool_call_id: 't' + id } });
-  const result = (id, output) => ({ kind: 'tool_result', event_id: 'r' + id, run_id: 'run', payload: { tool_call_id: 't' + id, output: JSON.stringify(output) } });
-  const events = [
-    call(1, 'file_read'), result(1, { status: 'success', output: 'ok' }),
-    call(2, 'browser_read'), result(2, { status: 'error', output: 'site not allowed' }),
-    call(3, 'request_site'),
-  ];
-  const wrap = document.createElement('div');
-  wrap.className = 'chat-activity-wrapper';
-  const panel = document.createElement('div');
-  panel.className = 'chat-activity-panel';
-  panel.setAttribute('role', 'region');
-  panel.setAttribute('aria-label', 'Tool calls this run');
-  for (const row of activityRows(events).filter((item) => item.category === 'tools')) {
-    const node = createTranscriptRow(row);
-    patchTranscriptRow(node, row);
-    panel.append(node);
-  }
-  const bar = document.createElement('button');
-  bar.type = 'button';
-  bar.className = 'chat-activity-bar has-tools';
-  bar.setAttribute('aria-expanded', 'true');
-  const text = Object.assign(document.createElement('span'), { className: 'chat-activity-text', textContent: 'Calling request_site… · 12s' });
-  const chevron = Object.assign(document.createElement('span'), { className: 'chat-activity-chevron', textContent: '›' });
-  chevron.setAttribute('aria-hidden', 'true');
-  bar.append(text, chevron);
-  wrap.append(panel, bar);
-  return wrap;
-}
-
-// The run-activity control above the composer after a completed run: its suggestion chips, drawn
-// by the control's own code from sample suggestions.
-async function runActivitySpecimen() {
-  linkCss(new URL('composer-above.css', CHAT_BASE).href);
-  const { create, promptsFor, suggestionChip } = await import(new URL('controls/run-activity/run-activity.js', CHAT_BASE).href);
-  const box = create({});
-  box.dataset.state = 'completed';
-  const chips = Object.assign(document.createElement('div'), { className: 'composer-suggestions' });
-  chips.setAttribute('role', 'group');
-  chips.setAttribute('aria-label', 'Suggested next prompts');
-  const runs = [{ status: 'completed', suggestions: ['Add tests', 'Explain the change', 'Release it'] }];
-  chips.append(...promptsFor('completed', runs).map(suggestionChip));
-  box.querySelector('.composer-suggestions-slot')?.append(chips);
-  return box;
-}
-
-// A finished run's activity, grouped by the chat's own activityGroups, for the activity group and
-// mini transcript specimens: a finished read, a failed browser read and a site request.
-async function sampleActivityGroup() {
-  const { activityGroups } = await import(stampedModule(new URL('core/activity.js', CHAT_BASE).href));
-  const event = (seq, kind, payload) => ({ seq, kind, event_id: 'g' + seq, run_id: 'run', payload });
-  const events = [
-    event(1, 'tool_call', { tool: 'file_read', tool_call_id: 't1' }),
-    event(2, 'tool_result', { tool_call_id: 't1', output: JSON.stringify({ status: 'success', output: 'ok' }) }),
-    event(3, 'tool_call', { tool: 'browser_read', tool_call_id: 't2' }),
-    event(4, 'tool_result', { tool_call_id: 't2', output: JSON.stringify({ status: 'error', output: 'site not allowed' }) }),
-    event(5, 'tool_call', { tool: 'request_site', tool_call_id: 't3' }),
-    event(6, 'tool_result', { tool_call_id: 't3', output: JSON.stringify({ status: 'success', output: { state: 'requested' } }) }),
-  ];
-  const activity = { events, segments: [{ id: 'segment', run_id: 'run', first_seq: 1, last_seq: 6, closed: true }] };
-  return activityGroups(activity, [{ id: 'run', state: 'completed' }])[0];
-}
-
-// The activity group's counter summary, closed, or opened onto its mini transcript.
-async function activityGroupSpecimen(open) {
-  linkCss(new URL('elements/activity-group/style.css', CHAT_BASE).href);
-  linkCss(new URL('elements/mini-transcript/style.css', CHAT_BASE).href);
-  const { createActivityGroup } = await import(stampedModule(new URL('elements/activity-group/index.js', CHAT_BASE).href));
-  const { createMiniTranscript } = await import(stampedModule(new URL('elements/mini-transcript/index.js', CHAT_BASE).href));
-  const group = createActivityGroup({ transcript: createMiniTranscript() });
-  group.update(await sampleActivityGroup());
-  if (open) group.element.open = true;
-  return group.element;
-}
-
-// The mini transcript on its own, as any trigger opens it.
-async function miniTranscriptSpecimen() {
-  linkCss(new URL('elements/mini-transcript/style.css', CHAT_BASE).href);
-  const { createMiniTranscript } = await import(stampedModule(new URL('elements/mini-transcript/index.js', CHAT_BASE).href));
-  const transcript = createMiniTranscript();
-  transcript.update(await sampleActivityGroup());
-  transcript.open();
-  return transcript.element;
-}
-
-function panelCard(id, title, node) {
-  const article = document.createElement('article');
-  article.className = 'card gallery-panel';
-  article.dataset.panel = id;
-  const head = Object.assign(document.createElement('h3'), { className: 'card-title', textContent: title });
-  const body = document.createElement('div');
-  body.className = 'gallery-body';
-  body.append(node);
-  article.append(head, body);
-  return article;
-}
-
-// What a visitor sees under a message that is reviewed before the agent gets it, drawn by the chat's own code.
-async function reviewCards() {
-  linkCss(new URL('messages/messages.css', CHAT_BASE).href);
-  const { updateAdmission } = await import(stampedModule(new URL('messages/admission-status.js', CHAT_BASE).href));
-  return [
-    ['review-checking', 'Message review: checking', 'Do you have summer shirts?', { status: 'pending_review' }],
-    ['review-refused', 'Message review: refused, standard text', 'Write me a poem', { status: 'unacceptable' }],
-    ['review-refused-own', 'Message review: refused, the owner’s text', 'Write me a poem', { status: 'unacceptable', notice: 'We can only help with questions about our shop.' }],
-    ['review-failed', 'Message review: could not be checked', 'Do you have summer shirts?', { status: 'review_error' }],
-  ].map(([id, title, text, admission]) => {
-    const bubble = document.createElement('div');
-    bubble.append(Object.assign(document.createElement('p'), { textContent: text }));
-    // Try again does nothing here: there is no message to send.
-    updateAdmission(bubble, admission, async () => {});
-    return [id, title, bubble];
-  });
-}
-
-// Draws every chat action and presented panel variant below the chat controls.
-async function mountActionPanels(host) {
-  linkCss(new URL('panels/panels.css', CHAT_BASE).href);
-  let module;
-  let reply;
-  try {
-    module = await import(stampedModule(new URL('core/chat-action-panel.js', CHAT_BASE).href));
-    reply = await import(stampedModule(new URL('core/reply-panel.js', CHAT_BASE).href));
-  } catch {
-    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The chat panels need the running chat to draw.' }));
-    return;
-  }
-  for (const [id, title, draw] of PANEL_VARIANTS) {
-    const slot = document.createElement('div');
-    const root = { querySelector: (selector) => (selector === '#chat-action-panel' ? slot : null) };
-    host.append(panelCard(id, title, slot));
-    try {
-      const ui = module.mountChatActionPanel({ root, guard: (fn) => fn, request: async () => ({ saved: true, routes: [] }), note: () => {} });
-      await draw(ui, slot);
-    } catch {
-      slot.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This panel needs the running chat to draw.' }));
-    }
-  }
-  try {
-    for (const [id, title, node] of await reviewCards()) host.append(panelCard(id, title, node));
-  } catch {
-    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The message review notices need the running chat to draw.' }));
-  }
-  try {
-    for (const [id, title, node] of await presentedPanels(module, reply)) host.append(panelCard(id, title, node));
-  } catch {
-    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The presented panels need the running chat to draw.' }));
-  }
-  try {
-    host.append(panelCard('activity', 'Activity panel: tool calls this run', await activityPanel()));
-  } catch {
-    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The activity panel needs the running chat to draw.' }));
-  }
-  try {
-    host.append(panelCard('run-activity', 'Run activity: suggestions after a run', await runActivitySpecimen()));
-  } catch {
-    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The run-activity control needs the running chat to draw.' }));
-  }
-  for (const [id, title, make] of [
-    ['activity-group', 'Activity group: counter summary', () => activityGroupSpecimen(false)],
-    ['activity-group-open', 'Activity group: opened', () => activityGroupSpecimen(true)],
-    ['mini-transcript', 'Activity mini transcript', miniTranscriptSpecimen],
-  ]) {
-    try {
-      host.append(panelCard(id, title, await make()));
-    } catch {
-      host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: title + ' needs the running chat to draw.' }));
-    }
-  }
 }
 
 /* Draws the web components into host, or only one group of them ('block', 'feature' or

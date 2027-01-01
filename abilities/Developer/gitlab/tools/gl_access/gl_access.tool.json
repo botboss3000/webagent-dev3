@@ -31,9 +31,7 @@
     ],
     "additionalProperties": false
   },
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "usage_hint": "Send action, plus origin only for a self-hosted instance.",
   "hints": {
     "arguments": {

@@ -177,6 +177,37 @@ class HeartbeatTests(unittest.TestCase):
                     scan.main()
 
 
+class SaveImageTests(unittest.TestCase):
+    """#749: the scan's image save keeps to a disk pace, and a failed or stuck save ends the scan."""
+
+    def save(self, folder, script, **extra):
+        target, real = Path(folder) / "image.tar", scan.subprocess.Popen
+
+        def docker(argv, **options):
+            # The script runs in place of docker: the test container starts no program from its temporary folder.
+            self.assertEqual(["docker", "save", "sha256:image"], argv)
+            return real(["sh", "-c", script], **options)
+        began = time.monotonic()
+        with patch.object(scan.subprocess, "Popen", docker):
+            scan.save_image("sha256:image", target, **extra)
+        return target, time.monotonic() - began
+
+    def test_every_byte_arrives_at_the_pace(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target, took = self.save(folder, "head -c 1000000 /dev/zero | tr '\\0' x", pace=2_000_000, piece=100_000)
+            self.assertEqual(b"x" * 1_000_000, target.read_bytes())
+            self.assertGreater(took, 0.45)
+
+    def test_a_failed_save_says_why(self):
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(scan.subprocess.CalledProcessError) as raised:
+            self.save(folder, "echo no such image >&2; exit 1")
+        self.assertIn("no such image", raised.exception.stderr)
+
+    def test_a_stuck_save_is_ended(self):
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(scan.subprocess.CalledProcessError):
+            self.save(folder, "exec sleep 20", timeout=0.3)
+
+
 class ScanTests(unittest.TestCase):
     def test_latest_lists_critical_first_and_counts_rows_beyond_the_cap(self):
         """A full scan with 300 fixable rows: latest.json stays readable, the report folder keeps all."""
@@ -191,14 +222,13 @@ class ScanTests(unittest.TestCase):
                                     "FixedVersion": "2", "Severity": "CRITICAL"})
 
             def run(argv, **_):
-                if argv[:2] == ["docker", "save"]:
-                    Path(argv[-1]).write_bytes(b"")
                 return str(release / "abilities") if "Mounts" in " ".join(argv) else "sha256:image"
 
             def trivy(args, out, _mounts):
                 api = "/in/api.tar" in args and "json" in args
                 Path(out).write_text(json.dumps({"Results": [{"Vulnerabilities": vulnerabilities}]} if api else {}))
             with patch.object(scan, "ROOT", root), patch.object(scan, "run", run), patch.object(scan, "trivy", trivy), \
+                    patch.object(scan, "save_image", lambda image, path: path.write_bytes(b"")), \
                     patch.object(scan, "optional_images", dict), patch.object(scan.sys, "argv", ["scan"]):
                 self.assertEqual(scan.main(), 0)
             latest = json.loads((root / "latest.json").read_text())

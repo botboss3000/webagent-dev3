@@ -126,7 +126,7 @@
 {"id": "t129", "kind": "tool", "query": "pause the daily automation", "expect": ["pause_automation"]}
 {"id": "t130", "kind": "tool", "query": "run the automation now", "expect": ["run_automation_now"]}
 {"id": "t131", "kind": "tool", "query": "cancel the scheduled task", "expect": ["cancel_automation"]}
-{"id": "t132", "kind": "tool", "query": "change my display name", "expect": ["change_user_setting", "find_setting"]}
+{"id": "t132", "kind": "tool", "query": "change my display name", "expect": ["change_account", "change_user_setting", "find_setting"]}
 {"id": "t133", "kind": "tool", "query": "which setting turns on dark mode", "expect": ["find_setting"]}
 {"id": "t134", "kind": "tool", "query": "change an app setting for everyone", "expect": ["change_app_setting", "find_setting"]}
 {"id": "t135", "kind": "tool", "query": "set this agent's temperature", "expect": ["change_agent_setting", "find_setting"]}
@@ -161,6 +161,9 @@
 {"id": "t166", "kind": "tool", "query": "file_edit", "expect": ["file_edit"]}
 {"id": "t167", "kind": "tool", "query": "use browser_read", "expect": ["browser_read"]}
 {"id": "t168", "kind": "tool", "query": "load web search", "expect": ["web_search"]}
+{"id": "t169", "kind": "tool", "query": "how much have I used this month", "expect": ["read_account"]}
+{"id": "t170", "kind": "tool", "query": "disconnect the outside agent from my account", "expect": ["end_account_access", "read_account"]}
+{"id": "t171", "kind": "tool", "query": "switch this chat to a cheaper model", "expect": ["change_model", "list_models"]}
 {"id": "s1", "kind": "skill", "query": "compare UI options with screenshots", "expect": ["ui_proposals"]}
 {"id": "s2", "kind": "skill", "query": "make three design variants", "expect": ["ui_proposals"]}
 {"id": "s3", "kind": "skill", "query": "add a button", "expect": ["ui_controls"]}

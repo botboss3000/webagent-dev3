@@ -6,6 +6,7 @@ import { buildContextChart } from './context-chart.js';
 import { contextView } from './context-bars.js';
 import { buildAdministratorControls } from './administrator.js';
 import { buildBrowserSites } from './browser-sites.js';
+import { buildBrowserNeeds } from './browser-needs.js';
 import { buildOwnLevels } from './own-levels.js';
 import { buildMcpControls } from './mcp.js';
 import { buildShopControls } from './shop.js';
@@ -416,6 +417,9 @@ export async function renderAbilities(host, send, options) {
     if (ability.id !== 'web_search') tools.append(...settings);
     // Every user sees their own saved sign-ins, whoever manages the agent.
     if (ability.id === 'browser_control') tools.append(buildBrowserSites({ request }));
+    if (ability.id === 'browser_control' && canManage) {
+      tools.append(buildBrowserNeeds({ data, agentId, canEdit: levelId === 'operator', helpersRow: () => settings.find(row => row.dataset.draftKey === 'setting/browser_control/helper_sites') }));
+    }
     // Own-browser permissions, once the agent may use the person's own browser (Own or Both).
     if (ability.id === 'browser_control') {
       tools.append(buildOwnLevels({ data, levelId, canEdit: canManage, request, scope, status }));

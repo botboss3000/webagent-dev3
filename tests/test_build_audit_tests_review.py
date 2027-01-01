@@ -6,6 +6,8 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The broker's first test run has no app files (abilities included); these tests run in its second run.
+ADMINISTRATOR_PACK = (ROOT / "abilities/Administrator").is_dir()
 CRITERIA = [{"id": "guide", "text": "Write the guide"}]
 
 
@@ -22,6 +24,7 @@ def finding(**extra):
             "user_input_needed": False, **extra}
 
 
+@unittest.skipUnless(ADMINISTRATOR_PACK, "needs the Administrator pack")
 class TestsReviewTests(unittest.TestCase):
     RUNNERS = (("prebuild_audit", "prebuild_audit_verdict"),)
 
@@ -69,6 +72,45 @@ class TestsReviewTests(unittest.TestCase):
             self.assertIn("tests", items["required"])
             self.assertEqual(items["properties"]["tests"]["properties"]["coverage"]["enum"],
                              ["adequate", "weak", "missing", "not needed"])
+
+    def test_docs_faults_older_faults_and_known_issues_are_checked_and_passed_on(self):
+        tests = {"coverage": "not needed", "missing_cases": []}
+        known = {"entry": 7, "relation": "seen again", "note": " the same refusal "}
+        ask = lambda *extras: run(*self.RUNNERS[0], [finding(**{
+            "verdict": "partly", "harm": "none", "tests": tests, "required_change": "In docs/a.md, name the limit",
+            **extra}) for extra in extras], verdict="revise")["output"]
+        kept = ask({"docs": "false page", "existing": True, "known_issues": [known]})["findings"][0]
+        self.assertEqual((kept["docs"], kept["existing"]), ("false page", True))
+        self.assertEqual(kept["known_issues"], [{**known, "note": "the same refusal"}])
+        plain = ask({"existing": False, "known_issues": []})["findings"][0]
+        self.assertFalse({"docs", "existing", "known_issues"} & set(plain))
+        for extra, said in (({"docs": "old"}, "docs must be one of"), ({"existing": "yes"}, "must be a boolean"),
+                            ({"docs": "incomplete", "required_change": "Fix src/a.rs"}, "starts with the page"),
+                            ({"existing": True, "verdict": "out of scope"}, "so the broker can file it"),
+                            ({"existing": True, "required_change": ""}, "so the broker can file it"),
+                            ({"known_issues": [{**known, "relation": "same"}]}, "relation must be one of"),
+                            ({"known_issues": [{**known, "entry": 0}]}, "number in the issue tracker"),
+                            ({"known_issues": [{"entry": 7}]}, "exactly entry, relation and note")):
+            self.assertIn(said, ask(extra)["error"])
+        self.assertIn("at most 3", ask(*({"known_issues": [{**known, "entry": n}]} for n in range(1, 5)))["error"])
+
+    def test_the_broker_accepts_what_the_tool_returns(self):
+        sys.path.insert(0, str(ROOT / "build-service"))
+        try:
+            import audit
+        finally:
+            sys.path.remove(str(ROOT / "build-service"))
+        schema = json.loads((ROOT / "abilities/Administrator/prebuild_audit/tools/prebuild_audit_verdict"
+                             / "prebuild_audit_verdict.tool.json").read_text())
+        fields = schema["parameters"]["properties"]["findings"]["items"]["properties"]
+        self.assertEqual(tuple(fields["docs"]["enum"]), audit.DOCS_FAULTS)
+        self.assertEqual(fields["known_issues"]["items"]["properties"]["relation"]["enum"], list(audit.ISSUE_RELATIONS))
+        self.assertEqual(fields["known_issues"]["maxItems"], audit.MAX_KNOWN_ISSUES)
+        sent = finding(verdict="partly", required_change="In docs/a.md, name the limit", harm="none", docs="incomplete",
+                       existing=True, known_issues=[{"entry": 7, "relation": "related", "note": "same page"}],
+                       tests={"coverage": "not needed", "missing_cases": []})
+        row = run(*self.RUNNERS[0], [sent], verdict="revise")["output"]["findings"]
+        self.assertEqual(audit._validate_findings(row, CRITERIA)[0]["known_issues"], sent["known_issues"])
 
 
 if __name__ == "__main__":

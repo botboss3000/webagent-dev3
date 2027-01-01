@@ -172,7 +172,7 @@ pub(crate) mod native_schema_file_tests {
             if schema["parameters"]["properties"]["_action"].is_null() {
                 continue;
             }
-            let protected = definition.critical || definition.duplicate_protection.is_some();
+            let protected = definition.ledgered || definition.duplicate_protection.is_some();
             let args = serde_json::json!({"_action":{"id":"agree-1"}});
             let checked = webagent_engine::tools::arguments::for_schema(protected, &args);
             assert!(

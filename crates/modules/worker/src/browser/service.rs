@@ -15,7 +15,8 @@
 use super::egress::Guard;
 use super::rules::{
     canonical_id, hash_allowed, origin_of, truthy, validate_args, validate_path, validate_trusted,
-    validate_url, Pages, Preview, Scope, Site, Sites, Trusted, APP_SIGNED_OUT, PAGE_BLOCKED,
+    validate_url, Pages, Preview, Scope, Site, Sites, Trusted, ANY_SITE, APP_SIGNED_OUT,
+    PAGE_BLOCKED,
 };
 use super::url::{parse_qsl, quote, urlsplit, urlunsplit};
 use super::webdriver::{self as wd, Driver, Element, Factory, Launch};
@@ -229,6 +230,12 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
         .map_or((Vec::new(), Vec::new()), |sites| {
             (sites.allow.clone(), sites.block.clone())
         });
+    let (any, allow): (Vec<String>, Vec<String>) =
+        allow.into_iter().partition(|site| site == ANY_SITE);
+    if !any.is_empty() {
+        return json!({"status":"success","signed_in":false,"unrestricted":true,"allowed":allow,"blocked":block,
+            "output":"This agent may open any public website except the blocked ones; this app's own address only when it is in allowed"});
+    }
     let output = if allow.is_empty() {
         "This agent has no allowed sites; ask the user with request_site if that tool is on"
             .to_owned()
@@ -704,12 +711,22 @@ impl Service {
             Fault::Rejected(message) => Fault::Blocked(message),
             fault => fault,
         })?;
-        if parsed.path == "/app"
-            && !hash_allowed(&parsed.fragment, &parse_qsl(&parsed.query), &state.pages)
-        {
+        let app = parsed.path == "/app" || parsed.path.starts_with("/agent/");
+        // An address without a `#` part does not say which page is drawn: at computer width a
+        // chat's own address shows All sessions beside the chat. The shell's own mark does.
+        let shown = if app && parsed.fragment.is_empty() && !state.pages.persona {
+            let route = wd::execute(state.driver(), scripts::ROUTE, Vec::new()).await?;
+            route
+                .as_str()
+                .ok_or_else(|| Fault::rejected("Invalid app route"))?
+                .to_owned()
+        } else {
+            parsed.fragment.clone()
+        };
+        if app && !hash_allowed(&shown, &parse_qsl(&parsed.query), &state.pages) {
             return Err(Fault::Blocked(format!(
                 "{PAGE_BLOCKED} (#{}): this browser shows only the page its address names, or the chat (tab=chat at screen_size phone); config/browser/browser-pages.json lists the pages that do",
-                parsed.fragment.trim_start_matches('/')
+                shown.trim_start_matches('/')
             )));
         }
         Ok(route)
@@ -1076,7 +1093,7 @@ impl Service {
     ) -> Result<String, Fault> {
         let entry = secrets.get(name).ok_or_else(|| {
             Fault::rejected(
-                "That vault entry is unavailable; ask the user to save it with request_credential first",
+                "That vault entry is unavailable. If available, use a tool for the user to provide this credential securely; never ask for it in the chat.",
             )
         })?;
         if origin_of(&wd::current_url(state.driver()).await?) != entry.origin {
@@ -1664,6 +1681,8 @@ impl Service {
                     {
                         result.extend(ready);
                     }
+                    // The app has drawn its page by now, which the check above may have missed.
+                    self.safe_url(state).await?;
                 }
                 result
             }

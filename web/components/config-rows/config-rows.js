@@ -149,6 +149,12 @@ export function createSelectRow(list, {title, hint, tip, hover = true, options =
     setDisabled: off => { select.setDisabled(off); if (pair) { light.disabled = off; dark.disabled = off; } }};
 }
 
+/** A row around a control the caller makes, for a setting no other row draws. `slot` takes the control. */
+export function createControlRow(list, {title, hint, tip, hover = true} = {}) {
+  const {row, control} = shell(list, {title, hint, tip, hover});
+  return {row, slot: control};
+}
+
 /** A one-line text row; saves when the field is left, or 700 ms after typing stops. short draws
  *  the field at the narrow width a number takes, for a short value. */
 export function createTextRow(list, {title, hint, tip, value = '', placeholder = '', maxLength, disabled = false,

@@ -78,7 +78,7 @@ async fn read(response: Response) -> (StatusCode, Value) {
 #[tokio::test]
 async fn nothing_opens_while_the_switch_is_off_or_there_is_no_public_address() {
     let site = Site::new().await;
-    let path = "a/helper/mcp".to_owned();
+    let path = "agent/helper/mcp".to_owned();
     for switched_off in [false, true] {
         site.fixture.app_switch(!switched_off, 20);
         let door = Door {
@@ -117,12 +117,12 @@ async fn the_documents_lead_to_the_sign_in_and_name_no_agent() {
     assert_eq!(body["client_id_metadata_document_supported"], true);
 
     for (path, resource) in [
-        ("a/helper/mcp".to_owned(), RESOURCE.to_owned()),
+        ("agent/helper/mcp".to_owned(), RESOURCE.to_owned()),
         ("mcp".into(), "https://app.example/mcp".into()),
         // An agent that does not exist is answered like one that does.
         (
-            "a/no-such-agent/a2a".into(),
-            "https://app.example/a/no-such-agent/a2a".into(),
+            "agent/no-such-agent/a2a".into(),
+            "https://app.example/agent/no-such-agent/a2a".into(),
         ),
     ] {
         let (status, body) = read(door.resource_document(&path).unwrap()).await;
@@ -133,7 +133,12 @@ async fn the_documents_lead_to_the_sign_in_and_name_no_agent() {
                 "scopes_supported":["agent"],"bearer_methods_supported":["header"]})
         );
     }
-    for path in ["a/x", "a/x/other", "api/v3/sessions", "a/x/mcp-tools"] {
+    for path in [
+        "agent/x",
+        "agent/x/other",
+        "api/v3/sessions",
+        "agent/x/mcp-tools",
+    ] {
         let answer = door.resource_document(path).unwrap();
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{path}");
     }
@@ -167,7 +172,7 @@ async fn an_app_registers_connects_renews_and_leaves() {
         ("resource", RESOURCE),
     ];
     let mut other_way = collect;
-    other_way[5].1 = "https://app.example/a/helper/a2a";
+    other_way[5].1 = "https://app.example/agent/helper/a2a";
     let (status, body) = site.token(&other_way).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "invalid_target");

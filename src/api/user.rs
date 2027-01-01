@@ -1678,9 +1678,9 @@ async fn component_answer(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    crate::api::panel_answer::answer(app, sid, cid, body)
-        .await
-        .into_response()
+    crate::api::message_admission::secret_response(
+        crate::api::panel_answer::answer(app, sid, cid, body).await,
+    )
 }
 /// An agent operator approves or denies raising the agent's compaction trigger after a
 /// context error; read access to the conversation suffices, operator authority is checked.

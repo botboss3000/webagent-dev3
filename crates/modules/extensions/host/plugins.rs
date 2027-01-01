@@ -193,6 +193,17 @@ async fn run(plugin: &RequestsPlugin, id: &str, host: &Host<'_>, context: &Value
                 .await
                 .map_err(|error| anyhow!(error))
         }
+        "widget_control" => {
+            let call = webagent_widget_control::Call {
+                tool: host.call.name,
+                arguments: host.call.args,
+                request_id: host.request_id,
+                now_ms,
+            };
+            webagent_widget_control::call(&Linked(host), call)
+                .await
+                .map_err(|error| anyhow!(error))
+        }
         _ => spawn(plugin, host, context).await,
     }
 }
@@ -202,6 +213,22 @@ struct Linked<'a, 'b>(&'a Host<'b>);
 
 #[cfg(feature = "stable-abilities")]
 impl webagent_agent_management::Host for Linked<'_, '_> {
+    fn request(
+        &self,
+        name: &str,
+        params: Value,
+        body: Value,
+    ) -> impl std::future::Future<Output = Result<Value, String>> + Send {
+        self.0.answer(Request {
+            name: name.to_owned(),
+            params,
+            body,
+        })
+    }
+}
+
+#[cfg(feature = "stable-abilities")]
+impl webagent_widget_control::Host for Linked<'_, '_> {
     fn request(
         &self,
         name: &str,
@@ -260,6 +287,47 @@ async fn bounded_text(mut response: reqwest::Response) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The ability whose host requests are bound to the current chat's agent.
+const WIDGET_CONTROL: &str = "widget_control";
+/// Most of a checked page's HTML given back to Widget Control.
+const MAX_SITE_BODY: usize = 512 * 1024;
+
+/// Widget Control `widget_verify`: one GET of a public https page (`body.url`) through the
+/// public-address guard, no redirect followed. Gives back the status, the redirect target, the
+/// Content-Security-Policy headers and the start of the HTML; never sends a cookie or a key.
+async fn site_check(body: &Value) -> Result<Value> {
+    let url = body["url"].as_str().unwrap_or("");
+    let url = reqwest::Url::parse(url)
+        .map_err(|_| anyhow!("invalid_arguments: url must be an https address"))?;
+    if url.scheme() != "https" || url.username() != "" || url.password().is_some() {
+        bail!("invalid_arguments: url must be a plain https address");
+    }
+    let (answer, headers) = webagent_web_egress::send_keeping_headers(
+        &url,
+        webagent_web_egress::HeaderMap::new(),
+        None,
+        std::time::Duration::from_secs(15),
+        MAX_SITE_BODY,
+    )
+    .await
+    .map_err(|failure| anyhow!("site_unreachable: {failure}"))?;
+    let header = |name: &str| -> Vec<String> {
+        headers
+            .get_all(name)
+            .iter()
+            .filter_map(|value| value.to_str().ok().map(str::to_owned))
+            .collect()
+    };
+    Ok(json!({
+        "status": answer.status,
+        "location": header("location").into_iter().next(),
+        "content_security_policy": header("content-security-policy"),
+        "content_security_policy_report_only": header("content-security-policy-report-only"),
+        "html": String::from_utf8_lossy(&answer.body),
+        "truncated": answer.body.len() >= MAX_SITE_BODY,
+    }))
+}
+
 /// Answers one call's host requests.
 struct Host<'a> {
     call: &'a Call<'a>,
@@ -271,11 +339,33 @@ struct Host<'a> {
 }
 
 impl Host<'_> {
-    async fn answer(&self, request: Request) -> Result<Value, String> {
+    async fn answer(&self, mut request: Request) -> Result<Value, String> {
         let kind = self
             .declared
             .kind(&request.name)
             .map_err(|error| error.to_string())?;
+        // Widget Control acts only on the agent of the current chat: whatever agent the plugin
+        // names, the app puts this session's agent in its place.
+        if self.ability == WIDGET_CONTROL {
+            let agent = crate::session_agent_id(self.call.app, self.call.sid)
+                .await
+                .map_err(|error| format!("{error:#}"))?;
+            match &mut request.params {
+                Value::Object(params) if params.contains_key("agent_id") => {
+                    params.insert("agent_id".into(), json!(agent));
+                }
+                _ => {}
+            }
+        }
+        for part in [&mut request.params, &mut request.body] {
+            if let Some(wanted) = part["agent_id"].as_str() {
+                let (app, sid) = (self.call.app, Some(self.call.sid));
+                let id = tools::core_agent_management::agent_named(app, sid, wanted)
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                part["agent_id"] = json!(id);
+            }
+        }
         let result = match kind {
             Kind::Route(method, template) => {
                 // manage_session reaches only sessions in the agent's session scope.
@@ -297,11 +387,10 @@ impl Host<'_> {
                 let path =
                     requests::path(template, &request.params).map_err(|error| error.to_string())?;
                 let body = object(request.body)?;
-                let answer =
-                    tools::core_agent_management::request(self.call.app, method, path, body).await;
-                match answer {
-                    Ok(list) if request.name == "agents.list" => self.agents_in_reach(list).await,
-                    answer => answer,
+                if request.name == "agents.list" {
+                    self.agents(method, path, &body).await
+                } else {
+                    tools::core_agent_management::request(self.call.app, method, path, body).await
                 }
             }
             Kind::Skills(action) => self.skills(action, &request.params, &request.body).await,
@@ -312,6 +401,7 @@ impl Host<'_> {
             Kind::ProviderRequest => self.provider_request(&request.params, &request.body).await,
             Kind::Review(action) => Ok(self.review(action, &request.params, &request.body).await),
             Kind::TestLogin => Ok(self.test_login(&request.body).await),
+            Kind::SiteCheck => site_check(&request.body).await,
         };
         result.map_err(|error| format!("{error:#}"))
     }
@@ -347,26 +437,14 @@ impl Host<'_> {
         }
     }
 
-    /// The agents of an `agents.list` answer whose owners are within this agent's reach.
-    async fn agents_in_reach(&self, mut list: Value) -> Result<Value> {
-        let host = tools::native_host::Host(self.call.app);
-        let sid = self.call.sid;
-        // Why an agent was stopped is for people on its page, never for another agent.
-        if let Some(answer) = list.as_object_mut() {
-            answer.remove("stopped");
+    /// The person's agents within this agent's reach, those with every word of `find` when given.
+    async fn agents(&self, method: &str, path: String, body: &Value) -> Result<Value> {
+        let (app, sid) = (self.call.app, self.call.sid);
+        let list = tools::core_agent_management::request(app, method, path, json!({})).await?;
+        let mut list = tools::core_agent_management::agents_in_reach(app, sid, list).await?;
+        if let (Some(agents), Some(find)) = (list["agents"].as_array_mut(), body["find"].as_str()) {
+            tools::native::agents_called::keep(agents, find);
         }
-        let reach = orchestration::reach(&host, sid).await?;
-        if reach.all() {
-            return Ok(list);
-        }
-        let mut kept = Vec::new();
-        for agent in list["agents"].as_array().cloned().unwrap_or_default() {
-            let id = agent["id"].as_str().unwrap_or("");
-            if tools::native::agent_owner_in_reach(&host, &reach, id).await? {
-                kept.push(agent);
-            }
-        }
-        list["agents"] = Value::Array(kept);
         Ok(list)
     }
 
@@ -897,7 +975,7 @@ mod tests {
         let other_bobs = chat_with(&view, &p.bobs).await;
         let on_own = chat_with(&view, &p.own).await;
         let declared = Declaration::parse(
-            &json!({"requests": ["sessions.read", "agents.list", "agents.create"]}),
+            &json!({"requests": ["sessions.read", "agents.list", "agents.create", "agents.abilities.read"]}),
         )
         .unwrap();
         let args = json!({});
@@ -939,6 +1017,33 @@ mod tests {
         for hidden in [p.own.as_str(), p.carols.as_str(), "shared_default"] {
             assert!(!ids.contains(&hidden), "{hidden}: {listed}");
         }
+        // A short name finds the agent, but not one outside the reach.
+        let short = |id: &str| {
+            let (pool, id) = (app.store.app_pool.clone(), id.to_owned());
+            async move {
+                let name = webagent_storage::agent_short_names::ensure(&pool, &id, "Any").await;
+                name.unwrap()
+            }
+        };
+        let named = |wanted: String| {
+            let (view, sid) = (view.clone(), on_bobs.clone());
+            async move { tools::core_agent_management::agent_named(&view, Some(&sid), &wanted).await }
+        };
+        assert_eq!(named(short(&p.bobs).await).await.unwrap(), p.bobs);
+        let own = short(&p.own).await;
+        assert!(named(own.clone()).await.is_err());
+        let params = json!({"agent_id": own});
+        let refused = host
+            .answer(request("agents.abilities.read", params, Value::Null))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("No agent here"), "{refused}");
+        let none = json!({"find": "no-such-words"});
+        let found = host
+            .answer(request("agents.list", Value::Null, none))
+            .await
+            .unwrap();
+        assert_eq!(found["agents"], json!([]));
         let read = host
             .answer(request(
                 "sessions.read",

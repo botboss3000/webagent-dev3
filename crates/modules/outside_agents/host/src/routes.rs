@@ -327,7 +327,6 @@ pub fn public_router() -> Router<App> {
         .route("/oauth/revoke", post(revoke_token))
         .route("/oauth/authorize", get(consent::page))
         .route("/api/v3/oauth/consent/preview", post(consent::preview))
-        .route("/api/v3/oauth/consent/agents", post(crate::find::agents))
         .route("/api/v3/oauth/consent/icon", post(crate::icon::icon))
         .route(
             "/api/v3/agent-names/{name}",

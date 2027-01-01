@@ -233,6 +233,50 @@ pub struct Catalog<H: Host> {
     version: String,
 }
 
+/// The shared test fixture's loaded catalog. A run step loads the catalog again when no release is
+/// published, as in every test; reading and checking all abilities each time was most of the work
+/// of the runtime tests. A catalog in any other folder is still read afresh on every load.
+#[cfg(feature = "test-support")]
+pub mod kept_fixture {
+    use super::{Ability, BTreeMap, BTreeSet, Path, PathBuf, Value};
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+    pub(super) type Key = (Option<String>, BTreeSet<String>);
+
+    #[derive(Clone)]
+    pub(super) struct Parts {
+        pub native_schemas: Arc<Vec<Value>>,
+        pub abilities: Arc<Vec<Ability>>,
+        pub plugin_tools: Arc<BTreeMap<String, Vec<usize>>>,
+        pub version: String,
+    }
+
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    static KEPT: Mutex<BTreeMap<Key, Parts>> = Mutex::new(BTreeMap::new());
+
+    /// Names the one folder whose files no test changes.
+    pub fn set(root: &Path) {
+        ROOT.get_or_init(|| root.to_owned());
+    }
+
+    pub(super) fn is_fixture(root: &Path) -> bool {
+        ROOT.get().is_some_and(|fixture| fixture == root)
+    }
+
+    pub(super) fn get(key: &Key) -> Option<Parts> {
+        KEPT.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+    }
+
+    pub(super) fn put(key: Key, parts: Parts) {
+        KEPT.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, parts);
+    }
+}
+
 fn optional_setting_value_valid(declaration: &Value, value: &Value) -> bool {
     match declaration["type"].as_str() {
         Some("boolean") => value.is_boolean(),
@@ -671,12 +715,54 @@ impl<H: Host> Catalog<H> {
     }
 
     fn load_mode(root: &Path, withdraw_missing: bool, publication: bool) -> Result<Self> {
-        Self::load_mode_with_optimization(
-            root,
-            withdraw_missing,
-            publication,
-            H::optimization_declaration()?,
-        )
+        let optimization = H::optimization_declaration()?;
+        #[cfg(feature = "test-support")]
+        if !publication && kept_fixture::is_fixture(root) {
+            return Self::load_fixture(root, withdraw_missing, optimization);
+        }
+        Self::load_mode_with_optimization(root, withdraw_missing, publication, optimization)
+    }
+
+    /// [`Self::load_mode`] of the test fixture that no test edits: loaded once for each state of
+    /// what a load reads besides the folder (the optimization package and the live tool names).
+    #[cfg(feature = "test-support")]
+    fn load_fixture(
+        root: &Path,
+        withdraw_missing: bool,
+        optimization: Option<(String, Value)>,
+    ) -> Result<Self> {
+        let live = || H::live_tool_names().into_iter().collect::<BTreeSet<_>>();
+        let generation = optimization
+            .as_ref()
+            .map(|(generation, _)| generation.clone());
+        let key = (generation.clone(), live());
+        if let Some(parts) = kept_fixture::get(&key) {
+            return Ok(Self {
+                host: std::marker::PhantomData,
+                optimization_generation: generation,
+                root: root.to_owned(),
+                published: false,
+                native_schemas: parts.native_schemas,
+                abilities: parts.abilities,
+                plugin_tools: parts.plugin_tools,
+                version: parts.version,
+            });
+        }
+        let loaded =
+            Self::load_mode_with_optimization(root, withdraw_missing, false, optimization)?;
+        // Another test may have changed the live names during the load: then keep nothing.
+        if live() == key.1 {
+            kept_fixture::put(
+                key,
+                kept_fixture::Parts {
+                    native_schemas: loaded.native_schemas.clone(),
+                    abilities: loaded.abilities.clone(),
+                    plugin_tools: loaded.plugin_tools.clone(),
+                    version: loaded.version.clone(),
+                },
+            );
+        }
+        Ok(loaded)
     }
     pub(crate) fn load_mode_with_optimization(
         root: &Path,
@@ -1918,6 +2004,7 @@ impl<H: Host> Catalog<H> {
             "kind":ability.kind,"readiness":ability.readiness,"config":ability.config,
             "skill_summary":ability.skill_summary,"migration_note":ability.migration_note,
             "role_access":crate::ability_access::registry().abilities.get(&ability.id).and_then(|access| access.role_access.clone()),
+            "agent_access":crate::ability_access::registry().abilities.get(&ability.id).and_then(|access| access.agent_access.clone()),
             "owner_tier":crate::ability_access::registry().abilities.get(&ability.id).map(|access| access.owner_tier.clone()).unwrap_or_else(|| if ability.id == webagent_access::BUILT_IN_ABILITY { vec![crate::ability_access::BUILT_IN_TIER.to_owned()] } else { Vec::new() }),
             "icon":ability.icon,"color":ability.color,"tools":tools,
             "has_skill":Self::core_skill(ability).is_some(),

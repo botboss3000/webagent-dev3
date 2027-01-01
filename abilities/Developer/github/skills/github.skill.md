@@ -8,11 +8,10 @@ token: the app adds it to requests, and the data below is all you get.
 Call `gh_access` action `connect` first in every GitHub task. It verifies the token and
 returns the account, token kind and the grants the user has given.
 
-- An error with `next: "request_credential"` means no token is saved. Call
-  `request_credential` with name `github`, origin `https://api.github.com`, label
-  "GitHub token" and create_url `https://github.com/settings/personal-access-tokens/new`.
-  Tell the user a fine-grained token is preferred and should be limited to the
-  repositories they will grant. Never ask for the token in chat.
+- With no usable token saved, `connect` opens the credential box in the chat itself, with a
+  link to GitHub's fine-grained token page (Contents and Pull requests ticked). Tell the user
+  to limit it to the repositories they will grant. Never ask for the token in chat. Another
+  GitHub tool's `credential_missing` error means: call `connect`.
 - A second account uses a vault name such as `github-work` (letters, digits, `_`, `-`) and
   that name as `credential` on every call.
 - A classic token reaches every repository the user can; say so and prefer fine-grained.

@@ -27,12 +27,12 @@ pub async fn ledger_on(base: &Store, run: &Value) -> Result<Store> {
 }
 
 /// A tool's repeat rules as its definition declares them: its duplicate protection and whether
-/// it is critical; `None` for a tool without a definition.
+/// it is ledgered (`record` `ledger` or above); `None` for a tool without a definition.
 pub type Rule<'a> = Option<(Option<&'a DuplicateProtection>, bool)>;
 
 /// The live definition's [`Rule`] for `name`, the only rules shipped code uses.
 fn live_rule(name: &str) -> Rule<'static> {
-    tool_definitions::get(name).map(|d| (d.duplicate_protection.as_ref(), d.critical))
+    tool_definitions::get(name).map(|d| (d.duplicate_protection.as_ref(), d.ledgered))
 }
 
 /// Propose the call's action; `None` when the tool is unprotected or protection is off for
@@ -59,7 +59,7 @@ pub async fn prepare_on(
 
 /// [`prepare_on`] with the tool's rules given (tests give their own windows; shipped code
 /// passes the live definition's). `supported(name)` already covers a live definition with
-/// protection or `critical`, so for live rules the extra test below changes nothing.
+/// protection or a ledger `record`, so for live rules the extra test below changes nothing.
 pub async fn prepare_with(
     base: &Store,
     run: &Value,
@@ -149,7 +149,9 @@ pub async fn prepare_with(
         };
         candidate["intent_base"] = base.into();
         candidate["intent_key"] = key.into();
-        candidate["critical"] = critical.into();
+        // The Actions panel's Critical badge: only the guarded rung, not every ledgered call.
+        candidate["critical"] =
+            (critical && tool_definitions::get(name).is_none_or(|d| d.critical)).into();
     } else if settings.duplicate_protection == Some(Protection::Off)
         && existing.is_none()
         && store

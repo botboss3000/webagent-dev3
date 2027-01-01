@@ -1,0 +1,16 @@
+/* The live preview's bar at the bottom of every page (bar.js). It takes its own strip, so it never
+   covers the page; it stays above the boot curtain for a page that does not start. */
+#live-preview-bar{position:fixed;left:0;right:0;top:var(--app-height,100dvh);transform:translateY(-100%);z-index:2147483602;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;box-sizing:border-box;padding:6px 16px;padding-bottom:max(6px,env(safe-area-inset-bottom));border-top:1px solid var(--warning,#d99a2b);background:var(--bg-elev,#1a1a1f);color:var(--fg-1,#eee);font-family:var(--font-sans,system-ui,sans-serif);font-size:.86rem}
+#live-preview-bar[hidden]{display:none}
+body:has(#live-preview-bar:not([hidden])) .app{height:calc(var(--app-height,100dvh) - var(--live-preview-bar,0px));min-height:0}
+#live-preview-bar span{min-width:0;overflow-wrap:anywhere}
+#live-preview-bar > span:first-child{flex:1 1 0}
+#live-preview-bar label{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0}
+#live-preview-bar :is(a,button){font:inherit;box-sizing:border-box;display:inline-flex;align-items:center;min-height:30px;max-width:100%;padding:2px 12px;border:1px solid var(--border,#555);border-radius:8px;background:transparent;color:inherit;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#live-preview-bar select{width:auto;max-width:100%;margin:0}
+#live-preview-bar select option{background:var(--bg-elev,#1a1a1f);color:var(--fg-1,#eee)}
+#live-preview-bar :is(a,button):active{border-color:var(--accent,#7aa2ff)}
+#live-preview-bar :is(a,button,select):focus-visible{outline:2px solid var(--accent,#7aa2ff);outline-offset:2px}
+#live-preview-bar :disabled{opacity:.6;cursor:default}
+#live-preview-bar .lp-error{flex-basis:100%;color:var(--danger,#ff7a7a)}
+@media(pointer:coarse){#live-preview-bar :is(a,button,select){min-height:44px}}

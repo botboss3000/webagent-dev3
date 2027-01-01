@@ -97,6 +97,7 @@ the visitor is signed in when the call returns; no second sign-in is needed. Age
 not copied by the upgrade: access records re-evaluate against the agent's own policy and the new
 role, which is why the account generation rotates and old guest sessions end. In chats of other people the
 person joined as a guest, the "(guest)" mark stays until they join that chat again.
+What the browser inside the app kept for the guest on this device is deleted ([browser-visitors.md](browser-visitors.md)).
 
 ## Signing in instead of signing up
 
@@ -189,7 +190,7 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   whether it counts app-wide, the result, the created guest's id, and keyed lookup values (HMAC
   under the installation's lookup key, `address_lookup.rs`) of the address group, its network and
   the browser id, which the caps and pattern views count without decrypting.
-- **Sealed detail** (table `guest_details`, written right after its entry; entries made before that table
+- **Sealed detail** (table `guest_details` in the accounts' own file, [account-databases.md](account-databases.md), written right after its entry; entries made before that table
   existed hold it themselves, and an entry without detail still counts toward every cap): the address group (IPv4 address or IPv6 /64), its network (IPv4 /24, IPv6
   /48), app, widget or outside agent, the widget's website, the browser id, `user-agent`, `sec-ch-ua-platform`,
   `sec-ch-ua-mobile`, `accept-language`, `referer` and `origin` (each cut to a fixed length), and,
@@ -315,7 +316,7 @@ agent's owner (`archive_chat` in `crates/modules/access/app/src/guest_archive.rs
   `nosniff`) and `POST /guest-archives/delete` (`ids`) read the caller's own store only, so another
   account, an Operator or an administrator finds nothing (404); guests and restricted credentials
   are refused. The owner sees them in the Guest archive card on Members & Access
-  (`#/agents/<id>/members`, owner only; `web/pages/agent/members/archive.js`): a table with one row per chat (its guest, messages, size, and when it
+  (`/agent/<name>/members`, owner only; `web/pages/agent/members/archive.js`): a table with one row per chat (its guest, messages, size, and when it
   was archived and will be deleted), opening to its messages as plain text (guest text is untrusted, never rendered as HTML),
   Download, Delete and, for a guest with several chats, Delete all of that guest, each asking once more. Audit: `guest_archive_deleted`.
 - **Clean-up.** Each owner with archives has one `account_due` row of kind `guest_archive_expiry` at

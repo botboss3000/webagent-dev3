@@ -1,6 +1,6 @@
 ---
 status: current
-summary: Session list section mode — six fixed status sections, Settled and Archived marks, the shelf (starred agents, group reads, instant changes) and Sessions page layout, and the server settled field
+summary: Session list section mode — six fixed status sections, Settled and Archived marks, the shelf (ticked agents, group reads, instant changes) and Sessions page layout, and the server settled field
 covers: web/chat/session/sections.js, web/chat/session/shelf.js, web/chat/session/shelf.css, web/chat/session/shelf-pages.js, web/chat/session/shelf-agents.js, web/chat/session/row-motion.js, web/chat/session/section-changes.js, web/chat/controls/session-title/session-title.js, web/chat/controls/session-title/session-title.css, web/chat/controls/session-dropdown/row.js, web/chat/controls/session-dropdown/session-list.css, web/chat/chat.js, web/components/session-menu/session-menu.js, web/pages/sessions/js/sessions-page.js, web/pages/sessions/js/column-config.js, web/pages/sessions/sessions.css, web/pages/sessions/sessions.html, crates/modules/chat/src/session.rs, crates/store-host/src/session.rs, crates/modules/engine/src/repository.rs, crates/modules/chat/host/api/sessions.rs, src/api/user.rs, src/api/embed.rs, src/api/chat.rs
 ---
 
@@ -22,19 +22,27 @@ classification so both lists agree.
 - Both lists show a toggle button with the current mode's icon (`sections` or `list`):
   `.chat-shelf-mode` in the shelf header and `#sessions-mode-toggle` on the Sessions page. The
   other view is drawn at once from the rows already read, from the top of the list.
-- The shelf's list view adds a closed **Settled** group at the bottom once a session is settled;
-  the list above leaves those out. The Sessions page's list view has no such group.
+- The shelf's list view shows active sessions only, without headings: settled and archived ones are
+  in the section view.
 
 ## Whose sessions the shelf shows
 
-The shelf lists the sessions of the agents starred in the sidebar; an unstarred agent's are left
-out, also when they need input. Its heading, **Starred agents**, opens the list of agents
-(`shelf-agents.js`): the starred ones in sidebar order, the others under **Show more**, each with a
-drag handle and a star. Stars and order are the sidebar's own (`agentSidebar`,
-`changeAgentSidebar` and the `v3:agent-sidebar-changed` event in `web/shell/agent-sidebar.js`), so
-a change in either place shows in both. A name shows that agent alone until Starred agents is
-chosen or the shelf closes. The + button lists the same agents to start a session. With one usable
-agent there is no list and + starts a session at once. When no agent is starred the shelf says so.
+The shelf lists the sessions of the agents ticked in its heading's list; an unticked agent's are left
+out, also when they need input. The heading reads **All Visible**, the agent's name when one agent
+shows, **Some Agents**, or **No Agents** (`shownLabel` in `shelf-agents.js`). It opens the list: the agents
+starred in the sidebar in its order, the unstarred ones under **Show hidden**, each with a drag handle
+and a tick. An agent shows while it is starred until its tick is changed; from then on the tick decides,
+whatever happens to the star (`isShown` and `toggleShown` in `web/shell/agent-sidebar-state.js`). The list changes no
+star. A tick moves no agent in the list, and the sessions behind it follow at once.
+**All Visible** at the top of the list takes every changed tick back. A name shows that agent alone until
+the name is pressed again, a tick is changed, or the shelf closes.
+
+The ticks are saved per account with the sidebar's order and stars, as `shelf_shown` and `shelf_hidden` of
+`/user/agent-sidebar` (`crates/modules/webapp/host/agent_sidebar.rs`); a save without them keeps the stored ones. Where the sidebar is
+not loaded (the browser extension's panel) every agent shows and the list has no ticks. A new
+order is the sidebar's own (`agentSidebar`, `changeAgentSidebar` and the `v3:agent-sidebar-changed` event in
+`web/shell/agent-sidebar.js`), so it shows in both places. The + button lists the starred agents, the others under
+**Show more**, to start a session. With one usable agent there is no list and + starts a session at once.
 A website's shelf lists its own agent's sessions and has none of this.
 
 ## What the shelf reads
@@ -57,7 +65,7 @@ read each second for up to 20 seconds instead of showing that error, and never a
 
 Settle, archive, pin and rename change the shelf before the server answers: the row glides to its
 new place, or into the heading of a closed section (`row-motion.js`; nothing moves with reduced
-motion). A refusal takes it back and shows why.
+motion). A row on its way passes behind the headings. A refusal takes it back and shows why.
 
 A long press or right-click on a section's heading offers **Settle all** and **Archive all**, on
 Settled **Un-settle all** and Archive all, on Archived **Un-archive all**, on Working only Archive
@@ -67,7 +75,16 @@ or `without`, works for up to 10 seconds per call and answers `changed`, `failed
 page repeats it, naming the failed ones in `skip`, until nothing is left. The app's corner chat has the
 menu too, for its own agent's sessions. The Sessions page offers
 the same, except while a search or the flag filter hides part of the section. Websites have neither
-the menu nor the route.
+the menu nor the route. Anywhere else in the shelf a long press or right-click does nothing.
+
+## Swiping a row
+
+A row swiped left shows its buttons, swiped right it hides them: with a finger, or with two fingers
+on a touchpad (`wheel` events in `shelf.js`). A finger that pulls 24 px past the buttons in the section view
+lights the first one up and presses it on release; let go before that, the row springs back to its buttons. An open row can be pulled on
+from anywhere, its buttons included, and the button the finger began on is not pressed. A touchpad never
+presses one, because it does not tell when the fingers are lifted. The first 10 px decide: steeper than 45 degrees
+scrolls the list, flatter moves the row, and it stays that until the finger lifts or the touchpad rests.
 
 ## The six sections
 

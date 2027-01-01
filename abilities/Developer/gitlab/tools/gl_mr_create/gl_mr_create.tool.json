@@ -52,7 +52,7 @@
       "body": "body is optional description text."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to open a merge request for these branches",
     "show": [

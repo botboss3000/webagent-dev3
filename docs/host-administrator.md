@@ -142,8 +142,7 @@ which answers only uid 1100 (the app). The sidebar can step up from the checkout
 - At most 4 per administrator; they survive a page reload and close when the grant ends, after 30
   idle minutes, or on request. Opening and closing are logged; input and output are not.
 - The service ignores SIGCHLD; each shell restores the default before it starts, otherwise
-  programs that wait for their children fail (apt reported "dpkg-preconfigure ... wasn't there").
-  Fixed 2026-12-07, commit `05985ab`, test `test_shells_can_wait_for_their_children_while_the_service_ignores_sigchld`.
+  programs that wait for their children fail (test `test_shells_can_wait_for_their_children_while_the_service_ignores_sigchld`).
   Restarting the file service (`supervisor_update`) closes open terminals.
 
 ### What this access means
@@ -172,7 +171,7 @@ read results (status, notes, reservations, preflight, production_list, maintenan
 takeover_preview) to 16 KB, summary first, listing the rest in `omitted_fields`.
 
 Agents run the ordinary task cycle (begin, reserve, check, finish, status, wait, cancel,
-abandon, notes and the claim actions) on their own tasks (BUILD-1). Since 2026-12-07 these
+abandon, notes and the claim actions) on their own tasks (BUILD-1). These
 operator actions also accept a live administrator caller:
 
 | Action | What it does | Limits |
@@ -202,8 +201,7 @@ it renewed nothing, which still keeps the session's open broker tasks owned (the
 a task after 300 s without a lease), and at once after a new build call rewrites the record. The
 idle bound (two thirds of a lease) means a job that starts without the record changing still
 renews in time. The state behind it is one `administrator_renewed:<sid>` row per record, dropped
-with the record. Until 12-21 every record leased every 5 s: about 4.8 broker calls a second,
-18 % of the broker lock's time.
+with the record.
 
 ### Dependency bases
 
@@ -211,17 +209,17 @@ Release images are built offline from prepared runtime bases (OCI images built f
 checksum-pinned Debian bookworm images plus current packages from bookworm-security). The APT
 bases (`api`, `loop`) expire after 7 days (`scheduler.package_cache_max_age_seconds`); pinned
 dependency stages (`voice`) are kept until their recipe changes. The broker refreshes them by
-itself: on its 60-second tick, when the oldest current APT base is older than
-`scheduler.package_cache_refresh_after_seconds` (default 6 days), the broker is not drained and
-no job is queued or running, it starts the same claim-free preparation as
+itself: when an APT base is missing or the oldest is older than
+`scheduler.package_cache_refresh_after_seconds` (default 6 days) and the broker is not drained, on its
+60-second tick while no job is queued or running, or at the end of a release, it starts the same claim-free preparation as
 `prepare_dependency_cache` with `refresh: true` (a "check" job, summary "Automatic refresh of
 runtime dependency bases"). A release that still meets expired bases refreshes them itself
-before packaging and continues (`dependency_auto_refresh` on its job record). Both follow
+before packaging and continues (`dependency_auto_refresh` on its job record). After a failed try it waits
+`scheduler.package_cache_refresh_retry_seconds` (default 1 hour). Both follow
 `scheduler.package_cache_auto_refresh` (default on). A missing or changed base, or the switch
 off, still fails the release before compiling with "Verified runtime dependency bases
 unavailable (<reason>); run build_work prepare_dependency_cache on this task (refresh: true
-when they expired), then retry the release". (Until 12-21 nothing refreshed them and a release
-failed at every expiry.)
+when they expired), then retry the release".
 
 A refresh never touches the host OS, `/etc`, or a running container: it adds a new generation
 of bases in the broker's BuildKit cache (`build-jobs/dependency-cache/state.json`). Older
@@ -229,22 +227,7 @@ generations stay until retention cleanup (7 days, 8 GB cap), and the release tha
 new bases runs the full suite and health checks before switching over; rollback containers for
 the 5 newest releases remain.
 
-### What was built on 2026-12-07
-
-Trigger: release `54b6aea3` failed because the api and loop bases were 7.12 days old, and the
-in-app agent had no way to refresh them. Commits, all broker-promoted:
-
-| Commit | Broker task | Change |
-| --- | --- | --- |
-| `1249aed` | `dep-refresh-admin` | administrator gate on the four actions; no `module:broker` claim; one at a time; daily limit; error names the fix |
-| `93d6e5a` | `dep-refresh-tool` | tool schema, hints, skill section "Dependency bases and retries", security spec decision |
-| `79565c4` | `dep-status-args` | status accepts the `request_id` the app adds to every call |
-| `a40da1c` | `dep-refresh-limit` | the daily limit counts only APT runtime bases |
-| `f38a11f`, `7ff1326` | `dep-prep-waiting`, `dep-prep-flag` | preparation jobs carry `claim_free`, so a task still waiting for claims passes the job's ownership check and the one-at-a-time check through every phase |
-
-Verified live from an in-app administrator session: status read, a refused second forced
-refresh, and a completed preparation job (`e341569c`) on a claim-free task. Tests:
-`tests/test_scheduler_broker.py` `DependencyPreparationAccessTests` (administrator allowed,
+Tests: `tests/test_scheduler_broker.py` `DependencyPreparationAccessTests` (administrator allowed,
 member refused) and `tests/test_scheduler_package_cache.py` `RefreshLimitTests`.
 
 ## 5. Undo and history by layer

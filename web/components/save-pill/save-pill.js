@@ -10,6 +10,7 @@
 // On a page of the shell it floats over the page column, outside the scroller, so the scroller's edge
 // fade never touches it; the page keeps room for it at its end. Elsewhere it sticks to the host's end.
 // `raise` lifts it over a sheet that covers the page's foot.
+import { openRoute } from '../../shell/agent-address.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { icon } from '../icon/icon.js';
 import { openPopover } from '../popover/popover.js';
@@ -37,7 +38,7 @@ function guardLeaving(host, prompt, pending) {
     const target = event.target.closest?.('a[href^="#"],[data-href]:not([data-stays])');
     if (!target || !asks()) return;
     const next = target.getAttribute('href') || target.dataset.href || '';
-    if (next === location.hash) return;
+    if (next === '#' + openRoute()) return;
     // The answer comes later, so the click stops here and is sent again once leaving is approved.
     event.preventDefault(); event.stopPropagation();
     if (!await confirmDialog({ title: 'Leave with unsaved changes?', text: prompt, approveLabel: 'Leave', cancelLabel: 'Stay' })) return;

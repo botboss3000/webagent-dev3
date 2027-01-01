@@ -95,6 +95,8 @@ GET /api/v3/admin/host/requests
 GET /api/v3/admin/issues
 GET /api/v3/admin/issues/{id}
 GET /api/v3/admin/lessons
+GET /api/v3/admin/live-preview
+GET /api/v3/admin/live-preview/bar
 GET /api/v3/admin/loop-runtime
 GET /api/v3/admin/mail
 GET /api/v3/admin/messages
@@ -308,6 +310,7 @@ POST /api/v3/admin/issues/manage
 POST /api/v3/admin/issues/write
 POST /api/v3/admin/lessons/candidates
 POST /api/v3/admin/lessons/flags/{id}/decide
+POST /api/v3/admin/live-preview
 POST /api/v3/admin/mail/test
 POST /api/v3/admin/messages
 POST /api/v3/admin/messages/{id}
@@ -345,6 +348,7 @@ POST /api/v3/billing/link
 POST /api/v3/browser/consents/{id}
 POST /api/v3/browser/link-code
 POST /api/v3/browser/page/hop
+POST /api/v3/browser/page/rules
 POST /api/v3/browser/page/socket
 POST /api/v3/browser/page/work
 POST /api/v3/browser/page/work/ack
@@ -381,7 +385,6 @@ POST /api/v3/models/agents/{id}/model-draft/publish
 POST /api/v3/models/agents/{id}/remove
 POST /api/v3/models/agents/{id}/review-test
 POST /api/v3/models/agents/{id}/reviews/{row}
-POST /api/v3/models/agents/{id}/short-name/check
 POST /api/v3/models/agents/{id}/unarchive
 POST /api/v3/models/bridge/pairing
 POST /api/v3/models/bridge/{provider}/pairing
@@ -506,13 +509,11 @@ PUT /api/v3/auth/session-policy
 PUT /api/v3/auth/time-zone
 PUT /api/v3/control
 PUT /api/v3/models/agents/{id}/credentials
-PUT /api/v3/models/agents/{id}/findable
 PUT /api/v3/models/agents/{id}/identity
 PUT /api/v3/models/agents/{id}/main-chat
 PUT /api/v3/models/agents/{id}/members
 PUT /api/v3/models/agents/{id}/model-draft
 PUT /api/v3/models/agents/{id}/model-draft/keys/{connection_id}
-PUT /api/v3/models/agents/{id}/short-name
 PUT /api/v3/models/catalog
 PUT /api/v3/models/connections/{id}/api-key
 PUT /api/v3/models/me/catalog

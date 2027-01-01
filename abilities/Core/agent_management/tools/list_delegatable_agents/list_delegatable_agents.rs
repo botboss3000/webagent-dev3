@@ -6,12 +6,15 @@ use serde_json::{json, Value};
 use webagent_models::model_selection::ModelRole;
 
 /// The owner-private agents within this agent's reach the actor may start, and whether session
-/// `sid` may delegate.
-pub(super) async fn run(host: &dyn NativeHost, sid: &str) -> Result<Value> {
+/// `sid` may delegate; only those with every word of `find`.
+pub(super) async fn run(host: &dyn NativeHost, sid: &str, find: &str) -> Result<Value> {
     let reach = reach(host, sid).await?;
-    let all = host
+    let mut all = host
         .agent_request("GET", "/models/agents".into(), json!({}))
         .await?;
+    if let Some(agents) = all["agents"].as_array_mut() {
+        crate::agents_called::keep(agents, find);
+    }
     let mut eligible = Vec::new();
     for row in all["agents"].as_array().into_iter().flatten() {
         if let Some(id) = row["id"].as_str() {
@@ -21,7 +24,7 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str) -> Result<Value> {
                     .agent_model_catalog(id)
                     .await
                     .is_ok_and(|catalog| catalog.resolve_role(id, ModelRole::Standard).is_ok());
-                eligible.push(json!({"id":id,"name":row["name"],"description":row["description"],"standard_model_assigned":assigned}));
+                eligible.push(json!({"id":id,"name":row["name"],"short_name":row["short_name"],"description":row["description"],"standard_model_assigned":assigned}));
             }
         }
     }

@@ -33,9 +33,9 @@
   "repeat_guard": {
     "risk": "none"
   },
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   },
   "default_policy": {
     "operator": "allow",

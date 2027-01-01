@@ -11,6 +11,8 @@ export function siteName(url) {
 
 /** Whether `list` holds `host` or a website it belongs to. */
 export const covers = (list, host) => list.some((site) => host === site || host.endsWith('.' + site));
+/** The entry that stands for every public website, in `sites` only: the agent's owner turned Unrestricted on. */
+const ANY = '*';
 
 /**
  * Why the agent may not be at `url`, or null: { reason, text, site }. `agreed` lists the websites
@@ -20,7 +22,7 @@ export function siteProblem(url, { sites, blocked, agreed = null }) {
   const site = siteName(url);
   if (!site) return { reason: 'address', site, text: 'Only http and https addresses can be opened.' };
   if (covers(blocked, site)) return { reason: 'blocked', site, text: `${site} is on this agent's blocked sites.` };
-  if (!covers(sites, site)) return { reason: 'not_allowed', site, text: `${site} is not on this agent's allowed sites; ask for it with request_site.` };
+  if (!sites.includes(ANY) && !covers(sites, site)) return { reason: 'not_allowed', site, text: `${site} is not on this agent's allowed sites; ask for it with request_site.` };
   if (agreed && !covers(agreed, site)) return { reason: 'ask', site, text: `The person has not agreed to ${site} yet; open it with navigate and they are asked.` };
   return null;
 }
@@ -67,5 +69,5 @@ export function reasonToAsk(about, enter = false) {
 /** Whether a field is for a password, a one-time code or a card: the agent never types there. */
 export function isSecret({ type, autocomplete, hint }) {
   return type === 'password' || /one-time-code|(^|\s)cc-|password/i.test(autocomplete)
-    || /card.?(number|no\b)|\b(cvc|cvv|csc)\d?\b|\botp\b|one.?time.?(code|pass)/i.test(hint);
+    || /card.?(number|no\b)|\b(cvc|cvv|csc)\d?\b|\botp\b|one.?time.?(code|pass)|pass(word|code)|(verification|security|authentication|login|sms|2fa).?code/i.test(hint);
 }

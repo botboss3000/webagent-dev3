@@ -1,5 +1,5 @@
 // Two businesses on the landing page's street with a story of their own: the hair salon's looks and places,
-// and the restaurant dealing with a guest's own AI assistant.
+// and the restaurant dealing with a guest's own AI assistant. Last, the street going on after a visit to a demo.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { open } from './landing.fixture.mjs';
@@ -83,6 +83,27 @@ test('A visitor\'s own question at the restaurant ends the assistant\'s errand: 
   await page.evaluate(() => document.querySelector('.dmo').click());
   await page.waitForFunction(() => !document.querySelector('.door-in') && window.viewNow() === 'Restaurant', null, { timeout: 15000 });
   assert.equal(await page.evaluate(() => document.querySelector('.s-resto .seg [aria-pressed=true]').dataset.role), 'guest');
+  assert.deepEqual(page.failed, []);
+  await page.close();
+});
+
+// On a busy device the first frame after coming back is dated before the moment the street started again.
+// Time ran backwards then: the door just used, still open, was drawn with a negative size, which stopped the street for good.
+test('The street goes on after coming back through a door, also when the first frame is dated before its start', { timeout: 60000 }, async () => {
+  const page = await open(1280, 720);
+  await page.waitForFunction(() => document.querySelector('.wo.q-music')?.textContent.length > 0, null, { timeout: 15000 });
+  // Kept at full motion: with less, as on a slow computer, the door is shut before anybody comes back.
+  await page.evaluate(() => { window.WebAgentMotion.set(3); window.WebAgentMotion.set = () => {}; document.querySelectorAll('.lots button')[7].click(); });
+  await page.locator('.dmo.on.b-lofts').click({ timeout: 40000 });
+  await page.waitForFunction(() => !document.querySelector('.door-in') && window.viewNow() === 'Apartments', null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 150;
+    scrollTo({ top: 0, behavior: 'instant' });
+    document.querySelectorAll('.lots button')[10].click();
+  });
+  await page.locator('.dmo.on.b-lib').waitFor({ timeout: 20000 }).catch(() => assert.fail(`the street stands still: ${page.failed}`));
   assert.deepEqual(page.failed, []);
   await page.close();
 });

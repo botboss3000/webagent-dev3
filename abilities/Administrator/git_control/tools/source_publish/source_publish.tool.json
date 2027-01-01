@@ -62,5 +62,5 @@
     ],
     "window": "forever"
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

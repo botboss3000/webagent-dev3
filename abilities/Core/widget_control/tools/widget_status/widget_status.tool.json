@@ -1,0 +1,30 @@
+{
+  "name": "widget_status",
+  "description": "This agent's website chat widget: on or off, allowed websites, the install code, plan or paused state, look, member-level rules, the trigger rules and each record's revision.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {},
+    "additionalProperties": false
+  },
+  "usage_hint": "Call it first in every widget task; it gives the embed code, so never ask the user for it.",
+  "match": {
+    "examples": [
+      "is my chat widget on",
+      "give me the embed code for my website",
+      "which sites can show the widget"
+    ],
+    "keywords": [
+      "widget",
+      "embed",
+      "website",
+      "install"
+    ]
+  }
+}

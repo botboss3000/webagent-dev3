@@ -28,6 +28,10 @@ pub enum Kind {
     /// test account of one tier. Administrator callers only; the cookie never reaches the
     /// plugin or the model.
     TestLogin,
+    /// Widget Control `widget_verify`: read one public https page (`body.url`) and give back
+    /// its status, its Content-Security-Policy headers and the start of its HTML. The app makes
+    /// the request through the public-address guard (`webagent_web_egress`), with no redirect.
+    SiteCheck,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,7 +55,7 @@ pub enum ReviewAction {
 }
 
 /// Every request the app offers, by name.
-pub const OFFERED: [(&str, Kind); 35] = [
+pub const OFFERED: [(&str, Kind); 38] = [
     ("agents.list", Kind::Route("GET", "/models/agents")),
     (
         "agents.identity.read",
@@ -148,6 +152,16 @@ pub const OFFERED: [(&str, Kind); 35] = [
     ("review.open", Kind::Review(ReviewAction::Open)),
     ("review.resolve", Kind::Review(ReviewAction::Resolve)),
     ("testing.login", Kind::TestLogin),
+    // Widget Control: the app binds `agent_id` to the current chat's agent.
+    (
+        "widget.settings.read",
+        Kind::Route("GET", "/agents/{agent_id}/embed"),
+    ),
+    (
+        "widget.settings.write",
+        Kind::Route("PUT", "/agents/{agent_id}/embed"),
+    ),
+    ("widget.site_check", Kind::SiteCheck),
 ];
 
 /// Why a declaration or a request was refused.

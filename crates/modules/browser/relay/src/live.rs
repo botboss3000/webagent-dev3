@@ -1,9 +1,11 @@
 //! A website's live connection (WebSocket). Where to, with which cookies and under which name
 //! comes in an ordinary request, which gets a ticket for one use within 15 seconds; the person's
-//! browser then connects with the ticket. After both handshakes the bytes only pass through.
-use crate::hop::own_hosts;
-use crate::limiter::{shared, Place};
-use crate::{address, admitted, person, Caller};
+//! browser then connects with the ticket. After both handshakes the bytes only pass through. A
+//! visitor's connection is checked again when it connects and while it is open.
+use crate::hop::{own_hosts, MAX_HEADERS};
+use crate::limiter::{shared, Counts, Place};
+use crate::{address, admitted, available, on_website, person, refused, standing, visitors};
+use crate::{Asker, Caller, Peer, Standing};
 use axum::body::Body;
 use axum::extract::{Extension, Query, Request};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -13,18 +15,26 @@ use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::future::Future;
+use std::mem::size_of;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
-use webagent_browser::limits::Limits;
+use webagent_app_state::{App, State};
+use webagent_browser::visitors::Purpose;
 use webagent_host_core::ApiError;
+use webagent_store_host::Store;
 
 const TICKET: Duration = Duration::from_secs(15);
 const MAX_TICKETS: usize = 512;
 const HANDSHAKE: Duration = Duration::from_secs(20);
 /// A connection with nothing either way for this long is closed.
 const IDLE: Duration = Duration::from_secs(600);
+/// How often a visitor's open connection is checked again.
+const RECHECK: Duration = Duration::from_secs(15);
+/// The longest a visitor's connection stays open; the website's page then asks for a new one.
+const LONGEST: Duration = Duration::from_secs(30 * 60);
 /// What the two sides agree between themselves.
 const AGREED: [&str; 4] = [
     "sec-websocket-key",
@@ -42,14 +52,32 @@ pub(crate) struct Wanted {
     cookie: String,
     #[serde(default)]
     agent: String,
+    /// As in a request ([`crate::hop::Ask`]).
+    #[serde(default)]
+    chats: Vec<String>,
 }
 
 struct Ticket {
-    user: String,
+    asker: Asker,
+    counts: Counts,
+    /// For the chat on a website: only [`connect_from_website`] takes it.
+    website: bool,
     url: reqwest::Url,
     wanted: Wanted,
     issued: Instant,
     place: Place,
+}
+
+impl Wanted {
+    /// The bytes that go to the website, and those of the chats, which the ticket keeps too.
+    fn size(&self) -> usize {
+        let chats = self
+            .chats
+            .iter()
+            .map(|chat| chat.len() + size_of::<String>());
+        let sent = [&self.url, &self.origin, &self.cookie, &self.agent];
+        sent.iter().map(|part| part.len()).sum::<usize>() + chats.sum::<usize>()
+    }
 }
 
 static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> = LazyLock::new(Mutex::default);
@@ -75,35 +103,48 @@ fn handshake_address(url: &str) -> Option<reqwest::Url> {
 
 pub(crate) async fn ticket(
     Extension(app): Caller,
+    peer: Peer,
     headers: HeaderMap,
     Json(wanted): Json<Wanted>,
 ) -> Result<Response, ApiError> {
-    let user = admitted(&app, &headers).await?;
+    let asker = admitted(&app, &headers).await?;
+    let website = on_website(person(&app)?);
     let Some(url) =
         handshake_address(&wanted.url).filter(|url| address::allowed(url, &own_hosts()))
     else {
         // Not 403, which tells the page that the person may not browse here at all.
         return Ok(StatusCode::UNPROCESSABLE_ENTITY.into_response());
     };
-    let (limiter, limits) = (shared(), Limits::live().page);
+    let (limiter, counts) = (shared(), asker.counts(&app, peer, &headers));
     let busy = StatusCode::TOO_MANY_REQUESTS;
     let host = url.host_str().unwrap_or("").to_owned();
-    if limiter.ask(&user, &host, &limits) != Some(Duration::ZERO) {
+    if limiter.ask(&counts, &host) != Some(Duration::ZERO) {
         return Ok(busy.into_response());
+    }
+    // What the handshake sends to the website counts like any other request.
+    let size = wanted.size();
+    if size > MAX_HEADERS {
+        return Ok(StatusCode::UNPROCESSABLE_ENTITY.into_response());
+    }
+    limiter.spent(&counts, size);
+    if !still_may(&app.store, &asker, &wanted.chats, &url).await {
+        return Ok(StatusCode::UNPROCESSABLE_ENTITY.into_response());
     }
     let mut tickets = tickets();
     tickets.retain(|_, ticket| ticket.issued.elapsed() < TICKET);
     if tickets.len() >= MAX_TICKETS {
         return Ok(busy.into_response());
     }
-    let Some(place) = limiter.place(&user, Some(limits.live_connections as usize)) else {
+    let Some(place) = limiter.place(&counts, true) else {
         return Ok(busy.into_response());
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     tickets.insert(
         id.clone(),
         Ticket {
-            user,
+            asker,
+            counts,
+            website,
             url,
             wanted,
             issued: Instant::now(),
@@ -113,11 +154,45 @@ pub(crate) async fn ticket(
     Ok(Json(json!({"ticket": id})).into_response())
 }
 
-/// The ticket `id` when it is `user`'s and still good; used up either way.
-fn redeem(id: &str, user: &str) -> Option<Ticket> {
+/// Whether a visitor may have a connection to `url` now. Somebody with an account was admitted
+/// when they asked and connects anywhere.
+async fn still_may(store: &Store, asker: &Asker, chats: &[String], url: &reqwest::Url) -> bool {
+    if !asker.visitor {
+        return true;
+    }
+    let (user, agent) = (&asker.user, &asker.agent);
+    // The same account can have become a person's own; its connection then ends all the same.
+    let standing = standing(store, user, agent).await;
+    if !matches!(standing, Ok((Standing::Visitor, _))) {
+        return false;
+    }
+    let chats: Vec<&str> = chats.iter().map(String::as_str).collect();
+    visitors::may_ask(store, user, agent, &chats, url.as_str(), Purpose::Part)
+        .await
+        .unwrap_or(false)
+}
+
+/// Ends when a visitor's open connection may not go on: the site or the browser was taken away,
+/// they left the chat it was approved in, or it lasted [`LONGEST`], since a sign-in withdrawn on a
+/// website is not seen here.
+async fn revoked(store: Store, asker: Asker, chats: Vec<String>, url: reqwest::Url) {
+    if !asker.visitor {
+        std::future::pending::<()>().await;
+    }
+    let began = Instant::now();
+    while began.elapsed() < LONGEST {
+        tokio::time::sleep(RECHECK).await;
+        if !still_may(&store, &asker, &chats, &url).await {
+            return;
+        }
+    }
+}
+
+/// The ticket `id` when it is still good and `whose` is true of it; used up either way.
+fn redeem(id: &str, whose: impl Fn(&Ticket) -> bool) -> Option<Ticket> {
     tickets()
         .remove(id)
-        .filter(|ticket| ticket.user == user && ticket.issued.elapsed() < TICKET)
+        .filter(|ticket| ticket.issued.elapsed() < TICKET && whose(ticket))
 }
 
 /// The handshake as the website gets it.
@@ -151,31 +226,71 @@ pub(crate) async fn connect(
     Query(query): Query<HashMap<String, String>>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    let user = person(&app)?;
-    let refused = StatusCode::FORBIDDEN;
+    let user = person(&app)?.user_id();
+    if !from_the_app(&app, &request) {
+        return Err(refused());
+    }
+    let ticket = query
+        .get("ticket")
+        .and_then(|id| redeem(id, |ticket| !ticket.website && ticket.asker.user == user))
+        .ok_or_else(refused)?;
+    join_up(&app, ticket, request).await
+}
+
+/// The same from the chat on a website. The ticket was given to a page that proved who it is, at
+/// most 15 seconds ago; whether that person still has the browser is read again.
+pub(crate) async fn connect_from_website(
+    State(app): State<App>,
+    Query(query): Query<HashMap<String, String>>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    if !from_the_app(&app, &request) {
+        return Err(refused());
+    }
+    let ticket = query
+        .get("ticket")
+        .and_then(|id| redeem(id, |ticket| ticket.website))
+        .ok_or_else(refused)?;
+    let (user, agent) = (&ticket.asker.user, &ticket.asker.agent);
+    if !matches!(available(&app.store, user, agent).await, Ok(true)) {
+        return Err(refused());
+    }
+    join_up(&app, ticket, request).await
+}
+
+/// Whether a page of this app asks, the chat's frame on a website included.
+fn from_the_app(app: &App, request: &Request) -> bool {
     // Browsers send this header with every such connection and pages cannot change it, so another
     // website's page cannot use the person's sign-in here.
     let origin = text(request.headers(), header::ORIGIN);
     let host = text(request.headers(), header::HOST).unwrap_or("");
-    if origin.is_none() || !webagent_accounts::valid_origin(origin, host, app.secure) {
-        return Ok(refused.into_response());
+    origin.is_some() && webagent_accounts::valid_origin(origin, host, app.secure)
+}
+
+async fn join_up(app: &App, ticket: Ticket, request: Request) -> Result<Response, ApiError> {
+    if !still_may(&app.store, &ticket.asker, &ticket.wanted.chats, &ticket.url).await {
+        return Err(refused());
     }
-    let Some(ticket) = query.get("ticket").and_then(|id| redeem(id, user)) else {
-        return Ok(refused.into_response());
-    };
     let Some(client) = address::client() else {
         return Ok(StatusCode::BAD_GATEWAY.into_response());
     };
-    Ok(tunnel(client, ticket, request, app.stop.clone()).await)
+    let revoked = revoked(
+        app.store.clone(),
+        ticket.asker.clone(),
+        ticket.wanted.chats.clone(),
+        ticket.url.clone(),
+    );
+    Ok(tunnel(client, ticket, request, app.stop.clone(), revoked).await)
 }
 
 /// Shakes hands with the website, then with the person's browser, and joins the two until either
-/// ends or the app stops.
+/// ends, the app stops or `revoked` ends.
 async fn tunnel(
     client: &reqwest::Client,
     ticket: Ticket,
     mut request: Request,
     stop: CancellationToken,
+    revoked: impl Future<Output = ()> + Send + 'static,
 ) -> Response {
     let failed = || StatusCode::BAD_GATEWAY.into_response();
     let Some(near) = request
@@ -215,10 +330,14 @@ async fn tunnel(
     tokio::spawn(async move {
         let joined = async {
             if let Ok(Ok(near)) = tokio::time::timeout(HANDSHAKE, near).await {
-                join(TokioIo::new(near), far, &ticket.user).await;
+                join(TokioIo::new(near), far, &ticket.counts).await;
             }
         };
-        let _ = stop.run_until_cancelled(joined).await;
+        tokio::select! {
+            () = stop.cancelled() => {}
+            () = revoked => {}
+            () = joined => {}
+        }
         drop(ticket);
     });
     response
@@ -228,12 +347,12 @@ async fn tunnel(
 async fn join(
     near: impl AsyncRead + AsyncWrite + Unpin,
     far: impl AsyncRead + AsyncWrite + Unpin,
-    user: &str,
+    counts: &Counts,
 ) {
     let (near_read, near_write) = tokio::io::split(near);
     let (far_read, far_write) = tokio::io::split(far);
-    let up = pass(near_read, far_write, user);
-    let down = pass(far_read, near_write, user);
+    let up = pass(near_read, far_write, counts);
+    let down = pass(far_read, near_write, counts);
     tokio::pin!(up, down);
     let last = Duration::from_secs(2);
     tokio::select! {
@@ -242,10 +361,14 @@ async fn join(
     }
 }
 
-async fn pass(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, user: &str) {
+async fn pass(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, counts: &Counts) {
     let mut part = vec![0; 16 * 1024];
     while let Ok(Ok(read @ 1..)) = tokio::time::timeout(IDLE, from.read(&mut part)).await {
-        shared().spent(user, read);
+        shared().spent(counts, read);
+        // Counted as it passes: at full speed a day's megabytes can be gone within seconds.
+        if !shared().day_left(counts) {
+            break;
+        }
         if to.write_all(&part[..read]).await.is_err() || to.flush().await.is_err() {
             break;
         }
@@ -264,7 +387,38 @@ mod tests {
             origin: "https://site.example".into(),
             cookie: "a=1".into(),
             agent: String::new(),
+            chats: vec![],
         }
+    }
+
+    fn asker(user: &str) -> Asker {
+        Asker {
+            user: user.into(),
+            agent: "one".into(),
+            owner: "owner".into(),
+            visitor: false,
+        }
+    }
+
+    fn counts(user: &str) -> Counts {
+        let limits = webagent_browser::limits::PageLimits {
+            live_connections: 1,
+            ..Default::default()
+        };
+        Counts::person(user, &limits)
+    }
+
+    #[test]
+    fn everything_the_handshake_sends_is_measured() {
+        let mut big = wanted("wss://site.example/");
+        assert!(big.size() < 100);
+        for field in [&mut big.cookie, &mut big.origin, &mut big.agent] {
+            *field = "a".repeat(MAX_HEADERS / 3 + 1);
+        }
+        assert!(big.size() > MAX_HEADERS);
+        let mut many = wanted("wss://site.example/");
+        many.chats = vec![String::new(); MAX_HEADERS];
+        assert!(many.size() > MAX_HEADERS);
     }
 
     #[test]
@@ -283,12 +437,28 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_connection_ends_as_soon_as_the_day_is_used_up() {
+        let limits = webagent_browser::limits::PageLimits {
+            bytes_per_day: 10_000,
+            ..Default::default()
+        };
+        let counts = Counts::person("live-bytes", &limits);
+        let from = vec![1_u8; 1_000_000];
+        let mut to = Vec::new();
+        pass(&from[..], &mut to, &counts).await;
+        assert!(to.len() <= 10_000, "{}", to.len());
+    }
+
     #[test]
     fn a_ticket_works_once_and_only_for_its_person() {
+        let hers = |ticket: &Ticket| ticket.asker.user == "live-test";
         let issue = |id: &str, issued| {
-            let place = shared().place("live-test", Some(9)).unwrap();
+            let place = shared().place(&counts("live-test"), true).unwrap();
             let ticket = Ticket {
-                user: "live-test".into(),
+                asker: asker("live-test"),
+                counts: counts("live-test"),
+                website: false,
                 url: "https://site.example/".parse().unwrap(),
                 wanted: wanted("wss://site.example/"),
                 issued,
@@ -297,14 +467,14 @@ mod tests {
             tickets().insert(id.into(), ticket);
         };
         issue("live-1", Instant::now());
-        assert!(redeem("live-1", "live-test").is_some());
-        assert!(redeem("live-1", "live-test").is_none());
+        assert!(redeem("live-1", hers).is_some());
+        assert!(redeem("live-1", hers).is_none());
         issue("live-2", Instant::now());
-        assert!(redeem("live-2", "somebody-else").is_none());
-        assert!(redeem("live-2", "live-test").is_none());
+        assert!(redeem("live-2", |ticket| ticket.asker.user == "somebody-else").is_none());
+        assert!(redeem("live-2", hers).is_none());
         if let Some(earlier) = Instant::now().checked_sub(TICKET) {
             issue("live-3", earlier);
-            assert!(redeem("live-3", "live-test").is_none());
+            assert!(redeem("live-3", hers).is_none());
         }
     }
 
@@ -346,15 +516,17 @@ mod tests {
                     .build()
                     .unwrap();
                 let ticket = Ticket {
-                    user: "tunnel-test".into(),
+                    asker: asker("tunnel-test"),
+                    counts: counts("tunnel-test"),
+                    website: false,
                     url: format!("http://site.example:{}/live", to.port())
                         .parse()
                         .unwrap(),
                     wanted: wanted("ws://site.example/live"),
                     issued: Instant::now(),
-                    place: shared().place("tunnel-test", Some(1)).unwrap(),
+                    place: shared().place(&counts("tunnel-test"), true).unwrap(),
                 };
-                tunnel(&client, ticket, request, stop).await
+                tunnel(&client, ticket, request, stop, std::future::pending()).await
             }
         };
         let router = axum::Router::new().route("/", axum::routing::get(handler));
@@ -386,7 +558,7 @@ mod tests {
         stop.cancel();
         let ended = tokio::time::timeout(Duration::from_secs(5), site.read(&mut two));
         assert_eq!(ended.await.unwrap().unwrap_or(0), 0);
-        assert!(shared().place("tunnel-test", Some(1)).is_some());
+        assert!(shared().place(&counts("tunnel-test"), true).is_some());
         served.abort();
     }
 
@@ -394,7 +566,7 @@ mod tests {
     async fn bytes_pass_both_ways_and_the_last_ones_arrive() {
         let (mut person, near) = tokio::io::duplex(64);
         let (mut site, far) = tokio::io::duplex(64);
-        let joined = tokio::spawn(async move { join(near, far, "join-test").await });
+        let joined = tokio::spawn(async move { join(near, far, &counts("join-test")).await });
         person.write_all(b"hello").await.unwrap();
         let mut five = [0; 5];
         site.read_exact(&mut five).await.unwrap();

@@ -78,6 +78,7 @@ pub(crate) async fn project(
             contributions,
             call,
             cancel,
+            None,
         )
         .await
 }
@@ -156,6 +157,7 @@ mod tests {
                     &sid,
                     app.store.current_user_id(),
                     "basis",
+                    None,
                 )
                 .await
                 .unwrap()

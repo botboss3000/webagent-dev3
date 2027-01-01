@@ -73,7 +73,7 @@ const server = createServer(async (request, response) => {
     return json(401, { error: 'Sign in required' });
   }
   try {
-    const rel = url.pathname === '/' || url.pathname === '/app' ? '/web/index.html' : url.pathname;
+    const rel = url.pathname === '/' || url.pathname === '/app' || url.pathname.startsWith('/agent/') ? '/web/index.html' : url.pathname;
     const file = path.resolve(WEB, '..', '.' + rel);
     if (!file.startsWith(WEB + path.sep)) throw Error('outside');
     response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
@@ -107,11 +107,11 @@ test.after(async () => {
 });
 
 // A shared WebAgent link names its agent: the shell opens that agent's chat (the server decides access).
-test('a shared /app#/chat/<agent> link opens that agent\'s chat', LIMIT, async () => {
+test('an agent\'s address /agent/<name> opens that agent\'s chat', LIMIT, async () => {
   guest = false;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(8000);
-  await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/agent/agent-shared`);
   await page.locator('#boot-curtain').waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.__webagentChatAgent), 'agent-shared');
   const drawerOpen = () => page.evaluate(() => document.body.classList.contains('menu-open'));
@@ -143,7 +143,7 @@ test('a shared link with a short name opens the agent it names', LIMIT, async ()
     apiCalls.length = 0;
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(8000);
-    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/${name}`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/agent/${name}`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => window.__webagentChatAgent), expected);
     assert.equal(apiCalls.filter((call) => call.includes('/agent-names/')).length, lookups, name);
@@ -159,11 +159,11 @@ test('a shared link opens a chat of its own agent for somebody who has others', 
     for (const [agent, session] of [['agent-shared', 'chat-old'], ['agent-unused', null]]) {
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       page.setDefaultTimeout(8000);
-      await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/${agent}`);
+      await page.goto(`http://127.0.0.1:${server.address().port}/agent/${agent}`);
       const host = page.locator(`[data-chat-agent="${agent}"]`).first();
       await host.waitFor({ state: 'attached' });
       await page.waitForLoadState('networkidle');
-      assert.equal(new URL(page.url()).searchParams.get('session_id'), session, `${agent} at ${width}`);
+      assert.equal(new URL(page.url()).pathname, `/agent/${agent}` + (session ? `/chat/${session}` : ''), `${agent} at ${width}`);
       assert.equal(await page.locator('[data-chat-agent="agent-other"]').count(), 0, `${agent} at ${width}`);
       // The chat column shows the linked agent's picture, never the main agent's.
       const letters = await page.locator('[data-chat-agent] :is(.agent-placeholder-avatar, .chat-agent-avatar)').allTextContents();
@@ -396,7 +396,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     guestBodies.length = 0;
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(8000);
-    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-busy`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/agent/agent-busy`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     const field = page.locator('.composer-input:visible').first();
     await field.fill('Hello');
@@ -420,7 +420,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     registerBodies.length = 0;
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(8000);
-    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/agent/agent-shared`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     const field = page.locator('.composer-input:visible').first();
     const say = async (text) => { await field.fill(text); await page.locator('.composer-btn-send:visible').first().click(); };
@@ -475,7 +475,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     guest = false;
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(8000);
-    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-capped`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/agent/agent-capped`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     const field = page.locator('.composer-input:visible').first();
     await field.fill('Hello');
@@ -501,7 +501,7 @@ test('/login says who is signed in, and a guest who signs in comes back without 
   chats = { active: [], archived: [] };
   const open = async () => {
     await page.goto('about:blank');
-    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/agent/agent-shared`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     await page.locator('.composer-input:visible').first().fill('/login');
     await page.locator('.composer-btn-send:visible').first().click();
@@ -520,7 +520,7 @@ test('/login says who is signed in, and a guest who signs in comes back without 
   await Promise.all([page.waitForEvent('load'), card.locator('.cfr-form-bar .btn-primary').click()]);
   assert.equal(signedIn, 1);
   assert.equal(new URL(page.url()).searchParams.has('session_id'), false, 'the guest chat is not opened for the account');
-  assert.equal(new URL(page.url()).hash, '#/chat/agent-shared');
+  assert.equal(new URL(page.url()).pathname, '/agent/agent-shared');
   guest = false;
   await closePage(page);
 });

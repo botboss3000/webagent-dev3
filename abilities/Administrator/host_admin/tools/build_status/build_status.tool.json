@@ -2,9 +2,9 @@
   "name": "build_status",
   "description": "Read broker work: task and job status, notes, receipts, preflight and production state. Results are bounded and summary first.",
   "effect": "read",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   },
   "default_policy": {
     "operator": "auto",

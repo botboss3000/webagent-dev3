@@ -7,11 +7,10 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
-use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
+use webagent_access_host_storage::{AccessPolicyStore, CapabilityStore};
 use webagent_accounts::LoginAttempts;
 use webagent_notifications_host_storage::UserNotices as _;
 use webagent_outside_agents::{Standing, Way};
-use webagent_storage_host::agent_short_names;
 
 const ORIGIN: &str = "https://app.example";
 pub(crate) const BACK: &str = "http://127.0.0.1:5000/back";
@@ -76,11 +75,7 @@ impl Desk {
 
     async fn preview(&self, person: Option<&str>, change: &[(&str, &str)]) -> (StatusCode, Value) {
         let query = self.query(change);
-        let sent = Query {
-            query,
-            agent: None,
-            way: None,
-        };
+        let sent = Query { query, way: None };
         read(self.at(T0).preview(&sent, person, None).await.unwrap()).await
     }
 
@@ -171,12 +166,12 @@ async fn a_signed_out_browser_learns_nothing_about_the_agent() {
     for field in ["agent", "account", "level", "request"] {
         assert!(known[field].is_null(), "{field}");
     }
-    let other = [("resource", "https://app.example/a/nobody/mcp")];
+    let other = [("resource", "https://app.example/agent/nobody/mcp")];
     assert_eq!(desk.preview(None, &other).await, (status, known));
 
     // Signed in: an unknown agent and one whose level has this way off read the same.
     let unknown = desk.preview(Some(desk.user()), &other).await;
-    let closed = [("resource", "https://app.example/a/helper/a2a")];
+    let closed = [("resource", "https://app.example/agent/helper/a2a")];
     assert_eq!(unknown.0, StatusCode::FORBIDDEN);
     assert_eq!(desk.preview(Some(desk.user()), &closed).await, unknown);
 
@@ -192,7 +187,7 @@ async fn an_unchecked_address_is_never_offered_as_a_way_back() {
         ("client_id", ""),
         ("redirect_uri", "https://evil.example/back"),
         ("redirect_uri", ""),
-        ("resource", "https://evil.example/a/helper/mcp"),
+        ("resource", "https://evil.example/agent/helper/mcp"),
     ] {
         let (status, body) = desk.preview(Some(desk.user()), &[change]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{change:?}");
@@ -307,55 +302,28 @@ async fn an_administrator_confirms_it_is_them_first() {
 const COMMON: (&str, &str) = ("resource", "https://app.example/mcp");
 
 impl Desk {
-    async fn choose(
-        &self,
-        person: Option<&str>,
-        agent: Option<&str>,
-        way: Option<Way>,
-    ) -> (StatusCode, Value) {
+    /// What the general address shows to `person`, for `way` where one was picked.
+    async fn general(&self, person: Option<&str>, way: Option<Way>) -> (StatusCode, Value) {
         let sent = Query {
             query: self.query(&[COMMON]),
-            agent: agent.map(str::to_owned),
             way,
         };
         read(self.at(T0).preview(&sent, person, None).await.unwrap()).await
     }
-
-    async fn found(&self, text: &str, person: Option<&str>) -> Vec<String> {
-        let agents = self.at(T0).find(text, person).await.unwrap();
-        let name = |agent: &Value| agent["short_name"].as_str().unwrap().to_owned();
-        agents.iter().map(name).collect()
-    }
 }
 
 #[tokio::test]
-async fn the_common_address_lets_the_person_choose_the_agent_and_the_way() {
+async fn the_general_address_leads_to_the_apps_own_agent_and_offers_the_open_ways() {
     let desk = Desk::new().await;
-    let (_, shown) = desk.choose(None, None, None).await;
-    assert_eq!(shown["state"], "choose");
+    let (_, shown) = desk.general(None, None).await;
+    assert_eq!(shown["state"], "sign_in");
     assert!(shown["request"].is_null() && shown["account"].is_null());
-    let (_, shown) = desk.choose(Some(desk.user()), None, None).await;
+    let (_, shown) = desk.general(Some(desk.user()), None).await;
     assert_eq!(shown["account"]["username"], "person");
-    assert_eq!(
-        desk.choose(Some(desk.user()), Some("nobody"), None).await.0,
-        StatusCode::FORBIDDEN
-    );
-    // An agent's own address takes no other choice.
-    let own = Query {
-        query: desk.query(&[]),
-        agent: Some("nobody".into()),
-        way: None,
-    };
-    let answer = desk.at(T0).preview(&own, Some(desk.user()), None).await;
-    assert_eq!(
-        read(answer.unwrap()).await.1["agent"]["short_name"],
-        "helper"
-    );
-
-    let (_, shown) = desk.choose(Some(desk.user()), Some("helper"), None).await;
+    assert_eq!(shown["agent"]["short_name"], "helper");
     assert_eq!(shown["ways"], json!(["mcp_agent"]));
     let tools = Some(Way::McpTools);
-    let (_, closed) = desk.choose(Some(desk.user()), Some("helper"), tools).await;
+    let (_, closed) = desk.general(Some(desk.user()), tools).await;
     assert_eq!(closed["way"], "mcp_agent", "a closed way is not given");
     let store = &desk.fixture.store;
     let levels = store.capability_levels(AGENT).await.unwrap();
@@ -363,58 +331,12 @@ async fn the_common_address_lets_the_person_choose_the_agent_and_the_way() {
     level.outside_access.mcp_tools = true;
     let saved = store.save_capability_level(AGENT, level, levels.revision);
     saved.await.unwrap();
-    let (_, shown) = desk.choose(Some(desk.user()), Some("helper"), None).await;
+    let (_, shown) = desk.general(Some(desk.user()), None).await;
     assert_eq!(shown["way"], "mcp_agent");
     assert_eq!(shown["ways"], json!(["mcp_agent", "mcp_tools"]));
-    let (_, shown) = desk.choose(Some(desk.user()), Some("helper"), tools).await;
+    let (_, shown) = desk.general(Some(desk.user()), tools).await;
     assert_eq!(shown["way"], "mcp_tools");
     let request = shown["request"].as_str().unwrap();
     let (status, body) = desk.allow(request, desk.user(), T0 + 1).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-}
-
-#[tokio::test]
-async fn a_search_finds_only_what_the_seeker_may_connect_to() {
-    let desk = Desk::new().await;
-    let store = &desk.fixture.store;
-    let called: String = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
-        .bind(AGENT)
-        .fetch_one(&store.agent_pool)
-        .await
-        .unwrap();
-    webagent_storage_host::agent_start::remember_name(&store.app_pool, AGENT, &called)
-        .await
-        .unwrap();
-    // A member finds their own agent without the owner's switch; a stranger does not.
-    assert_eq!(desk.found("", Some(desk.user())).await, ["helper"]);
-    assert_eq!(desk.found("HELP", Some(desk.user())).await, ["helper"]);
-    assert!(desk.found("helper", None).await.is_empty());
-    agent_short_names::set_findable(&store.app_pool, AGENT, true)
-        .await
-        .unwrap();
-    // Found by name only while visitors may use it this way.
-    assert!(desk.found("helper", None).await.is_empty());
-    let mut policy = store.read_access_policy().unwrap();
-    policy["registration"] = json!("open");
-    store.write_access_policy(&policy).unwrap();
-    let levels = store.capability_levels(AGENT).await.unwrap();
-    let mut level = levels.levels["visitor"].clone();
-    level.outside_access.mcp_agent = true;
-    let saved = store.save_capability_level(AGENT, level, levels.revision);
-    saved.await.unwrap();
-    assert_eq!(desk.found("help", None).await, ["helper"]);
-    for short in ["", "h", " "] {
-        assert!(desk.found(short, None).await.is_empty(), "{short:?}");
-    }
-    // Registered closes the search and the shared link to visitors, and to nobody else.
-    for open in [false, true] {
-        let choice = json!({"visitor_access":open,"share_link":true});
-        crate::visitor_tests::who_can_use(&desk, choice).await;
-        assert_eq!(desk.found("helper", None).await.is_empty(), !open);
-        let door = desk.at(T0);
-        assert_eq!(door.guests(AGENT).await.unwrap().is_some(), open);
-        assert_eq!(desk.found("helper", Some(desk.user())).await, ["helper"]);
-    }
-    desk.fixture.member_switch(false).await;
-    assert!(desk.found("helper", Some(desk.user())).await.is_empty());
 }

@@ -288,6 +288,13 @@ class StackedTests(unittest.TestCase):
         self.assertEqual([], self.engine_calls)
         self.assertNotIn(following["job_id"], self.broker._stack_why)
 
+    def test_a_fast_release_next_means_no_run(self):
+        self.running_front()
+        following = self.queued({C: "pub fn c() { next(); }\n"}, release_mode="light")
+        self.assertIsNone(self.early())
+        self.assertEqual([], self.engine_calls)
+        self.assertEqual("another kind of release starts first", self.broker._stack_why[following["job_id"]])
+
     def test_merged_group_gets_one_run_and_uses_it(self):
         front = self.running_front()
         c, d = (self.queued({path: "pub fn x() { %s(); }\n" % name}, session=name, checked=True) for path, name in ((C, "c"), (D, "d")))

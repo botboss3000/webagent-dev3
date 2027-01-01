@@ -1,17 +1,17 @@
 //! The addresses outside agents connect to. An agent is named by its short name
-//! (`webagent_storage::agent_short_names`), never by its id; the common address names none, and
-//! the person chooses the agent on the connect page.
+//! (`webagent_storage::agent_short_names`), never by its id; the general address names none and
+//! leads to the app's own agent.
 use crate::Way;
 use webagent_access::valid_agent_id;
 
 /// One address of this app, which is also what its tokens are for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Address {
-    /// `/mcp`, for every agent; the connection says which one was chosen.
+    /// `/mcp`, for the app's own agent.
     Common,
-    /// `/a/<name>/mcp`, for both ways over MCP; the connection says which one was chosen.
+    /// `/agent/<name>/mcp`, for both ways over MCP; the connection says which one was chosen.
     Mcp(String),
-    /// `/a/<name>/a2a`.
+    /// `/agent/<name>/a2a`.
     A2a(String),
 }
 
@@ -23,7 +23,7 @@ impl Address {
         if path == "mcp" {
             return Some(Self::Common);
         }
-        let (name, last) = path.strip_prefix("a/")?.split_once('/')?;
+        let (name, last) = path.strip_prefix("agent/")?.split_once('/')?;
         if !valid_agent_id(name) {
             return None;
         }
@@ -52,8 +52,8 @@ impl Address {
     pub fn path(&self) -> String {
         match self {
             Self::Common => "mcp".into(),
-            Self::Mcp(name) => format!("a/{name}/mcp"),
-            Self::A2a(name) => format!("a/{name}/a2a"),
+            Self::Mcp(name) => format!("agent/{name}/mcp"),
+            Self::A2a(name) => format!("agent/{name}/a2a"),
         }
     }
 
@@ -92,11 +92,11 @@ mod tests {
             (Address::Common, "https://app.example/mcp"),
             (
                 Address::Mcp("helper".into()),
-                "https://app.example/a/helper/mcp",
+                "https://app.example/agent/helper/mcp",
             ),
             (
                 Address::A2a("helper".into()),
-                "https://app.example/a/helper/a2a",
+                "https://app.example/agent/helper/a2a",
             ),
         ] {
             assert_eq!(address.url(origin), url);
@@ -114,12 +114,12 @@ mod tests {
             "",
             "/mcp",
             "mcp/",
-            "a/helper",
-            "a/helper/",
-            "a/helper/mcp-tools",
-            "a/helper/mcp/",
-            "a//mcp",
-            "a/bad id/mcp",
+            "agent/helper",
+            "agent/helper/",
+            "agent/helper/mcp-tools",
+            "agent/helper/mcp/",
+            "agent//mcp",
+            "agent/bad id/mcp",
             "b/helper/mcp",
         ] {
             assert_eq!(Address::of_path(path), None, "{path}");

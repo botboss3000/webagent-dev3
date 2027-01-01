@@ -3,7 +3,7 @@ title: "The control popover panel and the Chat designer"
 status: living (surface layer released)
 summary: "The control popover panel, the Chat designer page and the Chat designer row in Chat options, a part of Web chat appearance and configuration"
 index: false
-covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-ui.settings.json, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/chat-designer/designer-model.js, web/pages/agent/chat-designer/page.js, web/chat/preview/preview.js, web/chat/controls/chat-configurator/chat-configurator.js, web/components/save-pill/save-pill.js
+covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-ui.settings.json, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/chat-designer/designer-model.js, web/pages/agent/chat-designer/setting-input.js, web/pages/agent/chat-designer/page.js, web/chat/preview/preview.js, web/chat/controls/chat-configurator/chat-configurator.js, web/components/save-pill/save-pill.js
 ---
 
 # The control popover panel and the Chat designer
@@ -42,9 +42,7 @@ leaves sub-agent sessions out.
 
 The Chat configurator page (Identity → Chat configurator: the plain-words box, look and behaviour
 rows, the mock chat opened in the chat panel, Open widget and Save to JSON) is gone. An agent's
-chat look is edited on its **Chat designer** page (below); an old
-`agentView=identity&identitySection=chat-configurator` link opens it (`IDENTITY_MOVED` in
-`web/shell/legacy-url.js`). The sample chat the designer shows is `web/chat/preview/preview.js`
+chat look is edited on its **Chat designer** page (below). The sample chat the designer shows is `web/chat/preview/preview.js`
 (`mountSample`, on the fixed conversation in `sample.js`): a fake transport answers every request,
 so nothing reaches a session, and a send shows the chat's own "Message not sent" panel.
 
@@ -58,19 +56,22 @@ attachment limits) are on Modes & Models (Chat modes card) and Abilities (Tool S
 `web/pages/agent/agent-models/chat-settings.js`.
 
 The Chat options row **Browser** (`web/chat/controls/browser/`, listed in `chat-footer.json`'s
-`controls.chat-options.items`) shows only when the agent's Browser Control setting is Both: the chat's browser,
-who chose it and the agent's reason, and the person's choice (server, own, or let the agent choose), sent to
-`PUT /api/v3/sessions/{id}/browser` (docs/roadmap/browser-control-merge.md).
+`controls.chat-options.items`) starts with a picture of each tab the chat has in the Browser page's browser; a press opens
+the tab in the chat ([browser-page.md](../browser-page.md), "In the chat"). In the app it shows when the chat has such tabs or
+the agent's Browser Control setting is Both. With Both, below the pictures: the chat's browser, who chose it and the agent's
+reason, and the person's choice (server, own, or let the agent choose), sent to `PUT /api/v3/sessions/{id}/browser`
+(docs/roadmap/browser-control-merge.md). In the chat on a website the row shows only when the chat has tabs, and lists only
+those: what is described for Both is in the app only.
 
 The Chat options row **Chat designer** (`web/chat/controls/chat-configurator/`, which keeps the
 control id `chat-configurator`, listed in `chat-footer.json`'s `controls.chat-options.items`) opens
-the agent's Chat designer page (`#/agents/<id>/chat-designer`) in a real chat, for a manager only.
+the agent's Chat designer page (`/agent/<name>/chat-designer`) in a real chat, for a manager only.
 Inside the Chat designer's own sample chat it is absent.
 
 ## The Chat designer page
 
-**Agents → the agent → Chat designer** (`web/pages/agent/chat-designer/`; `#/agents/<id>/chat-designer`,
-shown to the agent's managers; old `identitySection=chat-designer` links open it) edits the agent's `chat-config/web` overlay by pointing at
+**Agents → the agent → Chat designer** (`web/pages/agent/chat-designer/`; `/agent/<name>/chat-designer`,
+shown to the agent's managers) edits the agent's `chat-config/web` overlay by pointing at
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
 files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
 card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
@@ -104,7 +105,9 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   chips above the box, panels, the session list and Chat options. Each part lists every key its components hold in any layer,
   every `surface` expanded to the full surface schema and every `appearance` block to the
   validator's schema. Every key any template or look sets is an option too, so a part can be
-  built from nothing to the level of any template. Every bubble, chip, header band and divider,
+  built from nothing to the level of any template. The input for one option (slider, dropdown,
+  colour and so on) is `settingInput` in `setting-input.js`; the Components page (`docs/ui-components.md`) draws
+  the same lists with it, over sample parts and without saving. Every bubble, chip, header band and divider,
   and every message-box and header control, takes a surface even where the app sets none.
   Surface padding takes one number or two (top and bottom, sides); margin one or four. The first
   press anywhere in the message box or the header, a control in it included, picks it whole

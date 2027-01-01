@@ -51,8 +51,6 @@ pub(super) async fn request(
     q: &Args,
 ) -> Result<Value> {
     let tool = "request_credential";
-    let (sid, rid, pending) = (call.sid, call.run_id, call.pending_id);
-    let store = host.store();
     let origin = origin(
         q.origin
             .as_deref()
@@ -65,9 +63,67 @@ pub(super) async fn request(
     let link = q.create_url.as_deref().map(create_url).transpose()?;
     let _guard = host.gate().lock().await;
     host.authorize(call, tool, args, cancel).await?;
+    open_panel(host, call, run, tool, name, &origin, label, link, prior).await
+}
+
+/// The credential box another ability's own action opens (for example `cf_account`
+/// `connect`), with the name, origin, label and link it fixes itself; `tool` is that tool,
+/// whose permission the box's save then checks instead of `request_credential`'s. The caller
+/// has authorized the call already. Refuses outside an owner-private conversation and for a
+/// name this agent can't use. The secret is never returned.
+#[allow(clippy::too_many_arguments)]
+pub async fn open_form(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    tool: &str,
+    name: &str,
+    origin_url: &str,
+    label: &str,
+    link: Option<&str>,
+) -> Result<Value> {
+    let store = host.store();
+    if host.actor() != store.current_user_id() {
+        return Err(anyhow!(
+            "Use an owner-private conversation for private credentials"
+        ));
+    }
+    if !super::valid_name(name) {
+        return Err(anyhow!("Plain credential name required"));
+    }
+    let origin = origin(origin_url)?;
+    let link = link.map(create_url).transpose()?;
+    let (reach, _) = crate::personal_reach(host, call.sid).await?;
+    let stored = store.get(&format!("core_vault:{name}")).await?;
+    if stored
+        .as_ref()
+        .is_some_and(|key| !reach.admits(key["owner"].as_str()))
+    {
+        return Err(anyhow!(
+            "invalid_arguments: This agent can't use the key name \"{name}\"; pass another credential name"
+        ));
+    }
+    let prior = stored.unwrap_or(Value::Null);
+    let _guard = host.gate().lock().await;
+    open_panel(host, call, run, tool, name, &origin, label, link, &prior).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn open_panel(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    tool: &str,
+    name: &str,
+    origin: &str,
+    label: &str,
+    link: Option<String>,
+    prior: &Value,
+) -> Result<Value> {
+    let (sid, rid, pending) = (call.sid, call.run_id, call.pending_id);
     let request_id = digest(&json!([sid, rid, pending]));
-    let state = json!({"request_id":request_id,"destination":"credential","actor_id":host.actor(),"agent_id":run["agent_id"],"session_id":sid,"created_at":now(),"credential_name":name,"credential_origin":origin,"credential_label":label,"credential_url":link,"expected_revision":prior["revision"].as_u64().unwrap_or(0),"run_id":rid});
-    webagent_person_requests::open_panel(store, sid, &state).await?;
+    let state = json!({"request_id":request_id,"destination":"credential","actor_id":host.actor(),"agent_id":run["agent_id"],"session_id":sid,"created_at":now(),"credential_name":name,"credential_origin":origin,"credential_label":label,"credential_url":link,"expected_revision":prior["revision"].as_u64().unwrap_or(0),"run_id":rid,"requested_by":tool});
+    webagent_person_requests::open_panel(host.store(), sid, &state).await?;
     Ok(
         json!({"status":"success","output":{"requested":true,"name":name,"origin":origin,"delivery":"private_human_form","secret_returned":false}}),
     )

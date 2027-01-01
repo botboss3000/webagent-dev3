@@ -312,6 +312,7 @@ async fn answer(
     let relative = match path.as_str() {
         "/app" => Some("index.html"),
         "/web/index.html" => return StatusCode::NOT_FOUND.into_response(),
+        path if crate::pages::agent_page(path) => Some("index.html"),
         path => path.strip_prefix("/web/"),
     };
     if let Some(relative) = relative {
@@ -328,7 +329,7 @@ async fn answer(
                 Body::from_stream(tokio_util::io::ReaderStream::new(file))
             }
             // The app's page without the search text the real address adds.
-            _ if path == "/app" => match tokio::fs::read(web.join("index.html")).await {
+            _ if relative == "index.html" => match tokio::fs::read(web.join("index.html")).await {
                 Ok(bytes) => Body::from(bytes),
                 Err(_) => return StatusCode::NOT_FOUND.into_response(),
             },

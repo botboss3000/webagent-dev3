@@ -43,9 +43,9 @@ mod tests {
             .unwrap();
         // Unsaved levels save no exposure override; an ability without a manifest default starts off.
         let unset = store.live_access("admin", "shared_default").await.unwrap();
-        for id in ["codebase_admin", "web_access"] {
-            assert_eq!(unset.ability_permission(id), Permission::Off, "{id}");
-        }
+        assert_eq!(unset.ability_permission("codebase_admin"), Permission::Off);
+        // Web Access's manifest default loads it for operators, so the admin has it unsaved.
+        assert_eq!(unset.ability_permission("web_access"), Permission::Auto);
         // An ability without a manifest has no tiers, so it stays closed.
         assert_eq!(unset.ability_permission("new_plugin"), Permission::Off);
         crate::runtime_tests::grant_fixture_levels(&store, "shared_default").await;

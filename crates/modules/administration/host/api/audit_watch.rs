@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use webagent_accounts_host::AccountsStore;
 use webagent_administration::dashboard::DASHBOARD_SESSION;
 
+mod known_issues;
+
 /// Polls in a row with the build status unavailable before the watch logs an error: about two
 /// minutes. Shorter gaps are a broker restart (an install) and log a warning (#403). A lasting
 /// outage is also filed by the broker-failures watch (`broker not answering`).
@@ -56,11 +58,12 @@ pub(crate) async fn watch(app: App) {
     let mut refused = HashMap::new();
     // When each launch's chat first failed to start for another reason (`LATER_FOR`).
     let mut stuck = HashMap::new();
+    let mut docs = known_issues::DocsReport::default();
     loop {
         if app.stop.is_cancelled() {
             break;
         }
-        let polled = tick(&app, &mut refused, &mut stuck).await;
+        let polled = tick(&app, &mut refused, &mut stuck, &mut docs).await;
         forget_streaks_after(&polled, &mut refused, &mut stuck);
         match polled {
             Ok(()) => unavailable = 0,
@@ -107,6 +110,7 @@ async fn tick(
     app: &App,
     refused: &mut HashMap<String, Instant>,
     stuck: &mut HashMap<String, Instant>,
+    docs: &mut known_issues::DocsReport,
 ) -> anyhow::Result<()> {
     if webagent_administration::broker_sleep::asleep(&app.build_socket) {
         return Ok(()); // it sleeps only with nothing pending here, and a request would wake it
@@ -162,6 +166,16 @@ async fn tick(
             tracing::warn!(%error, "Build audit feedback filing deferred");
         }
     }
+    for item in page["resolved_issues"].as_array().into_iter().flatten() {
+        if let Err(error) = known_issues::resolve_fixed(&caller, item).await {
+            // The broker lists it until it is settled; the next poll closes it again.
+            tracing::warn!(%error, "Issue fixed by a release not closed");
+        }
+    }
+    if let Err(error) = known_issues::report_docs_issues(&caller, docs).await {
+        // The broker keeps the last list; the next read, a minute later, sends it again.
+        tracing::warn!(%error, "Open docs issues not reported");
+    }
     // Send-backs, dispute results and answered finding questions for in-app builders (R3a).
     for note in page["builder_notes"]
         .as_array()
@@ -180,7 +194,7 @@ async fn tick(
         }
     }
     for launch in page["running"].as_array().cloned().unwrap_or_default() {
-        if let Err(error) = report_failed_auditor(&caller, &launch).await {
+        if let Err(error) = report_auditor_run(&caller, &launch).await {
             // The launch stays listed; the next poll reads its run again.
             tracing::error!(%error, "Build auditor run check deferred");
         }
@@ -229,17 +243,36 @@ fn run_reason(status: &str, error: Option<&str>) -> String {
         .collect()
 }
 
+/// Whether an auditor chat's last run is under way. One that waits for a person or is paused is not.
+fn run_works(run: &Value) -> bool {
+    matches!(run["status"].as_str(), Some("queued" | "running"))
+}
+
 /// Reports an auditor whose run ended early, so its release is settled now with the reason
 /// instead of waiting for the auditor time limit. A run that completed without a verdict is
-/// left to that limit, because a turn-end reminder may still start another run.
-async fn report_failed_auditor(app: &App, launch: &Value) -> anyhow::Result<()> {
+/// left to that limit, because a turn-end reminder may still start another run. Near that limit
+/// the broker asks (`ask_working`) whether the auditor still works: then it gets extra time.
+async fn report_auditor_run(app: &App, launch: &Value) -> anyhow::Result<()> {
     let (id, sid) = running_chat(launch)?;
     let last = app.store.followup_last_run(sid).await?;
-    let Some(Some(reason)) = last.as_ref().and_then(run_end) else {
+    if let Some(Some(reason)) = last.as_ref().and_then(run_end) {
+        file_failed_run(app, "build auditor", sid, &reason).await;
+        return report_launch_failed(app, id, &reason).await;
+    }
+    let Some(answer) = working_answer(launch, id, last.as_ref()) else {
         return Ok(());
     };
-    file_failed_run(app, "build auditor", sid, &reason).await;
-    report_launch_failed(app, id, &reason).await
+    webagent_administration_host::dashboard::audit(&Host(app), answer)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// The answer to the broker's `ask_working`; `None` when it did not ask.
+fn working_answer(launch: &Value, id: &str, last: Option<&Value>) -> Option<Value> {
+    (launch["ask_working"] == true).then(|| {
+        json!({"action": "launch_working", "launch_id": id, "working": last.is_some_and(run_works)})
+    })
 }
 
 /// Tells the broker that a launch failed, so it settles that launch's audit with `reason`.
@@ -399,7 +432,7 @@ async fn send_launch_message(
     text: &str,
 ) -> anyhow::Result<()> {
     let id = launch["id"].as_str().unwrap_or_default();
-    let _ = crate::api::message_admission::send_message(
+    let _ = crate::api::message_admission::send_app_message(
         app.clone(),
         sid.to_owned(),
         json!({"text": text, "client_message_id": format!("{kind}-message-{id}")}),
@@ -538,7 +571,7 @@ async fn send_builder_note(builder: App, note: &Value) -> anyhow::Result<()> {
         note["text"].as_str().unwrap_or_default(),
     )
     .unwrap_or_default();
-    match crate::api::message_admission::send_message(
+    match crate::api::message_admission::send_app_message(
         builder,
         sid,
         json!({"text": text, "client_message_id": format!("audit-note-{id}")}),
@@ -599,7 +632,7 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
     let user = app.store.current_user_id();
     let entry = if args.action == "occurrence" {
         let entry = args.entry.unwrap_or_default();
-        tracker
+        let noted = tracker
             .occurrence(
                 entry,
                 args.note.as_deref().unwrap_or(""),
@@ -607,8 +640,11 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
                 "",
                 user,
             )
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("No Issue is numbered {entry}"))?;
+            .await?;
+        if noted.is_none() {
+            // An auditor can name a number nobody has: settle it, a retry would never end.
+            tracing::warn!(entry, "Audit feedback names an Issue that does not exist");
+        }
         entry
     } else {
         submit_feedback(&tracker, &args, user).await?
@@ -1265,7 +1301,7 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
                 },
             })?;
     }
-    let _ = crate::api::message_admission::send_message(
+    let _ = crate::api::message_admission::send_app_message(
         app.clone(),
         sid.clone(),
         json!({
@@ -1407,7 +1443,7 @@ mod feedback_tests {
 
 #[cfg(test)]
 mod owner_tests {
-    use super::{owner_exists, run_end};
+    use super::{owner_exists, run_end, working_answer};
     use crate::store::StoreRootExt;
 
     #[test]
@@ -1424,6 +1460,34 @@ mod owner_tests {
             let reason = end(bad, "The model is unreachable").flatten().unwrap();
             assert!(reason.starts_with(&format!("its run {bad}: ")), "{reason}");
         }
+    }
+
+    #[test]
+    fn the_broker_hears_only_when_it_asks_whether_an_auditor_works() {
+        use serde_json::json;
+        let asked = json!({"id": "l-1", "session_id": "s-1", "ask_working": true});
+        let working = |last: Option<&serde_json::Value>| {
+            let answer = working_answer(&asked, "l-1", last).unwrap();
+            assert_eq!(answer["action"], "launch_working");
+            assert_eq!(answer["launch_id"], "l-1");
+            answer["working"].as_bool().unwrap()
+        };
+        for status in ["queued", "running"] {
+            assert!(working(Some(&json!({"status": status}))), "{status}");
+        }
+        for status in [
+            "completed",
+            "stopped",
+            "paused",
+            "parked",
+            "waiting_approval",
+        ] {
+            assert!(!working(Some(&json!({"status": status}))), "{status}");
+        }
+        assert!(!working(None), "a chat without a run");
+        let not_asked = json!({"id": "l-1", "session_id": "s-1"});
+        let running = json!({"status": "running"});
+        assert_eq!(working_answer(&not_asked, "l-1", Some(&running)), None);
     }
 
     #[tokio::test]
@@ -1959,6 +2023,36 @@ mod mode_tests {
         assert_eq!(usable, reading.map(|name| (name, "allow")));
     }
 
+    /// A build agent made before the new manifest defaults has levels with no saved choice for its
+    /// switched-off abilities; the next start saves them off, and keeps a choice already saved.
+    #[tokio::test]
+    async fn an_existing_build_agent_gets_its_switched_off_abilities_saved_off() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_access::capabilities::Exposure;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = &webagent_agents::build_agents::ALL[1];
+        app.store.ensure_build_agent(agent).await.unwrap();
+        use webagent_access_host_storage::CapabilityStore as _;
+        // As the published app left it: the operator level names only what the agent works with.
+        let levels = app.store.capability_levels(agent.id).await.unwrap();
+        let mut operator = levels.levels["operator"].clone();
+        operator
+            .ability_exposure
+            .retain(|_, exposure| *exposure != Exposure::Off);
+        operator
+            .ability_exposure
+            .insert("web_search".into(), Exposure::Loaded);
+        app.store
+            .save_capability_level(agent.id, operator, levels.revision)
+            .await
+            .unwrap();
+        app.store.ensure_build_agent(agent).await.unwrap();
+        let operator =
+            app.store.capability_levels(agent.id).await.unwrap().levels["operator"].clone();
+        assert_eq!(operator.ability_exposure["credentials"], Exposure::Off);
+        assert_eq!(operator.ability_exposure["web_search"], Exposure::Loaded);
+    }
+
     #[tokio::test]
     async fn a_steward_chat_still_enters_auto_once() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -2090,6 +2184,34 @@ mod note_tests {
         assert!(messages
             .iter()
             .all(|text| text.starts_with("[From the build auditor, not the user.")));
+    }
+
+    /// Issue 920: text the app writes may quote code that looks like a written-out password. It is
+    /// delivered, while the same text from a person is refused.
+    #[tokio::test]
+    async fn the_secret_guard_leaves_messages_the_app_writes_alone() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let text = format!("Read this line: {}{}", "password: ", "Example12345x");
+        let typed = crate::api::message_admission::send_message(
+            app.clone(),
+            sid.clone(),
+            json!({"text": text, "client_message_id": "typed-1"}),
+        )
+        .await;
+        assert_eq!(
+            typed.err().map(|error| error.0),
+            Some(axum::http::StatusCode::UNPROCESSABLE_ENTITY)
+        );
+        send_builder_note(app.clone(), &note("ver-secret", &sid, &text))
+            .await
+            .unwrap();
+        super::send_launch_message(&app, "steward", &json!({"id": "run-1"}), &sid, &text)
+            .await
+            .unwrap();
+        let messages = user_messages(&app, &sid).await;
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages.iter().all(|message| message.contains(&text)));
     }
 
     #[tokio::test]

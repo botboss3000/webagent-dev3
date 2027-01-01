@@ -15,6 +15,10 @@
   border-left: var(--border-width, 1px) solid var(--border);
 }
 
+/* A held finger opens the rows' and headings' own menus or nothing: no system callout or selection. */
+.chat-shelf { -webkit-touch-callout: none; }
+@media (pointer: coarse) { .chat-shelf-head { -webkit-user-select: none; user-select: none; } }
+
 .chat-shelf.is-contained { width: min(360px, 88%); }
 
 .chat-shelf-head {
@@ -33,7 +37,7 @@
   font-size: 16px;
 }
 
-/* The heading lists the starred agents, with a funnel, opening below. */
+/* The heading says whose sessions show, with a funnel, and opens the list of agents below. */
 .chat-shelf-filter {
   display: inline-flex;
   align-items: center;
@@ -155,6 +159,7 @@
   position: relative;
   overflow: hidden;
   border-radius: var(--ap-radius-inner, var(--r-md, 10px));
+  touch-action: pan-y;
 }
 
 .chat-shelf-swipe .chat-shelf-row {
@@ -162,7 +167,6 @@
   z-index: 1;
   transform: translateX(var(--swipe-x));
   transition: transform 0.22s ease-out;
-  touch-action: pan-y;
 }
 
 .chat-shelf-swipe-actions {
@@ -205,8 +209,10 @@
   opacity: 0;
 }
 
-/* The row that was just changed passes over the ones it crosses. */
-.chat-shelf-swipe.is-moving { z-index: 4; }
+/* The row that was just changed passes over the ones it crosses, and under the headings (3). */
+.chat-shelf-swipe.is-moving { z-index: 2; }
+/* The rows of a section being closed, on their way behind its heading (row-motion.js). */
+.chat-shelf-leaving { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
 
 /* Rename: an expanding composer grows over the row from its right edge. */
 .chat-shelf-swipe.is-renaming .chat-shelf-row {
@@ -279,7 +285,7 @@
 .chat-shelf-agents-more .chat-shelf-agent-name { color: inherit; }
 .chat-shelf-agents-more[aria-expanded="true"] .chat-shelf-agent-icon { transform: rotate(90deg); }
 
-/* An agent in the heading's list: its handle, its name and its star. */
+/* An agent in the heading's list: its handle, its name and its tick. */
 .chat-shelf-agent-row {
   position: relative;
   display: flex;
@@ -305,8 +311,8 @@
 .chat-shelf-agent-control:hover,
 .chat-shelf-agent-control:focus-visible { background: var(--bg-tint); color: var(--fg-1); outline: none; }
 .chat-shelf-agent-control.is-handle { cursor: grab; touch-action: none; }
-.chat-shelf-agent-control.is-star[aria-pressed="true"] { color: var(--accent); }
-.chat-shelf-agent-control.is-star[aria-pressed="true"] svg { fill: currentColor; }
+.chat-shelf-agent-control.is-tick svg { box-sizing: border-box; width: 20px; height: 20px; padding: 2px; border: 2px solid currentColor; border-radius: 5px; color: inherit; stroke: transparent; stroke-width: 3; }
+.chat-shelf-agent-control.is-tick[aria-checked="true"] svg { border-color: var(--accent); background: var(--accent); stroke: var(--on-accent, #fff); }
 .chat-shelf-agent-row.is-dragging { z-index: 1; opacity: 0.8; background: var(--bg-tint); }
 .chat-shelf-agent-row.is-dragging .is-handle { cursor: grabbing; }
 .chat-shelf-agent-row.is-drop-before { box-shadow: 0 -2px 0 var(--accent); }
@@ -342,7 +348,7 @@
 }
 
 /* ── Sections ─────────────────────────────────────────────────────────
-   One scroll flow: Main Chats, then the visible sections (list mode: the list, then Settled). Every header stays on screen: the ones
+   One scroll flow: Main Chats, then the visible sections (list mode: the list alone). Every header stays on screen: the ones
    scrolled past stack at the top, the ones still to come at the bottom (layoutStickySections);
    when the content fits the bottom group hugs the bottom of the shelf. */
 .chat-shelf-list { display: flex; flex-direction: column; }
@@ -350,7 +356,7 @@
 /* A stuck header rests on the list's padding, which would show rows under the lowest one. */
 /* Without a header the last row keeps its distance. */
 .chat-shelf-list:has(.chat-shelf-section-head) { padding-bottom: 0; }
-.chat-shelf-sections { flex: 1 0 auto; display: flex; flex-direction: column; }
+.chat-shelf-sections { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; }
 .chat-shelf-section-head {
   display: flex;
   align-items: center;

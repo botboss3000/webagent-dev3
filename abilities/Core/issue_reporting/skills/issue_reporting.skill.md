@@ -17,7 +17,11 @@ Do not file:
 - failing code, tests or commands of your own;
 - a refusal that told you the fix, or anything you can still correct in this call;
 - sizes, paging, cut results or the number of calls;
-- the same thing twice.
+- the same thing twice;
+- a tool missing from your list: that is usually this agent's configuration (an ability or
+  tool switched off for this level), not a bug. Tell the user which ability would provide it
+  and that the agent's owner can switch it on; file only when the user's request still ends
+  unmet, as an `improvement`.
 
 ## Writing: `issue_write`
 

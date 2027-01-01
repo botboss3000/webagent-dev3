@@ -55,7 +55,7 @@
       "number": "number is the pull request number."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to merge this pull request into its base branch",
     "show": [

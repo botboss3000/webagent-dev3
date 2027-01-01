@@ -3,13 +3,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgent } from './agent.js';
+import { createControl } from './control.js';
+import { personProblem } from './sites.js';
 
 const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node) });
 
 /** controls: { role, name, tag, attributes, form, value }; form: { attributes }. */
-function made(controls, { answerYes = async () => {} } = {}) {
-  const page = { url: 'https://shop.example/', title: 'Shop', sent: [] };
-  const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: handle(at + 10) }));
+function made(controls, { answerYes = async () => {}, open = async () => ({ ok: true }), personProblem = () => null, stopped = () => {} } = {}) {
+  const page = { url: 'https://shop.example/', title: 'Shop', sent: [], shown: [] };
+  const all = controls.map((control, at) => ({ tag: 'button', attributes: {}, ...control, handle: { ...handle(at + 10), frame: control.frame ?? 1n } }));
+  page.fill = (node, value) => { all[node - 10].value = value; };
   const form = { handle: handle(5), tag: 'form', attributes: { method: 'post' } };
   const at = (item) => (item.node === 5n ? form : all.find((control) => control.handle.node === item.node));
   const tree = (control) => ({ handle: control.handle, role: control.role, name: control.name ?? '', value: control.value, properties: [], children: [] });
@@ -23,21 +26,23 @@ function made(controls, { answerYes = async () => {} } = {}) {
     getPartialAXTree: (item) => tree(at(item)),
     nodeAttributes: (item) => Object.entries(at(item).attributes),
     nodeState: (item) => ({ enabled: true, tagName: at(item).tag.toUpperCase() }),
-    querySelectorAll: (selector, root) => (selector === 'form' ? (all.some((control) => control.form) ? [form.handle] : [])
+    querySelectorAll: (selector, root) => (selector === 'input, textarea' ? all.filter(({ tag }) => tag === 'input').map((control) => control.handle) : selector === 'form' ? (all.some((control) => control.form) ? [form.handle] : [])
       : root?.node === 5n ? all.filter((control) => control.form).map((control) => control.handle) : []),
     querySelector: () => all.find((control) => control.focused)?.handle,
     scrollIntoView() {}, nodeQuads: () => [], nodeBox: (item) => ({ x: Number(item.node) * 10, y: 0, width: 4, height: 4 }),
     hitTest: (x) => all.find((control) => Number(control.handle.node) * 10 === x - 2)?.handle,
-    focusNode: () => true,
+    focusNode: (item) => { for (const control of all) control.focused = control === at(item); return true; },
   };
-  const entry = { id: 1, tab, main: 1n, navigating: 0, driver: 'agent', chat: 's', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '' };
+  const entry = { id: 1, tab, main: 1n, navigating: 0, driver: 'agent', chat: 's', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '', control: null };
+  const control = createControl({ tabs: () => [entry] });
   const agent = createAgent({
-    tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open: async () => ({ ok: true }), answerYes, inFlight: () => false,
+    control, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
+    tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
-    robotCheck: () => false, view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity,
+    robotCheck: () => false, asksSecret: () => Boolean(page.secret), view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
   });
   const act = (args, yes) => agent.run({ call: { session: 's', args, sites: ['shop.example'], blocked: [], ask_sites: false }, yes });
-  return { page, entry, agent, act, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
+  return { page, entry, agent, act, control, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
 }
 
 test('a read numbers the controls, keeps the numbers and leaves a password out', async () => {
@@ -49,6 +54,14 @@ test('a read numbers the controls, keeps the numbers and leaves a password out',
   assert.match((await act({ action: 'type', ref: 2, text: 'x' })).error, /never typed/);
 });
 
+test('a read past the end of a page that got shorter says so', async () => {
+  const { act } = made([{ role: 'button', name: 'Next' }]);
+  const { output } = await act({ action: 'read', offset: 12_000 });
+  assert.equal(output.text, '');
+  assert.match(output.changed, /without offset/);
+  assert.equal((await act({ action: 'read' })).output.changed, undefined);
+});
+
 test('a risky button is pressed only with the yes for that very button', async () => {
   const { act, page, pressed } = made([{ role: 'button', name: 'Pay now' }]);
   await act({ action: 'read' });
@@ -58,6 +71,17 @@ test('a risky button is pressed only with the yes for that very button', async (
   assert.equal(pressed(), 0);
   assert.equal((await act({ action: 'click', ref: 1 }, ask.mark)).output.clicked, 'Pay now');
   assert.equal(page.sent.filter(([tag]) => tag === 'pointer-down').length, 1);
+});
+
+test('in this app, where a draft check only reads, no press asks the person', async () => {
+  const { agent, page } = made([{ role: 'button', name: 'Delete' }]);
+  const call = (args, view_only) => agent.run({ call: { session: 's', args, sites: ['shop.example', 'app.example'], blocked: [], ask_sites: false, view_only } });
+  await call({ action: 'read' });
+  assert.ok((await call({ action: 'click', ref: 1 }, 'app.example')).ask, 'another website still asks');
+  page.url = 'https://app.example/app?tab=builds';
+  await call({ action: 'read' });
+  assert.ok((await call({ action: 'click', ref: 1 })).ask, 'and the app without a draft check');
+  assert.equal((await call({ action: 'click', ref: 1 }, 'app.example')).output.clicked, 'Delete');
 });
 
 test('typing is no way around that question', async () => {
@@ -93,14 +117,53 @@ test('a visit away from the agent’s tab is stopped; its frames and the person�
   const { agent, act, entry } = made([{ role: 'button', name: 'Next' }]);
   await act({ action: 'read' });
   const visit = (url, frame, from) => { const going = agent.mayVisit(url, from); if (frame) agent.began(entry, frame, url); return going; };
-  assert.equal(await visit('https://shop.example/b', 1n), true);
-  assert.equal(await visit('https://away.example/', 1n), false);
+  assert.deepEqual(await visit('https://shop.example/b', 1n), { frame: false });
+  assert.equal(await visit('https://away.example/', 1n), null);
   assert.match(entry.left, /away\.example/);
-  assert.equal(await visit('https://frame.example/', 2n), true);
-  assert.equal(await visit('https://away.example/c', 0, 'https://shop.example/b'), false, 'a redirect');
-  assert.equal(await visit('https://unknown.example/'), false);
+  assert.deepEqual(await visit('https://frame.example/', 2n), { frame: true });
+  assert.equal(await visit('https://away.example/c', 0, 'https://shop.example/b'), null, 'a redirect');
+  assert.equal(await visit('https://unknown.example/'), null);
   entry.driver = 'person';
-  assert.equal(await visit('https://away.example/', 1n), true);
+  assert.deepEqual(await visit('https://away.example/', 1n), { frame: false });
+});
+
+test('the agent may open a new tab at a site of its own chat, whatever the person’s chat allows', async () => {
+  let going;
+  const { agent, act, entry, page } = made([{ role: 'button', name: 'Next' }], { personProblem: () => ({ reason: 'not_allowed', site: 'shop.example' }) });
+  await act({ action: 'read' });
+  page.onSend = () => { going ??= Promise.all([agent.mayVisit('https://shop.example/new-tab'), agent.mayVisit('https://away.example/')]); };
+  await act({ action: 'click', ref: 1 });
+  assert.deepEqual(await going, [{ frame: false }, null]);
+  assert.match(entry.left, /away/, 'only the other one is refused');
+});
+
+test('the person is kept to the sites of the agent too, and told', async () => {
+  const stopped = [];
+  const rules = { unrestricted: false, sites: ['shop.example'], blocked: ['bad.example'] };
+  const { agent, act, entry } = made([{ role: 'button', name: 'Next' }], {
+    personProblem: (url, tab) => personProblem(url, rules, agent.sitesOf(tab)),
+    stopped: ({ reason, site }, tab) => stopped.push([reason, site, tab?.id]),
+  });
+  const visit = (url, frame) => { const going = agent.mayVisit(url); if (frame) agent.began(entry, frame, url); return going; };
+  entry.driver = 'person';
+  entry.chat = '';
+  assert.deepEqual(await visit('https://www.shop.example/a', 1n), { frame: false });
+  assert.equal(await visit('https://away.example/', 1n), null);
+  assert.deepEqual(await visit('https://frame.example/', 2n), { frame: true }, 'a part of a page may come from elsewhere');
+  assert.equal(await visit('https://bad.example/', 2n), null, 'but not from a blocked website');
+  assert.equal(await visit('https://new.example/'), null, 'a link that opens a new tab');
+  assert.deepEqual(stopped, [['not_allowed', 'away.example', 1], ['not_allowed', 'new.example', undefined]]);
+  rules.unrestricted = true;
+  assert.deepEqual(await visit('https://away.example/', 1n), { frame: false });
+  assert.equal(await visit('https://bad.example/', 1n), null);
+  // In a tab of the agent's chat the sites that chat was allowed count as well, but not "any site".
+  rules.unrestricted = false;
+  entry.chat = 's';
+  await act({ action: 'read' });
+  entry.driver = 'person';
+  await agent.run({ call: { session: 's', args: { action: 'tabs' }, sites: ['*', 'chat.example'], blocked: [], ask_sites: false } });
+  assert.deepEqual(await visit('https://chat.example/', 1n), { frame: false });
+  assert.equal(await visit('https://away.example/', 1n), null);
 });
 
 test('an error after a press, also one the person agreed to, says that something was started', async () => {
@@ -118,4 +181,201 @@ test('an error after a press, also one the person agreed to, says that something
   const { error, started } = await asked.act({ action: 'click', ref: 1 }, 'question');
   assert.match(error, /away\.example/);
   assert.equal(started, true);
+});
+
+test('a tab whose page cannot be opened again gives an error, not an empty page', async () => {
+  const { act, entry } = made([{ role: 'button', name: 'Next' }], { open: async () => ({ ok: false, reason: 'navigation-failed', problem: 'connect' }) });
+  entry.kept = { url: 'https://shop.example/', title: 'Shop', ok: true };
+  const { error, started } = await act({ action: 'read' });
+  assert.match(error, /could not be opened again \(connect\)/);
+  assert.equal(started, false);
+  assert.match((await act({ action: 'read', tab: 7 })).error, /closed to make room, or this call reached another window/);
+});
+
+test('a visit that was stopped before anything came does not pass for the page the tab had', async () => {
+  const kept = { url: 'https://shop.example/old', title: 'Old', ok: false };
+  const { act, entry } = made([{ role: 'button', name: 'Next' }], { open: async () => ({ ok: false, reason: 'aborted', problem: '' }) });
+  entry.kept = kept;
+  assert.match((await act({ action: 'navigate', url: 'https://shop.example/new' })).error, /could not be opened/);
+  entry.files = [{ name: 'a.pdf', size: 2 }];
+  assert.equal((await act({ action: 'navigate', url: 'https://shop.example/a.pdf' })).output.files.length, 1, 'a download');
+});
+
+test('a control the person points at gets a number of its own, only for the chat of the tab and in this window', async () => {
+  const { act, agent, entry } = made([{ role: 'button', name: 'Next' }, { role: 'paragraph', name: 'Text', tag: 'p' }, { role: 'link', name: 'More', tag: 'a' }]);
+  const ref = agent.numberOf(entry, handle(12));
+  assert.ok(ref >= 100_000);
+  assert.equal(agent.numberOf(entry, handle(12)), ref);
+  assert.equal(agent.numberOf(entry, handle(11)), undefined, 'no control');
+  assert.ok((await act({ action: 'click', ref })).output);
+  await act({ action: 'read' });
+  assert.ok((await act({ action: 'click', ref })).output, 'still good after a read');
+  assert.ok(agent.numberOf(entry, handle(10)) >= 100_000, 'also when a read gave it a small one');
+  // Another window has the same tab, with its own numbers.
+  const other = made([{ role: 'button', name: 'Pay' }]);
+  await other.act({ action: 'read' });
+  assert.match((await other.act({ action: 'click', ref })).error, /read again|not on the page/);
+  assert.equal(other.pressed(), 0);
+  assert.equal(agent.numberOf({ ...entry, chat: '' }, handle(10)), undefined, 'the person’s tab');
+});
+
+test('the agent waits while the person has the tab, and must read again after they give it back', async () => {
+  const { act, entry, control, pressed } = made([{ role: 'button', name: 'Next' }, { role: 'textbox', name: 'Name', tag: 'input' }]);
+  await act({ action: 'read' });
+  control.stepIn(entry, 'act');
+  for (const args of [{ action: 'read' }, { action: 'click', ref: 1 }, { action: 'type', ref: 2, text: 'x' }, { action: 'press', key: 'Enter' }, { action: 'scroll' }, { action: 'close' }, { action: 'navigate', url: 'https://shop.example/' }]) {
+    assert.deepEqual(await act(args), { held: { tab: 1, by: 'person' } }, args.action);
+  }
+  assert.equal((await act({ action: 'tabs' })).output.tabs[0].person_has_control, true);
+  assert.equal(pressed(), 0);
+  control.back(entry);
+  for (const args of [{ action: 'click', ref: 1 }, { action: 'press', key: 'Enter' }]) assert.match((await act(args)).error, /Read it again/);
+  const [, ref] = /\[(\d+)\] button/.exec((await act({ action: 'read' })).output.text);
+  assert.notEqual(ref, '1', 'a number from before never means something again');
+  assert.match((await act({ action: 'click', ref: 1 })).error, /read again/);
+  assert.ok((await act({ action: 'click', ref: Number(ref) })).output);
+});
+
+test('stepping in while the pointer moves stops the press, while typing it stops the rest', async () => {
+  const { act, entry, control, page, pressed } = made([{ role: 'button', name: 'Next' }, { role: 'textbox', name: 'Name', tag: 'input' }]);
+  await act({ action: 'read' });
+  page.onPace = () => control.stepIn(entry, 'act');
+  assert.deepEqual(await act({ action: 'click', ref: 1 }), { held: { tab: 1, by: 'person' } });
+  assert.equal(pressed(), 0);
+  control.back(entry);
+  page.onPace = null;
+  await act({ action: 'read' });
+  page.onPace = () => { if (page.sent.some(([tag]) => tag === 'insert-text')) control.stepIn(entry, 'act'); };
+  const { error, started } = await act({ action: 'type', ref: 4, text: 'a long text' });
+  assert.match(error, /took control/);
+  assert.equal(started, true);
+  assert.deepEqual(page.sent.filter(([tag]) => tag === 'insert-text'), [['insert-text', 'a lo']]);
+});
+
+test('scrolling holds the agent only for a moment and voids nothing', async () => {
+  const { act, entry } = made([{ role: 'button', name: 'Next' }]);
+  await act({ action: 'read' });
+  entry.control = { kind: 'scroll', until: Date.now() + 1000 };
+  assert.deepEqual(await act({ action: 'click', ref: 1 }), { held: { tab: 1, by: 'scroll' } });
+  entry.control.until = Date.now() - 1;
+  assert.ok((await act({ action: 'click', ref: 1 })).output);
+});
+
+test('text comes in pieces, and never goes on in a field for a secret', async () => {
+  const fields = [{ role: 'textbox', name: 'User', tag: 'input' }, { role: 'textbox', name: 'Password', tag: 'input', attributes: { type: 'password' } }];
+  const { act, page, entry } = made(fields);
+  await act({ action: 'read' });
+  assert.ok((await act({ action: 'type', ref: 1, text: 'héllo wörld 👋🏽' })).output);
+  assert.equal(page.sent.filter(([tag]) => tag === 'insert-text').map(([, text]) => text).join(''), 'héllo wörld 👋🏽');
+  assert.match(page.shown.at(-1).caption, /^Typing into User: héllo/);
+  page.sent = [];
+  page.onPace = () => { if (page.sent.some(([tag]) => tag === 'insert-text')) entry.tab.focusNode(handle(11)); };
+  const { error, started } = await act({ action: 'type', ref: 1, text: 'hunter22' });
+  assert.match(error, /took the keyboard away/);
+  assert.equal(started, true);
+  assert.equal(page.sent.filter(([tag]) => tag === 'insert-text').length, 1);
+});
+
+test('a button that turns into another one while the pointer moves asks first', async () => {
+  const button = { role: 'button', name: 'Next' };
+  const { act, page, entry, pressed } = made([button]);
+  await act({ action: 'read' });
+  page.onPace = () => { entry.tab.getPartialAXTree = () => ({ role: 'button', name: 'Pay now' }); };
+  assert.match((await act({ action: 'click', ref: 1 })).ask.title, /Pay now/);
+  assert.equal(pressed(), 0);
+  assert.ok(page.shown.some(({ box, spot }) => box && spot), 'the control is pointed out');
+});
+
+test('the agent gives the tab to the person, who sees one short line', async () => {
+  const { act, entry, control } = made([{ role: 'button', name: 'Next' }]);
+  const { output } = await act({ action: 'your_turn', text: ' Sign in\n' + 'x'.repeat(400) });
+  assert.match(output.your_turn, /End your turn/);
+  assert.equal(entry.control.line.length, 200);
+  assert.equal(control.holder(entry), 'person');
+  assert.ok((await act({ action: 'read' })).held);
+});
+
+test('scrolling holds a text that is under way; it goes on by itself', async () => {
+  const { act, entry, page } = made([{ role: 'textbox', name: 'Name', tag: 'input' }]);
+  await act({ action: 'read' });
+  let once = false;
+  page.onPace = () => { if (!once && page.sent.some(([tag]) => tag === 'insert-text')) { once = true; entry.control = { kind: 'scroll', until: Date.now() + 300 }; } };
+  const since = Date.now();
+  assert.ok((await act({ action: 'type', ref: 1, text: 'a long text' })).output);
+  assert.ok(Date.now() - since >= 300);
+  assert.equal(page.sent.filter(([tag]) => tag === 'insert-text').map(([, text]) => text).join(''), 'a long text');
+});
+
+test('what the person fills in when it is their turn is not read to the agent', async () => {
+  const { act, entry, agent, control } = made([{ role: 'textbox', name: 'Word', tag: 'input', value: 'hunter2' }]);
+  assert.match((await act({ action: 'read' })).output.text, /hunter2/);
+  await act({ action: 'your_turn', text: 'Fill it in' });
+  entry.tab.focusNode(handle(10));
+  agent.byPerson(entry, 'key-down', () => {});
+  control.back(entry);
+  const { text } = (await act({ action: 'read' })).output;
+  assert.doesNotMatch(text, /hunter2/);
+  assert.match(text, /secret field/);
+});
+
+test('Yes to a website never repeats a press of the person', async () => {
+  const { act, entry, control } = made([{ role: 'button', name: 'Next' }]);
+  await act({ action: 'read' });
+  await act({ action: 'click', ref: 1 });
+  entry.question = { kind: 'confirm', message: 'Sure?' };
+  entry.lastPress = { x: 1, y: 1 };
+  const got = await act({ action: 'click', ref: 1 }, 'question');
+  assert.match(got.error, /Read it again/);
+  assert.equal(got.started, false);
+  assert.equal(control.holds(entry), false);
+});
+
+test('Enter goes to no field the person was not asked about', async () => {
+  for (const [attributes, sends] of [[{}, false], [{ type: 'search' }, true]]) {
+    const { act, page, entry } = made([{ role: 'searchbox', name: 'Find', tag: 'input', attributes: { type: 'search' } }, { role: attributes.type ? 'searchbox' : 'textbox', name: 'Comment', tag: 'input', attributes, form: !attributes.type }]);
+    await act({ action: 'read' });
+    page.onPace = () => { if (page.sent.some(([tag]) => tag === 'insert-text')) entry.tab.focusNode(handle(11)); };
+    const got = await act({ action: 'type', ref: 1, text: 'a long text', submit: true });
+    assert.equal(page.sent.some(([tag, val]) => tag === 'key-down' && val.key === 'Enter'), sends);
+    if (sends) assert.equal(got.output.submitted, true);
+    else { assert.match(got.error, /Enter was not pressed/); assert.equal(got.started, true); }
+  }
+});
+
+test('no box of a split code is read to the agent, though the page moves on at the first key', async () => {
+  const { act, entry, agent, control } = made([1, 2, 3].map((at) => ({ role: 'textbox', name: 'Box ' + at, tag: 'input', value: '' })));
+  await act({ action: 'read' });
+  await act({ action: 'your_turn', text: 'Type the code' });
+  entry.tab.focusNode(handle(10));
+  for (const next of [11, 12, 12]) agent.byPerson(entry, 'key-down', () => entry.tab.focusNode(handle(next)));
+  control.back(entry);
+  const { text } = (await act({ action: 'read' })).output;
+  assert.equal(text.match(/secret field/g).length, 3, text);
+});
+
+test('a key that moves on leaves both boxes unread, and a pasted code every box it filled', async () => {
+  const boxes = () => made(['City', 'Box 1', 'Box 2', 'Box 3', 'Box 4'].map((name) => ({ role: 'textbox', name, tag: 'input', value: name === 'City' ? 'Paris' : '' })));
+  for (const [filled, hidden] of [[[11], 2], [[11, 12, 13, 14], 4]]) {
+    const { act, page, entry, agent, control } = boxes();
+    await act({ action: 'your_turn', text: 'Type the code' });
+    entry.tab.focusNode(handle(11));
+    agent.byPerson(entry, 'insert-text', () => { for (const node of filled) page.fill(node, '7'); entry.tab.focusNode(handle(filled.length > 1 ? 14 : 12)); });
+    assert.equal(entry.filled, true, 'no picture');
+    control.back(entry);
+    const { text } = (await act({ action: 'read' })).output;
+    assert.equal(text.match(/secret field/g).length, hidden, text);
+    assert.doesNotMatch(text, /value="7"/);
+    assert.match(text, /Paris/);
+    page.fill(10, 'Rome');
+    assert.match((await act({ action: 'read' })).output.text, /Rome/, 'what changes later is no secret');
+  }
+});
+
+test('a page with a field for a secret says that the person gets the tab', async () => {
+  const { act, page } = made([{ role: 'button', name: 'Next' }]);
+  assert.equal((await act({ action: 'read' })).output.only_the_person, undefined);
+  page.secret = true;
+  assert.match((await act({ action: 'read' })).output.only_the_person, /your_turn/);
+  const framed = made([{ role: 'textbox', name: 'Card number', tag: 'input', value: '', frame: 2n }]);
+  assert.match((await framed.act({ action: 'read' })).output.only_the_person, /your_turn/, 'one only the read finds');
 });

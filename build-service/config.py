@@ -141,11 +141,18 @@ STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400)
 # When a build audit starts (README "When the audit runs"); an installation may override single keys. Config:
 # build-service/scheduler-defaults.json -> audit_timing.
 AUDIT_TIMING_MODES=("auto","early","late")
-AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"calm_minutes":(0,1440)}
+AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"calm_minutes":(0,1440),"auditor_restarts":(0,20)}
 AUDIT_TIMING_SWITCHES=frozenset({"audit_checks","stop_on_send_back"})
+# Fast releases (README "Fast releases"). Config: build-service/scheduler-defaults.json -> fast_lane.
+FAST_LANE_MODES=("off","auto","always")
+FAST_LANE_SWITCHES=frozenset({"audit_first","route_additions"})
 # The queue place a failed release keeps for its fix (README "A failed release keeps its place") and the most one build's
 # owner may set for it (README "Settings for one build"). Config: build-service/scheduler-defaults.json.
 FAILED_HOLD_LIMITS={"hold_minutes":(0,480),"audit_hold_minutes":(0,480),"reminder_minutes":(0,480),"tries":(0,20)}
+# How many build lessons one reply shows, and their size together (README "Build lessons").
+LESSON_HINT_LIMITS={"edit":(0,60),"failure":(0,60),"reply_bytes":(500,20000)}
+# When the broker retires a build lesson by itself (docs/build-lessons.md "Pruning").
+LESSON_PRUNING_LIMITS={"min_answers":(3,200),"not_needed_percent":(50,100),"wrong_sessions":(1,20)}
 BUILD_SETTINGS_LIMITS={"more_minutes":(0,120),"extra_tries":(0,10),"check_minutes":(0,180),"page_test_minutes":(0,120),
  "page_test_file_seconds":(0,1800),"step_minutes":(0,240),"quiet_seconds":(0,1800),"more_time_percent":(0,100),"more_time_times":(0,5)}
 # How long runs may take, for everyone (README "Time limits"); one build's own value replaces it (time_limit).
@@ -181,7 +188,7 @@ def ignored_keys(value):
 # Computed by validate() from the service and source accounts, never read from the file.
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 # Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
-SCHEDULER_KEYS=frozenset({"time_limits","page_test_lanes","page_tests_follow_live","failed_release_hold","build_settings_max","check_merge_max_members","filtered_tests_on_sidekick","check_reactions","filtered_test_threads","queue_pause_minutes","audit_timing","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
+SCHEDULER_KEYS=frozenset({"time_limits","lesson_hints","lesson_pruning","page_test_lanes","page_tests_follow_live","failed_release_hold","build_settings_max","check_merge_max_members","filtered_tests_on_sidekick","check_reactions","filtered_test_threads","queue_pause_minutes","audit_timing","fast_lane","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
 # Unknown scheduler keys a lenient validate let through in this process (load() names them once).
 NEWER_KEYS_SEEN=set()
 def validate(value,newer_keys=()):
@@ -355,7 +362,14 @@ def validate(value,newer_keys=()):
  for key in AUDIT_TIMING_SWITCHES:
   if type(timing.get(key,True))is not bool:raise ValueError("Invalid audit_timing policy: "+key)
  policy["audit_timing"]=timing
- for name,limits,switches in(("failed_release_hold",FAILED_HOLD_LIMITS,()),("time_limits",TIME_LIMITS,()),("build_settings_max",BUILD_SETTINGS_LIMITS,BUILD_SETTINGS_SWITCHES)):
+ lane=policy.get("fast_lane",{})
+ if not isinstance(lane,dict)or set(lane)-FAST_LANE_SWITCHES-{"mode"}:raise ValueError("Invalid fast_lane policy")
+ lane={**scheduler_defaults()["fast_lane"],**lane}
+ if lane["mode"]not in FAST_LANE_MODES:raise ValueError("Invalid fast_lane policy: mode is off, auto or always")
+ for key in FAST_LANE_SWITCHES:
+  if type(lane[key])is not bool:raise ValueError("Invalid fast_lane policy: "+key)
+ policy["fast_lane"]=lane
+ for name,limits,switches in(("failed_release_hold",FAILED_HOLD_LIMITS,()),("time_limits",TIME_LIMITS,()),("lesson_hints",LESSON_HINT_LIMITS,()),("lesson_pruning",LESSON_PRUNING_LIMITS,("enabled",)),("build_settings_max",BUILD_SETTINGS_LIMITS,BUILD_SETTINGS_SWITCHES)):
   group=policy.get(name,{})
   if not isinstance(group,dict)or set(group)-set(limits)-set(switches):raise ValueError("Invalid "+name+" policy")
   group={**scheduler_defaults()[name],**group}
@@ -485,7 +499,7 @@ ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","
  "install_release_grace_seconds","install_drain_seconds","park_after_minutes","orphan_after_seconds","closeout_grace_seconds",
  "registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","retention_days",
  "check_reactions","filtered_test_threads","queue_pause_minutes","slow_hold_seconds","slow_hold_report_gap_seconds","candidate_tasks","cancelled_draft_keep_seconds","page_release_keep_seconds",
- "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward","audit_timing","failed_release_hold","build_settings_max","time_limits",
+ "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward","audit_timing","fast_lane","failed_release_hold","build_settings_max","time_limits","lesson_hints","lesson_pruning",
  "install_safety","production","checks_wait_for_sidekick","checks_sidekick_wait_minutes","filtered_tests_on_sidekick"})
 # One job must see one value from start to end (thread counts are part of a kept test result's identity, the others say
 # where its compile folder comes from and goes back to): taken over at a moment when no job runs.

@@ -57,8 +57,7 @@ The existing host tunnel unit (`webagent-development-tunnel.service`) serves
 production app container is stopped and kept as a rollback snapshot.
 
 On first start, open `/setup.html` to choose the v3 admin username and password.
-The retired test bootstrap credential is removed on the first launch of this setup flow.
-Open `/app?tab=agents&agent=shared_default` to configure the default agent's Model page. Connect a fresh ChatGPT subscription there; v2 tokens are never imported.
+Open `/agent/shared_default/agent-models` to configure the default agent's Model page. Connect a fresh ChatGPT subscription there; v2 tokens are never imported.
 The default agent uses `gpt-6-luna` until you save another model. Choose a model supported by your account; a catalog name alone does not establish entitlement.
 Agent model settings store an explicit provider ID. The supported IDs are
 `openai_subscription` and `deepseek`; unsupported IDs are rejected. DeepSeek requires
@@ -320,7 +319,7 @@ the administrator when policy allows it. A
 `truncated` result is incomplete and must not be treated as a full patch. Edits and commits
 in that workspace do not promote themselves to the server checkout.
 
-The policy-gated `source_patch` tool applies a text-only unified diff to up to 64 files in
+The policy-gated `source_patch` tool applies a text-only unified diff to up to 500 files in
 the seeded source after matching its `expected_review_sha256` to a complete review bound to the
 Git baseline. It
 rejects path escapes, Git internals, symlinks, binary patches, and unsupported modes. A
@@ -341,7 +340,9 @@ and external network; they are not a per-session or hostile-code sandbox. The to
 no Docker socket, other v2 data, or production storage is mounted.
 
 Runtime records are encrypted using a v3-only local key under `v3/data`. The split
-databases are `db/app.db` for account, provider, policy and global control,
+databases are `db/app.db` for provider, policy and global control,
+`user_accounts/app_accounts/app_accounts.db` for the accounts
+and their sign-ins (docs/account-databases.md),
 `user_data/admin/admin.db` for sessions, runs, private interactions and public chat,
 and `agent_data/shared_default/shared_default.db` for the default agent model, instruction slots, and ability settings.
 The agent database uses v2-shaped agents, agent_connections, and agent_prompts
@@ -349,16 +350,13 @@ tables with a smaller v3 column set and encrypted metadata, config, and prompt c
 On first open, v3 copies its own legacy agent docs and prompt_slots values into
 those tables in one transaction; the old rows remain for rollback but are no longer
 used for active reads or writes.
-The first split-storage start migrates encrypted legacy records, events, run
-indexes, session context, and chat history from `runtime.sqlite`. Migration is
-idempotent and marks completion only after every record is verified. The old
-database remains on disk for rollback. Preserve the whole data directory,
+Preserve the whole data directory,
 including its encryption key, for recovery. Do not inspect live session databases
 directly; use authenticated APIs.
 
-The app database also has explicit `user_accounts` and `user_profiles` tables.
-On startup, v3 imports its existing admin login into those tables without changing
-the password hash or current sign-in generation. First-run setup creates the
+The accounts' own file has explicit `user_accounts` and `user_profiles` tables. An installation from before
+that file keeps the old rows in the app database, unread.
+First-run setup creates the
 account and profile together. Authentication reads the account table, while
 `/api/v3/auth/me` exposes the profile and stable user ID. V3 still admits one
 administrator and routes that user's sessions to `user_data/admin/admin.db`;
@@ -366,8 +364,8 @@ additional users and device records are not enabled yet. This does not copy
 accounts or credentials from v2.
 The header account panel can update the username and display name, choose a
 1, 7, 30, or 90 day duration for new sign-ins, and list or revoke browser
-sign-ins. Auth session documents and the duration policy live encrypted in the
-app database. The panel does not yet manage machine/device configuration.
+sign-ins. Auth session documents live encrypted in the accounts' own file,
+the duration policy in the app database. The panel does not yet manage machine/device configuration.
 Password changes verify the current password, rotate the account generation,
 and revoke existing sign-ins.
 
@@ -769,7 +767,7 @@ Reconfiguration resets this shared cache for existing and future handles. Runtim
 user. There is no document cache: the old one never stored anything and is now an empty no-op,
 so `document_budget_bytes` has no effect. API and loop processes have separate caches; pools, live request copies,
 streaming buffers and allocator overhead are outside these limits. Independent Store roots
-also have independent budgets. The application database (`app.db`) has up to 8 connections, keeps one open and closes idle ones after 60 seconds; user and agent databases have up to 4 and close idle ones after 5 seconds, because scans visit every account and each connection holds a thread. At 64 registered user handles, idle entries are pruned; active handles retain their shared synchronization gate. This is not a hard cap on active users or all process memory.
+also have independent budgets. The application database (`app.db`) has up to 8 connections, keeps one open and closes idle ones after 60 seconds, and so does the accounts' own file; user and agent databases have up to 4 and close idle ones after 5 seconds, because scans visit every account and each connection holds a thread. At 64 registered user handles, idle entries are pruned; active handles retain their shared synchronization gate. This is not a hard cap on active users or all process memory.
 
 Rollout requires a rebuilt API and loop using the same format. Older binaries cannot hydrate
 split run records: stop old writers before rollout and back up the state root. Do not downgrade

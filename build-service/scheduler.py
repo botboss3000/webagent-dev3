@@ -3,7 +3,7 @@
 Ownership is separate from immutable source generations and release receipts.
 Config: protected build-service.json -> scheduler.mode and orphan_after_seconds.
 """
-import hashlib,importlib.util,json,os,re,stat,subprocess,threading,time,uuid
+import collections,hashlib,importlib.util,json,os,re,stat,subprocess,threading,time,uuid
 from pathlib import Path
 
 # Every caller on the broker's local socket (Claude Code, Codex, OpenCode on the T480) shares this
@@ -70,7 +70,8 @@ MERGE_PER_SESSION=2
 MERGE_GROUP_OWNER="broker-merge"
 # A release carrying any of these builds alone: its own parked, retry, rebuild or decision path stays as it is.
 MERGE_BLOCKERS=("audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
-    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked","build_alone")
+    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked","build_alone",
+    "rebuild_on_resume")
 # How the refusal of an idle task's heartbeat begins; buildctl beat() ends its loop on it.
 HEARTBEAT_ENDED="This task is no longer kept alive"
 
@@ -128,6 +129,29 @@ def merge_strike(task_id,jobs):
 def merge_quiet(job):
     """A merge member waiting in or for a merged build: no notice, no late or stalled check-in."""
     return merge_member(job)and job.get("phase")in MERGE_QUIET_PHASES and job.get("status")in("queued","running")
+# Fast releases (README "Fast releases"): the app's own code is built unoptimised.
+FAST_ROUTE_TABLE="src/api/credential_routes.rs"
+FAST_SHARED_FILES=frozenset({"Cargo.toml","Cargo.lock","build.rs","Dockerfile","Dockerfile.dockerignore","deploy.sh"})
+DATABASE_LAYOUT=re.compile(rb"\b(?:CREATE|ALTER|DROP)\s+(?:UNIQUE\s+|VIRTUAL\s+|TEMP(?:ORARY)?\s+)?(?:TABLE|INDEX|TRIGGER|VIEW)\b|\buser_version\b",re.I)
+def fast_lane_paths(paths,risky,route_additions):
+    """Why a release of these files must take the full route, or None. risky: its high-risk files (audit.HIGH_RULES)."""
+    paths=[p[3:]if p.startswith("v3/")else p for p in paths]
+    shared=next((p for p in paths if p.split("/")[-1]in FAST_SHARED_FILES),None)
+    if shared:return"it changes a shared build file ("+shared+")"
+    if any(p.startswith("build-service/")for p in paths):return"it changes the broker"
+    held=next((p for p in risky if p!=FAST_ROUTE_TABLE or not route_additions),None)
+    return"it changes a high-risk file ("+held+")"if held else None
+def fast_lane_change(path,before,after):
+    """Why this file's change (bytes, None when absent) needs the full route, or None."""
+    path=path[3:]if path.startswith("v3/")else path
+    old,new=(before or b"").splitlines(),(after or b"").splitlines()
+    rest=iter(new)
+    if path==FAST_ROUTE_TABLE and not all(line in rest for line in old):  # every old line is still there, in its order
+        return"it changes or removes lines of the route table ("+path+")"
+    was,now=collections.Counter(old),collections.Counter(new)
+    if path.endswith((".rs",".sql"))and DATABASE_LAYOUT.search(b"\n".join([*(was-now),b"",*(now-was)])):
+        return"it changes the database layout ("+path+")"
+    return None
 def merge_cohort(job):
     return(job.get("merge")or{}).get("cohort")
 def merge_checked(job,unchecked=1):
@@ -175,6 +199,8 @@ def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,ligh
     for job in queued:
         if len(members)>=cap:break
         if job is head or not merge_eligible(job,unchecked)or merge_cohort(job)!=merge_cohort(head):continue
+        # One build is either fast or full, so a fast release shares it only with fast ones.
+        if job.get("release_mode","dev")!=head.get("release_mode","dev"):continue
         # A bumped job (README "Manual queue order") is not pulled straight back into another head's build until it
         # has started once as head or alone (bump_hold); members of one bumped build (shared cohort) still regroup.
         if job.get("bump_hold")and merge_cohort(job)is None:continue

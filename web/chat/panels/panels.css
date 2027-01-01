@@ -165,6 +165,10 @@ body.kb-open:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[typ
 /* Choice and form cards show only their questions: the title is for screen readers and the agent. */
 .v3-reply-panel > .chat-action-heading{display:none}
 .v3-reply-prompt{margin:4px 0 0;overflow-wrap:anywhere}
+/* With the title hidden, the question beside Dismiss wraps before it: the prompt, else the first question shown. */
+.v3-reply-prompt:has(~ .v3-reply-form > .v3-reply-dismiss:not([hidden])),
+.v3-reply-dismiss:not([hidden]) + .v3-reply-field > .v3-reply-q,
+.v3-reply-dismiss:not([hidden]) ~ .v3-reply-field[hidden] ~ .v3-reply-field > .v3-reply-q{padding-right:80px}
 /* In the transcript a presented panel sits in the agent column at the card width, its edge in
    line with the agent's text and tables (the agent row's edge plus the bubble's padding), so a
    form or choice no longer touches the side of the chat. */

@@ -35,7 +35,8 @@ or a release or live edit that changes a tool definition.
 
 `live_tool_decision` (`crates/modules/engine/src/runtime/policy.rs`) resolves Allow, Ask
 or Off from the caller and the agent: Administrator tools serve only administrator
-accounts; `owner_tier` and `role_access` limit who may ever have the tool; the capability
+accounts; `owner_tier` and `role_access` limit who may ever have the tool, and `agent_access` on
+which agents (`own`: one the caller owns, `app`: the app's own agent); the capability
 level's saved permission applies, else the tool's `default_policy` for the role, then the
 next role down, then the effect (a read allows, a write asks). Core tools skip ability and
 tier gating but keep their own policy. An ability is offered only when it is available on
@@ -44,7 +45,7 @@ for the level's role, off when none is declared, and capped by the levels above;
 always loaded. When an ability is unavailable its tools and skills are omitted. A tool
 switched Off is refused as if it did not exist.
 
-Off has two sources. A permission of `off` (from `owner_tier`, `role_access`, a role default
+Off has two sources. A permission of `off` (from `owner_tier`, `role_access`, `agent_access`, a role default
 or a level) means the agent never has the tool. An owner switching a tool Off on the
 Abilities page saves its availability (`tool_modes` or a level's `tool_exposure`) as `off`
 instead, so the permission it keeps (Allow or Require approval) is inactive configuration
@@ -52,8 +53,8 @@ that applies once the tool is turned back on. `deny` is read as the older name o
 permission; elsewhere "deny" means a person refusing a request (an approval decision).
 
 **Staff in somebody else's chat.** In a run that staff of the agent asked for in a chat they joined, a tool that changes something (its
-definition is no read, or `critical: true`; one without a definition counts as changing) becomes Ask where it would be Allow, and the
-chat's owner decides. Tools that write only what the chat shows (`CHAT_ONLY_TOOLS`: `task_list_write`, `offer_choices`, `set_app_view`)
+definition is no read, or `record` `ledger_guarded`; one without a definition counts as changing) becomes Ask where it would be Allow, and the
+chat's owner decides. Tools that write only what the chat shows (`CHAT_ONLY_TOOLS`: `task_list_write`, `offer_choices`, `set_app_view`, and `request_site`, whose panel only the asking editor sees and answers)
 keep their permission. This is `LiveAccess::staff_in_chat` (`crates/modules/access/src/authority.rs`), set by the chat's `live_access`
 and also when it cannot be told whose chat a call belongs to; it only narrows. The approval covers that call and nothing an automation
 does later ([shared-conversations.md](shared-conversations.md), "What staff may do in somebody else's chat").
@@ -106,7 +107,7 @@ occurrences by the argument and rule rather than by the tool name.
 - *Lapse.* When the tool's permission inputs change, the fingerprint differs: the entry is
   ignored (fail closed) and kept, shown as lapsed.
 - *Review.* The agent's Permissions & Actions page
-  (`/app?tab=agents&agent=<id>&agentView=permissions-actions`; handlers in the chat module's
+  (`/agent/<id>/permissions-actions`; handlers in the chat module's
   `saved_approvals_page.rs`) shows only the caller's own entries, administrators included.
   `GET /agents/{id}/saved-approvals` lists them with `lapsed`. `POST
   /agents/{id}/saved-approvals/{entry}` with `expected_revision` and `action` `revoke`,
@@ -222,7 +223,7 @@ model call of its own.
 ## 5. Messaging, the action ledger and the repeat guard
 
 Private messaging tools pass their own destination and authority preflight. Tools with
-`duplicate_protection` or `critical` go through the action ledger
+`duplicate_protection` or a `record` of `ledger` or `ledger_guarded` go through the action ledger
 (`app.actions.preflight`), which refuses a repeat inside its window or records the call.
 Their published schema also offers the ledger's optional `_action` metadata (a stable
 intended-action `id`); the tool's own argument check sets `_action` aside for these tools
@@ -299,13 +300,13 @@ Every call's full arguments and result are saved in the session's history. Once 
 conversation has moved past a call (behind the compaction point, or in a session idle for
 `storage.trim_idle_days` in `config/access/policy.json`), the cleanup
 (`crates/store-host/src/history_retention.rs`) trims the stored row to the
-tool's `retention` level in its `tool.json`:
+tool's `record` rung in its `tool.json` (details in `retention`):
 
 | Level | Tools | What the stored row keeps |
 | --- | --- | --- |
 | `disposable` | reads and lookups | the outcome fields only |
-| `log` | commands and edits | the outcome, short fields and the end of long text; listed inputs become their size |
-| none (`record`) | everything else, and every critical tool | the whole call |
+| `summary` | commands and edits | the outcome, short fields and the end of long text; listed inputs become their size |
+| `kept` (the default), `ledger`, `ledger_guarded` | everything else | the whole call |
 
 - A trimmed row records the fingerprint and size of what it replaced
   (`original_sha256`, `original_bytes`), so it stays checkable.
@@ -316,11 +317,11 @@ tool's `retention` level in its `tool.json`:
   conversation's copy when the stored original was trimmed and the trim's fingerprint matches
   it (or predates fingerprints); any other mismatch still pauses the run.
 
-`critical: true` marks significant actions: payments and store changes, messages sent,
+`record: "ledger_guarded"` (critical) marks significant actions: payments and store changes, messages sent,
 infrastructure and access changes, and settings and agent changes. `mcp_call_tool` is critical
 as a whole, since a remote tool can do any of these: every remote call, reads included, is put to
-the guard and recorded in the ledger, and "Remember this approval" is never offered for it. A critical call is never
-trimmed and always goes through the action ledger (section 5). Its ledger record keeps the
+the guard and recorded in the ledger, and "Remember this approval" is never offered for it. A call on the `ledger` or `ledger_guarded` rung is never
+trimmed and always goes through the action ledger (section 5); `ledger` (for example `request_credential` and the connect actions) records without the guard or an approval. Its ledger record keeps the
 full arguments, the result, and the user requests it answers (`requests`, `request_link`):
 
 - `cited`: the requests the in-progress task step cites (its section's when the step cites

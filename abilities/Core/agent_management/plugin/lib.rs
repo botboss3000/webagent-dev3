@@ -113,16 +113,20 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
     match tool {
         "list_agent_templates" => Ok(json!({"templates":[{"id":"blank","name":"Blank agent",
             "description":"Caller-owned agent with platform defaults; no new access grants."}]})),
-        "list_my_agents" => host.request("agents.list", json!({}), json!({})).await,
+        "list_my_agents" => {
+            let find = args.text("find").unwrap_or_default();
+            host.request("agents.list", json!({}), json!({ "find": find }))
+                .await
+        }
         "get_agent" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             let result = host
                 .request("agents.identity.read", params, json!({}))
                 .await?;
             bounded(result, args.path()?)
         }
         "list_agent_tools" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             let result = host
                 .request("agents.abilities.read", params, json!({}))
                 .await?;
@@ -134,31 +138,30 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
                 .await
         }
         "update_agent" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             host.request("agents.identity.update", params, Value::Object(body))
                 .await
         }
         "set_agent_tool" => {
-            let params = json!({"agent_id": args.id("agent_id")?,
+            let params = json!({"agent_id": args.agent()?,
                 "ability_id": args.id("ability_id")?, "tool": args.id("tool")?});
             host.request("agents.tool_mode.set", params, Value::Object(body))
                 .await
         }
         "set_agent_ability" => {
-            let params =
-                json!({"agent_id": args.id("agent_id")?, "ability_id": args.id("ability_id")?});
+            let params = json!({"agent_id": args.agent()?, "ability_id": args.id("ability_id")?});
             host.request("agents.ability_visibility.set", params, Value::Object(body))
                 .await
         }
         "edit_agent_prompt" => {
-            let params = json!({"agent_id": args.id("agent_id")?, "slot": args.id("slot")?});
+            let params = json!({"agent_id": args.agent()?, "slot": args.id("slot")?});
             host.request("agents.slot.write", params, Value::Object(body))
                 .await
         }
         "manage_agent_skills" => skills(host, &args).await,
         "manage_agent_chat_config" => bounded(chat_config(host, &args).await?, args.path()?),
         "manage_widget_triggers" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             match args.text("action") {
                 Some("read") => {
                     host.request("agents.widget_triggers.read", params, json!({}))
@@ -166,8 +169,21 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
                 }
                 Some("save") => {
                     if !body.get("expected_revision").is_some_and(Value::is_u64) {
-                        return Err("Trigger rules revision required: read first".into());
+                        return Err(
+                            "invalid_arguments: Trigger rules revision required: read first".into(),
+                        );
                     }
+                    let named = body.remove("remove_rules");
+                    let stored = host
+                        .request("agents.widget_triggers.read", params.clone(), json!({}))
+                        .await?;
+                    if stored["revision"] != body["expected_revision"] {
+                        return Err("invalid_arguments: Nothing was saved: the trigger rules \
+                            changed, read again"
+                            .into());
+                    }
+                    let rules = body.get("rules").unwrap_or(&Value::Null);
+                    removals_named(&stored["rules"], rules, named.as_ref())?;
                     host.request("agents.widget_triggers.write", params, Value::Object(body))
                         .await
                 }
@@ -191,7 +207,7 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
 }
 
 async fn skills<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value, String> {
-    let agent = args.id("agent_id")?;
+    let agent = args.agent()?;
     match args.text("action") {
         Some("list") => {
             host.request("skills.list", json!({"agent_id": agent}), json!({}))
@@ -224,7 +240,7 @@ async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<V
         Some(document @ ("chat" | "web" | "welcome")) => document,
         _ => return Err("Unknown chat configuration document".into()),
     };
-    let agent = args.id("agent_id")?;
+    let agent = args.agent()?;
     if let Some(action @ ("images" | "add_image" | "remove_image")) = args.text("action") {
         if document != "web" {
             return Err("Images belong to the web document".into());
@@ -286,6 +302,47 @@ async fn chat_images<H: Host + Sync>(
             host.request("agents.chat_images.remove", params, json!({}))
                 .await
         }
+    }
+}
+
+/// The ids of a list of trigger rules.
+fn rule_ids(rules: &Value) -> Vec<&str> {
+    rules
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect()
+}
+
+/// A save replaces every rule, so a stored rule it leaves out must be named in `remove_rules`,
+/// and a named one must not be in the new list. Like every refusal before a write it starts with
+/// `invalid_arguments:`; without that the engine reports an unknown outcome and drops the reason.
+fn removals_named(stored: &Value, rules: &Value, named: Option<&Value>) -> Result<(), String> {
+    let kept = rule_ids(rules);
+    let named: Vec<&str> = named
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(both) = named.iter().find(|id| kept.contains(*id)) {
+        return Err(format!(
+            "invalid_arguments: Nothing was saved: rule {both} is in both rules and remove_rules"
+        ));
+    }
+    let dropped: Vec<&str> = rule_ids(stored)
+        .into_iter()
+        .filter(|id| !kept.contains(id) && !named.contains(id))
+        .collect();
+    if dropped.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid_arguments: Nothing was saved: rules leaves out stored rules {}. Add them as \
+             read returned them, or name the ones to delete in request.remove_rules",
+            dropped.join(", ")
+        ))
     }
 }
 
@@ -480,6 +537,13 @@ impl<'a> Arguments<'a> {
         }
     }
 
+    /// The agent as it was named: the app finds it by id, short name or exact display name.
+    fn agent(&self) -> Result<&'a str, String> {
+        self.text("agent_id")
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "agent_id missing".into())
+    }
+
     fn session(&self, name: &str) -> Result<&'a str, String> {
         let value = self.id(name)?;
         if valid_uuid(value) {
@@ -530,6 +594,7 @@ mod tests {
     struct Fake {
         seen: Mutex<Vec<(String, Value, Value)>>,
         settings: Value,
+        triggers: Value,
     }
 
     impl Fake {
@@ -537,6 +602,7 @@ mod tests {
             Self {
                 seen: Mutex::new(Vec::new()),
                 settings: json!({}),
+                triggers: json!({"revision": 1, "rules": []}),
             }
         }
         fn seen(&self) -> Vec<(String, Value, Value)> {
@@ -559,6 +625,8 @@ mod tests {
             }
             let reply = if name == "ability.settings" {
                 self.settings.clone()
+            } else if name == "agents.widget_triggers.read" {
+                self.triggers.clone()
             } else {
                 json!({"ok": name})
             };
@@ -639,14 +707,64 @@ mod tests {
     }
 
     #[test]
+    fn a_triggers_save_names_every_rule_it_removes() {
+        let mut host = Fake::new();
+        host.triggers = json!({"revision": 1, "rules": [{"id": "cart"}, {"id": "exit"}]});
+        // The answer, and the body of the write when there was one.
+        let save = |request: Value| {
+            let before = host.seen().len();
+            let answer = run(
+                &host,
+                "manage_widget_triggers",
+                json!({"agent_id": "a", "action": "save", "request": request}),
+            );
+            let written = host
+                .seen()
+                .into_iter()
+                .skip(before)
+                .find(|(name, _, _)| name == "agents.widget_triggers.write")
+                .map(|(_, _, body)| body);
+            assert_eq!(written.is_some(), answer.is_ok());
+            if let Err(refusal) = &answer {
+                assert!(refusal.starts_with("invalid_arguments: "), "{refusal}");
+            }
+            answer.map(|_| written.unwrap_or_default())
+        };
+        let one = json!([{"id": "cart"}]);
+        let both = json!([{"id": "cart"}, {"id": "exit"}]);
+        let refused = save(json!({"expected_revision": 1, "rules": one})).unwrap_err();
+        assert!(
+            refused.contains("exit") && !refused.contains("cart"),
+            "{refused}"
+        );
+        // A renamed rule is a new one: the old id still has to be named.
+        let renamed = json!([{"id": "cart"}, {"id": "leave"}]);
+        assert!(save(json!({"expected_revision": 1, "rules": renamed})).is_err());
+        assert!(save(json!({"expected_revision": 1})).is_err());
+        assert!(save(json!({"rules": both})).is_err());
+        assert!(
+            save(json!({"expected_revision": 1, "rules": both, "remove_rules": ["exit"]})).is_err()
+        );
+        assert!(
+            save(json!({"expected_revision": 9, "rules": one, "remove_rules": ["exit"]})).is_err()
+        );
+        assert_eq!(
+            save(json!({"expected_revision": 1, "rules": one, "remove_rules": ["exit"]})).unwrap(),
+            json!({"expected_revision": 1, "rules": one})
+        );
+        let more = json!([{"id": "cart"}, {"id": "exit"}, {"id": "new"}]);
+        assert!(save(json!({"expected_revision": 1, "rules": more})).is_ok());
+    }
+
+    #[test]
     fn identifiers_cannot_escape_a_route_segment() {
         let host = Fake::new();
         for value in ["../accounts", "x?admin=1", "x/y", "x%2fy", ""] {
-            assert!(
-                run(&host, "get_agent", json!({"agent_id": value})).is_err(),
-                "{value}"
-            );
+            let args = json!({"agent_id": "a", "ability_id": value, "request": {}});
+            assert!(run(&host, "set_agent_ability", args).is_err(), "{value}");
         }
+        // The app turns an agent's name into its id before it builds the route.
+        assert!(run(&host, "get_agent", json!({"agent_id": " "})).is_err());
         assert!(run(
             &host,
             "manage_session",

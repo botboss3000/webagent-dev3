@@ -10,7 +10,7 @@
       "pinterest", "reddit", "remote_tunnel", "reply_buttons", "run_manager", "run_on_device", "salesforce", "sandbox",
       "scheduler", "scripts", "self_editing", "shop", "slack", "snapchat", "sql_databases", "square", "ssh_control",
       "stripe", "task_progress", "telegram", "terminal_control", "tiktok", "twilio", "twitch", "twitter", "user_files",
-      "utilities", "watchdog", "web_access", "web_scraper", "web_search", "webhooks", "whatsapp", "wiki_context",
+      "utilities", "watchdog", "web_access", "web_scraper", "web_search", "webhooks", "whatsapp", "widget_control", "wiki_context",
       "workspaces_wikis", "yahoo"
     ],
     "tools_off": [
@@ -35,7 +35,7 @@
       "prebuild_audit", "reddit", "remote_tunnel", "reply_buttons", "run_manager", "run_on_device", "salesforce", "sandbox",
       "scheduler", "scripts", "self_editing", "shop", "slack", "snapchat", "sql_databases", "square", "ssh_control",
       "stripe", "task_progress", "telegram", "terminal_control", "tiktok", "twilio", "twitch", "twitter", "user_files",
-      "utilities", "watchdog", "web_access", "web_scraper", "web_search", "webhooks", "whatsapp", "wiki_context",
+      "utilities", "watchdog", "web_access", "web_scraper", "web_search", "webhooks", "whatsapp", "widget_control", "wiki_context",
       "workspaces_wikis", "yahoo"
     ],
     "tools_off": [

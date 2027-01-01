@@ -98,6 +98,7 @@ test('In the Apartments demo a person joins in a side shelf, and the application
   await page.evaluate(() => { const box = document.querySelector('.s-lofts .shelf input'); box.value = 'I want to move in on Friday'; box.closest('form').requestSubmit(); });
   await has(page, '.s-lofts .log', 'saved it to the building files');
   assert.match(await page.textContent('.s-lofts .kf li'), /Bob/);
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('.s-lofts .msg.u')].some((m) => /early move-in application/.test(m.textContent))), 'the chat owner asks for the file, not the staff member');
   assert.deepEqual(page.failed, []);
   await page.close();
 });
@@ -113,14 +114,84 @@ test('In the Admin demo a broken main model waits for a backup, and only the car
   await page.close();
 });
 
-test("The paper shop's Request help button brings Rosa into the side shelf, not into the chat", { timeout: 60000 }, async () => {
+test("The paper shop's Request help button asks first, and Rosa's message waits behind the People button", { timeout: 60000 }, async () => {
   const page = await open(1440, 900);
-  await press(page, '.s-shop .rh');
-  await page.waitForFunction(() => document.querySelectorAll('.s-shop .sh-l > div:not(.typing)').length > 0, null, { timeout: 20000 });
-  const first = await page.evaluate(() => document.querySelector('.s-shop .sh-l > div:not(.typing) p').textContent);
-  assert.ok(first.length > 5);
-  assert.ok(!(await page.textContent('.s-shop .log')).includes(first), 'the person writes in the shelf only');
+  const tap = (selector) => page.evaluate((sel) => document.querySelector(sel).click(), '.s-shop ' + selector);
+  await press(page, '.s-shop [data-v=help]');
+  assert.match(await page.textContent('.s-shop [data-p=help]'), /This chat is private\. If you ask for help/);
+  assert.match(await page.textContent('.s-shop [data-v=help]'), /Request help/, 'opening the panel asks nobody');
+  assert.equal(await page.locator('.s-shop .shelf[aria-label="Request help"]').count(), 1);
+  await tap('[data-a=help]');
+  await has(page, '.s-shop .sh-l', 'What can I do for you');
+  assert.equal(await page.locator('.s-shop .shelf[aria-label="People"]').count(), 0, 'People does not open by itself');
+  assert.equal(await page.textContent('.s-shop .nb'), '1');
+  await tap('[data-v=people]');
+  assert.match(await page.textContent('.s-shop .sh-w'), /In this chat \(2\).*Guest.*Owner · you.*Rosa.*Staff/);
+  assert.doesNotMatch(await page.textContent('.s-shop .log'), /What can I do for you/, 'the person writes in the shelf only');
+  await tap('[data-v=help]');
+  await tap('[data-a=help]');
+  await has(page, '.s-shop [data-v=help]', 'Request help');
+  assert.ok(await page.evaluate(() => document.querySelector('.s-shop [data-v=people]').hidden), 'nobody else is left in the chat');
   assert.deepEqual(page.failed, []);
+  await page.close();
+});
+
+test('In the Apartments demo a shared link lets Mia in, and what she asks for waits for the owner', { timeout: 90000 }, async () => {
+  const page = await open(1440, 900);
+  const tap = (selector) => page.evaluate((sel) => document.querySelector(sel).click(), '.s-lofts ' + selector);
+  const answer = (label) => page.evaluate((text) => [...document.querySelectorAll('.s-lofts .gcm button')].find((b) => b.textContent === text && !b.disabled).click(), label);
+  await press(page, '.s-lofts [data-share]');
+  await tap('[data-o=joining]');
+  assert.match(await page.textContent('.s-lofts [data-p=share]'), /Earlier messages and files stay hidden/);
+  await tap('[data-a=link]');
+  assert.match(await page.textContent('.s-lofts .sh-k'), /The first person who opens it can join/);
+  await tap('[data-a=mate]');
+  await has(page, '.s-lofts .log', 'Mia (guest) joined this chat');
+  await has(page, '.s-lofts .log', 'Mia sees the card greyed out');
+  assert.doesNotMatch(await page.textContent('.s-lofts .log'), /Sent\. The leasing team/, 'nothing is sent before the owner answers');
+  await answer('Approve');
+  await has(page, '.s-lofts .log', 'Sent. The leasing team has your request');
+  await tap('[data-v=people]');
+  assert.match(await page.textContent('.s-lofts .sh-w'), /In this chat \(2\).*Bob.*Mia.*Guest/);
+  await tap('[data-out=mate]');
+  await has(page, '.s-lofts .log', 'Mia (guest) was removed');
+  assert.equal(await page.textContent('.s-lofts .sh-k'), '', 'her link is turned off');
+  await page.evaluate(() => document.querySelector('.s-lofts .seg [data-role=tenant]').click());
+  assert.match(await page.textContent('.s-lofts .sh-w'), /In this chat \(1\)Dana/, 'the tenant is Dana');
+  assert.deepEqual(page.failed, []);
+  await page.close();
+});
+
+test('In the Apartments demo removing Mia or the team stops what they were doing and clears the sample link', { timeout: 90000 }, async () => {
+  const page = await open(1440, 900);
+  const tap = (selector) => page.evaluate((sel) => document.querySelector(sel).click(), '.s-lofts ' + selector);
+  await press(page, '.s-lofts [data-share]');
+  await tap('[data-o=group]');
+  await tap('[data-a=link]');
+  await tap('[data-a=mate]');
+  await has(page, '.s-lofts .log', 'Mia (guest) joined this chat');
+  await tap('[data-out=mate]');
+  await has(page, '.s-lofts .log', 'Mia (guest) was removed');
+  await page.waitForTimeout(3000);
+  assert.doesNotMatch(await page.textContent('.s-lofts .log'), /I can pass that to the leasing team/, 'nobody is left to answer');
+  await tap('[data-a=link]');
+  assert.match(await page.textContent('.s-lofts .sh-k'), /join\/sample/);
+  await tap('[data-a=help]');
+  await has(page, '.s-lofts .sh-w', 'Staff');
+  await tap('[data-out=staff]');
+  assert.equal(await page.textContent('.s-lofts .sh-k'), '', 'the link is turned off with them');
+  assert.deepEqual(page.failed, []);
+  await page.close();
+});
+
+test('A tour request goes to the staff as a message with a contact, and promises no answer', { timeout: 60000 }, async () => {
+  const page = await open(1440, 900);
+  await say(page, '.s-lofts', 'Book a tour');
+  await say(page, '.s-lofts', 'Sat 11:00 am');
+  await has(page, '.s-lofts .log', 'What name and email should I send with it?');
+  assert.doesNotMatch(await page.textContent('.s-lofts .log'), /Sent\./);
+  await say(page, '.s-lofts', 'Sam Rivera, sam@example.com');
+  await has(page, '.s-lofts .log', 'The tour is set once they confirm');
   await page.close();
 });
 

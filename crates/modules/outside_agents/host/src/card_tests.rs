@@ -19,10 +19,10 @@ async fn the_card_tells_the_app_switch_the_addresses_and_whether_visitors_come_i
     let card = desk.at(T0).card(AGENT).await.unwrap().unwrap();
     assert_eq!(
         card,
-        json!({"enabled":true,"visitors":true,"short_name":"helper","findable":false,
+        json!({"enabled":true,"visitors":true,"short_name":"helper",
             "addresses":{"common":"https://app.example/mcp",
-                "mcp":"https://app.example/a/helper/mcp",
-                "a2a":"https://app.example/a/helper/a2a"}})
+                "mcp":"https://app.example/agent/helper/mcp",
+                "a2a":"https://app.example/agent/helper/a2a"}})
     );
     registration(&desk, "restricted");
     desk.fixture.app_switch(false, 20);
@@ -31,7 +31,7 @@ async fn the_card_tells_the_app_switch_the_addresses_and_whether_visitors_come_i
     let card = door.card(AGENT).await.unwrap().unwrap();
     assert_eq!(
         card,
-        json!({"enabled":false,"visitors":false,"short_name":"helper","findable":false,
+        json!({"enabled":false,"visitors":false,"short_name":"helper",
             "addresses":null})
     );
 }
@@ -49,7 +49,9 @@ async fn a_person_is_given_the_addresses_of_the_open_ways_only() {
     };
     assert_eq!(
         given(&level).await,
-        Some(json!({"common":"https://app.example/mcp","mcp":"https://app.example/a/helper/mcp"}))
+        Some(
+            json!({"common":"https://app.example/mcp","mcp":"https://app.example/agent/helper/mcp"})
+        )
     );
     desk.fixture.app_switch(false, 20);
     assert_eq!(given(&level).await, None);

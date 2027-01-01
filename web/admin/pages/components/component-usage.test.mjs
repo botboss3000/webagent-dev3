@@ -20,7 +20,7 @@ const read = async (path) => {
 test('a file is followed by its imports, page links and folder names, not by its comments', () => {
   const source = `import { a } from './a.js?v=1';
     // import './comment.js'
-    const page = '#/admin/users', part = 'chat/chat.html', lib = '../vendor/x.js';`;
+    const page = '#/admin/users', part = 'chat/chat.html', lib = '../vendor/x.js', tail = FOLDER + 'tail.js';`;
   assert.deepEqual(filesNamedIn(source, '/web/shell/shell.js').sort(), ['/web/admin/pages/users/page.js', '/web/chat/chat.html', '/web/shell/a.js']);
 });
 

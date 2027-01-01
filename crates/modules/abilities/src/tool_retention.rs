@@ -1,6 +1,7 @@
 //! What a tool's stored calls keep once the conversation has moved past them: behind the
 //! compaction fold, or in a session idle for the storage policy's `trim_idle_days`.
-//! `<tool>.tool.json` sets it with `retention`; a tool without one keeps everything.
+//! `<tool>.tool.json` sets the level with `record` (see [`Record`]) and its details with
+//! `retention`; a tool without either keeps everything.
 //! The model context ahead of the fold is never changed here.
 use anyhow::{bail, Result};
 use serde::Deserialize;
@@ -42,10 +43,42 @@ pub enum OutputLevel {
     Record,
 }
 
+/// How much of a tool's calls is kept, lowest first: `tool.json` `record`. Each rung keeps
+/// everything the one below it keeps.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum Record {
+    /// Re-runnable lookups: only the outcome is kept once the conversation moves on.
+    Disposable,
+    /// Command and build logs: outcome, short fields, `keep_fields` and a tail.
+    Summary,
+    /// Kept whole (the default).
+    #[default]
+    Kept,
+    /// Kept whole and never trimmed by compaction; every call gets an action-ledger record
+    /// linked to the user's requests. No guard and no approval of its own.
+    Ledger,
+    /// Ledger, plus the critical tool guard, no saved approvals and the outside-agent rules
+    /// (what `critical: true` used to mean).
+    LedgerGuarded,
+}
+
+impl Record {
+    /// The output level stored calls are trimmed to.
+    pub fn output(self) -> OutputLevel {
+        match self {
+            Self::Disposable => OutputLevel::Disposable,
+            Self::Summary => OutputLevel::Log,
+            _ => OutputLevel::Record,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Retention {
-    #[serde(default)]
+    /// Set from the tool's `record`; not written in `retention`.
+    #[serde(skip)]
     pub output: OutputLevel,
     /// Log level: result fields kept whole whatever their size.
     #[serde(default)]
@@ -63,7 +96,7 @@ impl Retention {
         if self.output != OutputLevel::Log
             && (!self.keep_fields.is_empty() || self.tail_lines.is_some())
         {
-            bail!("retention keep_fields and tail_lines need output \"log\": {folder}");
+            bail!("retention keep_fields and tail_lines need record \"summary\": {folder}");
         }
         if self
             .tail_lines
@@ -211,8 +244,16 @@ pub fn call_path(arguments: &Value) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn retention(value: Value) -> Retention {
-        serde_json::from_value(value).unwrap()
+    /// A rule from test JSON whose `output` names the record rung (`log` = `summary`).
+    fn retention(mut value: Value) -> Retention {
+        let output = value.as_object_mut().unwrap().remove("output");
+        let mut rule: Retention = serde_json::from_value(value).unwrap();
+        rule.output = match output.as_ref().and_then(Value::as_str) {
+            Some("disposable") => OutputLevel::Disposable,
+            Some("log") => OutputLevel::Log,
+            _ => OutputLevel::Record,
+        };
+        rule
     }
 
     #[test]

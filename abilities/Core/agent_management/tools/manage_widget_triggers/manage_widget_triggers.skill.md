@@ -4,8 +4,9 @@
 
 - Reads or replaces the agent's website widget trigger rules (docs/widget-triggers.md). `read`
   first: it returns `revision` and `rules`; `save` sends `request:
-  {expected_revision, rules}` and replaces every rule (keep the ones you are not
-  changing). Saving needs agent administration and asks for approval by default.
+  {expected_revision, rules, remove_rules?}` and replaces every rule (keep the ones you are not
+  changing). Name each stored rule you leave out in `remove_rules`, only when the user asked to
+  delete it; otherwise nothing is saved. Saving needs agent administration and asks for approval by default.
 - A rule: `{id, event, template}` plus optional `fields` (`[{name, kind: text|number,
   max_length}]`; only declared fields reach the text, `{{name}}` in the template uses one),
   `text` (`template` or `agent`, with `guidance`), `lifetime` (`page`, `visit` or `days` with `days`),

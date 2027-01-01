@@ -18,7 +18,6 @@ const SETTING = /\/abilities\/([^/]+)(?:\/(visibility|skill-visibility|settings)
 const SLOTS = /\/slots$/, SLOT = /\/slots\/([^/]+)$/;
 const PERMISSIONS = /\/ability-permissions$/;
 // Whether outside agents' people find this agent by name (connections/outside-access.js).
-const FINDABLE = /\/findable$/;
 const MAPS = ['ability_exposure', 'tool_exposure', 'skill_exposure', 'tool_permissions', 'ability_permissions', 'runtime'];
 const MODES = {off: 'off', on_request: 'on request', loaded: 'always loaded', allow: 'allow', require_approval: 'ask first', deny: 'off'};
 // The ways in for outside agents (connections/outside-access.js), as the change list names them.
@@ -41,7 +40,6 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   let levels = {}; // level id -> its whole drafted record
   let settings = new Map(); // path -> {body, parts}
   let permissions = null;
-  let findable = null; // {path, value}
   let prompts = new Map(); // new prompt slots: name -> {path, content, taken}; `taken` once someone else added one by that name
   // Edited texts of saved prompts: name -> {path, content, was, revision, taken}; `taken` once someone else changed it.
   const texts = new Map();
@@ -99,8 +97,6 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     }
     saved = {ladder: takeLadder(clone(data.capability_levels || {levels: {}, order: []})), revision: data.revision, permissions: clone(data.permissions || {}), own: clone(own)};
     read = {ladder: saved.ladder.revision, settings: saved.revision};
-    saved.findable = data.outside_agents?.findable === true;
-    if (findable?.value === saved.findable) findable = null;
   }
   const refuseOld = (revision, last) => { if (revision < last) throw Object.assign(Error('These settings changed since the page was drawn. Reload the page.'), {status: 409}); };
 
@@ -108,7 +104,6 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   function overlay(data, levelId) {
     if (data.capability_levels) data.capability_levels = {...data.capability_levels, levels: {...data.capability_levels.levels, ...clone(levels)}};
     if (permissions && data.permissions) data.permissions = {...data.permissions, ...clone(permissions)};
-    if (findable && data.outside_agents) data.outside_agents = {...data.outside_agents, findable: findable.value};
     if (data.settings) for (const {body, parts} of settings.values()) {
       const id = decodeURIComponent(parts[1]);
       if (parts[2] === 'settings') data.settings = {...data.settings, [id]: {...data.settings[id], ...clone(body.settings)}};
@@ -185,7 +180,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       return overlay(clone(data), reads[2] ? new URLSearchParams(reads[2]).get('level_id') : '');
     }
     if (method !== 'PUT' || !saved) return request(path, method, body);
-    if (sending && [LEVEL, PERMISSIONS, SETTING, FINDABLE, SLOT].some(kind => kind.test(path))) throw Error('Save is still running. Make this change again when it has finished.');
+    if (sending && [LEVEL, PERMISSIONS, SETTING, SLOT].some(kind => kind.test(path))) throw Error('Save is still running. Make this change again when it has finished.');
     const level = path.match(LEVEL);
     if (level) {
       refuseOld(body.expected_revision, read.ladder);
@@ -210,11 +205,6 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       permissions = diffPaths({ability_permissions: saved.permissions.ability_permissions, tool_permissions: saved.permissions.tool_permissions}, next).length ? next : null;
       changed();
       return clone(next);
-    }
-    if (FINDABLE.test(path)) {
-      findable = body.findable === saved.findable ? null : {path, value: body.findable};
-      changed();
-      return {findable: body.findable};
     }
     const setting = path.match(SETTING);
     if (setting) {
@@ -301,13 +291,12 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
 
   /** The changed settings to mark on the page while it shows `levelId`: 'ability/<id>', 'skill/<ability>[:<skill>]',
    *  'tool/<name>', 'runtime/<key>', 'setting/<ability>/<key>', 'slot/<name>', 'mode/<id>', 'chat/<key>',
-   *  'results/<key>', 'way/<way>' and 'findable'. */
+   *  'results/<key>', and 'way/<way>'. */
   function marks(levelId = 'operator') {
     const found = new Set([...[...prompts.keys(), ...texts.keys()].map(name => 'slot/' + name),
       ...[...modeTexts.values()].map(one => 'mode/' + one.id), ...(chat?.changes() || []).map(one => 'chat/' + one.key),
       ...(results?.changes() || []).map(one => 'results/' + one.key)]);
     if (!saved) return found;
-    if (findable) found.add('findable');
     const kinds = {outside_access: 'way', ability_exposure: 'ability', skill_exposure: 'skill', tool_exposure: 'tool', tool_permissions: 'tool', runtime: 'runtime'};
     const level = saved.ladder.levels[levelId];
     for (const [map, ...rest] of levels[levelId] ? diffPaths(level || {}, levels[levelId]) : []) if (kinds[map]) found.add(kinds[map] + '/' + (map === 'runtime' ? rest.at(-1) : rest[0]));
@@ -346,7 +335,6 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       }});
     }
     if (permissions) found.push({label: 'Agent permissions changed', undo: () => { permissions = null; }});
-    if (findable) found.push({label: 'Can be found by name → ' + valueWord(findable.value), undo: () => { findable = null; }});
     for (const [name, one] of texts) found.push({held: one.taken, undo: () => { texts.delete(name); },
       label: promptTitle(name) + ': text changed' + (one.taken ? ' (changed by someone else meanwhile)' : '')});
     for (const [name, one] of prompts) found.push({held: one.taken, undo: () => { prompts.delete(name); },
@@ -401,11 +389,6 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       setAt(saved.own, place(sent.parts), wanted(sent.body));
       settings.delete(path);
     }
-    if (findable) {
-      await request(findable.path, 'PUT', {findable: findable.value});
-      saved.findable = findable.value;
-      findable = null;
-    }
     for (const [name, one] of [...texts]) {
       if (one.taken) continue;
       const answer = await request(one.path, 'PUT', {content: one.content, expected_revision: one.revision});
@@ -422,7 +405,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     await chat?.save();
   }
   const reset = () => {
-    levels = {}; settings = new Map(); permissions = null; findable = null;
+    levels = {}; settings = new Map(); permissions = null;
     prompts.clear(); texts.clear(); modeTexts.clear(); results?.reset(); chat?.reset(); held.clear();
   };
   // `promptForm` is what is typed in a new prompt that isn't added yet, and the open prompt row.

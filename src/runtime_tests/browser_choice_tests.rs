@@ -524,7 +524,7 @@ async fn leftovers_of_the_removed_browser_extension_give_nothing() {
         );
     }
     assert!(
-        webagent_browser::own_sites(&visibility["settings"]["browser_control"], &[])
+        webagent_browser::own_sites(&visibility["settings"]["browser_control"], &[], false)
             .allow
             .is_empty()
     );

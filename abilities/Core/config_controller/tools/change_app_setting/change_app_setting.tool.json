@@ -46,7 +46,7 @@
       "app setting"
     ]
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "usage_hint": "One setting per call, with the revision find_setting returned. A conflict means it changed: look it up again and show the new value. A save may answer warnings (contrast) and effective; the save stands, so relay them and do not retry or undo it.",
   "hints": {
     "arguments": {

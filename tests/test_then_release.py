@@ -66,6 +66,10 @@ class ThenReleaseTests(unittest.TestCase):
         self.write(item, "README.md", "kinds\n")
         with self.assertRaisesRegex(ValueError, "then_release goes only with a check finish --if-checked takes"):
             self.check(item, check="fmt", then_release=True)
+        with patch.object(self.broker.resources, "enabled", True), \
+                self.assertRaisesRegex(ValueError, "then_release needs check=check with the default or live profile"):
+            self.check(item, check="check", feature_profile="light", then_release=True)
+        self.assertFalse([job for job in self.broker.jobs.values() if job.get("feature_profile") == "light"])
         with self.assertRaisesRegex(ValueError, "then_release must be true"):
             self.check(item, check="test", then_release=False)
         with self.assertRaisesRegex(ValueError, "only together with then_release"):

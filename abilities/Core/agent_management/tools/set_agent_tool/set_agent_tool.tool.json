@@ -15,7 +15,7 @@
         "type": "string"
       },
       "agent_id": {
-        "maxLength": 128,
+        "maxLength": 200,
         "type": "string"
       },
       "request": {
@@ -43,5 +43,11 @@
       "tool visibility"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded",
+  "hints": {
+    "arguments": {
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
+  }
 }

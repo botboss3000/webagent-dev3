@@ -1,7 +1,8 @@
-// The session shelf with several agents: only the starred ones' sessions, one star and order shared
-// with the sidebar, the lists with one agent, the closed Settled group of the list view, a change
+// The session shelf with several agents: only the starred ones' sessions until
+// a tick says otherwise, one order shared with the sidebar, the lists with one agent, the list view without settled sessions, a change
 // that shows before the server answers and goes back when refused, a whole section settled from its
-// heading, and the top of the list after a change of view. Real shelf, sidebar state and session
+// heading, the top of the list and its faded edge after a change of view, rows that leave behind the
+// headings, and a finger's and a touchpad's swipe. Real shelf, sidebar state and session
 // menu, with a mouse on a desktop and with a finger on a phone.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -11,8 +12,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const root = path.resolve(new URL('../../..', import.meta.url).pathname);
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 const PAGE = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-${['shell/tokens', 'components/button/button', 'components/shelf/shelf', 'components/popover/popover', 'chat/session/shelf'].map((name) => `<link rel="stylesheet" href="/web/${name}.css">`).join('')}
-<button id="trigger" type="button">Sessions</button><div id="sidebar"></div>`;
+${['shell/tokens', 'components/button/button', 'components/shelf/shelf', 'components/popover/popover', 'components/scrollbars/scrollbars', 'chat/session/shelf'].map((name) => `<link rel="stylesheet" href="/web/${name}.css">`).join('')}
+<script src="/web/components/scrollbars/scrollbars.js"></script><button id="trigger" type="button">Sessions</button><div id="sidebar"></div>`;
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/') { res.setHeader('content-type', 'text/html'); return res.end(PAGE); }
@@ -84,14 +85,23 @@ try {
     const rowsAre = (ids) => page.waitForFunction((want) => [...document.querySelectorAll('.chat-shelf-row')].map((el) => el.dataset.id).join() === want, ids.join());
     const head = (key) => page.locator(`.chat-shelf-section-head[data-section="${key}"]`);
     const count = (key) => head(key).locator('.chat-shelf-section-count').innerText();
-    // A press where the control's middle is, after checking nothing covers it there.
+    // A press where the control's middle is, once it stands still and nothing covers it there.
     const press = async (locator, { hold = false } = {}) => {
       await locator.waitFor();
-      const at = await locator.evaluate((el) => {
+      const at = await locator.evaluate(async (el) => {
         el.scrollIntoView({ block: 'nearest' });
-        const box = el.getBoundingClientRect(), point = [box.x + box.width / 2, box.y + box.height / 2];
-        const top = document.elementFromPoint(...point);
-        return { point, reached: el.contains(top), size: [el.offsetWidth, el.offsetHeight] };
+        const look = () => {
+          const box = el.getBoundingClientRect(), point = [box.x + box.width / 2, box.y + box.height / 2];
+          return { point, reached: el.contains(document.elementFromPoint(...point)), size: [el.offsetWidth, el.offsetHeight] };
+        };
+        let now = look(), still = 0;
+        for (const start = performance.now(); still < 4 && performance.now() - start < 3000;) {
+          await new Promise(requestAnimationFrame);
+          const next = look();
+          still = next.reached && next.point.join() === now.point.join() ? still + 1 : 0;
+          now = next;
+        }
+        return now;
       });
       assert.ok(at.reached, 'the control is reachable: ' + locator);
       if (!hold) { if (touch) await page.touchscreen.tap(...at.point); else await page.mouse.click(...at.point); return at; }
@@ -110,21 +120,56 @@ try {
     // Only the starred agents' sessions, also when an unstarred one needs input.
     await rowsAre(['a1', 'b1', 'a2']);
     assert.equal(await head('needs_input').count(), 0);
-    assert.equal(await page.locator('.chat-shelf-filter-label').innerText(), 'Starred agents');
+    const heading = page.locator('.chat-shelf-filter');
+    assert.equal(await heading.innerText(), 'All Visible');
+    // Off the rows and headings a right-click or long press does nothing, the browser's menu included.
+    assert.deepEqual(await page.evaluate(() => ['.chat-shelf-title', '.chat-shelf-list', '.chat-shelf-mode', '.chat-shelf-backdrop'].map((name) => {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      document.querySelector(name).dispatchEvent(event);
+      return event.defaultPrevented;
+    })), [true, true, true, true]);
+    assert.equal(await page.locator('.popover').count(), 0);
     await press(page.locator('.chat-shelf-filter'));
     await item('Beta').waitFor();
-    assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show more']);
-    await press(item('Show more'));
-    assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show less', 'Gamma']);
-    // A star given here is the sidebar's, and brings the agent's sessions.
+    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show hidden']);
+    await press(item('Show hidden'));
+    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show less', 'Gamma']);
+    assert.equal(await page.locator('.popover [aria-label^="Star"], .popover [aria-label^="Unstar"]').count(), 0, 'no stars here');
+    // A tick shows an agent's sessions at once; it moves no agent and changes no star.
     const line = (id) => page.locator(`.chat-shelf-agent-row[data-agent-row="${id}"]`);
-    const star = await press(line('gamma').locator('.is-star'));
-    assert.ok(Math.min(...star.size) >= least, 'the star is large enough ' + star.size);
+    const tick = (id) => line(id).getByRole('checkbox');
+    const ticked = () => page.locator('.popover [role="checkbox"]').evaluateAll((all) => all.map((el) => el.getAttribute('aria-checked')).join());
+    assert.equal(await ticked(), 'true,true,false');
+    const box = await press(tick('gamma'));
+    assert.ok(Math.min(...box.size) >= least, 'the tick is large enough ' + box.size);
     await rowsAre(['g1', 'a1', 'b1', 'a2']);
-    await page.waitForFunction(() => puts.length === 1 && puts[0].starred.join() === 'alpha,beta,gamma');
-    assert.deepEqual(await page.evaluate(() => sidebar.agentSidebar().starred), ['alpha', 'beta', 'gamma']);
-    assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Gamma'], 'nothing is left for Show more');
-    // Dragged above Alpha by its handle: the sidebar's order too.
+    assert.equal(await heading.innerText(), 'All Visible');
+    await page.waitForFunction(() => puts.length === 1 && puts[0].starred.join() === 'alpha,beta' && puts[0].shelf_shown.join() === 'gamma' && !puts[0].shelf_hidden.length);
+    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show less', 'Gamma'], 'the agents keep their places');
+    await press(tick('alpha'));
+    await rowsAre(['g1', 'b1']);
+    assert.equal(await heading.innerText(), 'Some Agents');
+    if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/some-${touch ? 'phone' : 'desktop'}.png` });
+    // The sidebar's star no longer decides for an agent ticked or unticked here.
+    await page.evaluate(() => sidebar.changeAgentSidebar({ starred: ['alpha', 'beta', 'gamma'] }));
+    await page.evaluate(() => sidebar.changeAgentSidebar({ starred: ['alpha', 'beta'] }));
+    assert.equal(await ticked(), 'false,true,true');
+    await press(tick('gamma'));
+    await rowsAre(['b1']);
+    assert.equal(await heading.innerText(), 'Beta', 'the one agent left is named');
+    await press(tick('beta'));
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent.startsWith('No agent is ticked'));
+    assert.equal(await heading.innerText(), 'No Agents');
+    await press(item('All Visible'));
+    await rowsAre(['a1', 'b1', 'a2']);
+    await closed();
+    assert.equal(await heading.innerText(), 'All Visible');
+    await page.waitForFunction(() => puts.length === 7 && !puts[6].shelf_shown.length && !puts[6].shelf_hidden.length);
+    await press(heading);
+    await item('Gamma').waitFor();
+    assert.equal(await ticked(), 'true,true,false');
+    // Dragged above Alpha by its handle, once the list stands still: the sidebar's order too.
+    await page.waitForFunction(() => document.querySelector('.popover.is-open')?.getAnimations().length === 0);
     const from = await line('gamma').locator('.is-handle').boundingBox(), to = await line('alpha').boundingBox();
     const path_ = [[from.x + from.width / 2, from.y + from.height / 2], [from.x + from.width / 2, to.y + to.height], [from.x + from.width / 2, to.y + 6]];
     if (touch) {
@@ -136,22 +181,20 @@ try {
     } else {
       await page.mouse.move(...path_[0]); await page.mouse.down(); await page.mouse.move(...path_[1]); await page.mouse.move(...path_[2]); await page.mouse.up();
     }
-    await page.waitForFunction(() => puts.length === 2 && puts[1].order.join() === 'gamma,alpha,beta');
-    assert.deepEqual(await names(), ['Starred agents', 'Gamma', 'Alpha', 'Beta']);
-    // A change made in the sidebar shows in the open list and in the rows.
-    await page.evaluate(() => sidebar.changeAgentSidebar({ starred: ['alpha', 'beta'] }));
-    await rowsAre(['a1', 'b1', 'a2']);
-    assert.deepEqual(await names(), ['Starred agents', 'Alpha', 'Beta', 'Show less', 'Gamma']);
+    await page.waitForFunction(() => puts.length === 8 && puts[7].order.join() === 'gamma,alpha,beta');
+    await press(item('Show less'));
+    assert.deepEqual(await names(), ['All Visible', 'Alpha', 'Beta', 'Show hidden']);
     if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/agents-${touch ? 'phone' : 'desktop'}.png` });
-    // A name shows that agent alone, until Starred agents is chosen again.
+    // A name shows that agent alone, until it is pressed again.
     await press(item('Beta'));
     await rowsAre(['b1']);
-    assert.equal(await page.locator('.chat-shelf-filter-label').innerText(), 'Beta');
+    assert.equal(await heading.innerText(), 'Beta');
     await closed();
-    await press(page.locator('.chat-shelf-filter'));
-    await press(item('Starred agents'));
+    await press(heading);
+    await press(item('Beta'));
     await rowsAre(['a1', 'b1', 'a2']);
     await closed();
+    assert.equal(await heading.innerText(), 'All Visible');
     // + lists the same agents in the same way.
     const plus = page.getByRole('button', { name: 'New session', exact: true });
     await press(plus);
@@ -192,7 +235,7 @@ try {
     await page.waitForFunction(() => !document.querySelector('.chat-shelf-section-head[data-section="settled"]'));
 
     // Long press or right-click on a heading: Settle all, after a second press; the rows not read yet go too.
-    await page.evaluate(() => { for (let n = 0; n < 70; n += 1) rows.push({ id: 'n' + n, title: 'n' + n, agent_id: 'beta', status: 'active', last_active_at: 90 - n, metadata_revision: 1 }); document.querySelector('.chat-shelf-backdrop').click(); });
+    await page.evaluate(() => { for (let n = 0; n < 70; n += 1) rows.push({ id: 'n' + n, title: 'n' + n, agent_id: 'beta', status: 'active', last_active_at: 90 - n, metadata_revision: 1 }); rows.push({ id: 'w1', title: 'w1', agent_id: 'beta', status: 'active', run_status: 'running', last_active_at: 5, metadata_revision: 1 }, { id: 'z1', title: 'z1', agent_id: 'beta', status: 'archived', last_active_at: 5, metadata_revision: 1 }); document.querySelector('.chat-shelf-backdrop').click(); });
     await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
     await page.evaluate(() => openIt());
     await page.waitForFunction(() => document.querySelector('[data-section="open"] .chat-shelf-section-count')?.textContent === '73');
@@ -204,9 +247,131 @@ try {
     for (const mode of ['list', 'section']) {
       await press(page.locator('.chat-shelf-mode'));
       assert.equal(await top(), 0, mode + ' view starts at the top');
+      assert.equal(await page.locator('.chat-shelf-section-head').count() > 0, mode === 'section', 'only the section view has headings');
       assert.equal((await shown())[0], 'a1');
       await page.evaluate(() => { document.querySelector('.chat-shelf-list').scrollTop = 900; });
       await page.waitForTimeout(100);
+    }
+    // The new view's first painted frame already has its whole faded edge, above the pinned headings.
+    for (const mode of ['list', 'section']) {
+      const first = await page.evaluate(() => new Promise((resolve) => {
+        document.querySelector('.chat-shelf-mode').click();
+        requestAnimationFrame(() => setTimeout(() => {
+          const list = document.querySelector('.chat-shelf-list');
+          const style = getComputedStyle(list);
+          const heads = [...list.querySelectorAll('.chat-shelf-section-head')].slice(1).reduce((sum, el) => sum + el.offsetHeight, 0);
+          resolve({ fade: style.getPropertyValue('--wa-fade-bottom'), at: parseFloat(style.getPropertyValue('--wa-fade-bottom-at')) || 0, heads });
+        }));
+      }));
+      assert.equal(first.heads > 0, mode === 'section');
+      assert.equal(first.fade, '32px', mode + ' view: the fade is there from the first frame');
+      assert.ok(Math.abs(first.at - first.heads) <= 1, `${mode} view: the fade ends at the pinned headings (${first.at}/${first.heads})`);
+      await page.waitForTimeout(300);
+    }
+    // Rows of a section that is closed go behind the headings.
+    await head('open').evaluate((el) => el.click());
+    const leaving = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll('.chat-shelf-section-head')];
+      const layer = document.querySelector('.chat-shelf-leaving');
+      layer.style.pointerEvents = 'auto';
+      for (const row of layer.children) { row.inert = false; row.style.pointerEvents = 'auto'; row.style.top = '0'; row.style.height = layer.offsetHeight + 'px'; for (const motion of row.getAnimations()) motion.pause(); }
+      return { rows: layer.childElementCount, over: heads.filter((el) => { const box = el.getBoundingClientRect(); return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('.chat-shelf-section-head') !== el; }).length };
+    });
+    assert.ok(leaving.rows > 0);
+    assert.equal(leaving.over, 0, 'no leaving row covers a heading');
+    await page.evaluate(() => { for (const row of document.querySelectorAll('.chat-shelf-leaving > *')) for (const motion of row.getAnimations()) motion.finish(); });
+    await page.waitForFunction(() => !document.querySelector('.chat-shelf-leaving'));
+    await head('open').evaluate((el) => el.click());
+    await page.waitForTimeout(400);
+    if (!touch) {
+      // Two fingers on a touchpad: left shows a row's buttons, right hides them, up-down scrolls.
+      const wrap = page.locator('.chat-shelf-swipe[data-id="a1"]');
+      const state = () => wrap.getAttribute('data-swipe-row');
+      // One gesture, sent in one go: on a busy computer the gaps between separate steps would end it.
+      const gesture = async (moves) => {
+        const left = await wrap.evaluate((el, all) => all.map(([deltaX, deltaY]) => el.querySelector('.chat-shelf-row').dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true }))), moves);
+        await page.waitForTimeout(400);
+        return left;
+      };
+      const slide = (x) => gesture(Array(6).fill([x, 0]));
+      for (const mode of ['section', 'list']) {
+        await wrap.hover();
+        await slide(8);
+        assert.equal(await state(), 'open', mode);
+        const buttons = await wrap.locator('.chat-shelf-swipe-btn').evaluateAll((all) => all.map((el) => { const box = el.getBoundingClientRect(); return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('.chat-shelf-swipe-btn') === el; }));
+        assert.ok(buttons.length > 1 && buttons.every(Boolean), 'every button is in reach');
+        const before = await page.evaluate(() => calls.filter((call) => call.method !== 'GET').length);
+        await slide(200);
+        assert.equal(await state(), 'open', 'a long swipe stays open');
+        assert.equal(await page.evaluate(() => calls.filter((call) => call.method !== 'GET').length), before, 'and presses nothing');
+        await slide(-8);
+        assert.equal(await state(), 'closed');
+        for (let n = 0; n < 6; n += 1) await page.mouse.wheel(1, 60);
+        await page.waitForTimeout(400);
+        assert.equal(await state(), 'closed');
+        assert.ok(await top() > 100, 'an up-down move scrolls');
+        // A notch of a mouse wheel is left to the browser.
+        assert.equal(await page.evaluate(() => new Promise((resolve) => setTimeout(() => { const event = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }); document.querySelector('.chat-shelf-row').dispatchEvent(event); resolve(event.defaultPrevented); }, 200))), false);
+        await page.waitForTimeout(200);
+        // What began sideways never scrolls, what began up-down never moves a row.
+        await page.evaluate(() => { document.querySelector('.chat-shelf-list').scrollTop = 0; });
+        assert.deepEqual(await gesture([[8, 3], [8, 6], [2, 30], [2, 30]]), [false, false, false, false], 'the browser scrolls for none of it');
+        assert.deepEqual([await state(), await top()], ['open', 0], mode);
+        await slide(-8);
+        assert.deepEqual((await gesture([[3, 7], [6, 30], [60, 30], [60, 20]])).slice(2), [true, true], 'the rest is left to the browser to scroll');
+        assert.equal(await state(), 'closed');
+        assert.ok(await top() > 20, mode);
+        await page.evaluate(() => { document.querySelector('.chat-shelf-list').scrollTop = 0; });
+        await page.locator('.chat-shelf-mode').click();
+        await page.waitForTimeout(200);
+      }
+    }
+    if (touch) {
+      const cdp = await context.newCDPSession(page);
+      const wrap = page.locator('.chat-shelf-swipe[data-id="a1"]');
+      const state = () => wrap.getAttribute('data-swipe-row');
+      const writes = () => page.evaluate(() => calls.filter((call) => call.method !== 'GET').length);
+      const drag = async (x, moves, y) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        for (const [dx, dy = 0] of moves) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] }); await page.waitForTimeout(16); }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await page.waitForTimeout(350);
+      };
+      const box = await wrap.boundingBox();
+      const y = box.y + box.height / 2, right = box.x + box.width;
+      const width = await wrap.evaluate((el) => parseFloat(getComputedStyle(el).getPropertyValue('--actions-w')));
+      assert.equal(width, 216);
+      const before = await writes();
+      // Past the buttons, a little back, and let go before Settle lights up: the buttons stay.
+      await drag(right - 20, [[-60], [-150], [-width - 20], [-width - 12]], y);
+      assert.equal(await state(), 'open');
+      assert.equal(await wrap.evaluate((el) => el.style.getPropertyValue('--swipe-x')), -width + 'px');
+      // A drag that begins on a button moves the row and does not press the button.
+      await drag(right - 30, [[-6], [-14], [-18]], y);
+      assert.equal(await state(), 'open');
+      assert.equal(await wrap.locator('.is-armed').count(), 0);
+      await drag(right - 30, [[40], [120]], y);
+      assert.equal(await state(), 'closed');
+      assert.equal(await writes(), before, 'nothing was pressed');
+      // Steeper than 45 degrees scrolls and moves no row; flatter moves the row and never scrolls.
+      await drag(right - 60, [[-20, -26], [-60, -90], [-140, -120]], y);
+      assert.equal(await state(), 'closed');
+      assert.ok(await top() > 40);
+      // The flick's own momentum ends first.
+      for (let was = -1; was !== await top();) { was = await top(); await page.waitForTimeout(150); }
+      await page.evaluate(() => { document.querySelector('.chat-shelf-list').scrollTop = 0; });
+      await page.waitForTimeout(150);
+      assert.equal(await top(), 0, 'the list stands still');
+      await drag(right - 20, [[-26, -20], [-90, -60], [-150, -160]], y);
+      assert.deepEqual([await state(), await top()], ['open', 0]);
+      // From the buttons on to Settle, beginning on top of them.
+      await drag(right - 100, [[-12], [-30], [-60]], y);
+      await page.waitForFunction(() => rows.find((row) => row.id === 'a1').settled === true);
+      assert.equal(await writes(), before + 1);
+      await page.evaluate(() => { rows.find((row) => row.id === 'a1').settled = false; document.querySelector('.chat-shelf-backdrop').click(); });
+      await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+      await page.evaluate(() => openIt());
+      await page.waitForFunction(() => document.querySelector('[data-section="open"] .chat-shelf-section-count')?.textContent === '73');
     }
     await press(head('open'), { hold: true });
     const all = page.locator('.session-menu .popover-item');
@@ -236,10 +401,15 @@ try {
     await press(plus);
     await page.waitForFunction(() => started.join() === 'beta');
     assert.equal(await page.locator('.popover').count(), 0);
+    // The list view with nothing active says where the settled ones are.
+    await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+    await page.evaluate(() => { rows = [{ ...rows.find((row) => row.agent_id === 'beta'), run_status: null, status: 'active', settled: true }]; localStorage.setItem('v3:sessions-mode', 'list'); openIt(); });
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent.startsWith('No active sessions. Settled'));
+    assert.equal(await page.locator('.chat-shelf-section-head').count(), 0);
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf with several agents: starred only, stars and order shared with the sidebar, one agent alone, changes shown at once and taken back, whole sections, top of the list after a view change');
+  console.log('PASS session shelf with several agents: starred only until ticked, order shared with the sidebar, one agent alone, changes shown at once and taken back, whole sections, top of the list after a view change');
 } finally {
   await browser.close();
   server.close();

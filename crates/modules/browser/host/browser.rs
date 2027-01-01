@@ -323,7 +323,15 @@ pub(crate) async fn next(
                 call["device"] = json!(device.id);
                 call["boot"] = json!(boot);
                 app.store.put(&key, &call).await?;
-                return Ok(Json(json!({"call":offer(&call, version.as_deref())})));
+                let mut offered = offer(&call, version.as_deref());
+                if let Some(kept) = call["draft"].as_str() {
+                    // Its sign-in is not kept with the call; an ended check leaves the app closed.
+                    offered["draft_check"] = app.store.get(kept).await?.map_or(
+                        Value::Null,
+                        |kept| json!({"cookie":kept["cookie"],"host":blocked_hosts().first(),"ends":kept["expires_at"]}),
+                    );
+                }
+                return Ok(Json(json!({"call":offered})));
             }
         }
         if now() >= deadline {
@@ -553,8 +561,16 @@ async fn may_edit_sites(store: &Store, user: &str, agent: &str) -> Result<bool> 
     Ok(access.agent_owner_id == user || access.agent_administrator)
 }
 
-/// The entries of `sites` that `store`'s user agreed `agent` may use.
+/// The entries of `sites` that `store`'s user agreed `agent` may use. Where any site is allowed
+/// they agreed to websites by name, so those are all of them.
 async fn agreed_sites(store: &Store, agent: &str, sites: &[String]) -> Result<Vec<String>> {
+    if rules::any_site(sites) {
+        let agreed = store.list(CONSENTS).await?.into_iter();
+        return Ok(agreed
+            .filter(|c| c["agent"] == agent && c["state"] == "allowed")
+            .filter_map(|c| c["host"].as_str().map(str::to_owned))
+            .collect());
+    }
     let mut agreed = Vec::new();
     for site in sites {
         if store
@@ -676,14 +692,38 @@ fn blocked_hosts() -> Vec<String> {
 /// (`rules::own_sites`). The allowed entries refused whatever the settings say (the app itself,
 /// loopback, private and Tailscale hosts, IP literals) are kept apart. Settings left by the
 /// retired Browser Extension ability are never read.
-fn agent_sites(visibility: &Value) -> rules::OwnSites {
+fn agent_sites(visibility: &Value, any: bool) -> rules::OwnSites {
     rules::own_sites(
         &visibility["settings"][rules::SERVER_ABILITY],
         &blocked_hosts(),
+        any,
     )
 }
 
-/// The agent's name and saved widget colours for the extension's on-page overlay, or null when
+/// Whether `user` may be taken to any public website by `agent`, whose Browser Control settings
+/// are in `visibility`: Unrestricted is on and they are no visitor. Unreadable access fails the
+/// call.
+async fn any_site(store: &Store, user: &str, agent: &str, visibility: &Value) -> Result<bool> {
+    let settings = &visibility["settings"][rules::SERVER_ABILITY];
+    if !rules::unrestricted(settings, false) {
+        return Ok(false);
+    }
+    let access = store.live_access(user, agent).await?;
+    let guest = access.principal.role == webagent_access::Role::Guest;
+    Ok(rules::unrestricted(settings, guest))
+}
+
+/// The allow list `site` is judged by when an agent asks for it: the list as it is, and for a
+/// person of an unrestricted agent (`any`) every website, but not the app's own or a private
+/// address, which is still asked for by name.
+fn asked_against(mut allow: Vec<String>, site: &str, any: bool) -> Vec<String> {
+    if any && rules::forbidden_host(site, &blocked_hosts()).is_none() {
+        allow.insert(0, rules::ANY_SITE.to_owned());
+    }
+    allow
+}
+
+/// The agent's name and saved widget colours for what lies over the website while it works, or null when
 /// they cannot be read: the look is decoration and never holds up an action.
 async fn agent_look(app: &App, agent: &str) -> Value {
     read_look(app, agent).await.unwrap_or_default()
@@ -879,45 +919,71 @@ async fn persona_write(
     }))
 }
 
-/// A new signed-in browser session for the caller, signing out any earlier one.
+/// Signs out the chat's signed-in browser, if it has one.
+async fn end_sign_in(app: &App, sid: &str) -> Result<()> {
+    if let Some(old) = app.store.get(&signed_key(sid)).await? {
+        if let Some(token) = old["cookie"].as_str() {
+            app.store.accounts_repository().logout(token).await?;
+        }
+        app.store.delete(&signed_key(sid)).await?;
+    }
+    Ok(())
+}
+
+/// A new signed-in browser session for the caller, signing out any earlier one. With `draft`,
+/// the run that checks its own draft, it is that run's view-only draft sign-in.
 pub(crate) async fn sign_in(
     host: &tools::native_host::Host<'_>,
     app: &App,
     sid: &str,
     account: &Value,
     agent: &str,
+    draft: Option<&str>,
 ) -> Result<Value> {
     use tools::native::NativeHost;
     let user = host.actor();
-    if let Some(token) = app
-        .store
-        .get(&signed_key(sid))
-        .await?
-        .and_then(|old| old["cookie"].as_str().map(str::to_owned))
-    {
-        app.store.accounts_repository().logout(&token).await?;
-    }
+    end_sign_in(app, sid).await?;
     let generation = account["generation"]
         .as_str()
         .ok_or_else(|| anyhow!("Caller unavailable"))?;
-    let session = app
-        .store
-        .accounts_repository()
-        .issue_trusted_browser_session(
-            user,
-            generation,
-            now(),
-            "Browser Control signed-in browser",
-            rules::SIGN_IN_SECS,
-            webagent_accounts::AgentBrowserBinding {
-                agent_id: agent,
-                allowed_session_ids: &[sid.to_owned()],
-            },
-        )
-        .await?;
-    let authority = json!({"session_id":sid,"user_id":user,"cookie":session.token,
+    let accounts = app.store.accounts_repository();
+    let own = [sid.to_owned()];
+    let binding = webagent_accounts::AgentBrowserBinding {
+        agent_id: agent,
+        allowed_session_ids: &own,
+    };
+    let session = match draft {
+        Some(run) => {
+            accounts
+                .issue_draft_browser_session(
+                    user,
+                    generation,
+                    now(),
+                    rules::SIGN_IN_SECS,
+                    binding,
+                    run,
+                )
+                .await?
+        }
+        None => {
+            accounts
+                .issue_trusted_browser_session(
+                    user,
+                    generation,
+                    now(),
+                    "Browser Control signed-in browser",
+                    rules::SIGN_IN_SECS,
+                    binding,
+                )
+                .await?
+        }
+    };
+    let mut authority = json!({"session_id":sid,"user_id":user,"cookie":session.token,
         "expires_at":session.expires,"generation":generation,
         "agent_id":agent,"allowed_session_ids":[sid]});
+    if let Some(run) = draft {
+        authority["draft"] = json!(run);
+    }
     app.store.put(&signed_key(sid), &authority).await?;
     Ok(authority)
 }
@@ -941,14 +1007,18 @@ pub(crate) async fn server_authority(
     // Only the agent's saved sites open, plus sites approved for this conversation while
     // `request_site` is still on for it; both are read on every call, so a change applies at
     // the next browser call. An empty list opens nothing.
+    let agent = host.session_agent_id(sid).await?;
     let mut allow = list("allow_sites");
+    if any_site(&app.store, &user, &agent, &visibility).await? {
+        allow.truncate(rules::SERVER_SITES_MAX - 1);
+        allow.insert(0, rules::ANY_SITE.to_owned());
+    }
     let block = list("block_sites");
     if host
         .tool_gate("request_site", &visibility, &state, &json!([]))
         .1
     {
         let store = app.store.for_user(&user).await?;
-        let agent = host.session_agent_id(sid).await?;
         for site in once_sites(&store, sid, &agent).await? {
             if !allow.contains(&site) && allow.len() < rules::SERVER_SITES_MAX {
                 allow.push(site);
@@ -981,13 +1051,33 @@ pub(crate) async fn server_authority(
         .flatten();
     let args = first_navigate.as_ref().unwrap_or(args);
     let navigating = args["action"] == "navigate";
-    let agent = host.session_agent_id(sid).await?;
     // Signing in needs the app-wide switch too; the signed-in browser carries its page rules.
     let pages = rules::pages::Pages::live();
     // One sign-in at a time, so parallel calls share a session instead of revoking each other's.
     let _guard = app.gate.lock().await;
-    let saved = app.store.get(&signed_key(sid)).await?.filter(|signed| {
-        signed["user_id"] == user.as_str()
+    let saved = app.store.get(&signed_key(sid)).await?;
+    // A draft check has its own view-only sign-in, for administrators (the broker then decides
+    // whether the task is this chat's). It stays for the run until it ends or the agent goes
+    // back to the release; an ordinary sign-in never becomes one.
+    let draft = match args["preview_task"].as_str() {
+        Some("") => false,
+        Some(_) => navigating && crate::access::require_administrator(&account).is_ok(),
+        None => saved.as_ref().is_some_and(|signed| {
+            signed["draft"] == run_id && signed["expires_at"].as_u64().unwrap_or(0) > now() + 5
+        }),
+    };
+    let stale_draft = !draft
+        && saved
+            .as_ref()
+            .is_some_and(|signed| signed["draft"].is_string());
+    let renew = if draft && args["preview_task"].is_null() {
+        5
+    } else {
+        rules::RENEW_SECS
+    };
+    let saved = saved.filter(|signed| {
+        signed["draft"].as_str() == draft.then_some(run_id)
+            && signed["user_id"] == user.as_str()
             && signed["generation"] == account["generation"]
             && signed["expires_at"].as_u64().unwrap_or(0) > now() + 5
     });
@@ -997,25 +1087,20 @@ pub(crate) async fn server_authority(
             || (!navigating && saved.is_some()))
     {
         let mut authority = match saved {
-            Some(signed)
-                if signed["expires_at"].as_u64().unwrap_or(0) > now() + rules::RENEW_SECS =>
-            {
-                signed
-            }
-            _ => sign_in(host, app, sid, &account, &agent).await?,
+            Some(signed) if signed["expires_at"].as_u64().unwrap_or(0) > now() + renew => signed,
+            _ => sign_in(host, app, sid, &account, &agent, draft.then_some(run_id)).await?,
         };
         let end = authority["expires_at"].as_u64().unwrap_or(0);
         authority["expires_at"] = json!(end.min(now() + SERVER_LEASE_SECS));
-        authority["pages"] = pages.authority();
+        authority["pages"] = if draft {
+            rules::pages::Pages::draft_check().authority()
+        } else {
+            pages.authority()
+        };
         return Ok(authority);
     }
-    if navigating || !pages.sign_in_app || !app_allowed {
-        if let Some(old) = app.store.get(&signed_key(sid)).await? {
-            if let Some(token) = old["cookie"].as_str() {
-                app.store.accounts_repository().logout(token).await?;
-            }
-            app.store.delete(&signed_key(sid)).await?;
-        }
+    if navigating || stale_draft || !pages.sign_in_app || !app_allowed {
+        end_sign_in(app, sid).await?;
     }
     Ok(json!({
         "session_id": sid,
@@ -1029,7 +1114,7 @@ pub(crate) async fn server_authority(
 }
 
 /// Whether chat `sid`'s server browser may be signed in to the app at `origin`: the app's own
-/// address follows the site rule (allowed, not blocked), and PERSONAL-REACH: a browser signed
+/// address follows the site rule (allowed by name, not blocked), and PERSONAL-REACH: a browser signed
 /// in to the app reaches all the person's chats and agents, so only the person's own agents and
 /// the app's sign it in.
 pub(crate) async fn app_may_sign_in(
@@ -1040,7 +1125,8 @@ pub(crate) async fn app_may_sign_in(
     block: &[String],
 ) -> Result<bool> {
     let listed = rules::server_sites(origin).first().is_some_and(|app_host| {
-        rules::site_standing(app_host, allow, block) == rules::SiteStanding::Allowed
+        rules::site_standing(app_host, &rules::named_sites(allow), block)
+            == rules::SiteStanding::Allowed
     });
     Ok(listed && tools::native::personal_reach(host, sid).await?.0.all())
 }
@@ -1512,6 +1598,32 @@ async fn step_permission(
     Ok((permission, approved))
 }
 
+/// Which task's live preview the signed-in browser shows after this call, or why not
+/// (docs/live-preview.md). Only an administrator's own sign-in opens one, never a test account's.
+#[cfg(all(unix, feature = "administrator"))]
+async fn task_preview(
+    app: &App,
+    call: tools::native::Call<'_>,
+    authority: &Value,
+    args: &Value,
+) -> Result<std::result::Result<Option<String>, String>> {
+    let own = authority["signed_in_as"].is_null();
+    let token = authority["cookie"].as_str().filter(|_| own);
+    crate::api::live_preview::agent_view(app, call.sid, call.run_id, token, args).await
+}
+#[cfg(not(all(unix, feature = "administrator")))]
+async fn task_preview(
+    _app: &App,
+    _call: tools::native::Call<'_>,
+    _authority: &Value,
+    args: &Value,
+) -> Result<std::result::Result<Option<String>, String>> {
+    Ok(match args["preview_task"].as_str() {
+        Some(task) if !task.is_empty() => Err("This app has no live preview".into()),
+        _ => Ok(None),
+    })
+}
+
 /// [`execute_server`] after the run's authority is checked.
 pub(crate) async fn browse(
     app: &App,
@@ -1578,6 +1690,32 @@ pub(crate) async fn browse(
         }
         Err(error) => return Err(error),
     };
+    let previewing = if name == "browser_read" {
+        let shown = task_preview(app, call, &authority, args).await;
+        // The draft sign-in reads administrator pages for the draft's sake: without the draft
+        // it ends at once.
+        if authority["draft"].is_string() && !matches!(shown, Ok(Ok(Some(_)))) {
+            end_sign_in(app, call.sid).await?;
+        }
+        match shown? {
+            Ok(None) if authority["draft"].is_string() => {
+                return Ok(no_preview((
+                    "preview_unavailable",
+                    "This draft check has ended; navigate with preview_task again",
+                )))
+            }
+            Ok(task) => task,
+            Err(why) => return Ok(no_preview(("preview_unavailable", why.as_str()))),
+        }
+    } else {
+        None
+    };
+    // The worker opens the page as always: the app decides by the browser's sign-in what it shows.
+    let mut without_preview = args.clone();
+    if let Some(fields) = without_preview.as_object_mut() {
+        fields.remove("preview_task");
+    }
+    let args = &without_preview;
     // Signed out, the caller's own vault values and saved sign-in go to the worker for this
     // call only; the model never sees them. On another owner's agent only those saved
     // through that owner's agents (PERSONAL-REACH).
@@ -1651,6 +1789,9 @@ pub(crate) async fn browse(
     .await?;
     if let Some(fields) = output.as_object_mut() {
         fields.insert("test_sign_in".into(), test_sign_in);
+        if let Some(task) = previewing {
+            fields.insert("previewing".into(), json!(task));
+        }
         // `user_id` names the browser's owner; a test-account browser's page is signed in as
         // the test account, so name it too.
         if let Some(account) = authority["signed_in_as"].as_str() {
@@ -1695,53 +1836,22 @@ pub(crate) async fn browse(
     Ok(output)
 }
 
-/// `{hosts: [..]}`: sites an agent editor allowed once for one conversation, in their own store.
-fn once_key(sid: &str) -> String {
-    format!("administrator_browser:site_once:{sid}")
-}
-
-/// The sites allowed once for conversation `sid`.
-/// The user's sites allowed for all their conversations with `agent`, until each expires.
-fn agent_grants_key(agent: &str) -> String {
-    format!("administrator_browser:site_grants:{agent}")
-}
-
 /// The longest a remembered site approval lasts.
 const SITE_GRANT_MAX_SECS: u64 = 24 * 3600;
-
-/// Unexpired grants in a record: `{"grants":[{"host","expires_at"}]}`. An older record's
-/// `hosts` (Allow once, before expiries) count for their own conversation until it ends.
-fn live_grants(record: Option<Value>, at: u64) -> Vec<(String, u64)> {
-    let record = record.unwrap_or_default();
-    let mut found: Vec<(String, u64)> = record["grants"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|grant| {
-            Some((
-                grant["host"].as_str()?.to_owned(),
-                grant["expires_at"].as_u64()?,
-            ))
-        })
-        .filter(|(_, expires)| *expires > at)
-        .collect();
-    for host in record["hosts"].as_array().into_iter().flatten() {
-        if let Some(host) = host.as_str() {
-            found.push((host.to_owned(), u64::MAX));
-        }
-    }
-    found
-}
 
 /// Sites the user allowed for this conversation, or for all their conversations with the
 /// session's agent, that have not expired.
 async fn once_sites(store: &Store, sid: &str, agent: &str) -> Result<Vec<String>> {
     let at = now();
-    let mut sites: Vec<String> = live_grants(store.get(&once_key(sid)).await?, at)
-        .into_iter()
-        .chain(live_grants(store.get(&agent_grants_key(agent)).await?, at))
-        .map(|(host, _)| host)
-        .collect();
+    let mut sites: Vec<String> =
+        rules::grants::live(store.get(&rules::grants::chat_key(sid)).await?, at)
+            .into_iter()
+            .chain(rules::grants::live(
+                store.get(&rules::grants::agent_key(agent)).await?,
+                at,
+            ))
+            .map(|(host, _)| host)
+            .collect();
     sites.sort_unstable();
     sites.dedup();
     Ok(sites)
@@ -1750,24 +1860,44 @@ async fn once_sites(store: &Store, sid: &str, agent: &str) -> Result<Vec<String>
 /// Remember `site` for `seconds` (at most a day) in the record under `key`, dropping expired
 /// grants and keeping the newest [`rules::ONCE_SITES_MAX`].
 async fn grant_site(store: &Store, key: &str, site: &str, seconds: u64) -> Result<u64> {
+    grant_site_by(store, key, site, seconds, None).await
+}
+
+/// [`grant_site`], by somebody other than the record's owner when `by` names them.
+async fn grant_site_by(
+    store: &Store,
+    key: &str,
+    site: &str,
+    seconds: u64,
+    by: Option<&str>,
+) -> Result<u64> {
     let at = now();
     let expires = at + seconds.clamp(3600, SITE_GRANT_MAX_SECS);
-    let mut grants: Vec<(String, u64)> = live_grants(store.get(key).await?, at)
+    let mut grants: Vec<rules::grants::Grant> = rules::grants::given(store.get(key).await?, at)
         .into_iter()
-        .filter(|(host, expires)| host != site && *expires != u64::MAX)
+        .filter(|grant| {
+            (grant.host != site || grant.by.as_deref() != by) && grant.expires != u64::MAX
+        })
         .collect();
-    grants.push((site.to_owned(), expires));
+    grants.push(rules::grants::Grant {
+        host: site.to_owned(),
+        expires,
+        by: by.map(str::to_owned),
+    });
     let skip = grants.len().saturating_sub(rules::ONCE_SITES_MAX);
     let grants: Vec<Value> = grants[skip..]
         .iter()
-        .map(|(host, expires)| json!({"host": host, "expires_at": expires}))
+        .map(|grant| match &grant.by {
+            Some(by) => json!({"host": grant.host, "expires_at": grant.expires, "by": by}),
+            None => json!({"host": grant.host, "expires_at": grant.expires}),
+        })
         .collect();
     store.put(key, &json!({"grants": grants})).await?;
     Ok(expires)
 }
 
 /// Ask the user to allow a site for Browser Control: an agent editor gets the Allow site panel
-/// in this conversation; anyone else is told the owner must add it. The agent never edits the
+/// in this conversation, also in one of somebody else that they joined; anyone else is told the owner must add it. The agent never edits the
 /// list itself.
 async fn request_site(
     app: &App,
@@ -1802,6 +1932,13 @@ async fn request_site(
     let agent = host.session_agent_id(call.sid).await?;
     let mut allow = list("allow_sites");
     allow.extend(once_sites(&store, call.sid, &agent).await?);
+    if visits_by_list(&app.store, &user, &agent, &visibility).await? {
+        allow = page_sites(app, call.sid, &user, &agent, &visibility)
+            .await?
+            .allow;
+    }
+    let any = any_site(&app.store, &user, &agent, &visibility).await?;
+    let allow = asked_against(allow, &site, any);
     let reply = |state: &str, message: String| {
         Ok(json!({"status":"success","output":{"site":site,"state":state,"message":message}}))
     };
@@ -1820,10 +1957,12 @@ async fn request_site(
     if !may_edit_sites(&store, &user, &agent).await? {
         return reply("owner_needed", format!("Only the agent's owner or an administrator can allow sites. Ask the user to have the owner add {site} under Browser Control, Allowed sites."));
     }
-    // The panel is the chat owner's, so another person of a shared chat could never answer it.
-    if host.store().current_user_id() != user {
-        return reply("owner_needed", format!("This chat belongs to someone else, so it cannot show the Allow site panel. Ask the user to allow {site} in a chat of their own with this agent, or under Browser Control, Allowed sites."));
-    }
+    // A site allowed in a chat or for the agent also opens for visitors there. Said also while none
+    // is listed: the first one gives them the browser.
+    let for_visitors =
+        access::browser_choice::effective(&visibility) == access::browser_choice::Browser::Page;
+    // In somebody else's chat (staff who joined a visitor's) the panel shows only to the person who
+    // may answer it: `actor_id` keeps it from everybody else in the chat, its owner included.
     let request_id = digest(&json!([call.sid, call.run_id, call.pending_id]));
     let _guard = host.gate().lock().await;
     let panel = json!({
@@ -1835,6 +1974,7 @@ async fn request_site(
         "run_id": call.run_id,
         "host": site,
         "reason": reason,
+        "visitors_too": for_visitors,
         "created_at": now(),
     });
     webagent_person_requests::open_panel(host.store(), call.sid, &panel).await?;
@@ -1868,13 +2008,15 @@ async fn save_site_tool(
     let reply = |state: &str, message: String| {
         Ok(json!({"status":"success","output":{"site":site,"state":state,"message":message}}))
     };
-    match rules::site_standing(&site, &list("allow_sites"), &list("block_sites")) {
+    let agent = host.session_agent_id(call.sid).await?;
+    let actor = host.actor().to_owned();
+    let any = any_site(&app.store, &actor, &agent, &visibility).await?;
+    let allow = asked_against(list("allow_sites"), &site, any);
+    match rules::site_standing(&site, &allow, &list("block_sites")) {
         rules::SiteStanding::Allowed => {
             return reply(
                 "allowed",
-                format!(
-                    "{site} is already on this agent's allowed sites; open it with browser_read."
-                ),
+                format!("{site} is already allowed for this agent; open it with browser_read."),
             );
         }
         rules::SiteStanding::Blocked => {
@@ -1882,8 +2024,6 @@ async fn save_site_tool(
         }
         rules::SiteStanding::Missing => {}
     }
-    let agent = host.session_agent_id(call.sid).await?;
-    let actor = host.actor().to_owned();
     crate::api::ability_admin::save_browser_site(app, &actor, &agent, &site)
         .await
         .map_err(|error| anyhow!("Could not save {site}: {}", error.1))?;
@@ -1906,6 +2046,22 @@ pub(crate) struct SiteDecision {
     hours: Option<u64>,
 }
 
+/// The store with the panels of chat `sid`: `actor`'s own, or the chat owner's when `actor` is in
+/// that chat now; `None` when they are not.
+async fn panel_store(app: &App, actor: &str, sid: &str) -> Result<Option<Store>> {
+    use webagent_chat_host_storage::shared_chat::SharedChatStore;
+    let own = app.store.for_user(actor).await?;
+    let Some((owner, agent, _)) = own.shared_standing(sid, actor).await? else {
+        return Ok(Some(own));
+    };
+    if owner == actor {
+        return Ok(Some(own));
+    }
+    let store = app.store.for_user(&owner).await?;
+    let access = crate::shared_chat::live_access(&store, actor, sid, &agent).await?;
+    Ok(access.admitted().then_some(store))
+}
+
 /// Answer the open Allow site panel; only the agent's editors may allow, as `request_site` checked.
 pub(crate) async fn decide_site(
     State(app): State<App>,
@@ -1922,7 +2078,10 @@ pub(crate) async fn decide_site(
         ));
     }
     let closed = || ApiError(StatusCode::CONFLICT, "Site request already closed".into());
-    let store = app.store.for_user(&actor).await?;
+    let own = app.store.for_user(&actor).await?;
+    let store = panel_store(&app, &actor, &body.session)
+        .await?
+        .ok_or_else(closed)?;
     let key = format!("core_ui:{}", body.session);
     let saved = store.module_state(&key).await?;
     let state = &saved["state"];
@@ -1942,7 +2101,7 @@ pub(crate) async fn decide_site(
             json!({"allowed": true, "saved": added, "site": site})
         }
         "once" | "remember" => {
-            if !may_edit_sites(&store, &actor, &agent).await? {
+            if !may_edit_sites(&own, &actor, &agent).await? {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
                     "Only the agent's owner or an administrator can allow sites".into(),
@@ -1962,11 +2121,16 @@ pub(crate) async fn decide_site(
                 ));
             }
             let key = if scope == "agent" {
-                agent_grants_key(&agent)
+                rules::grants::agent_key(&agent)
             } else {
-                once_key(&body.session)
+                rules::grants::chat_key(&body.session)
             };
-            let expires = grant_site(&store, &key, &site, hours * 3600).await?;
+            let expires = grant_site(&own, &key, &site, hours * 3600).await?;
+            // For the visitor whose chat this is: in the chat's own record, under the name of the
+            // person who allowed it (`webagent_browser_relay::visitor_sites`).
+            if scope == "chat" && store.current_user_id() != actor {
+                grant_site_by(&store, &key, &site, hours * 3600, Some(&actor)).await?;
+            }
             json!({"allowed": true, "remembered": scope, "expires_at": expires, "site": site})
         }
         "dismiss" => json!({"dismissed": true}),
@@ -2053,8 +2217,25 @@ pub(crate) async fn execute(
                 tools::native_host::Host(app)
                     .authorize(call, name, args, &cancel)
                     .await?;
-                match rules::own::extension_call(name, args) {
-                    Ok(action) => Box::pin(extension_action(app, call, &action, cancel)).await,
+                let own = access::browser_choice::Browser::Own;
+                let draft = match own_draft(app, call, args, own).await? {
+                    Ok(draft) => draft,
+                    Err(why) => return Ok(refused(&why)),
+                };
+                match rules::own::extension_call(name, &without_preview(args), draft.is_some()) {
+                    Ok(mut action) => {
+                        if draft.is_some() {
+                            action = beside_chat(action, call.sid);
+                        }
+                        Box::pin(extension_action(
+                            app,
+                            call,
+                            &action,
+                            draft.as_deref(),
+                            cancel,
+                        ))
+                        .await
+                    }
                     Err(why) => Ok(refused(&why)),
                 }
             }
@@ -2062,8 +2243,20 @@ pub(crate) async fn execute(
                 tools::native_host::Host(app)
                     .authorize(call, name, args, &cancel)
                     .await?;
-                match rules::page::action(name, args) {
-                    Ok(action) => Box::pin(page_action(app, call, &action, cancel)).await,
+                let action = match rules::page::action(name, &without_preview(args)) {
+                    Ok(action) => action,
+                    Err(why) => return Ok(refused(&why)),
+                };
+                let page = access::browser_choice::Browser::Page;
+                match own_draft(app, call, args, page).await? {
+                    Ok(draft) => {
+                        let action = if draft.is_some() {
+                            beside_chat(action, call.sid)
+                        } else {
+                            action
+                        };
+                        Box::pin(page_action(app, call, &action, draft.as_deref(), cancel)).await
+                    }
                     Err(why) => Ok(refused(&why)),
                 }
             }
@@ -2136,7 +2329,7 @@ async fn browser_status(
     let record = app.store.get(&key).await?.unwrap_or(Value::Null);
     let devices = device_list(&app.store, host.actor()).await?;
     let online: Vec<&Value> = devices.iter().filter(|d| d["online"] == true).collect();
-    let (own_browser, next_step) = if devices.is_empty() {
+    let (own_browser, mut next_step) = if devices.is_empty() {
         ("not_linked", format!("Give the person {}: it explains installing the {} browser extension in Chrome or Firefox.", install_url(), webagent_configuration::brand::name()))
     } else if online.is_empty() {
         (
@@ -2164,7 +2357,14 @@ async fn browser_status(
         let parents_open = online
             .iter()
             .any(|d| rules::extension_supported(d["version"].as_str(), rules::BLOCKED_SITES_MIN));
-        output["sites"] = agent_sites(&visibility).view(&blocked_hosts(), parents_open);
+        let agent = host.session_agent_id(call.sid).await?;
+        let any = any_site(&app.store, host.actor(), &agent, &visibility).await?;
+        output["sites"] = agent_sites(&visibility, any).view(&blocked_hosts(), parents_open);
+        let knows =
+            |d: &&Value| rules::extension_supported(d["version"].as_str(), rules::ANY_SITE_MIN);
+        if any && next_step.is_empty() && !online.iter().any(knows) {
+            next_step = any_site_update();
+        }
     } else if in_use == choice::Browser::Server {
         output["sites"] = json!("browser_read allowed_sites lists the server browser's sites");
     }
@@ -2208,20 +2408,30 @@ async fn chat_browser(app: &App, sid: &str) -> Result<access::browser_choice::Br
     ))
 }
 
+/// What to do when the person's extension is older than Unrestricted.
+fn any_site_update() -> String {
+    format!("This agent may open any website, but the person's browser extension is too old for that and opens only the sites listed by name. Ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).", install_url())
+}
+
 /// The person's browser extension runs `args`: a Browser Control call decided for the own
 /// browser and already authorized as the model made it (`execute`), turned into its extension
-/// action (`rules::own::extension_call`).
+/// action (`rules::own::extension_call`). While the agent checks its own `draft` ([`own_draft`])
+/// the extension may open this app, in a tab of its own and to look only.
 async fn extension_action(
     app: &App,
     call: tools::native::Call<'_>,
     args: &Value,
+    draft: Option<&str>,
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
     let host = tools::native_host::Host(app);
     // The person in the chat, also in a shared conversation: only their browser is used.
     let user = host.actor().to_owned();
-    let own = agent_sites(&host.ability_controls(call.sid).await?.1);
+    let agent = host.session_agent_id(call.sid).await?;
+    let visibility = host.ability_controls(call.sid).await?.1;
+    let any = any_site(&app.store, &user, &agent, &visibility).await?;
+    let own = agent_sites(&visibility, any);
     let sites = own.allow.clone();
     // The never-list stored on the queued call: the app's own hosts plus the agent's blocked
     // hosts, for extensions older than 0.14.0 (`offer` decides per browser); the extension
@@ -2305,29 +2515,62 @@ async fn extension_action(
             Err(why) => return Ok(json!({"status":"denied","no_effect":true,"output":why})),
         }
     };
-    if sites.is_empty() {
+    let to_app = draft.is_some() && rules::page::leads_to(&args["url"], &blocked_hosts());
+    let checks_draft =
+        |d: &Value| rules::extension_supported(d["version"].as_str(), rules::own::DRAFT_MIN);
+    if draft.is_some()
+        && !devices
+            .iter()
+            .any(|d| d["online"] == true && checks_draft(d))
+    {
+        return Ok(json!({"status":"failed","no_effect":true,
+            "output":format!("The person's {} browser extension is too old to check a draft; ask them to download it again from {} and reload it. Nothing was done.", webagent_configuration::brand::name(), install_url())}));
+    }
+    if sites.is_empty() && draft.is_none() {
         return Ok(
             json!({"status":"denied","output":"No sites are allowed for this agent yet; the agent's owner adds them in the agent's browser settings"}),
         );
     }
-    if let Some(url) = args["url"].as_str() {
+    if let Some(url) = args["url"].as_str().filter(|_| !to_app) {
         if let Some(refusal) = own.refusal(url, parents_open) {
             return Ok(json!({"status":"denied","no_effect":true,"output":refusal}));
         }
     }
     // Blocked hosts (and their parents while no 0.14.0 browser is online) were refused just
     // above with their own reason; here only the app's own hosts, so a parent opens.
-    if let Err(error) = rules::check_action(args, &sites, &blocked_hosts()) {
+    let checked = if to_app || args["action"] == "screenshot" {
+        Ok(())
+    } else {
+        rules::check_action(args, &sites, &blocked_hosts())
+    };
+    if let Err(error) = checked {
         return Ok(json!({"status":"denied","output":error.to_string()}));
+    }
+    // A page open to the agent only because it may open any site needs an extension that knows
+    // that: an older one would refuse it as not listed.
+    let only_any = args["url"]
+        .as_str()
+        .is_some_and(|url| !to_app && rules::only_any_site(url, &sites));
+    let knows = |d: &Value| rules::extension_supported(d["version"].as_str(), rules::ANY_SITE_MIN);
+    if only_any && !devices.iter().any(|d| d["online"] == true && knows(d)) {
+        return Ok(json!({"status":"denied","no_effect":true,
+            "output":format!("{} Nothing was done.", any_site_update())}));
     }
     // Everyone but the agent's owner agrees to each listed site first (D3), operators the
     // owner appointed included; the extension checks the same agreed entries against the tab
     // at every action.
-    let agent = host.session_agent_id(call.sid).await?;
     let consent = if needs_consent(&app.store, &user, &agent).await? {
         let store = app.store.for_user(&user).await?;
         let agreed = agreed_sites(&store, &agent, &sites).await?;
-        if let Err(entry) = rules::consent_refusal(args, &sites, &agreed) {
+        // The person's own app needs no agreement; for other tabs the extension checks it.
+        let app_page = to_app || (draft.is_some() && args["url"].is_null());
+        if let Err(entry) = rules::consent_refusal(args, &sites, &agreed).or_else(|entry| {
+            if app_page {
+                Ok(())
+            } else {
+                Err(entry)
+            }
+        }) {
             let place = format!(
                 "Manage account → Linked browsers ({}/app?tab=account)",
                 webagent_webapp::pages::public_origin()
@@ -2335,7 +2578,7 @@ async fn extension_action(
             let output = if entry.is_empty() {
                 format!("The user has not agreed to any site for this agent in their own browser yet. Use open on a listed site first; then ask them to allow it under {place}.")
             } else {
-                ask(&store, &agent, entry).await?;
+                ask(&store, &agent, &entry).await?;
                 format!("The user has not agreed to let this agent use {entry} in their own browser. This agent belongs to someone else, so they agree once per site: ask them to allow {entry} under {place}, then try again.")
             };
             return Ok(json!({"status":"denied","output":output}));
@@ -2359,11 +2602,13 @@ async fn extension_action(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,"blocked_sites":own.block,
                     "blocked_hosts":blocked,"app_hosts":blocked_hosts(),"consent":consent,"look":agent_look(app, &agent).await,
-                    "pin":pin,"confined":!whole,"shared":true,"state":"pending","created":now()}),
+                    "pin":pin,"confined":!whole,"shared":true,"any_site":only_any,
+                    "draft":draft.map(|_| draft_key(access::browser_choice::Browser::Own, &user, &agent)),
+                    "state":"pending","created":now()}),
             )
             .await?;
     }
-    let (result, doc) = outcome(
+    let (mut result, doc) = outcome(
         app,
         call.sid,
         &key,
@@ -2375,17 +2620,198 @@ async fn extension_action(
     if !whole && result["status"] == "success" {
         remember_replied(app, &user, &opened_key, args, &doc).await?;
     }
+    if let Some(task) = draft {
+        result["previewing"] = json!(task);
+    }
+    attach_own_picture(app, call, &id, &mut result).await;
     Ok(result)
+}
+
+/// The picture in an extension's `result`, if it took one, as an attachment of this run's reply
+/// instead: the model gets it from there. `id` is the action's.
+async fn attach_own_picture(
+    app: &App,
+    call: tools::native::Call<'_>,
+    id: &str,
+    result: &mut Value,
+) {
+    let Some(mut output) = result["output"].as_object().cloned() else {
+        return;
+    };
+    let Some(Value::String(image)) = output.remove("image") else {
+        return;
+    };
+    let media = output.remove("mime");
+    result["output"] = Value::Object(output);
+    let (media, ending) = match media.as_ref().and_then(Value::as_str) {
+        Some("image/jpeg") => ("image/jpeg", "jpg"),
+        _ => ("image/png", "png"),
+    };
+    // The same id for a retried call, which finds the saved file.
+    let file = id.get(..32).unwrap_or(id);
+    let name = format!("screenshot-{}.{ending}", id.get(..8).unwrap_or(id));
+    match crate::api::uploads::publish_reply_file(
+        app,
+        call.sid,
+        call.run_id,
+        file,
+        &name,
+        media,
+        &image,
+    )
+    .await
+    {
+        Ok(saved) => result["attachment"] = saved,
+        Err(error) => result["attachment_error"] = json!(error.1),
+    }
+}
+
+/// `args` without the draft they ask for, which [`own_draft`] reads.
+fn without_preview(args: &Value) -> Value {
+    let mut args = args.clone();
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("preview_task");
+    }
+    args
+}
+
+/// `args` of a draft check's navigation with the chat's own conversation beside the page
+/// ([`rules::page::beside_chat`]).
+fn beside_chat(mut args: Value, sid: &str) -> Value {
+    if rules::page::leads_to(&args["url"], &blocked_hosts()) {
+        let url = args["url"].as_str().unwrap_or_default();
+        args["url"] = json!(rules::page::beside_chat(url, sid));
+    }
+    args
+}
+
+/// Where the draft check of `user` with `agent` in `browser`, one of the person's two, is kept.
+fn draft_key(browser: access::browser_choice::Browser, user: &str, agent: &str) -> String {
+    if browser == access::browser_choice::Browser::Page {
+        rules::page::draft(user, agent)
+    } else {
+        rules::own::draft(user, agent)
+    }
+}
+
+/// The draft check in the person's `browser` (the one inside the app, or their own) after this
+/// call, as its task's id, or why it cannot open: `preview_task` on a navigate to this app opens
+/// one for the rest of the run, with a view-only sign-in. Only the relay uses that
+/// (`webagent_browser_relay`, `draft`), or the extension for the tab it opens for the check.
+async fn own_draft(
+    app: &App,
+    call: tools::native::Call<'_>,
+    args: &Value,
+    browser: access::browser_choice::Browser,
+) -> Result<std::result::Result<Option<String>, String>> {
+    use tools::native::NativeHost;
+    let host = tools::native_host::Host(app);
+    let asked = args["preview_task"].as_str();
+    let user = host.actor().to_owned();
+    let agent = host.session_agent_id(call.sid).await?;
+    let key = draft_key(browser, &user, &agent);
+    let kept = app.store.get(&key).await?;
+    let mine = kept.as_ref().filter(|kept| {
+        kept["session"] == call.sid
+            && kept["run_id"] == call.run_id
+            && kept["expires_at"].as_u64().unwrap_or(0) > now() + 5
+    });
+    let Some(task) = asked else {
+        return Ok(Ok(
+            mine.and_then(|mine| mine["task_id"].as_str().map(str::to_owned))
+        ));
+    };
+    let end = |kept: Option<Value>| {
+        let key = key.clone();
+        async move {
+            if let Some(token) = kept.as_ref().and_then(|kept| kept["cookie"].as_str()) {
+                app.store.accounts_repository().logout(token).await?;
+                app.store.delete(&key).await?;
+            }
+            anyhow::Ok(())
+        }
+    };
+    if task.is_empty() {
+        if let Some(mine) = mine {
+            let _closed = task_preview(app, call, mine, args).await?;
+            end(kept.clone()).await?;
+        }
+        return Ok(Ok(None));
+    }
+    let opens = browser == access::browser_choice::Browser::Own && args["action"] == "open";
+    if args["action"] != "navigate" && !opens {
+        return Ok(Err(rules::own::PREVIEW_ON_NAVIGATE.into()));
+    }
+    if !rules::page::leads_to(&args["url"], &blocked_hosts()) {
+        return Ok(Err(format!(
+            "preview_task opens this app: navigate to a page under {}",
+            webagent_webapp::pages::public_origin()
+        )));
+    }
+    let account = app
+        .store
+        .account_by_id(&user)
+        .await?
+        .ok_or_else(|| anyhow!("Caller unavailable"))?;
+    if crate::access::require_administrator(&account).is_err()
+        || !rules::pages::Pages::live().sign_in_app
+        || !tools::native::personal_reach(&host, call.sid)
+            .await?
+            .0
+            .all()
+    {
+        return Ok(Err("A draft opens only for an administrator, with an agent of their own or the app's, while agent browsers may sign in to this app".into()));
+    }
+    let token = match mine.and_then(|mine| mine["cookie"].as_str()) {
+        Some(token) => token.to_owned(),
+        None => {
+            end(kept.clone()).await?;
+            let signed = app
+                .store
+                .accounts_repository()
+                .issue_draft_browser_session(
+                    &user,
+                    account["generation"].as_str().unwrap_or_default(),
+                    now(),
+                    rules::SIGN_IN_SECS,
+                    webagent_accounts::AgentBrowserBinding {
+                        agent_id: &agent,
+                        allowed_session_ids: &[call.sid.to_owned()],
+                    },
+                    call.run_id,
+                )
+                .await?;
+            let record = json!({"cookie":signed.token,"expires_at":signed.expires,
+                "run_id":call.run_id,"session":call.sid,"task_id":task});
+            app.store.put(&key, &record).await?;
+            signed.token
+        }
+    };
+    match task_preview(app, call, &json!({"cookie":token}), args).await {
+        Ok(Ok(Some(shown))) => {
+            if let Some(mut record) = app.store.get(&key).await? {
+                record["task_id"] = json!(shown);
+                app.store.put(&key, &record).await?;
+            }
+            Ok(Ok(Some(shown)))
+        }
+        other => {
+            end(Some(json!({"cookie":token}))).await?;
+            Ok(other?.and(Err("The draft could not be opened; try again".into())))
+        }
+    }
 }
 
 /// The browser inside the app, on the device of the person in the chat, runs `args`: a Browser
 /// Control call decided for it and already authorized as the model made it (`execute`), turned
 /// into its action (`rules::page::action`). An open page of that person's app takes it
-/// (`webagent_browser_relay`); with none open nothing is done.
+/// (`webagent_browser_relay`); with none open nothing is done. While it checks its own `draft`
+/// ([`own_draft`]) this app is one of its sites.
 async fn page_action(
     app: &App,
     call: tools::native::Call<'_>,
     args: &Value,
+    draft: Option<&str>,
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
@@ -2393,8 +2819,12 @@ async fn page_action(
     let user = host.actor().to_owned();
     let agent = host.session_agent_id(call.sid).await?;
     let visibility = host.ability_controls(call.sid).await?.1;
-    let sites = page_sites(app, call.sid, &user, &agent, &visibility).await?;
-    if let Some(why) = rules::page::refusal(args, &sites, &blocked_hosts()) {
+    let mut sites = page_sites(app, call.sid, &user, &agent, &visibility).await?;
+    let own = blocked_hosts();
+    let here = own.first().filter(|_| draft.is_some());
+    sites.allow.extend(here.cloned());
+    let closed: &[String] = if here.is_some() { &[] } else { &own };
+    if let Some(why) = rules::page::refusal(args, &sites, closed) {
         return Ok(json!({"status":"denied","no_effect":true,"output":why}));
     }
     // One document per tool call: a retried call finds its earlier action instead of queuing it
@@ -2403,11 +2833,12 @@ async fn page_action(
     let key = format!("{}{id}", rules::page::calls(&user, &agent));
     if app.store.get(&key).await?.is_none() {
         let ask_sites = needs_consent(&app.store, &user, &agent).await?;
+        let look = agent_look(app, &agent).await;
         app.store
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites.allow,"blocked":sites.block,
-                    "ask_sites":ask_sites,"state":"pending","created":now()}),
+                    "ask_sites":ask_sites,"look":look,"view_only":here,"state":"pending","created":now()}),
             )
             .await?;
     }
@@ -2423,11 +2854,39 @@ async fn page_action(
     if matches!(doc["state"].as_str(), Some("pending" | "offered")) {
         result["no_effect"] = json!(true);
     }
+    if let Some(task) = draft {
+        result["previewing"] = json!(task);
+    }
+    // No link to this app's own page there: it opens for the agent's draft check only.
+    let in_app = rules::page::leads_to(&result["output"]["url"], &own);
+    // Made here, not on the page: a window opened before the last release would not know it.
+    if result["status"] == "success" && !in_app {
+        let action = args["action"].as_str().unwrap_or("");
+        let origin = doc["origin"]
+            .as_str()
+            .map_or_else(webagent_webapp::pages::public_origin, str::to_owned);
+        rules::page::add_link(&mut result["output"], action, &origin, &agent, call.sid);
+    }
     Ok(result)
 }
 
 /// What a call gets when no page of the person's app took it.
 const PAGE_CLOSED: &str = "The browser inside the app runs on the person's own device and no open page of the app answered, so nothing was done. Ask them to keep the app open in their web browser, at this chat or at this agent's Browser page, then try again.";
+
+/// Whether `user` browses inside the app as a visitor, who has the owner's lists and nothing else.
+async fn visits_by_list(
+    store: &Store,
+    user: &str,
+    agent: &str,
+    visibility: &Value,
+) -> Result<bool> {
+    use access::browser_choice::{effective, Browser};
+    if effective(visibility) != Browser::Page {
+        return Ok(false);
+    }
+    let access = store.live_access(user, agent).await?;
+    Ok(access.principal.role == webagent_access::Role::Guest)
+}
 
 /// The websites the agent may use in the browser inside the app for this chat.
 async fn page_sites(
@@ -2437,11 +2896,21 @@ async fn page_sites(
     agent: &str,
     visibility: &Value,
 ) -> Result<rules::OwnSites> {
+    if visits_by_list(&app.store, user, agent, visibility).await? {
+        let lists = webagent_browser_relay::visitor_sites(&app.store, user, agent, &[sid]).await?;
+        // The call goes to the visitor's own device: the owner's other blocked sites stay unsaid.
+        return Ok(rules::OwnSites {
+            block: lists.blocked_within(),
+            refused: Vec::new(),
+            allow: lists.sites.allow,
+        });
+    }
     let store = app.store.for_user(user).await?;
     Ok(rules::page::sites(
         &visibility["settings"][rules::SERVER_ABILITY],
         &blocked_hosts(),
         once_sites(&store, sid, agent).await?,
+        any_site(&app.store, user, agent, visibility).await?,
     ))
 }
 
@@ -3104,6 +3573,8 @@ mod tests {
                 .header("x-csrf-token", "c")
                 .header("x-browser-agent", "shared_default")
                 .header("content-type", "application/json")
+                .header("host", "127.0.0.1:4567")
+                .header("origin", "http://127.0.0.1:4567")
                 .body(Body::from(body.to_string()))
                 .unwrap();
             let app = app.clone();
@@ -3117,7 +3588,7 @@ mod tests {
                 (status, value)
             }
         };
-        let page = json!({"page":"page-1"});
+        let page = json!({"page":"page-1","chats":[sid],"visible":true});
         // The agent works in another browser: the page need not wait.
         assert_eq!(ask("", page.clone()).await.1, json!({"off":true}));
         let store = app.store.for_agent("shared_default").await.unwrap();
@@ -3139,11 +3610,31 @@ mod tests {
                     generation: "",
                     pending_id,
                 };
-                page_action(&app, call, &args, CancellationToken::new())
+                page_action(&app, call, &args, None, CancellationToken::new())
                     .await
                     .unwrap()
             }
         };
+        // A draft check opens with a navigate to this app and nothing else.
+        for (args, why) in [
+            (json!({"action":"read","preview_task":"t"}), "navigate"),
+            (
+                json!({"action":"navigate","url":"https://other.example/","preview_task":"t"}),
+                "opens this app",
+            ),
+        ] {
+            let call = tools::native::Call {
+                sid: &sid,
+                run_id: "run",
+                generation: "",
+                pending_id: "p",
+            };
+            let refused = own_draft(&app, call, &args, access::browser_choice::Browser::Page)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
         let elsewhere = json!({"action":"open","url":"https://other.example/"});
         assert_eq!(act("p0", elsewhere).await["status"], "denied");
 
@@ -3153,6 +3644,8 @@ mod tests {
             assert_eq!(call["args"]["url"], "https://shop.example/");
             assert_eq!(call["sites"], json!(["shop.example"]));
             assert_eq!(call["ask_sites"], false, "their own agent");
+            assert!(call["look"]["name"].is_string(), "{call}");
+            assert!(call["spoke"].is_null(), "nothing was written yet");
             let mine = json!({"page":"page-1","id":call["id"]});
             let other = json!({"page":"page-2","id":call["id"]});
             assert_eq!(
@@ -3162,13 +3655,39 @@ mod tests {
             );
             assert_eq!(ask("/ack", other.clone()).await.0, StatusCode::CONFLICT);
             assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
-            assert_eq!(
-                ask("/ack", mine.clone()).await.0,
-                StatusCode::OK,
-                "still asked"
-            );
+            // While it waits, the page hears of what the person writes meanwhile, and only of that.
+            for (id, by, run) in [
+                ("m1", "admin", Value::Null),
+                ("m2", "admin", json!({"id":"automation"})),
+                ("m3", "someone", Value::Null),
+            ] {
+                let run = json!({"id":id,"session_id":sid,"user_id":"admin","agent_id":"shared_default",
+                    "status":"queued","text":"go on","module_binding":run});
+                let mut tx = app.store.pool.begin().await.unwrap();
+                app.store
+                    .insert_chat(&mut tx, &sid, id, "user", &json!("go on"))
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                app.store.put(&format!("run:{id}"), &run).await.unwrap();
+                app.store
+                    .put(&format!("message_meta:{id}"), &json!({"author_id":by}))
+                    .await
+                    .unwrap();
+            }
+            let (status, still) = ask("/ack", mine.clone()).await;
+            assert_eq!(status, StatusCode::OK, "still asked");
+            assert!(still["spoke"]["seq"].as_i64().unwrap() > 0, "{still}");
+            assert!(still["spoke"]["age"].as_u64().unwrap() < 60, "{still}");
+            let first = still["spoke"]["seq"].clone();
+            let rows = app.store.chat_page(&sid, 0, 50).await.unwrap();
+            let of = |id: &str| {
+                let rows = rows["messages"].as_array().unwrap();
+                rows.iter().find(|row| row["run_id"] == id).unwrap()["seq"].clone()
+            };
+            assert_eq!(first, of("m1"), "not an automation's or another person's");
             assert_eq!(ask("/result", other).await.0, StatusCode::CONFLICT);
-            let done = json!({"page":"page-1","id":call["id"],"output":{"tab":1}});
+            let done = json!({"page":"page-1","id":call["id"],"output":{"tab":1,"url":"https://shop.example/"}});
             assert_eq!(ask("/result", done).await.0, StatusCode::OK);
             assert_eq!(
                 ask("/ack", mine).await.0,
@@ -3177,13 +3696,17 @@ mod tests {
             );
         };
         let (result, ()) = tokio::join!(act("p1", open.clone()), person);
+        assert_eq!(result["status"], "success");
+        assert_eq!(result["output"]["tab"], 1);
+        let link = result["output"]["page_link"].as_str().unwrap();
+        let tab = format!("pageChat={sid}&pageTab=1&page=https%3A%2F%2Fshop.example%2F");
         assert_eq!(
-            (result["status"].as_str(), &result["output"]),
-            (Some("success"), &json!({"tab":1}))
+            link,
+            format!("http://127.0.0.1:4567/agent/shared_default/browser?{tab}")
         );
         assert_eq!(result["source_kind"], "untrusted_browser_observation");
         // The same call again, after a restart of the loop, finds what was done.
-        assert_eq!(act("p1", open).await["output"], json!({"tab":1}));
+        assert_eq!(act("p1", open).await["output"], result["output"]);
 
         // A page that failed after touching the website leaves the outcome open.
         let person = async {
@@ -3211,9 +3734,121 @@ mod tests {
             cancel.cancel();
             mine
         };
-        let (result, mine) = tokio::join!(page_action(&app, call, &click, cancel.clone()), person);
+        let (result, mine) = tokio::join!(
+            page_action(&app, call, &click, None, cancel.clone()),
+            person
+        );
         assert_eq!(result.unwrap()["status"], "failed");
         assert_eq!(ask("/ack", mine).await.0, StatusCode::CONFLICT);
+    }
+
+    /// The page hears where the person may go with the agent, a visit elsewhere is refused here too,
+    /// and Unrestricted never counts for a visitor.
+    #[tokio::test]
+    async fn the_page_keeps_to_the_sites_of_the_agent() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::enable_ability(&app, "browser_control").await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let token = Uuid::new_v4().to_string();
+        let generation =
+            app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
+        app.store
+            .put_account_doc(
+                &format!("auth:{}", digest(&json!(token))),
+                &json!({"user_id":"admin","generation":generation,"csrf":"c","expires":now()+3600}),
+            )
+            .await
+            .unwrap();
+        let ask = |path: &'static str, body: Vec<u8>| {
+            let request = Request::post(format!("/api/v3/browser/page/{path}"))
+                .header("cookie", format!("v3_session={token}"))
+                .header("x-csrf-token", "c")
+                .header("x-browser-agent", "shared_default")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let response = crate::api::router(app).oneshot(request).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+                axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap()
+            }
+        };
+        let rules_for = |session: &str| {
+            let asked = ask("rules", json!({"session":session}).to_string().into_bytes());
+            async move { serde_json::from_slice::<Value>(&asked.await).unwrap() }
+        };
+        let save = |saved: Value| {
+            let app = app.clone();
+            async move {
+                let store = app.store.for_agent("shared_default").await.unwrap();
+                let mut settings = store.agent_abilities_for("shared_default").await.unwrap();
+                let revision = settings["revision"].as_u64().unwrap();
+                settings["settings"][rules::SERVER_ABILITY] = saved;
+                store
+                    .save_agent_abilities(&settings, revision)
+                    .await
+                    .unwrap();
+                settings
+            }
+        };
+        save(json!({"browser":"page","allow_sites":"shop.example","block_sites":"bad.example"}))
+            .await;
+        let store = app.store.for_user("admin").await.unwrap();
+        grant_site(&store, &rules::grants::chat_key(&sid), "news.example", 3600)
+            .await
+            .unwrap();
+        let answer = |sites: Value, any: bool| json!({"unrestricted":any,"sites":sites,"blocked":["bad.example"]});
+        assert_eq!(rules_for("").await, answer(json!(["shop.example"]), false));
+        assert_eq!(
+            rules_for(&sid).await,
+            answer(json!(["shop.example", "news.example"]), false)
+        );
+        let visit = |url: &'static str| {
+            let about = json!({"method":"GET","url":url,"headers":[["upgrade-insecure-requests","1"]],"chats":[]}).to_string();
+            let mut packet = u32::try_from(about.len()).unwrap().to_be_bytes().to_vec();
+            packet.extend_from_slice(about.as_bytes());
+            let asked = ask("hop", packet);
+            async move { serde_json::from_slice::<Value>(&asked.await[4..]).unwrap() }
+        };
+        let refused = json!({"error":"not_allowed"});
+        assert_eq!(visit("https://other.example/").await, refused);
+        // Another chat's site counts only for a visit that names that chat.
+        assert_eq!(visit("https://news.example/").await, refused);
+
+        let on = save(json!({"browser":"page","unrestricted":true,"allow_sites":"shop.example","block_sites":"bad.example"})).await;
+        assert_eq!(rules_for("").await, answer(json!(["shop.example"]), true));
+        assert_eq!(visit("https://www.bad.example/").await, refused);
+        let any = |user: String| {
+            let (app, on) = (app.clone(), on.clone());
+            async move { any_site(&app.store, &user, "shared_default", &on).await }
+        };
+        assert!(any("admin".into()).await.unwrap());
+        let guest = app.store.create_guest_account().await.unwrap();
+        let guest = guest["user_id"].as_str().unwrap().to_owned();
+        assert!(!any(guest).await.unwrap_or(false));
+        // The app's own address is still asked for by name.
+        let own = blocked_hosts().remove(0);
+        assert!(asked_against(vec![], &own, true).is_empty());
+        assert!(rules::any_site(&asked_against(
+            vec![],
+            "other.example",
+            true
+        )));
+    }
+
+    /// An agent's own browser never reads where the person may go, and the chat on a website has no
+    /// use for the app's own live connections, which go by the sign-in cookie.
+    #[test]
+    fn page_routes_refuse_agent_browser_credentials() {
+        use crate::api::credential_routes::{agent_browser_may_read, widget_may};
+        assert!(!agent_browser_may_read(Some("/api/v3/browser/page/rules")));
+        let connect = Some("/api/v3/browser/page/socket");
+        assert!(!widget_may(&axum::http::Method::GET, connect));
     }
 
     /// Restricted credentials never answer the Allow site panel.
@@ -3469,24 +4104,5 @@ mod persona_ended_tests {
             Some("belongs to another run")
         );
         assert_eq!(persona_ended(&persona, "r1", 996), Some("has expired"));
-    }
-}
-
-#[cfg(test)]
-mod site_grant_tests {
-    use super::live_grants;
-    use serde_json::json;
-
-    /// Remembered sites count until they expire; an older Allow once (no expiry) still counts.
-    #[test]
-    fn grants_expire_and_older_hosts_still_count() {
-        let record = json!({"grants":[{"host":"a.example","expires_at":2000},
-            {"host":"b.example","expires_at":1000}],"hosts":["c.example"]});
-        let hosts: Vec<String> = live_grants(Some(record), 1500)
-            .into_iter()
-            .map(|(host, _)| host)
-            .collect();
-        assert_eq!(hosts, ["a.example", "c.example"]);
-        assert!(live_grants(None, 0).is_empty());
     }
 }

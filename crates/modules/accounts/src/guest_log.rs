@@ -465,7 +465,6 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(PRUNE_BATCH)
         .execute(self.accounts)
         .await?;
-        self.end_old_details(cutoff).await?;
         Ok(rows.len() as u64 + days)
     }
 

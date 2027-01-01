@@ -247,9 +247,6 @@ pub fn call_refusal(
             "{tool} is off for the person's own browser in this agent; nothing was done."
         )),
         Browser::Own => None,
-        Browser::Page if !caller.signed_in => Some(
-            "The browser inside the app is used only for people signed in with an account; nothing was done.".into(),
-        ),
         Browser::Page if !caller.attended => Some(
             "The browser inside the app runs on the device of the person in the chat, so it is not used in automations, webhooks, agent messages or by outside agents; nothing was done.".into(),
         ),
@@ -467,17 +464,18 @@ mod tests {
             |tool, caller| call_refusal(tool, Browser::Page, false, Auto, caller).is_some();
         assert!(!refused("browser_read", person) && !refused("browser_input", person));
         assert!(refused("browser_sign_in", person));
-        for caller in [
-            Caller {
-                signed_in: false,
-                ..person
-            },
-            Caller {
+        // A visitor's own device runs it too; where it may go is the sites' check.
+        let visitor = Caller {
+            signed_in: false,
+            ..person
+        };
+        assert!(!refused("browser_read", visitor) && refused("browser_sign_in", visitor));
+        for signed_in in [true, false] {
+            let nobody = Caller {
+                signed_in,
                 attended: false,
-                ..person
-            },
-        ] {
-            assert!(refused("browser_read", caller));
+            };
+            assert!(refused("browser_read", nobody));
         }
         // A call decided for one browser never runs in another.
         let mut call = json!({});

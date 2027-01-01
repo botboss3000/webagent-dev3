@@ -2,9 +2,7 @@
   "name": "wiki_history",
   "description": "App administrators only. List an article's saved versions, newest first, with revision IDs.",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",

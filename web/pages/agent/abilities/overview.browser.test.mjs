@@ -588,9 +588,7 @@ test('the prompts start with the profile, which links to its fields', async () =
       await page.click('.prompt-item');
       const link = page.locator('.ab-row-band a', {hasText: 'Dashboard, Profile'});
       await link.waitFor();
-      const target = new URL(await link.getAttribute('href'), 'http://x');
-      assert.equal(target.searchParams.get('agent'), 'a');
-      assert.equal(target.searchParams.get('agentView'), 'dashboard');
+      assert.equal(await link.getAttribute('href'), '/agent/a/dashboard');
       assert.match(await page.textContent('.ab-row-band:not([hidden])'), /You are Ada \(ada\)\s*Description: Counts things/);
       const box = await link.boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, JSON.stringify(box));

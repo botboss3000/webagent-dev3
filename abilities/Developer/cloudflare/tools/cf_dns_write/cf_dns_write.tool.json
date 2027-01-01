@@ -81,7 +81,7 @@
     ],
     "additionalProperties": false
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to change this DNS record in their Cloudflare zone",
     "show": [

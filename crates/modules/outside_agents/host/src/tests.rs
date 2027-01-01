@@ -10,11 +10,10 @@ use webagent_accounts_host::AccountsStore;
 use webagent_outside_agents::{
     Approved, Basis, ClientFacts, Connection, EndReason, Pause, Standing, Way,
 };
-use webagent_storage_host::agent_short_names;
 use webagent_store_host::{store::StoreExt, Store};
 
 pub(crate) const AGENT: &str = "shared_default";
-pub(crate) const RESOURCE: &str = "https://app.example/a/helper/mcp";
+pub(crate) const RESOURCE: &str = "https://app.example/agent/helper/mcp";
 pub(crate) const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
 const BACK: &str = "https://client.example/back";
 const CLIENT: &str = "https://client.example/client.json";
@@ -26,6 +25,20 @@ pub(crate) struct Fixture {
     pub(crate) store: Store,
     /// An ordinary member of the agent.
     pub(crate) user: String,
+}
+
+/// The short name of [`AGENT`] is `name` from now on. The real one of the app's own agent is fixed.
+async fn called(store: &Store, name: &str) {
+    for set in [
+        "UPDATE agent_short_names SET current=0 WHERE agent_id=?",
+        "INSERT INTO agent_short_names(agent_id,name,current,created_at,random) VALUES(?,?,1,1,1)",
+    ] {
+        let mut query = sqlx::query(set).bind(AGENT);
+        if set.starts_with("INSERT") {
+            query = query.bind(name);
+        }
+        query.execute(&store.app_pool).await.unwrap();
+    }
 }
 
 impl Fixture {
@@ -40,8 +53,7 @@ impl Fixture {
         schema(&store.app_pool).await.unwrap();
         // A second start finds the tables there.
         schema(&store.app_pool).await.unwrap();
-        let named = agent_short_names::rename(&store.app_pool, AGENT, "helper").await;
-        assert_eq!(named.unwrap(), Ok(()));
+        called(&store, "helper").await;
         let user = store
             .create_user_account("person", "a-fixture-hash-of-enough-length")
             .await
@@ -248,7 +260,7 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
         ),
         (
             Exchange {
-                resource: "https://app.example/a/other/mcp",
+                resource: "https://app.example/agent/other/mcp",
                 ..sent(&code)
             },
             Refusal::InvalidTarget,
@@ -269,8 +281,8 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
     // Another address, the wrong kind of token and an old one all look unknown.
     let access = tokens.access.as_str();
     for (token, resource, now) in [
-        (access, "https://app.example/a/other/mcp", T0 + 2),
-        (access, "https://app.example/a/helper/a2a", T0 + 2),
+        (access, "https://app.example/agent/other/mcp", T0 + 2),
+        (access, "https://app.example/agent/helper/a2a", T0 + 2),
         (access, "https://app.example/mcp", T0 + 2),
         (tokens.refresh.as_str(), RESOURCE, T0 + 2),
         (code.as_str(), RESOURCE, T0 + 2),
@@ -296,7 +308,7 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
     let other_way = Refresh {
         token: &tokens.refresh,
         client_id: CLIENT,
-        resource: Some("https://app.example/a/helper/a2a"),
+        resource: Some("https://app.example/agent/helper/a2a"),
     };
     assert_eq!(
         refused(refresh(&f.store, &other_way, T0 + 3).await.unwrap()),
@@ -725,8 +737,7 @@ async fn a_new_short_name_ends_what_was_connected_at_the_old_address() {
     };
     let kept = given(exchange(&f.store, &sent, T0).await.unwrap());
 
-    let renamed = agent_short_names::rename(&f.store.app_pool, AGENT, "other-name").await;
-    assert_eq!(renamed.unwrap(), Ok(()));
+    called(&f.store, "other-name").await;
     let ended = Some(Standing::Ended(EndReason::AddressChanged));
     assert_eq!(f.check(&tokens.access, T0 + 1).await, ended);
     assert_eq!(

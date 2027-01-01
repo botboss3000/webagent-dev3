@@ -127,7 +127,7 @@ impl IntoResponse for Refused {
 }
 
 /// What the Plan panel may show. People only: no guests, widgets or agent browsers.
-async fn summary(Extension(app): Extension<App>, Extension(identity): Extension<Value>) -> Api {
+pub async fn summary(Extension(app): Extension<App>, Extension(identity): Extension<Value>) -> Api {
     let user = person(&identity)?;
     let hub = Hub::of(&app);
     let mut answer = json!({"configured":hub.configured(),"connected":false,"test_mode":false,

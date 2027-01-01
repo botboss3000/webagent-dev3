@@ -334,14 +334,10 @@ try {
     await page.waitForTimeout(100);
     await page.evaluate(() => { window.calls = []; });
     await modeButton.click();
-    // Its only heading is Settled, closed, below the active sessions.
-    assert.deepEqual(await headKeys(), ['settled']);
-    assert.equal(await head('settled').getAttribute('aria-expanded'), 'false');
+    // Active sessions only, without headings: the settled one is in the section view.
+    assert.deepEqual(await headKeys(), []);
     assert.equal(await page.locator('.chat-shelf-row[data-id="set"]').count(), 0);
     assert.ok(await page.locator('.chat-shelf-row').count() > 0);
-    await head('settled').click();
-    await page.waitForFunction(() => document.querySelector('.chat-shelf-section-rows .chat-shelf-row[data-id="set"]'));
-    await head('settled').click();
     assert.equal(await page.evaluate(() => localStorage.getItem('v3:sessions-mode')), 'list');
     assert.equal(await modeButton.getAttribute('aria-pressed'), 'false');
     assert.equal(await modeButton.getAttribute('title'), 'List view — switch to section view');
@@ -362,7 +358,7 @@ try {
     await page.evaluate(() => { window.rows.push({ id: 'beta', title: 'Beta chat', agent_id: 'agent-b', status: 'active', last_active_at: 70, metadata_revision: 1 }); });
     await page.locator('.chat-shelf-filter').click();
     await page.waitForSelector('.chat-shelf-agents .chat-shelf-agent');
-    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'Starred agents' }).click();
+    await page.locator('.chat-shelf-agents .chat-shelf-agent', { hasText: 'All Visible' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction((count) => document.querySelectorAll('.chat-shelf-section-head').length === count, expectedHeads);
     await page.locator('.chat-shelf-filter').click();

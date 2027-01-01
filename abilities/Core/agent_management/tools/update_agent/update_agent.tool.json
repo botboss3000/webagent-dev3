@@ -11,7 +11,7 @@
     "type": "object",
     "properties": {
       "agent_id": {
-        "maxLength": 128,
+        "maxLength": 200,
         "type": "string"
       },
       "request": {
@@ -33,5 +33,12 @@
       "update agent"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded",
+  "hints": {
+    "arguments": {
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
+  },
+  "usage_hint": "Another name gives the agent another short name: its shared chat link, bookmarks and the addresses outside assistants use stop at once. Say so before you rename; links_ended in the answer confirms it."
 }

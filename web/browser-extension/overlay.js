@@ -24,7 +24,9 @@
     .bar.top{top:16px;bottom:auto}
     .dot{width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on-accent);flex:none;display:grid;place-items:center;font-weight:600;font-size:12px}
     .bar.user .dot{box-shadow:0 0 0 2px var(--bar),0 0 0 4px #3fb950}
-    .text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .text{flex:1 1 auto;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    /* Shrinks before anything else: Take over always stays whole on the screen. */
+    .setting{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;padding:2px 6px;border-radius:6px;border:1px solid var(--accent)}
     button{font:inherit;border:1px solid var(--accent);background:transparent;color:inherit;border-radius:8px;padding:4px 10px;cursor:pointer;flex:none;
       -webkit-tap-highlight-color:transparent}
     button:hover{background:var(--accent);color:var(--on-accent)}
@@ -38,7 +40,7 @@
   <svg class="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.5-7.5L20 11z" style="fill:var(--accent)" stroke="#fff" stroke-width="1.5"/></svg>
   <div class="outline"></div>
   <div class="masks"></div>
-  <div class="bar"><span class="dot">W</span><span class="text">WebAgent is ready</span><button type="button" class="take" title="Stop the agent and use this page yourself">Take over</button><button type="button" class="back" hidden>Hand back to agent</button></div>`;
+  <div class="bar"><span class="dot">W</span><span class="text">WebAgent is ready</span><span class="setting" hidden></span><button type="button" class="take" title="Stop the agent and use this page yourself">Take over</button><button type="button" class="back" hidden>Hand back to agent</button></div>`;
   const cursor = root.querySelector('.cursor'), outline = root.querySelector('.outline');
   const bar = root.querySelector('.bar'), text = root.querySelector('.text'), handBack = root.querySelector('.back');
   const take = root.querySelector('.take');
@@ -93,7 +95,7 @@
     if (allowed.blocked.some(app => app && (app.startsWith('=') ? related(name, app.slice(1))
       : related(name, app) || related(app, name)))) return false;
     if (name.includes(':') || /^(\d|0x)/.test(last)) return false;
-    return allowed.sites.some(site => related(name, site));
+    return allowed.sites.some(site => site === '*' || related(name, site));
   };
   const TOP_LAYER = ':modal, :popover-open, :fullscreen';
   // The next box up as it is drawn: the slot it is shown in first (closed ones too where the
@@ -242,6 +244,8 @@
       return true;
     },
     caption(message) { if (!userControl) text.textContent = message; },
+    // The page settings browser_test turned on in this tab (core.js dress), '' when none.
+    setting(label) { const tag = root.querySelector('.setting'); tag.textContent = String(label || ''); tag.title = tag.textContent; tag.hidden = !label; },
     user(on) { setUser(on); },
     get userControl() { return userControl; },
     // The overlay's own element, so a page read can leave it out.
@@ -264,7 +268,7 @@
       masked = found.boxes;
       clearTimeout(maskTimer);
       maskTimer = setTimeout(() => window.__webagentOverlay.unmask(), ms);
-      return {boxes: found.boxes.length};
+      return {boxes: found.boxes.length, rects: found.boxes.map(b => ({x: b.x, y: b.y, width: b.width, height: b.height}))};
     },
     // true while the boxes drawn still cover what must be hidden and nothing of the page is drawn
     // over them or makes them see-through; otherwise why not. Callers accept only true.

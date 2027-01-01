@@ -71,7 +71,8 @@ pub struct Config {
     pub max_shared: usize,
     pub max_params_kb: u64,
     pub prompt_countdown_seconds: u64,
-    /// App routes an element may open, as path-and-query prefixes such as `/app?tab=agents`.
+    /// App routes an element may open, as path-and-query prefixes such as `/app?tab=files`; one ending in `/`
+    /// allows everything under it (`/agent/`, an agent's own pages).
     pub routes: Vec<String>,
 }
 

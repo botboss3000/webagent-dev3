@@ -39,7 +39,7 @@
     "guest_issue_reports_per_agent_per_day": 30,
     "guest_issue_reports_per_day": 3,
     "guest_log_days": 90,
-    "guests_per_address_per_day": 20,
+    "guests_per_address_per_day": 100,
     "guests_per_browser_per_day": 5,
     "new_accounts_per_day": 50,
     "pairing_failures_per_minute": 20,

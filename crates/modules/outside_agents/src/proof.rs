@@ -63,16 +63,19 @@ mod tests {
 
     #[test]
     fn a_resource_is_one_agent_and_one_way() {
-        let address = "https://app.example/a/helper/mcp";
+        let address = "https://app.example/agent/helper/mcp";
         assert!(same_resource(address, address));
-        assert!(same_resource("HTTPS://APP.example/a/helper/mcp", address));
+        assert!(same_resource(
+            "HTTPS://APP.example/agent/helper/mcp",
+            address
+        ));
         for other in [
-            "https://app.example/a/helper/mcp-tools",
-            "https://app.example/a/Helper/mcp",
-            "https://app.example/a/helper/mcp/",
-            "https://app.example/a/helper/mcp?x=1",
-            "http://app.example/a/helper/mcp",
-            "https://other.example/a/helper/mcp",
+            "https://app.example/agent/helper/mcp-tools",
+            "https://app.example/agent/Helper/mcp",
+            "https://app.example/agent/helper/mcp/",
+            "https://app.example/agent/helper/mcp?x=1",
+            "http://app.example/agent/helper/mcp",
+            "https://other.example/agent/helper/mcp",
             "",
         ] {
             assert!(!same_resource(other, address), "{other}");

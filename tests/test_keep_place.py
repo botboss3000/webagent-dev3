@@ -248,6 +248,8 @@ class PolicyTests(unittest.TestCase):
             with patch.object(config.pwd, "getpwnam", side_effect=account):
                 return config.validate(value)["scheduler"][name]
         for name, good, bads in (("failed_release_hold", {"tries": 5}, ({"tries": 21}, {"hold_minutes": True}, {"reminder_minutes": -1}, {"other": 1})),
+                                 ("lesson_hints", {"edit": 20}, ({"edit": 61}, {"failure": True}, {"reply_bytes": 100}, {"x": 1})),
+                                 ("lesson_pruning", {"enabled": False}, ({"enabled": 1}, {"min_answers": 2}, {"not_needed_percent": 40}, {"x": 1})),
                                  ("build_settings_max", {"more_minutes": 60}, ({"more_minutes": 121}, {"build_alone": 1}, {"memory": 1})),
                                  ("time_limits", {"page_test_minutes": 45}, ({"page_test_minutes": 4}, {"more_time_times": 0}, {"step_minutes": 60.5}, {"x": 1}))):
             self.assertEqual("live", config.how_applied(name))

@@ -2,7 +2,7 @@
   "name": "shop_refund_request",
   "description": "Pass a signed-in customer's refund request for their own order on to the agent's staff, who decide and make any refund in the shop itself. Checks the order is the customer's (by their verified email) and the amount against it. Never refunds anything.",
   "effect": "write",
-  "critical": true,
+  "record": "ledger_guarded",
   "task": "exempt",
   "owner_tier": ["plus", "administrator"],
   "default_policy": {

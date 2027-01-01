@@ -76,6 +76,12 @@
 .notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: var(--ap-misc-radius, 14px); background: var(--ap-misc-fill, var(--bg-tint)); color: var(--fg-1); font-size: calc(13px * var(--font-scale, 1)); }
 .notice-card strong { display: block; margin-bottom: 2px; }
 .notice-label { display: block; margin: 0 var(--bubble-pad) 2px; color: var(--fg-2); font-size: calc(12px * var(--font-scale, 1)); }
+/* What the person pointed at on a website (chat/core/pointed.js). */
+.bubble-pointed { display: block; max-width: 100%; margin-top: 6px; padding: 6px 12px; overflow: hidden; border: 1px solid color-mix(in oklab, currentColor 35%, transparent); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 0.88em; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { .bubble-pointed:hover { background: color-mix(in oklab, currentColor 10%, transparent); } }
+.bubble-pointed:active { background: color-mix(in oklab, currentColor 16%, transparent); }
+.bubble-pointed:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (pointer: coarse) { .bubble-pointed { min-height: 44px; } }
 /* Admission review status under a message; a message the agent never received is a prominent notice. */
 .message-admission-status { margin: 6px 0 0; font-size: calc(12px * var(--font-scale, 1)); color: var(--fg-2); }
 .message-not-reviewed { margin: 6px 0 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--warning, #d97706); font-size: calc(12px * var(--font-scale, 1)); color: var(--fg-2); }

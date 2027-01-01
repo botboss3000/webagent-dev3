@@ -1,0 +1,28 @@
+{
+  "display_name": "Account",
+  "kind": "ability",
+  "description": "Look after the signed-in person's own account from the conversation or an outside agent: plan, balance, usage, name, time zone, sign-ins, connected outside agents, and the models of their own chats and agents. Works on the app's own agent, and on another agent only for its owner.",
+  "icon": "user-cog",
+  "color": "#73daca",
+  "order": 5,
+  "placeholder": false,
+  "readiness": "ready",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "loaded",
+    "visitor": "off"
+  },
+  "config": {},
+  "owner_tier": [
+    "free",
+    "administrator"
+  ],
+  "role_access": [
+    "operator",
+    "member"
+  ],
+  "agent_access": [
+    "own",
+    "app"
+  ]
+}

@@ -142,3 +142,57 @@ test('a visitor whose first message is refused reads why once, until Dismiss (#6
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('a returning visitor whose saved sign-in cannot be renewed still gets the first message sent, as one guest', async () => {
+  const seen = { resume: 0, guest: 0, sent: 0 };
+  const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const json = (status, value) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
+    const at = url.pathname.replace('/api/v3', '');
+    if (url.pathname.startsWith('/api/')) {
+      if (at.endsWith('/descriptor')) return json(200, DESCRIPTOR);
+      if (at.endsWith('/access-mode')) return json(200, { guest_access: true });
+      // The first renewal at opening, and the one a request asks for while the visitor types.
+      if (at.endsWith('/resume')) { seen.resume += 1; await later(seen.resume === 1 ? 0 : 400); return json(429, { error: 'Too many requests' }); }
+      if (at.endsWith('/guest')) { seen.guest += 1; await later(600); return json(200, { token: 'fixture', expires_at: Date.now() / 1000 + 3600, user: { user_id: 'guest', is_guest: true } }); }
+      if (at === '/sessions' && request.method === 'POST') return json(200, { id: 's1', agent_id: 'agent-a' });
+      if (at === '/sessions') return json(200, { sessions: [] });
+      if (at === '/sessions/s1/messages' && request.method === 'POST') { seen.sent += 1; return json(409, { error: 'Refused' }); }
+      if (at === '/sessions/s1') return json(200, { session: { id: 's1', agent_id: 'agent-a' }, messages: [], runs: [], last_seq: 0, access: { can_send: true, can_control: true, can_manage_queue: true } });
+      return json(404, {});
+    }
+    try {
+      const file = path.join(ROOT, path.normalize(url.pathname === '/embed/agent-a' ? '/web/embed/embed.html' : url.pathname));
+      if (!file.startsWith(ROOT + path.sep + 'web' + path.sep)) throw new Error('outside');
+      const bytes = await readFile(file);
+      response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      response.end(bytes);
+    } catch { json(404, {}); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser = null;
+  try {
+    const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.addInitScript(() => localStorage.setItem('webagent.widget.resume:agent-a', 'old'));
+    await page.goto(`${origin}/embed/agent-a?origin=${encodeURIComponent(origin)}`);
+    await page.locator('.wa-starter').waitFor({ timeout: 20000 });
+    await page.evaluate(() => { document.getElementById('chat-panel').dataset.embedVisible = 'true'; });
+    await page.fill('.composer-input', 'hello');
+    await page.click('.composer-btn-send');
+    await page.waitForTimeout(100);
+    await page.click('.composer-btn-send');
+    await page.getByRole('alert').first().waitFor({ timeout: 15000 });
+    assert.equal(seen.guest, 1, 'one guest');
+    assert.ok(seen.sent >= 1, 'the message was sent');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

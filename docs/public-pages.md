@@ -133,10 +133,17 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   (`web/chat/sharing/help-ask-card.js`, through `guard-cards.js` `helpCard`) with the fixed staff text;
   Ask for help passes it on, Not now sends nothing. Staff see requests as alerts and refund in the shop;
   the agent lists none. The payment link opens nothing by itself: pressing it shows a short "Taking you to…" note
-  that goes away (`checkout()`).
-- **Apartments:** a button in the chat's header, or Ask for help, brings Luis in. People write to each other in a
-  side shelf (`SH` in `landing.js`), not in the agent's chat. Afterwards Luis asks the agent for an early move-in application,
-  which appears as a new file in the Building files card. The shop has the same shelf.
+  that goes away (`checkout()`). The staff side (adding stock, holds, sales) is not the Shop ability's: the Back office card says it
+  comes from the shop's own connected stock system.
+- **Apartments:** the chat's header has Share, Request help and People, as in the app ([shared-conversations.md](shared-conversations.md)), each with
+  its panel in a side shelf (`shelf()` in `landing.js`, with the app's words copied from `web/chat/sharing/`: a change there needs the
+  same change here). Request help explains that the chat is private and asks nobody until its button is pressed; then Luis joins, and the
+  People button comes up with the number of unread messages. Share makes a sample link that opens nothing; "Send it to Mia" lets a guest in, and the
+  message Mia asks for waits on a card only Bob, whose chat it is, can answer. People lists who is in the chat, with Remove. Removing Mia or Luis clears the sample link and stops what they were doing. What people write
+  to each other stays out of the agent's chat. Played by itself, the demo asks for help, and after Luis agrees, the visitor asks the agent for an early move-in application (staff in somebody else's chat can't have the agent save files),
+  which appears as a new file in the Building files card. The shop has Request help and People too.
+- **Requests only staff can settle** (a tour, a call, a hike, an interview, a print order): the agent asks for a name and email and sends the staff
+  a message (`pass()`, the app's `staff_message_send`). It never says that somebody will answer, or when.
 - **Restaurant:** as Guest's AI, the guest's own assistant asks the host or uses a guest's tools directly, and booking a
   table waits on a card for the guest (Sam), who gets it as a link. Staff tools are refused. The card beside the chat
   names the ways in (A2A and MCP) and says they start switched off.
@@ -156,8 +163,8 @@ With a chat minimized, its demo shows words, chips and cards on the open backgro
 In the street a staff message that waits for a yes shows a small copy instead: the card's title, the tool's
 name and Approve (`tool` in a scene's `staff`). Every one is written by the person who asked (Mara, Kai, Theo, Luis), so it is theirs to answer. A scene with a
 `btn` and no `q` shows something the person received instead (the shop: Rosa's refund request alert and
-"Open the chat"; `done` names the pressed button). Outside Admin the page names the app's three tool permissions in plain words (Off,
-Ask first, Automatic, which the app's settings call Off, Require approval and Allow) and who answers a card: the person in the chat who asked. In Auto mode Ask first does not ask;
+"Open the chat"; `done` names the pressed button). The whole page names a tool's permission as the app's settings do (Allow, Require approval, Off)
+and says who answers a card: the person whose chat it is, whoever asked. In Auto mode Require approval does not ask;
 the guard's holds still do. The restaurant's pickup and the shop's sales give the shop's payment link; no demo makes a refund.
 
 The wheel shows six demos and Admin first (Apartments, with message review and a follow-up that is accepted because of the conversation before it, is one of them; Tutoring is in More demos); a "More demos" slide after Admin opens the other

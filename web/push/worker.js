@@ -85,12 +85,12 @@ async function remember(chat, page) {
   }));
 }
 
-/** An app window: top level, at /app, and not the embedded widget's sign-in popup. */
+/** An app window: top level, at /app or an agent's address, and not the embedded widget's sign-in popup. */
 function isApp(client) {
   try {
     const url = new URL(client.url);
     return client.frameType !== 'nested' && url.origin === self.location.origin
-      && url.pathname === '/app' && !url.searchParams.has('embed_auth');
+      && (url.pathname === '/app' || url.pathname.startsWith('/agent/')) && !url.searchParams.has('embed_auth');
   } catch {
     return false;
   }

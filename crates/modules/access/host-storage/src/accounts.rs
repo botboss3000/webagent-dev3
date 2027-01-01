@@ -25,7 +25,6 @@ impl AccountsInit for StorageStore {
         self.access_repository()
             .initialize_authorization_tables()
             .await?;
-        self.accounts_repository().import_original_admin().await?;
         self.access_repository().migrate_access_v1().await?;
         self.access_repository().migrate_tiers_v2().await?;
         self.accounts_repository().repair_index().await

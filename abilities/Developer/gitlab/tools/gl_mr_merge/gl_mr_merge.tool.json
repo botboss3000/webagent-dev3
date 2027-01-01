@@ -54,7 +54,7 @@
       "commit_title": "commit_title is accepted for compatibility; GitLab's merge settings decide the message."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to merge this merge request into its target branch",
     "show": [

@@ -16,11 +16,11 @@ pub fn actions_default_on(name: &str) -> bool {
 }
 
 /// Whether the actions ledger handles `name`: its `tool.json` declares repeat protection or
-/// marks it critical (or it is the owner-purchase fixture). The root's actions host re-exports it.
+/// is on the `ledger` record rung or above (or it is the owner-purchase fixture). The root's actions host re-exports it.
 pub fn actions_supported(name: &str) -> bool {
     webagent_actions::supported(name)
         || webagent_abilities::tool_definitions::get(name)
-            .is_some_and(|d| d.duplicate_protection.is_some() || d.critical)
+            .is_some_and(|d| d.duplicate_protection.is_some() || d.ledgered)
 }
 
 /// Compiled handlers whose schemas, effect and role defaults live in tool folders.
@@ -28,6 +28,7 @@ pub fn folder_handlers() -> impl Iterator<Item = &'static str> {
     [
         native::web_access::TOOLS,
         tool_lists::WEB_SEARCH,
+        tool_lists::WIDGET_CONTROL,
         native::human_escalation::TOOLS,
         native::reply_buttons::TOOLS,
         native::sandbox::TOOLS,
@@ -43,6 +44,7 @@ pub fn folder_handlers() -> impl Iterator<Item = &'static str> {
         tool_lists::IMAGE_GENERATION,
         tool_lists::DESIGNER,
         tool_lists::CONFIG_CONTROLLER,
+        tool_lists::ACCOUNT,
         webagent_abilities::base::FOLDER_TOOLS,
         webagent_abilities::base::CREDENTIAL_TOOLS,
         webagent_abilities::base::SELF_EDITING_TOOLS,
@@ -252,6 +254,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(&CODEBASE_TOOLS));
     schemas.extend(native::schemas(native::web_access::TOOLS));
     schemas.extend(folder_schemas(tool_lists::WEB_SEARCH));
+    schemas.extend(folder_schemas(tool_lists::WIDGET_CONTROL));
     schemas.extend(native::schemas(native::human_escalation::TOOLS));
     schemas.extend(native::schemas(native::reply_buttons::TOOLS));
     schemas.extend(native::schemas(native::sandbox::TOOLS));
@@ -267,6 +270,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(folder_schemas(tool_lists::IMAGE_GENERATION));
     schemas.extend(folder_schemas(tool_lists::DESIGNER));
     schemas.extend(folder_schemas(tool_lists::CONFIG_CONTROLLER));
+    schemas.extend(folder_schemas(tool_lists::ACCOUNT));
     schemas.extend(native::schemas(native::app_control::TOOLS));
     schemas.extend(native::schemas(native::orchestration::TOOLS));
     schemas.extend(native::schemas(webagent_browser::TOOLS));

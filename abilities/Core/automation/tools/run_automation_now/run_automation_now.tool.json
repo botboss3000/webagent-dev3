@@ -39,5 +39,5 @@
       "run now"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

@@ -56,10 +56,10 @@ impl Failure {
         match self.code {
             "invalid_arguments" => "Fix the arguments to match the tool schema, then retry.",
             "credential_missing" => {
-                "Ask the user to add the named key with request_credential, or let another enabled provider serve."
+                "If available, use a tool for the user to provide the named key securely (never ask for it in the chat), or let another enabled provider serve."
             }
             "credential_invalid" => {
-                "The saved key was rejected; ask the user to re-enter it with request_credential."
+                "The saved key was rejected. If available, use a tool for the user to provide it again securely; never ask for it in the chat."
             }
             "quota_exhausted" => {
                 "This provider's monthly cap is reached; use another provider or tell the user."

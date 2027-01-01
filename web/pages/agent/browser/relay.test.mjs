@@ -75,7 +75,7 @@ test('a visit that answers with a file leaves the page that is showing', async (
 
 test('a visit that may not be sent is not sent, and a redirect names the visit that led to it', async () => {
   const asked = [];
-  const { state, relay } = made({ mayVisit: async (url, from) => { asked.push([url, from]); return !url.includes('away'); } });
+  const { state, relay } = made({ mayVisit: async (url, from) => { asked.push([url, from]); return url.includes('away') ? null : { frame: url.endsWith('/next') }; }, chats: () => ['c1'] });
   state.answer = frame({ status: 302, headers: [['location', '/next']] });
   await relay.fetch('https://site.example/a', { headers: VISIT });
   await relay.fetch('https://site.example/next', { headers: VISIT });
@@ -84,6 +84,13 @@ test('a visit that may not be sent is not sent, and a redirect names the visit t
   await relay.fetch('https://away.example/picture.png');
   assert.deepEqual(asked, [['https://site.example/a', undefined], ['https://site.example/next', 'https://site.example/a'], ['https://site.example/next', 'https://site.example/next'], ['https://away.example/', undefined]]);
   assert.deepEqual(state.asked.map(({ url }) => url), ['https://site.example/a', 'https://site.example/next', 'https://site.example/next', 'https://away.example/picture.png'], 'a file of the page is no visit');
+  // The server checks once more, by the chats whose sites count and whether it is a part of a page.
+  assert.deepEqual(state.asked.map(({ frame, chats }) => [frame, chats]), [[false, ['c1']], [true, ['c1']], [true, ['c1']], [undefined, ['c1']]]);
+  let told = 0;
+  const other = made({ onNotAllowed: () => { told++; } });
+  other.state.answer = frame({ error: 'not_allowed' });
+  await assert.rejects(other.relay.fetch('https://site.example/a', { headers: VISIT }), /not_allowed/);
+  assert.deepEqual([told, other.relay.visited('https://site.example/a').problem], [1, 'not_allowed']);
 });
 
 test('file names are safe and only files are files', () => {
@@ -132,4 +139,38 @@ test('a page with many files asks for a few at a time, and an opened page goes f
   await Promise.all([...files, page]);
   assert.equal(asked.length, 61);
   assert.ok(!asked.includes('https://site.example/dropped'));
+});
+
+test('in the chat on a website each request carries that chat’s sign-in, and the next one once it has run out', async () => {
+  const seen = [];
+  let good = 'first';
+  const used = [];
+  const signIn = { token: 'first', renew: async (old) => { used.push(old); return good; } };
+  const { relay } = made({ signIn });
+  globalThis.fetch = async (path, { headers, credentials } = {}) => {
+    seen.push([path, headers?.authorization, headers?.['x-csrf-token'], credentials]);
+    return headers.authorization === 'Bearer ' + good ? new Response(frame({ status: 200, headers: [] }, 'yes')) : new Response('{}', { status: 401 });
+  };
+  await relay.fetch('https://site.example/');
+  good = 'second';
+  assert.equal(await (await relay.fetch('https://site.example/b')).text(), 'yes');
+  assert.deepEqual(used, ['first']);
+  assert.deepEqual(seen.map(([path, bearer]) => [path, bearer]), [['/api/v3/browser/page/hop', 'Bearer first'], ['/api/v3/browser/page/hop', 'Bearer first'], ['/api/v3/browser/page/hop', 'Bearer second']]);
+  assert.ok(seen.every(([, , csrf]) => csrf === undefined), 'the app’s own sign-in is not touched');
+  assert.equal(seen.some(([path]) => path.includes('auth/me')), false);
+});
+
+test('every request names the chats whose sites count, and only a refused visit reads the rules again', async () => {
+  let outdated = 0;
+  const heard = [];
+  const { state, relay } = made({ chats: () => ['c1'], onNotAllowed: () => { outdated++; }, onAsk: (url) => heard.push(url) });
+  await relay.fetch('https://site.example/a.js');
+  await relay.fetch('https://site.example/', { headers: VISIT });
+  assert.deepEqual(state.asked.map(({ chats, frame }) => [chats, frame]), [[['c1'], undefined], [['c1'], false]]);
+  state.answer = frame({ error: 'not_allowed' });
+  await assert.rejects(relay.fetch('https://cdn.example/a.js'), /not_allowed/);
+  assert.equal(outdated, 0);
+  await assert.rejects(relay.fetch('https://other.example/', { headers: VISIT }), /not_allowed/);
+  assert.equal(outdated, 1);
+  assert.equal(heard.length, 4);
 });

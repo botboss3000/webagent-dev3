@@ -1,7 +1,9 @@
 import importlib.util
 import json
 import os
+import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -129,6 +131,86 @@ class OneMessagePerCallTests(unittest.TestCase):
         reply = bridge.parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
         self.assertEqual(reply["content"], "Reading it.")
         self.assertEqual(bridge.parse_reply(json.dumps({"content": text}), body)["content"], text)
+
+
+class RemovedBridgeTests(unittest.TestCase):
+    MUSE = {"id": "m", "provider": "muse_bridge", "sandbox": "off-acknowledged"}
+    CLAUDE = {"id": "c", "provider": "claude_bridge", "sandbox": "off-acknowledged"}
+
+    def test_a_leftover_route_is_ignored_and_can_be_removed(self):
+        saved = Path(tempfile.mkdtemp()) / "routes.json"
+        saved.write_text(json.dumps([self.MUSE, self.CLAUDE]))
+        with mock.patch.object(bridge, "ROUTES_FILE", saved):
+            self.assertEqual([r["id"] for r in bridge.load_routes()], ["c"])
+            self.assertFalse(bridge.only_removed_routes())
+            bridge.cmd_remove_route("m")
+            self.assertEqual([r["id"] for r in json.loads(saved.read_text())], ["c"])
+            saved.write_text(json.dumps([self.MUSE]))
+            self.assertTrue(bridge.only_removed_routes())
+            with mock.patch.object(bridge, "PAIRINGS", [{"client_id": "x"}]), self.assertRaises(SystemExit) as stop:
+                bridge.cmd_auto("s")
+            self.assertIn("removed bridge", str(stop.exception))
+        with self.assertRaises(ValueError):
+            bridge.validate_routes([{**self.CLAUDE, "provider": "other_bridge"}])
+
+
+class FreebuffTests(unittest.TestCase):
+    def test_cleanup_removes_an_idle_chats_private_freebuff_folder(self):
+        # A killed client leaves this folder behind, and it holds a copy of the sign-in.
+        root = Path(tempfile.mkdtemp())
+        chat, private = root / "sessions" / "c1", root / "freebuff" / "c1"
+        for folder in (chat, private):
+            folder.mkdir(parents=True)
+        (private / "credentials.json").write_text("{}")
+        os.utime(chat, (0, 0))
+        with mock.patch.object(bridge, "chat_folders", return_value=[(chat, root)]), \
+                mock.patch.object(bridge, "usage_report", return_value={"total_bytes": 0}), \
+                mock.patch.object(bridge, "CLEANUP_FILE", root / "none.json"), \
+                mock.patch.object(bridge, "CLEANUP_LOG", root / "log"):
+            self.assertEqual(bridge.cleanup()["chats_removed"], 1)
+        self.assertFalse(private.exists())
+
+    def test_the_adapter_outlives_the_thread_that_answers_a_call(self):
+        # bubblewrap's --die-with-parent ends the adapter with the thread that started it.
+        root, starters = Path(tempfile.mkdtemp()), []
+        fake = root / "acp.py"
+        fake.write_text(bridge.FAKE_ACP)
+        (root / "chat").mkdir()
+        start = bridge.start_harness
+
+        def recorded(*args, **options):
+            starters.append(threading.current_thread())
+            return start(*args, **options)
+
+        with mock.patch.object(bridge, "start_harness", recorded), \
+                mock.patch.object(bridge, "harness_dir", lambda name: root / name), \
+                mock.patch.object(bridge, "freebuff_command", lambda: [sys.executable, str(fake)]):
+            chats = []
+            call = threading.Thread(target=lambda: chats.append(bridge.FreebuffChat(root / "chat", "[]", 0)))
+            call.start()
+            call.join(30)
+            self.assertIsNot(starters[0], call)
+            self.assertTrue(starters[0].is_alive())
+            chats[0].close()
+
+    def test_a_late_chat_file_never_returns_the_previous_answer(self):
+        chat = object.__new__(bridge.FreebuffChat)
+        chat.config = Path(tempfile.mkdtemp())
+        file = chat.config / "projects" / "p" / "chats" / "c" / "chat-messages.json"
+        file.parent.mkdir(parents=True)
+        old = [{"variant": "user"}, {"variant": "ai", "content": "the previous, longer answer"}]
+        file.write_text(json.dumps(old))
+        self.assertEqual(chat.written(), (1, "the previous, longer answer"))
+        self.assertEqual(chat.finished("new", 1), "new")
+        file.write_text(json.dumps(old + [{"variant": "user"}, {"variant": "ai", "content": "new and whole"}]))
+        self.assertEqual(chat.finished("new", 1), "new and whole")
+
+    def test_freebuff_runs_in_the_sandbox_but_never_counts_as_sandboxed(self):
+        visitor = {"provider": "freebuff_bridge", "owner_chat": False}
+        with mock.patch.object(bridge, "SANDBOX", "/usr/bin/bwrap"):
+            self.assertNotIn("freebuff_bridge", bridge.confined())
+            self.assertFalse(bridge.may_answer(visitor))
+            self.assertEqual(bridge.sandboxed(["/bin/true"], "freebuff_bridge")[0], "/usr/bin/bwrap")
 
 
 if __name__ == "__main__":

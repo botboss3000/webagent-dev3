@@ -135,7 +135,7 @@ mod tests {
             ("redirect_uri", "https://client.example/back"),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
-            ("resource", "https://app.example/a/helper/mcp"),
+            ("resource", "https://app.example/agent/helper/mcp"),
             ("state", "a b&c"),
         ];
         for (name, value) in change {
@@ -149,9 +149,9 @@ mod tests {
 
     #[test]
     fn a_request_names_one_address() {
-        let loud = [("resource", "HTTPS://APP.example/a/helper/mcp")];
+        let loud = [("resource", "HTTPS://APP.example/agent/helper/mcp")];
         let asked = Asked::read(&query(&loud), ORIGIN).unwrap();
-        assert_eq!(asked.resource, "https://app.example/a/helper/mcp");
+        assert_eq!(asked.resource, "https://app.example/agent/helper/mcp");
         let asked = Asked::read(&format!("?{}", query(&[])), ORIGIN).unwrap();
         assert_eq!(asked.address, Address::Mcp("helper".into()));
         assert_eq!(asked.state.as_deref(), Some("a b&c"));
@@ -168,15 +168,15 @@ mod tests {
             (("redirect_uri", ""), Unreadable::ReturnAddress),
             (("resource", ""), Unreadable::Resource),
             (
-                ("resource", "https://other.example/a/helper/mcp"),
+                ("resource", "https://other.example/agent/helper/mcp"),
                 Unreadable::Resource,
             ),
             (
-                ("resource", "https://app.example/a/helper/mcp?x"),
+                ("resource", "https://app.example/agent/helper/mcp?x"),
                 Unreadable::Resource,
             ),
             (
-                ("resource", "https://app.example/a/helper/other"),
+                ("resource", "https://app.example/agent/helper/other"),
                 Unreadable::Resource,
             ),
             (("state", long.as_str()), Unreadable::Query),

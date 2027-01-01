@@ -1,3 +1,5 @@
+import { agentPagePath } from '../../shell/agent-address.js';
+
 /** The Automations page notice when the chosen agent has Automation switched off. */
 export function automationOff(id, canManage, abilities) {
   if (!canManage) return null;
@@ -6,7 +8,7 @@ export function automationOff(id, canManage, abilities) {
   return {
     text: 'Automation is switched off for this agent.',
     link: 'Switch it on in the agent\u2019s Abilities page',
-    href: '/app?tab=agents&agent=' + encodeURIComponent(id) + '&agentView=abilities',
+    href: agentPagePath(id, 'abilities'),
   };
 }
 

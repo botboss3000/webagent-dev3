@@ -1,25 +1,33 @@
-// Browser: the Chat options row that picks which browser this chat's Browser Control tools drive,
-// shown only when the agent's owner set Browser Control to "Both". The server decides and checks
+// Browser: the one Chat options row for the chat's browser. It shows the tabs of the Browser page this
+// chat has here (web/chat/browser/card.js) as pictures; a press opens one in the chat. When the agent's
+// owner set Browser Control to "Both" it also picks which browser the tools drive. The server decides and checks
 // everything (PUT /sessions/{id}/browser); the row only shows the chat's browser, who chose it
 // and the agent's reason, and offers the person's choice, which outranks the agent's.
 
 import { icon } from '../../../components/icon/icon.js';
 import { optionList, optionRow } from '../chat-options/panel.js';
+import { door } from '../../../pages/agent/browser/door.js';
+import { tabPictures } from '../../browser/pictures.js';
 import { choices, ownReadiness, summary } from './choices.js';
 
 const INSTALL = '/web/browser-extension/install.html';
 
 export async function panelItem(context) {
   const state = await context.state().catch(() => null);
-  const browser = state?.browser;
-  if (!browser || !context.client?.browser) return null;
+  // The choice is for the person's app: a website's chat may not change it.
+  const browser = context.client?.browser && !door().website ? state?.browser : null;
+  const mine = context.surface?.chatBrowser;
+  const tabs = await mine?.tabs().catch(() => []) ?? [];
+  if (!browser && !tabs.length) return null;
   return optionRow({
     glyph: icon('monitor', 18),
     label: 'Browser',
-    value: summary(browser),
+    value: browser ? summary(browser) : `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`,
     chevron: true,
     onClick: () => {
-      const list = optionList(choices(browser), async (choice) => {
+      const view = document.createElement('div');
+      if (tabs.length) view.append(tabPictures(tabs, (tab) => { context.close(); mine.open(tab.id); }, mine.tabs(true)));
+      const list = browser && optionList(choices(browser), async (choice) => {
         try {
           await context.client.browser(context.session, { browser: choice.id });
         } catch (error) {
@@ -46,7 +54,8 @@ export async function panelItem(context) {
         }
         context.push('Own browser', page);
       });
-      context.push('Browser', list);
+      if (list) view.append(list);
+      context.push('Browser', view);
     },
   });
 }

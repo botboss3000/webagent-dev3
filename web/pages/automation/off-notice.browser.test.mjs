@@ -76,7 +76,7 @@ test('choosing an agent with Automation off shows the notice and its Abilities l
       assert.equal(seen.off.hidden, false, JSON.stringify(seen));
       assert.equal(seen.off.text, 'Automation is switched off for this agent. Switch it on in the agent\u2019s Abilities page');
       assert.equal(seen.off.link, 'Switch it on in the agent\u2019s Abilities page');
-      assert.equal(seen.off.href, 'http://127.0.0.1:' + server.address().port + '/app?tab=agents&agent=off&agentView=abilities');
+      assert.equal(seen.off.href, 'http://127.0.0.1:' + server.address().port + '/agent/off/abilities');
       assert.equal(seen.on.hidden, true, 'an agent with Automation on shows no notice');
       assert.equal(seen.member.hidden, true, 'a member who cannot change the agent sees no notice');
       assert.equal(seen.skipped, true, 'a member asks for no abilities');

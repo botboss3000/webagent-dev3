@@ -56,7 +56,7 @@
       "files": "files limits the commit to listed repository paths; without it every changed file under path is committed."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to commit these repository changes to this branch",
     "show": [

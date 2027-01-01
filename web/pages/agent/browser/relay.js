@@ -4,6 +4,8 @@
 
 const HOP = '/api/v3/browser/page/hop';
 const SOCKET = '/api/v3/browser/page/socket';
+/** Where the chat on a website connects: its ticket alone admits it, since it has no cookie. */
+const LIVE = '/api/v3/browser/page/live';
 /** Requests at once; the server takes 48 from one person, so this leaves room for a second window. */
 const AT_ONCE = 24;
 const encoder = new TextEncoder();
@@ -39,11 +41,15 @@ async function unpack(data, name) {
  * The network of one browser. `agent` names whose page this is; `onVisit(url, headers, bytes, type)`
  * sees each page a website answers and returns true when it kept it as a file instead; `onRefused()`
  * hears that the app itself no longer lets this person browse here; `log(text)` keeps a line.
- * `mayVisit(url, from)` resolves false for a visit that must not be sent; `from` is the address
- * that redirected to it.
+ * `mayVisit(url, from)` resolves null for a visit that must not be sent, else { frame }: whether it is for
+ * a part of a page; `from` is the address that redirected to it. `chats()` lists the chats whose sites
+ * count, for the server's own check, and `onNotAllowed()` hears that it refused a visit. `onAsk(url)` hears every
+ * address before it is asked for. In the chat on a
+ * website `signIn` is { token, renew(used) }: that chat's sign-in, sent as a header and never in an address,
+ * and how to get the next one ('' for none). Without it the app's cookie and CSRF token are used.
  */
-export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => true }) {
-  let token = '';
+export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async () => ({ frame: false }), chats = () => [], onNotAllowed = () => {}, onAsk = () => {}, signIn = null }) {
+  let token = signIn?.token ?? '';
   let reading = null;
   let quietUntil = 0;
   /** What came back for each visited address: { method, status, problem }. */
@@ -72,15 +78,19 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
   }
   const leave = () => { const next = line.shift(); if (next) next(); else going--; };
 
-  /** Reads the sign-in's CSRF token; not again for 10 seconds after a read that found nothing new. */
+  const readNew = () => (signIn ? signIn.renew(token)
+    : fetch('/api/v3/auth/me', { cache: 'no-store' }).then((answer) => (answer.ok ? answer.json() : {})).then((me) => me.csrf_token));
+  const signed = () => (signIn ? { authorization: 'Bearer ' + token } : { 'x-csrf-token': token });
+  const refused = ({ status }) => status === 401 || status === 403;
+
+  /** Reads the sign-in's CSRF token, or the next sign-in; not again for 10 seconds after a read that found nothing new. */
   function readToken() {
     if (!reading && performance.now() < quietUntil) return Promise.resolve();
-    reading ??= fetch('/api/v3/auth/me', { cache: 'no-store' })
-      .then((answer) => (answer.ok ? answer.json() : {}))
-      .catch(() => ({}))
-      .then((me) => {
-        if (!me.csrf_token || me.csrf_token === token) quietUntil = performance.now() + 10_000;
-        token = me.csrf_token || token;
+    reading ??= readNew()
+      .catch(() => '')
+      .then((next) => {
+        if (!next || next === token) quietUntil = performance.now() + 10_000;
+        token = next || token;
         reading = null;
       });
     return reading;
@@ -89,16 +99,17 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
   /** One request to the app. A token changed elsewhere is read again and the request sent once more. */
   async function send(path, type, body, signal) {
     const attempt = () => fetch(path, {
-      method: 'POST', body, signal, cache: 'no-store',
-      headers: { 'content-type': type, 'x-browser-agent': agent, 'x-csrf-token': token },
+      method: 'POST', body, signal, cache: 'no-store', credentials: signIn ? 'omit' : 'same-origin',
+      headers: { 'content-type': type, 'x-browser-agent': agent, ...signed() },
     });
     if (!token) await readToken();
     const used = token;
     let answer = await attempt();
-    if (answer.status === 403 || answer.status === 401) {
-      if (token === used) await readToken();
+    if (refused(answer)) {
+      // A website's sign-in that may not do this is not renewed for it.
+      if (token === used && !(signIn && answer.status === 403)) await readToken();
       if (token && token !== used) answer = await attempt();
-      if (answer.status === 403 || answer.status === 401) onRefused();
+      if (refused(answer)) onRefused();
     }
     return answer;
   }
@@ -111,11 +122,6 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
     const headers = listed ? [...init.headers] : Object.entries(init.headers ?? {});
     const header = (name) => headers.find(([key]) => key.toLowerCase() === name)?.[1];
     const body = init.body == null ? new Uint8Array() : new Uint8Array(await new Response(init.body).arrayBuffer());
-    const about = encoder.encode(JSON.stringify({ method, url, headers, encodings: ENCODINGS }));
-    const packet = new Uint8Array(4 + about.length + body.length);
-    new DataView(packet.buffer).setUint32(0, about.length);
-    packet.set(about, 4);
-    packet.set(body, 4 + about.length);
     // The engine marks the opening of a page, unlike the page's own files, with this header.
     const visit = header('upgrade-insecure-requests') !== undefined;
     lastName = header('user-agent') ?? lastName;
@@ -125,12 +131,22 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
       throw new TypeError(problem);
     };
     init.signal?.throwIfAborted();
+    // The server holds a visitor's every request to the lists, those of these chats too.
+    let more = { chats: chats() };
     if (visit) {
       const from = redirects.get(bare(url));
       redirects.delete(bare(url));
       // "No content" leaves the page that is showing.
-      if (!await mayVisit(url, from)) return new Response(null, { status: 204 });
+      const may = await mayVisit(url, from);
+      if (!may) return new Response(null, { status: 204 });
+      more.frame = may.frame;
     }
+    onAsk(url);
+    const about = encoder.encode(JSON.stringify({ method, url, headers, encodings: ENCODINGS, ...more }));
+    const packet = new Uint8Array(4 + about.length + body.length);
+    new DataView(packet.buffer).setUint32(0, about.length);
+    packet.set(about, 4);
+    packet.set(body, 4 + about.length);
     await turn(visit, init.signal);
     let answer;
     let bytes;
@@ -141,6 +157,7 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
     if (!answer.ok) fail(answer.status === 429 ? 'limit' : 'refused');
     const start = 4 + new DataView(bytes.buffer).getUint32(0);
     const meta = JSON.parse(decoder.decode(bytes.subarray(4, start)));
+    if (visit && meta.error === 'not_allowed') onNotAllowed();
     if (meta.error) fail(meta.error);
     let data = bytes.subarray(start);
     const packed = meta.headers.filter(([name]) => name === 'content-encoding').map(([, value]) => value.trim().toLowerCase()).join(',');
@@ -190,11 +207,12 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
 
     async #open(url, protocols, origin, cookie) {
       const name = names.get(hostOf(origin)) || lastName;
-      const answer = await send(SOCKET, 'application/json', JSON.stringify({ url, origin, cookie: cookie ?? '', agent: name }));
+      onAsk(url);
+      const answer = await send(SOCKET, 'application/json', JSON.stringify({ url, origin, cookie: cookie ?? '', agent: name, chats: chats() }));
       if (!answer.ok) throw new Error('refused (' + answer.status + ')');
       const { ticket } = await answer.json();
       if (this.#ended) return;
-      const at = new URL(SOCKET + '?ticket=' + ticket, self.location.href);
+      const at = new URL((signIn ? LIVE : SOCKET) + '?ticket=' + ticket, self.location.href);
       at.protocol = at.protocol.replace('http', 'ws');
       const real = new WebSocket(at, [...protocols]);
       this.#real = real;

@@ -141,11 +141,12 @@ class FinishEvidenceTests(unittest.TestCase):
             self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest,
                                      "if_checked": True})
 
-    def test_a_core_profile_compile_check_is_refused(self):
-        item, digest = self.checked("core-finish", check_task="check", feature_profile="core")
-        with self.assertRaisesRegex(ValueError, "core-profile compile check is not release evidence"):
-            self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest,
-                                     "if_checked": True})
+    def test_a_core_or_light_profile_compile_check_is_refused(self):
+        for profile in ("core", "light"):
+            item, digest = self.checked(profile + "-finish", check_task="check", feature_profile=profile)
+            with self.subTest(profile), self.assertRaisesRegex(ValueError, profile + "-profile compile check is not release evidence"):
+                self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest,
+                                         "if_checked": True})
 
 
 class SettingTests(unittest.TestCase):

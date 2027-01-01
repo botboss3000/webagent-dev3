@@ -6,8 +6,9 @@ You never see the token.
 ## Start with gl_access
 
 Call `gl_access` action `connect` first. For GitLab.com leave `origin` out; for a self-hosted
-instance send its https origin. A missing token returns `next: "request_credential"` with
-the name, origin and create URL to use. Ask for the `api` scope, or `read_api` with
+instance send its https origin. A missing token returns `credential_missing` with
+the name, origin and create URL to use; have the user save it through a credential tool if
+one is available, never in the chat. Ask for the `api` scope, or `read_api` with
 `read_repository` / `write_repository`.
 
 ## Access grants

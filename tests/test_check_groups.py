@@ -130,13 +130,26 @@ class CheckGroupTests(unittest.TestCase):
         parts = self.broker._check_group_parts
         base = {"operation": "check", "check_task": "test"}
         for job in (base, {**base, "test_filter": "tests::"}, {**base, "check_task": "clippy"}, {**base, "check_task": "crate"},
-                    {**base, "check_task": "ui_test"}, {**base, "check_task": "check", "check_source": "published"}):
+                    {**base, "check_task": "ui_test"}, {**base, "check_task": "check", "check_source": "published"},
+                    {**base, "check_task": "check", "feature_profile": "light"}):
             self.assertIsNone(parts(job), job)
         blocker, a, c = self.three()
         held = lambda broker, job: "paused" if job is c else None
         with patch.object(host.Broker, "_check_held", held): self.end(blocker)
         self.assertEqual(("running", "queued"), (a["status"], c["status"])); self.assertNotIn("check_group", c)
         self.assertEqual("paused", c["waiting_reason"])
+
+    def test_a_light_build_runs_alone_and_the_others_still_share_one(self):
+        blocker, a, c = self.three()
+        self.draft("task-light", {"v3/crates/b/src/lib.rs": "pub fn b() { 1; }\n"})
+        light = self.check("task-light", "check", feature_profile="light")
+        self.end(blocker)
+        self.assertNotIn("together", light.get("waiting_reason") or "")
+        self.drain()
+        self.assertEqual(["task-cccc"], a["check_result"]["checked_together"]["with"])
+        self.assertEqual(["completed"] * 3, [job["status"] for job in (a, c, light)], light.get("reason"))
+        self.assertNotIn("checked_together", light["check_result"])
+        self.assertFalse([job for job in (a, c, light) if job.get("check_alone")])
 
     def test_one_is_off(self):
         blocker, a, c = self.three()

@@ -32,6 +32,22 @@ pub(crate) struct UsageArgs {
     items: Option<String>,
 }
 
+impl UsageArgs {
+    /// Every day of the caller's own usage, grouped by `group_by`.
+    pub(crate) fn daily(group_by: &str) -> Self {
+        Self {
+            interval: Some("day".into()),
+            group_by: Some(group_by.into()),
+            agent_id: None,
+            model: None,
+            entry_id: None,
+            include_unassigned: None,
+            scope: None,
+            items: None,
+        }
+    }
+}
+
 /// Usage-history reports load every sample of the caller (or of every user) and
 /// pass them to the usage-reports service, so parallel requests multiply memory.
 /// One report runs at a time per process; the others wait their turn. Nothing is

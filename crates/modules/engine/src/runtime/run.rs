@@ -2897,7 +2897,7 @@ impl<
                     &name,
                     &definition.parameters,
                     &tools::arguments::for_schema(
-                        definition.critical || definition.duplicate_protection.is_some(),
+                        definition.ledgered || definition.duplicate_protection.is_some(),
                         &args,
                     ),
                     definition.usage_hint.as_deref(),
@@ -4912,6 +4912,7 @@ impl<
                         &contributions,
                         placement_identity,
                         &cancel,
+                        call_context.as_ref(),
                     )
                     .await
                 {
@@ -6800,7 +6801,21 @@ impl<
                     }
                 };
                 drop(completion);
+                // The secret guard: a secret in the reply is masked before it is shown or saved
+                // (docs/secret-guard.md); the owner's switch for the agent can turn it off.
+                let guard_on = visibility["secret_guard_off"] != true;
                 let written = collector.await.unwrap_or_default();
+                let written = if guard_on {
+                    webagent_access::secret_guard::mask(&written).into_owned()
+                } else {
+                    written
+                };
+                let response = response.map(|mut reply| {
+                    if guard_on {
+                        engine_output::mask_secrets(&mut reply);
+                    }
+                    reply
+                });
                 if let Some(receipt) = receipt.filter(|_| stopped_or_replaced) {
                     receipt.stopped();
                 }
@@ -7794,7 +7809,7 @@ fn own_admin_turn(owner: &str, run: &Value, administrator: bool) -> bool {
 }
 
 /// Friction detection's settings from step `visibility`: on while the agent's Issue Reporting
-/// toggle is on (off until saved on, see `DEFAULT_OFF`); the thresholds take their defaults.
+/// toggle is on (its manifest default: Operator only); the thresholds take their defaults.
 fn improvement_settings(visibility: &Value) -> Value {
     json!({"enabled": ability_on(visibility, "issue_reporting", false)})
 }

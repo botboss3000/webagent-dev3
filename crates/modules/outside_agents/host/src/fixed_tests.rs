@@ -11,6 +11,8 @@ use webagent_notifications_host_storage::UserNotices as _;
 use webagent_outside_agents::{EndReason, Standing, Way};
 use webagent_store_host::{store::StoreExt, Store};
 
+/// Where a token for the app's own agent works.
+const GENERAL: &str = "https://app.example/mcp";
 const DAY: i64 = 24 * 60 * 60;
 const SIGN_IN: &str = "auth:this-sign-in";
 
@@ -39,7 +41,7 @@ async fn given(desk: &Desk, sent: &Wanted) -> (String, String) {
 
 async fn standing(desk: &Desk, token: &str, now: i64) -> Option<Standing> {
     let store = &desk.fixture.store;
-    check(store, token, RESOURCE, now).await.unwrap()
+    check(store, token, GENERAL, now).await.unwrap()
 }
 
 async fn opens(desk: &Desk, token: &str, now: i64) -> bool {
@@ -56,14 +58,14 @@ async fn a_token_works_at_its_own_address_until_its_end_and_is_never_stored() {
     let desk = Desk::new().await;
     let (status, body) = make(&desk, &wanted(Some(DAY), None), desk.user()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["address"], RESOURCE);
+    assert_eq!(body["address"], GENERAL);
     assert_eq!(body["expires_at"], T0 + DAY);
     let token = body["token"].as_str().unwrap();
     assert!(token.starts_with("wat_") && token.len() == 68);
     assert!(opens(&desk, token, T0 + DAY - 1).await);
     assert!(!opens(&desk, token, T0 + DAY).await);
     let store = &desk.fixture.store;
-    let elsewhere = check(store, token, "https://app.example/a/helper/a2a", T0).await;
+    let elsewhere = check(store, token, "https://app.example/agent/helper/a2a", T0).await;
     assert_eq!(elsewhere.unwrap(), None);
 
     let shown = list(&desk, desk.user(), T0 + 1).await;

@@ -37,6 +37,18 @@ for (const [width, height] of [[844, 390], [683, 320], [375, 553]]) {
   });
 }
 
+// The distance between two stops comes from the window's height: it stays above zero however low the window is.
+test('In a window barely taller than the header the stops are still found, several of them in Safety', { timeout: 60000 }, async () => {
+  const page = await phone(683, 320), head = await page.evaluate(() => document.querySelector('.nav').offsetHeight);
+  for (const past of [60, 76, 82]) {
+    await page.setViewportSize({ width: 683, height: head + past });
+    await page.waitForTimeout(700);
+    const stops = await page.evaluate(() => views().filter((view) => view.el?.id === 'safety').length);
+    assert.ok(stops > 1 && stops < 100, `${past} px under the header: ${stops} stops`);
+  }
+  await page.done();
+});
+
 test('From a picked answer a swipe up always moves on, at any window height', { timeout: 120000 }, async () => {
   const page = await phone(683, 340), stuck = [];
   const still = () => page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? (window.stillFor || 0) + 1 : 0; return window.stillFor > 6; }, null, { timeout: 15000, polling: 50 });

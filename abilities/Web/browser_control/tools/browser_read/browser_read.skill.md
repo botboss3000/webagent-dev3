@@ -3,10 +3,16 @@
 A private Chromium browser on the server for looking at web pages: read rendered text,
 wait for conditions, scroll, and screenshot into the reply.
 It drives the person's own browser instead only when the agent's Browser setting chooses it:
-then only tabs, open, navigate, read, scroll and close work, with `tab` (see `browser_status`).
+then only tabs, open, navigate, read, scroll and close work (screenshot too in a draft check), with `tab` (see `browser_status`).
 The same goes for the browser inside the app (setting Browser page): a read gives numbered
 controls, 12,000 characters at a time (`next_offset`). There every call but read, scroll and close also returns
 `page_link`, a link that shows the person the open page; `page_link_note` says when to give it.
+There the person sees what you do and can take over a tab by clicking, typing or scrolling in it. A call then
+waits up to a minute; if they keep the tab it is refused with nothing done: end your turn and say in the
+chat that you go on when they send a message. After they had control, `read` before you click, type or press.
+For what only they can do (a password, a code, a robot check), or want to do themselves, call `your_turn` with `text`, one
+short line that says what to do, and end your turn: opening the page is not enough, they would not see that it is theirs
+now. Never ask for the secret itself.
 Input (click,
 type, press, touch, wheel, pinch, hover) is `browser_input`; signing in from the vault is
 `browser_sign_in`; page testing (screen sizes, keyboard, dark mode, measuring, colours,
@@ -18,13 +24,14 @@ names the tool to use.
 
 | action | key arguments | returns |
 | --- | --- | --- |
-| navigate | url, signed_in | url, ready, ready_ms |
+| navigate | url, signed_in, preview_task | url, ready, ready_ms, previewing |
 | read | selector, offset | text, page_errors, url, next_offset when truncated |
 | wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
 | delay | ms | waited_ms |
 | scroll | selector, dx, dy | container, position, target box |
 | screenshot | label | attachment |
 | close | - | ends the session |
+| your_turn | text, tab | gives the person control (only inside the app) |
 | script | steps | steps run in order; optional screenshot per step |
 
 ## Workflow
@@ -63,20 +70,28 @@ steps never run in a script.
 ## Modes
 
 - Signed out (default): only the agent's allowed sites and sites approved for this
-  conversation with `request_site`, with a fresh private profile per chat session. Call
+  conversation with `request_site`, or any public website when `allowed_sites` says `unrestricted`, with a fresh private profile per chat session. Call
   `allowed_sites` before the first navigate to a site: it lists them without starting a
   browser.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
   sign-in fields with one `browser_sign_in` `fill` call, then `browser_sign_in` `save_login`.
-- Signed in to this app: only when its address is on the allowed sites and an
-  administrator enables sign-in; settings,
+- Signed in to this app: only when its address is on the allowed sites (also when unrestricted) and an
+  administrator enables sign-in; without `preview_task`, settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
+- Your own unreleased page edits: navigate to a page of this app with `preview_task` (your Broker ID). Every
+  page then shows the release plus that task only, until the run ends or a navigate with an empty `preview_task`;
+  results name it in `previewing`. This sign-in is view-only and also opens the agent, settings and administrator pages
+  (`/app?tab=builds`, `/app?tab=app&appView=<page>`, `/agent/<name>/<page>`): press and type freely, but anything that
+  saves or sends is refused, which is no fault of your draft. Pages with passwords, keys, approvals or files stay
+  closed, and only your own conversation opens. It works in all three browsers; the server browser also needs the app's address
+  on the allowed sites, and the person's own browser only looks (read, scroll, screenshot; no press or typing) in a tab of its own. After a new edit wait about 3 seconds and navigate again. Without it you always see
+  the release, also when the user has the live preview on.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`
   in one step and browser calls in a later step, never together: calls in one step run at
   once. Use its `test_agent_id` for agent pages, never a real agent.
 - App addresses: `https://<app origin>/app?tab=<page>` (agent pages
-  `/app?tab=agents&agent=<id>&agentView=<view>`); no `#` routes, no `/web/index.html`.
+  `/agent/<id>/<view>`); no `#` routes, no `/web/index.html`.
   Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`
   (`allowed_sites` lists them), and only that page or the chat: a click to another app page
   closes the browser.

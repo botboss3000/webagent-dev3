@@ -691,12 +691,16 @@ pub fn narrow(file: &str, document: &mut Value, held: &Held) {
     }
 }
 
-/// The catalogue as it stands now, with the digest of its bytes.
+/// The catalogue as it stands now, with the digest of its bytes; a live preview's, while its page
+/// settings are answered.
 pub fn live() -> anyhow::Result<(Catalogue, String)> {
     use sha2::{Digest, Sha256};
-    let bytes = webagent_configuration::live::read(CATALOGUE, CATALOGUE_LIMIT, |bytes| {
-        Catalogue::parse(bytes).map(|_| ())
-    })?;
+    let bytes = match webagent_webapp::live_preview::previewed_setting(CATALOGUE) {
+        Some(bytes) => bytes,
+        None => webagent_configuration::live::read(CATALOGUE, CATALOGUE_LIMIT, |bytes| {
+            Catalogue::parse(bytes).map(|_| ())
+        })?,
+    };
     let digest = hex::encode(&Sha256::digest(&bytes)[..16]);
     Ok((Catalogue::parse(&bytes)?, digest))
 }

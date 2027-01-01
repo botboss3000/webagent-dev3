@@ -1,15 +1,14 @@
 {
   "name": "gh_access",
-  "description": "Check the user's GitHub token and list the access grants the agent may use.",
-  "effect": "read",
+  "description": "Check the user's GitHub token (connect opens a box in the chat for the user to save one when it is missing) and list the access grants the agent may use.",
+  "effect": "write",
+  "task": "exempt",
   "default_policy": {
     "operator": "allow",
     "member": "allow",
     "visitor": "allow"
   },
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "ledger",
   "parameters": {
     "type": "object",
     "properties": {
@@ -36,7 +35,7 @@
       "credential": "credential is the vault name: letters, digits, _ or -, default github. A second account uses a name like github-work and that name on every call."
     },
     "actions": {
-      "connect": "connect verifies the token, stores only metadata and reports the account, token kind and grants. Call it first in every GitHub task.",
+      "connect": "connect verifies the token (when none is saved it opens the credential box in this chat with a fine-grained token link), stores only metadata and reports the account, token kind and grants. Call it first in every GitHub task.",
       "list": "list returns the caller's grants with grant_id, reach, access and flags; it never returns a token."
     }
   },

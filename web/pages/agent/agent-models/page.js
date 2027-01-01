@@ -16,6 +16,7 @@ import { readChatSettings } from './chat-settings.js';
 import { createFinalResponse } from './final-response.js';
 import { createVoice } from './voice.js';
 import { createReview } from './review.js';
+import { createSecretGuard } from './secret-guard.js';
 import { levelRefusal } from '../visitor-level.js';
 import { lookHero } from '../../shared/settings-look/settings-look.js';
 
@@ -71,6 +72,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const finalHost=cardSection(stack,{label:'Final Response',flush:true});
   const voiceHost=cardSection(stack,{label:'Voice',flush:true});
   const reviewHost=cardSection(stack,{label:'Review Incoming Messages',flush:true});
+  const secretHost=cardSection(stack,{label:'Secret Guard',flush:true});
   const systemHost=cardSection(stack,{label:'App Jobs',className:'look-jobs',flush:true});
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
@@ -90,6 +92,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const final=createFinalResponse(finalHost,parts);finalHost.hidden=!final;
   const voice=createVoice(voiceHost,parts);voiceHost.hidden=!voice;
   const review=createReview(reviewHost,parts);reviewHost.hidden=!review;
+  const secretGuard=createSecretGuard(secretHost,parts);secretHost.hidden=!secretGuard;
   if(managed){
     // The pill's level picker: Operator is this whole page, a lower level its own models only.
     const ladder=identity.value?.capability_levels;

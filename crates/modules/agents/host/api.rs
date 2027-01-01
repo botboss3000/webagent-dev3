@@ -7,7 +7,7 @@ use crate::{Api, ApiError, App, State};
 use axum::{
     extract::{Path, Query},
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
@@ -243,6 +243,10 @@ async fn agents(
             continue;
         }
         value["can_manage"] = rights["can_manage"].clone();
+        // What the links to the agent and its pages are made of.
+        let called = value["name"].as_str().unwrap_or_default();
+        value["short_name"] =
+            json!(agent_short_names::ensure(&app.store.app_pool, &id, called).await?);
         // The owner's own pages (Dashboard) show only to the owner and administrators.
         value["is_owner"] = json!(rights["owner_id"] == caller.user_id.as_str());
         // Browser Control on for this person here: the agent's Browser page shows.
@@ -298,6 +302,14 @@ async fn identity_get(
     let settings = crate::gate_controls::agent_visibility((&store), &id).await?;
     let closing = crate::gate_controls::agent_closing((&store), &id).await?;
     let manager = crate::manager::config::incoming(&store, &id).await?;
+    let secret_guard = {
+        let blob: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+            .bind(&id)
+            .fetch_one(&store.agent_pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+        webagent_access::secret_guard::Settings::from_metadata(&store.unseal(&blob)?).to_value()
+    };
     let closing_protocol = crate::gate_registry::closing_config()?;
     let voice_output = voice_output(&store, &id).await?;
     let guests = if rights["can_manage"] == true {
@@ -309,7 +321,7 @@ async fn identity_get(
     let short_name = agent_short_names::ensure(&app.store.app_pool, &id, called).await?;
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
-        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"visitor_messages":visitor_messages(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"manager_limits":review_limits(),"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
+        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"visitor_messages":visitor_messages(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"secret_guard":secret_guard,"manager_limits":review_limits(),"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"agent_ceiling_tokens":effective.ceiling_tokens,"agent_output_tokens":effective.output_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_percent":effective.merge_percent,"merge_floor_tokens":effective.merge_floor_tokens,"min_fold_tokens":effective.min_fold_tokens,"keep_alive":effective.keep_alive},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_percent":defaults.merge_percent,"merge_floor_tokens":defaults.merge_floor_tokens,"min_fold_tokens":defaults.min_fold_tokens,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy((&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
@@ -445,6 +457,8 @@ pub(crate) async fn update_identity(app: App, caller: Value, id: String, body: V
 #[serde(deny_unknown_fields)]
 struct IdentityUpdate {
     member_access: Option<crate::access::membership::MemberAccess>,
+    /// The secret guard's settings (`webagent_access::secret_guard::Settings`).
+    secret_guard: Option<Value>,
     tool_result_deduplication: Option<crate::tool_output::DedupPolicy>,
     revision: i64,
     shared_chat: Option<crate::shared_chat::SharedChatPolicy>,
@@ -646,7 +660,8 @@ async fn identity_put(
             && body.reset_tool_output_policy.is_none()
             && body.shared_chat.is_none()
             && body.member_access.is_none()
-            && body.tool_result_deduplication.is_none())
+            && body.tool_result_deduplication.is_none()
+            && body.secret_guard.is_none())
         || body
             .name
             .as_ref()
@@ -687,6 +702,11 @@ async fn identity_put(
         metadata["tool_result_deduplication_tools"] = tools;
         metadata["tool_result_deduplication"] =
             serde_json::to_value(settings).map_err(anyhow::Error::from)?;
+    }
+    if let Some(settings) = body.secret_guard.as_ref() {
+        let settings = webagent_access::secret_guard::Settings::parse(settings)
+            .map_err(|error| crate::bad(&error.to_string()))?;
+        metadata["secret_guard"] = serde_json::to_value(settings).map_err(anyhow::Error::from)?;
     }
     if let Some(settings) = body.shared_chat {
         metadata["shared_chat"] = serde_json::to_value(settings).map_err(anyhow::Error::from)?;
@@ -734,6 +754,14 @@ async fn identity_put(
             return Err(crate::bad("This agent keeps its name: builds refer to it"));
         }
     }
+    let called_before = match &body.name {
+        Some(_) => webagent_agents::repository::Repository::new(&store.agent_pool, &id, (&store))?
+            .identity()
+            .await?["name"]
+            .as_str()
+            .map(|name| name.trim().to_owned()),
+        None => None,
+    };
     let own_update = webagent_agents::IdentityUpdate {
         revision: body.revision,
         name: body.name.clone(),
@@ -858,62 +886,28 @@ async fn identity_put(
             tracing::warn!(%error, agent = %id, "Last known agent name not kept");
         }
     }
-    identity_get(State(app.clone()), Extension(identity), Path(id)).await
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ShortName {
-    short_name: String,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Findable {
-    findable: bool,
-}
-
-/// Whether a name typed on the Profile page could be this agent's; nothing is kept.
-async fn check_short_name(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-    Json(body): Json<ShortName>,
-) -> Api {
-    authority(&app, &identity, &id, true).await?;
-    let free = agent_short_names::free(&app.store.app_pool, &id, &body.short_name).await?;
-    Ok(Json(match free {
-        Ok(()) => json!({"free":true}),
-        Err(refused) => json!({"free":false,"reason":refused.text()}),
-    }))
-}
-
-/// A new short name. The links with the old one lead nowhere from now on, and the outside agents
-/// connected through them end at their next request.
-async fn set_short_name(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-    Json(body): Json<ShortName>,
-) -> Api {
-    authority(&app, &identity, &id, true).await?;
-    match agent_short_names::rename(&app.store.app_pool, &id, &body.short_name).await? {
-        Ok(()) => Ok(Json(json!({"short_name":body.short_name}))),
-        Err(refused @ agent_short_names::Refused::Form) => Err(crate::bad(refused.text())),
-        Err(refused) => Err(crate::conflict(refused.text())),
+    // Another display name makes another short name, which the agent's links are made of.
+    let mut links_ended = None;
+    if let Some(name) = own_update.name.as_deref().map(str::trim) {
+        if called_before.as_deref() != Some(name) {
+            let pool = &app.store.app_pool;
+            let old = agent_short_names::of_agent(pool, &id).await?;
+            match agent_short_names::rename(pool, &id, name).await {
+                Ok(now) => links_ended = old.filter(|old| *old != now),
+                // The display name is saved; the links go on with the short name they had.
+                Err(error) => tracing::warn!(%error, agent = %id, "Short name not renewed"),
+            }
+        }
     }
-}
-
-/// Whether people find the agent by its name when they connect an outside agent.
-async fn set_findable(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-    Json(body): Json<Findable>,
-) -> Api {
-    authority(&app, &identity, &id, true).await?;
-    agent_short_names::set_findable(&app.store.app_pool, &id, body.findable).await?;
-    Ok(Json(json!({"findable":body.findable})))
+    let Json(mut saved) = identity_get(State(app.clone()), Extension(identity), Path(id)).await?;
+    if let Some(old) = links_ended {
+        saved["links_ended"] = json!(format!(
+            "Links with the old short name {old} no longer work: the agent's shared chat link, \
+             bookmarks, and the addresses outside assistants connected to. Everyone who used one \
+             needs the new one. Chats and website widgets go on."
+        ));
+    }
+    Ok(Json(saved))
 }
 
 /// The agent's agent-wide compaction settings as stored (blank values are the app file's),
@@ -1272,9 +1266,6 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/review-test", post(try_review))
         .route("/agents/{id}/reviews", get(reviews))
         .route("/agents/{id}/reviews/{row}", post(mark_review))
-        .route("/agents/{id}/short-name", put(set_short_name))
-        .route("/agents/{id}/short-name/check", post(check_short_name))
-        .route("/agents/{id}/findable", put(set_findable))
 }
 
 /// Nested under the authenticated administrator router at its existing URL.
@@ -1348,15 +1339,20 @@ mod tests {
         .await
         .unwrap()
         .0;
-        let renamed = json!({"revision":known["revision"],"name":"Harbour"});
-        identity_put(
-            State(app.clone()),
-            Extension(caller),
-            Path(agent.clone()),
-            Json(serde_json::from_value(renamed).unwrap()),
-        )
-        .await
-        .unwrap();
+        let save = |known: &Value, name: &str| {
+            let body = json!({"revision":known["revision"],"name":name,"description":"Boats"});
+            update_identity(app.clone(), caller.clone(), agent.clone(), body)
+        };
+        let renamed = save(&known, "Harbour").await.unwrap().0;
+        // Another name ends the old links and says so; the same name saved again ends none.
+        let (old, new) = (&known["short_name"], &renamed["short_name"]);
+        assert_ne!(old, new);
+        assert!(new.as_str().unwrap().starts_with("harbour-"), "{new}");
+        let said = renamed["links_ended"].as_str().unwrap();
+        assert!(said.contains(old.as_str().unwrap()), "{said}");
+        let same = save(&renamed, "Harbour").await.unwrap().0;
+        assert_eq!(same["short_name"], *new);
+        assert!(same.get("links_ended").is_none());
 
         app.store.stop_agent(&agent, "Foreign rows").await.unwrap();
         // One entry in the tracker, without the name, and none on a second call.
@@ -2127,6 +2123,7 @@ mod tests {
         let patch = |revision, guidance: &str| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: None,
+            secret_guard: None,
             shared_chat: None,
             revision,
             name: None,
@@ -2363,6 +2360,7 @@ mod tests {
         let update = |revision, tail| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: None,
+            secret_guard: None,
             shared_chat: None,
             revision,
             name: None,
@@ -2491,6 +2489,7 @@ mod tests {
         let update = |revision| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: Some(crate::tool_output::DedupPolicy { enabled: false }),
+            secret_guard: None,
             shared_chat: None,
             revision,
             name: None,
@@ -2573,6 +2572,7 @@ mod tests {
         let update = |revision, tool_output_policy, reset_tool_output_policy| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: None,
+            secret_guard: None,
             shared_chat: None,
             revision,
             name: None,
@@ -2786,6 +2786,7 @@ mod tests {
         let update = |revision, guidance: &str| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: None,
+            secret_guard: None,
             shared_chat: None,
             revision,
             name: None,
@@ -2872,6 +2873,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision: before["revision"].as_i64().unwrap(),
                 name: None,
@@ -2923,6 +2925,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision: saved["revision"].as_i64().unwrap(),
                 name: None,
@@ -2978,6 +2981,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision,
                 name: Some("  Renamed  ".into()),
@@ -3015,6 +3019,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision,
                 name: Some("Stale".into()),
@@ -3043,6 +3048,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision: revision + 1,
                 name: Some(" ".into()),
@@ -3072,6 +3078,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision: revision + 1,
                 name: Some("Forbidden".into()),
@@ -3113,6 +3120,7 @@ mod tests {
             Json(IdentityUpdate {
                 member_access: None,
                 tool_result_deduplication: None,
+                secret_guard: None,
                 shared_chat: None,
                 revision,
                 name: None,

@@ -225,6 +225,28 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
         )
         .into_response();
     }
+    // A browser checking its own draft also reads the administrator pages marked for it, only its
+    // own conversation, and only while the run that opened the draft is going.
+    if identity.kind == access::identity::CredentialKind::DraftBrowser {
+        if !draft_live(&app, &user_id, &signed.document).await {
+            return ApiError(StatusCode::UNAUTHORIZED, "Sign in required".into()).into_response();
+        }
+        let matched = request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .map(|matched| matched.as_str());
+        if !super::credential_routes::draft_browser_may_read(
+            matched,
+            &path,
+            &signed.document["allowed_session_ids"],
+        ) {
+            return ApiError(
+                StatusCode::FORBIDDEN,
+                "A draft check does not open this: it shows passwords, keys, approvals or another conversation".into(),
+            )
+            .into_response();
+        }
+    }
     // A test account only through its test sign-in, and that sign-in only while the
     // administrator run that made it is still going (checked on every request).
     if !identity.kind_matches_account()
@@ -324,7 +346,18 @@ pub(crate) async fn test_persona_live(app: &App, record: &Value) -> bool {
     ) else {
         return false;
     };
-    let Ok(store) = app.store.for_user(creator).await else {
+    run_live(app, creator, run).await
+}
+/// Whether the run a draft check's sign-in was made for is still going.
+async fn draft_live(app: &App, user: &str, record: &Value) -> bool {
+    match record["draft"]["run_id"].as_str() {
+        Some(run) => run_live(app, user, run).await,
+        None => false,
+    }
+}
+/// Whether `run` of `user` has not ended.
+async fn run_live(app: &App, user: &str, run: &str) -> bool {
+    let Ok(store) = app.store.for_user(user).await else {
         return false;
     };
     let status: Option<String> = sqlx::query_scalar("SELECT status FROM run_index WHERE id=?")

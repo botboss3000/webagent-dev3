@@ -98,9 +98,9 @@
     "additionalProperties": false
   },
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 20
+        "tail_lines": 20
   },
   "default_policy": {
     "operator": "require_approval",

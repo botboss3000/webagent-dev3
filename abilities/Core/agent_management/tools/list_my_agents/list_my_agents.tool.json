@@ -1,10 +1,8 @@
 {
   "name": "list_my_agents",
-  "description": "List agents currently visible to this caller, including whether this caller can manage them.",
+  "description": "List agents currently visible to this caller with their name, short name and description, including whether this caller can manage them.",
   "effect": "read",
-  "retention": {
-    "output": "disposable"
-  },
+  "record": "disposable",
   "default_policy": {
     "operator": "allow",
     "member": "allow",
@@ -12,7 +10,12 @@
   },
   "parameters": {
     "type": "object",
-    "properties": {},
+    "properties": {
+      "find": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
     "required": [],
     "additionalProperties": false
   },
@@ -24,5 +27,11 @@
     "keywords": [
       "my agents"
     ]
+  },
+  "hints": {
+    "arguments": {
+      "find": "Words that must all be in the agent's name, short name or description. Left out: every agent."
+    },
+    "actions": {}
   }
 }

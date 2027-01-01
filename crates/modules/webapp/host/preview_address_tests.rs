@@ -202,7 +202,8 @@ async fn every_app_route_is_refused_at_the_preview_address() {
             );
         }
         let public_file = path.starts_with("/web") || path.starts_with("/config/");
-        if public_file || matches!(path.as_str(), "/" | "/app") {
+        let app_page = webagent_webapp::pages::agent_page(path);
+        if public_file || app_page || matches!(path.as_str(), "/" | "/app") {
             continue;
         }
         let response = send(&setup, HOST, "GET", path, &view, "").await;

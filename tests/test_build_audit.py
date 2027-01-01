@@ -842,6 +842,44 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(response["output"]["criteria_covered"], ["guide"])
         self.assertEqual(response["output"]["unmet_criteria"], [])
 
+    def test_runner_leaves_out_unusable_labels_and_keeps_the_verdict(self):
+        """#927: an area without its cause refused a finished verdict with a proven fault."""
+        fault = {"criterion": "guide", "verdict": "not met", "evidence": "saw", "required_change": "fix",
+                 "user_input_needed": False, "harm": "broken behaviour", "confidence": "proven",
+                 "tests": {"coverage": "not needed", "missing_cases": []}}
+        for labels in ({"area": "docs"}, {"cause": "missing guidance"}, {"cause": "bad luck", "area": "docs"},
+                       {"cause": "missing guidance", "area": " "}, {"cause": "missing guidance", "area": "x" * 121},
+                       {"cause": ["missing guidance"], "area": 7}):
+            with self.subTest(labels=labels):
+                response = self.run_runner(self.request(verdict="revise", findings=[dict(fault, **labels)]))
+                self.assertEqual(response["status"], "success")
+                self.assertEqual(response["output"]["verdict"], "revise")
+                self.assertEqual(response["output"]["findings"], [fault])
+        # The app refuses a value outside a field's own list or length before the runner sees it.
+        finding = tool_schemas(self.package, ["prebuild_audit_verdict"])[0]["parameters"]["properties"]["findings"]["items"]
+        for label in ("cause", "area"):
+            self.assertEqual(set(finding["properties"][label]), {"type", "description"})
+        kept = dict(fault, cause="missing guidance", area="docs")
+        response = self.run_runner(self.request(verdict="revise", findings=[kept]))
+        self.assertEqual(response["output"]["findings"], [kept])
+
+    def test_runner_still_refuses_what_decides_the_outcome_beside_unusable_labels(self):
+        fault = {"criterion": "guide", "verdict": "not met", "evidence": "saw", "required_change": "fix",
+                 "user_input_needed": False, "harm": "broken behaviour", "confidence": "proven", "area": "docs",
+                 "tests": {"coverage": "not needed", "missing_cases": []}}
+        without = lambda key: {name: value for name, value in fault.items() if name != key}
+        for verdict, finding, refusal in (
+                ("revise", without("confidence"), "needs confidence"), ("revise", without("harm"), "needs harm"),
+                ("revise", without("evidence"), "needs evidence"), ("revise", without("tests"), "needs tests"),
+                ("revise", dict(fault, verdict="bad"), "finding verdict must be"),
+                ("revise", dict(fault, harm="bad"), "finding harm must be"),
+                ("revise", dict(fault, confidence="bad"), "finding confidence must be"),
+                ("pass", fault, "pass cannot include a not met criterion"), ("fine", fault, "verdict must be")):
+            with self.subTest(refusal=refusal):
+                response = self.run_runner(self.request(verdict=verdict, findings=[finding]))
+                self.assertEqual(response["status"], "failed")
+                self.assertIn(refusal, response["output"]["error"])
+
     def test_runner_refuses_unsupported_verdicts_and_unknown_tools(self):
         unmet = [{"criterion": "guide", "verdict": "not met", "evidence": "saw",
                   "required_change": "fix", "user_input_needed": False,

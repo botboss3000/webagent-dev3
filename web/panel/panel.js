@@ -2,9 +2,11 @@
 // page). Requests use the person's own app sign-in, as the app's Chat page does.
 import { mountChat } from '../chat/chat.js';
 import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHighlightRelease } from '../components/highlight-release/highlight-release.js';
 import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { api } from '../shell/api.js';
 
+installHighlightRelease();
 installSelectLists();
 installHoverTips();
 

@@ -9,6 +9,16 @@ use serde_json::{json, Map, Value};
 /// `still_loading` reads, `open` results with the tab).
 pub const SHARED_MIN: (u32, u32, u32) = (0, 10, 0);
 
+/// The oldest extension that opens this app for a draft check, in a tab of its own with the
+/// check's view-only sign-in (`draft.js`, 0.19.0).
+pub const DRAFT_MIN: (u32, u32, u32) = (0, 19, 0);
+
+/// Where the draft check in the own browser of `user` with `agent` is noted, as in
+/// [`crate::page::draft`].
+pub fn draft(user: &str, agent: &str) -> String {
+    format!("browser_own_draft:{user}:{agent}")
+}
+
 /// Actions the server browser has no counterpart for: only the own browser lists and opens tabs.
 pub const OWN_ONLY_READS: [&str; 2] = ["open", "tabs"];
 
@@ -34,8 +44,8 @@ pub fn names_vault(args: &Value) -> bool {
 }
 
 /// The extension action for a call of shared tool `tool` with `args` in the own browser, or the
-/// reason it cannot run there.
-pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
+/// reason it cannot run there. `draft`: while the agent checks its own draft, a picture too.
+pub fn extension_call(tool: &str, args: &Value, draft: bool) -> Result<Value, String> {
     let action = args["action"].as_str().unwrap_or("");
     if names_vault(args) {
         return Err("Vault entries are not typed in the person's own browser yet; the person can sign in there themselves.".into());
@@ -49,12 +59,14 @@ pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
         ("browser_read", "read") => &["offset"],
         ("browser_read", "scroll") => &["dy"],
         ("browser_read", "close") => &[],
+        ("browser_read", "screenshot") if draft => &[],
         ("browser_input", "click") => &["ref"],
         ("browser_input", "type") => &["ref", "text", "clear", "submit"],
         ("browser_input", "press") => &["key", "ref"],
         ("browser_read", "allowed_sites") => {
             return Err("In the person's own browser, browser_status lists the sites it may open, refuses and blocks; nothing was done.".into());
         }
+        ("browser_read", "your_turn") => return Err(NO_OWN_TURN.into()),
         ("browser_read" | "browser_input", _) => {
             return Err(format!(
                 "{tool} {action} is not available in the person's own browser yet. There: browser_read tabs, open, navigate, read, scroll, close; browser_input click, type, press."
@@ -135,6 +147,10 @@ fn server_only_refusal(key: &str) -> String {
     }
 }
 
+const NO_OWN_TURN: &str = "your_turn works only in the browser inside the app. Here, tell the person in the chat what to do in their browser; they take over by clicking the page and hand back with the button on it.";
+const NO_SERVER_TURN: &str = "your_turn works only in the browser inside the app: nobody sits at the server browser. For a sign-in use browser_sign_in; otherwise tell the person in the chat what you could not do.";
+pub const PREVIEW_ON_NAVIGATE: &str = "preview_task goes with navigate, as a call of its own; a script after it stays on that preview.";
+
 /// `args` for the server browser: an own-browser-only argument left empty (`ref` "", `clear` or
 /// `submit` false, any of them null) is removed, since models fill optional arguments and the
 /// worker refuses names it does not know; a real one, or an own-browser-only action, is refused.
@@ -143,10 +159,26 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
     if tool == "browser_read" && OWN_ONLY_READS.contains(&action) {
         return Err(format!("browser_read {action} works only in the person's own browser; in the server browser use navigate."));
     }
+    if tool == "browser_read" && action == "your_turn" {
+        return Err(NO_SERVER_TURN.into());
+    }
     // Only the names these two tools added for the own browser; browser_sign_in keeps its own
     // `submit` selector and every other tool its arguments.
     let keys: &[&str] = match tool {
-        "browser_read" => &["tab"],
+        "browser_read" => {
+            // Only opening a page can show a task's preview.
+            if !args["preview_task"].is_null() && action != "navigate" {
+                if args["preview_task"] != "" {
+                    return Err(PREVIEW_ON_NAVIGATE.into());
+                }
+                let mut args = args.clone();
+                if let Some(map) = args.as_object_mut() {
+                    map.remove("preview_task");
+                }
+                return server_args(tool, &args);
+            }
+            &["tab"]
+        }
         "browser_input" => &["ref", "tab", "clear", "submit"],
         _ => return Ok(args.clone()),
     };
@@ -172,8 +204,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_task_preview_opens_only_with_navigate() {
+        let navigate =
+            json!({"action":"navigate","url":"https://a.test","preview_task":"task-one"});
+        assert_eq!(server_args("browser_read", &navigate), Ok(navigate.clone()));
+        let read = json!({"action":"read","preview_task":"task-one"});
+        assert_eq!(
+            server_args("browser_read", &read),
+            Err(PREVIEW_ON_NAVIGATE.into())
+        );
+        assert_eq!(
+            server_args("browser_read", &json!({"action":"read","preview_task":""})),
+            Ok(json!({"action":"read"}))
+        );
+    }
+
+    #[test]
     fn allowed_sites_in_the_own_browser_points_to_browser_status() {
-        let why = extension_call("browser_read", &json!({"action": "allowed_sites"})).unwrap_err();
+        let why =
+            extension_call("browser_read", &json!({"action": "allowed_sites"}), false).unwrap_err();
         assert!(why.contains("browser_status"), "{why}");
     }
 
@@ -182,14 +231,16 @@ mod tests {
         assert_eq!(
             extension_call(
                 "browser_read",
-                &json!({"action":"open","url":"https://a.test","tab":3,"timeout_ms":9})
+                &json!({"action":"open","url":"https://a.test","tab":3,"timeout_ms":9}),
+                false
             ),
             Ok(json!({"action":"open","url":"https://a.test","tab":3}))
         );
         assert_eq!(
             extension_call(
                 "browser_input",
-                &json!({"action":"type","ref":"4","text":"hi","submit":true})
+                &json!({"action":"type","ref":"4","text":"hi","submit":true}),
+                false
             ),
             Ok(json!({"action":"type","ref":4,"text":"hi","submit":true}))
         );
@@ -197,7 +248,8 @@ mod tests {
             assert_eq!(
                 extension_call(
                     "browser_input",
-                    &json!({"action":"click","ref":given,"tab":7})
+                    &json!({"action":"click","ref":given,"tab":7}),
+                    false
                 ),
                 Ok(json!({"action":"click","ref":24,"tab":7})),
                 "{given}"
@@ -206,24 +258,54 @@ mod tests {
         assert_eq!(
             extension_call(
                 "browser_input",
-                &json!({"action":"press","key":"Enter","ref":""})
+                &json!({"action":"press","key":"Enter","ref":""}),
+                false
             ),
             Ok(json!({"action":"press","key":"Enter"}))
         );
         for given in [json!("e4"), json!("2.5"), json!(-1), json!(""), json!(true)] {
             assert!(
-                extension_call("browser_input", &json!({"action":"click","ref":given})).is_err(),
+                extension_call(
+                    "browser_input",
+                    &json!({"action":"click","ref":given}),
+                    false
+                )
+                .is_err(),
                 "{given}"
             );
         }
         assert_eq!(
-            extension_call("browser_read", &json!({"action":"tabs"})),
+            extension_call("browser_read", &json!({"action":"tabs"}), false),
             Ok(json!({"action":"tabs"}))
         );
         assert_eq!(
-            extension_call("browser_input", &json!({"action":"press","key":"Enter"})),
+            extension_call(
+                "browser_input",
+                &json!({"action":"press","key":"Enter"}),
+                false
+            ),
             Ok(json!({"action":"press","key":"Enter"}))
         );
+    }
+
+    #[test]
+    fn only_the_browser_inside_the_app_gives_control_to_the_person() {
+        let args = json!({"action":"your_turn","text":"Sign in"});
+        let own = extension_call("browser_read", &args, false).unwrap_err();
+        let server = server_args("browser_read", &args).unwrap_err();
+        for why in [own, server] {
+            assert!(
+                why.starts_with("your_turn works only in the browser inside the app"),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_is_taken_only_while_a_draft_is_checked() {
+        let args = json!({"action":"screenshot","tab":4});
+        assert!(extension_call("browser_read", &args, false).is_err());
+        assert_eq!(extension_call("browser_read", &args, true), Ok(args));
     }
 
     #[test]
@@ -238,7 +320,7 @@ mod tests {
             ("browser_record", json!({"action":"start"})),
             ("browser_sign_in", json!({"action":"fill"})),
         ] {
-            assert!(extension_call(tool, &args).is_err(), "{tool} {args}");
+            assert!(extension_call(tool, &args, false).is_err(), "{tool} {args}");
         }
     }
 
@@ -308,7 +390,7 @@ mod tests {
             json!({"action":"script","steps":[{"action":"type","vault":"bank"}]}),
             json!({"action":"type","ref":"e1","totp":"bank"}),
         ] {
-            let why = extension_call("browser_input", &args).unwrap_err();
+            let why = extension_call("browser_input", &args, false).unwrap_err();
             assert!(why.contains("Vault"), "{why}");
         }
         assert!(!names_vault(&json!({"action":"type","text":"vault"})));

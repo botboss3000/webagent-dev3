@@ -88,6 +88,7 @@ struct Args {
     name: Option<String>,
     description: Option<String>,
     instructions: Option<String>,
+    find: Option<String>,
 }
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
@@ -278,7 +279,8 @@ pub async fn in_scope(host: &dyn NativeHost, sid: &str, target: &str) -> Result<
     }
     if relation(sid, &session).is_none() && !owned_scope(host, sid).await? {
         return Err(anyhow!(
-            "Session is outside this agent's scope: it reaches only sessions this conversation started"
+            "invalid_arguments: This agent's Agent Management setting lets it reach only chats this \
+             conversation started, and this is another one. The agent's owner can change that setting"
         ));
     }
     Ok(session)
@@ -547,7 +549,9 @@ pub async fn execute(
     let output = match name {
         "list_sessions" => list_sessions::run(host, sid, &q).await?,
         "search_sessions" => search_sessions::run(host, sid, &q).await?,
-        "list_delegatable_agents" => list_delegatable_agents::run(host, sid).await?,
+        "list_delegatable_agents" => {
+            list_delegatable_agents::run(host, sid, q.find.as_deref().unwrap_or("")).await?
+        }
         "promote_spawn" => {
             promote_spawn::run(host, call, args, &cancel, &run, &request_id, q).await?
         }

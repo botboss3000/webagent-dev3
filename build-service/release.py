@@ -603,7 +603,33 @@ def conflict_lines(base, task, live):
                 label = f"{start}-{max(a2, b2, start)}"
                 if label not in found:
                     found.append(label)
+    if not found and ours and others:
+        # git merge-file pairs repeated lines its own way, so it can refuse edits that only lie close together here (#911):
+        # name the closest pair.
+        (a1, a2), (b1, b2) = min(((a, b) for a in ours for b in others), key=lambda p: max(p[0][0] - p[1][1], p[1][0] - p[0][1]))
+        found.append(f"{min(a1, b1) + 1}-{max(a2, b2, min(a1, b1) + 1)}")
     return found[:10]
+
+
+def conflict_places(rows):
+    """The files of conflict rows with the lines both sides changed, or why there are none, for a message."""
+    def place(row):
+        if row.get("base_lines"):
+            return " lines " + ", ".join(row["base_lines"])
+        if row.get("base_sha256") is None:
+            return " (both added it)"
+        if row.get("task_sha256") is None or row.get("live_sha256") is None:
+            return " (one side deleted it)"
+        return " (no line numbers: not a text file, or only its last line ending differs)"
+    return "; ".join(row["path"] + place(row) for row in rows[:10])
+
+
+def new_conflicts(rows, released, told):
+    """The conflict rows the release that changed the paths `released` brought, and what to remember as told. A conflict
+    stays until its owner settles it, so a later release would otherwise be blamed for it again (#911)."""
+    new = [row for row in rows if "v3/" + row["path"] in released
+           and told.get(row["path"]) != [row.get("task_sha256"), row.get("base_lines")]]
+    return new, {**told, **{row["path"]: [row.get("task_sha256"), row.get("base_lines")] for row in new}}
 
 
 MAX_MERGE_BYTES = 4 * 1024 * 1024
@@ -1489,12 +1515,7 @@ def proposal_patch(before_blob,after_blob,validate):
 # and the other rules of ToolDefinition::validate.
 TOOL_KEYS = ("name", "description", "strict", "parameters", "effect", "default_policy", "owner_tier",
              "role_access", "agent_access", "core", "repeat_guard", "usage_hint", "hints", "match", "retention",
-             "duplicate_protection", "critical", "record", "task", "guard")
-# During the move from "critical" to the "record" ladder (broker task widget-r1) both are allowed, so
-# preflight is never stricter than the app on either side of that release. Remove "critical" after it.
-# "agent_access" (which agents may have a tool) is allowed before the app reads it (broker task
-# account-ability). Take it out of this list after that release.
-TOOL_KEYS_MOVING = ("critical", "record", "agent_access")
+             "duplicate_protection", "record", "task", "guard")
 TOOL_HINT_KEYS = ("arguments", "actions")
 TOOL_EFFECTS = ("read", "write")  # tool_definitions.rs Effect
 TOOL_ROLES = ("operator", "member", "visitor")  # tool_definitions.rs ROLES

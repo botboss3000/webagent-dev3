@@ -133,7 +133,7 @@ class LessonNameTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q", temporary], check=True)
             (Path(temporary) / "kept.py").write_text("x = 1\n")
             hint = "Add it to settings-catalog.json and `x.settings.json`, run broker-cycle.py and kept.py, not lost.js or web/gone.js."
-            self.assertEqual(["lost.js", "web/gone.js"], sorted(docs_index.missing_names(temporary, hint)))
+            self.assertEqual(["lost.js", "web/gone.js"], sorted(docs_index.missing_names(temporary, {"one": (hint, ()), "two": ("no names", ())})["one"]))
 
 
 class ContentDriftTests(unittest.TestCase):

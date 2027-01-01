@@ -19,6 +19,7 @@ pub mod artifacts;
 pub mod dashboard;
 mod find_log;
 pub mod host_tool;
+pub mod live_preview;
 pub mod notices;
 pub mod tools;
 pub mod watch;

@@ -2,9 +2,9 @@
   "name": "browser_input",
   "description": "Click, type or press a key in the chat's browser (server, the person's own or the one inside the app; browser_status says which); on the server browser also scroll with the wheel, pinch or hover. Signing in from the vault is browser_sign_in.",
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "keep_fields": [
+        "keep_fields": [
       "target",
       "artifacts"
     ]
@@ -160,7 +160,7 @@
       "dx": "touch, wheel or pinch only: touch drags this many pixels horizontally after touching (negative is left); wheel scrolls this far horizontally (negative is left); pinch is how far each of the two fingers travels outward (positive spreads and zooms in). Omit dx and dy for a tap.",
       "dy": "touch, wheel or pinch only: vertical travel in pixels (negative is up or scroll up).",
       "steps": "script only: up to 20 steps run in order in one call and approved once. Each step is an object with a browser_read action (navigate, read, wait_for, screen_size, screenshot, ...) or click/type/press/touch/wheel/pinch/hover and their fields, including timeout_ms, quiet_ms, dx, dy, offset and points. Add \"screenshot\": true to a step to get an image after it; no other step returns one. A failed step stops the script and returns a screenshot of that moment. A step's \"label\" names its screenshot in the chat. browser_test steps run here when browser_test would run without asking, or when it asks and the person approved this script call (never when it is off); sign-in steps never run in a script.",
-      "ref": "Own browser and the one inside the app only: the element's ref number from the last browser_read read, such as \"24\" for [24] (those take no CSS selector).",
+      "ref": "Own browser and the one inside the app only: the element's ref number from the last browser_read read, such as \"24\" for [24], or from the browser_page data of a message (those take no CSS selector).",
       "tab": "Own browser and the one inside the app only: the tab id; without it the agent's current tab.",
       "clear": "Own browser and the one inside the app, type only: clear the field first (default true). The server browser always adds to the field's text; leave clear out there.",
       "submit": "Own browser and the one inside the app, type only: press Enter after typing (default false)."

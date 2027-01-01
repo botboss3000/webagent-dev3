@@ -1,8 +1,8 @@
 //! One request to a website. The browser sends a 4-byte length, a JSON description and the body;
 //! it gets back a 4-byte length, a JSON description (the status and headers, or why it failed) and
 //! the body as the website sent it, still packed.
-use crate::limiter::{shared, Limiter, Place};
-use crate::{address, admitted, Caller};
+use crate::limiter::{shared, Counts, Limiter, Place};
+use crate::{address, admitted, draft, sites, Caller, Peer};
 use axum::body::{Body, Bytes};
 use axum::extract::Extension;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -13,8 +13,9 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use webagent_browser::limits::Limits;
 
+/// The most the headers of one request may hold together.
+pub(crate) const MAX_HEADERS: usize = 64 * 1024;
 /// The largest answer passed on, the wait for its first part, and the time for all of it.
 const MAX_ANSWER: usize = 24 * 1024 * 1024;
 const FIRST: Duration = Duration::from_secs(20);
@@ -55,6 +56,13 @@ pub(crate) struct Ask {
     /// The packings the person's browser can undo.
     #[serde(default)]
     pub(crate) encodings: String,
+    /// The chats whose sites count besides the agent's: those with a tab, and the open one. Only a
+    /// claim: a visitor's are checked.
+    #[serde(default)]
+    pub(crate) chats: Vec<String>,
+    /// Whether a visit is for a part of a page rather than the page itself.
+    #[serde(default)]
+    pub(crate) frame: bool,
 }
 
 /// The description and the body of a request; `None` when it is not one.
@@ -108,8 +116,8 @@ pub(crate) fn problem(error: &reqwest::Error) -> &'static str {
     }
 }
 
-/// The app's own hosts, which this browser never opens: a page of the app here would be the app
-/// inside itself, and its requests would come back to this relay.
+/// The app's own hosts, which this browser does not open: a page of the app here would be the app
+/// inside itself. The one exception is an agent that checks its own draft ([`draft`]).
 pub(crate) fn own_hosts() -> Vec<String> {
     webagent_browser::blocked_hosts(&webagent_configuration::brand::public_origin())
 }
@@ -162,15 +170,18 @@ fn passed(headers: &HeaderMap) -> Vec<(String, String)> {
 
 pub(crate) async fn hop(
     Extension(app): Caller,
+    peer: Peer,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, webagent_host_core::ApiError> {
-    let user = admitted(&app, &headers).await?;
+    let asker = admitted(&app, &headers).await?;
+    let counts = asker.counts(&app, peer, &headers);
     let stop = app.stop.clone();
     let limiter = shared();
-    let Some(place) = limiter.place(&user, None) else {
+    let Some(place) = limiter.place(&counts, false) else {
         return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
     };
+    let size = body.len();
     let Some((mut ask, body)) = unwrap(&body) else {
         return Ok(StatusCode::BAD_REQUEST.into_response());
     };
@@ -178,13 +189,34 @@ pub(crate) async fn hop(
     let Ok(url) = ask.url.parse::<reqwest::Url>() else {
         return Ok(failed("blocked"));
     };
-    if !address::allowed(&url, &own_hosts()) {
+    let own = own_hosts();
+    let checking = if draft::is_app(&url, &own) && draft::from_app(&ask, &own) {
+        draft::sign_in(&app, app.identity.as_deref(), &asker).await?
+    } else {
+        None
+    };
+    if checking.is_none() && !address::allowed(&url, &own) {
         return Ok(failed("blocked"));
     }
-    let limits = Limits::live().page;
-    let Some(wait) = limiter.ask(&user, url.host_str().unwrap_or(""), &limits) else {
+    let written = ask
+        .headers
+        .iter()
+        .map(|(name, value)| name.len() + value.len());
+    if written.sum::<usize>() > MAX_HEADERS {
+        return Ok(failed("limit"));
+    }
+    // Before the lists are read, so that refused addresses have the same pace.
+    let wait = if checking.is_some() {
+        limiter.ask_app(&counts)
+    } else {
+        limiter.ask(&counts, url.host_str().unwrap_or(""))
+    };
+    let Some(wait) = wait else {
         return Ok(failed("limit"));
     };
+    if checking.is_none() && !sites::may_ask(&app, &asker, &ask).await? {
+        return Ok(failed("not_allowed"));
+    }
     if !wait.is_zero()
         && stop
             .run_until_cancelled(tokio::time::sleep(wait))
@@ -193,15 +225,34 @@ pub(crate) async fn hop(
     {
         return Ok(failed("connect"));
     }
-    let Some(client) = address::client() else {
+    let (client, url, ask) = match &checking {
+        None => (address::client(), url, ask),
+        Some(token) => {
+            let Some(ask) = draft::asked(ask, token) else {
+                // As the app itself answers this sign-in, without asking it.
+                let about =
+                    json!({"status": 403, "headers": [["content-type", "application/json"]]});
+                let mut answer = frame(&about);
+                answer.extend_from_slice(br#"{"error":"This sign-in is read-only"}"#);
+                return Ok(packet(Body::from(answer)));
+            };
+            let listen = std::env::var("V3_LISTEN").ok();
+            let Some(url) = draft::here(&url, listen.as_deref()) else {
+                return Ok(failed("connect"));
+            };
+            (address::app_client(), url, ask)
+        }
+    };
+    let Some(client) = client else {
         return Ok(failed("connect"));
     };
-    limiter.spent(&user, body.len());
+    limiter.spent(&counts, size);
     let hold = Hold {
         limiter: limiter.clone(),
-        user,
+        counts,
         _place: place,
         stop,
+        cookies: checking.is_none(),
     };
     Ok(exchange(client, url, &ask, body, hold).await)
 }
@@ -210,9 +261,11 @@ pub(crate) async fn hop(
 /// the app's stop signal, so that a restart does not wait for a slow website.
 pub(crate) struct Hold {
     limiter: Limiter,
-    user: String,
+    counts: Counts,
     _place: Place,
     stop: CancellationToken,
+    /// Whether the answer's cookies are passed on: not those of this app.
+    cookies: bool,
 }
 
 /// Sends the request and passes the answer on as it arrives. The person's place is held, and the
@@ -254,34 +307,60 @@ pub(crate) async fn exchange(
     {
         return failed("limit");
     }
-    let about = json!({"status": answer.status().as_u16(), "headers": passed(answer.headers())});
-    let first = Bytes::from(frame(&about));
-    let state = (Some(first), answer, 0_usize, hold);
+    let mut headers = passed(answer.headers());
+    if !hold.cookies {
+        headers.retain(|(name, _)| name != "set-cookie");
+    }
+    let about = json!({"status": answer.status().as_u16(), "headers": headers});
+    let (parts, taken) = tokio::sync::mpsc::channel(2);
+    tokio::spawn(pump(answer, Bytes::from(frame(&about)), hold, end, parts));
+    // The parts end with an empty one. Without it the answer is not whole, which the browser must
+    // hear.
     packet(Body::from_stream(futures_util::stream::try_unfold(
-        state,
-        move |(first, mut answer, got, hold)| async move {
-            if let Some(first) = first {
-                return Ok(Some((first, (None, answer, got, hold))));
+        taken,
+        |mut taken| async move {
+            match taken.recv().await {
+                Some(part) if part.is_empty() => Ok(None),
+                Some(part) => Ok(Some((part, taken))),
+                None => Err(std::io::Error::other("no complete answer")),
             }
-            let next = tokio::time::timeout_at(end, answer.chunk());
-            let part = hold
-                .stop
-                .run_until_cancelled(next)
-                .await
-                .ok_or_else(|| std::io::Error::other("the app is stopping"))?
-                .map_err(|_| std::io::Error::other("no complete answer in time"))?
-                .map_err(|_| std::io::Error::other("the answer broke off"))?;
-            let Some(part) = part else {
-                return Ok(None);
-            };
-            hold.limiter.spent(&hold.user, part.len());
-            let got = got + part.len();
-            if got > MAX_ANSWER {
-                return Err(std::io::Error::other("the answer is too long"));
-            }
-            Ok(Some((part, (None, answer, got, hold))))
         },
     )))
+}
+
+/// Passes the answer to the person's browser until `end` at the latest. It runs by itself, so a
+/// browser that stops reading keeps neither its place nor the website's connection any longer.
+async fn pump(
+    mut answer: reqwest::Response,
+    first: Bytes,
+    hold: Hold,
+    end: Instant,
+    parts: tokio::sync::mpsc::Sender<Bytes>,
+) {
+    let all = async {
+        hold.limiter.spent(&hold.counts, first.len());
+        if parts.send(first).await.is_err() {
+            return;
+        }
+        let mut got = 0_usize;
+        while let Ok(next) = answer.chunk().await {
+            let Some(part) = next else {
+                let _ = parts.send(Bytes::new()).await;
+                return;
+            };
+            hold.limiter.spent(&hold.counts, part.len());
+            got += part.len();
+            if got > MAX_ANSWER || (!part.is_empty() && parts.send(part).await.is_err()) {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        () = hold.stop.cancelled() => {}
+        // The person's browser went away.
+        () = parts.closed() => {}
+        _ = tokio::time::timeout_at(end, all) => {}
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +368,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use webagent_browser::limits::Limits;
 
     fn wrap(ask: &Value, body: &[u8]) -> Bytes {
         let mut packet = frame(ask);
@@ -298,12 +378,30 @@ mod tests {
 
     fn hold(stop: &CancellationToken) -> Hold {
         let limiter = Limiter::default();
+        let counts = Counts::person("a", &Limits::default().page);
         Hold {
-            _place: limiter.place("a", None).unwrap(),
+            _place: limiter.place(&counts, false).unwrap(),
             limiter,
-            user: "a".into(),
+            counts,
             stop: stop.clone(),
+            cookies: true,
         }
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_stops_reading_keeps_its_place_only_until_the_end() {
+        let hold = hold(&CancellationToken::new());
+        let (limiter, counts) = (hold.limiter.clone(), hold.counts.clone());
+        let answer = reqwest::Response::from(axum::http::Response::new(vec![7_u8; 100]));
+        let (parts, mut taken) = tokio::sync::mpsc::channel(1);
+        let end = Instant::now() + Duration::from_millis(50);
+        // The first part fills the channel, and nobody takes it.
+        pump(answer, Bytes::from_static(b"about"), hold, end, parts).await;
+        assert!(Instant::now() >= end);
+        assert_eq!(taken.recv().await.as_deref(), Some(&b"about"[..]));
+        assert_eq!(taken.recv().await, None, "not marked as whole");
+        let places = (0..48).map(|_| limiter.place(&counts, false));
+        assert!(places.collect::<Vec<_>>().iter().all(Option::is_some));
     }
 
     /// Sends `ask` to a website on this computer that answers `answer`; gives back what the

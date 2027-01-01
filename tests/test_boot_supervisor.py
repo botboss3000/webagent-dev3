@@ -243,7 +243,7 @@ class LeaseHoldersTests(unittest.TestCase):
         # The job's own build/check/test containers, never the app containers.
         ("host.py","guard","stop"),("host.py","workspace_task","stop"),("host.py","workspace_task","rm"),
         ("host.py","_remove_job_containers","rm"),("host.py","compiler_runtime","rm"),("host.py","core_compile_inputs","rm"),
-        ("host.py","preflight_runtime_mounts","rm"),("host.py","prepare_app_runtime","rm"),("host.py","index_command","start"),
+        ("host.py","preflight_runtime_mounts","rm"),("host.py","runtime_mount_check","rm"),("host.py","prepare_app_runtime","rm"),("host.py","index_command","start"),
         ("host.py","retain_ui_test_runtime","start"),("executor.py","_packager","start"),("executor.py","_phase_workload","start"),
         ("executor.py","wait_name_free","rm"),("executor.py","stop_early","kill"),("performance.py","kill","rm"),
         ("sidekick.py","cmd_run","kill"),("sidekick.py","cmd_run","rm"),("sidekick.py","cmd_run","start"),("sidekick.py","kill_containers","rm"),

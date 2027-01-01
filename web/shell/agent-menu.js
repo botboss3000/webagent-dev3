@@ -2,6 +2,8 @@
 // place, archive, unarchive, delete permanently, and leave an agent the caller does not own.
 import { api } from './api.js';
 import { openPopover } from '../components/popover/popover.js';
+import { confirmDialog } from '../components/confirm-dialog/confirm-dialog.js';
+import { renameEndsLinks, renameQuestion } from '../pages/agent/dashboard/short-name.js';
 import { menuItems } from './agent-sidebar-state.js';
 
 const LONG_PRESS_MS = 500;
@@ -136,8 +138,11 @@ function rename(row, agent, refresh) {
     if (save && name && name !== agent.name) {
       try {
         const fresh = await current(agent.id);
-        await api(`/models/agents/${encodeURIComponent(agent.id)}/identity`, 'PUT', { revision: fresh.revision, name });
-        window.dispatchEvent(new CustomEvent('v3:agent-identity-changed', { detail: { agent_id: agent.id, name } }));
+        const approved = !renameEndsLinks(agent.id, fresh.short_name) || await confirmDialog(renameQuestion(fresh.short_name, name));
+        if (approved) {
+          const saved = await api(`/models/agents/${encodeURIComponent(agent.id)}/identity`, 'PUT', { revision: fresh.revision, name });
+          window.dispatchEvent(new CustomEvent('v3:agent-identity-changed', { detail: { agent: { id: agent.id, name, short_name: saved?.short_name } } }));
+        }
       } catch (error) {
         console.warn('sidebar: rename failed', error);
       }

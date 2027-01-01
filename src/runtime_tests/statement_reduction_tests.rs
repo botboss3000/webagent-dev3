@@ -30,14 +30,14 @@ async fn ability_controls_read_neither_the_agent_modes_nor_main_chat() {
         engine.session_agent_abilities(&sid).await.unwrap()["revision"],
         visibility["revision"]
     );
-    // On the agent database ability_controls now issues exactly what ability_settings does
-    // (the agent's abilities and the caller's access), while session_mode still reads the
+    // On the agent database ability_controls issues what ability_settings does (the agent's
+    // abilities) and the one read of the caller's access, while session_mode still reads the
     // modes and Main Chat there.
     let agent = counting(&app.store.agent_pool).await;
     engine.ability_controls(&sid).await.unwrap();
     let controls = taken(agent);
     engine.ability_settings(&sid).await.unwrap();
-    assert_eq!(controls, taken(agent));
+    assert_eq!(controls, taken(agent) + 1);
     engine.session_mode(&sid).await.unwrap();
     assert!(
         taken(agent) >= 2,

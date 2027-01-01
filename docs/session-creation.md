@@ -1,7 +1,7 @@
 ---
 status: contract
 summary: Session-creation contract and status codes, including the optional callback
-covers: crates/modules/chat/host/api/sessions.rs, crates/modules/chat/src/session.rs, crates/modules/chat/host-storage/src/shared_chat.rs, crates/modules/chat/host/api/outside_port.rs, config/chat/chat-preferences.json
+covers: crates/store-host/src/session.rs, crates/modules/chat/host/api/sessions.rs, crates/modules/chat/src/session.rs, crates/modules/chat/host-storage/src/shared_chat.rs, crates/modules/chat/host/api/outside_port.rs, config/chat/chat-preferences.json
 ---
 
 # Session creation and retry recovery
@@ -14,6 +14,11 @@ untouched chat for that agent while it has no message (user decision 2026-11-27:
 for every caller; the former `reuse_draft` flag is no longer read). Tenant,
 agent admission and session limits remain host checks; callers never choose the
 storage owner.
+
+The session limit counts chats that are not deleted, archived ones included, of agents the person can still
+open. Chats of a removed agent, or of one that no longer admits them, are kept but don't count, because the
+list doesn't show them; they count again once the agent is back (`within_reach` in
+`crates/store-host/src/session.rs`). Hidden Designer chats never count.
 
 A creation body may also carry a `callback` object (`url`, optional `expires_in`).
 It is validated before any write: the caller must be an active administrator

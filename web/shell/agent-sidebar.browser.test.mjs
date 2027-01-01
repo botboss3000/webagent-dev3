@@ -11,7 +11,7 @@ import path from 'node:path';
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const ACTIVE = [{ id: 'alpha', name: 'Alpha', status: 'active', is_owner: true, revision: 3 }, { id: 'beta', name: 'Beta', status: 'active', is_owner: false, revision: 7 }, { id: 'gamma', name: 'Gamma', status: 'active', is_owner: false, revision: 1 }];
+const ACTIVE = [{ id: 'alpha', name: 'Alpha', short_name: 'alpha-bcdfgh', status: 'active', is_owner: true, revision: 3 }, { id: 'beta', name: 'Beta', status: 'active', is_owner: false, revision: 7 }, { id: 'gamma', name: 'Gamma', status: 'active', is_owner: false, revision: 1 }];
 const ARCHIVED = [{ id: 'old', name: 'Old One', status: 'archived' }];
 
 let saved;
@@ -31,7 +31,7 @@ const server = createServer(async (request, response) => {
     const next = await body();
     puts.push({ ...next, csrf: request.headers['x-csrf-token'] });
     if (next.expected_revision !== saved.revision) return json(409, { error: 'Agent sidebar changed; reload before saving' });
-    saved = { order: next.order, starred: next.starred, archived: next.archived || [], hide_unstarred: next.hide_unstarred, revision: saved.revision + 1, configured: true };
+    saved = { order: next.order, starred: next.starred, archived: next.archived || [], shelf_shown: next.shelf_shown || [], shelf_hidden: next.shelf_hidden || [], hide_unstarred: next.hide_unstarred, revision: saved.revision + 1, configured: true };
     return json(200, saved);
   }
   if (url.pathname === '/api/v3/sessions/stats') return json(200, { sessions: CHATS, next_offset: null });
@@ -74,7 +74,7 @@ const row = (page, id) => page.locator(`#sidebar-nav .nav-agent-row[data-agent-i
 
 for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: false }, { name: 'phone', width: 390, height: 844, touch: true }]) {
   test(`agent rows star, filter, reorder and start chats (${viewport.name})`, async () => {
-    saved = { order: ['gamma', 'alpha'], starred: ['gamma'], hide_unstarred: false, revision: 4, configured: true };
+    saved = { order: ['gamma', 'alpha'], starred: ['gamma'], shelf_hidden: ['alpha'], hide_unstarred: false, revision: 4, configured: true };
     puts = [];
     sessions = [];
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
@@ -143,7 +143,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.waitForFunction(() => document.querySelector('.nav-agent-row[data-agent-id="alpha"] .nav-agent-star').getAttribute('aria-pressed') === 'true');
     await page.waitForFunction(() => window.fetch && true);
     await expectPuts(page, 1);
-    assert.deepEqual(puts[0], { order: ['gamma', 'alpha', 'beta'], starred: ['gamma', 'alpha', 'beta'], archived: [], hide_unstarred: false, expected_revision: 4, csrf: 'fixture' });
+    assert.deepEqual(puts[0], { order: ['gamma', 'alpha', 'beta'], starred: ['gamma', 'alpha', 'beta'], archived: [], shelf_shown: [], shelf_hidden: ['alpha'], hide_unstarred: false, expected_revision: 4, csrf: 'fixture' });
     assert.equal(await page.evaluate(() => location.hash), before);
 
     // Unstar Beta; leaving editing hides it and the controls, without reordering anything.
@@ -241,6 +241,9 @@ test('the agent menu renames, confirms deletes by name and leaves into the perso
   await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="rename"]').click();
   await page.locator('.nav-agent-rename').fill('Alpha Two');
   await page.keyboard.press('Enter');
+  // It ends the agent's links, so it asks first.
+  await page.locator('.confirm-dialog').getByText(/every link with “alpha-bcdfgh” stops working/).waitFor();
+  await page.locator('.confirm-dialog').getByRole('button', { name: 'Rename' }).click();
   await page.waitForFunction(() => document.querySelector('.nav-agent-row[data-agent-id="alpha"] .nav-label')?.textContent === 'Alpha Two');
   assert.deepEqual(writes[0].body, { revision: 3, name: 'Alpha Two' });
 

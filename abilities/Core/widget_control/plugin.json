@@ -1,0 +1,43 @@
+{
+  "id": "widget_control",
+  "dispatch": "isolated",
+  "host_interface": "requests_v1",
+  "protocol": 2,
+  "interface": 1,
+  "runtime": "executable",
+  "entrypoint": "webagent_widget_control",
+  "effect": "write",
+  "tools": [
+    "widget_status",
+    "widget_settings_write",
+    "widget_verify"
+  ],
+  "requests": [
+    "widget.settings.read",
+    "widget.settings.write",
+    "widget.site_check",
+    "agents.chat_config.read",
+    "agents.chat_config.patch",
+    "agents.widget_triggers.read",
+    "agents.widget_triggers.write"
+  ],
+  "build": {
+    "toolchain": "rust-1.99",
+    "inputs": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "plugin/lib.rs",
+      "plugin/main.rs"
+    ],
+    "dependencies": [],
+    "flags": [],
+    "assets": [
+      "widget_control.json",
+      "skills/widget_control.skill.md",
+      "skills/widget_control_journey.skill.md",
+      "tools/widget_status/widget_status.tool.json",
+      "tools/widget_settings_write/widget_settings_write.tool.json",
+      "tools/widget_verify/widget_verify.tool.json"
+    ]
+  }
+}

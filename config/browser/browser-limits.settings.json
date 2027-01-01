@@ -268,6 +268,358 @@
       "min": 1,
       "max": 1000000,
       "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.each.requests_burst",
+      "description": "Requests one visitor (no account) may load at once, over all websites, with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/each/requests_burst",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let visitors load heavy pages faster",
+        "allow a visitor 300 requests at once"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.each.requests_per_second",
+      "description": "Requests per second one visitor may load after the first burst with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/each/requests_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "slow down browsing for visitors",
+        "allow visitors 20 requests a second"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 500,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.each.site_burst",
+      "description": "Requests one visitor may send to a single website at once with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/each/site_burst",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "fewer requests at once from a visitor to one site",
+        "let a visitor load bigger pages from one site"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.each.site_per_second",
+      "description": "Requests per second one visitor may send to a single website after the first burst with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/each/site_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "go easier on each site when visitors browse",
+        "allow a visitor 10 requests a second to one site"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 500,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.each.live_connections",
+      "description": "Live website connections (WebSockets) one visitor may keep open with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/each/live_connections",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow visitors 5 live connections",
+        "one live connection per visitor"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "connections",
+      "min": 1,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.each.megabytes_per_day",
+      "description": "Data one visitor may load per day with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/each/megabytes_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let visitors browse 500 MB a day",
+        "cap a visitor at 50 MB a day"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 1000000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.address.requests_per_second",
+      "description": "Requests per second all visitors from one client address may load with the browser inside the app; 20 seconds' worth may come at once.",
+      "type": "integer",
+      "pointer": "/visitors/address/requests_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let visitors from one address load more requests a second",
+        "slow down browsing for one office network"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.address.live_connections",
+      "description": "Live website connections all visitors from one client address may keep open with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/address/live_connections",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit live connections of visitors from one address",
+        "more live connections for one office network"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "connections",
+      "min": 1,
+      "max": 250,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.address.megabytes_per_day",
+      "description": "Data all visitors from one client address may load per day with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/address/megabytes_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap the browsing data of visitors from one address",
+        "more megabytes a day for one office network"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 10000000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.agent.requests_per_second",
+      "description": "Requests per second all visitors of one agent may load with the browser inside the app; 20 seconds' worth may come at once.",
+      "type": "integer",
+      "pointer": "/visitors/agent/requests_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let visitors of one agent load more requests a second",
+        "slow down browsing for an agent's visitors"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.agent.live_connections",
+      "description": "Live website connections all visitors of one agent may keep open with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/agent/live_connections",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit live connections of visitors of one agent",
+        "more live connections for an agent's visitors"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "connections",
+      "min": 1,
+      "max": 250,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.agent.megabytes_per_day",
+      "description": "Data all visitors of one agent may load per day with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/agent/megabytes_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap the browsing data of visitors of one agent",
+        "more megabytes a day for an agent's visitors"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 10000000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.all.requests_per_second",
+      "description": "Requests per second all visitors of the app together may load with the browser inside the app; 20 seconds' worth may come at once.",
+      "type": "integer",
+      "pointer": "/visitors/all/requests_per_second",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let all visitors together load more requests a second",
+        "slow down browsing for every visitor of the app"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "requests/s",
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.all.live_connections",
+      "description": "Live website connections all visitors of the app together may keep open with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/all/live_connections",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit live connections of all visitors together",
+        "more live connections for every visitor of the app"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "connections",
+      "min": 1,
+      "max": 250,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.all.megabytes_per_day",
+      "description": "Data all visitors of the app together may load per day with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/all/megabytes_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap the browsing data of all visitors together",
+        "more megabytes a day for every visitor of the app"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 10000000,
+      "bounds": "validator"
+    },
+    {
+      "id": "browser.limits.visitors.owner_megabytes_per_day",
+      "description": "Data the visitors of all agents of one owner may load per day with the browser inside the app.",
+      "type": "integer",
+      "pointer": "/visitors/owner_megabytes_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what an owner's visitors browse a day",
+        "let each agent owner's visitors load 50 GB a day"
+      ],
+      "areas": [
+        "browser",
+        "capacity",
+        "visitors"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 10000000,
+      "bounds": "validator"
     }
   ],
   "excluded": {

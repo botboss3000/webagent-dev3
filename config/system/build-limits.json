@@ -1,5 +1,6 @@
 {
-  "_instructions": "Time limits of the build broker, in minutes, edited on the Builds page (Time limits) and read by the broker at each use (build-service/README.md \"Time limits\"). check_compile_minutes: 10-60. audit_minutes: 5-60.",
+  "_instructions": "Time limits of the build broker, in minutes, edited on the Builds page (Time limits) and read by the broker at each use (build-service/README.md \"Time limits\"). check_compile_minutes: 10-60. audit_minutes: 5-60. audit_extra_minutes: 0-30, once, for an auditor that still works at its limit.",
   "check_compile_minutes": 20,
-  "audit_minutes": 15
+  "audit_minutes": 15,
+  "audit_extra_minutes": 10
 }

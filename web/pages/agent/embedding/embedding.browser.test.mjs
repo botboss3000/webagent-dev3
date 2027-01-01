@@ -119,8 +119,12 @@ try{
   assert.equal(await group('Allowed websites').getByRole('button',{name:'Remove this address'}).count(),4,'the empty field has no remove button');
   await page.getByText('“nonsense” is not a web address, so it isn’t saved.').waitFor();
   await fill('Allowed websites','https://example.com','https://shop.example');
+  let listOpen=false;
   for(const [text,why] of [['https://shop.example.evil.test/','The return page https://shop.example.evil.test/ is not on an allowed website.'],['https://shop.example/#a','The return page https://shop.example/#a can’t contain #.'],['https://shop.example/a https://shop.example/b','https://shop.example has more than one return page.']]){
-   await fill('Return pages',...text.split(' '));await page.getByText(why).first().waitFor();
+   await fill('Return pages',...text.split(' '));
+   // The reason stands in the pill's list, which the first refusal opens; the list of the last Save may still be closing.
+   if(!listOpen){await page.locator('.save-pill-popover').waitFor({state:'detached'});await page.locator('.save-pill-more').click();listOpen=true;}
+   await page.getByText(why).first().waitFor();
   }
   assert.equal(await page.evaluate(()=>stub.puts.length),2,'a refused return page is not sent');
   await fill('Return pages','https://shop.example/help');

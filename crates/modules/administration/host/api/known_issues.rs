@@ -1,0 +1,150 @@
+//! The issue tracker's side of the build audit: tells the broker which docs pages have an open
+//! issue, and closes the issues a live release fixed (`docs/build-audit/records.md`).
+use super::Host;
+use crate::App;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+use webagent_issue_reporting::Issues;
+
+/// How often the open docs issues are read.
+const READ_EVERY: Duration = Duration::from_secs(60);
+
+/// When the open docs issues were last read, and what the broker last accepted.
+#[derive(Default)]
+pub(super) struct DocsReport {
+    read: Option<Instant>,
+    sent: Option<Value>,
+}
+
+impl DocsReport {
+    /// Whether the tracker is due to be read; remembers that it was.
+    fn due(&mut self, now: Instant) -> bool {
+        let due = self
+            .read
+            .is_none_or(|read| now.duration_since(read) >= READ_EVERY);
+        if due {
+            self.read = Some(now);
+        }
+        due
+    }
+}
+
+/// Sends the broker the open issues about docs pages, which it shows to builders and auditors: once after a
+/// start, then only when they changed. The broker keeps the list, and a request without news would count as use
+/// and keep it from sleeping.
+pub(super) async fn report_docs_issues(app: &App, report: &mut DocsReport) -> anyhow::Result<()> {
+    if !report.due(Instant::now()) {
+        return Ok(());
+    }
+    let issues = Issues::open(&app.store.root)
+        .await?
+        .docs_page_issues()
+        .await?;
+    if report.sent.as_ref() != Some(&issues) {
+        ask(app, json!({"action": "docs_issues", "issues": issues})).await?;
+        report.sent = Some(issues);
+    }
+    Ok(())
+}
+
+/// Closes one issue a live release fixed and tells the broker, which then stops listing it.
+pub(super) async fn resolve_fixed(app: &App, item: &Value) -> anyhow::Result<()> {
+    let tracker = Issues::open(&app.store.root).await?;
+    let (occurrence_id, entry) = close_fixed(&tracker, item).await?;
+    ask(
+        app,
+        json!({"action": "feedback_filed", "occurrence_id": occurrence_id, "issue_entry": entry}),
+    )
+    .await
+}
+
+/// Resolves the issue `item` names. A deferred one stays deferred and gets the note as a comment, because putting it
+/// off was a person's choice; one already closed, or that does not exist, is left alone.
+async fn close_fixed<'a>(tracker: &Issues, item: &'a Value) -> anyhow::Result<(&'a str, i64)> {
+    let (Some(occurrence_id), Some(entry), Some(note)) = (
+        item["occurrence_id"].as_str(),
+        item["entry"].as_i64(),
+        item["note"].as_str(),
+    ) else {
+        anyhow::bail!("Fixed issue has no occurrence id, entry or note");
+    };
+    let answer = tracker.resolve(&[entry], "resolved", "", note).await?;
+    if let Some(skipped) = answer["skip_reasons"].get(0) {
+        tracing::warn!(entry, reason = %skipped["reason"], "Issue fixed by a release was not open");
+        let found = tracker.get(entry).await?.unwrap_or_default();
+        if found["entry"]["status"] == "deferred" {
+            tracker.comment(entry, note, "build audit").await?;
+        }
+    }
+    Ok((occurrence_id, entry))
+}
+
+async fn ask(app: &App, request: Value) -> anyhow::Result<()> {
+    webagent_administration_host::dashboard::audit(&Host(app), request)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{close_fixed, DocsReport, READ_EVERY};
+    use serde_json::json;
+    use std::time::Instant;
+    use webagent_issue_reporting::Issues;
+
+    #[test]
+    fn the_list_is_read_once_a_minute() {
+        let start = Instant::now();
+        let mut report = DocsReport::default();
+        assert!(report.due(start) && !report.due(start + READ_EVERY / 2));
+        assert!(report.due(start + READ_EVERY));
+    }
+
+    #[tokio::test]
+    async fn a_fixed_issue_is_closed_once_and_a_closed_one_keeps_its_note() {
+        let folder = tempfile::tempdir().unwrap();
+        let tracker = Issues::open(folder.path()).await.unwrap();
+        let args = serde_json::from_value(json!({
+            "action": "submit", "kind": "bug", "feature": "Files", "title": "File stays open",
+            "symptom": "The file is never closed", "evidence": "src/b.rs",
+        }))
+        .unwrap();
+        let filed = tracker.submit(&args, "", "admin").await.unwrap().unwrap();
+        let entry = filed["entry"].as_i64().unwrap();
+        let item = |note: &str| json!({"occurrence_id": "aud-1!0", "entry": entry, "note": note});
+        for note in ["Fixed by task a", "Fixed by task b"] {
+            assert_eq!(
+                close_fixed(&tracker, &item(note)).await.unwrap(),
+                ("aud-1!0", entry)
+            );
+        }
+        let kept = tracker.get(entry).await.unwrap().unwrap().to_string();
+        assert!(kept.contains("Fixed by task a") && !kept.contains("Fixed by task b"));
+        assert!(close_fixed(&tracker, &json!({"entry": entry}))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_deferred_issue_keeps_its_status_and_gets_the_note_and_a_missing_one_is_settled() {
+        let folder = tempfile::tempdir().unwrap();
+        let tracker = Issues::open(folder.path()).await.unwrap();
+        let args = serde_json::from_value(json!({
+            "action": "submit", "kind": "bug", "feature": "Files", "title": "File stays open",
+            "symptom": "The file is never closed", "evidence": "src/b.rs",
+        }))
+        .unwrap();
+        let filed = tracker.submit(&args, "", "admin").await.unwrap().unwrap();
+        let entry = filed["entry"].as_i64().unwrap();
+        tracker.set_status(&[entry], "deferred").await.unwrap();
+        for number in [entry, 999] {
+            let item =
+                json!({"occurrence_id": "aud-1!0", "entry": number, "note": "Fixed by task a"});
+            assert_eq!(close_fixed(&tracker, &item).await.unwrap().1, number);
+        }
+        let kept = tracker.get(entry).await.unwrap().unwrap();
+        assert_eq!(kept["entry"]["status"], "deferred");
+        assert!(kept.to_string().contains("Fixed by task a"));
+    }
+}

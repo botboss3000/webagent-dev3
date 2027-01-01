@@ -53,5 +53,5 @@
       "connect server"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

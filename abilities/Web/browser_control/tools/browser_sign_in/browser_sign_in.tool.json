@@ -2,9 +2,9 @@
   "name": "browser_sign_in",
   "description": "Sign in on a site in the private server browser from the user's vault: type several sign-in fields (user name, password, one-time code) and submit in one call, or save the site's sign-in for later visits. The agent never sees the values.",
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "keep_fields": [
+        "keep_fields": [
       "target"
     ]
   },

@@ -79,23 +79,9 @@ pub fn release_tools_root() -> PathBuf {
     release_web_root().with_file_name("tools")
 }
 
-/// The source checkout's own `web/` folder, served while live UI editing is on.
-pub fn checkout_web_root() -> PathBuf {
-    webagent_configuration::paths::checkout().join("web")
-}
-
-/// An HTML page under `web/`, from the checkout while live UI editing is on, else the release.
+/// An HTML page under the released `web/`.
 pub async fn web_page(path: &str) -> std::io::Result<String> {
-    let live = checkout_web_root().join(path);
-    let editing =
-        crate::configuration::app_settings(Path::new(crate::configuration::LIVE_SETTINGS))
-            .is_ok_and(|s| s["development"]["live_ui_editing"] == true);
-    let file = if editing && live.is_file() {
-        live
-    } else {
-        release_web_root().join(path)
-    };
-    tokio::fs::read_to_string(file).await
+    tokio::fs::read_to_string(release_web_root().join(path)).await
 }
 
 /// Decodes `%XX` escapes as the file server does; malformed escapes stay as written.
@@ -273,7 +259,7 @@ fn search_descriptions(page: &str) -> (Option<String>, Option<String>) {
 }
 
 pub fn robots(origin: &str) -> String {
-    format!("User-agent: *\nDisallow: /api/\nDisallow: /embed/\nDisallow: /health/\nDisallow: /a/\nDisallow: /oauth/\nDisallow: /setup.html\n\nSitemap: {origin}/sitemap.xml\n")
+    format!("User-agent: *\nDisallow: /api/\nDisallow: /embed/\nDisallow: /health/\nDisallow: /agent/\nDisallow: /oauth/\nDisallow: /setup.html\n\nSitemap: {origin}/sitemap.xml\n")
 }
 
 pub fn sitemap(origin: &str) -> String {
@@ -305,11 +291,29 @@ async fn app_shell(index: PathBuf, page: &'static str) -> Response {
     }
 }
 
+/// Whether `path` is one of an agent's addresses that open the app like `/app` does: its chat, one
+/// conversation or a settings page. The app reads them itself (`web/shell/agent-address.js`), and
+/// the server's own addresses beside them (`/agent/{agent}/mcp`, `/agent/{agent}/a2a`) win.
+#[must_use]
+pub fn agent_page(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').skip(1).collect();
+    match parts[..] {
+        ["agent", agent] => !agent.is_empty(),
+        ["agent", agent, page] => !agent.is_empty() && !matches!(page, "" | "mcp" | "a2a"),
+        ["agent", agent, "chat", session] => !agent.is_empty() && !session.is_empty(),
+        _ => false,
+    }
+}
+
 pub fn routes<S: Clone + Send + Sync + 'static>(web: &Path) -> Router<S> {
     // `/app`, the landing page at `/` and the setup page are all files in `web/`.
     let (index, landing) = (web.join("index.html"), web.join("landing/landing.html"));
+    let shell = get(move || app_shell(index.clone(), "app"));
     Router::new()
-        .route("/app", get(move || app_shell(index.clone(), "app")))
+        .route("/agent/{agent}", shell.clone())
+        .route("/agent/{agent}/{page}", shell.clone())
+        .route("/agent/{agent}/chat/{session}", shell.clone())
+        .route("/app", shell)
         .route("/", get(move || app_shell(landing.clone(), "landing")))
         .route(
             "/robots.txt",
@@ -380,7 +384,7 @@ pub fn web_config(path: &str) -> Option<Vec<u8>> {
         return None;
     }
     let file = format!("config/web/{relative}");
-    webagent_configuration::live::read(&file, 4 * 1024 * 1024, |_| Ok(())).ok()
+    crate::live_preview::read_setting(&file, 4 * 1024 * 1024).ok()
 }
 
 async fn config_web(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
@@ -501,54 +505,6 @@ mod tests {
     use super::*;
     use axum::extract::Request;
     #[tokio::test]
-    async fn live_ui_switch_and_saved_edits_are_visible() {
-        let state = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let ui = root.path().join("web");
-        fs::create_dir_all(&ui).unwrap();
-        fs::create_dir(state.path().join("config")).unwrap();
-        let config_path = state.path().join("config/app-settings.json");
-        let mut config: Value = serde_json::from_str(r#"{"admin_database_encryption":{"enabled":false},"development":{"live_ui_editing":false}}"#).unwrap();
-        fs::write(&config_path, config.to_string()).unwrap();
-        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
-        config["development"]["live_ui_editing"] = json!(true);
-        fs::write(&config_path, config.to_string()).unwrap();
-        assert_eq!(
-            crate::configuration::live_root(&config_path, &ui).unwrap(),
-            ui
-        );
-        // Storage policy is preserved; switching does not require a restart.
-        assert_eq!(config["admin_database_encryption"]["enabled"], false);
-        for text in ["first edit", "saved edit"] {
-            fs::write(root.path().join("web/index.html"), text).unwrap();
-            let response = routes::<()>(&ui)
-                .oneshot(
-                    Request::builder()
-                        .uri("/app")
-                        .body(axum::body::Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            let body = axum::body::to_bytes(response.into_body(), 1024)
-                .await
-                .unwrap();
-            assert_eq!(body.as_ref(), text.as_bytes());
-        }
-        config["development"]["live_ui_editing"] = json!(false);
-        fs::write(&config_path, config.to_string()).unwrap();
-        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
-        // Invalid or missing settings and absent checkout mounts fail closed.
-        fs::write(&config_path, "{}").unwrap();
-        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
-        fs::write(&config_path, "{broken").unwrap();
-        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
-        fs::remove_file(&config_path).unwrap();
-        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
-    }
-
-    #[tokio::test]
     async fn missing_file_named_like_a_folder_is_not_found() {
         let ui = tempfile::tempdir().unwrap();
         fs::create_dir(ui.path().join("vibrate")).unwrap();
@@ -594,6 +550,9 @@ mod tests {
         }
         for (uri, status, needle) in [
             ("/", StatusCode::OK, "landing"),
+            ("/agent/helper", StatusCode::OK, "shell"),
+            ("/agent/helper/abilities", StatusCode::OK, "shell"),
+            ("/agent/helper/chat/s-1", StatusCode::OK, "shell"),
             ("/app", StatusCode::OK, "shell"),
             ("/setup.html", StatusCode::OK, "setup"),
             ("/web/chat/a.js", StatusCode::OK, "chat"),
@@ -772,6 +731,28 @@ mod tests {
         assert_eq!(ids(pages.clone()), ["agents", "builds"]);
         assert_eq!(pages["main"][1]["admin"], true);
         assert_eq!(pages["main"][0]["admin"], false);
+    }
+
+    #[test]
+    fn an_agents_pages_are_told_from_its_connection_addresses() {
+        for page in [
+            "/agent/a",
+            "/agent/a/abilities",
+            "/agent/a/chat",
+            "/agent/a/chat/s",
+        ] {
+            assert!(agent_page(page), "{page}");
+        }
+        for other in [
+            "/agent",
+            "/agent/",
+            "/agent/a/mcp",
+            "/agent/a/a2a",
+            "/agent/a/b/c",
+            "/app",
+        ] {
+            assert!(!agent_page(other), "{other}");
+        }
     }
 
     #[test]

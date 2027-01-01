@@ -6,6 +6,7 @@
 
 import { mountChat } from '../../chat/chat.js';
 import { api } from '../../shell/api.js';
+import { openRoute, sessionInAddress } from '../../shell/agent-address.js';
 import { openRefused } from '../../shell/open-chat.js';
 
 export const meta = {
@@ -18,9 +19,12 @@ export async function start(host) {
   page.className = 'chat-page';
   host.append(page);
   window.addEventListener('hashchange', () => {
-    if (window.location.hash.startsWith('#/chat') && window.__webagentOpenSession) void openRequested(page);
+    if (openRoute().startsWith('/chat') && window.__webagentOpenSession) void openRequested(page);
   });
-  // A shared link (/app#/chat/<agent>, read by shell.js) opens that agent's chat.
+  // The shell reads the conversation of a chat's address. One beside another page (?session_id=) is read here, when a
+  // phone first opens the chat; otherwise its newest chat would open (#935).
+  window.__webagentOpenSession ||= sessionInAddress(window.location.href) || null;
+  // An agent's address (/agent/<name>, read by shell.js) opens that agent's chat.
   await mountChat(page, 'mobile', window.__webagentChatAgent || undefined);
 }
 

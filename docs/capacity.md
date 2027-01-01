@@ -24,7 +24,7 @@ The app runs as a few containers on one machine. Each has a job and its own limi
 | **Agent loops** (`webagent-dev-v3-loop`) | Runs the agents: context, model calls, tool calls, recovery. The container runs `scheduler.loops` loop processes under a small supervisor; accounts are split between them. | Each loop process can use about **one processor thread** (its run steps share one in-process lock), so N loops use up to about N threads. Also the run ceiling and per-agent caps below. |
 | **Browser** (`webagent-dev-v3-browser`) | The private Chromium browsers agents use. | Processor weight, optional cap, memory, task limit, and the browser limits (how many run at once). |
 | **Build jobs** (the broker's compiles and tests) | Building and testing new releases. | They run only on processor time the app leaves idle (`builds.cpu_weight: "idle"`, the default), plus the broker's own build budget (`cpu_budget_millis`, `cargo_build_jobs`, `test_threads`). |
-| **Shared databases** | SQLite: one `app.db` for the installation and one database per account. | Writes to one database happen one at a time; the number of account databases held open per process is capped. |
+| **Shared databases** | SQLite: one `app.db` for the installation, one file for all accounts and their sign-ins, and one database per account for its chats. | Writes to one database happen one at a time; the number of account databases held open per process is capped. |
 | **Model providers** | The outside services that answer model calls. | Their own rate limits and latency, which no setting here changes. With real models this, not the processors, is usually the first limit. |
 
 **Processor sharing is by weight, not by reservation.** A weight only matters when the processors

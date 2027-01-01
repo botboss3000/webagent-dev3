@@ -216,19 +216,16 @@ _LESSON_PATH = re.compile(r"(?<![\w./-])((?:abilities|brand|build-service|config
 _OPERATOR_TOOLS = {"broker-cycle.py", "broker-monitor.py", "v3-api.py"}
 
 
-def missing_names(root, text, tests=()):
-    """Names in a lesson hint and its tests that no source file has any more (same rules as pages)."""
-    root = Path(root)
-    body = str(text or "")
-    tokens = []
-    for match in _LESSON_FILE.finditer(body):
-        tokens.append(match.group(1))
-    for match in _LESSON_PATH.finditer(body):
-        tokens.append(match.group(1).rstrip("."))  # the full stop of a sentence is no part of a path
-    for test in tests or ():
-        if isinstance(test, str) and test.strip():
-            tokens.append(test.strip().rsplit("::", 1)[-1])
-    extra = " ".join("`" + token.strip("`") + "`" for token in dict.fromkeys(tokens) if token)
-    named = {"lesson": _code_names(body + ("\n\n" + extra if extra else ""))}
-    return [name for name in _missing_from(root, named).get("lesson", [])
-            if name.rsplit("/", 1)[-1] not in _OPERATOR_TOOLS]
+def missing_names(root, lessons):
+    """{key: names in a lesson's hint and tests that no source file has any more} for {key: (hint, tests)}, by the
+    same rules as pages. One reading of the source serves all of them."""
+    root, named = Path(root), {}
+    for key, (text, tests) in lessons.items():
+        tokens = [match.group(1) for match in _LESSON_FILE.finditer(text)]
+        tokens += [match.group(1).rstrip(".") for match in _LESSON_PATH.finditer(text)]  # a sentence's full stop is no part of a path
+        tokens += [test.strip().rsplit("::", 1)[-1] for test in tests if test.strip()]
+        extra = " ".join("`" + token.strip("`") + "`" for token in dict.fromkeys(tokens) if token)
+        named[key] = _code_names(text + ("\n\n" + extra if extra else ""))
+    found = {key: [name for name in names if name.rsplit("/", 1)[-1] not in _OPERATOR_TOOLS]
+             for key, names in _missing_from(root, named).items()}
+    return {key: names for key, names in found.items() if names}

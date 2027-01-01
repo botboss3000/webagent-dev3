@@ -9,6 +9,11 @@
   "readiness": "ready",
   "config": {},
   "migration_note": "What works depends on this agent's models and permissions.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "loaded",
+    "visitor": "loaded"
+  },
   "owner_tier": [
     "free",
     "administrator"

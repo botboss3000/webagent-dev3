@@ -13,6 +13,7 @@
 // subscription itself belongs to the service worker registration at /web/push/.
 
 import { brand } from '../shared-assets/brand/brand.js';
+import { sessionInAddress } from '../shell/agent-address.js';
 import { openInChat } from '../shell/open-chat.js';
 
 export const SCOPE = '/web/push/';
@@ -264,7 +265,7 @@ async function openTapped(tapped = {}) {
     return;
   }
   // Already open, also when the tap opened a new window at this chat.
-  if (!wanted || new URL(window.location.href).searchParams.get('session_id') === wanted) return;
+  if (!wanted || sessionInAddress(window.location.href) === wanted) return;
   await openInChat(wanted).catch((error) => console.warn('push: the tapped chat could not open', error));
 }
 

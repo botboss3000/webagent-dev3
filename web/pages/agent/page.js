@@ -1,14 +1,12 @@
-// One agent's page at #/agents/<id>/<page>: the sidebar lists the agent's pages (catalog.json); the
+// One agent's page at /agent/<name>/<page> (the shell's route #/agents/<id>/<page>): the sidebar lists the agent's pages (catalog.json); the
 // shell header shows the agent's name and the page's ("Garden planner > Abilities") and the selected page fills the content area. An address
 // with no page, or one this viewer may not open, goes to the agent's landing page (its Dashboard).
 // Operator pages ("operator": true) show only to the agent's managers; the server refuses everyone
-// else as well. Pages that moved (the former Identity page's sections, the Guest Archive) redirect
-// to the page that holds them now (shell/legacy-url.js).
+// else as well.
 
 import { api } from '../../shell/api.js';
 import { showPageName } from '../../content/content.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
-import { IDENTITY_MOVED, PAGES_MOVED } from '../../shell/legacy-url.js';
 import { agentPageAllowed, landingPage, loadAgentPages } from './catalog.js';
 import { renderDashboard } from './dashboard/page.js';
 import { renderDesignerPage } from './chat-designer/page.js';
@@ -19,6 +17,7 @@ import { renderConnections } from './connections/page.js';
 import { renderMembers } from './members/page.js';
 import { renderArtifacts } from './artifacts/page.js';
 import { renderBrowser } from './browser/page.js';
+import { keptAs } from './browser/visitor.js';
 import { renderPermissionsActions } from './permissions-actions/page.js';
 import { findMissing, renderStopped } from './stopped/page.js';
 
@@ -45,7 +44,7 @@ const VIEWS = {
   connections: (host, agentId) => renderConnections(host, api, { agentId }),
   members: (host, agentId, agent) => renderMembers(host, api, { agentId, owned: agent?.owned === true }),
   artifacts: (host, agentId) => renderArtifacts(host, api, { agentId }),
-  browser: (host, agentId, agent, ctx) => renderBrowser(host, { agentId, userId: ctx.me?.user_id || '' }),
+  browser: (host, agentId, agent, ctx) => renderBrowser(host, { agentId, userId: keptAs(ctx.me?.user_id || '', ctx.me?.role === 'guest') }),
   'permissions-actions': (host, agentId) => renderPermissionsActions(host, api, { agentId }),
 };
 
@@ -76,15 +75,7 @@ async function show(host, ctx) {
   const [agentId, requested] = (ctx.route || '').replace(/^\/agents\//, '').split('/').map(decodeURIComponent);
   // The old agent Sessions tile opened the session list; it is the shell's Sessions page now.
   if (requested === 'sessions') { window.location.replace('#/sessions'); return; }
-  // A page that moved, or a former Identity section (?identitySection=), opens where it is now.
   const address = new URL(window.location.href);
-  const moved = (requested === 'identity' && IDENTITY_MOVED.get(address.searchParams.get('identitySection'))) || PAGES_MOVED.get(requested);
-  if (moved) {
-    address.searchParams.delete('identitySection');
-    address.hash = '/agents/' + encodeURIComponent(agentId) + '/' + moved;
-    window.location.replace(address.href);
-    return;
-  }
   const agent = (ctx.agents || []).find((item) => item.id === agentId);
   named = { id: agentId, page: '' };
   if (agent?.name) showPageName('', agent.name);

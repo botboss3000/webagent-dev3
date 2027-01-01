@@ -18,6 +18,9 @@ pub(crate) struct Route {
     page: &'static str,
     /// A read-only agent browser may GET it.
     agent_browser: bool,
+    /// A browser checking its own draft for an administrator may GET it, besides what every agent
+    /// browser reads.
+    draft: bool,
     /// Outside the signed-in layer: public, or checked by its own credential (messaging
     /// bearer, browser extension, webhook). No widget or agent-browser identity is built there.
     /// Read by the classification test, which checks it against where the route is mounted.
@@ -29,6 +32,7 @@ const fn widget(path: &'static str, methods: &'static str) -> Route {
         path,
         widget: methods,
         page: "",
+        draft: false,
         agent_browser: false,
         public: false,
     }
@@ -38,6 +42,7 @@ const fn both(path: &'static str, methods: &'static str) -> Route {
         path,
         widget: methods,
         page: "",
+        draft: false,
         agent_browser: true,
         public: false,
     }
@@ -47,6 +52,7 @@ const fn read(path: &'static str) -> Route {
         path,
         widget: "",
         page: "",
+        draft: false,
         agent_browser: true,
         public: false,
     }
@@ -56,6 +62,7 @@ const fn none(path: &'static str) -> Route {
         path,
         widget: "",
         page: "",
+        draft: false,
         agent_browser: false,
         public: false,
     }
@@ -65,6 +72,7 @@ const fn public(path: &'static str) -> Route {
         path,
         widget: "",
         page: "",
+        draft: false,
         agent_browser: false,
         public: true,
     }
@@ -80,6 +88,15 @@ impl Route {
             ..self
         }
     }
+    /// Also for an agent's browser that checks its own draft (docs/live-preview.md): what the
+    /// agent, settings and administrator pages load. Never marked: passwords, keys, tokens,
+    /// sign-ins, connections to other services, approvals, files, visitors' conversations.
+    const fn draft(self) -> Self {
+        Self {
+            draft: true,
+            ..self
+        }
+    }
 }
 
 /// The chat-widget allowlist comes first: what `web/embed/` and the chat panel it mounts call
@@ -90,7 +107,7 @@ impl Route {
 /// messaging routes: nobody comes into somebody else's chat through a widget. Changing the
 /// conversation's mode and model is allowed: their handlers accept only what the bound agent
 /// offers, and administrators cannot sign in to a widget. `embed::scope_request` then binds
-/// every session, run and approval to the widget's agent.
+/// every session, run and approval to the widget's agent; the browser's own routes bind themselves.
 pub(crate) const ROUTES: &[Route] = &[
     // The visitor's runs and the open conversation list (status poll every 3 s).
     both("/api/v3/user/status", "GET"),
@@ -167,40 +184,49 @@ pub(crate) const ROUTES: &[Route] = &[
     both("/api/v3/agents/{id}/access-summary", "GET"),
     // The Wiki reader opens an article the agent linked.
     both("/api/v3/wiki/articles/{slug}", "GET"),
+    // The browser in the chat (docs/browser-page.md), with the bound agent only; the handlers
+    // refuse visitors, who have none.
+    widget("/api/v3/browser/page/engine/{name}", "GET"),
+    widget("/api/v3/browser/page/hop", "POST"),
+    widget("/api/v3/browser/page/rules", "POST"),
+    widget("/api/v3/browser/page/socket", "POST"),
+    widget("/api/v3/browser/page/work", "POST"),
+    widget("/api/v3/browser/page/work/ack", "POST"),
+    widget("/api/v3/browser/page/work/result", "POST"),
     // Everything else, in path order.
     none("/admin/events"),
     none("/admin/events/stream"),
-    none("/api/v3/abilities"),
+    none("/api/v3/abilities").draft(),
     read("/api/v3/actions"),
     none("/api/v3/actions/{id}/resolve"),
     none("/api/v3/admin/ability-drift/dismiss"),
-    none("/api/v3/admin/ability-drift"),
+    none("/api/v3/admin/ability-drift").draft(),
     none("/api/v3/admin/ability-drift/rebuild"),
-    none("/api/v3/admin/announcements"),
+    none("/api/v3/admin/announcements").draft(),
     none("/api/v3/admin/announcements/audience"),
-    none("/api/v3/admin/messages"),
-    none("/api/v3/admin/messages/{id}"),
+    none("/api/v3/admin/messages").draft(),
+    none("/api/v3/admin/messages/{id}").draft(),
     none("/api/v3/admin/messages/{id}/close"),
     none("/api/v3/admin/messages/{id}/read"),
-    none("/api/v3/admin/access/accounts"),
+    none("/api/v3/admin/access/accounts").draft(),
     none("/api/v3/admin/access/accounts/{id}/profile"),
     none("/api/v3/admin/access/accounts/{id}"),
     // Administrators set an owner's catalog switch; the billing routes refuse widgets and agent
     // browsers in the handler too (a person's own plan).
     none("/api/v3/admin/access/accounts/{id}/catalog-models"),
-    none("/api/v3/admin/billing"),
+    none("/api/v3/admin/billing").draft(),
     none("/api/v3/admin/billing/adjustments"),
-    none("/api/v3/admin/billing/gift-allowances"),
+    none("/api/v3/admin/billing/gift-allowances").draft(),
     none("/api/v3/admin/billing/gift-allowances/{user}"),
     none("/api/v3/admin/billing/held-payments/{held_id}"),
-    none("/api/v3/admin/billing/prices"),
+    none("/api/v3/admin/billing/prices").draft(),
     none("/api/v3/admin/billing/purchase-block/{user}/clear"),
     none("/api/v3/admin/billing/start"),
-    none("/api/v3/billing"),
+    none("/api/v3/billing").draft(),
     none("/api/v3/billing/link"),
     none("/api/v3/billing/rates"),
     // The agent owner's Dashboard and the Plan panel's tier: people only.
-    none("/api/v3/agents/{id}/dashboard"),
+    none("/api/v3/agents/{id}/dashboard").draft(),
     none("/api/v3/plan"),
     // The agent owner's Guest archive: the owner's own store only, people only.
     none("/api/v3/guest-archives"),
@@ -212,51 +238,51 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/access/accounts/{id}/second-factors"),
     none("/api/v3/admin/access/accounts/{id}/sessions"),
     none("/api/v3/admin/access/accounts/{id}/sessions/{session_id}"),
-    none("/api/v3/admin/access/guest-creations"),
-    none("/api/v3/admin/access/agents/{id}/ability-permissions"),
+    none("/api/v3/admin/access/guest-creations").draft(),
+    none("/api/v3/admin/access/agents/{id}/ability-permissions").draft(),
     none("/api/v3/admin/access/agents/{id}/safety-check"),
-    none("/api/v3/admin/access/agents/{id}/status"),
-    none("/api/v3/admin/access/agents/{id}/tool-callers"),
-    none("/api/v3/admin/access/agents/{id}/tool-permissions"),
-    none("/api/v3/admin/access/audit"),
+    none("/api/v3/admin/access/agents/{id}/status").draft(),
+    none("/api/v3/admin/access/agents/{id}/tool-callers").draft(),
+    none("/api/v3/admin/access/agents/{id}/tool-permissions").draft(),
+    none("/api/v3/admin/access/audit").draft(),
     none("/api/v3/admin/access/memberships/{user_id}/{agent_id}"),
-    none("/api/v3/admin/access/page-policy"),
-    none("/api/v3/admin/access/registration"),
-    none("/api/v3/admin/access/tiers"),
+    none("/api/v3/admin/access/page-policy").draft(),
+    none("/api/v3/admin/access/registration").draft(),
+    none("/api/v3/admin/access/tiers").draft(),
     none("/api/v3/admin/access/tiers/{id}"),
     none("/api/v3/admin/access/tiers/order"),
-    none("/api/v3/admin/actions"),
+    none("/api/v3/admin/actions").draft(),
     none("/api/v3/admin/actions/{user}/{id}/resolve"),
-    none("/api/v3/admin/alerts"),
+    none("/api/v3/admin/alerts").draft(),
     none("/api/v3/admin/alerts/read"),
-    none("/api/v3/admin/app-defaults/drafts"),
-    none("/api/v3/admin/app-defaults/file"),
+    none("/api/v3/admin/app-defaults/drafts").draft(),
+    none("/api/v3/admin/app-defaults/file").draft(),
     none("/api/v3/admin/app-defaults/save"),
     none("/api/v3/admin/app-settings/encryption"),
-    none("/api/v3/admin/builds"),
+    none("/api/v3/admin/builds").draft(),
     none("/api/v3/admin/builds/{job_id}/cancel"),
     none("/api/v3/admin/builds/{job_id}/extend-park"),
     none("/api/v3/admin/builds/{job_id}/audit-handover"),
     none("/api/v3/admin/builds/{job_id}/audit-now"),
     none("/api/v3/admin/builds/{job_id}/audit-switch"),
-    none("/api/v3/admin/builds/{job_id}/audits"),
+    none("/api/v3/admin/builds/{job_id}/audits").draft(),
     none("/api/v3/admin/builds/{job_id}/queue"),
     none("/api/v3/admin/builds/{job_id}/reconcile"),
-    none("/api/v3/admin/builds/{job_id}/result"),
+    none("/api/v3/admin/builds/{job_id}/result").draft(),
     none("/api/v3/admin/builds/archived/{id}/restore"),
     none("/api/v3/admin/builds/leftovers/{id}/review"),
     none("/api/v3/admin/builds/scheduler"),
     none("/api/v3/admin/builds/steward/dismiss"),
     none("/api/v3/admin/builds/tasks/{task_id}/control"),
-    none("/api/v3/admin/config-files"),
-    none("/api/v3/admin/config-files/{*path}"),
-    none("/api/v3/admin/configuration"),
-    none("/api/v3/admin/configuration/{id}"),
-    none("/api/v3/admin/context-compaction"),
+    none("/api/v3/admin/config-files").draft(),
+    none("/api/v3/admin/config-files/{*path}").draft(),
+    none("/api/v3/admin/configuration").draft(),
+    none("/api/v3/admin/configuration/{id}").draft(),
+    none("/api/v3/admin/context-compaction").draft(),
     none("/api/v3/admin/diagnostics"),
-    none("/api/v3/admin/diagnostics/issues"),
-    none("/api/v3/admin/diagnostics/status"),
-    none("/api/v3/admin/engine-components"),
+    none("/api/v3/admin/diagnostics/issues").draft(),
+    none("/api/v3/admin/diagnostics/status").draft(),
+    none("/api/v3/admin/engine-components").draft(),
     none("/api/v3/admin/engine-components/{id}"),
     none("/api/v3/admin/event-readers"),
     none("/api/v3/admin/event-readers/{id}"),
@@ -267,10 +293,12 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/host/files/revoke"),
     none("/api/v3/admin/host/requests"),
     none("/api/v3/admin/host/requests/{id}/decision"),
-    none("/api/v3/admin/lessons"),
+    none("/api/v3/admin/lessons").draft(),
     none("/api/v3/admin/lessons/candidates"),
     none("/api/v3/admin/lessons/flags/{id}/decide"),
-    none("/api/v3/admin/loop-runtime"),
+    none("/api/v3/admin/live-preview").draft(),
+    none("/api/v3/admin/live-preview/bar").draft(),
+    none("/api/v3/admin/loop-runtime").draft(),
     // Mail section: settings view and counts, and the test mail (administrators only).
     none("/api/v3/admin/mail"),
     none("/api/v3/admin/mail/test"),
@@ -280,43 +308,43 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/admin/messaging/sessions"),
     none("/api/v3/admin/models/catalog/entries/{entry_id}/credential"),
     none("/api/v3/admin/models/catalog/entries/{entry_id}/credential/pending"),
-    none("/api/v3/admin/models/catalog"),
-    none("/api/v3/admin/issues"),
-    none("/api/v3/admin/performance"),
+    none("/api/v3/admin/models/catalog").draft(),
+    none("/api/v3/admin/issues").draft(),
+    none("/api/v3/admin/performance").draft(),
     none("/api/v3/admin/performance/summary"),
     none("/api/v3/admin/issues/manage"),
     none("/api/v3/admin/issues/write"),
-    none("/api/v3/admin/issues/{id}"),
+    none("/api/v3/admin/issues/{id}").draft(),
     // A signed-in page's own script errors; not for widgets or agent browsers.
     // The Chat designer's hidden session for one element (docs/designer-agent.md).
-    none("/api/v3/designer"),
+    none("/api/v3/designer").draft(),
     none("/api/v3/designer/sessions"),
     none("/api/v3/diagnostics/script-errors"),
-    none("/api/v3/admin/models/catalog/history"),
-    none("/api/v3/admin/models/catalog/local-models"),
+    none("/api/v3/admin/models/catalog/history").draft(),
+    none("/api/v3/admin/models/catalog/local-models").draft(),
     none("/api/v3/admin/models/catalog/preview"),
     none("/api/v3/admin/models/catalog/publish"),
     none("/api/v3/admin/models/catalog/rollback"),
     none("/api/v3/admin/models/catalog/validate"),
-    none("/api/v3/admin/modules"),
+    none("/api/v3/admin/modules").draft(),
     none("/api/v3/admin/modules/{id}"),
     none("/api/v3/admin/opt-in-tests"),
-    none("/api/v3/admin/production"),
+    none("/api/v3/admin/production").draft(),
     none("/api/v3/admin/production/{release_id}/decision"),
-    none("/api/v3/admin/publication/status"),
-    none("/api/v3/admin/services/boot_orphan_resume"),
-    none("/api/v3/admin/supply-chain"),
-    none("/api/v3/admin/system/admission"),
-    none("/api/v3/admin/system/capacity"),
-    none("/api/v3/admin/system/dashboard"),
-    none("/api/v3/admin/system/loops"),
+    none("/api/v3/admin/publication/status").draft(),
+    none("/api/v3/admin/services/boot_orphan_resume").draft(),
+    none("/api/v3/admin/supply-chain").draft(),
+    none("/api/v3/admin/system/admission").draft(),
+    none("/api/v3/admin/system/capacity").draft(),
+    none("/api/v3/admin/system/dashboard").draft(),
+    none("/api/v3/admin/system/loops").draft(),
     none("/api/v3/admin/system/memory/release"),
-    none("/api/v3/admin/system/dashboard/{section}"),
-    none("/api/v3/admin/system/{metric}"),
-    none("/api/v3/admin/system/revision-shadow"),
-    none("/api/v3/admin/system/summary"),
-    none("/api/v3/admin/usage/models/analytics"),
-    none("/api/v3/admin/usage/models/totals"),
+    none("/api/v3/admin/system/dashboard/{section}").draft(),
+    none("/api/v3/admin/system/{metric}").draft(),
+    none("/api/v3/admin/system/revision-shadow").draft(),
+    none("/api/v3/admin/system/summary").draft(),
+    none("/api/v3/admin/usage/models/analytics").draft(),
+    none("/api/v3/admin/usage/models/totals").draft(),
     none("/api/v3/admin/usage/models/undo"),
     none("/api/v3/agents/{id}/abilities/{ability}/settings"),
     read("/api/v3/agents/{id}/abilities/{ability}/skill-content"),
@@ -334,20 +362,20 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/agents/{id}/allowance"),
     none("/api/v3/agents/{id}/capability-ladder"),
     none("/api/v3/agents/{id}/capability-levels/{level}"),
-    none("/api/v3/agents/{id}/chat-config/{document}"),
-    none("/api/v3/agents/{id}/chat-images"),
+    none("/api/v3/agents/{id}/chat-config/{document}").draft(),
+    none("/api/v3/agents/{id}/chat-images").draft(),
     none("/api/v3/agents/{id}/chat-images/{image}"),
     read("/api/v3/agents/{id}/context-composition"),
     read("/api/v3/agents/{id}/context-composition/revision"),
-    none("/api/v3/agents/{id}/embed"),
-    none("/api/v3/agents/{id}/embed/triggers"),
+    none("/api/v3/agents/{id}/embed").draft(),
+    none("/api/v3/agents/{id}/embed/triggers").draft(),
     none("/api/v3/agents/{id}/mcp/connections/{connection}"),
     none("/api/v3/agents/{id}/mcp"),
     none("/api/v3/agents/{id}/mcp/inspect"),
     none("/api/v3/agents/{id}/mcp/search"),
     read("/api/v3/agents/{id}/members"),
     none("/api/v3/agents/{id}/members/{user}/capability-level"),
-    none("/api/v3/agents/{id}/model"),
+    none("/api/v3/agents/{id}/model").draft(),
     none("/api/v3/agents/{id}/repository-connections/{connection}"),
     none("/api/v3/agents/{id}/repository-connections"),
     none("/api/v3/agents/{id}/saved-approvals"),
@@ -355,16 +383,16 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/agents/{id}/saved-scripts"),
     none("/api/v3/agents/{id}/saved-scripts/proposals/{proposal}"),
     none("/api/v3/agents/{id}/saved-scripts/scripts/{name}"),
-    none("/api/v3/agents/{id}/shared-people"),
+    none("/api/v3/agents/{id}/shared-people").draft(),
     none("/api/v3/agents/{id}/shared-sessions"),
     // The Shop connection: its owner or an operator, signed in as themselves (docs/shop.md).
     none("/api/v3/agents/{id}/shop"),
     none("/api/v3/agents/{id}/shop/test"),
     read("/api/v3/agents/{id}/slots"),
-    none("/api/v3/agents/{id}/tool-use"),
+    none("/api/v3/agents/{id}/tool-use").draft(),
     read("/api/v3/agents/{id}/slots/{name}"),
-    none("/api/v3/agents/{id}/slots/{name}/versions"),
-    none("/api/v3/agents/{id}/slots/{name}/versions/{seq}"),
+    none("/api/v3/agents/{id}/slots/{name}/versions").draft(),
+    none("/api/v3/agents/{id}/slots/{name}/versions/{seq}").draft(),
     none("/api/v3/agents/{id}/slots/{name}/versions/{seq}/restore"),
     none("/api/v3/agents/{id}/source-control/sites"),
     none("/api/v3/agents/{id}/source-control/sites/{site}"),
@@ -420,15 +448,10 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/browser/devices/{id}"),
     none("/api/v3/browser/link-code"),
     public("/api/v3/browser/link"),
+    public("/api/v3/browser/page/live"),
     public("/api/v3/browser/next"),
     public("/api/v3/browser/result"),
     // The Browser page: signed-in people only, with their agent (docs/browser-page.md).
-    none("/api/v3/browser/page/engine/{name}"),
-    none("/api/v3/browser/page/hop"),
-    none("/api/v3/browser/page/socket"),
-    none("/api/v3/browser/page/work"),
-    none("/api/v3/browser/page/work/ack"),
-    none("/api/v3/browser/page/work/result"),
     none("/api/v3/browser/site-request"),
     none("/api/v3/browser/sites"),
     none("/api/v3/browser/sites/{id}"),
@@ -491,9 +514,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}/credentials/load"),
     none("/api/v3/models/agents/{id}"),
     read("/api/v3/models/agents/{id}/identity"),
-    none("/api/v3/models/agents/{id}/short-name"),
-    none("/api/v3/models/agents/{id}/short-name/check"),
-    none("/api/v3/models/agents/{id}/findable"),
     read("/api/v3/models/agents/{id}/main-chat"),
     read("/api/v3/models/agents/{id}/members"),
     none("/api/v3/models/agents/{id}/model-draft"),
@@ -502,7 +522,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}/model-draft/publish"),
     none("/api/v3/models/agents/{id}/remove"),
     none("/api/v3/models/agents/{id}/review-test"),
-    none("/api/v3/models/agents/{id}/reviews"),
+    none("/api/v3/models/agents/{id}/reviews").draft(),
     none("/api/v3/models/agents/{id}/reviews/{row}"),
     none("/api/v3/models/agents/{id}/unarchive"),
     none("/api/v3/models/bridge/clients"),
@@ -529,7 +549,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/me/connections/{id}/key"),
     none("/api/v3/models/me/catalog/entries/{entry}"),
     read("/api/v3/models/me/catalog"),
-    none("/api/v3/models/me/models"),
+    none("/api/v3/models/me/models").draft(),
     none("/api/v3/models/me/credentials"),
     none("/api/v3/models/me/credentials/load"),
     none("/api/v3/models/providers/test"),
@@ -552,7 +572,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/push/devices/{id}"),
     public("/api/v3/push/stop"),
     // The side menu's unread counts and who waits for the caller as staff: their own sign-in only.
-    none("/api/v3/notifications/counts"),
+    none("/api/v3/notifications/counts").draft(),
     // Messages between a user and the administrators (webagent-app-messages).
     none("/api/v3/team-announcements/{number}"),
     none("/api/v3/team-announcements/{number}/read"),
@@ -601,7 +621,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // The More shelf's sub-agent tree: the agent's browser may read it; the chat widget may
     // not (its credential sees no other session of the account).
     none("/api/v3/settings"),
-    none("/api/v3/status"),
+    none("/api/v3/status").draft(),
     read("/api/v3/storage/cleanup-policy"),
     none("/api/v3/storage/cleanup"),
     none("/api/v3/storage/compact"),
@@ -621,8 +641,11 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/wiki"),
     read("/api/v3/wiki/revisions/{id}"),
     read("/api/v3/wiki/search"),
-    none("/api/v3/workflow/policy"),
+    none("/api/v3/workflow/policy").draft(),
     public("/app"),
+    public("/agent/{agent}"),
+    public("/agent/{agent}/{page}"),
+    public("/agent/{agent}/chat/{session}"),
     // Always 404: the new shell is served only at /app.
     public("/web/index.html"),
     public("/config/ui/{*path}"),
@@ -635,7 +658,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/health/live"),
     public("/health/ready"),
     // Outside agents: each request brings the token of its connection, checked in the handler.
-    public("/a/{agent}/mcp"),
+    public("/agent/{agent}/mcp"),
     public("/mcp"),
     // Outside agents' apps introduce themselves and prove a code or token they hold.
     public("/.well-known/oauth-protected-resource/{*path}"),
@@ -649,13 +672,12 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/oauth/token"),
     public("/oauth/revoke"),
     // An agent over A2A: its card is for everyone, its address takes an outside agent's token.
-    public("/a/{agent}/a2a"),
-    public("/a/{agent}/a2a/.well-known/agent-card.json"),
+    public("/agent/{agent}/a2a"),
+    public("/agent/{agent}/a2a/.well-known/agent-card.json"),
     // The page where a person allows an outside agent, and what it shows.
     public("/oauth/authorize"),
     public("/api/v3/oauth/consent/preview"),
     // The agents a person may choose there, and the picture of the app that asks.
-    public("/api/v3/oauth/consent/agents"),
     public("/api/v3/oauth/consent/icon"),
     // The short name in a shared chat link: only for visitors' agents without a sign-in.
     public("/api/v3/agent-names/{name}"),
@@ -710,6 +732,32 @@ pub(crate) fn agent_browser_may_read(matched: Option<&str>) -> bool {
     matched
         .and_then(find)
         .is_some_and(|route| route.agent_browser)
+}
+
+/// Whether a browser that checks its own draft may read `path`, which matched `matched`: what an
+/// agent browser reads plus the routes marked `draft`, and of conversations only the `own` ones
+/// (their list stays, its search does not: it quotes them).
+pub(crate) fn draft_browser_may_read(
+    matched: Option<&str>,
+    path: &str,
+    own: &serde_json::Value,
+) -> bool {
+    let Some(route) = matched.and_then(find) else {
+        return false;
+    };
+    if !(route.agent_browser || route.draft) || route.path == "/api/v3/sessions/search" {
+        return false;
+    }
+    if !route.path.contains("/sessions/{") {
+        return true;
+    }
+    let asked = path
+        .split_once("/sessions/")
+        .and_then(|(_, rest)| rest.split('/').next());
+    asked.is_some_and(|asked| {
+        own.as_array()
+            .is_some_and(|own| own.iter().any(|sid| sid == asked))
+    })
 }
 
 #[cfg(test)]

@@ -31,7 +31,9 @@ When such a backup is restored, keep this order. Until step 6 every program of t
 1. Move away everything the backup will replace: `db/app.db`, `encryption.key`, the whole `user_accounts/` folder
    and every other database the backup holds, each with the logs beside it (`-wal`, `-shm`). Move
    `user_accounts/` also when the backup is from before the accounts had a file of their own: a present
-   `user_accounts/app_accounts/` left there stops the start.
+   `user_accounts/app_accounts/` left there stops the start. This version refuses such a backup.
+   Do steps 1 to 5 with it all the same. Then, with the public tunnel stopped, start the version that moves the accounts once
+   (docs/account-databases.md, "Older accounts"), stop it, and only then go on with step 6 on this version.
 2. Put back all of it, from the same backup. A `-wal` in the backup is normal: it belongs to its database, often
    holds the newest changes and goes back with it (docs/account-databases.md, "Every later start"). If other databases stay as they are, the
    backup's `encryption.key` must be the same as the present one, or nobody can read them any more.
@@ -57,7 +59,7 @@ A backup brings back connections of outside agents that people had cancelled, th
 and pages that were used; this ends them all, and the app stops their work within a few minutes of its
 start. People connect their outside agents again (docs/outside-agents.md). A backup from before outside
 agents answers "no such table": nothing has to be ended then.
-Once the accounts have a file of their own, `db/app.db` and
+The accounts have a file of their own, so `db/app.db` and
 `user_accounts/app_accounts/app_accounts.db` are backed up and restored together: a start refuses
 one without the other (docs/account-databases.md).
 Cloudflare tunnel credentials and Tailscale enrollment are separate secrets.

@@ -56,7 +56,7 @@
       "files": "files limits the commit to listed paths."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to commit these project changes to this branch",
     "show": [

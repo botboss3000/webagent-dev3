@@ -1,6 +1,7 @@
 // Mounts the chat shell partial into a host element, then its own header, transcript and composer.
 // Behaviour only: the markup is chat.html, the frame styles are chat.css.
 
+import { showSession } from './session/address.js';
 import { applyChatLook } from '../components/appearance/chat-look.js';
 import { WEB_ASSET_VERSION } from '../shell/version.js';
 import { leaveChat } from './sharing/leave-chat.js';
@@ -310,13 +311,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     // such as the session request this mount started before it was replaced.
     if (host.dataset.chatMount !== identity) return Promise.resolve();
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
-    if (window.self === window.top && !host.dataset.chatPreview && !host.dataset.chatSecondary) try {
-      const url = new URL(location.href);
-      if (chosen?.id) url.searchParams.set('session_id', chosen.id);
-      // A signed-out visitor keeps the link, so signing in opens it (shell/open-chat.js, repair 4).
-      else if (!window.__webagentSignedOut) url.searchParams.delete('session_id');
-      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-    } catch {}
+    showSession(host, chosen?.id);
     // Attaches run one after another: one started while another still connects (a phone waking
     // fires focus and visibilitychange, and each may remount) would find no disconnect yet and
     // leave both views drawing activity groups into the same transcript.
@@ -394,11 +389,12 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   };
   const failed = (error) => host.querySelector('#chat-messages')?.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
   // The header lets the pointer through to the transcript under it, so the menu goes by position:
-  // any right-click or long press inside the header's area.
+  // any right-click or long press inside the header's area, but not in a session shelf lying over it.
   const head = host.querySelector('.chat-panel-head');
   const sessionLists = await loadChatConfig('chat-sessions.json', { agent: configAgent, profile });
   bindSessionMenu(host, {
     rowAt: (event) => {
+      if (event.target.closest?.('.chat-shelf, .chat-shelf-backdrop')) return null;
       const box = head.getBoundingClientRect();
       const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
       return inside ? head : null;
@@ -461,6 +457,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       current: host.dataset.session,
       trigger: event.target,
       request: transport?.request,
+      profile: transport ? profile : undefined,
       agents: startAgent ? () => request('/models/agents') : null,
       startAgent,
       agentMeta: meta,
@@ -474,7 +471,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const prefetchShelf = () => {
     if (signal.aborted) return;
     void import('./session/shelf.js').then(({ prefetchShelf }) => prefetchShelf({
-      agentId, request: transport?.request, agents: startAgent ? () => request('/models/agents') : null,
+      agentId, request: transport?.request, profile: transport ? profile : undefined, agents: startAgent ? () => request('/models/agents') : null,
     })).catch(() => {});
   };
   if (window.requestIdleCallback) requestIdleCallback(prefetchShelf, { timeout: 5000 });

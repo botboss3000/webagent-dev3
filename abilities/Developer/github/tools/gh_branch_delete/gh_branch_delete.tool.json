@@ -41,7 +41,7 @@
       "confirm": "confirm must equal branch exactly."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to delete this GitHub branch",
     "show": [

@@ -550,7 +550,7 @@ async fn accounts(app: &App) -> i64 {
         .unwrap()
 }
 /// Whether the default agent takes visitors; its Share link is off either way.
-async fn take_visitors(app: &App, on: bool) {
+pub(super) async fn take_visitors(app: &App, on: bool) {
     let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
         .fetch_one(&app.store.agent_pool)
         .await

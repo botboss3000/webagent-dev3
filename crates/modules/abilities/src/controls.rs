@@ -45,10 +45,9 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         tx.commit().await?;
         Ok(())
     }
-    /// Abilities an agent has off until it is saved on: Main Notes (its Main Chat follows it)
-    /// and Issue Reporting (on only where an agent files reports and the app files friction,
-    /// so its tool schemas stay out of every other prompt).
-    pub const DEFAULT_OFF: &'static [&'static str] = &["main_notes", "issue_reporting"];
+    /// Abilities an agent has off until it is saved on: Main Notes (its Main Chat follows it).
+    /// Every other ability starts from its manifest's `default_policy`.
+    pub const DEFAULT_OFF: &'static [&'static str] = &["main_notes"];
     /// Project current encrypted agent metadata and disabled connections into effective ability controls.
     pub async fn agent_abilities_for(&self, agent_id: &str) -> Result<Value> {
         if agent_id != self.agent_id {
@@ -82,7 +81,9 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             json!({"revision":metadata["ability_revision"].as_i64().unwrap_or(0),"visibility":visibility,
             "skill_visibility":metadata["skill_modes"],"tool_modes":metadata["tool_modes"],"settings":metadata["ability_settings"],
             "tool_execution":metadata["tool_execution"].as_object().cloned().unwrap_or_default(),
-            "tool_result_deduplication":tool_result_overrides(&metadata)?}),
+            "tool_result_deduplication":tool_result_overrides(&metadata)?,
+            // The owner turned the secret guard off (docs/secret-guard.md): replies stay unmasked.
+            "secret_guard_off":metadata["secret_guard"]["enabled"] == false}),
         )
     }
     /// CAS encrypted visibility settings, connection state and their audit receipt in one agent transaction.

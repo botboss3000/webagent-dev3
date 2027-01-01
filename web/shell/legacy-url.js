@@ -1,5 +1,5 @@
 // Old /app links in the new shell: the old app routed with query parameters (?tab=builds,
-// ?tab=app&appView=models, ?tab=agents&agent=X&agentView=abilities, ?session_id=…,
+// ?tab=app&appView=models, ?session_id=…,
 // ?chat_invite=…). legacyRoute() turns them into this shell's hash route and the session to open,
 // so bookmarks, notifications and invitation links keep working once /app serves this shell.
 
@@ -20,32 +20,6 @@ const TABS = {
 };
 // App sub-pages whose new route differs from their old id; the rest keep their id.
 const APP_VIEWS = { files: 'file-manager', config: 'dashboard', models: 'model-catalog' };
-// Agent pages that moved: their old id -> the page that holds them now.
-export const PAGES_MOVED = new Map([
-  ['guest-archive', 'members'],
-  ['identity', 'chat-designer'],
-]);
-// Agent pages whose new id differs from the old agentView value; the Config directory is gone
-// (an empty page id opens the agent's landing page).
-const AGENT_VIEWS = { model: 'agent-models', config: '', ...Object.fromEntries(PAGES_MOVED) };
-// The former Identity page's sections (?identitySection=), by the page that holds each now.
-export const IDENTITY_MOVED = new Map([
-  ['profile', 'dashboard'],
-  ['archive-delete', 'dashboard'],
-  ['member-access', 'members'],
-  ['shared-conversations', 'connections'],
-  ['chat-designer', 'chat-designer'],
-  ['chat-configurator', 'chat-designer'],
-  ['website-chat-widget', 'embedding'],
-  ['chat-modes', 'agent-models'],
-  ['final-response', 'agent-models'],
-  ['voice-output', 'agent-models'],
-  ['review-incoming-messages', 'agent-models'],
-  ['instructions', 'abilities'],
-  ['duplicate-tool-results', 'abilities'],
-  ['lifetime-budget-retention', 'abilities'],
-]);
-
 /**
  * The new route for `url`'s old query, or null when it carries none: `{hash, sessionId}`.
  * Only known values map; anything else falls back to the shell's default page.
@@ -64,16 +38,10 @@ export function legacyRoute(url) {
     route = '/admin/' + (APP_VIEWS[view] || view);
   } else if (tab === 'agents') {
     const scope = params.get('agentScope');
-    // A former Identity section opens the page that holds it now.
-    const moved = params.get('agentView') === 'identity' && IDENTITY_MOVED.get(params.get('identitySection'));
-    const view = moved || params.get('agentView') || 'config';
-    const agent = params.get('agent') || '';
-    if (scope === 'sessions' || scope === 'all' || view === 'sessions') route = '/sessions';
-    else if (scope === 'create' || view === 'create') route = '/agents/new';
-    else if (agent) {
-      const page = Object.hasOwn(AGENT_VIEWS, view) ? AGENT_VIEWS[view] : view;
-      route = `/agents/${encodeURIComponent(agent)}` + (page ? '/' + page : '');
-    } else route = '/sessions';
+    const view = params.get('agentView');
+    if (scope === 'create' || view === 'create') route = '/agents/new';
+    // One agent's old address stopped working; its pages are at /agent/<name>/<page> (agent-address.js).
+    else route = '/sessions';
   } else if (TABS[tab]) {
     route = TABS[tab];
   }

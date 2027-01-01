@@ -16,7 +16,7 @@ export function showNotification({key,title,message='',actions=[],timeout=10000,
   const panel=documentObject.getElementById('chat-action-panel');
   let host=panel?.closest('#composer')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
   if(!host){host=documentObject.createElement('div');host.id='app-notifications';host.setAttribute('aria-live','polite');documentObject.body.append(host);}
-  const chatMount=typeof documentObject.querySelector==='function'?documentObject.querySelector('[data-chat-mount]'):null;
+  const chatMount=typeof documentObject.querySelector==='function'?documentObject.querySelector('[data-chat-mount]:not([data-chat-preview],[data-chat-preview] *)'):null;
   if(chatMount){host.setAttribute('data-palette','');for(const p of ['--bg-0','--fg-1','--brand','--palette-lift','--palette-tint','--palette-border','--palette-muted','--font-sans','--font-mono','--font-scale']){const v=chatMount.style.getPropertyValue(p);if(v)host.style.setProperty(p,v);else host.style.removeProperty(p);}}
   if(key)for(const old of documentObject.querySelectorAll('[data-notification-key]'))if(old.dataset.notificationKey===key)old.remove();
   let timer=null,node=null;
@@ -110,8 +110,9 @@ export function mountChatActionPanel({root,guard,request,note}) {
   const runSlot=document.createElement('div');host.append(runSlot);
   // A send that was refused or exhausted its automatic retries (no `retry`: sending the same again cannot work); kept apart from run cards, which refresh constantly.
   const sendSlot=document.createElement('div');host.append(sendSlot);
-  function showSendError({message,retry,addCredit}){
-    const node=card({title:'Message not sent',message,actions:[...(addCredit?[ADD_CREDIT]:[]),...(retry?[{label:'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
+  // `retryLabel` names the retry button when it does something else than try again (the secret guard's Send anyway).
+  function showSendError({message,retry,addCredit,retryLabel}){
+    const node=card({title:'Message not sent',message,actions:[...(addCredit?[ADD_CREDIT]:[]),...(retry?[{label:retryLabel||'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
     node.setAttribute('role','alert');sendSlot.replaceChildren(node);
   }
   function clearSendError(){sendSlot.replaceChildren();}
@@ -391,6 +392,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const reach=group('Allow for me in','site-reach',[['chat','this chat'],['agent','all my chats with this agent']]);
     const span=group('For','site-hours',[['1','1 hour'],['8','8 hours'],['24','24 hours']]);
     pickers.append(reach,span);
+    if(detail.visitorsToo){const too=document.createElement('p');too.className='chat-action-message';too.textContent='“This chat” and “Allow for this agent” also open it for people without an account who have the browser: those in this chat, or all visitors of the agent.';pickers.append(too);}
     const picked=set=>(set.inputs.find(input=>input.checked)||set.inputs[0]).value;
     body.append(pickers,status);
     const decide=decision=>async()=>{
@@ -399,6 +401,8 @@ export function mountChatActionPanel({root,guard,request,note}) {
       if(decision==='remember'){payload.scope=picked(reach);payload.hours=Number(picked(span));}
       try{await request('/browser/site-request','POST',payload);}
       catch(error){status.textContent=error.message;return;}
+      // The Browser page keeps to the agent's sites too (view.js there).
+      document.dispatchEvent(new CustomEvent('browser-sites-changed'));
       // The server tells the agent, which continues by itself, so the panel just closes.
       clearSite();
     };

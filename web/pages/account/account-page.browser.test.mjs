@@ -103,14 +103,14 @@ function answer(s, method, route, body) {
     case 'GET /browser/devices': return ok({ devices: [] });
     case 'GET /browser/consents': return ok({ consents: [] });
     case 'GET /outside-connections': return ok(s.outside);
-    case 'POST /oauth/consent/agents': return ok({ agents: [{ name: 'Helper', short_name: 'helper' }, { name: 'Second', short_name: 'second' }] });
+    case 'GET /models/agents': return ok({ agents: [{ name: 'Helper', short_name: 'helper', status: 'active' }, { name: 'Second', short_name: 'second', status: 'active' }] });
     case 'GET /outside-tokens/ways/helper': return ok({ ways: ['mcp_tools', 'mcp_agent'] });
     case 'GET /outside-tokens/ways/second': return ok({ ways: ['mcp_agent'] });
     case 'POST /outside-tokens':
       if (s.reauth && !s.confirmed) return { status: 403, body: { error: 'Confirm it is you first', reauth: true } };
       s.outside.connections.unshift(byToken('t' + (s.outside.connections.length + 1), { name: body.name, expires_at: body.seconds && NOW + body.seconds, unused_ends_at: body.unused_after && NOW + body.unused_after }));
-      return ok({ id: 't', name: body.name, token: 'wat_shown_once', address: 'https://dev.webagent.example/a/helper/mcp', expires_at: body.seconds && NOW + body.seconds });
-    case 'POST /outside-tokens/t1/replace': return ok({ id: 't2', name: 'Freebuff', token: 'wat_the_new_one', address: 'https://dev.webagent.example/a/helper/mcp', expires_at: null });
+      return ok({ id: 't', name: body.name, token: 'wat_shown_once', address: 'https://dev.webagent.example/agent/helper/mcp', expires_at: body.seconds && NOW + body.seconds });
+    case 'POST /outside-tokens/t1/replace': return ok({ id: 't2', name: 'Freebuff', token: 'wat_the_new_one', address: 'https://dev.webagent.example/agent/helper/mcp', expires_at: null });
     case 'GET /models/me/models': return ok({ revision: 1, connections: {}, entries: {} });
     default: return no(404, 'Not in this fixture: ' + method + ' ' + route);
   }

@@ -18,9 +18,9 @@ The public card answers without a token. Visitors allowed for A2A (`access.md` s
 The sign-in card is the same for every well-formed agent id except for the address itself, also for an id that does not exist, so it tells nothing about any agent. App-wide switch off or a malformed id: 404.
 ```json
 {"name":"<agent name>","description":"<agent description>","version":"<release version>",
- "supportedInterfaces":[{"url":"{origin}/a/{short name}/a2a","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
+ "supportedInterfaces":[{"url":"{origin}/agent/{short name}/a2a","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
  "capabilities":{"streaming":true,"pushNotifications":true,"extendedAgentCard":true,
-  "extensions":[{"uri":"{origin}/a/extensions/checked-callback/v1","required":false,"description":"Call-back addresses must return a code; see section 8"}]},
+  "extensions":[{"uri":"{origin}/agent/extensions/checked-callback/v1","required":false,"description":"Call-back addresses must return a code; see section 8"}]},
  "securitySchemes":{"webagent":{"oauth2SecurityScheme":{"flows":{"authorizationCode":{"authorizationUrl":"...","tokenUrl":"...","refreshUrl":"...","scopes":{"agent":"Use this agent"},"pkceRequired":true}},"oauth2MetadataUrl":"..."}}},
  "securityRequirements":[{"schemes":{"webagent":{"list":["agent"]}}}],
  "defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],

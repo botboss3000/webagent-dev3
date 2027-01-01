@@ -74,6 +74,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/administration/host/api/live_preview.rs",
+        "fn admin_router",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "src/api/agent_members.rs",
         "pub fn router()",
         Some("/api/v3"),
@@ -264,6 +270,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         "pub fn router()",
         Some("/api/v3"),
         true,
+    ),
+    (
+        "crates/modules/browser/relay/src/lib.rs",
+        "pub fn public_router()",
+        Some("/api/v3"),
+        false,
     ),
     (
         "crates/modules/shop/host/src/lib.rs",
@@ -518,6 +530,76 @@ fn every_route_is_classified() {
     }
 }
 
+/// A draft check reads the administrator's pages, but never what signs somebody in, connects a
+/// service, approves something or holds another person's or chat's words.
+#[test]
+fn a_draft_check_reads_pages_but_no_keys_approvals_or_other_conversations() {
+    let own = serde_json::json!(["s-1"]);
+    let may = |matched: &str, path: &str| draft_browser_may_read(Some(matched), path, &own);
+    for path in ["/api/v3/admin/builds", "/api/v3/status", "/api/v3/auth/me"] {
+        assert!(may(path, path), "{path}");
+    }
+    let events = "/api/v3/sessions/{id}/events";
+    assert!(may(events, "/api/v3/sessions/s-1/events"));
+    assert!(may(events, "/sessions/s-1/events"));
+    for other in [
+        "/api/v3/sessions/s-2/events",
+        "/api/v3/sessions/%73-1/events",
+        "/api/v3/sessions//events",
+    ] {
+        assert!(!may(events, other), "{other}");
+    }
+    assert!(!may("/api/v3/sessions/search", "/api/v3/sessions/search"));
+    assert!(!draft_browser_may_read(None, "/x", &own));
+    let registered = registered();
+    for route in ROUTES
+        .iter()
+        .filter(|route| route.draft || route.agent_browser)
+    {
+        assert!(
+            registered[route.path].0.contains("GET"),
+            "{}: `.draft()` is for routes with a GET (src/api/route_guard_table.rs)",
+            route.path
+        );
+        for refused in [
+            "credentials",
+            "credential",
+            "vault",
+            "token",
+            "api-key",
+            "keys",
+            "encryption",
+            "authorization",
+            "pairing",
+            "second-factors",
+            "passkeys",
+            "saved-approvals",
+            "host",
+            "mail",
+            "mcp",
+            "repository-connections",
+            "event-readers",
+            "file-manager",
+            "guest-archives",
+            "devices",
+        ] {
+            assert!(
+                !route.path.split('/').any(|part| part == refused),
+                "{} has the part `{refused}`",
+                route.path
+            );
+        }
+    }
+    for closed in [
+        "/api/v3/auth/sessions",
+        "/api/v3/admin/host/requests",
+        "/api/v3/admin/events/stream",
+        "/api/v3/admin/access/accounts/{id}/sessions",
+    ] {
+        assert!(!may(closed, closed), "{closed}");
+    }
+}
+
 /// The build-lesson administrator routes accept no widget or agent-browser credential.
 #[test]
 fn lesson_routes_are_administrator_only() {
@@ -547,13 +629,13 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
-    // 51: unarchive follows archive for widget visitors (Action::Archive). Before it 50: links,
+    // 58: the browser in the chat for signed-in people (user decision 2026-12-31). Before it 51: unarchive follows archive for widget visitors (Action::Archive). Before it 50: links,
     // people and the answer to the agent's request for help, as in the app. Before them
     // 42: Report an issue follows the member level too (the same decision). Before it 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
     // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        51,
+        58,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -565,6 +647,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
                 || path == "/api/v3/user/status"
                 || path == "/api/v3/agents/{id}/access-summary"
                 || path == "/api/v3/wiki/articles/{slug}"
+                || path.starts_with("/api/v3/browser/page/")
                 // Decided 2026-12-11: a widget visitor has their own Main Chat with the bound
                 // agent (embed::scope_request refuses any other agent).
                 || path == "/api/v3/models/agents/{id}/main-chat/open"

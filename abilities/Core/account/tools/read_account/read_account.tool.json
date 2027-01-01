@@ -1,0 +1,72 @@
+{
+  "name": "read_account",
+  "description": "Read the signed-in person's own account: details, plan and balance, usage, the agents they manage, sign-ins or connected outside agents.",
+  "effect": "read",
+  "record": "disposable",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "about": {
+        "enum": [
+          "details",
+          "plan",
+          "usage",
+          "agents",
+          "sign_ins",
+          "connections"
+        ]
+      },
+      "days": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 366
+      },
+      "by": {
+        "enum": [
+          "models",
+          "sessions",
+          "agents"
+        ]
+      },
+      "find": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "about"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "what plan am I on",
+      "how much have I used this month",
+      "where am I signed in",
+      "which outside agents are connected to my account",
+      "which agents do I have"
+    ],
+    "keywords": [
+      "account",
+      "plan",
+      "balance",
+      "usage",
+      "sign-ins"
+    ]
+  },
+  "usage_hint": "Read one part per call.",
+  "hints": {
+    "arguments": {
+      "about": "details: name, username and time zone. plan: the plan, when it ends and the balance. usage: tokens and cost. agents: the agents the person manages, with name, short name and description. sign_ins: browsers signed in to the account. connections: outside agents that may use an agent in this person's name.",
+      "days": "Only with usage: how many days back, today included. 30 when left out.",
+      "by": "Only with usage: one row per model (models, the default), chat (sessions) or agent (agents).",
+      "find": "Only with agents: words that must all be in the agent's name, short name or description."
+    },
+    "actions": {}
+  }
+}

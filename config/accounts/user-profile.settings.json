@@ -19,25 +19,6 @@
       ],
       "max_length": 80,
       "bounds": "validator"
-    },
-    {
-      "id": "user.default_agent_id",
-      "description": "The agent a new chat opens with for you.",
-      "type": "agent_id",
-      "pointer": "/default_agent_id",
-      "layers": [
-        "user"
-      ],
-      "examples": [
-        "open new chats with my research agent",
-        "make Shared Default my default agent"
-      ],
-      "areas": [
-        "profile",
-        "agent",
-        "chat"
-      ],
-      "bounds": "validator (must be an agent you can use)"
     }
   ]
 }

@@ -945,6 +945,15 @@ test('Components opens the gallery inside the panel', async () => {
         );
         if (touch) {
           assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), false, 'the drawer closed on the way');
+          // A chat drawn as an example on this page is no place for the app's own sidebar.
+          await page.evaluate(() => {
+            const example = Object.assign(document.createElement('div'), { innerHTML: '<div class="chat-surface" style="height:200px">Example</div>' });
+            example.dataset.chatPreview = '1';
+            document.querySelector('#page-body').prepend(example);
+          });
+          await page.click('#sidebar-button');
+          await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x >= 0);
+          assert.equal(await page.evaluate(() => Boolean(document.querySelector('#sidebar').closest('.chat-surface'))), false, 'the sidebar opens in the app, not inside an example');
         }
         assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
         await context.close();

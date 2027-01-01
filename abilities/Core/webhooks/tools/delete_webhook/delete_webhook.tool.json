@@ -23,5 +23,5 @@
   "default_policy": {
     "operator": "require_approval"
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

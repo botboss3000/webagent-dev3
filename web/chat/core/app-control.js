@@ -1,3 +1,5 @@
+import { agentPagePath, sessionInAddress } from '../../shell/agent-address.js';
+
 // Only authenticated snapshot metadata can request one registered navigation; tool text cannot.
 export function appViewRequest(snapshot, identity, dispatch, now = Date.now()) {
   const request=snapshot?.request;
@@ -18,15 +20,15 @@ export function appViewRequest(snapshot, identity, dispatch, now = Date.now()) {
 }
 
 export function appViewUrl(destination,agent,current,target) {
-  const route=new URL(current);
-  if(destination==='handoff'){if(typeof target!=='string'||!/^[-a-f0-9]{36}$/i.test(target))return null;route.search='';route.searchParams.set('session_id',target);return route.href;}
-  const views={'app:files':['app','appView','files'],'app:settings':['app','appView','settings'],
-    'agents:config':['agents','agentView','config'],'agents:agent-models':['agents','agentView','agent-models'],
-    'agents:abilities':['agents','agentView','abilities'],'automation':['automation'],'builds':['builds']};
-  const view=views[destination];if(!view)return null;
-  route.searchParams.set('tab',view[0]);
-  if(view[1])route.searchParams.set(view[1],view[2]);
-  if(view[0]==='agents')route.searchParams.set('agent',agent);
+  const route=new URL('/app',current),session=sessionInAddress(current);
+  if(destination==='handoff'){if(typeof target!=='string'||!/^[-a-f0-9]{36}$/i.test(target))return null;route.searchParams.set('session_id',target);return route.href;}
+  const pages={'agents:config':'dashboard','agents:agent-models':'agent-models','agents:abilities':'abilities'};
+  const views={'app:files':['app','files'],'app:settings':['app','settings'],'automation':['automation'],'builds':['builds']};
+  const view=views[destination];
+  if(pages[destination])route.pathname=agentPagePath(agent,pages[destination]);
+  else if(!view)return null;
+  else{route.searchParams.set('tab',view[0]);if(view[1])route.searchParams.set('appView',view[1]);}
+  if(session)route.searchParams.set('session_id',session);
   return route.href;
 }
 
@@ -76,7 +78,7 @@ export function siteRequest(snapshot,identity){
   if(!request||request.destination!=='site_allow'||request.actor_id!==identity?.user_id)return null;
   if(typeof request.request_id!=='string'||!/^[a-f0-9]{64}$/.test(request.request_id))return null;
   if(typeof request.host!=='string'||!/^[a-z0-9.-]{1,253}$/.test(request.host))return null;
-  return {requestId:request.request_id,host:request.host,reason:typeof request.reason==='string'?request.reason.slice(0,300):''};
+  return {requestId:request.request_id,host:request.host,reason:typeof request.reason==='string'?request.reason.slice(0,300):'',...(request.visitors_too===true?{visitorsToo:true}:{})};
 }
 
 export function createAppViewDispatcher(){

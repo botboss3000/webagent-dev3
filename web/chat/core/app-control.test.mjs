@@ -17,6 +17,13 @@ test('handoff navigation accepts only a private conversation identifier',()=>{
  assert.equal(appViewUrl('handoff','agent','https://example.invalid/app','https://elsewhere.invalid'),null);
 });
 
+test('an agent page opens at the agent address and keeps the open conversation',()=>{
+ const at='https://example.invalid/agent/basil-ember/chat/s-1?main=%2Fwiki';
+ assert.equal(appViewUrl('agents:abilities','agent-a',at),'https://example.invalid/agent/agent-a/abilities?session_id=s-1');
+ assert.equal(appViewUrl('app:files','agent-a',at),'https://example.invalid/app?tab=app&appView=files&session_id=s-1');
+ assert.equal(appViewUrl('nowhere','agent-a',at),null);
+});
+
 test('snapshot polling cannot reopen forms or reapply old view requests',()=>{
  const apply=createAppViewDispatcher(),calls=[];
  const request={actor_id:'alice',session_id:'source',agent_id:'agent',destination:'registration',expires_at:200};

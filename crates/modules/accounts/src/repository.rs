@@ -185,17 +185,6 @@ impl<C: RecordCodec> Repository<'_, C> {
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
-        if user_id == ADMIN_ID {
-            let legacy = json!({"username":username,"password_hash":account["password_hash"],
-                "generation":account["generation"]});
-            sqlx::query(
-                "INSERT INTO docs(key,value) VALUES('admin',?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            )
-            .bind(self.seal(&legacy)?)
-            .execute(&mut *tx)
-            .await?;
-        }
         audit(
             &mut tx,
             self,
@@ -353,17 +342,6 @@ impl<C: RecordCodec> Repository<'_, C> {
         account["password_hash"] = json!(password_hash);
         account["generation"] = json!(generation);
         crate::account_rows::update(tx, user_id, None, &self.seal(&account)?).await?;
-        if user_id == ADMIN_ID {
-            let legacy = json!({"username":account["username"],
-                "password_hash":password_hash,"generation":generation});
-            sqlx::query(
-                "INSERT INTO docs(key,value) VALUES('admin',?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            )
-            .bind(self.seal(&legacy)?)
-            .execute(&mut **tx)
-            .await?;
-        }
         audit(tx, self, "password_changed", &json!({"user_id":user_id})).await?;
         let now = i64::try_from(
             std::time::SystemTime::now()

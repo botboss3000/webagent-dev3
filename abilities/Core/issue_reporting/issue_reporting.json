@@ -10,6 +10,11 @@
   "config": {},
   "migration_note": "Every agent and chat on this installation shares one tracker.",
   "skill_summary": "Record bugs, improvements and frictions in the shared issue tracker; administrators search, resolve and merge them.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "off",
+    "visitor": "off"
+  },
   "owner_tier": [
     "free",
     "administrator"

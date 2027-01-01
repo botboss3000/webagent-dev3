@@ -36,7 +36,7 @@ fn message(token: &str, current: bool, method: &str, params: Value) -> Request<B
     let mut params = params;
     let mut request = Request::builder()
         .method("POST")
-        .uri("/a/helper/mcp")
+        .uri("/agent/helper/mcp")
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json");
     if current {
@@ -212,7 +212,7 @@ async fn a_request_that_is_not_let_in_starts_nothing() {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let challenge = headers["www-authenticate"].to_str().unwrap();
         assert!(challenge
-            .contains("https://app.example/.well-known/oauth-protected-resource/a/helper/mcp"));
+            .contains("https://app.example/.well-known/oauth-protected-resource/agent/helper/mcp"));
     }
     let mut page = ask(&token);
     page.headers_mut()

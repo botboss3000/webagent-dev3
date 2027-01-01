@@ -28,11 +28,11 @@ Words used here:
 
 | Way (`access-data.md` 4.1 `Way`) | Address, also the token's audience | Methods |
 | --- | --- | --- |
-| `mcp_agent` (ask the agent) and `mcp_tools` (act as the agent) | `{origin}/a/{short name}/mcp`, or `{origin}/mcp` for every agent | POST; GET and DELETE answer 405 |
-| `a2a` | `{origin}/a/{short name}/a2a` | POST |
-| A2A card, public | `{origin}/a/{short name}/a2a/.well-known/agent-card.json` | GET |
+| `mcp_agent` (ask the agent) and `mcp_tools` (act as the agent) | `{origin}/agent/{short name}/mcp`, or `{origin}/mcp` for every agent | POST; GET and DELETE answer 405 |
+| `a2a` | `{origin}/agent/{short name}/a2a` | POST |
+| A2A card, public | `{origin}/agent/{short name}/a2a/.well-known/agent-card.json` | GET |
 
-- Both MCP ways share an address: the connection holds the agent and the way the person chose on the connect page, and the endpoint serves the tools of that way. `Address` (`crates/modules/outside_agents/src/address.rs`) reads and writes all of them; the owner changes the short name ([overview](../outside-agents.md) 2.3).
+- Both MCP ways share an address: the connection holds the agent and the way the person chose on the connect page, and the endpoint serves the tools of that way. `Address` (`crates/modules/outside_agents/src/address.rs`) reads and writes all of them; renaming the agent changes the short name ([overview](../outside-agents.md) 2.3).
 - `{origin}` = `webagent_push::public_origin()` (`crates/modules/notifications/push/src/lib.rs:22`): only `V3_PUBLIC_ORIGIN`, never a built-in default.
 - The three POST routes call `access.md`'s check (`caller.rs`, called `outside::bearer` below) before anything else. Every address has a `public(...)` row in the route table, because the app's own sign-in does not run there; the card needs no token at all.
 - `/.well-known/agent-card.json` at the host root stays the app's 404: there are many agents and one host.
@@ -175,7 +175,7 @@ From `direct-tools.md`'s `outside_tools(app, caller)`: every tool the caller's l
 | `annotations` | `readOnlyHint` = effect is `read`; `destructiveHint` = effect is `write`; `idempotentHint` false; `openWorldHint` true |
 
 `destructiveHint` is true for every writing tool: `tool.json` knows only read or write, and "not destructive" would be a claim nobody checked. For an administrator with everything on, the list is about 176 KB, plus about 25 KB for `_conversation`; a visitor's is far smaller.
-**When a person is asked** (C1) is the app's ordinary rule, read live: the execution mode asks for this tool, or `tool.json` marks it `critical` and the Tool guard is on for the level (Abilities page, Tool Settings & Runtime card) and enforcing for the agent. With the guard off, a critical tool follows the mode and is only recorded. On the default agent the guard is **off for the Operator level today**: the owner's outside agent in Auto is then asked nothing, and no tool in its list says that a person is asked.
+**When a person is asked** (C1) is the app's ordinary rule, read live: the execution mode asks for this tool, or `tool.json` puts it on the `ledger_guarded` record rung and the Tool guard is on for the level (Abilities page, Tool Settings & Runtime card) and enforcing for the agent. With the guard off, a critical tool follows the mode and is only recorded. On the default agent the guard is **off for the Operator level today**: the owner's outside agent in Auto is then asked nothing, and no tool in its list says that a person is asked.
 The list is one page, so the client's own search over it works. The order is by name, so an unchanged list is byte-identical and can stay in the client model's cache.
 
 Added tools: `check_request`, `cancel_request` (section 4.3, for direct calls). Nothing else.

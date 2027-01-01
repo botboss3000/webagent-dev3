@@ -61,7 +61,83 @@ pub(crate) async fn send_route(
             let refusal = json!({"error":error,"action":"add_credit"});
             (code, Json(refusal)).into_response()
         }
-        answer => answer.into_response(),
+        answer => secret_response(answer),
+    }
+}
+
+/// A send's answer as its route returns it: a secret guard refusal also carries its
+/// `secret_guard` part (step, whether Send anyway is offered, the `secret_override` it sends).
+pub(crate) fn secret_response(
+    answer: std::result::Result<(StatusCode, Json<Value>), ApiError>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match answer {
+        Err(ApiError(code, error)) => match webagent_access::secret_guard::detail_of(&error) {
+            Some(detail) => {
+                (code, Json(json!({"error":error,"secret_guard":detail}))).into_response()
+            }
+            None => ApiError(code, error).into_response(),
+        },
+        sent => sent.into_response(),
+    }
+}
+
+/// The agent's decrypted record, when it can be read.
+async fn agent_metadata(app: &App, agent: &str) -> Option<Value> {
+    let store = app.store.for_agent(agent).await.ok()?;
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_one(&store.agent_pool)
+        .await
+        .ok()?;
+    store.unseal_agent(&raw).ok()
+}
+
+/// The secret guard (docs/secret-guard.md) on a person's words in chat `sid`: the message
+/// `texts` (its text and attached text files) and `body`'s `secret_override`. A refusal is HTTP
+/// 422 with the guard's text, and nothing is stored. Texts without a match cost no lookup. An
+/// unreadable agent record keeps the guard on with its defaults. An outside agent gets no Send
+/// anyway: its person cannot see the warning.
+async fn secret_check(
+    app: &App,
+    sid: &str,
+    agent_id: &str,
+    body: &Value,
+    texts: &[&str],
+    outside: bool,
+) -> std::result::Result<(), ApiError> {
+    use webagent_access::secret_guard as guard;
+    if texts.iter().all(|text| guard::find(text).is_empty()) {
+        return Ok(());
+    }
+    let mut settings = agent_metadata(app, agent_id)
+        .await
+        .map(|metadata| guard::Settings::from_metadata(&metadata))
+        .unwrap_or_default();
+    if outside {
+        for level in guard::LEVELS {
+            settings.send_anyway.insert(level.to_owned(), false);
+        }
+    }
+    let access =
+        crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), sid, agent_id)
+            .await?;
+    let verdict = guard::admit(
+        &settings,
+        access.built_in_level(),
+        texts.iter().copied(),
+        body["secret_override"].as_str(),
+    );
+    match verdict {
+        guard::Verdict::Send => Ok(()),
+        guard::Verdict::Refuse {
+            step,
+            send_anyway,
+            found,
+        } => Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            guard::refusal(step, send_anyway, &found).0,
+        )),
     }
 }
 
@@ -129,13 +205,7 @@ pub(super) async fn explain_blocked(app: &App, sid: &str, error: ApiError) -> Ap
 
 /// The agent administrator's contact email (Identity → Profile), if one is set and readable.
 async fn admin_contact(app: &App, agent: &str) -> Option<String> {
-    let store = app.store.for_agent(agent).await.ok()?;
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
-        .bind(agent)
-        .fetch_one(&store.agent_pool)
-        .await
-        .ok()?;
-    let metadata = store.unseal_agent(&raw).ok()?;
+    let metadata = agent_metadata(app, agent).await?;
     metadata["admin_contact_email"]
         .as_str()
         .filter(|email| !email.is_empty())
@@ -174,6 +244,16 @@ pub(crate) async fn send_message(
 ) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
     send_message_from(app, id, body, None).await
 }
+/// [`send_message`] for a message the app writes itself (an auditor's or Steward's assignment, an
+/// auditor's message to a builder): never a stop command, and the secret guard, which is for what
+/// people and outside agents send, does not check it. No route a client calls may use it.
+pub(crate) async fn send_app_message(
+    app: App,
+    id: String,
+    body: Value,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    admit_message(app, id, body, None, true).await
+}
 /// [`send_message`], or with `outside` the ask of that connection's outside agent: its words are
 /// never a stop command, and where a person's message would wait for its turn or be stored
 /// without a run, nothing is stored (`busy: true`), nor after the person stopped it (`held`).
@@ -183,6 +263,17 @@ pub(super) async fn send_message_from(
     body: Value,
     outside: Option<&Connection>,
 ) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    admit_message(app, id, body, outside, false).await
+}
+
+/// The one admission behind [`send_message_from`] and, with `from_app`, [`send_app_message`].
+async fn admit_message(
+    app: App,
+    id: String,
+    body: Value,
+    outside: Option<&Connection>,
+    from_app: bool,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
     let busy = || Ok((StatusCode::ACCEPTED, Json(outside_port::busy())));
     let text = body["text"]
         .as_str()
@@ -191,8 +282,9 @@ pub(super) async fn send_message_from(
         return Err(bad("text has invalid length"));
     }
     let request_id = required(&body, "client_message_id", 128)?;
-    let generated =
-        outside.is_some() || SERVER_FIELDS.iter().any(|field| body.get(field).is_some());
+    let generated = from_app
+        || outside.is_some()
+        || SERVER_FIELDS.iter().any(|field| body.get(field).is_some());
     if !generated {
         if let Some(stopped) = typed_stop(&app, &id, &body, text, request_id).await? {
             return Ok((StatusCode::ACCEPTED, Json(stopped)));
@@ -264,6 +356,22 @@ pub(super) async fn send_message_from(
         drop((_held, _accounts, _guard));
         let stopped = stop_outside(&app, &id, &session, &receipt_key, &body).await?;
         return Ok((StatusCode::ACCEPTED, Json(stopped)));
+    }
+    // The secret guard, before anything changes: a refused message must not stop a paused run
+    // or release the queue. Uploaded files are read here too, without claiming them.
+    if !generated || outside.is_some() || body["component_answer"].is_object() {
+        let uploaded = uploads::upload_texts(&app, &id, &agent_id, &body).await?;
+        let texts: Vec<&str> = std::iter::once(text)
+            .chain(
+                body["attachments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|file| file["text"].as_str()),
+            )
+            .chain(uploaded.iter().map(String::as_str))
+            .collect();
+        secret_check(&app, &id, &agent_id, &body, &texts, outside.is_some()).await?;
     }
     // A direct chat has no queue: its messages wait for the outside agent, not for a run.
     let legacy = !webagent_person_requests::messages::direct(&session)
@@ -1009,6 +1117,16 @@ async fn prepare_message_inner_body(
             &mut prepared,
         )
         .await?;
+        let files: Vec<&str> = prepared.texts().collect();
+        secret_check(
+            app,
+            id,
+            &agent_id,
+            body,
+            &files,
+            body["answered_through"].is_string(),
+        )
+        .await?;
         if text.trim().is_empty() && prepared.metadata.is_empty() {
             return Err(bad("Message text or attachments required"));
         }
@@ -1102,6 +1220,16 @@ async fn prepare_message_inner_body(
         &run_id,
         body.get("attachment_ids"),
         &mut prepared,
+    )
+    .await?;
+    let files: Vec<&str> = prepared.texts().collect();
+    secret_check(
+        app,
+        id,
+        &agent_id,
+        body,
+        &files,
+        body["answered_through"].is_string(),
     )
     .await?;
     if text.trim().is_empty() && prepared.metadata.is_empty() {

@@ -21,6 +21,7 @@ pub fn native_catalog() -> crate::abilities::Catalog {
         if !tier || !source.join("Administrator/codebase_admin").is_dir() {
             synthetic_codebase_admin(target.path());
         }
+        webagent_abilities::kept_fixture::set(target.path());
         target
     });
     crate::abilities::Catalog::load(root.path()).expect("validated native fixture catalog")

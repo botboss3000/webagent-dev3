@@ -1,7 +1,7 @@
 //! Real-file and real-SQLite tests for the storage primitives.
 use crate::{
     codec::{self, AgentCipher, Codec},
-    docs, migration, pool, recovery,
+    docs, pool, recovery,
     routing::{self, Plane, Planes},
     settings, ScopedCodec,
 };
@@ -685,129 +685,6 @@ async fn recovery_input_round_trips_reuses_ciphertext_and_detects_tampering() {
     assert_eq!(
         recovery::recovery_item_digest(&run).unwrap(),
         recovery::recovery_digest(&serde_json::to_vec(&run).unwrap())
-    );
-}
-
-#[tokio::test]
-async fn legacy_runtime_database_splits_into_planes_once() {
-    let root = tempfile::tempdir().unwrap();
-    let handle = handle(root.path(), "admin");
-    let legacy = pool::open_pool(&root.path().join("runtime.sqlite"), true, true)
-        .await
-        .unwrap();
-    let session = json!({"id":"s1","context":[{"role":"user","content":"hi"}],"messages":[{"role":"user","content":"hi","run_id":"r1","created_at":5}]});
-    for (key, value) in [
-        ("session:s1", session.clone()),
-        ("agent:shared_default:model", json!({"model":"m"})),
-        ("auth:x", json!({"a":1})),
-    ] {
-        sqlx::query("INSERT INTO docs VALUES(?,?)")
-            .bind(key)
-            .bind(handle.seal(&value).unwrap())
-            .execute(&legacy)
-            .await
-            .unwrap();
-    }
-    sqlx::query("INSERT INTO events(seq,session_id,kind,payload) VALUES(7,'s1','message',?)")
-        .bind(handle.seal(&json!({"e":1})).unwrap())
-        .execute(&legacy)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO run_index(id,session_id,status,updated_at) VALUES('r1','s1','completed',9)",
-    )
-    .execute(&legacy)
-    .await
-    .unwrap();
-    legacy.close().await;
-    let app = pool::open_pool(&root.path().join("db/app.db"), true, false)
-        .await
-        .unwrap();
-    let user = pool::open_pool(&root.path().join("user_data/admin/admin.db"), true, true)
-        .await
-        .unwrap();
-    let agent = pool::open_pool(
-        &root
-            .path()
-            .join("agent_data/shared_default/shared_default.db"),
-        false,
-        false,
-    )
-    .await
-    .unwrap();
-    let planes = Planes {
-        application: &app,
-        user: &user,
-        agent: &agent,
-        models: &app,
-    };
-    migration::migrate_legacy_split(root.path(), planes, &handle, false)
-        .await
-        .unwrap();
-    let get = |pool: &sqlx::SqlitePool, key: &'static str| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-                .bind(key)
-                .fetch_optional(&pool)
-                .await
-                .unwrap()
-        }
-    };
-    let migrated = handle
-        .unseal(&get(&user, "session:s1").await.unwrap())
-        .unwrap();
-    assert_eq!(migrated["checkpoint_input"], session["context"]);
-    assert!(
-        get(&agent, "agent:shared_default:model").await.is_some()
-            && get(&app, "auth:x").await.is_some()
-    );
-    assert!(get(&app, "session:s1").await.is_none());
-    let chat: Vec<u8> = sqlx::query_scalar("SELECT content FROM chat WHERE id='legacy:s1:0'")
-        .fetch_one(&user)
-        .await
-        .unwrap();
-    assert_eq!(handle.unseal(&chat).unwrap(), json!("hi"));
-    let seq: i64 = sqlx::query_scalar("SELECT seq FROM events WHERE session_id='s1'")
-        .fetch_one(&user)
-        .await
-        .unwrap();
-    assert_eq!(seq, 7);
-    let status: String = sqlx::query_scalar("SELECT status FROM run_index WHERE id='r1'")
-        .fetch_one(&user)
-        .await
-        .unwrap();
-    assert_eq!(status, "completed");
-    assert_eq!(
-        handle
-            .unseal(&get(&app, "storage:split_migrated").await.unwrap())
-            .unwrap(),
-        json!({"version":2})
-    );
-    // The completed marker makes a rerun a no-op, even after a conflicting edit.
-    sqlx::query("UPDATE docs SET value=? WHERE key='session:s1'")
-        .bind(handle.seal(&json!({"changed":true})).unwrap())
-        .execute(&user)
-        .await
-        .unwrap();
-    migration::migrate_legacy_split(root.path(), planes, &handle, false)
-        .await
-        .unwrap();
-    // Without the marker the conflicting destination is rejected rather than overwritten.
-    sqlx::query("DELETE FROM docs WHERE key='storage:split_migrated'")
-        .execute(&app)
-        .await
-        .unwrap();
-    assert!(
-        migration::migrate_legacy_split(root.path(), planes, &handle, false)
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        handle
-            .unseal(&get(&user, "session:s1").await.unwrap())
-            .unwrap(),
-        json!({"changed":true})
     );
 }
 

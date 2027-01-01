@@ -3130,8 +3130,10 @@ dependencies = [
  "webagent-access-host-storage",
  "webagent-accounts",
  "webagent-accounts-host",
+ "webagent-app-chat-access",
  "webagent-app-state",
  "webagent-browser",
+ "webagent-chat-host-storage",
  "webagent-configuration",
  "webagent-host-core",
  "webagent-platform",
@@ -4331,8 +4333,10 @@ dependencies = [
  "webagent-system-host",
  "webagent-usage",
  "webagent-usage-reports",
+ "webagent-web-egress",
  "webagent-web-search",
  "webagent-webapp",
+ "webagent-widget-control",
  "webagent-worker",
 ]
 
@@ -4371,6 +4375,13 @@ dependencies = [
  "tower",
  "tower-http",
  "webagent-configuration",
+]
+
+[[package]]
+name = "webagent-widget-control"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

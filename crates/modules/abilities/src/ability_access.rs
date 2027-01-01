@@ -34,6 +34,9 @@ pub struct AbilityAccess {
     /// Built-in roles that may ever have this ability; `None` means every role. A hard
     /// limit: no level setting widens it.
     pub role_access: Option<Vec<String>>,
+    /// Which agents may ever have this ability ([`AGENTS`]); `None` means every agent.
+    /// Narrows `role_access`; no setting widens it.
+    pub agent_access: Option<Vec<String>>,
     /// In the Administrator group: hard-coded to administrators, whatever `owner_tier` says.
     pub administrator: bool,
 }
@@ -99,9 +102,10 @@ pub fn load_all(root: &Path) -> Registry {
                         defaults(&manifest["default_policy"])?,
                         tiers(&manifest["owner_tier"])?,
                         roles(&manifest["role_access"])?,
+                        agents(&manifest["agent_access"])?,
                     ))
                 });
-            let (default_policy, owner_tier, role_access) = match declared {
+            let (default_policy, owner_tier, role_access, agent_access) = match declared {
                 Ok(declared) => declared,
                 Err(reason) => {
                     registry.problems.push(format!("{id}: {reason}"));
@@ -130,6 +134,7 @@ pub fn load_all(root: &Path) -> Registry {
                     default_policy,
                     owner_tier,
                     role_access,
+                    agent_access,
                     administrator,
                 },
             );
@@ -196,6 +201,40 @@ pub fn roles(value: &Value) -> Result<Option<Vec<String>>, String> {
         })
         .collect::<Result<_, _>>()
         .map(Some)
+}
+
+/// What `agent_access` may list: `own`, an agent the caller owns (an operator, invited or not, is
+/// not its owner; an agent the app made itself is nobody's), and `app`, the app's own agent.
+pub const AGENTS: &[&str] = &["own", "app"];
+
+/// `agent_access`: absent (every agent), or a non-empty list of [`AGENTS`].
+pub fn agents(value: &Value) -> Result<Option<Vec<String>>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let list = value
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .ok_or("agent_access must list own, app or both")?;
+    list.iter()
+        .map(|agent| {
+            agent
+                .as_str()
+                .filter(|agent| AGENTS.contains(agent))
+                .map(str::to_owned)
+                .ok_or_else(|| format!("agent_access names an unknown agent: {agent}"))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// Whether an `agent_access` list admits an agent the caller owns (`own`) or the app's (`app`).
+#[must_use]
+pub fn agent_admitted(list: Option<&Vec<String>>, own: bool, app: bool) -> bool {
+    list.is_none_or(|list| {
+        list.iter()
+            .any(|agent| (agent == "own" && own) || (agent == "app" && app))
+    })
 }
 
 /// The registry of the abilities root it was read from. Each root is read once and kept, as
@@ -275,6 +314,16 @@ pub fn ability_role_allows(id: &str, rungs: &[String]) -> bool {
         .is_none_or(|roles| roles.iter().any(|allowed| allowed == role))
 }
 
+/// Whether ability `id`'s `agent_access` admits this agent (installed into the access layer).
+pub fn ability_agent_allows(id: &str, own: bool, app: bool) -> bool {
+    let ability = registry().abilities.get(id);
+    agent_admitted(
+        ability.and_then(|ability| ability.agent_access.as_ref()),
+        own,
+        app,
+    )
+}
+
 /// Whether ability `id` is in the Administrator group (installed into the access layer).
 pub fn administrator_ability(id: &str) -> bool {
     registry()
@@ -287,6 +336,26 @@ pub fn administrator_ability(id: &str) -> bool {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn agent_access_narrows_to_the_owners_and_the_apps_agent() {
+        let parsed = |value| agents(&value);
+        assert_eq!(parsed(Value::Null).unwrap(), None);
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!("own"),
+            serde_json::json!(["operator"]),
+        ] {
+            assert!(parsed(bad).is_err());
+        }
+        let both = parsed(serde_json::json!(["own", "app"])).unwrap();
+        let own = parsed(serde_json::json!(["own"])).unwrap();
+        assert!(agent_admitted(None, false, false));
+        assert!(agent_admitted(both.as_ref(), true, false));
+        assert!(agent_admitted(both.as_ref(), false, true));
+        assert!(!agent_admitted(both.as_ref(), false, false));
+        assert!(!agent_admitted(own.as_ref(), false, true));
+    }
 
     fn write(root: &Path, path: &str, text: &str) {
         let path = root.join(path);

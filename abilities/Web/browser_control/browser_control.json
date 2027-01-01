@@ -37,14 +37,21 @@
             "label": "Browser page"
           }
         ],
-        "hint": "Server is the app's private browser, Own the person's through the browser extension, and Browser page one inside the app. Automations and visitors can only use Server."
+        "hint": "Which browser the agent works in."
       },
       {
         "key": "sign_in_app",
         "label": "Sign in to this app",
         "type": "boolean",
         "default": true,
-        "hint": "Opens this app signed in as the person chatting, with their own permissions. Settings and administrator pages stay closed."
+        "hint": "Opens this app signed in as the person chatting."
+      },
+      {
+        "key": "unrestricted",
+        "label": "Unrestricted",
+        "type": "boolean",
+        "default": false,
+        "hint": "The agent may open any public website."
       },
       {
         "key": "allow_sites",
@@ -53,7 +60,30 @@
         "format": "sites",
         "default": "",
         "max_length": 4000,
-        "hint": "Each covers its subdomains: https://www.example.com is all of example.com. An empty list allows no sites, the app's own address included."
+        "hint": "The only sites the agent may open, subdomains included. Visitors always keep to them.",
+        "hidden_when": {
+          "unrestricted": true,
+          "browser": [
+            "server",
+            "own",
+            "both"
+          ]
+        }
+      },
+      {
+        "key": "helper_sites",
+        "label": "Helper addresses",
+        "type": "text",
+        "default": "",
+        "max_length": 4000,
+        "hint": "Only supply files to the allowed sites when visitors use the browser; never opened as a page.",
+        "hidden_when": {
+          "browser": [
+            "server",
+            "own",
+            "both"
+          ]
+        }
       },
       {
         "key": "block_sites",
@@ -62,7 +92,7 @@
         "format": "sites",
         "default": "",
         "max_length": 4000,
-        "hint": "Sites the agent may never open, with their subdomains. Private addresses are always blocked."
+        "hint": "Sites the agent may never open, subdomains included."
       }
     ]
   },

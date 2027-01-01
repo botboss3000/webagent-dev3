@@ -14,10 +14,16 @@ from the app's tokens (`web/shell/tokens.css`) and takes only the open chat's co
 - **Components page:** `/app#/admin/components` draws each entry live, with its options, what will
   replace it and where the app uses it. The places are read from the app's own files
   (`web/admin/pages/components/component-usage.js`), so nobody keeps that list by hand. The page, its
-  live examples (`samples.js`) and its tests share one folder, `web/admin/pages/components/`; there is no
+  live examples and its tests share one folder, `web/admin/pages/components/`; there is no
   second page for tests.
-- **Tests:** in that folder, `component-usage.test.mjs` (inventory) and `components.browser.test.mjs` (the
-  page itself). A browser test that needs a live example opens this page through `__fixtures__/page-fixture.mjs`, which takes
+- **Live examples:** `samples.js` draws the shared components, `chat-parts.js` every button, field and message
+  of the chat with the chat's own code in a made-up chat, and `chat-panels.js` its question and approval cards.
+  Choices over an example switch between its looks. A chat part also has the Chat designer's own list of
+  settings under it (`part-options.js`), so a setting added there appears here by itself; nothing is saved.
+  An example must change nothing outside its card: code that looks for a chat on the whole page must leave
+  out what is inside `[data-chat-preview]`.
+- **Tests:** in that folder, `component-usage.test.mjs` (inventory), `chat-kinds.test.mjs` (every kind of message,
+  question and approval card in the chat's own code has an example) and `components.browser.test.mjs` (the page itself). A browser test that needs a live example opens this page through `__fixtures__/page-fixture.mjs`, which takes
   the frame and the style list from `web/index.html`. `tests/test_components_guide.py` checks this guide against the
   inventory.
 
@@ -155,6 +161,15 @@ it belongs to; a scroll elsewhere, such as a chat following a new message, leave
 open popover carries `data-over-popover`, so pressing it does not close the popover. `session-menu` and
 `control-popover-panel` are finished pieces built on it. Test: `web/components/popover/popover.browser.test.mjs`.
 
+## Highlighted text
+
+While text on a page is highlighted, the next click or tap only takes the highlight away: it presses,
+focuses and opens nothing. `installHighlightRelease` (`web/components/highlight-release/highlight-release.js`)
+does this for the app, the website chat and the browser extension's chat, so no
+control handles it itself. Dragging from plain text starts a new highlight, a double or triple click still
+selects, and scrolling keeps the highlight. Text fields and rich-text editors are left alone. Test:
+`web/components/highlight-release/highlight-release.browser.test.mjs`.
+
 ## Whose look a floating panel takes
 
 A panel on `<body>` sits outside the page or chat that opened it, so its opener names itself:
@@ -173,7 +188,9 @@ holds behaviour worth testing alone. It then ships in one change with:
 1. its folder in `web/components/<id>/` (a part only the chat has lives in `web/chat/`, listed in
    `chatComponents`),
 2. its inventory entry: `group`, `summary`, `options`, and `classes` when it is styles only,
-3. a live example in `web/admin/pages/components/samples.js`.
+3. a live example in `web/admin/pages/components/samples.js`, or in `chat-parts.js` beside it for a part of
+   the chat. `components.browser.test.mjs` fails for a card without one, for one that breaks while drawing,
+   and for a control in `web/chat/controls/registry.js` that no card shows.
 
 Layout that belongs to one page stays in that page's stylesheet. Page styles place a shared
 component (its width, its position); they do not restyle its fill, border, corners or shadow.

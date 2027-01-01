@@ -10,13 +10,14 @@ One shared core (`web/browser-extension/core.js`) with a page driver per browser
 (Chrome debugger) and `driver-dom.js` + `page.js` (Firefox scripts). `builds.js` lists each
 download's files; the install page and `build.mjs` pack the same bytes.
 
-Each action's behaviour is in [browser-extension-actions.md](browser-extension-actions.md) (clicks, results, new tabs, dialogs, reads; 0.8.0 to 0.10.0) and [browser-extension-takeover.md](browser-extension-takeover.md) (take-over, failed loads, wait_for, hover, wheel, covers, and whether a refused action started; 0.11.0 and later).
+Each action's behaviour is in [browser-extension-actions.md](browser-extension-actions.md) (clicks, results, new tabs, dialogs, reads; 0.8.0 to 0.10.0) and [browser-extension-takeover.md](browser-extension-takeover.md) (take-over, failed loads, wait_for, hover, wheel, covers, and whether a refused action started; 0.11.0 and later); page testing (`browser_test`, 0.18.1) is in [browser-extension-testing.md](browser-extension-testing.md).
 
 ## App sites
 
 `content_scripts.matches` in both manifests lists the WebAgent sites a build can link to:
 `dev.webagent.live` and `webagent.live`. A browser is linked to one at a time; linking to the other
-asks first. The agent never acts on any of them, linked or not (`APP_HOSTS` in `core.js`).
+asks first. The agent never acts on any of them, linked or not (`APP_HOSTS` in `core.js`), except to look at its own draft in the
+linked one ([browser-extension-draft.md](browser-extension-draft.md)).
 A site works only once it runs a release with the extension's API and pages.
 
 Adding a site changes the manifests (and `host_permissions` in Chrome). Chrome then normally turns the
@@ -45,7 +46,7 @@ call's pending record, checks that the chat still uses it, and queues the call f
 Browser Control's allow and block lists as its sites (`rules::own_sites`; the blocked hosts also go out in `blocked_hosts` and `blocked_sites`, see
 docs/roadmap/browser-control-merge.md).
 `crates/modules/browser/src/own.rs` turns it into the extension's action: browser_read `tabs`, `open`, `navigate`,
-`read`, `scroll`, `close` and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
+`read`, `scroll`, `close` (and `screenshot` during a draft check) and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
 0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an
 extension that new, also after `forget` returns it to the queue, so an older linked browser never takes it. Everything else is refused before it is queued, with the reason; nothing falls back to
 the server browser. A switch away from the own browser withdraws an action the extension has not taken yet (under
@@ -70,6 +71,7 @@ Upload the zip and set visibility to Unlisted. Permission reasons for the dashbo
 | `sidePanel` | Shows the person's chat beside the page when they click Open chat. |
 | `storage` | Keeps the link to the person's account. |
 | `alarms` | Reconnects after the browser suspends the background worker. |
+| `declarativeNetRequestWithHostAccess` | Keeps the person's own sign-in out of the tab in which an agent looks at its unreleased page of the app. |
 | App sites | Links to the signed-in account and exchanges actions and results. |
 
 Single purpose: let the person's agent work on allowed sites in its own tabs while they watch, chat
@@ -119,6 +121,13 @@ The server decides the `blocked_hosts` fallback by the version of the browser th
 in `blocked_hosts` plus `blocked_sites`; older ones, or one with no version, get the blocked sites merged into
 `blocked_hosts`, which blocks parents too. The server's own refusal of a parent before queueing applies only while the
 person has no browser at 0.14.0 or newer online.
+
+## Any website (0.16.0)
+
+For an agent whose owner turned Unrestricted on, a call's `sites` starts with `*` (`ANY_SITE` in guard.js): every public website but the
+blocked ones, the app's own and private addresses. Consent, on an agent of somebody else, is still given to each website by name. In frames `*` never
+makes two websites the same one. A page only `*` opens is offered to 0.16.0 or newer (`rules::ANY_SITE_MIN`); with an older one online the
+agent is told to ask the person to update. See [browser-sites.md](browser-sites.md).
 
 ## Version, updates and unknown actions (0.13.0)
 

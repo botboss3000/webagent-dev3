@@ -143,6 +143,11 @@
     ]
   },
   "migration_note": "What works depends on this agent's models and permissions.",
+  "default_policy": {
+    "operator": "loaded",
+    "member": "off",
+    "visitor": "off"
+  },
   "owner_tier": [
     "free",
     "administrator"

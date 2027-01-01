@@ -99,7 +99,7 @@ the agent uses for them (`staff_in_chat` in `crates/modules/access/src/authority
 | --- | --- |
 | Reading tools | as their level says; one set to Allow runs without a question |
 | Tools that change something (effect `write`, or `critical`) | the chat's owner is asked, also where the tool is set to Allow. The card says "(name) (staff) asks to use (tool)" |
-| Tools that write only what the chat itself shows (`CHAT_ONLY_TOOLS`: task list, reply buttons, the page shown) | as their level says; one set to Allow runs without a question |
+| Tools that write only what the chat itself shows (`CHAT_ONLY_TOOLS`: task list, reply buttons, the page shown, and `request_site`, which the asking editor answers in a panel only they see) | as their level says; one set to Allow runs without a question |
 | Tools that change the agent: its prompt, skills, settings, tools and abilities (`AGENT_CHANGE_TOOLS`) | off |
 | Tools that are only for the chat's owner (`OWNER_ONLY_TOOLS`) | off |
 

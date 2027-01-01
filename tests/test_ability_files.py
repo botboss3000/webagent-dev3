@@ -56,10 +56,7 @@ class AbilityFileTests(unittest.TestCase):
 
     def test_tool_key_allowlist_matches_rust_struct(self):
         source = (ROOT / "crates/modules/abilities/src/tool_definitions.rs").read_text()
-        moving = set(release.TOOL_KEYS_MOVING)
-        rust = set(rust_fields(source, "ToolDefinition"))
-        self.assertTrue(rust & moving)
-        self.assertEqual(sorted(rust - moving), sorted(set(release.TOOL_KEYS) - moving))
+        self.assertEqual(sorted(rust_fields(source, "ToolDefinition")), sorted(release.TOOL_KEYS))
         self.assertEqual(sorted(rust_fields(source, "ArgumentHints")), sorted(release.TOOL_HINT_KEYS))
         catalog = (ROOT / "crates/modules/abilities/src/catalog.rs").read_text()
         self.assertEqual(sorted(rust_fields(catalog.replace("struct SkillConfig {", "pub struct SkillConfig {").replace("    core:", "    pub core:").replace("    default_mode:", "    pub default_mode:"), "SkillConfig")), sorted(release.SKILL_CONFIG_KEYS))

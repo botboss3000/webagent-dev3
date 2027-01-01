@@ -11,6 +11,10 @@ keywords: proposals, variants, mockup, previews
 
 **Page previews are switched off for now** (`docs/roadmap/page-previews.md`): a preview card opens nothing and `browser_test` `preview` answers `preview_unavailable`. Until they are on, place no preview cards and take no preview screenshots; present each option in words or with a mockup clearly labelled "Mockup", and let the user choose from those. Still write each option's variant files as described below: the chosen one is released by copying them.
 
+**When the user wants to try real versions in the app**, make the versions as separate broker tasks marked as alternatives: one task per version, begun with the same `alternative_of` (what they are versions of) and its own `version` (A, B, …), each holding a complete change to `web/`. Do not finish them. The user switches Live preview on at the Builds page and switches versions on the page itself (`docs/live-preview.md`). Look at your own version first with `browser_read` `navigate` and `preview_task`. When the user has chosen, finish that task and abandon the others.
+
+**When the user only wants to see one change before it is released**, it is not a proposal: follow `codebase_admin` "When the user asks to review the draft first".
+
 Build each option as a preview variant, let the user view each one in their own browser with its preview card, let them choose, and release only the chosen one.
 
 Look at each option before you present it. When Browser Control's `browser_test` is on for you, `browser_test` `preview` opens a variant of this conversation by its name (`preview_session` for one a sub-agent built) in a fresh signed-out browser with sample data: check it at phone and desktop width, fix what is broken, and take a screenshot labelled with the option. Only such a screenshot shows an option; any other shows the live UI and is never presented as one. Without Browser Control, or when it answers that previews aren't set up yet, describe each option in words or with a mockup clearly labelled "Mockup". Either way the user views the real thing with the preview card.

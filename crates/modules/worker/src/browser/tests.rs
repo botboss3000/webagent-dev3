@@ -48,6 +48,9 @@ struct Page {
     log: Option<Vec<Value>>,
     refuse: Option<String>,
     crash: bool,
+    /// The page the app's shell draws once it has started, and whether it has.
+    route: String,
+    booted: bool,
 }
 
 struct Mock {
@@ -88,7 +91,10 @@ impl Mock {
         }
         let arg = |index: usize| args.get(index).and_then(Value::as_str).unwrap_or("");
         Ok(if source.contains("V3_BOOT") {
+            page.booted = true;
             json!(page.ready)
+        } else if source.contains("V3_ROUTE") {
+            json!(if page.booted { page.route.as_str() } else { "" })
         } else if source.contains("V3_READ") {
             json!({"text":format!("Visible bounded text {} {}", arg(1), page.csrf),
                 "missing":false,"truncated":false})
@@ -159,6 +165,7 @@ impl Mock {
         Ok(match (method, path, element) {
             ("POST", "url", _) => {
                 let url = body["url"].as_str().unwrap_or("").to_owned();
+                page.booted = false;
                 page.current_url = match &page.refuse {
                     Some(host) if url.contains(host.as_str()) => {
                         "chrome-error://chromewebdata/".into()
@@ -240,6 +247,7 @@ struct Start {
     identity: Option<String>,
     broken: bool,
     refuse: Option<String>,
+    route: String,
 }
 
 type Drivers = Arc<Mutex<Vec<Arc<Mock>>>>;
@@ -280,6 +288,7 @@ fn scripted(drivers: &Drivers, launches: &Launches, start: &Arc<Mutex<Start>>) -
                     csrf: uuid::Uuid::new_v4().to_string(),
                     ready: "ready".into(),
                     refuse: start.refuse.clone(),
+                    route: start.route.clone(),
                     ..Page::default()
                 }),
                 script: Mutex::new(None),
@@ -555,6 +564,42 @@ async fn login_private_cookie_fixed_origin_and_current_routes() {
         .call(json!({"action":"navigate","path":"/api/v3/auth/me"}))
         .await;
     assert_eq!(me["status"], "success");
+}
+
+/// A chat's address has no `#` part, so what the shell drew decides: a computer draws All
+/// sessions beside the chat, a phone the chat itself.
+#[tokio::test]
+async fn a_chat_address_opens_only_where_the_app_shows_the_chat() {
+    let open = |route: &'static str, persona: bool| async move {
+        let mut f = fixture();
+        f.trusted["pages"] = json!({"landing_tab":"session-metrics",
+            "app_pages":[{"tab":"session-metrics"},{"tab":"chat"}]});
+        if persona {
+            f.trusted["pages"]["persona"] = json!(true);
+        }
+        f.start.lock().unwrap_or_else(PoisonError::into_inner).route = route.into();
+        let mut results = Vec::new();
+        for path in [
+            "/app?tab=chat".to_owned(),
+            format!("/agent/basil/chat/{}", f.sid),
+        ] {
+            let result = f.call(json!({"action":"navigate","path":path})).await;
+            let closed = f.last().page().closed;
+            results.push((result, closed));
+        }
+        results
+    };
+    for (result, closed) in open("/sessions", false).await {
+        assert_eq!(result["error_kind"], "browser_page_blocked", "{result}");
+        assert!(output(&result).contains("(#sessions)"), "{result}");
+        assert!(closed, "the browser closes on a page it may not use");
+    }
+    for (route, persona) in [("/chat", false), ("/sessions", true)] {
+        for (result, closed) in open(route, persona).await {
+            assert_eq!(result["status"], "success", "{route} {result}");
+            assert!(!closed);
+        }
+    }
 }
 
 #[tokio::test]
@@ -1201,7 +1246,44 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         Err(Fault::Refused { kind, message })
             if kind == SITE_NOT_ALLOWED && message.contains("may only open: example.com")
     ));
+    // Any public website, but not a blocked one, a private one or the app's own address.
+    let any = Sites {
+        allow: vec!["*".into(), "example.com".into()],
+        block: vec!["blocked-by-policy.test".into()],
+    };
+    let scope = Scope::SignedOut { sites: &any };
+    for url in ["https://other.test/", "https://www.example.com/"] {
+        assert!(validate_url(&json!(url), &scope, ORIGIN).is_ok(), "{url}");
+    }
+    for (url, reason) in [
+        ("https://sub.blocked-by-policy.test/", "blocks"),
+        ("https://blocked-by-policy.test./", "blocks"),
+        ("https://blocked-by-p%6flicy.test/", "plain letters"),
+        ("https://blocked-by-policy\u{3002}test/", "plain letters"),
+        ("https://b\u{fc}cher.test/", "plain letters"),
+        ("https://dev.webagent.live/app", "own address"),
+        ("https://webagent.live/", "own address"),
+        ("https://a.dev.webagent.live/", "own address"),
+        ("http://10.0.0.1/", "Private"),
+        ("http://localhost/", "Private"),
+    ] {
+        let result = validate_url(&json!(url), &scope, ORIGIN);
+        assert!(
+            matches!(&result, Err(Fault::Rejected(why) | Fault::Refused { message: why, .. }) if why.contains(reason)),
+            "{url} {result:?}"
+        );
+    }
+    let open = f.signed_out(json!({"sites":{"allow":["*","example.com"],"block":[]}}));
+    assert!(validate_trusted(&f.base, &open).is_ok());
+    let listed = f.call_with(json!({"action":"allowed_sites"}), &open).await;
+    assert_eq!(
+        (&listed["unrestricted"], &listed["allowed"]),
+        (&json!(true), &json!(["example.com"])),
+        "{listed}"
+    );
     let bad = f.signed_out(json!({"sites":{"allow":["Bad Host"],"block":[]}}));
+    assert!(validate_trusted(&f.base, &bad).is_err());
+    let bad = f.signed_out(json!({"sites":{"allow":[],"block":["*"]}}));
     assert!(validate_trusted(&f.base, &bad).is_err());
     let public = f.signed_out(json!({"sites":{"allow":["example.com","example.org","refused.test"],"block":["blocked-by-policy.test"]}}));
     lock(&f.start).refuse = Some("refused.test".into());

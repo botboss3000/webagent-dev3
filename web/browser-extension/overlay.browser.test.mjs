@@ -54,6 +54,8 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
     await page.addScriptTag({content: overlay});
     await page.waitForTimeout(100);
   };
+  // mask() also gives each box's place (0.18.0, for browser_test pixels): one per box drawn.
+  const count = put => { assert.equal(put.rects.length, put.boxes); assert.ok(put.rects.every(r => r.width > 0 && r.height > 0)); return {boxes: put.boxes}; };
   const call = (method, arg) => page.evaluate(([m, a]) => window.__webagentOverlay[m](a), [method, arg]);
   // What is at a point: the overlay's host while covered, the page's own element otherwise.
   const at = (x, y) => page.evaluate(([px, py]) => {
@@ -64,7 +66,7 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
 
   await check(`${tag} covers secret fields, other sites' and the app's frames, and secrets in an allowed frame`, async () => {
     await load('http://shop.test/page');
-    assert.deepEqual(await call('mask', ALLOWED), {boxes: 5});
+    assert.deepEqual(count(await call('mask', ALLOWED)), {boxes: 5});
     assert.equal(await call('masked', ALLOWED), true);
     assert.equal(await at(80, 32), 'cover');            // password
     assert.equal(await at(80, 72), 'cover');            // card number
@@ -106,13 +108,13 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
   });
   await check(`${tag} a frame on a listed site the call may not use is covered`, async () => {
     await load('http://shop.test/page');
-    assert.deepEqual(await call('mask', {sites: [], blocked: ['app.test']}), {boxes: 5});
+    assert.deepEqual(count(await call('mask', {sites: [], blocked: ['app.test']})), {boxes: 5});
     assert.equal(await at(180, 280), 'cover');
     await call('unmask');
   });
   await check(`${tag} a frame that is scaled or turned is covered whole; a moved one is looked into`, async () => {
     await load('http://shop.test/turned');
-    assert.deepEqual(await call('mask', ALLOWED), {boxes: 3});
+    assert.deepEqual(count(await call('mask', ALLOWED)), {boxes: 3});
     assert.equal(await call('masked', ALLOWED), true);
     assert.equal(await at(20, 20), 'cover');           // the scaled frame's corner, far from its field
     assert.equal(await at(20, 170), 'cover');          // the turned frame, anywhere in it
@@ -122,7 +124,7 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
   });
   await check(`${tag} a frame shown through a slot inside a turned box is covered whole`, async () => {
     await load('http://shop.test/slotted');
-    assert.deepEqual(await call('mask', ALLOWED), {boxes: 1});
+    assert.deepEqual(count(await call('mask', ALLOWED)), {boxes: 1});
     assert.equal(await at(20, 20), 'cover');
     await call('unmask');
   });

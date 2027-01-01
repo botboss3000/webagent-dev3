@@ -219,22 +219,11 @@ active runs. Account and queue limits still apply.
 Committed run transitions feed fixed-admin metadata through `diagnostics::committed`
 after the observed Store save wrappers commits.
 
-## Direct development UI editing
+## Live preview of page edits
 
-The live settings file `config/webapp/app-settings.json` supports
-`development.live_ui_editing` (default false). When true, the development API
-serves `/`, `/app`, `/setup.html`, `/web/` and the page catalog from the checkout's
-`web/` folder (`checkout_web_root` in `crates/modules/webapp/src/pages.rs`; `live_ui` and
-`catalog` in `crates/modules/webapp/host/ui_pages.rs`) instead of the release.
-The flag is reread for requests: save it and refresh the browser; no restart is
-required. Existing encryption and diagnostic capture settings are unaffected. Invalid
-configuration or a missing checkout `web/` folder falls back to the frozen release.
-Set the flag false to return to the release's files. Backend code remains frozen. Direct UI edits affect the public development app
-immediately; preserve them in Git and reconcile them with isolated broker tasks
-before the next promotion. The mode does not register or deploy source changes.
-
-Disable live UI editing before a broker release, whose acceptance check verifies
-the frozen UI bytes; re-enable it after promotion completes.
+An administrator who switched it on gets `/app`, `/web/`, the page catalog and changed `config/web/` settings from a
+merged copy of all open tasks' page edits (`live_preview_layer` in `crates/modules/webapp/host/ui_pages.rs`, rules in
+`crates/modules/webapp/src/live_preview.rs`); everybody else gets the release. See `docs/live-preview.md`.
 
 ## Automatic session names
 

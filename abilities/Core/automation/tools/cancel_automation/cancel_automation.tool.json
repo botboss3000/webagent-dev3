@@ -33,5 +33,5 @@
       "cancel automation"
     ]
   },
-  "critical": true
+  "record": "ledger_guarded"
 }

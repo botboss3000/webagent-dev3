@@ -18,7 +18,6 @@ async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
         )
         .await
         .unwrap();
-    app.store.delete_account_doc("admin").await.unwrap();
     assert_eq!(
         setup_status(State(app.clone())).await.unwrap().0["initialized"],
         false
@@ -57,8 +56,6 @@ async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
         .await
         .unwrap();
     assert_eq!(old.status(), StatusCode::UNAUTHORIZED);
-    // The account table remains authoritative after the rollback-only document is gone.
-    app.store.delete_account_doc("admin").await.unwrap();
     assert_eq!(
         setup_status(State(app.clone())).await.unwrap().0["initialized"],
         true
@@ -116,7 +113,6 @@ async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
 #[tokio::test]
 async fn account_panel_updates_profile_and_rotates_password_generation() {
     let (_root, app) = fixture_uninitialized().await;
-    app.store.delete_account_doc("admin").await.unwrap();
     setup_admin(
         State(app.clone()),
         None,
@@ -220,10 +216,6 @@ async fn account_panel_updates_profile_and_rotates_password_generation() {
     .unwrap();
     let new_account = app.store.account_by_id("admin").await.unwrap().unwrap();
     assert_ne!(new_account["generation"], old_generation);
-    assert_eq!(
-        app.store.account_doc("admin").await.unwrap().unwrap()["generation"],
-        new_account["generation"]
-    );
     let revoked = router(app.clone())
         .oneshot(
             Request::builder()
@@ -263,7 +255,6 @@ async fn account_panel_updates_profile_and_rotates_password_generation() {
 #[tokio::test]
 async fn sign_in_duration_and_session_revocation_use_the_app_store() {
     let (_root, app) = fixture_uninitialized().await;
-    app.store.delete_account_doc("admin").await.unwrap();
     setup_admin(
         State(app.clone()),
         None,
@@ -744,6 +735,59 @@ async fn each_credential_kind_has_its_refused_and_allowed_side() {
     );
 }
 
+/// A browser that checks its own draft reads the administrator pages and its own conversation
+/// while its run is going; it changes nothing and reads no keys or approvals.
+#[tokio::test]
+async fn a_draft_check_reads_pages_and_changes_nothing() {
+    let (_root, app) = fixture().await;
+    let admin = app.store.account_by_id("admin").await.unwrap().unwrap();
+    let generation = admin["generation"].as_str().unwrap();
+    let run = "0d0d0d0d-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let own = "0c0c0c0c-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    running_admin_run(&app, own, run).await;
+    let signed = app
+        .store
+        .accounts_repository()
+        .issue_draft_browser_session(
+            "admin",
+            generation,
+            now(),
+            600,
+            webagent_accounts::AgentBrowserBinding {
+                agent_id: "shared_default",
+                allowed_session_ids: &[own.to_owned()],
+            },
+            run,
+        )
+        .await
+        .unwrap();
+    for uri in [
+        "/api/v3/status",
+        "/api/v3/sessions",
+        "/api/v3/admin/access/tiers",
+    ] {
+        let (status, body) = persona_call(&app, "GET", uri, &signed, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{uri} {body}");
+    }
+    for (method, uri) in [
+        ("GET", "/api/v3/auth/sessions"),
+        ("GET", "/api/v3/browser/sites"),
+        ("GET", "/api/v3/admin/host/requests"),
+        ("GET", "/api/v3/sessions/search"),
+        ("GET", "/api/v3/sessions/someone-elses/events"),
+        ("PUT", "/api/v3/auth/session-policy"),
+        ("POST", "/api/v3/sessions"),
+        ("POST", "/api/v3/admin/live-preview"),
+        ("PUT", "/api/v3/admin/access/registration"),
+    ] {
+        let (status, body) = persona_call(&app, method, uri, &signed, json!({"days":7})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri} {body}");
+    }
+    end_admin_run(&app, run).await;
+    let (status, _) = persona_call(&app, "GET", "/api/v3/status", &signed, Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 /// One request with an explicit sign-in cookie and CSRF token; returns status and JSON body.
 async fn persona_call(
     app: &App,
@@ -1155,7 +1199,6 @@ async fn recovery_command_replaces_the_administrator_password_and_ends_sign_ins(
     let (_root, app) = fixture_uninitialized().await;
     let first = concat!("first", "-secret");
     let next = concat!("recovered", "-words");
-    app.store.delete_account_doc("admin").await.unwrap();
     setup_admin(
         State(app.clone()),
         None,

@@ -571,14 +571,20 @@ mod tests {
     }
 
     /// Saves Issue Reporting on (or off) for the main agent's Member and Visitor levels, as the
-    /// Abilities page does.
+    /// Abilities page does. Turning it on saves the Operator level on first: a lower level never
+    /// sees more than the one above it, and the test fixture saves it off there.
     async fn visitors_may_report(app: &crate::App, on: bool) {
         let exposure = if on {
             crate::access::capabilities::Exposure::Loaded
         } else {
             crate::access::capabilities::Exposure::Off
         };
-        for id in ["member", "visitor"] {
+        let levels: &[&str] = if on {
+            &["operator", "member", "visitor"]
+        } else {
+            &["member", "visitor"]
+        };
+        for &id in levels {
             let levels = app.store.capability_levels("shared_default").await.unwrap();
             let mut level = levels.levels[id].clone();
             level

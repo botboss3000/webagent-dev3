@@ -55,6 +55,20 @@ test('A second press during a jump goes on to the view after it', { timeout: 600
     await page.keyboard.press(key);
     await rest(view);
   }
+  // Between the demos and Safety the page jumps: it is at its new place at once, and the sections are moved to look like
+  // a scroll. The second press comes most of the way through: at the start they are off by just one view, which hides a mistake.
+  for (const [key, view] of [['ArrowUp', 'Admin, minimized'], ['ArrowDown', 'More demos'], ['ArrowDown', 'faq']]) {
+    await page.keyboard.press(key);
+    if (view !== 'More demos') {
+      await page.waitForFunction((again) => {
+        const moving = document.getAnimations().filter((animation) => animation.effect?.target?.matches?.('body > section'));
+        for (const animation of moving) animation.currentTime = 500;
+        if (moving.length) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: again, bubbles: true, cancelable: true }));
+        return moving.length > 0;
+      }, key, { polling: 'raf', timeout: 5000 });
+    }
+    await rest(view);
+  }
   assert.deepEqual(page.failed, []);
   await page.close();
 });
@@ -63,10 +77,9 @@ test('A demo stands square on with its chat open and with it minimized', { timeo
   const page = await open(1440, 900);
   for (const view of VIEWS.slice(1, 5)) {
     await walk(page, 'ArrowDown', [view]);
-    // The wheel eases into place for a moment after the page has stopped.
-    await page.waitForTimeout(900);
-    const turn = await page.evaluate(() => [...document.querySelectorAll('.slide')].find((slide) => !slide.inert).style.transform);
-    assert.match(turn, /^translate3d\(0px, 0px, 0px\) rotate\(0deg\)/, `${view} is not turned`);
+    // The wheel eases into place after the page has stopped, for longer when the computer is busy.
+    await page.waitForFunction(() => /^translate3d\(0px, 0px, 0px\) rotate\(0deg\)/.test([...document.querySelectorAll('.slide')].find((slide) => !slide.inert).style.transform), null, { timeout: 8000 })
+      .catch(() => assert.fail(`${view} is still turned`));
   }
   await page.close();
 });
@@ -294,10 +307,24 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
   test(`The hair salon's chat moves between floating, side panel and a box in the page at ${width}x${height}`, { timeout: 60000 }, async () => {
     const page = await open(width, height);
     for (let i = 0; i < 40 && !(await page.evaluate(() => window.viewNow() === 'Hair salon')); i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(900); }
-    // A click during the last bit of scrolling would stop the page just short of the demo.
-    await page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? (window.stillFor || 0) + 1 : 0; return window.stillFor > 5; }, null, { polling: 60 });
+    // A key pressed during the last bit of scrolling would stop the page just short of the demo.
+    const settled = async () => {
+      await page.evaluate(() => { window.stillFor = 0; });
+      await page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? window.stillFor + 1 : 0; return window.stillFor > 5; }, null, { polling: 60 });
+    };
+    // A real press at the button's place. locator.click() scrolls the page itself while a busy demo still moves, and lands on another demo.
+    const press = async (button) => {
+      await page.waitForFunction((el) => {
+        const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, same = window.lastX === x + ',' + y;
+        window.lastX = x + ',' + y;
+        return same && r.width > 0 && el.contains(document.elementFromPoint(x, y));
+      }, await button.elementHandle(), { polling: 100, timeout: 15000 });
+      const at = await button.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      await page.mouse.click(at.x, at.y);
+    };
+    await settled();
     const pick = async (name) => {
-      await page.locator('.s-salon .plc').getByRole('button', { name }).click();
+      await press(page.locator('.s-salon .plc').getByRole('button', { name }));
       // The chat glides to its place: measure once it has stopped there.
       await page.waitForTimeout(700);
       await page.waitForFunction(() => !document.querySelector('.s-salon .chat').getAnimations().length);
@@ -318,12 +345,13 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press('ArrowDown');
     await page.waitForFunction(() => window.viewNow() === 'Admin', null, { timeout: 8000 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), 'Admin'));
+    await settled();
     await page.keyboard.press('ArrowUp');
     await page.waitForFunction(() => window.viewNow() === 'Hair salon', null, { timeout: 8000 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), 'Hair salon'));
-    await page.waitForTimeout(900);
+    await settled();
     const floating = await pick('Floating');
     assert.ok(floating.right > 5 && floating.bottom > 5 && floating.top > 5);
-    await page.locator('.s-salon .mini').click();
+    await press(page.locator('.s-salon .mini'));
     await page.waitForFunction(() => window.viewNow() === 'Hair salon, minimized');
     assert.deepEqual(page.failed, []);
     await page.close();
@@ -535,7 +563,8 @@ test('The shop demo passes a refund request on only after Ask for help, and Not 
 test('The FAQ ask box opens the matching answer, on the right', { timeout: 60000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  for (const [q, want] of [['how does it check I really asked for it?', /How does it know I actually asked/], ['does a repeating job ask every week?', /Do repeating jobs ask every time/], ['can it spend money?', /Can it spend money/], ['do I need to code?', /know how to code/]]) {
+  for (const [q, want] of [['how does it check I really asked for it?', /How does it know I actually asked/], ['does a repeating job ask every week?', /Do repeating jobs ask every time/], ['can it spend money?', /Can it spend money/], ['do I need to code?', /know how to code/], ['can I invite a friend?', /share a chat with someone else/], ['can my team step in?', /Can my team step into/],
+    ['how do customers pay?', /How do customers pay/], ['can I get a discount?', /How do customers pay/], ['how do refunds work?', /How do refunds work/], ['can they get their money back?', /How do refunds work/], ['is mcp safe?', /through MCP/], ['is my data safe?', /Who can see my customers/], ['will it spend my money?', /Can it spend money/], ['does it connect to shopify?', /Which software/]]) {
     await page.evaluate((q) => { const f = document.querySelector('#fq-ask'); f.querySelector('input').value = q; f.requestSubmit(); }, q);
     await page.waitForTimeout(700);
     const open = await page.$$eval('#faq .fq-ans article:not([hidden]) h3', (s) => s.map((x) => x.textContent));

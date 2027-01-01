@@ -2,9 +2,7 @@
 #![allow(clippy::unwrap_used)]
 use super::{available, ABILITY};
 use webagent_access::{capabilities::Exposure, Permission};
-use webagent_access_host_storage::{
-    AccessPolicyStore, AccessRepositoryStore, AccountsInit, CapabilityStore,
-};
+use webagent_access_host_storage::{AccessPolicyStore, AccountsInit, CapabilityStore};
 use webagent_accounts_host::AccountsStore;
 use webagent_store_host::{store::StoreExt, Store};
 
@@ -38,6 +36,7 @@ async fn only_people_with_browser_control_have_the_page() {
         .unwrap_or(false));
     let guest = store.create_guest_account().await.unwrap();
     let guest = guest["user_id"].as_str().unwrap();
+    // A visitor without a listed site; with one: src/runtime_tests/browser_visitors_tests.rs.
     assert!(!available(&store, guest, AGENT).await.unwrap_or(false));
 
     // Switched off for the agent: gone at the next request, for administrators too.

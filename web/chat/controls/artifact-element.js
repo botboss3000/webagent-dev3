@@ -28,7 +28,7 @@ async function csrf() {
 export function routeAllowed(route, routes, sid) {
   if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//') || /[\s\\]/.test(route)) return false;
   if (route === '/app?session_id=' + encodeURIComponent(sid)) return true;
-  return (Array.isArray(routes) ? routes : []).some(prefix => route === prefix || route.startsWith(prefix + '&'));
+  return (Array.isArray(routes) ? routes : []).some(prefix => route === prefix || route.startsWith(prefix.endsWith('/') ? prefix : prefix + '&'));
 }
 
 /**

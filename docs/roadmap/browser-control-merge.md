@@ -101,7 +101,7 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   `browser-sites-merge`) its sites are Browser Control's `allow_sites` and `block_sites` (`rules::own_sites`); the
   Browser Extension ability's `sites` are no longer read anywhere (the ability was removed in part 2b). The app's own
   address and private hosts stay refused when listed, and sites allowed through `request_site` (for a conversation or
-  for a person) open in the server browser only. The block list is checked when a page is opened and, because the
+  for a person) open in the server browser and on the Browser page only. What any of them opens, Unrestricted included: [browser-sites.md](../browser-sites.md). The block list is checked when a page is opened and, because the
   queued call also lists the blocked hosts in `blocked_hosts`, by the extension at every later action, so a click
   onto a blocked host is refused too. `blocked_hosts` matches both ways, so a blocked subdomain also closes its parent
   in the own browser with an extension older than 0.14.0. `blocked_sites` (subdomains only) is sent with each call as well. Per extension version:

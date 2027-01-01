@@ -1,8 +1,7 @@
 //! Storage infrastructure for the three data authorities (application, agent and
 //! user): the installation key and record codec, per-agent data keys, scoped
 //! SQLite pools and their schema, namespace routing, raw document/event SQL,
-//! split recovery-input transactions, the legacy split migration and the
-//! disposable caches. Domain decisions stay in their owning repositories; the
+//! split recovery-input transactions and the disposable caches. Domain decisions stay in their owning repositories; the
 //! root `Store` composes these primitives with its lifecycle and domain guards.
 use anyhow::Result;
 use serde_json::Value;
@@ -20,7 +19,6 @@ pub mod dispatch_work;
 pub mod docs;
 pub mod fault;
 pub mod held_writes;
-pub mod migration;
 pub mod pool;
 pub mod recovery;
 pub mod revisions;

@@ -45,10 +45,17 @@ pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, St
     let (store, user) = (&app.store, app.store.current_user_id().to_owned());
     outside_agents::schema(&store.app_pool).await.unwrap();
     switches(app, way, true, true).await;
-    webagent_storage::agent_short_names::rename(&store.app_pool, AGENT, "helper")
-        .await
-        .unwrap()
-        .unwrap();
+    for set in [
+        "UPDATE agent_short_names SET current=0 WHERE agent_id=?",
+        "INSERT INTO agent_short_names(name,agent_id,current,created_at,random) VALUES('helper',?,1,1,1)
+         ON CONFLICT(name) DO UPDATE SET current=1",
+    ] {
+        sqlx::query(set)
+            .bind(AGENT)
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+    }
     let access = store.live_access(&user, AGENT).await.unwrap();
     let account = store.account_by_id(&user).await.unwrap().unwrap();
     let approved = Approved {
@@ -71,8 +78,8 @@ pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, St
         code_challenge: base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(sha2::Sha256::digest(VERIFIER)),
         resource: match way {
-            Way::A2a => "https://app.example/a/helper/a2a".into(),
-            Way::McpAgent | Way::McpTools => "https://app.example/a/helper/mcp".into(),
+            Way::A2a => "https://app.example/agent/helper/a2a".into(),
+            Way::McpAgent | Way::McpTools => "https://app.example/agent/helper/mcp".into(),
         },
         visitor_proof: None,
     };

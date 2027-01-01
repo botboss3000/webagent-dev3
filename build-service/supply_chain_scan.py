@@ -12,7 +12,7 @@ Source of truth: build-service/supply_chain_scan.py. A broker install copies it 
 webagent-dev-supply-chain-scan.timer runs as ar every 15 minutes. The broker imports
 summary_view() to give administrators a bounded projection of latest.json (v3_supply_chain).
 """
-import fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, time
+import ctypes, fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time
 from collections import Counter
 from pathlib import Path
 
@@ -59,6 +59,50 @@ def ui_versions(release):
 
 def run(argv, **kw):
     return subprocess.run(argv, check=True, text=True, capture_output=True, **kw).stdout
+
+
+def flush_range(fd, offset, size):
+    """Write one range to the disk now, without a journal commit (executor.py warm_flush; this script runs on its own)."""
+    call = ctypes.CDLL(None, use_errno=True).sync_file_range
+    call.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    if call(fd, offset, size, 7) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def save_image(image, path, pace=60 * 1024 * 1024, piece=4 * 1024 * 1024, timeout=1800):
+    """`docker save` at the disk pace of the broker's own large copies (host.py PacedSave). At full speed it kept the
+    disk so busy that writes of the app's databases on it waited over 5 seconds and failed as locked (#749)."""
+    with open(path, "xb", buffering=0) as out, tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(["docker", "save", image], stdout=subprocess.PIPE, stderr=errors)
+        limit = threading.Timer(timeout, process.kill)
+        limit.start()
+        try:
+            written = 0
+            while True:
+                began = time.monotonic()
+                data = process.stdout.read(piece)
+                if not data:
+                    break
+                view = memoryview(data)
+                while view:
+                    view = view[out.write(view):]
+                flush = time.monotonic()
+                flush_range(out.fileno(), written, len(data))
+                written += len(data)
+                now = time.monotonic()
+                # At least as long a rest as the flush took, so a slow disk gets more room.
+                time.sleep(min(1, max(0, len(data) / pace - (now - began), now - flush)))
+            if process.wait():
+                errors.seek(0)
+                raise subprocess.CalledProcessError(process.returncode, process.args,
+                                                    stderr=errors.read(4000).decode("utf-8", "replace"))
+        finally:
+            limit.cancel()
+            process.kill()
+            process.wait()
+            process.stdout.close()
 
 
 def trivy(args, out, mounts):
@@ -151,7 +195,7 @@ def main():
                     shutil.copyfile(folder / f"{scanned[image]}{suffix}", folder / f"{role}{suffix}")
                 continue
             scanned[image] = role
-            run(["docker", "save", image, "-o", str(work / f"{role}.tar")], timeout=1800)
+            save_image(image, work / f"{role}.tar")
             common = ["image", "--skip-db-update", "--skip-dirs", SKIP_DIRS, "--input", f"/in/{role}.tar"]
             trivy([*common, "--scanners", "vuln", "--format", "json"], folder / f"{role}.json", [(work, "/in")])
             trivy([*common, "--format", "cyclonedx"], folder / f"{role}.sbom.cdx.json", [(work, "/in")])

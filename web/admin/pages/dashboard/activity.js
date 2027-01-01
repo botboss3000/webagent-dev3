@@ -29,7 +29,7 @@ export async function readActivity(signal){
  if(data.agents){
   const agents=data.agents.agents;
   tiles.set('agents_panel',model([['Accessible agents',agents.length],...agents.slice(0,8).map(a=>[text(a.name),text(a.status)])],
-   'Agents available to your account'+(agents.length>8?' · showing first 8':''),'live',['Open agents','/app?tab=agents']));
+   'Agents available to your account'+(agents.length>8?' · showing first 8':''),'live',['Open agents','/agent/shared_default/dashboard']));
  }
  if(data.accounts){
   const accounts=data.accounts.accounts;
@@ -42,7 +42,7 @@ export async function readActivity(signal){
   const sessions=data.sessions.sessions;
   const scope='Your active sessions · '+sessions.length+' records'+(data.sessions.next_offset!=null?' · first page only (100 maximum)':'')+'. Missing provider usage is excluded.';
   tiles.set('sessions_monitor',model([['Sessions in this page',sessions.length],['Messages in this page',sessions.every(s=>numeric(s.message_count))?sessions.reduce((n,s)=>n+s.message_count,0):'Unavailable']],
-   scope,'live',['Open sessions','/app?tab=agents&agentScope=sessions&agentView=sessions']));
+   scope,'live',['Open sessions','/app#/sessions']));
   const reported=sessions.filter(s=>s.usage&&numeric(s.usage.input_tokens)&&numeric(s.usage.output_tokens)&&numeric(s.usage.reported_calls)&&numeric(s.usage.unreported_calls));
   const sum=key=>reported.reduce((n,s)=>n+(numeric(s.usage[key])?s.usage[key]:0),0);
   const incomplete=reported.length!==sessions.length||sum('unreported_calls')>0||data.sessions.next_offset!=null;

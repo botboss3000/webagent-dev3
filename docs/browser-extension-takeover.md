@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Browser Extension take-over and safety checks: take-over, failed loads, wait_for, hover, wheel, covers, the agent's bar, and whether a refused action started
-covers: web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/guard.js, web/browser-extension/guard.test.mjs, web/browser-extension/popup.*
+covers: web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/guard.js, web/browser-extension/guard.test.mjs, web/browser-extension/popup.*, web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js
 ---
 
 # Browser Extension take-over and safety checks
@@ -132,6 +132,34 @@ Overview, linking and versions: [browser-extension.md](browser-extension.md); th
   before anything happens. They return `changes` as
   a click does, with `tapped` or `pinched` and `scale`. In progress: the server admits them once
   Browser Control's release adds them to its actions.
+
+## Take over button, popup and the agent's bar (0.14.0)
+
+- Take over (0.14.0): the bar shows a Take over button while the agent works and Hand back while the
+  person has control; the extension's popup shows the same pair, with a line in plain words saying
+  what each shown button does. Only the person's own click on the bar counts (`isTrusted`), and the
+  popup's `take-over` message is accepted only from the popup page, as `hand-back` is. Both take the
+  same path as the person's own input (`setPaused`), so the action under way stops before its next
+  input: every real input in Chrome checks for a take-over right after its announcement, which on a
+  busy page may wait (a click between its move and its press; never between a press and its
+  release), and typing checks before every few characters. The next action is refused until hand-back,
+  also when the agent has no tab open yet. The bar lets clicks through to the page everywhere except
+  on its buttons (`pointer-events` only on them); at phone width or with a touch pointer its buttons
+  are at least 44 px high and the bar sits closer to the edge, and in the popup they stack full
+  width. Buttons have no native tap wash, a pressed state and a keyboard focus outline.
+  The bar makes way for the agent: it moves to the top edge when it would lie over the box about
+  to be used (`clear` in overlay.js), and back when the next one is under it there. That happens
+  before every hit test that decides where input lands, so the test sees the page and not the bar:
+  in `aim` (probe.js), in `pointInFrame` for a control in a same-process frame, and in `frameAt`
+  for every Chrome input point (a frame in another process aimed at by its box centre, a wheel or
+  pinch at the window's middle, and a pinch's whole finger path at once). A hit that is still the
+  bar's own (`ownOverlay`) is never read as the top page: the input is refused, naming the agent's
+  own bar. Right before the input the bar is asked again and must stay put; if it would move there,
+  nothing is sent. Its buttons are never switched off, so the person's click on them never reaches
+  the page. `scroll` gets the same frame check at the window's middle as a wheel without a ref
+  (0.14.0; before, a frame there got its wheel unchecked).
+  Firefox has no real pointer input (page events go straight to the element), so the bar is never
+  in its way.
 
 ## Whether a refused action started (0.15.0)
 

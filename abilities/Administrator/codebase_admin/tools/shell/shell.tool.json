@@ -24,9 +24,9 @@
     "additionalProperties": false
   },
   "effect": "write",
+  "record": "summary",
   "retention": {
-    "output": "log",
-    "tail_lines": 40
+        "tail_lines": 40
   },
   "repeat_guard": {
     "risk": "low"

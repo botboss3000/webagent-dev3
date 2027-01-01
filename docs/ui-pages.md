@@ -15,7 +15,7 @@ pages do not need to be read to learn these conventions.
 ## Routes
 
 The shell's hash router (`resolvePage` in `web/shell/shell.js`) names each page's module:
-`#/agents/new`, `#/agents/<id>/<page>`, `#/sessions`, `#/chat`, `#/wiki`, `#/account`,
+`#/agents/new`, `#/agents/<id>/<page>` (shown as `/agent/<name>/<page>`), `#/sessions`, `#/chat`, `#/wiki`, `#/account`,
 `#/notifications`, `#/plans` and `#/session-metrics` load the matching `web/pages/<id>/page.js`;
 `#/automations` loads the automation module's `page.js` from its asset route
 `/api/v3/modules/automation/assets/`; `#/admin/<id>` loads `web/admin/pages/<id>/page.js` for administrators and a "missing page" view
@@ -42,7 +42,7 @@ A hover text is a plain `title`; the shell shows every one in the shared tooltip
 Everything under `web/admin/` is served only to a signed-in administrator's own browser sign-in;
 anyone else, including a chat widget and the diagnostics (agent) browser, gets the same 404 as a
 missing file (`administrator_file` in `crates/modules/webapp/src/pages.rs`, checked first in
-`live_ui` in `crates/modules/webapp/host/ui_pages.rs`, so live UI editing is gated too). A public
+`live_preview_layer` in `crates/modules/webapp/host/ui_pages.rs`, so a live preview's files are gated too). A public
 page's administrator-only section goes in its own file there and is loaded with a dynamic
 `import()` only for administrators (example: `web/pages/notifications/notifications-page.js`
 imports `web/admin/notifications/alerts.js`). The administrator APIs keep their own role checks.

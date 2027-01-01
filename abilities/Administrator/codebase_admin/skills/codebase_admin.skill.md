@@ -26,8 +26,9 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   Editing a task never deploys; only an explicit finish builds, tests, deploys
   and promotes, and only when the user's request authorises release.
   A request to make, fix or write a change authorises its release unless the
-  user said draft only: finish it without asking again. An unreleased draft is
-  not a finished edit; never report it, or mark its step, as done.
+  user said draft only or asked to review it first (next section): finish it
+  without asking again. An unreleased draft is not a finished edit; never
+  report it, or mark its step, as done.
 - Live files (the `.json` and `.md` files listed in `/code/live-files.json`) are
   read by the running app and are edited in place; any other direct checkout
   edit changes nothing and shows up as drift.
@@ -42,6 +43,28 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   repeat an uncertain finish, deployment or external write.
 - File tools and commands reach only this session's workspace and the
   checkout's source; use the app's APIs for app data, never its databases.
+
+## When the user asks to review the draft first
+
+Only when the user asks ("let me see it first", "draft it for my review"); otherwise
+release as usual and do not offer a review.
+
+1. Write the whole draft in its broker task. Start no checks, no `finish` and no other
+   broker job, and do not use `then_release`.
+2. For a page change, look at it yourself with `browser_read` `navigate` and
+   `preview_task`, at phone and desktop width. If your browser cannot do that, say so.
+3. Tell the user it is ready and not checked or released yet: what changed, a link to each
+   changed page, and that they see it with **Live preview** switched on at the
+   [Builds page](/app?tab=builds), after reloading the page. Live preview shows page
+   changes only: for back-end parts, say what changes and that it can be tried only after
+   the release. A task with both starts unchecked there, so ask them to check it.
+4. Mark the step `blocked` with "waits for your review", ask with one `ask_user_form` `form`
+   panel (a choice of "Release it" or "Change something", and a text field for what to
+   change), and end your turn. Without the form the app reminds you to release the draft; if
+   you cannot show one, ask in your reply and do not act on that reminder. A form closed
+   without an answer is not a yes: start nothing and say the draft waits for their word.
+   Change the same task and repeat until they agree.
+5. Their "release" covers the checks, the audit and the release: run them without asking again.
 
 ## Standing rules
 
@@ -80,8 +103,8 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   file). An optional flat `covers:` key lists the code paths a doc describes
   (comma-separated globs, `*` crosses `/`). Give every page about current code one, limited to the
   files whose change could make it wrong. The pre-build auditor is shown the pages covering a change
-  and sends back a release that makes one false (`docs/build-audit.md` "Docs check before a
-  release"): correct the page in the same task, or record a decision naming the task that releases
+  and names a page the release makes false; that never holds the release, it becomes an issue once the release is live
+  (`docs/build-audit.md` "Docs check before a release"). Correct the page in the same task, or record a decision naming the task that releases
   it. When a change edits a doc, update its front matter in the same patch.
 - A docs page says what a feature does, why, its limits and, in a last section "Where the code is",
   one bullet per file with its path and function names. Leave out line numbers, pasted code beyond a
@@ -91,7 +114,7 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   once, in plain short sentences, and cut outdated or repeated text where you edit. Aim to stay under
   30 KB (about 7,500 tokens); split a larger page by topic. After a release the build auditor may
   send you small docs corrections with issue numbers: make them in one docs-only release, then close
-  the issues (`docs/build-audit.md` "Small docs corrections"). New
+  the issues (`docs/build-audit/records.md` "Small docs corrections"). New
   bugs, improvements and friction go to the Issue tracker (`issue_write`, skill
   `issue_reporting`), not to new files under `docs/improvements/`. That folder is a
   legacy backlog the tracker replaced; when a task moves one of its topics into the

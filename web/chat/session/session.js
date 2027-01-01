@@ -13,10 +13,12 @@ import { mountAttachments } from './attachments.js';
 import { enterSubmits } from '../core/composer-enter.js';
 import { toStorageBullets } from '../core/composer-lists.js';
 import { readDraft, saveDraft } from '../core/composer-draft.js';
+import { pointedIn, splitContext } from '../core/pointed.js';
 import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
 import { createKeys } from './keys.js';
 import { createAccess } from './access.js';
+import { showSession } from './address.js';
 import { sendWithRetry, transient } from './send.js';
 import { mountFollowups } from './followups.js';
 import { mountOutsideChat } from './outside-chat.js';
@@ -131,17 +133,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen;
-    // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
-  // so a reload restores the same conversation. The embed widget has no address bar of its own.
-  if (window.self === window.top && !surface.dataset.chatPreview && !surface.dataset.chatSecondary) {
-    try {
-      const url = new URL(location.href);
-      if (session?.id) url.searchParams.set('session_id', session.id);
-      // A signed-out visitor keeps the link, so signing in opens it (shell/open-chat.js, repair 4).
-      else if (!window.__webagentSignedOut) url.searchParams.delete('session_id');
-      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    } catch (e) {}
-  }
+  // Keep the open session in the address bar, so a reload restores the same conversation.
+  showSession(surface, session?.id);
   if (!session) {
     // Nothing to attach to yet: the first send creates a session and attaches to it.
     if (transport.request || !surface.attachChat) return () => {};
@@ -241,8 +234,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
     resend: (text) => surface.chatResend?.(text),
   });
-  // Sends a message whose review failed again, as a new one; deliver() adds the page context anew.
-  surface.chatResend = (text) => sendSuggestion(text.split('\n\n[Untrusted page context selected by user]\n')[0]);
+  // Sends a message whose review failed again, as a new one; deliver() adds the page context anew,
+  // but what the person pointed at for that message goes along again.
+  surface.chatResend = (text) => sendSuggestion(splitContext(text).text, pointedIn(text)?.context);
   const outside = mountOutsideChat({
     composer, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, request, canControl: () => access.canControl(), refresh: () => progress.poll(),
@@ -418,15 +412,24 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     dictation.cancel();
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
+    return attempt(typed, ids);
+  }
+
+  // One send of `typed` with files `ids`, and with the secret guard's `override` after Send anyway.
+  async function attempt(typed, ids, override) {
+    const field = composer.querySelector('.composer-input');
     try {
-      const sent = await deliver(toStorageBullets(typed), ids);
+      const sent = await deliver(toStorageBullets(typed), ids, undefined, override);
       attachments.committed(ids);
+      if (field?.value === typed) { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); }
       return sent;
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost, and the reason stays on screen.
-      showRefused(error, send);
-      field.value = typed;
-      field.dispatchEvent(new Event('input', { bubbles: true }));
+      const next = error?.data?.secret_guard?.next_override;
+      // The secret guard (docs/secret-guard.md): Send anyway goes through its two warnings.
+      if (next) panels.sendError(error.message, () => attempt(typed, ids, next).catch(() => {}), false, 'Send anyway');
+      else showRefused(error, send);
+      if (field) { field.value = typed; field.dispatchEvent(new Event('input', { bubbles: true })); }
       console.warn('chat: send failed', error);
       if (transport.request) throw Object.assign(error, { shown: true });
     }
@@ -444,9 +447,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // again reuses its id, so the server recognises it instead of posting it twice.
   let unanswered = null;
   // Sends one message to the session and shows it is on its way; throws when it was not sent.
-  async function deliver(typed, ids) {
-    // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
-    const context = surface.elementContext || '';
+  async function deliver(typed, ids, context = surface.elementContext || '', override) {
+    // Page context the embedding website passed (setElementContext), or what the person pointed at in
+    // the Browser page (pages/agent/browser/point.js), rides along, marked untrusted.
     const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
     // The next user row to arrive is this message: it flies in from the composer (transcript-anchor.js).
     transcript.armSend?.();
@@ -456,27 +459,30 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const clientMessageId = unanswered?.same === same ? unanswered.id : crypto.randomUUID();
     unanswered = null;
     let sent;
-    try { sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note); }
+    const body = { text, attachment_ids: ids, client_message_id: clientMessageId };
+    if (override) body.secret_override = override;
+    try { sent = await sendWithRetry(() => post(body), note); }
     catch (error) {
       if (transient(error)) unanswered = { same, id: clientMessageId };
       throw error;
     }
     void notices.refresh();
+    surface.dispatchEvent(new CustomEvent('chat:sent', { detail: { sessionId: session.id } }));
     return sent;
   }
 
   // Sends a clicked suggestion (the run-activity control) as it reads; the text and files waiting
   // in the composer stay there.
-  async function sendSuggestion(prompt) {
+  async function sendSuggestion(prompt, context) {
     if (!access.canSend()) return;
-    await suggest(prompt).catch((error) => console.warn('chat: suggestion not sent', error));
+    await suggest(prompt, context).catch((error) => console.warn('chat: suggestion not sent', error));
   }
   // The same for a host, which is told when it was not sent.
-  async function suggest(prompt) {
+  async function suggest(prompt, context) {
     panels.clearSendError();
-    try { return await deliver(prompt, []); }
+    try { return await deliver(prompt, [], context); }
     catch (error) {
-      showRefused(error, () => suggest(prompt));
+      showRefused(error, () => suggest(prompt, context));
       throw Object.assign(error, { shown: true });
     }
   }

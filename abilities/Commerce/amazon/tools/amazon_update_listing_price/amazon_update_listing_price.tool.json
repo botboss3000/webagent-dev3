@@ -8,5 +8,5 @@
     "additionalProperties": false
   },
   "effect": "write",
-  "critical": true
+  "record": "ledger_guarded"
 }

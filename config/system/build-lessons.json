@@ -6,9 +6,12 @@
       "id": "setting-needs-description",
       "hint": "Added a live config file or value? Describe each value in the owner's .settings.json, or give the file an owner or excluded_files reason in settings-catalog.json. Removed a file? Remove its entry. Run check=test test_filter=catalog.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "config/*/*.json"
+      ],
       "tests": [
         "every_live_setting_is_described_or_excluded_with_a_reason",
         "every_excluded_file_is_still_a_live_file"
@@ -30,9 +33,13 @@
       "id": "catalog-shape-matches-live",
       "hint": "Catalog load error? A settings descriptor or settings-catalog entry needs a known type and valid shape, required examples, and pointers that exist in the live file; fix the file and cause named in the error.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "config/*/*.settings.json",
+        "config/configuration/settings-catalog.json"
+      ],
       "tests": [
         "checkout_catalog_loads_with_unique_valid_settings"
       ],
@@ -54,9 +61,15 @@
       "id": "route-needs-row",
       "hint": "Added a route? Add its row to ROUTES in src/api/credential_routes.rs naming which credential kinds may call it. Routes in a new file? Also list that file under MOUNTS in credential_routes_tests.rs. The error names what is missing.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "crates/modules/*/host/api.rs",
+        "crates/modules/*/host/api/*.rs",
+        "src/api/credential_routes.rs",
+        "src/api/mod.rs"
+      ],
       "tests": [
         "api::credential_routes::tests::every_route_is_classified"
       ],
@@ -77,9 +90,15 @@
       "id": "route-guard-table",
       "hint": "Added or changed a signed-in route? Regenerate src/api/route_guard_table.rs so its signed-in route list matches ROUTES; the error lists the routes out of step.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "crates/modules/*/host/api.rs",
+        "crates/modules/*/host/api/*.rs",
+        "src/api/credential_routes.rs",
+        "src/api/mod.rs"
+      ],
       "tests": [
         "api::credential_routes::tests::route_guard_list_matches_signed_in_routes"
       ],
@@ -99,9 +118,13 @@
       "id": "cargo-lock-update",
       "hint": "Changed a Cargo.toml? Update Cargo.lock to match: add the new dependency to that crate's [[package]] block and add any new workspace crate. Builds run cargo --locked.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "Cargo.toml",
+        "crates/**/Cargo.toml"
+      ],
       "tests": [],
       "errors": [
         "cannot update the lock file /build/Cargo.lock because --locked was passed"
@@ -122,9 +145,12 @@
       "id": "component-gallery-manifest",
       "hint": "Added or moved a folder under web/components? Add its entry to the manifest in web/components/components.js; the gallery test compares folders on disk with that manifest.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "web/components/**"
+      ],
       "tests": [
         "the gallery lists exactly the component folders on disk"
       ],
@@ -242,9 +268,12 @@
       "id": "page-test-files",
       "hint": "Page tests see only web/ and brand/; config/, abilities/ and crates/ are not in their copy. Put the values the test needs in the test itself instead of reading those files.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "web/**/*.browser.test.*"
+      ],
       "tests": [],
       "errors": [
         "no such file or directory, open '/candidate/",
@@ -267,9 +296,13 @@
       "id": "widget-route-count",
       "hint": "Added or removed a route website visitors may call? This test counts them (src/api/embed.rs). Change the count only if visitors are meant to reach the route; otherwise take the widget off its row in ROUTES.",
       "moments": [
+        "edit",
         "failure"
       ],
-      "paths": [],
+      "paths": [
+        "src/api/credential_routes.rs",
+        "src/api/embed.rs"
+      ],
       "tests": [
         "widget_credentials_reach_only_allowlisted_routes"
       ],
@@ -394,7 +427,7 @@
     },
     {
       "id": "default-change-search-tests",
-      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Before any check, search tests and the build agents' setup for what they assume is on or off: tool lists and counted model steps break.",
+      "hint": "Changed which abilities start on (default_policy, DEFAULT_OFF)? Existing agents pick it up, the Steward and Build Auditor too: list an ability they must not have in abilities_off, crates/modules/agents/src/build_agents.json. Search tests.",
       "moments": [
         "edit",
         "failure"
@@ -411,7 +444,9 @@
       "errors": [],
       "evidence": [
         "job:fa55ace7",
-        "job:6c1338ff"
+        "job:6c1338ff",
+        "job:db30fb1c",
+        "job:6dc8d9dd"
       ],
       "state": "active",
       "approved_by": "user",
@@ -485,7 +520,7 @@
     },
     {
       "id": "browser-page-kept-state",
-      "hint": "Changing what the Browser page keeps or opens? Test: second window, leave and come back, then reload, leave mid-load, failed start then Try again or Clear, and Clear while starting.",
+      "hint": "Changing what the Browser page keeps or opens? Test: two windows open that both change it, leave and come back, then reload, leave mid-load, failed start then Try again or Clear, and Clear while starting.",
       "moments": [
         "edit"
       ],
@@ -497,8 +532,9 @@
       "tests": [],
       "errors": [],
       "evidence": [
+        "job:59a0e399",
         "job:64debff9",
-        "job:59a0e399"
+        "job:d08b2573"
       ],
       "state": "active",
       "approved_by": "webagent-server-94",
@@ -539,10 +575,11 @@
       "evidence": [
         "job:9297af22"
       ],
-      "state": "active",
+      "state": "retired",
       "approved_by": "Shelf repairs",
       "approved_at": "2026-12-31",
-      "review_after": "2027-01-30"
+      "review_after": "2027-01-30",
+      "retired_reason": "The compiler already names each place that misses the new field."
     },
     {
       "id": "guest-access-own-agent",
@@ -568,7 +605,7 @@
     },
     {
       "id": "shelf-runs-in-three-places",
-      "hint": "Adding a control or action to the chat shelf? The same file also runs in the app's corner chat and in website widgets, where `request` is not the app's `api`. Decide for each place whether it belongs there, and test it there.",
+      "hint": "Adding a control, label or swipe to the chat shelf? The same file runs in the app's corner chat and in website widgets, where `request` is not the app's `api`: test each. Then run every test in web/chat/session/; several share its words.",
       "moments": [
         "edit"
       ],
@@ -579,7 +616,8 @@
       "tests": [],
       "errors": [],
       "evidence": [
-        "job:20ff9678"
+        "job:20ff9678",
+        "job:12dd02d5-a3d7-46f4-833a-3e8d67eb438f"
       ],
       "state": "active",
       "approved_by": "Shelf repairs",
@@ -626,6 +664,721 @@
       "approved_by": "Config-driven providers",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
+    },
+    {
+      "id": "new-broker-module-guard",
+      "hint": "New build-service/*.py file? List it in install.py INSTALLED_MODULES and load it with try: m = sibling(\"x\") / except FileNotFoundError; the install trial refuses other guards. Try lifecycle.startup_check with the old install.py first.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "build-service/install.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "task:live-preview-broker",
+        "commit:29dc99993"
+      ],
+      "state": "active",
+      "approved_by": "Live preview build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "app-file-test-skip-class",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_build_audit*.py"
+      ],
+      "errors": [
+        "belongs in GATE_WHOLE_TREE"
+      ],
+      "hint": "A Python test that reads abilities/ or other app files and imports a broker module fails the broker's first, small test run. Skip the class when the folder is absent (see test_build_audit_dispute_app.py), then run check=python_test gate.",
+      "evidence": [
+        "job:bd5f9848",
+        "task:known-issues-rules"
+      ],
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30",
+      "state": "active"
+    },
+    {
+      "id": "root-readme-full-build",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "README.md"
+      ],
+      "hint": "Changing the root README.md makes the release a full app build. Leave it out of a docs, ability or broker release, and correct it in the next app release that builds anyway.",
+      "evidence": [
+        "job:6f32fbad",
+        "task:broker-docs-current"
+      ],
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30",
+      "state": "active"
+    },
+    {
+      "id": "app-link-own-address",
+      "hint": "Making a link to the app on the server? public_origin() is wrong in the installed desktop and Android app, which runs at its own address. Use the Origin of the page's request when it matches Host, else public_origin().",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/host/browser.rs",
+        "crates/modules/browser/src/page.rs",
+        "crates/modules/browser/relay/src/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:d0260bc6"
+      ],
+      "state": "active",
+      "approved_by": "webagent-server-94",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "embed-sign-in-waits",
+      "hint": "Changing how the website chat signs a visitor in? connected() makes requests itself, so a wait inside request() can wait for itself. Test a saved sign-in that cannot be renewed, and Send pressed twice while the guest sign-in runs.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/embed/embed-app.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:cf17dc63",
+        "job:3e7b2877"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "count-sessions-by-id",
+      "hint": "Counting or comparing sessions or users in the broker? Use session_identity (chat id), not the title: titles change. Store the id with the record, because the broker forgets finished tasks after about a week.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "build-service/lessons.py",
+        "build-service/audit.py",
+        "build-service/scheduler.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "audit:hint-answers sent back twice, 2026-12-31",
+        "job:2adbf892-db1e-4f50-b754-c04adddd8ac7"
+      ],
+      "state": "active",
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "site-list-spellings",
+      "hint": "Changing how allowed or blocked sites are matched? Test each spelling on the page, the server and the worker: other letters (xn--), capitals, a dot at the end, wide dots, underscores, subdomains, and a list of over 200 entries.",
+      "paths": [
+        "crates/modules/browser/src/lib.rs",
+        "crates/modules/browser/src/page.rs",
+        "crates/modules/browser/relay/src/sites.rs",
+        "crates/modules/worker/src/browser/rules.rs",
+        "web/pages/agent/browser/sites.js",
+        "web/browser-extension/guard.js"
+      ],
+      "evidence": [
+        "job:c6ad9efd",
+        "job:0a75bdee",
+        "issue:842"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser settings build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "action-panel-node-sandbox",
+      "hint": "Changing chat-action-panel.js? Run node web/chat/core/chat-action-panel.test.cjs: its sandbox has only the browser globals it lists, so a new one such as CustomEvent must be added there. 72 page test files rerun too, so change it once.",
+      "paths": [
+        "web/chat/core/chat-action-panel.js"
+      ],
+      "evidence": [
+        "job:c6a8e918",
+        "job:4ddfa103"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser settings build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-scoped-store",
+      "hint": "Reading or saving an agent's levels or records? Use the agent-scoped calls (CapabilityStore capability_levels/save_capability_level, or store.for_agent(id)), not store.access_repository(): it fails with Agent storage scope mismatch.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "Agent storage scope mismatch"
+      ],
+      "evidence": [
+        "job:c9e7b3bc"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "press-after-slide",
+      "hint": "A shelf or popover test that presses by coordinates must wait until the control stands still and is reachable; a press during the slide lands beside it. Popovers get is-open one frame late. See press() in shelf-groups.browser.test.mjs.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/chat/session/*.browser.test.mjs",
+        "web/components/popover/*.browser.test.mjs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:112c2246-76e2-493e-bf75-c1454d187f0f"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "messages-are-focusable",
+      "hint": "Changing how presses or highlights work across the page? Chat messages carry tabindex, so a [tabindex] match also catches their text. Test a drag and a click over an element with tabindex, the drawn scrollbar, and Ctrl+click.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/components/highlight-release/**",
+        "web/components/press/**"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:d706d2c7-925b-4f00-bd18-99f3e2df4f34"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "hidden-transcript-errors",
+      "hint": "Showing a chat with its messages hidden? showStatus and showNotice then show nowhere. Say each failure elsewhere and keep the words: refused before the new chat exists, made but not opened, existing chat not opened, connection lost on Send.",
+      "paths": [
+        "web/pages/agent/browser/point.js",
+        "web/chat/browser/*",
+        "web/chat/session/new-session.js"
+      ],
+      "evidence": [
+        "job:4f95e385",
+        "job:39a5af22"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser point and comment build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "form-elements-no-image",
+      "hint": "Reading a form's controls in the extension? form.elements leaves out <input type=image>, which can be the default button. Read them from the page in order: root.querySelectorAll('button,input') filtered by c.form === form.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/describe.js",
+        "web/browser-extension/page.js",
+        "web/browser-extension/guard.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:8b539ffe"
+      ],
+      "state": "active",
+      "approved_by": "Browser merge A - extension",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "removed-bridge-saved-routes",
+      "hint": "Removed or renamed a bridge provider? Paired computers still have it in routes.json: both parse_routes on the server and validate_routes in the bridge program must ignore that route, or every other bridge there stops.",
+      "paths": [
+        "crates/modules/models/src/provider.rs"
+      ],
+      "evidence": [
+        "job:855e92d0"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "bridge-process-start-thread",
+      "hint": "Keeping a bridge harness process running between calls? Start it from a thread that lives as long as it does: each call has its own thread, and bubblewrap's --die-with-parent kills the process when the starting thread ends.",
+      "paths": [
+        "tools/harness-bridge/harness-bridge.py"
+      ],
+      "evidence": [
+        "job:bc87a41c"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "builds-redraw-place",
+      "hint": "Changing how the Builds page redraws? A redraw that comes on its own uses redraw(), not render(), or it eats a press. Read or set sizes and scroll only after the last list.append, or a scrolled-down reader jumps up. Test with an open card.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/admin/pages/builds/builds.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:33ba8943-13b5-4d79-af7d-31310fce0dc7",
+        "job:c154d349-8b6a-414d-b896-08735abc1272"
+      ],
+      "state": "active",
+      "approved_by": "Rust build performance optimization",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-text-masked",
+      "hint": "New way for the agent's own text to reach the chat (a tool argument, live or published message)? It must pass output.rs mask_secrets first. List every writer of assistant rows in chat (publication.rs, repository.rs) and check each.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/engine/src/output.rs",
+        "crates/modules/storage/host/src/publication.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:452d444f"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "chat-inside-a-chat",
+      "hint": "One chat inside another chat's element? Its bubbling events reach the outer chat too: chat:* events, paste, dragover, drop. Stop them at the inner host, and test that a file attached in the inner box is not also attached outside.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/point.js",
+        "web/chat/browser/*",
+        "web/chat/session/attachments.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:39f345f5",
+        "job:f0cec0d3"
+      ],
+      "state": "active",
+      "approved_by": "Browser in chat card build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "ext-frame-documents",
+      "hint": "Firefox's page.js reaches into same-origin frames from the top window: instanceof Document/Element is false for their nodes. Test by nodeType through Node.prototype, and add a page test with the form in a srcdoc frame.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/describe.js",
+        "web/browser-extension/page.js",
+        "web/browser-extension/probe.js",
+        "web/browser-extension/testing.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:9292eb00"
+      ],
+      "state": "active",
+      "approved_by": "Browser merge A - extension",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "landing-motion-repro",
+      "hint": "Landing page: slow frames switch the page to its no-turning mode, so a slowed-down repro proves nothing until you pin newAct() to level 3 in a throwaway copy. A test for a fix must fail there with the fix removed.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/landing/*.browser.test.mjs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:2a994616",
+        "job:3e63aa17"
+      ],
+      "state": "active",
+      "approved_by": "App store controls",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "send-message-app-callers",
+      "hint": "Adding a check to send_message? The app sends its own messages this way too (auditor and Steward launches, notes to builders). List every caller first; app-written text belongs in send_app_message, or audits stop starting.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/chat/host/api/message_admission.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:1a5d6db9",
+        "job:ff384ed1"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R1 ladder+credentials+guard",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "ext-core-module-names",
+      "hint": "core.js is a module with many top-level names (labels, session, sleep…). Check a new top-level name with grep first, and check the file as a module (copy to .mjs, node --check): plain node --check misses a repeated const.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/core.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:039ffe88"
+      ],
+      "state": "active",
+      "approved_by": "Browser merge A - extension",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "app-state-extractor",
+      "hint": "Writing a route handler? Take State from webagent_app_state, not axum::extract::State: a test over all sources refuses axum's. Filtered checks miss it; add handlers_use_the_app_state_request_extractor to the filter.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "crates/modules/*/relay/src/*.rs",
+        "crates/modules/*/host/*.rs",
+        "src/api/*.rs"
+      ],
+      "tests": [
+        "handlers_use_the_app_state_request_extractor"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:dcf660d6"
+      ],
+      "state": "active",
+      "approved_by": "Browser in widget build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "read-tool-no-ledger",
+      "hint": "A read tool can't use record ledger or ledger_guarded. A tool whose action changes something (such as opening a credential box) is effect write, task exempt, like cf_account. Check: check=test test_filter=shipped_tool_definitions_all_load.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "abilities/*/*/tools/*/*.tool.json"
+      ],
+      "tests": [
+        "shipped_tool_definitions_all_load"
+      ],
+      "errors": [
+        "A read tool cannot use the action ledger"
+      ],
+      "evidence": [
+        "job:f22caa43"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "new-tool-joined-review",
+      "hint": "New tool? Add it to REVIEWED in src/runtime_tests/shared_context_tests.rs once you know it reaches nothing a joined person may not see; otherwise to EARLIER_PART_TOOLS or OWNER_ONLY_TOOLS in crates/modules/access/src/authority.rs.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "abilities/*/*/tools/*/*.tool.json",
+        "abilities/*/*/plugin.json"
+      ],
+      "tests": [
+        "every_tool_is_reviewed_for_people_who_joined"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:6dc8d9dd"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "new-plugin-stable-link",
+      "hint": "New Core or Web plugin? Link it into stable builds like web_search: optional dependency and stable-abilities in Cargo.toml, Cargo.lock, a run arm and a Linked Host impl in crates/modules/extensions/host/plugins.rs. Check compile:core.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "abilities/Core/*/plugin.json",
+        "abilities/Web/*/plugin.json"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:9682d377"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "plugin-tests-in-plugin-check",
+      "hint": "An ability plugin's tests run only in check=plugin; a test:<name> part finds 0 tests and fails. A refusal before any change must start with \"invalid_arguments: \", or the engine drops its reason and reports an unknown outcome: assert that.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "abilities/*/*/plugin/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:41c96625",
+        "job:bbf24770",
+        "audit:aud-4a27403473f54839"
+      ],
+      "state": "active",
+      "approved_by": "Widget plan R2 widget control+journeys",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "agent-page-address-shown-page",
+      "hint": "Changing app addresses? One without # doesn't say which page shows: at computer width a chat's address shows All sessions, which an agent's signed-in browser may not read. Test it at both widths, also with shared_default's own chats.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/shell/agent-address.js",
+        "web/shell/legacy-url.js",
+        "web/chat/session/address.js",
+        "crates/modules/worker/src/browser/rules.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:c8877e35",
+        "job:a4d5420d"
+      ],
+      "state": "active",
+      "approved_by": "API messaging callback",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "landing-press-measured",
+      "hint": "Landing page demos: locator.click() on a busy page scrolls it to another demo, then times out. Wait until the button rests and is on top, then page.mouse.click() at its measured middle (see press() in landing.browser.test.mjs).",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/landing/*.browser.test.mjs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "issue 865",
+        "job:2a02435c"
+      ],
+      "state": "active",
+      "approved_by": "Shared conversation feature review",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "relay-limits-count-stored-size",
+      "hint": "Keeping text a visitor sent (a host name, a chat list) in memory? Limit its size exactly as it is stored, before trimming, and store nothing for a refused request. Test 100,000 dots at the end of a name and a very long list.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/relay/src/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:bc5935b6",
+        "job:2b011d31"
+      ],
+      "state": "active",
+      "approved_by": "Browser for visitors build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30"
+    },
+    {
+      "id": "browser-call-waits",
+      "hint": "Letting a browser call wait and run again? Fix its tab, the message's time and the last press before the wait. Test: the person closes that tab, presses elsewhere, wrote just before stepping in, and has a second window.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/agent-link.js",
+        "web/pages/agent/browser/control.js"
+      ],
+      "evidence": [
+        "job:645aa959",
+        "job:2b4bcddf"
+      ],
+      "state": "active",
+      "approved_by": "Browser controls build",
+      "approved_at": "2026-12-31",
+      "review_after": "2027-01-30",
+      "tests": [],
+      "errors": []
+    },
+    {
+      "id": "broker-test-no-temp-program",
+      "hint": "A broker test must not write a program to a temp folder and start it: the test container forbids that, though it works locally. Patch subprocess.Popen to run [\"sh\", \"-c\", script] instead. Run check python_test gate before the install.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "tests/test_build_*.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:ef794b41",
+        "job:35b6ec7c"
+      ],
+      "state": "active",
+      "approved_by": "API messaging callback",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "job-built-twice-real-executor",
+      "hint": "A release can start 2 or 3 times under one job id; execution/<job id> and its image receipts stay. FakeRunner.build never runs the executor: test a second and third start with Executor.engine and the earlier build's files on disk.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_waiting_reasons.py"
+      ],
+      "tests": [],
+      "errors": [
+        "Artifact source changed",
+        "Retained compiler receipt unavailable"
+      ],
+      "evidence": [
+        "job:73c10363",
+        "job:468e499a",
+        "task:parked-release-restart"
+      ],
+      "state": "active",
+      "approved_by": "Broker restart fixes",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "touchpad-steps-in-one-go",
+      "hint": "Testing a touchpad swipe on the shelf? Dispatch all its wheel events in one evaluate call: a pause over 120 ms ends the gesture, and a busy server makes such pauses between mouse.wheel calls. See gesture() in shelf-groups.browser.test.mjs.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "web/chat/session/*.browser.test.mjs"
+      ],
+      "tests": [
+        "web/chat/session/shelf-groups.browser.test.mjs"
+      ],
+      "errors": [],
+      "evidence": [
+        "job:949ec68c-0b81-4b0d-bc93-9cf5682b329e"
+      ],
+      "state": "active",
+      "approved_by": "Shelf repairs",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }

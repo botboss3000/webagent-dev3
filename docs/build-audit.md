@@ -19,13 +19,15 @@ Two pages hold the rest:
 
 ## Parked releases
 
-A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park: a hot release stays queued until the verdict (`_audit_queue_wait`), and one that starts undecided waits in place until `audit_minutes` after its finish. The auditor of a page or ability release starts at finish (see "When the auditor starts and ends"), so a queued one usually has its verdict before its turn.
+A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park: a hot release stays queued until the verdict (`_audit_queue_wait`), and one that starts undecided waits in place until `audit_minutes` after its finish, or until its auditor's extra time ends. The auditor of a page or ability release starts at finish (see "When the auditor starts and ends"), so a queued one usually has its verdict before its turn.
 
-`_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release. On unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it, and changed inputs go back to the auditor while the release parks again. A rebase that would change compiled inputs drops the parked build (`rebuild_on_resume`) and the release rebuilds. A parked release with a question for the user returns to the queue at once and builds again after the answer. A sent-back release resumes without a new audit, and its gate ends it with its findings. A rebased resume compares the task's own files, live files included, so only a rebase that changes the task's own change runs the auditor again. Parked releases survive a broker restart.
+`_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`, but not while a broker install drains: the release stays parked until the drain ends. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release. On unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it, and changed inputs go back to the auditor while the release parks again. A rebase that would change compiled inputs puts the release back in the queue (`rebuild_on_resume`) and it builds again on current source ("Building again" below). A sent-back release resumes without a new audit, and its gate ends it with its findings. A rebased resume compares the task's own files, live files included, so only a rebase that changes the task's own change runs the auditor again. Parked releases survive a broker restart.
 
-`audit_minutes` (5–60) in `config/system/build-limits.json` is the audit's one time limit, read live (`build_limit_seconds` in `build-service/host.py`): how long a release may stay parked, how long a release that cannot park waits for the audit, and every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it). Without that file or value it is `scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`), which also is how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`).
+`audit_minutes` (5–60) in `config/system/build-limits.json` is the audit's time limit (an auditor that still works then gets extra time once: `docs/build-audit/send-backs.md` "Extra time"), read live (`build_limit_seconds` in `build-service/host.py`): how long a release may stay parked, how long a release that cannot park waits for the audit, and every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it). Without that file or value it is `scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`), which also is how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`).
 
-A release parked for a question to the user does not fail at its deadline: it returns to its place in the queue, waits there without a time limit (`_audit_queue_wait`), and builds again after the answer. Any other release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page shows a parked release as a yellow chip in its own lane, with a card (`web/admin/pages/builds/parked.js`). It reads the dashboard's `parked` list (`_parked_views`), counts each down to its deadline against the broker's clock (`now`), and offers +5 min through `POST /api/v3/admin/builds/{job_id}/extend-park` until the 60-minute limit.
+A release parked for a question to the user does not fail at its deadline: it returns to its place in the queue at once, waits there without a time limit (`_audit_queue_wait`), and builds again after the answer. Any other release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page shows a parked release as a yellow chip in its own lane, with a card (`web/admin/pages/builds/parked.js`). It reads the dashboard's `parked` list (`_parked_views`), counts each down to its deadline against the broker's clock (`now`), and offers +5 min through `POST /api/v3/admin/builds/{job_id}/extend-park` until the 60-minute limit.
+
+**Building again.** A release that builds again under its own job, after a question to the user or after compiled source moved, uses a new release folder (`release-<digest>`) when the source differs from its first one. Its earlier build's `execution/<job id>` folder is removed first (`build_leftovers`), unless its images were already built from that source. It builds alone, never in a merged build. Before the audit gate, `_audit_rebuilt` compares the release's own change with the one the audit judged: the same change keeps its verdict or the user's answer, a different one is audited again.
 
 ### Unattended and Permanently parked tasks
 
@@ -39,7 +41,7 @@ None of these apply while the task, or its owning session, has an approval card 
 
 Both states free every claim the task holds and keep its build, and its files until 7 days without work (`build-service/README.md` "Stale tasks"); the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page: Not built. Tests: `tests/test_builder_state.py`.
 
-Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
+Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout) and `tests/test_waiting_reasons.py` (drain, building again).
 
 ## Unassigned stages
 
@@ -71,8 +73,8 @@ Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
 ## Roles
 
 - **Builder**: the user's session agent. It snapshots the raw request and task list. After a pre-build revise its failed release names the
-  auditor's findings and required changes; otherwise it sees the outcome, the amended
-  intent record and the criteria being held.
+  auditor's findings and required changes; otherwise it sees the outcome
+  and the criteria being held.
 - **Build Auditor**: the built-in agent `build_auditor` ([build-audit-modes.md](build-audit-modes.md)) with the `prebuild_audit` ability on a frontier
   model, in the mode each launch names: `prebuild` validates the frozen intent and the change
   against the user's raw request (the raw request wins), `dispute` checks contested findings,
@@ -94,14 +96,15 @@ Deterministic path rules choose the starting tier in the broker reservation scop
 - **normal**: every other path.
 
 A change touching any high path starts high, even when it also touches low paths. Every
-decision records its reasons and files. The pre-build auditor may raise the tier and must
-give a reason; lowering is refused.
+decision records its reasons and files. A task's tier only ever goes up between its
+check and its finish (`finish_after_check`). The store can also take a raise with a reason from an auditor
+(`raise_tier`), but no auditor tool calls it yet.
 
 ## Pipeline and verdicts
 
 Build work starts only after intent v1 is frozen. No deploy or promotion stage may run before a
 pre-build `pass`.
-Stopping the job before deploy cancels it; a `revise` ends it too (see below), and the
+A `stop` cancels the job; a `revise` ends it too (see below), and the
 fixed release compiles from the warm folder a finished compile left.
 
 ### When the auditor starts and ends
@@ -114,10 +117,12 @@ fixed release compiles from the warm folder a finished compile left.
   "When the audit runs".
 - **A queued release whose change already compiled** (its check evidence, or an earlier job on the same inputs) starts
   its auditor while it waits, in early mode (`_audit_start_proven`).
-- **A full check before the finish** may start the audit in early mode (`_audit_check_start`) when the user's request is
+- **A full check before the finish** (`audit_timing.audit_checks`, on by default) may start the audit in early mode (`_audit_check_start`) when the user's request is
   known: a local operator stored it, or the app sent it with the check, which today it does only for a check with
   `then_release`; any other in-app check leaves the audit to the finish. The finish keeps the auditor and its
   verdict while the change is the same; an edit ends an auditor that has not decided.
+- **A fast release** (`scheduler.fast_lane`, off by default) is audited before it builds: it waits in the queue without a
+  build slot while other releases pass it (`build-service/README.md` "Fast releases").
 - **Releases waiting together** in the queue may share one merged build, which takes only passed ones, so theirs
   start there (`_audit_start_for_merge`).
 - **Page and ability releases** start theirs at finish: their tests run under the publication lock, where waiting for an
@@ -143,7 +148,7 @@ and a same-lines conflict fails the job. A resumed parked release whose rebase c
 inputs goes back to the pre-build auditor (see "Parked releases").
 
 The pre-build stage asks
-the user at the third send-back instead (see "Revise verdicts, repeat audits and ask cards"). A builder may
+the user at the third send-back (see "Revise verdicts, repeat audits and ask cards"). A builder may
 dispute numbered findings of a pre-build send-back once (see "Disputes").
 
 Auditor timeouts: low and normal tier releases go on, recorded as an unclear criterion and
@@ -203,8 +208,8 @@ kept failing for two minutes (`LATER_FOR`), with the failing step and its status
 error's text. A failed poll (the broker unreachable) tries no launch, so it clears both clocks
 (`forget_streaks_after`). When the report itself fails, the next one comes two minutes later. A 409 (chat limit, changed revision) clears that clock and is never reported; a
 started chat, or a launch the broker no longer lists, clears it too. `deploy_gate`
-holds deployment until the pre-build verdict is `pass`, lets `revise` reuse the running
-compile and cancels the job on `stop`. Auditor sessions run read/run only. Successful `prebuild_audit_verdict` and
+holds deployment until the pre-build verdict is `pass`, ends the release with its findings on
+`revise` and cancels the job on `stop`. Auditor sessions run read/run only. Successful `prebuild_audit_verdict` and
 `prebuild_audit_dispute_result` tool results are forwarded to the broker by
 `src/ability_plugins.rs`, which records the verdict, finishes the launch and records
 the shadow controls. Launches time out by tier policy: `low` and `normal`
@@ -220,7 +225,7 @@ message, launch queue, deploy gate and the host `v3_build_audit` actions).
 - The deploy gate waits for the verdict instead of failing the job. A built release
   parks while it waits, and a release that cannot park polls every 10 seconds
   (`AUDIT_HOLD_POLL_SECONDS`) with a "Waiting for the build audit" progress note; both give
-  up after `audit_minutes` or on cancel (see Parked releases). A high-tier
+  up after `audit_minutes`, or when its auditor's extra time ends, or on cancel (see Parked releases). A high-tier
   timeout opens a stage card with "Proceed on best guess" and "Stop this change".
 - Releases by the local operators (`LOCAL_OPERATORS`) are audited (see Local operator releases).
 - A failed job whose phase history never reached a live install step
@@ -255,13 +260,17 @@ The brief's "Docs that describe the changed code" (`docs_section`) names up to 1
 
 ## Docs check before a release
 
-The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (`docs/build-audit/records.md` "Feedback filing" "Small docs corrections"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs". In progress (broker task `known-issues-rules`): a docs fault never holds a release; it becomes an issue instead (`docs/build-audit/records.md` "Small docs corrections").
+The pre-build auditor also checks the docs: it compares the pages the brief lists, and any doc edit, with the finished code. A docs fault never holds a release (user, 2026-12-31). The finding names its kind in `docs`, and once the release is live the broker files it as an issue: a false security page `high`, a false page `normal`, an incomplete page or a new back-end area no page describes `low` (`docs/build-audit/records.md` "Feedback filing" "Small docs corrections"). Real harm in a page, such as a password, still holds it. Later tasks that change the described code see the open issue (`build-service/README.md` "Open docs issues"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs".
 
 Limits: a page without `covers` is not named, so the auditor only finds it by searching. A builder who releases a doc separately, or leaves a page alone that seems to need an edit, says so in a recorded decision or the evidence. A late audit gets the same list but reports only proven harm.
 
+## Known issues
+
+After it found a fault the auditor searches the issue tracker for it (`issue_read`) and may name at most 3 entries in its verdict, and it marks a fault that was there before the change as `existing`. Both are information: they hold nothing and the builder is told not to fix them in this release. Once the release is live the tracker follows (`docs/build-audit/records.md` "Known issues"). The rules are in the `prebuild_audit` skill, "Known issues and older faults".
+
 ## Components check before a release
 
-`docs/ui-components.md` covers `web/**`, so the brief lists it for every interface change, and the pre-build auditor checks the change against it: making by hand what a component marked "Standard" there already does, or adding a shared component without its inventory entry and live example, holds the release like a docs page made false. The same for a component marked "Being built", or a hand-made part that was there before, is a follow-up. A component starts to hold releases when its row in that page changes to "Standard"; the broker needs no change. The rules are in the `prebuild_audit` skill, "Checking the components".
+`docs/ui-components.md` covers `web/**`, so the brief lists it for every interface change, and the pre-build auditor checks the change against it: making by hand what a component marked "Standard" there already does, or adding a shared component without its inventory entry and live example, holds the release. The same for a component marked "Being built", or a hand-made part that was there before, is a follow-up. A component starts to hold releases when its row in that page changes to "Standard"; the broker needs no change. The rules are in the `prebuild_audit` skill, "Checking the components".
 
 ## Brand check before a release
 

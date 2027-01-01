@@ -26,9 +26,9 @@ Part of [Capacity: how the server's processors, memory and run limits are shared
    about a quarter (each Chromium needs a few hundred MB), and the API 1–2 GB.
 6. **Tasks:** the broker raises the loop's limit to 512 per loop process. Budget the API's threads
    and set its limit from that budget: account databases take at most `max_connected` ×
-   `max_connections` (384 × 4 = 1,536 in the shipped file), plus the application pool (8), the
+   `max_connections` (384 × 4 = 1,536 in the shipped file), plus the application pool (8), the pool of the accounts' own file (8), the
    administrator's and each agent database's (4 each), the runtime's workers (C) and its blocking
-   pool (`process.max_blocking_threads`, 256): 1,536 + 256 + 12 + 92 (20 agents) ≈ 1,900 at most
+   pool (`process.max_blocking_threads`, 256): 1,536 + 256 + 12 + 100 (20 agents) ≈ 1,900 at most
    on a 12-thread server, so the API needs a task limit of 2,048
    (`container_capacity.api.pids_limit` in the broker's host config).
    Why 384 (measured on the tester, 2026-11-27, 4 loops, 300 active users, 10 s model): 256 × 4
@@ -45,9 +45,9 @@ Part of [Capacity: how the server's processors, memory and run limits are shared
    not kept in this repository).
    **Loop container:** every loop process (`scheduler.loops` of them, one container) has the
    same per-process worst case as the API: `max_connected` × `max_connections` + the blocking
-   pool + C workers + the fixed pools (application 8, administrator 4, 4 per open agent
+   pool + C workers + the fixed pools (application 8, accounts 8, administrator 4, 4 per open agent
    database). With the shipped values on a 12-thread server and 20 agents that is
-   1,536 + 256 + 12 + 92 ≈ 1,900 tasks per loop process. Rule: **loop container limit ≥ loops ×
+   1,536 + 256 + 12 + 100 ≈ 1,900 tasks per loop process. Rule: **loop container limit ≥ loops ×
    per-loop worst case + headroom** (about 10 %, for reducers and tool helpers), so 2 loops need
    about 3,800 at the worst case (4,180 with the headroom); the development server's 4,096 covers
    the worst case itself with about 300 to spare, not the full 10 %: raise it to about 4,300 before

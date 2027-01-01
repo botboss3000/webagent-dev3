@@ -10,8 +10,8 @@ index: false
 Part of [Issue Reporting](../issue-reporting.md).
 
 The app files friction on its own, replacing the retired Improvement Reports ability. It
-works only while Issue Reporting is on for the agent (its Abilities page toggle, off until
-saved on: `DEFAULT_OFF` in `crates/modules/abilities/src/controls.rs`) and the turn is an
+works only while Issue Reporting is on for the agent (its Abilities page toggle, on for the
+Operator level by default: the manifest's `default_policy`) and the turn is an
 administrator's own (`task_admin`: an administrator in a chat they own). The agent is never told: no message joins a tool result, no
 report steps enter its context, and nothing holds a turn or a task section open.
 

@@ -2,6 +2,7 @@
 use crate::consent::Query;
 use crate::consent_tests::{read, Desk, BACK};
 use crate::tests::{AGENT, RESOURCE, T0, VERIFIER};
+use crate::visitor::between_looks::{Change, CHANGES};
 use crate::visitor::{cookie, Caller};
 use crate::{end, forget_guest, kept_until};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -90,7 +91,6 @@ async fn visitor_switch(desk: &Desk, on: bool) {
 async fn look(desk: &Desk, secret: Option<&str>, change: &[(&str, &str)], now: i64) -> Value {
     let sent = Query {
         query: desk.query(change),
-        agent: None,
         way: None,
     };
     let answer = desk.at(now).preview(&sent, None, secret).await.unwrap();
@@ -316,7 +316,7 @@ async fn a_guest_who_registered_or_is_gone_is_not_offered() {
 /// The page says no more than for an agent nobody knows, and an open page's press is refused.
 async fn closed(desk: &Desk, request: &str) {
     let shown = look(desk, None, &[], T0).await;
-    let unknown = [("resource", "https://app.example/a/nobody/mcp")];
+    let unknown = [("resource", "https://app.example/agent/nobody/mcp")];
     assert_eq!(shown, look(desk, None, &unknown, T0).await);
     assert!(shown["visitor"].is_null() && shown["agent"].is_null());
     let pressed = press(desk, request, None, None, T0).await;
@@ -432,4 +432,63 @@ fn only_a_cookie_of_our_own_form_is_read() {
     for other in [String::new(), "zz".repeat(32), "0f".repeat(33)] {
         assert_eq!(cookie(&carrying(Some(&other))), None, "{other}");
     }
+}
+
+/// Saves the account of `AGENT`'s owner with `status`, as another process would.
+async fn owner_becomes(store: webagent_store_host::Store, status: &'static str) {
+    let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+        .bind(AGENT)
+        .fetch_one(&store.app_pool)
+        .await
+        .unwrap();
+    let mut account = store.account_by_id(&owner).await.unwrap().unwrap();
+    account["status"] = json!(status);
+    sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
+        .bind(store.seal_account(&account).unwrap())
+        .bind(&owner)
+        .execute(&store.accounts_pool)
+        .await
+        .unwrap();
+}
+
+/// Whether visitors are let in while the owner's account gets one of `changes` in each round,
+/// and how many of the changes were made.
+async fn let_in_during(desk: &Desk, changes: &[&'static str]) -> (anyhow::Result<bool>, usize) {
+    let store = &desk.fixture.store;
+    let made: std::collections::VecDeque<Change> = changes
+        .iter()
+        .map(|status| -> Change { Box::pin(owner_becomes(store.clone(), status)) })
+        .collect();
+    CHANGES
+        .scope(std::cell::RefCell::new(made), async {
+            let answer = desk.at(T0).guests(AGENT).await;
+            let left = CHANGES.with(|left| left.borrow().len());
+            (answer.map(|target| target.is_some()), changes.len() - left)
+        })
+        .await
+}
+
+/// The owner's account changes after what the agent allows was read: the check starts over and
+/// answers from the newer account alone; one that never stops changing is no way in (#902).
+#[tokio::test]
+async fn a_change_of_the_owner_during_the_visitor_check_starts_it_over() {
+    let desk = open_desk().await;
+    let (answer, _) = let_in_during(&desk, &[]).await;
+    assert!(answer.unwrap());
+    // Suspended in between: no way in, though the first round had found one.
+    let (answer, made) = let_in_during(&desk, &["suspended"]).await;
+    assert!(!answer.unwrap());
+    assert_eq!(made, 1);
+    // Suspended before, back again in between: the newer account counts here too.
+    let (answer, made) = let_in_during(&desk, &["active"]).await;
+    assert!(answer.unwrap());
+    assert_eq!(made, 1);
+    // Two rounds disturbed: the third one answers.
+    let (answer, made) = let_in_during(&desk, &["suspended", "active"]).await;
+    assert!(answer.unwrap());
+    assert_eq!(made, 2);
+    // Every round disturbed: an error, never a visitor target.
+    let (answer, made) = let_in_during(&desk, &["active"; 8]).await;
+    assert!(answer.is_err());
+    assert!((3..8).contains(&made), "{made} rounds");
 }

@@ -1,11 +1,19 @@
 // What the person sees and touches of the browser (docs/browser-page.md): address bar, tabs, the
 // website's picture, files and messages. Texts that come from websites are only ever set as text.
 import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
+import { carouselHost, makeCarousel } from '../../../components/carousel/carousel.js';
 import { icon } from '../../../components/icon/icon.js';
+import { openPopover } from '../../../components/popover/popover.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { BrowserClient } from './client.js';
 import { agreedKey } from './agent-link.js';
-import { forget, keep, readKept } from './store.js';
+import { chatNames } from './chat-names.js';
+import { createPoint } from './point.js';
+import { createOverlay } from './overlay.js';
+import { runsOf } from './page-link.js';
+import { door, ask } from './door.js';
+import { forget, keeps } from './store.js';
+import { createSiteBar, problemText, readRules } from './sites.js';
 
 const SEARCH = 'https://search.brave.com/search?q=';
 const MAX_LISTED = 5;
@@ -19,6 +27,7 @@ const PROBLEMS = {
   connect: 'The website could not be reached.',
   limit: 'That is a lot at once. Wait a minute and try again.',
   refused: 'The browser is not available with this agent.',
+  not_allowed: 'This website is not one of this agent’s allowed sites, so it was not opened.',
 };
 const REASONS = {
   timeout: 'The website took too long; this is what arrived.',
@@ -26,6 +35,8 @@ const REASONS = {
   'navigation-failed': 'The website could not be opened.',
   'step-cap': 'The website kept working without finishing.',
 };
+
+const NOTHING = 'Nothing is open here. Enter an address above. If the agent opened a page in another window or on another device, press the link in its message.';
 
 const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 
@@ -47,11 +58,12 @@ const sizeOf = (bytes) => (bytes < 1e5 ? Math.ceil(bytes / 1000) + ' KB' : (byte
 const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.shiftKey ? 8 : 0);
 
 /**
- * A browser with everything around it: { element, agent(call, answer), arrive(url), close() }. `element` may
+ * A browser with everything around it: { element, agent(call, answer), arrive(link), showTab(id),
+ * inChat(id), tabs(chat), readAgain(), answered(), freed(tab, ms), heard(chat, message), handBack(tab), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
- * (agent.js `run`) once the browser is ready.
+ * (agent.js `run`) once the browser is ready. `chat` is the one the person has open, '' for none.
  */
-export function createBrowserView({ id, agent }) {
+export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   const element = node('div', 'agent-browser');
   const bar = node('form', 'agent-browser-bar');
   const back = iconButton('arrow-left', 'Back');
@@ -61,6 +73,7 @@ export function createBrowserView({ id, agent }) {
   address.setAttribute('aria-label', 'Address');
   const add = iconButton('plus', 'New tab');
   const tabRow = node('div', 'agent-browser-tabs');
+  const strip = node('div', 'agent-browser-strip');
   const stage = node('div', 'agent-browser-stage');
   const typing = node('textarea', 'agent-browser-typing');
   const files = node('div', 'list agent-browser-files');
@@ -75,10 +88,17 @@ export function createBrowserView({ id, agent }) {
   status.setAttribute('role', 'status');
   foot.append(status, again, clear);
   element.append(bar, tabRow, stage, files, foot, typing);
-  const empty = node('p', 'agent-browser-empty', 'Nothing is open here. Enter an address above. If the agent opened a page in another window or on another device, press the link in its message.');
+  const empty = node('p', 'agent-browser-empty', NOTHING);
   empty.hidden = true;
 
-  const say = (text, bad = false) => { status.textContent = text; status.classList.toggle('is-bad', bad); };
+  /** What the line says when there is nothing else to say. */
+  let idle = '';
+  void keeps().then((kept) => {
+    if (kept) return;
+    idle = `This browser keeps nothing ${door().website ? 'for this chat' : 'here'}: tabs, sign-ins and allowed websites are gone when you leave or reload the page.`;
+    if (!status.textContent) say('');
+  });
+  const say = (text, bad = false) => { status.textContent = text || idle; status.classList.toggle('is-bad', bad); };
 
   // Out of sight the picture has no size; the website keeps the last one instead of shrinking.
   let size = { width: 800, height: 600, scale: 1 };
@@ -88,7 +108,7 @@ export function createBrowserView({ id, agent }) {
     size = { width: Math.max(280, Math.round(width)), height: Math.max(200, Math.round(height)), scale: Math.min(2, window.devicePixelRatio || 1) };
     return true;
   }
-  const client = new BrowserClient({ id, agent, view: () => { measure(); return size; } });
+  const client = new BrowserClient({ id, agent, rules: () => readSites(), view: () => { measure(); return size; } });
   let sizing = 0;
   const watcher = new ResizeObserver(() => {
     clearTimeout(sizing);
@@ -101,8 +121,10 @@ export function createBrowserView({ id, agent }) {
     say('Loading…');
     const result = await run(name, args);
     if (!result) return;
-    if (result.ok === false) say(PROBLEMS[result.problem] || REASONS[result.reason] || REASONS['navigation-failed'], result.reason !== 'aborted');
+    if (result.problem?.reason) say(problemText(result.problem), true);
+    else if (result.ok === false) say(PROBLEMS[result.problem] || REASONS[result.reason] || REASONS['navigation-failed'], result.reason !== 'aborted');
     else say('');
+    return result.ok !== false;
   }
 
   // ── Address bar and tabs ──
@@ -117,22 +139,94 @@ export function createBrowserView({ id, agent }) {
   back.addEventListener('click', () => go('back'));
   forward.addEventListener('click', () => go('forward'));
   reload.addEventListener('click', () => (loading ? run('stop') : go('reload')));
-  add.addEventListener('click', async () => { await run('newTab'); address.focus(); });
+  add.addEventListener('click', async () => {
+    if (siteBar.newTab(add)) return;
+    await run('newTab');
+    address.focus();
+  });
+  // An agent that is kept to its sites keeps the person to them too, and offers them here instead of the field.
+  const siteBar = createSiteBar({ address, open: (url) => go('open', { url }), add: (url) => go('newTab', { url }), openMenu: openPopover, arrow: icon('caret', 14) });
+  let reading = 0;
+  let readFor = '';
+  /** Reads where the person may go in the chat they are in; the newest answer counts. */
+  async function readSites() {
+    const mine = ++reading;
+    const chat = chatNow;
+    const rules = await readRules(agent, chat, ask);
+    if (mine !== reading) return rules;
+    readFor = chat;
+    siteBar.setRules(rules);
+    add.disabled = siteBar.closed;
+    if (element.dataset.ready) void run('rules', { rules });
+    drawEmpty();
+    return rules;
+  }
+  /** The rules may have changed: a site was allowed, or the person was away, also on the settings page. What was read last stays when the app does not answer. */
+  const readAgain = () => { if (element.dataset.ready) readSites().catch((error) => console.debug('[browser]', error.message)); };
+  const onReturn = () => { if (!document.hidden && element.isConnected) readAgain(); };
+  document.addEventListener('visibilitychange', onReturn);
+  document.addEventListener('browser-sites-changed', readAgain);
+  /** Ends the questions that still stand when the browser is closed for good. */
+  const over = new AbortController();
+  let last = null;
+  function drawEmpty() {
+    if (!last) return;
+    empty.textContent = last.problem ? problemText(last.problem) : last.unopened ? 'This page is not open yet. Press Reload to open it.' : siteBar.nothing || NOTHING;
+  }
   element.addEventListener('click', (event) => { if (event.target.closest('button:enabled')) requestTouchVibration(event); });
 
-  function drawTabs(tabs) {
-    tabRow.hidden = tabs.length < 2;
-    tabRow.replaceChildren(...tabs.map((tab) => {
+  // Each chat has its own tabs, and so has the person ('' as chat): the row shows those of one, the menu the others.
+  const groups = Object.assign(node('select', 'ac-input ctl-select agent-browser-groups'), { hidden: true });
+  groups.setAttribute('aria-label', 'Whose tabs');
+  groups.addEventListener('change', () => go('group', { chat: groups.value }));
+  async function drawGroups(tabs) {
+    const chats = [...new Set(tabs.map((tab) => tab.chat))];
+    groups.hidden = chats.length < 2;
+    const now = tabs.find((tab) => tab.active)?.chat ?? '';
+    const draw = (names) => {
+      groups.replaceChildren(...chats.map((chat) => {
+        const name = chat ? names.get(chat) || (chat === chatNow ? 'This chat' : 'Another chat') : 'Opened by you';
+        return Object.assign(document.createElement('option'), { value: chat, textContent: `${name} (${tabs.filter((tab) => tab.chat === chat).length})` });
+      }));
+      groups.value = now;
+    };
+    const drawing = groups.drawing = {};
+    draw(chatNames.known);
+    if (groups.hidden) return;
+    const names = await chatNames.read(chats);
+    if (groups.drawing === drawing) draw(names);
+  }
+
+  tabRow.append(groups, strip);
+  const stopStrip = makeCarousel(strip);
+  carouselHost(strip).classList.add('agent-browser-strip-host');
+
+  let drawn = '';
+  let shownTab = 0;
+  const showTab = () => strip.querySelector('[aria-pressed="true"]')?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  function drawTabs(all) {
+    const text = JSON.stringify(all);
+    if (text === drawn) return; // an open menu stays open
+    drawn = text;
+    void drawGroups(all);
+    const now = all.find((tab) => tab.active)?.chat ?? '';
+    const tabs = all.filter((tab) => tab.chat === now);
+    tabRow.hidden = all.length < 2;
+    strip.replaceChildren(...tabs.map((tab) => {
       const cell = node('span', 'agent-browser-tab');
       const pick = Object.assign(node('button', 'btn btn-sm', tab.title || 'New tab'), { type: 'button' });
       pick.setAttribute('aria-pressed', String(tab.active));
-      pick.addEventListener('click', () => run('tab', { id: tab.id }));
+      pick.addEventListener('click', () => go('tab', { id: tab.id }));
       const close = iconButton('close', 'Close ' + (tab.title || 'New tab'));
       close.classList.add('btn-sm');
-      close.addEventListener('click', () => run('closeTab', { id: tab.id }));
+      close.addEventListener('click', () => go('closeTab', { id: tab.id }));
       cell.append(pick, close);
       return cell;
     }));
+    const at = tabs.findIndex((tab) => tab.active);
+    if (at < 0 || tabs[at].id === shownTab) return; // the person may have scrolled the row
+    shownTab = tabs[at].id;
+    showTab();
   }
 
   // ── What the browser reports ──
@@ -144,19 +238,15 @@ export function createBrowserView({ id, agent }) {
   }
   again.addEventListener('click', start);
   clear.addEventListener('click', async () => {
-    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.', approveLabel: 'Clear', danger: true });
+    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.', approveLabel: 'Clear', danger: true, signal: over.signal });
     if (!sure) return;
     files.replaceChildren();
     files.hidden = true;
     say('Clearing…');
     const [userId, agentId] = JSON.parse(id);
     await forget(agreedKey(agentId, userId));
-    clears++;
     due = null;
     await client.clear();
-    last = '';
-    storing = storing.then(() => forget(lastKey));
-    await storing;
   });
   client.addEventListener('ready', () => {
     element.dataset.ready = 'true';
@@ -167,17 +257,26 @@ export function createBrowserView({ id, agent }) {
     if (restarted) say('The website stopped responding, so the browser was restarted.', true);
     else say('');
     restarted = false;
+    tellRuns();
+    overlay.ready();
+    point.ready();
+    inChat(chatNow);
     showDue();
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
   client.addEventListener('crashed', () => { restarted = true; say('Starting the browser again…'); });
+  client.addEventListener('tabs', () => document.dispatchEvent(new CustomEvent('agent-browser:tabs', { detail: { agentId: agent } })));
+  client.addEventListener('stopped', ({ detail }) => say(problemText(detail.problem), true));
+  client.addEventListener('outdated', readAgain);
   client.addEventListener('refused', () => say(PROBLEMS.refused, true));
   client.addEventListener('log', ({ detail }) => console.debug('[browser]', detail.text));
   client.addEventListener('state', ({ detail: { state } }) => {
     const url = /^about:/.test(state.url) ? '' : state.url;
     if (document.activeElement !== address) address.value = url;
-    empty.hidden = Boolean(url) || state.loading;
-    if (!state.loading) remember(url);
+    siteBar.setUrl(url);
+    last = state;
+    drawEmpty();
+    empty.hidden = (Boolean(url) && !state.unopened) || state.loading;
     back.disabled = !state.back;
     forward.disabled = !state.forward;
     if (loading !== state.loading) {
@@ -188,46 +287,47 @@ export function createBrowserView({ id, agent }) {
       reload.setAttribute('aria-label', label);
     }
     drawTabs(state.tabs);
+    overlay.draw(state);
   });
 
-  // The page that is open is kept on the device, so a reload of the app does not lose it. A browser
-  // that starts again after a website broke it is empty, which forgets that website.
-  const lastKey = JSON.stringify([...JSON.parse(id), 'open page']);
-  let last = '';
-  let storing = Promise.resolve();
-  function remember(url) {
-    if (url === last) return;
-    last = url;
-    storing = storing.then(() => (url ? keep(lastKey, url) : forget(lastKey)));
-  }
-  /** What to show as soon as the browser is ready, also when it is started again first. */
+  // ── A link that was pressed, and the chat the person is in ──
+  /** { url, chat, tab } of a link, shown as soon as the browser is ready, also when it is started again first. */
   let due = null;
-  let clears = 0;
   function showDue() {
     if (!due || !element.dataset.ready) return;
     const what = due;
     due = null;
-    // Kept again only once it has loaded: a website that ends the whole tab is not opened every time.
-    if (what.ifEmpty) remember('');
-    void go('visit', what);
+    void go(what.show ? 'tab' : 'visit', what.show ? { id: what.show } : what).then((opened) => opened && what.element && point.again(what.element));
   }
-  /** The person comes to the page: shows `url`, or the page that was open last when nothing is open. */
-  async function arrive(url) {
-    const before = clears;
-    const kept = url ? '' : await readKept(lastKey);
-    if (before !== clears || (!url && (!kept || due || last))) return; // `last`: a page is open here already
-    if (!url) last = kept;
-    due = url ? { url } : { url: kept, ifEmpty: true };
-    if (url && !again.hidden) start(); // it failed before; the link is another try
+  /** The person comes to the page, with the link that led here or null. */
+  function arrive(link) {
+    showTab(); // the row may have been drawn while the page was closed
+    if (!link?.url) return;
+    due = link;
+    if (!again.hidden) start(); // it failed before; the link is another try
     showDue();
   }
+  /** The person chose the tab `id` in the chat. */
+  function pickTab(tab) {
+    due = { show: tab };
+    if (!again.hidden) start();
+    showDue();
+  }
+  /** The person has the chat `id` open: its tabs come forward. */
+  let chatNow = firstChat;
+  const inChat = (chat) => {
+    chatNow = chat;
+    if (!element.dataset.ready) return;
+    void run('chat', { id: chat });
+    if (chat !== readFor) readAgain();
+  };
 
   client.addEventListener('dialog', async ({ detail }) => {
     const { tab, kind, message, defaultValue } = detail;
     if (kind === 'alert') { say('The website says: ' + message); return; }
     // Never over another page of the app, and only when a press of the person can be repeated.
     if (!detail.again || !element.isConnected) { say(`The website asked “${message}”. It got No.`); return; }
-    const options = { title: 'The website asks', text: message, approveLabel: 'Yes', cancelLabel: 'No' };
+    const options = { title: 'The website asks', text: message, approveLabel: 'Yes', cancelLabel: 'No', signal: over.signal };
     const answer = kind === 'prompt'
       ? await promptDialog({ ...options, approveLabel: 'Send', label: 'Answer', value: defaultValue || '' })
       : await confirmDialog(options);
@@ -268,6 +368,7 @@ export function createBrowserView({ id, agent }) {
     canvas.setAttribute('aria-label', 'The website');
     empty.hidden = true;
     stage.replaceChildren(canvas, empty);
+    overlay.lay();
     listen(canvas);
   });
   function listen(canvas) {
@@ -364,27 +465,75 @@ export function createBrowserView({ id, agent }) {
     client.addEventListener('ready', () => { clearTimeout(timer); done(); }, { once: true });
     client.addEventListener('failed', ({ detail }) => { clearTimeout(timer); fail(new Error(detail.text)); }, { once: true });
   });
+  let working = 0;
+  /** A question about a control stands: it stays pointed out until `answered`. */
+  let asking = false;
   async function agentCall(call, { yes, agreed }) {
+    const tell = (text) => document.dispatchEvent(new CustomEvent('agent-browser:doing', { detail: { agentId: agent, chat: call.session, text } }));
+    if (!element.dataset.ready) tell('The browser starts…');
     await ready();
+    working++;
+    overlay.done();
     element.dataset.agent = 'working';
-    say(`The agent ${DOING[call.args.action] || 'is working'}…`);
+    const doing = `The agent ${DOING[call.args.action] || 'is working'}…`;
+    say(doing);
+    tell(doing);
     try {
       const got = await client.call('agent', { call, yes, agreed });
-      say(got.ask ? 'The agent asks you something.' : '');
+      if (got.held) { say(''); tell(''); return got; }
+      asking = Boolean(got.ask);
+      const asks = got.ask ? 'The agent asks you something.' : '';
+      say(asks);
+      if (asks) tell(asks);
       return got;
     } catch {
       // The worker ended under it, so nobody knows how far the website got.
       throw Object.assign(new Error('The website stopped responding, so the browser was restarted. Open the page again.'), { started: true });
-    } finally { delete element.dataset.agent; }
+    } finally {
+      if (!--working) delete element.dataset.agent;
+      if (!asking) overlay.done();
+    }
   }
+  // ── Who has control (control.js) ──
+  const tellRuns = () => { if (element.dataset.ready) void run('runs', { chats: runsOf(agent) }); };
+  document.addEventListener('agent-browser:runs', tellRuns);
+  // Captured: the chat tells it to its own element only.
+  const onSent = ({ detail }) => { if (element.dataset.ready) void run('sent', { chat: detail.sessionId }); };
+  document.addEventListener('chat:sent', onSent, true);
+
+  const overlay = createOverlay({ element, stage, client, run });
+  const point = createPoint({ agent, element, stage, client, say });
+  add.before(point.button);
 
   start();
   return {
     element,
     agent: agentCall,
+    /** The person answered the agent's question. */
+    answered() { asking = false; overlay.done(); },
+    /** Resolves with what keeps the agent out of the tab, '' for nothing, at the latest after `ms`. */
+    freed: (tab, ms) => client.call('freed', { tab, ms }),
+    heard: (chat, message) => client.call('heard', { chat, message }),
+    async handBack(tab) { await ready(); await client.call('handBack', { id: tab }); },
     arrive,
+    showTab: pickTab,
+    inChat,
+    /** The kept tabs, those of `chat` with a new picture when the browser can make one soon; undefined before they are read. */
+    async tabs(chat) {
+      if (chat && element.dataset.ready) await Promise.race([client.call('pictures', { chat }).catch(() => {}), new Promise((done) => { setTimeout(done, 1500); })]);
+      return client.tabs();
+    },
+    readAgain,
     async close() {
+      over.abort();
+      document.removeEventListener('visibilitychange', onReturn);
+      document.removeEventListener('browser-sites-changed', readAgain);
+      document.removeEventListener('agent-browser:runs', tellRuns);
+      document.removeEventListener('chat:sent', onSent, true);
+      overlay.close();
       watcher.disconnect();
+      stopStrip();
+      point.close();
       await client.close();
     },
   };

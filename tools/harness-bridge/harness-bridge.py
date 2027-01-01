@@ -2,7 +2,7 @@
 # ============================================================================================
 # SETUP GUIDE — for the person or coding agent (for example Claude Code) installing this file
 # ============================================================================================
-# What it is: the client for a WebAgent "bridge" model (Claude, OpenCode, Muse, Codex,
+# What it is: the client for an app's "bridge" model (Claude, OpenCode, Kilo, Freebuff, Codex,
 # Antigravity, Gemini, Grok and Copilot Bridges). WebAgent queues each model call for this bridge; this script fetches it, runs it on
 # this computer with the matching local CLI harness, and posts the answer back. It never runs
 # WebAgent's tools itself: it only returns the model's reply and requested tool calls.
@@ -22,13 +22,17 @@
 #   - Copilot Bridge (prototype): the `copilot` CLI (npm i -g @github/copilot) signed in (`copilot login`).
 #     The sandbox hides the desktop keyring, so its sign-in must be a file: set
 #     `copilot config storeTokenPlaintext true` before `copilot login` (the file is mode 0600 in ~/.copilot).
-#   - Muse Bridge: no CLI. A Muse agent on this computer must answer handoff files: for each
-#     work/harness-bridge/sessions/<chat>/muse-inbox/<call>.request.json it writes the reply JSON
-#     to the handoff's reply_file within 25 minutes (Muse's queue watcher wakes the agent).
-#   - Freebuff Bridge: no CLI. The Freebuff Desktop app on this computer answers handoff files: a live
-#     Freebuff thread told to run `python3 <folder>/bin/harness-bridge.py freebuff-inbox --wait 300`
-#     prints each unanswered work/harness-bridge/sessions/<chat>/freebuff-inbox/<call>.request.json;
-#     the thread does the turn and writes the reply JSON to the handoff's reply_file within 25 minutes.
+#   - Kilo Bridge: the Kilo Code CLI `kilo` (7.8 or later). Install it as
+#     ~/.local/opt/kilo/kilo: unpack kilo-<os>-<arch>.tar.gz (.zip on macOS) from
+#     https://github.com/Kilo-Org/kilocode/releases there and check the archive's sha256 against
+#     the ACP registry (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json, "kilo");
+#     or `npm i -g @kilocode/cli`. Free models need no sign-in; the others do (`kilo auth login`), and only
+#     the free ones are listed until then. Some free models may train on prompts: `kilo models --verbose` says so.
+#   - Freebuff Bridge: the `freebuff` CLI signed in (run `freebuff` once), Node.js 18+, `script`
+#     (util-linux) and the freebuff-acp adapter:
+#       git clone https://github.com/nikiz8485/freebuff-acp ~/.local/opt/freebuff-acp
+#     This client starts the adapter itself, one per chat; Freebuff Desktop need not be open. Freebuff
+#     answers with the model picked in it (/model); the adapter cannot choose one.
 #   - Outbound HTTPS to the server it was paired with.
 #
 # Install (one client per OS user per computer; every harness and agent uses the same place):
@@ -77,7 +81,7 @@
 #   calls it asked for, and WebAgent runs those on its own server under its own permissions and
 #   approvals. What runs here is the local harness on WebAgent's prompts, and every chat on an agent
 #   using this model is answered here, including other members' and website visitors' chats. So:
-#   a. Sandbox (OpenCode, Codex, Antigravity, Grok, Copilot): `auto` runs every harness process inside bubblewrap,
+#   a. Sandbox (OpenCode, Kilo, Codex, Antigravity, Grok, Copilot): `auto` runs every harness process inside bubblewrap,
 #      which shows it only the chat's own folder, the harness's own home (sign-in and session
 #      store) and the system read-only: no rest of /home, no /var, no Docker socket, a private /tmp
 #      and process list. Install it first: Debian/Ubuntu `sudo apt install bubblewrap`. `auto`
@@ -87,15 +91,17 @@
 #      refused there: measured on systemd 261, so they are not used.)
 #   b. The harness's own tools stay off: Codex by its feature switches (shell_tool and the other
 #      tool families, web search, image viewing); OpenCode paid models "deny", free models "ask"
-#      (refused, nobody answers); Grok `--tools mcp__webagent`; Copilot `--available-tools` listing only
+#      (refused, nobody answers); Kilo "deny"; Grok `--tools mcp__webagent`; Copilot `--available-tools` listing only
 #      WebAgent's tools (with "toolSearch": false in its settings.json, so small models take many tools);
-#      Antigravity has no switch, so the sandbox is what limits it.
+#      Antigravity has no switch, so the sandbox is what limits it. Freebuff has none either and its own
+#      terminal could read its sign-in: it runs inside the sandbox too, but counts as unsandboxed, so it
+#      answers only the owner's chats unless its route is added with --no-sandbox-acknowledged.
 #   c. Chats leave nothing on disk: chat folders live in the user's runtime folder (tmpfs), no copy
-#      of a request is kept (except for Muse and the manual `next`), idle chats are removed after
+#      of a request is kept (except for the manual `next`), idle chats are removed after
 #      2 hours (cleanup.json), logs name chats by a digest, and no core dumps are written.
 #   d. Personal use: `auto --personal-own-tools` runs the harnesses unsandboxed with their own tools
 #      as before. WebAgent then sends this client only its link owner's own chats (it reports no
-#      sandbox), and the client itself refuses any other. Claude, Gemini and Muse are never
+#      sandbox), and the client itself refuses any other. Claude and Gemini are never
 #      sandboxed by this script, so they always answer only the owner's chats.
 #   e. macOS, Windows, and Linux without bubblewrap have NO sandbox. A route can then only be added
 #      with `add-route ... --no-sandbox-acknowledged`, which first prints this warning: the harness runs
@@ -126,7 +132,8 @@
 # ============================================================================================
 """Harness bridge client: answer WebAgent v3 model calls for one paired bridge provider.
 
-Common to every bridge provider (Claude, OpenCode, Muse, Codex, Antigravity, Gemini, Grok and Copilot Bridges).
+Common to every bridge provider (Claude, OpenCode, Kilo, Freebuff, Codex, Antigravity, Gemini, Grok and
+Copilot Bridges).
 Download it from a bridge provider on the Models page and run it on the
 computer that answers the calls (Python 3 standard library only), then pair it.
 Every call is acknowledged before it runs, so any number of clients may serve one
@@ -143,8 +150,6 @@ harness (HARNESSES below).
     remove-route ID | routes      delete one route | list them
     next  [--session ID]          wait for the next call; save it, print the delta
     reply CALL_ID FILE|-          post {"content": str, "tool_calls": [{"name", "arguments": {..}}]}
-    freebuff-inbox [--wait SECS]  print the next unanswered Freebuff handoff file (a live Freebuff
-                                  thread answers it by writing the handoff's reply JSON)
     auto  [--session ID]          answer every call with its provider's harness, resumed per WebAgent chat:
                                   claude_bridge: headless `claude -p` (needs `claude` signed in);
                                   bare: no CLAUDE.md, settings, hooks, memory, skills.
@@ -152,12 +157,9 @@ harness (HARNESSES below).
                                   need no sign-in, subscription models do);
                                   its own tools stay listed but rejected for free models (they require them)
                                   and are hidden for paid ones.
-                                  muse_bridge: hands each turn to a live Muse agent through files in the
-                                  chat's muse-inbox/ (see answer_muse).
-                                  freebuff_bridge: hands each turn to a live Freebuff desktop agent
-                                  through files in the chat's freebuff-inbox/ (see answer_freebuff);
-                                  the live Freebuff thread runs `freebuff-inbox --wait SECS` to pick
-                                  up each handoff and writes its reply JSON.
+                                  kilo_bridge: `kilo run`, the same way; its own tools are denied;
+                                  freebuff_bridge: the freebuff-acp adapter over ACP, one per chat;
+                                  the app's tools reach it over MCP; no forks.
                                   codex_bridge (prototype): `codex exec --json`, resumed per chat; own
                                   shell read-only; user config, rules and AGENTS.md ignored.
                                   antigravity_bridge (prototype): `agy --print`, resumed per chat with
@@ -170,13 +172,13 @@ harness (HARNESSES below).
                                   only WebAgent's tools (--available-tools); no forks.
     stats [HOURS]                 summarize auto-mode call timing (work/harness-bridge/timing.jsonl), default 24 h
 
-Session forks (auto mode, Claude and OpenCode only): when the CLI can fork a session (Claude Code's
---fork-session, OpenCode 2.0.32+'s `run --fork`) this client tells WebAgent so. WebAgent then asks for a
+Session forks (auto mode; Claude, OpenCode, Kilo and Codex): when the CLI can fork a session (Claude Code's
+--fork-session, `run --fork` of OpenCode 2.0.32+ and Kilo) this client tells the app so. The app then asks for a
 context summary as a fork call: answered from a fork of the chat's session, so it reuses its cached
 prefix, without changing the session, state.json or the chat's tool files. After a fold the chat's
 next session starts from a checkpoint session holding the summary blocks it shares with the previous
-call, so a later fold forks that checkpoint instead of resending them. Muse and Freebuff never
-fork.
+call, so a later fold forks that checkpoint instead of resending them. Freebuff never
+forks.
 
 Files live in ../work/harness-bridge/ relative to this script's folder (below: work/harness-bridge/).
 Pairings: work/harness-bridge/client.json (mode 0600), {"pairings": [{url, client_id, secret, name, label}]},
@@ -186,7 +188,7 @@ Per-chat files: work/harness-bridge/sessions/<webagent-session>/. `usage [--json
 bridge keeps on this computer (per-chat folders and the harnesses' session stores); `cleanup [--dry-run]`
 runs the clean-up that also runs on its schedule (cleanup.json; daily 03:00 by default).
 """
-import base64, calendar, contextlib, ctypes, datetime, difflib, hashlib, hmac, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, calendar, contextlib, ctypes, datetime, difflib, hashlib, hmac, http.client, json, os, queue, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 try:  # POSIX only; Windows has neither
@@ -307,6 +309,35 @@ OPENCODE = shutil.which("opencode") or next(
     str(Path.home() / ".opencode" / "bin" / "opencode"))
 OPENCODE_HOME = RUNTIME / "opencode"
 MCP_PREFIX = "webagent_"
+KILO = str(Path.home() / ".local" / "opt" / "kilo" / "kilo")
+if not Path(KILO).exists():
+    KILO = shutil.which("kilo") or KILO
+
+
+class Flavour:
+    """What differs between OpenCode and Kilo Code, a fork of OpenCode 1.x with the same commands and events:
+    program, flag that joins a running server, server address prefix and folder parameter. Both are answered by
+    the opencode_* functions, which know the program from the chat's work folder (<root>/<name>/<chat>)."""
+
+    def __init__(self, name, cli, attach, api, directory):
+        self.name, self.cli, self.attach, self.api, self.directory = name, cli, attach, api, directory
+        self.provider = name + "_bridge"
+        self.session, self.checkpoint = name + "_session", name + "_checkpoint"
+        self.password_env = name.upper() + "_SERVER_PASSWORD"
+        self.config_env = name.upper() + "_CONFIG_CONTENT"
+
+
+OPENCODE_FLAVOUR = Flavour("opencode", OPENCODE, "--server", "/api", "location[directory]")
+KILO_FLAVOUR = Flavour("kilo", KILO, "--attach", "", "directory")
+
+
+def flavour_of(work):
+    return KILO_FLAVOUR if Path(work).parent.name == "kilo" else OPENCODE_FLAVOUR
+
+
+def own_tools(work, model):
+    """OpenCode's free models answer only while its own tools are listed ("ask", refused); see opencode_config."""
+    return "ask" if flavour_of(work) is OPENCODE_FLAVOUR and model.startswith("opencode/") else "deny"
 
 
 # Bridge sandbox (bridge hardening, 2026-11-24). Every chat on an agent using this bridge is answered
@@ -317,8 +348,8 @@ MCP_PREFIX = "webagent_"
 # `auto` refuses to start unless check_sandbox() proves this works, unless started with
 # --personal-own-tools: then nothing is sandboxed, the harnesses keep their own tools as before, and
 # WebAgent (and this client) answer only the link owner's own chats.
-SANDBOXED = ("opencode_bridge", "codex_bridge", "antigravity_bridge", "grok_bridge", "copilot_bridge")
-HARNESS_NAMES = ("claude_bridge", "opencode_bridge", "muse_bridge", "freebuff_bridge", "codex_bridge",
+SANDBOXED = ("opencode_bridge", "kilo_bridge", "codex_bridge", "antigravity_bridge", "grok_bridge", "copilot_bridge")
+HARNESS_NAMES = ("claude_bridge", "opencode_bridge", "kilo_bridge", "freebuff_bridge", "codex_bridge",
                  "antigravity_bridge",
                  "gemini_bridge", "grok_bridge", "copilot_bridge")
 SANDBOX = None  # the bwrap path, once check_sandbox() proved it
@@ -349,8 +380,13 @@ NO_SANDBOX_WARNING = (
     "user can read, and other people's chats on agents that use this route pass through it.")
 
 
+REMOVED_BRIDGES = {"muse_bridge": "Muse"}
+IGNORED_ROUTES = set()  # already named on stderr
+
+
 def validate_routes(data):
-    """routes.json -> list of routes; raises ValueError naming the first problem."""
+    """routes.json -> list of routes, without those of a removed bridge; raises ValueError naming the first
+    problem."""
     if not isinstance(data, list):
         raise ValueError("routes.json must be a list")
     seen, out = set(), []
@@ -361,6 +397,12 @@ def validate_routes(data):
         if rid in seen:
             raise ValueError(f"duplicate route id {rid}")
         seen.add(rid)
+        if row.get("provider") in REMOVED_BRIDGES:
+            if rid not in IGNORED_ROUTES:
+                IGNORED_ROUTES.add(rid)
+                print(f"route {rid}: the {REMOVED_BRIDGES[row['provider']]} bridge was removed; this route is ignored",
+                      file=sys.stderr)
+            continue
         if row.get("provider") not in HARNESS_NAMES:
             raise ValueError(f"route {rid}: unknown provider {row.get('provider')!r}")
         pairings = row.get("pairings", "all")
@@ -379,8 +421,18 @@ def validate_routes(data):
     return out
 
 
+def saved_routes():
+    return json.loads(ROUTES_FILE.read_text()) if ROUTES_FILE.exists() else []
+
+
 def load_routes():
-    return validate_routes(json.loads(ROUTES_FILE.read_text())) if ROUTES_FILE.exists() else []
+    return validate_routes(saved_routes())
+
+
+def only_removed_routes():
+    """Whether every saved route is for a removed bridge. No routes at all means "answer every bridge", which
+    is not what such a computer was set up for."""
+    return bool(saved_routes()) and not load_routes()
 
 
 def routes_of(pairing, routes):
@@ -445,7 +497,7 @@ def limits_of(keys):
 # {"models": [...], "facts": [...], "tried": unix seconds}. Sent with every poll so WebAgent's Models page lists the
 # models the harness offers without a hand-edited provider file. Every lister asks the CLI itself and
 # makes no model call. Copilot (CLI 1.0.120) has no listing (its ACP session offers only "auto") and
-# Muse is not a CLI, so both keep their provider file's list.
+# freebuff-acp cannot list or pick one, so both keep their provider file's list.
 ROUTE_MODELS, ROUTE_MODELS_LOCK = {}, threading.Lock()
 MODELS_REFRESH_SECS = 300
 MODELS_TIMEOUT_SECS = 30
@@ -563,6 +615,38 @@ def opencode_facts(rows):
     return facts
 
 
+def kilo_rows(text):
+    """The model objects in `kilo models --verbose`: each follows a line holding its id."""
+    rows, decoder = [], json.JSONDecoder()
+    for match in re.finditer(r"(?m)^\S+/\S+\n(?=\{)", text):
+        with contextlib.suppress(ValueError):
+            rows.append(decoder.raw_decode(text, match.end())[0])
+    return rows
+
+
+def parse_kilo_models(text):
+    return valid_models(f"{m.get('providerID')}/{m.get('id')}" for m in kilo_rows(text))
+
+
+def kilo_facts(text):
+    """Limits, input kinds, effort levels and free models from `kilo models --verbose`."""
+    facts = []
+    for m in kilo_rows(text):
+        limit, kinds = m.get("limit") or {}, (m.get("capabilities") or {}).get("input") or {}
+        facts.append(known({"id": f"{m.get('providerID')}/{m.get('id')}", "name": m.get("name"),
+                            "context": limit.get("context"), "max_output": limit.get("output"),
+                            "input": [kind for kind in ("text", "image") if kinds.get(kind)],
+                            "efforts": list(m.get("variants") or {}), "free": m.get("isFree") or None}))
+    return facts
+
+
+def kilo_signed_in(home):
+    try:
+        return bool(json.loads((Path(home) / ".local/share/kilo/auth.json").read_text()))
+    except (OSError, ValueError):
+        return False
+
+
 def opencode_model_rows(env):
     """OpenCode's `/api/model` rows from a short-lived private server: only the server lists limits, and it
     answers with an empty list until its providers have loaded."""
@@ -594,10 +678,12 @@ def opencode_model_rows(env):
 
 
 # What each harness says about its models beyond their ids, from the same output as the listing.
-MODEL_FACTS = {"claude_bridge": claude_facts, "codex_bridge": codex_facts, "gemini_bridge": gemini_facts}
+MODEL_FACTS = {"claude_bridge": claude_facts, "codex_bridge": codex_facts, "gemini_bridge": gemini_facts,
+               "kilo_bridge": kilo_facts}
 CLAUDE_INIT = '{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}\n'
 MODEL_LISTERS = {
     "opencode_bridge": (lambda: [OPENCODE, "models", "--standalone"], None, parse_opencode_models),
+    "kilo_bridge": (lambda: [KILO, "models", "--verbose"], None, parse_kilo_models),
     "claude_bridge": (lambda: ["claude", "-p", "--input-format", "stream-json", "--output-format",
                                "stream-json", "--verbose"], CLAUDE_INIT, parse_claude_models),
     "codex_bridge": (lambda: [CODEX, "debug", "models"], None, parse_codex_models),
@@ -627,6 +713,10 @@ def harness_models(route):
         facts = opencode_facts(opencode_model_rows(env)) if models else []
     else:
         facts = MODEL_FACTS.get(route["provider"], lambda text: [])(done.stdout)
+    if route["provider"] == "kilo_bridge" and not kilo_signed_in(model_home(route)):
+        # Without a sign-in Kilo refuses every paid model of its gateway.
+        paid = {fact["id"] for fact in facts if fact["id"].startswith("kilo/") and not fact.get("free")}
+        models = [model for model in models if model not in paid]
     return models, [fact for fact in facts if fact.get("id") in models]
 
 
@@ -688,9 +778,13 @@ def sessions_dir():
     return root / "sessions" if root else SESSIONS
 
 
+def harness_dir(name):
+    """The folder with a harness's per-chat work folders, beside the chat folders."""
+    return (route_root() or RUNTIME) / name
+
+
 def opencode_dir():
-    root = route_root()
-    return root / "opencode" if root else OPENCODE_HOME
+    return harness_dir("opencode")
 
 
 def harness_home():
@@ -851,8 +945,10 @@ def sandbox_args(rw=(), ro=(), home=None, cwd=None, bwrap=None):
 
 
 def sandboxed(command, provider, rw=(), ro=(), home=None, cwd=None):
-    """`command` wrapped in the sandbox when this process sandboxes `provider`, else unchanged."""
-    if not sandbox_active(provider):
+    """`command` wrapped in the sandbox when this process sandboxes `provider`, else unchanged. Freebuff is
+    wrapped whenever a sandbox exists, though it never counts as sandboxed: its own terminal tool cannot be
+    switched off and could read the sign-in it runs with."""
+    if not (sandbox_active(provider) or (provider == "freebuff_bridge" and SANDBOX)):
         return command
     script = Path(__file__).resolve()
     return sandbox_args(rw, [script, real_cli(command[0]), *ro], home, cwd) + [real_cli(command[0]), *command[1:]]
@@ -911,7 +1007,7 @@ def check_sandbox():
     SANDBOX = bwrap
     for route in routes:
         if route["sandbox"] == "on" and route["provider"] not in SANDBOXED:
-            print(f"route {route['id']}: {route['provider']} cannot run inside the sandbox, so this route answers "
+            print(f"route {route['id']}: {route['provider']} is not contained by the sandbox, so this route answers "
                   f"only the link owner's own chats; to serve others (Model Catalog models), run `remove-route "
                   f"{route['id']}` and add it again with --no-sandbox-acknowledged", file=sys.stderr)
     print(f"sandbox on for {', '.join(SANDBOXED)}; other bridge providers answer only their owner's chats",
@@ -961,10 +1057,18 @@ def opencode_config(work, model, stub=None):
     approvals are their only gate. Code Mode is off so the model gets every WebAgent schema as a native
     tool; the skill tool is denied so this computer's skills stay out of the prompt. OpenCode 2.x
     converts the older config layout and drops `codemode`, so this uses the 2.x layout."""
-    own = "ask" if model.startswith("opencode/") else "deny"
+    own = own_tools(work, model)
+    command = [sys.executable, "-B", str(Path(__file__).resolve()), "mcp", str(stub or work)]
+    if flavour_of(work) is KILO_FLAVOUR:
+        # Kilo keeps OpenCode 1.x's layout. "deny" hides its own tools, and its free models accept that.
+        return json.dumps({"mcp": {"webagent": {"type": "local", "command": command, "enabled": True}},
+                           "agent": {"webagent-bridge": {"mode": "primary", "prompt": OPENCODE_PROMPT,
+                                                         "permission": {"*": own, MCP_PREFIX + "*": "allow"}},
+                                     "title": {"disable": True}},
+                           "share": "disabled", "autoupdate": False, "snapshot": False})
     return json.dumps({
         "mcp": {"servers": {"webagent": {"type": "local", "codemode": False,
-                                         "command": [sys.executable, "-B", str(Path(__file__).resolve()), "mcp", str(stub or work)]}}},
+                                         "command": command}}},
         "agents": {"webagent-bridge": {"mode": "primary", "system": OPENCODE_PROMPT,
                                        "permissions": [{"action": "*", "resource": "*", "effect": own},
                                                        {"action": "skill", "resource": "*", "effect": "deny"},
@@ -972,12 +1076,12 @@ def opencode_config(work, model, stub=None):
 
 
 def opencode_binds(work, stub=None):
-    """What one OpenCode process sees: the chat's work (and fork stub) folder, the chat's folder for
+    """What one OpenCode or Kilo process sees: the chat's work (and fork stub) folder, the chat's folder for
     images, and the bridge home's OpenCode store (its sign-in lives in the same database, so it is one
     store per bridge, not per chat)."""
-    home = harness_home()
-    store = [home / ".local/share/opencode", home / ".local/state/opencode", home / ".config/opencode",
-             home / ".cache/opencode"]
+    home, name = harness_home(), flavour_of(work).name
+    store = [home / ".local/share" / name, home / ".local/state" / name, home / ".config" / name,
+             home / ".cache" / name]
     return [work, *([stub] if stub else []), *store], [sessions_dir() / Path(work).name]
 
 
@@ -986,7 +1090,7 @@ FORK_SUPPORT = None
 
 def fork_support():
     """Bridge providers whose CLI on this computer can fork a session (Claude Code's --fork-session,
-    OpenCode 2.0.32+'s `run --fork`), checked once per process. Only these get fork calls and
+    `run --fork` of OpenCode 2.0.32+ and Kilo), checked once per process. Only these get fork calls and
     checkpoint sessions; WebAgent summarizes with its System model for the rest."""
     global FORK_SUPPORT
     if FORK_SUPPORT is None:
@@ -1002,6 +1106,8 @@ def fork_support():
         version = re.search(r"(\d+)\.(\d+)\.(\d+)", output([OPENCODE, "--version"]))
         if version and tuple(map(int, version.groups())) >= (2, 0, 32) and "--fork" in output([OPENCODE, "run", "--help"]):
             found.append("opencode_bridge")
+        if "--fork" in output([KILO, "run", "--help"]):
+            found.append("kilo_bridge")
         if "fork" in output([CODEX, "exec", "--help"]).split("Options:")[0]:
             found.append("codex_bridge")
         FORK_SUPPORT = found
@@ -1120,10 +1226,15 @@ class Child:
         stop_server(self.process)
 
 
-def server_request(url, path, work, timeout=5):
-    query = urllib.parse.urlencode({"location[directory]": str(work)})
-    auth = base64.b64encode(f"opencode:{password_for(work)}".encode()).decode()
-    request = urllib.request.Request(f"{url}{path}?{query}", headers={"Authorization": "Basic " + auth})
+def server_auth(work):
+    login = f"{flavour_of(work).name}:{password_for(work)}"
+    return {"Authorization": "Basic " + base64.b64encode(login.encode()).decode()}
+
+
+def server_request(url, path, work, timeout=5, method="GET"):
+    flavour = flavour_of(work)
+    query = urllib.parse.urlencode({flavour.directory: str(work)})
+    request = urllib.request.Request(f"{url}{flavour.api}{path}?{query}", headers=server_auth(work), method=method)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
 
@@ -1131,8 +1242,11 @@ def server_request(url, path, work, timeout=5):
 def stub_connected(url, work):
     """True once the chat folder's WebAgent MCP stub is connected on this server."""
     try:
-        servers = server_request(url, "/api/mcp", work)["data"]
-    except (OSError, ValueError, KeyError):
+        servers = server_request(url, "/mcp", work)
+        if flavour_of(work) is KILO_FLAVOUR:
+            return servers["webagent"]["status"] == "connected"
+        servers = servers["data"]
+    except (OSError, ValueError, KeyError, TypeError):
         return False
     return any(s.get("name") == "webagent" and (s.get("status") or {}).get("status") == "connected" for s in servers)
 
@@ -1142,8 +1256,10 @@ UNIT_PREFIX = "webagent-opencode-" + hashlib.sha256(str(ROOT).encode()).hexdiges
 
 def start_server(work, model, port, stub=None):
     rw, ro = opencode_binds(work, stub)
-    command = sandboxed([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port", str(port)], "opencode_bridge",
-                        rw, ro, cwd=work)
+    flavour = flavour_of(work)
+    pure = ["--pure"] if flavour is KILO_FLAVOUR else []  # none of the user's own Kilo plugins
+    command = sandboxed([flavour.cli, "serve", *pure, "--hostname", "127.0.0.1", "--port", str(port)],
+                        flavour.provider, rw, ro, cwd=work)
     password = password_for(work)
     config = opencode_config(work, model, stub)
     if shutil.which("systemd-run"):
@@ -1152,12 +1268,12 @@ def start_server(work, model, port, stub=None):
         env_file = ensure_runtime() / f"{name}.env"
         fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as out:
-            out.write(f"OPENCODE_SERVER_PASSWORD={password}\n")
+            out.write(f"{flavour.password_env}={password}\n")
         try:
             started = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}",
                                       f"--working-directory={work}", "--property=KillMode=control-group",
                                       "--property=LimitCORE=0", f"--property=EnvironmentFile={env_file}",
-                                      f"--setenv=HOME={harness_home()}", f"--setenv=OPENCODE_CONFIG_CONTENT={config}",
+                                      f"--setenv=HOME={harness_home()}", f"--setenv={flavour.config_env}={config}",
                                       *command], capture_output=True, text=True, timeout=30)
         except subprocess.TimeoutExpired:
             started = None
@@ -1165,8 +1281,8 @@ def start_server(work, model, port, stub=None):
             return Unit(name)
     return Child(subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, start_new_session=True,
-                                  env={**os.environ, "HOME": str(harness_home()), "OPENCODE_CONFIG_CONTENT": config,
-                                       "OPENCODE_SERVER_PASSWORD": password}))
+                                  env={**os.environ, "HOME": str(harness_home()), flavour.config_env: config,
+                                       flavour.password_env: password}))
 
 
 def save_registry():
@@ -1223,7 +1339,7 @@ def opencode_server(work, model, stub=None):
     it was at start, so a changed tool set restarts the server. A fork server (`stub`, its own folder for
     tools.json and calls.jsonl) still runs in the chat folder: OpenCode puts the working folder in its
     system prompt, so only then does a fork's request start like the chat's and reuse its cache."""
-    own = "ask" if model.startswith("opencode/") else "deny"
+    own = own_tools(work, model)
     key = (str(work), own + (":fork" if stub else ""))
     tools = hashlib.sha256(((stub or work) / "tools.json").read_bytes()).hexdigest()
     with SERVERS_LOCK:
@@ -1244,7 +1360,7 @@ def opencode_server(work, model, stub=None):
         while not stub_connected(url, work):
             if not handle.alive() or time.time() > deadline:
                 handle.stop()
-                raise RuntimeError("opencode server did not become ready")
+                raise RuntimeError(f"{flavour_of(work).name} server did not become ready")
             time.sleep(0.2)
         SERVERS[key] = {"handle": handle, "url": url, "used": time.time(), "tools": tools}
         save_registry()
@@ -1252,15 +1368,24 @@ def opencode_server(work, model, stub=None):
     # session's first step; one tiny warm-up prompt makes it fetch them before the real call.
     # The warm-up runs without the lock: its turn's dropped-connection retry takes the lock
     # again, and a held non-reentrant lock would turn that into a permanent self-deadlock (11-24).
-    warm_up(url, work, model, stub)
+    # Kilo already has the tools at a session's first step.
+    if flavour_of(work) is OPENCODE_FLAVOUR:
+        warm_up(url, work, model, stub)
     return url
+
+
+def run_command(url, work, model):
+    """The `run` command that sends one prompt through the chat's own server."""
+    flavour = flavour_of(work)
+    return [flavour.cli, "run", flavour.attach, url, *(["--dir", str(work)] if flavour is KILO_FLAVOUR else []),
+            "--agent", "webagent-bridge", "-m", model, "--format", "json"]
 
 
 def warm_up(url, work, model, stub=None):
     """One-word prompt on a new server; its result does not matter. It runs through opencode_turn, so
     a failing provider ends it at opencode's first retry instead of after PROBE_SECS of silent retries;
     the real call then reports that failure."""
-    command = [OPENCODE, "run", "--server", url, "--agent", "webagent-bridge", "-m", model, "--format", "json"]
+    command = run_command(url, work, model)
     try:
         opencode_turn(command, "Reply with the single word OK. Do not use tools.", work, model, stub)
     except (HarnessFailure, RuntimeError, Stopped):
@@ -1287,6 +1412,7 @@ def reap_servers():
                     server["handle"].stop()
                     del SERVERS[key]
             save_registry()
+        reap_freebuff(SERVER_IDLE_SECS)
 
 
 def default_pairing():
@@ -1500,10 +1626,20 @@ def limit_failure(name, code, error, *outputs):
     return HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
 
 
-def harness_failure(errors, returncode, stderr):
+def error_of(event):
+    """An error event's error in OpenCode's form ({"type", "status", "message"}); Kilo nests it under "data"."""
+    error = event.get("error") or {"message": str(event)[:300]}
+    data = error.get("data") if isinstance(error, dict) else None
+    if not isinstance(data, dict):
+        return error
+    return known({"type": error.get("name"), "message": data.get("message") or str(error)[:300],
+                  "status": data.get("statusCode")})
+
+
+def harness_failure(errors, returncode, stderr, name="opencode"):
     messages = [str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errors]
     notice = limit_notice(messages, stderr)
-    detail = f"opencode failed ({returncode}): {notice or messages or stderr[-300:]}"
+    detail = f"{name} failed ({returncode}): {notice or messages or stderr[-300:]}"
     upstream = classify(notice) if notice else next(filter(None, map(classify, errors)), None)
     return HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
 
@@ -1746,7 +1882,7 @@ def step_notes(conversation):
 
 def remember(call, keep_copy=False):
     """Work out what is new for this chat. The full request is saved only when something reads it
-    (Muse's agent, the manual `next`), newest copies only; otherwise no copy of a chat is kept."""
+    (the manual `next`), newest copies only; otherwise no copy of a chat is kept."""
     if not call.get("session"):
         raise RuntimeError("call without a chat id; refused")
     ensure_runtime()
@@ -2005,32 +2141,10 @@ def cmd_reply(call_id, source):
                                                 "message": parse_reply(raw, call["body"])}, pairing=pairing_of(call)))
 
 
-def cmd_freebuff_inbox(wait):
-    """Print the next unanswered Freebuff handoff file (across chats and routes) and its reply path,
-    waiting up to WAIT seconds for one (0: check once and exit 4 when none). A live Freebuff thread
-    runs this to pick up calls: it answers the printed handoff by writing the reply JSON to its
-    reply_file, then runs the command again."""
-    ensure_runtime()
-    deadline = time.time() + max(0.0, wait)
-    while True:
-        pending = []
-        for handoff in RUNTIME.rglob("freebuff-inbox/*.request.json"):
-            reply = handoff.with_name(handoff.name[:-len(".request.json")] + ".reply.json")
-            if not reply.exists():
-                pending.append(handoff)
-        if pending:
-            print(min(pending, key=lambda p: p.stat().st_mtime).read_text())
-            return
-        if time.time() >= deadline:
-            print("no unanswered freebuff-inbox handoff", file=sys.stderr)
-            sys.exit(4)
-        time.sleep(2)
-
-
 def prompt_for(call, delta, fresh, listed=True, prefix=""):
     """The text the headless session sees: everything on a fresh session, otherwise only what is new.
     A harness that serves WebAgent's tools over MCP already holds every schema; `listed=False` keeps
-    them out of the text (only muse, which has no MCP, reads them from the prompt)."""
+    them out of the text (the manual `next` reads them from the prompt)."""
     folder, body = delta["folder"], call["body"]
     lines = []
     if fresh:
@@ -2205,16 +2319,22 @@ class StallWatch:
         threading.Thread(target=self.check, daemon=True).start()
 
     def listen(self):
-        url = self.server + "/api/event?directory=" + urllib.parse.quote(str(self.work))
-        auth = base64.b64encode(f"opencode:{password_for(self.work)}".encode()).decode()
+        flavour = flavour_of(self.work)
+        url = f"{self.server}{flavour.api}/event?directory=" + urllib.parse.quote(str(self.work))
         try:
-            self.response = urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Basic " + auth}),
+            self.response = urllib.request.urlopen(urllib.request.Request(url, headers=server_auth(self.work)),
                                                    timeout=HARNESS_SECS)
             for line in self.response:
                 if self.closed:
                     break
-                if not (line.startswith(b"data:") and b'"type":"session.' in line):
+                if not (line.startswith(b"data:") and (b'"type":"session.' in line or b'"type":"message.' in line)):
                     continue
+                if flavour is KILO_FLAVOUR and b'"type":"retry"' in line:
+                    status = (json.loads(line[5:]).get("properties") or {}).get("status") or {}
+                    # Attempt 0 only says that a dropped connection is back.
+                    if status.get("type") == "retry" and status.get("attempt"):
+                        self.provider_failed({"error": {"message": str(status.get("message"))}})
+                        return
                 if b'"type":"session.retry.scheduled"' in line:
                     self.provider_failed(json.loads(line[5:]).get("data") or {})
                     return
@@ -2261,19 +2381,19 @@ class StallWatch:
 
     def probe(self):
         """None when the model answers a one-word prompt in time, else the error."""
-        command = [OPENCODE, "run", "--server", self.server, "--agent", "webagent-bridge", "-m", self.model,
-                   "--format", "json"]
+        flavour = flavour_of(self.work)
+        command = run_command(self.server, self.work, self.model)
         try:
             rw, ro = opencode_binds(self.work)
-            result = subprocess.run(sandboxed(command, "opencode_bridge", rw, ro, cwd=self.work),
+            result = subprocess.run(sandboxed(command, flavour.provider, rw, ro, cwd=self.work),
                                     input="Reply with the single word OK. Do not use tools.", cwd=self.work,
                                     capture_output=True, text=True, timeout=PROBE_SECS,
                                     env={**os.environ, "PWD": str(self.work),
-                                         "OPENCODE_SERVER_PASSWORD": password_for(self.work)})
+                                         flavour.password_env: password_for(self.work)})
         except subprocess.TimeoutExpired:
             return f"probe got no answer within {PROBE_SECS} s"
         events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-        errors = [str((e.get("error") or {}).get("message", e))[:200] for e in events if e.get("type") == "error"]
+        errors = [str(error_of(e).get("message", e))[:200] for e in events if e.get("type") == "error"]
         if errors or not any(e.get("type") == "text" for e in events):
             return " ".join(errors) or f"probe failed ({result.returncode})"
         return None
@@ -2311,8 +2431,9 @@ def opencode_turn(command, prompt, work, model, stub=None):
         print(f"opencode dropped its connection ({str(error)[:120]}); restarting its server and retrying once",
               file=sys.stderr)
         # The server process can stay alive with its connection gone, so it is replaced, not reused.
-        if "--server" in command:
-            at = command.index("--server") + 1
+        attach = flavour_of(work).attach
+        if attach in command:
+            at = command.index(attach) + 1
             with SERVERS_LOCK:
                 for key, server in list(SERVERS.items()):
                     if server["url"] == command[at]:
@@ -2333,8 +2454,9 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
     started_ms = time.time() * 1000
     note_health("starting", silent_seconds=0, last_activity_at=int(time.time()), probed=0)
     rw, ro = opencode_binds(work, stub)
-    process = start_harness(sandboxed(command, "opencode_bridge", rw, ro, cwd=work), cwd=work,
-                            env={**os.environ, "PWD": str(work), "OPENCODE_SERVER_PASSWORD": password_for(work)})
+    flavour = flavour_of(work)
+    process = start_harness(sandboxed(command, flavour.provider, rw, ro, cwd=work), cwd=work,
+                            env={**os.environ, "PWD": str(work), flavour.password_env: password_for(work)})
     stop = lambda: interrupt(process)
     timer = threading.Timer(HARNESS_SECS, stop)
     timer.start()
@@ -2342,7 +2464,7 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
     threading.Thread(target=lambda: stderr.append(process.stderr.read()), daemon=True).start()
     process.stdin.write(prompt)
     process.stdin.close()
-    server = command[command.index("--server") + 1] if "--server" in command else None
+    server = command[command.index(flavour.attach) + 1] if flavour.attach in command else None
     watch = StallWatch(server, work, model, process) if server else None
     session, texts, usage, errors, stopped = None, {}, {"input": 0, "output": 0, "cached": 0}, [], False
     try:
@@ -2371,7 +2493,7 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
                     stop()
                     break
             elif event.get("type") == "error":
-                errors.append(event.get("error") or {"message": str(event)[:300]})
+                errors.append(error_of(event))
         process.wait()
     finally:
         timer.cancel()
@@ -2383,7 +2505,7 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
     if watch and watch.failure:
         raise watch.failure
     if errors or not session or (process.returncode and not stopped):
-        raise harness_failure(errors, process.returncode, "".join(stderr))
+        raise harness_failure(errors, process.returncode, "".join(stderr), flavour.name)
     if server and not (usage["input"] or usage["output"]):
         usage = session_usage(server, session, work, started_ms) or usage
     # Every assistant message of the turn reaches WebAgent: a sentence written before the tool
@@ -2396,7 +2518,8 @@ def session_usage(server, session, work, since_ms):
     --format json` often prints no step_finish event (2.0.32 printed only text), which lost most calls'
     usage. The newest reply gives the prompt and cache counts (earlier steps repeat it); outputs are summed."""
     try:
-        messages = server_request(server, "/api/session/" + urllib.parse.quote(session) + "/message", work)["data"]
+        messages = server_request(server, "/session/" + urllib.parse.quote(session) + "/message", work)
+        messages = messages["data"] if isinstance(messages, dict) else [m["info"] for m in reversed(messages)]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return steps_usage(messages, since_ms)
@@ -2439,23 +2562,26 @@ def with_images(command, prompt):
 
 
 def answer_opencode(call, folder, state, delta):
+    """Answer an OpenCode or Kilo call through the chat's own warm server."""
+    work = harness_dir(call["provider"].removesuffix("_bridge")) / folder.name
+    flavour = flavour_of(work)
     body = call["body"]
     model = body.get("model", "")
-    fresh = not resumable(state, "opencode_session", delta)
-    work = opencode_dir() / folder.name
+    fresh = not resumable(state, flavour.session, delta)
     work.mkdir(parents=True, exist_ok=True)
     (work / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
     server = opencode_server(work, model)
     # A session the store no longer has (cleaned up, or a store moved by the sandbox) would resume as
     # an empty session of that id: start fresh with the whole conversation instead.
-    if not fresh and not opencode_session_exists(server, work, state["opencode_session"]):
+    if not fresh and not opencode_session_exists(server, work, state[flavour.session]):
         fresh = True
     prompt = prompt_for(call, delta, fresh, listed=False)
-    run = [OPENCODE, "run", "--server", server, "--agent", "webagent-bridge",
-           "-m", model, "--format", "json"]
-    command = run + ([] if fresh else ["-s", state["opencode_session"]])
-    plan = checkpoint_plan(state, "opencode_checkpoint", delta, body) \
-        if fresh and "opencode_bridge" in fork_support() else None
+    run = run_command(server, work, model)
+    if flavour is KILO_FLAVOUR and body.get("reasoning_effort"):
+        run += ["--variant", body["reasoning_effort"]]
+    command = run + ([] if fresh else ["-s", state[flavour.session]])
+    plan = checkpoint_plan(state, flavour.checkpoint, delta, body) \
+        if fresh and flavour.provider in fork_support() else None
     # The work folder is outside this repository: OpenCode would otherwise load the enclosing git project.
     (work / "calls.jsonl").unlink(missing_ok=True)
     started = time.time()
@@ -2466,14 +2592,14 @@ def answer_opencode(call, folder, state, delta):
                 text = checkpoint_prompt(call, plan, folder)
                 made, _, _ = opencode_turn(
                     with_images(run + (["-s", base["session"], "--fork"] if base else []), text), text, work, model)
-                base = state["opencode_checkpoint"] = checkpoint_record(plan, state, delta, body, made)
+                base = state[flavour.checkpoint] = checkpoint_record(plan, state, delta, body, made)
                 (work / "calls.jsonl").unlink(missing_ok=True)
             command = run + ["-s", base["session"], "--fork"]
             prompt = continued_prompt(call, len(base["messages"]), folder)
         except (HarnessFailure, RuntimeError) as error:
             # A checkpoint is an optimization: without one the turn starts fresh as before.
             print(f"{call['id']}: checkpoint skipped ({str(error)[:200]})", file=sys.stderr)
-            state.pop("opencode_checkpoint", None)
+            state.pop(flavour.checkpoint, None)
             (work / "calls.jsonl").unlink(missing_ok=True)
             plan = None
     try:
@@ -2483,7 +2609,7 @@ def answer_opencode(call, folder, state, delta):
             raise
         # The checkpoint could not be forked (for example its session is gone): start fresh once.
         print(f"{call['id']}: checkpoint fork failed ({str(error)[:200]}); starting fresh", file=sys.stderr)
-        state.pop("opencode_checkpoint", None)
+        state.pop(flavour.checkpoint, None)
         (work / "calls.jsonl").unlink(missing_ok=True)
         prompt = prompt_for(call, delta, True, listed=False)
         session, text, usage = opencode_turn(with_images(run, prompt), prompt, work, model)
@@ -2492,13 +2618,13 @@ def answer_opencode(call, folder, state, delta):
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": opencode_usage(usage)}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
-    replaced = state.get("opencode_session")
-    state["opencode_session"] = session
+    replaced = state.get(flavour.session)
+    state[flavour.session] = session
     save_state(folder, state)
     # A rewrite or checkpoint gave the chat a new main session; the old one is no longer used.
-    keep = {session, (state.get("opencode_checkpoint") or {}).get("session")}
+    keep = {session, (state.get(flavour.checkpoint) or {}).get("session")}
     if replaced and replaced not in keep:
-        delete_opencode_session(replaced, work, run[run.index("--server") + 1])
+        delete_opencode_session(replaced, work, run[run.index(flavour.attach) + 1])
     print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
           f"({'fresh' if fresh else 'resumed'} session {session}, {len(calls)} tool call(s))")
 
@@ -2506,33 +2632,33 @@ def answer_opencode(call, folder, state, delta):
 def opencode_session_exists(server, work, session):
     """Whether `session` is visible on `server`; `run -s` would otherwise start an empty session of that id."""
     try:
-        return session in json.dumps(server_request(server, "/api/session/" + urllib.parse.quote(session), work))
+        return session in json.dumps(server_request(server, "/session/" + urllib.parse.quote(session), work))
     except (OSError, ValueError):
         return False
 
 
 def fork_opencode(call):
-    """Answer a fork call from a fork of the chat's OpenCode session, on the chat's own fork server: it runs
+    """Answer a fork call from a fork of the chat's OpenCode or Kilo session, on the chat's own fork server: it runs
     in the chat folder, so the fork's request starts like the chat's and reads its cache, but keeps its
     tool files in its own stub folder, so the chat's server, session, state and tool files are left as
     they are."""
     folder, state, delta = fork_delta(call)
     body = call["body"]
     model = body.get("model", "")
-    session = state.get("opencode_session")
+    root = harness_dir(call["provider"].removesuffix("_bridge"))
+    work = root / folder.name
+    session = state.get(flavour_of(work).session)
     delta = fork_plan(state, delta, body, session)
-    work = opencode_dir() / folder.name
-    stub = opencode_dir() / (folder.name + ".fork")
+    stub = root / (folder.name + ".fork")
     work.mkdir(parents=True, exist_ok=True)
     stub.mkdir(parents=True, exist_ok=True)
     (stub / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
     (stub / "calls.jsonl").unlink(missing_ok=True)
     server = opencode_server(work, model, stub)
     if not opencode_session_exists(server, work, session):
-        raise RuntimeError("the chat's OpenCode session is not visible to its fork server")
+        raise RuntimeError(f"the chat's {flavour_of(work).name} session is not visible to its fork server")
     prompt = prompt_for(call, delta, False, listed=False)
-    command = [OPENCODE, "run", "--server", server, "--agent", "webagent-bridge", "-m", model, "--format", "json",
-               "-s", session, "--fork"]
+    command = run_command(server, work, model) + ["-s", session, "--fork"]
     forked, text, usage = opencode_turn(with_images(command, prompt), prompt, work, model, stub)
     calls = opencode_calls(stub)
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
@@ -2592,7 +2718,7 @@ def answer(call):
         if not may_answer(call):
             raise RuntimeError(f"refused: this client runs {call.get('provider')} outside the bridge sandbox, "
                                "so it answers only the link owner's own chats")
-        folder, state, delta = remember(call, keep_copy=call.get("provider") in ("muse_bridge", "freebuff_bridge"))
+        folder, state, delta = remember(call)
         busy(call.get("session"), 1)
         try:
             harness(call, folder, state, delta)
@@ -2866,19 +2992,34 @@ def answer_claude(call, folder, state, delta):
 CLI_SESSION_KEEP_SECS = 24 * 3600
 
 
+def home_of(work):
+    """The sign-in home of the route a work folder belongs to; the clean-up runs outside any route."""
+    parts = Path(work).parts
+    name = parts[parts.index("routes") + 1] if "routes" in parts else None
+    return next((model_home(route) for route in load_routes() if route["id"] == name), harness_home())
+
+
 def delete_opencode_session(session, work, server=None):
-    """Delete one OpenCode session (with its child sessions) WebAgent no longer needs; best effort.
+    """Delete one OpenCode or Kilo session (with its child sessions) the app no longer needs; best effort.
     Without a running server for the chat, a private one opens the same store."""
     if not session:
         return False
-    command = [OPENCODE, "session", "delete", session] + (["--server", server] if server else ["--standalone"])
+    flavour = flavour_of(work)
+    command = [flavour.cli, "session", "delete", session]
+    if flavour is OPENCODE_FLAVOUR:
+        command += ["--server", server] if server else ["--standalone"]
+    elif server:
+        # Kilo's own command only opens the store itself, which this server holds.
+        with contextlib.suppress(OSError, ValueError):
+            return bool(server_request(server, "/session/" + urllib.parse.quote(session), work, 60, "DELETE"))
+        return False
     try:
         done = subprocess.run(command, cwd=work if Path(work).is_dir() else None, capture_output=True, text=True,
-                              timeout=60, env={**os.environ, "OPENCODE_SERVER_PASSWORD": password_for(work)})
+                              timeout=60, env={**os.environ, "HOME": str(home_of(work)), flavour.password_env: password_for(work)})
     except (OSError, subprocess.TimeoutExpired):
         return False
     if done.returncode:
-        print(f"could not delete OpenCode session {session}: {(done.stderr or done.stdout)[:160]}", file=sys.stderr)
+        print(f"could not delete {flavour.name} session {session}: {(done.stderr or done.stdout)[:160]}", file=sys.stderr)
     return not done.returncode
 
 
@@ -2937,124 +3078,305 @@ def fork_claude(call):
         delete_claude_session(forked, folder)
 
 
-# Muse Bridge harness (supplied by the Muse side). There is no Muse CLI: the harness is a live
-# Muse agent on this computer. answer_muse writes a handoff file into the chat's muse-inbox/,
-# a Muse-side watcher (or a live Muse chat) answers it by writing the reply JSON, and
-# answer_muse validates and posts that reply. The handoff names the saved full request, so a
-# fresh agent turn can read the whole conversation; state["muse_session"] is a stable per-chat id.
-MUSE_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
-    "agent instructions and conversation in the prompt and decide the next assistant turn. You cannot run "
-    "the app's tools yourself; to use one of the listed app tools, return it in tool_calls with JSON "
-    "arguments matching its schema, and the app runs it and sends you the result. If your prompt shows only "
-    "what is new since the last turn and you need earlier context, read the full saved request named in the "
-    "handoff before answering. Images appear as [image: /absolute/path] lines; you may view those files. "
-    "Write only the reply JSON to the reply path named in the handoff: "
-    "{\"content\": str, \"tool_calls\": [{\"name\": str, \"arguments\": {...}}]}.")
-MUSE_WAIT_SECS = 25 * 60  # WebAgent fails an acknowledged call at 30 minutes; stop waiting at 25.
-
-
-def answer_muse(call, folder, state, delta):
-    body = call["body"]
-    fresh = not state.get("muse_session") or delta["rewritten"] or delta["instructions"] is not None or delta["tools_changed"]
-    prompt = prompt_for(call, delta, fresh)
-    inbox = folder / "muse-inbox"
-    inbox.mkdir(exist_ok=True)
-    reply_path = inbox / f"{call['id']}.reply.json"
-    reply_path.unlink(missing_ok=True)
-    saved = sorted((folder / "requests").glob(f"*-{call['id']}.json"))
-    handoff = {"call": call["id"], "session": call.get("session"), "model": body.get("model"),
-               "reasoning_effort": body.get("reasoning_effort"), "fresh": fresh,
-               "framing": MUSE_PROMPT, "prompt": prompt,
-               "request_file": str(saved[-1]) if saved else None,
-               "reply_file": str(reply_path), "deadline": time.time() + MUSE_WAIT_SECS}
-    (inbox / f"{call['id']}.request.json").write_text(json.dumps(handoff, indent=1))
-    started = time.time()
-    raw = None
-    while time.time() - started < MUSE_WAIT_SECS:
-        if reply_path.exists():
-            raw = reply_path.read_text()
-            try:
-                json.loads(raw)
-                break
-            except ValueError:
-                raw = None  # still being written; read it again on the next poll
-        time.sleep(2)
-    ended = time.time()
-    if raw is None:
-        raise RuntimeError(f"muse harness did not answer within {MUSE_WAIT_SECS // 60} minutes")
-    try:
-        message = parse_reply(raw, body)
-    except (SystemExit, ValueError, KeyError, TypeError):
-        raise RuntimeError("muse reply failed validation against the call's tools")
-    # The Muse runtime does not expose per-turn token counts to the answering agent, so
-    # usage is None (the reply endpoint accepts that) rather than invented numbers.
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": None}, pairing=pairing_of(call))
-    record(call, state, delta, started, ended)
-    state["muse_session"] = state.get("muse_session") or f"muse-{call.get('session') or 'unknown'}"
-    save_state(folder, state)
-    print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
-          f"({'fresh' if fresh else 'resumed'} session {state['muse_session']})")
-
-
-# Freebuff Bridge harness. There is no Freebuff CLI: the harness is a live Freebuff Desktop agent on
-# this computer. answer_freebuff writes a handoff file into the chat's freebuff-inbox/; a live
-# Freebuff thread picks it up with `harness-bridge.py freebuff-inbox --wait SECS` (which prints the
-# next unanswered handoff), answers it by writing the reply JSON, and answer_freebuff validates and
-# posts that reply. The handoff names the saved full request, so a fresh agent turn can read the
-# whole conversation; state["freebuff_session"] is a stable per-chat id.
+# Freebuff Bridge harness. Freebuff has no headless mode; the freebuff-acp adapter runs its terminal
+# program and speaks the Agent Client Protocol (JSON-RPC, one message per line). Each chat keeps one adapter
+# process, because a Freebuff session cannot be reopened: after a restart, a stop or a changed tool set
+# the next call starts a new one with the whole conversation. The app's tools come from this script's MCP
+# stub, named in the chat folder's .agents/mcp.json. Freebuff's own tools have no switch and it asks
+# nobody before using them, so the sandbox is what limits them. No forks, no token counts.
+FREEBUFF = str(Path.home() / ".config" / "manicode" / "freebuff")  # the program the npm launcher downloads
+FREEBUFF_ACP = Path.home() / ".local" / "opt" / "freebuff-acp" / "src" / "cli.mjs"
 FREEBUFF_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
-    "agent instructions and conversation in the prompt and decide the next assistant turn. You cannot run "
-    "the app's tools yourself; to use one of the listed app tools, return it in tool_calls with JSON "
-    "arguments matching its schema, and the app runs it and sends you the result. If your prompt shows only "
-    "what is new since the last turn and you need earlier context, read the full saved request named in the "
-    "handoff before answering. Images appear as [image: /absolute/path] lines; you may view those files. "
-    "Write only the reply JSON to the reply path named in the handoff: "
-    "{\"content\": str, \"tool_calls\": [{\"name\": str, \"arguments\": {...}}]}.")
-FREEBUFF_WAIT_SECS = 25 * 60  # The app fails an acknowledged call at 30 minutes; stop waiting at 25.
+    "agent instructions and conversation you are given and decide the next assistant turn. The app's tools are "
+    "your webagent__* tools (webagent__<name> for the app's tool <name>). Calling one hands it to the app, which "
+    "runs it and sends the result in your next message, so after your tool calls end your turn without waiting. "
+    "Never use your own tools (run_terminal_command, read_files, write_file, str_replace, code_search, web_search, "
+    "ask_user and the others): this computer is not the agent's workspace. Your final text is the agent's reply.")
+# A prompt typed before Freebuff has joined its session is held and never answered, and nothing it
+# writes says when it has joined: wait this long after a start, and longer after a lost prompt.
+FREEBUFF_SETTLE_SECS = (6, 18)
+FREEBUFF_TAKEN_SECS = 20
+FREEBUFF_SILENT_SECS = 300
+FREEBUFF_CHATS, FREEBUFF_LOCK = {}, threading.Lock()
+
+
+def freebuff_missing():
+    """What the Freebuff route still needs on this computer, or "" when it has everything."""
+    needs = [("the freebuff CLI (run `freebuff` once)", Path(FREEBUFF).exists()),
+             (f"the freebuff-acp adapter ({FREEBUFF_ACP})", FREEBUFF_ACP.exists()),
+             ("node", shutil.which("node")), ("script (util-linux)", shutil.which("script"))]
+    return ", ".join(name for name, found in needs if not found)
+
+
+def freebuff_command():
+    return [shutil.which("node") or "node", str(FREEBUFF_ACP)]
+
+
+class PromptLost(RuntimeError):
+    """Freebuff never took the prompt that was typed into it."""
+
+
+class FreebuffChat:
+    """One chat's running adapter and its ACP session."""
+
+    def __init__(self, folder, tools, settle):
+        self.tools, self.used, self.next_id, self.inbox = tools, time.time(), 0, queue.Queue()
+        self.config = harness_dir("freebuff") / folder.name
+        self.left = harness_dir("freebuff") / ".left"
+        self.prepare()
+        (folder / ".agents").mkdir(exist_ok=True)
+        (folder / ".agents" / "mcp.json").write_text(json.dumps({"mcpServers": {"webagent": {
+            "type": "stdio", "command": sys.executable,
+            "args": ["-B", str(Path(__file__).resolve()), "mcp", str(folder)]}}}))
+        env = {**os.environ, "HOME": str(harness_home()), "FREEBUFF_CONFIG_DIR": str(self.config),
+               "FREEBUFF_ACP_CONFIG_DIR": str(self.config), "FREEBUFF_ACP_BIN": FREEBUFF,
+               # The adapter reports silence as a finished turn; this client decides that itself.
+               "FREEBUFF_ACP_IDLE_MS": str(HARNESS_SECS * 1000)}
+        shared = [Path(FREEBUFF).with_name(name) for name in ("freebuff", "rg", "tree-sitter.wasm")]
+        command = sandboxed(freebuff_command(), "freebuff_bridge",
+                            [folder, self.config], [FREEBUFF_ACP.parent, *shared], cwd=folder)
+        # The sandbox ends with the thread that started it, and a call's thread ends with its reply: the reader
+        # thread starts the adapter and lives as long as it does. That thread answers no call, so a stop does not
+        # kill the adapter at once but cancels the turn over ACP first (see `ask`).
+        started = queue.Queue()
+        threading.Thread(target=self.run, args=(started, command, folder, env), daemon=True).start()
+        self.process = started.get()
+        if isinstance(self.process, OSError):
+            raise self.process
+        threading.Thread(target=self.process.stderr.read, daemon=True).start()
+        try:
+            self.ask("initialize", {"protocolVersion": 1, "clientCapabilities": {}}, 30)
+            self.session = self.ask("session/new", {"cwd": str(folder), "mcpServers": []}, 60)["sessionId"]
+            deadline = time.time() + settle
+            while time.time() < deadline:
+                check_stopped()
+                time.sleep(0.5)
+        except BaseException:
+            self.close()
+            raise
+
+    def prepare(self):
+        """A private settings folder with only the sign-in and settings: the user's own Freebuff chats and
+        typed history, and other bridge chats, stay out of the sandbox."""
+        shutil.rmtree(self.config, ignore_errors=True)
+        self.config.mkdir(mode=0o700, parents=True)
+        source = harness_home() / ".config" / "manicode"
+        for name in ("credentials.json", "device-key.json", "analytics-id.json", "freebuff-metadata.json", "settings.json"):
+            if (source / name).exists():
+                shutil.copy2(source / name, self.config / name)
+        for name in ("rg", "tree-sitter.wasm"):
+            if Path(FREEBUFF).with_name(name).exists():
+                (self.config / name).symlink_to(Path(FREEBUFF).with_name(name))
+        # Freebuff counts sessions by the hour and continues one a closed program left behind.
+        with FREEBUFF_LOCK:
+            for path in sorted(self.left.glob("*.json"))[:1]:
+                path.replace(self.config / path.name)
+
+    def run(self, started, command, folder, env):
+        try:
+            process = start_harness(command, cwd=folder, env=env)
+        except OSError as error:
+            started.put(error)
+            return
+        started.put(process)
+        for line in process.stdout:
+            with contextlib.suppress(ValueError):
+                self.inbox.put(json.loads(line))
+        self.inbox.put(None)
+
+    def send(self, message):
+        try:
+            self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            raise RuntimeError("freebuff-acp stopped") from None
+
+    def ask(self, method, params, timeout, on_update=lambda update: None, waiting=lambda: None):
+        """Send one ACP request and return its result. `waiting` runs about once a second meanwhile. Every
+        permission the adapter asks for is refused: this client approves nothing."""
+        self.next_id += 1
+        self.send({"id": self.next_id, "method": method, "params": params})
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self.used = time.time()
+            check_stopped()
+            waiting()
+            try:
+                message = self.inbox.get(timeout=1)
+            except queue.Empty:
+                continue
+            if message is None:
+                raise RuntimeError("freebuff-acp stopped (is freebuff signed in?)")
+            if message.get("method") == "session/update":
+                on_update((message.get("params") or {}).get("update") or {})
+            elif message.get("method") and message.get("id") is not None:
+                refused = {"result": {"outcome": acp_refusal(message.get("params"))}} \
+                    if message["method"] == "session/request_permission" \
+                    else {"error": {"code": -32601, "message": "not supported"}}
+                self.send({"id": message["id"], **refused})
+            elif message.get("id") == self.next_id:
+                if message.get("error"):
+                    raise RuntimeError(f"freebuff-acp: {message['error'].get('message')}"[:300])
+                return message.get("result") or {}
+        raise RuntimeError(f"freebuff-acp did not answer {method} within {timeout} s")
+
+    def taken(self):
+        """Whether Freebuff's own log shows it sent a prompt to its model."""
+        return any("[send-message]" in path.read_text(errors="replace")
+                   for path in self.config.glob("projects/*/chats/*/log.jsonl"))
+
+    def prompt(self, text, first):
+        """Run one turn; returns its text. Raises PromptLost when a new session's first prompt was not taken."""
+        parts, seen = [], {"at": time.time(), "tool": False}
+        started = time.time()
+
+        def update(event):
+            seen["at"] = time.time()
+            note_health("running", silent_seconds=0, last_activity_at=int(seen["at"]))
+            if event.get("sessionUpdate") == "agent_message_chunk":
+                parts.append(("\n\n" if seen["tool"] and parts else "") + ((event.get("content") or {}).get("text") or ""))
+                seen["tool"] = False
+            elif event.get("sessionUpdate") == "tool_call":
+                seen["tool"] = True
+
+        def waiting():
+            silent = time.time() - seen["at"]
+            if first and seen["at"] == started_at and silent > FREEBUFF_TAKEN_SECS and not self.taken():
+                raise PromptLost("Freebuff did not take the prompt")
+            if silent > FREEBUFF_SILENT_SECS:
+                raise HarnessFailure(f"Freebuff produced nothing for {round(silent)} s", "upstream", "stalled")
+
+        started_at, turns = seen["at"], self.written()[0]
+        note_health("starting", silent_seconds=0, last_activity_at=int(started))
+        try:
+            result = self.ask("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
+                              HARNESS_SECS, update, waiting)
+        except Stopped:
+            with contextlib.suppress(RuntimeError):
+                self.send({"method": "session/cancel", "params": {"sessionId": self.session}})
+            raise Stopped("".join(parts)[:LATE_TEXT_CHARS]) from None
+        finally:
+            HEALTH.pop(getattr(CURRENT, "call", None), None)
+        if result.get("stopReason") != "end_turn":
+            detail = "".join(parts)[-300:] or str(result.get("stopReason"))
+            raise HarnessFailure(f"freebuff failed: {detail}", "upstream", *(classify(detail) or ("upstream", None)))
+        return self.finished("".join(parts), turns)
+
+    def finished(self, streamed, turns):
+        """The turn's whole text. Freebuff logs a turn's end before it writes the last text to its chat file, and
+        the adapter stops reading at that log line, so what it streamed can lack the end or everything.
+        Until the file holds more than the `turns` from before this prompt, its text is the previous answer."""
+        def current():
+            count, text = self.written()
+            return text if count > turns else ""
+
+        text, changed, started = current(), time.time(), time.time()
+        while time.time() - changed < 0.4 or (not text and time.time() - started < 2):
+            time.sleep(0.1)
+            now = current()
+            if now != text:
+                text, changed = now, time.time()
+        return text if len(text) >= len(streamed.strip()) else streamed
+
+    def written(self):
+        """How many prompts Freebuff's own chat file holds and the newest one's answer; (0, "") while the file
+        is being written."""
+        turns, text = 0, []
+        for path in self.config.glob("projects/*/chats/*/chat-messages.json"):
+            try:
+                messages = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            for message in messages if isinstance(messages, list) else []:
+                if message.get("variant") == "user":
+                    turns, text = turns + 1, []
+                elif message.get("variant") == "ai":
+                    blocks = message.get("blocks") or [{"type": "text", "content": message.get("content")}]
+                    text += [b["content"].strip() for b in blocks if b.get("type") == "text"
+                             and b.get("textType") != "reasoning" and isinstance(b.get("content"), str)]
+        return turns, "\n\n".join(filter(None, text))
+
+    def close(self):
+        interrupt(self.process)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.process.wait(STOP_GRACE_SECS + 2)
+        with FREEBUFF_LOCK:
+            self.left.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for path in self.config.glob("freebuff-live-*.json"):
+                with contextlib.suppress(OSError, ValueError):
+                    # Freebuff takes over only a session whose program is gone; inside the sandbox the old
+                    # process number would look alive, so it becomes one no Linux process can have.
+                    write_private(self.left / f"freebuff-live-{uuid.uuid4().hex}.json",
+                                  {**json.loads(path.read_text()), "ownerPid": 2 ** 22 + 1})
+        shutil.rmtree(self.config, ignore_errors=True)
+
+
+def acp_refusal(params):
+    """The ACP outcome that refuses a permission request: its reject option, else "cancelled"."""
+    for option in (params or {}).get("options") or []:
+        if str(option.get("kind", "")).startswith("reject"):
+            return {"outcome": "selected", "optionId": option.get("optionId")}
+    return {"outcome": "cancelled"}
+
+
+def drop_freebuff(folder):
+    with FREEBUFF_LOCK:
+        chat = FREEBUFF_CHATS.pop(str(folder), None)
+    if chat:
+        chat.close()
+
+
+def reap_freebuff(idle_secs):
+    """Close adapters unused for `idle_secs`; a running turn keeps its own fresh."""
+    with FREEBUFF_LOCK:
+        idle = [folder for folder, chat in FREEBUFF_CHATS.items()
+                if time.time() - chat.used > idle_secs or chat.process.poll() is not None]
+    for folder in idle:
+        drop_freebuff(folder)
 
 
 def answer_freebuff(call, folder, state, delta):
     body = call["body"]
-    fresh = (not state.get("freebuff_session") or delta["rewritten"] or delta["instructions"] is not None
-             or delta["tools_changed"])
-    prompt = prompt_for(call, delta, fresh)
-    inbox = folder / "freebuff-inbox"
-    inbox.mkdir(exist_ok=True)
-    reply_path = inbox / f"{call['id']}.reply.json"
-    reply_path.unlink(missing_ok=True)
-    saved = sorted((folder / "requests").glob(f"*-{call['id']}.json"))
-    handoff = {"call": call["id"], "session": call.get("session"), "model": body.get("model"),
-               "reasoning_effort": body.get("reasoning_effort"), "fresh": fresh,
-               "framing": FREEBUFF_PROMPT, "prompt": prompt,
-               "request_file": str(saved[-1]) if saved else None,
-               "reply_file": str(reply_path), "deadline": time.time() + FREEBUFF_WAIT_SECS}
-    (inbox / f"{call['id']}.request.json").write_text(json.dumps(handoff, indent=1))
+    tools = json.dumps([t["function"] for t in tools_of(body).values()])
+    chat = FREEBUFF_CHATS.get(str(folder))
+    fresh = not (chat and chat.process.poll() is None and chat.tools == tools
+                 and resumable(state, "freebuff_session", delta) and chat.session == state["freebuff_session"])
+    prompt = prompt_for(call, delta, fresh, listed=False)
+    if fresh:
+        prompt = FREEBUFF_PROMPT + "\n\n" + prompt
+        (folder / "tools.json").write_text(tools)
     started = time.time()
-    raw = None
-    while time.time() - started < FREEBUFF_WAIT_SECS:
-        if reply_path.exists():
-            raw = reply_path.read_text()
-            try:
-                json.loads(raw)
-                break
-            except ValueError:
-                raw = None  # still being written; read it again on the next poll
-        time.sleep(2)
-    ended = time.time()
-    if raw is None:
-        raise RuntimeError(f"freebuff harness did not answer within {FREEBUFF_WAIT_SECS // 60} minutes")
     try:
-        message = parse_reply(raw, body)
-    except (SystemExit, ValueError, KeyError, TypeError):
-        raise RuntimeError("freebuff reply failed validation against the call's tools")
-    # A live Freebuff thread does not report its per-turn token counts, so usage is None
-    # (the reply endpoint accepts that) rather than invented numbers.
+        for settle in FREEBUFF_SETTLE_SECS:
+            (folder / "calls.jsonl").unlink(missing_ok=True)
+            if fresh:
+                drop_freebuff(folder)
+                chat = FreebuffChat(folder, tools, settle)
+                with FREEBUFF_LOCK:
+                    FREEBUFF_CHATS[str(folder)] = chat
+            try:
+                text = chat.prompt(prompt, fresh)
+                break
+            except PromptLost:
+                if settle == FREEBUFF_SETTLE_SECS[-1]:
+                    raise
+                print(f"{call['id']}: Freebuff did not take the prompt; starting it again", file=sys.stderr)
+        calls = stub_calls(folder)
+        if not text.strip() and not calls:
+            raise HarnessFailure("Freebuff ended its turn without a reply", "upstream", "upstream")
+    except BaseException:
+        # Its session holds a half-finished turn: the next call starts a new one.
+        drop_freebuff(folder)
+        raise
+    ended = time.time()
+    message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": None}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
-    state["freebuff_session"] = state.get("freebuff_session") or f"freebuff-{call.get('session') or 'unknown'}"
+    state["freebuff_session"] = chat.session
     save_state(folder, state)
-    print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
-          f"({'fresh' if fresh else 'resumed'} session {state['freebuff_session']})")
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} with Freebuff "
+          f"({'fresh' if fresh else 'resumed'} session {chat.session}, {len(calls)} tool call(s))")
+
 
 # ChatGPT Codex Bridge (prototype). `codex exec` answers each call headlessly, resumed per chat with
 # `codex exec resume <thread>`. WebAgent's tools come from this script's MCP stub, configured per run
@@ -3626,15 +3948,19 @@ def answer_copilot(call, folder, state, delta):
 
 
 # Bridge provider -> harness that answers its calls. Each takes (call, folder, state, delta).
-HARNESSES = {"claude_bridge": answer_claude, "opencode_bridge": answer_opencode, "muse_bridge": answer_muse,
+HARNESSES = {"claude_bridge": answer_claude, "opencode_bridge": answer_opencode, "kilo_bridge": answer_opencode,
              "freebuff_bridge": answer_freebuff, "codex_bridge": answer_codex, "antigravity_bridge": answer_antigravity, "gemini_bridge": answer_gemini,
              "grok_bridge": answer_grok, "copilot_bridge": answer_copilot}
-# Bridge provider -> fork harness. Each takes (call); Muse, Freebuff, Antigravity, Gemini, Grok and Copilot cannot fork.
-FORKERS = {"claude_bridge": fork_claude, "opencode_bridge": fork_opencode, "codex_bridge": fork_codex}
+# Bridge provider -> fork harness. Each takes (call); Freebuff, Antigravity, Gemini, Grok and Copilot cannot fork.
+FORKERS = {"claude_bridge": fork_claude, "opencode_bridge": fork_opencode, "kilo_bridge": fork_opencode,
+           "codex_bridge": fork_codex}
 
 
 def cmd_auto(session):
     os.umask(0o077)
+    if only_removed_routes():
+        sys.exit("every route is for a removed bridge, so there is nothing to answer: `remove-route` it and "
+                 "`add-route` another bridge")
     no_core_dumps()
     ensure_runtime()
     check_sandbox()
@@ -3663,6 +3989,42 @@ def cmd_auto(session):
         threading.Thread(target=serve, args=(pairing,), daemon=True).start()
     while True:
         time.sleep(3600)
+
+
+# The adapter `selftest` runs in place of freebuff-acp.
+FAKE_ACP = """import json, os, pathlib, sys
+turn = 0
+def send(**message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+def say(text):
+    send(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "content": {"text": text}}})
+for line in sys.stdin:
+    message = json.loads(line)
+    method, rid = message.get("method"), message.get("id")
+    if method == "initialize":
+        send(id=rid, result={})
+    elif method == "session/new":
+        send(id=rid, result={"sessionId": "fake"})
+    elif method == "session/prompt":
+        turn += 1
+        say(f"turn {turn} ")
+        if turn == 2:
+            # What the real adapter misses: the end of the reply, only in Freebuff's own chat file.
+            chat = pathlib.Path(os.environ["FREEBUFF_CONFIG_DIR"], "projects", "p", "chats", "c")
+            chat.mkdir(parents=True)
+            (chat / "chat-messages.json").write_text(json.dumps([{"variant": "ai", "content": "old"}, {"variant": "user"},
+                {"variant": "ai", "blocks": [{"type": "text", "textType": "reasoning", "content": "hidden"},
+                                             {"type": "text", "content": "turn 2 refused:no, whole reply"}]}]))
+        if "WAIT" in message["params"]["prompt"][0]["text"]:
+            continue
+        send(id="p", method="session/request_permission", params={"options": [
+            {"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})
+        say("refused:" + json.loads(sys.stdin.readline())["result"]["outcome"]["optionId"])
+        if turn == 1:
+            with open("calls.jsonl", "a") as log:
+                log.write(json.dumps({"name": "file_list", "arguments": {}}) + "\\n")
+        send(id=rid, result={"stopReason": "end_turn"})
+"""
 
 
 def selftest():
@@ -3888,23 +4250,17 @@ def selftest():
     row = json.loads(TIMING.read_text())
     assert not row["user_turn"] and 2.9 < row["gap_s"] < 3.5 and state["replied_at"] >= fetched
     cmd_stats(1)
-    # Muse: a stand-in agent answers the handoff (a partial write first); the reply is posted.
-    global post
+    # Freebuff: a stand-in adapter speaks ACP; it asks for a permission (refused) and calls one tool.
+    global post, freebuff_command, FREEBUFF_SETTLE_SECS
     posted, real_post = [], post
     post = lambda path, payload, timeout=60, url=None, pairing=None: posted.append((path, payload))
-    muse_call = {"id": "m", "session": "s", "provider": "muse_bridge", "body": body, "fetched_at": time.time(),
-                 "owner_chat": True}
-    reply = folder / "s" / "muse-inbox" / "m.reply.json"
-
-    def agent():
-        while not (folder / "s" / "muse-inbox" / "m.request.json").exists():
-            time.sleep(0.1)
-        reply.write_text('{"content": "hi", "tool_')
-        time.sleep(2.5)
-        reply.write_text('{"content": "hi", "tool_calls": [{"name": "file_list", "arguments": {}}]}')
-    threading.Thread(target=agent, daemon=True).start()
+    saved_command, saved_settle = freebuff_command, FREEBUFF_SETTLE_SECS
+    fake = folder / "fake-acp.py"
+    fake.write_text(FAKE_ACP)
+    freebuff_command, FREEBUFF_SETTLE_SECS = (lambda: [sys.executable, str(fake)]), (0, 0)
+    fb_call = {"session": "s", "provider": "freebuff_bridge", "body": body, "owner_chat": True}
     try:
-        answer(muse_call)
+        answer({**fb_call, "id": "m", "fetched_at": time.time()})
         # A harness failure is reported at once instead of leaving the call to time out.
         answer({"id": "x", "session": "s", "provider": "unknown_bridge", "body": body})
         # A fork this client cannot make fails at once, so WebAgent summarizes with its System model.
@@ -3912,19 +4268,18 @@ def selftest():
         FORK_SUPPORT = []
         answer({"id": "y", "session": "s", "provider": "claude_bridge", "fork": True, "body": body})
         # Someone else's chat on an unsandboxed harness is refused before anything runs.
-        answer({"id": "z", "session": "s2", "provider": "muse_bridge", "owner_chat": False, "body": body})
-        # Freebuff: a live desktop agent answers the same way in freebuff-inbox/.
-        fb_reply = folder / "s" / "freebuff-inbox" / "f.reply.json"
-
-        def fb_agent():
-            while not (folder / "s" / "freebuff-inbox" / "f.request.json").exists():
-                time.sleep(0.1)
-            fb_reply.write_text('{"content": "fb"}')
-        threading.Thread(target=fb_agent, daemon=True).start()
-        answer({"id": "f", "session": "s", "provider": "freebuff_bridge", "body": body,
-                "fetched_at": time.time(), "owner_chat": True})
+        answer({"id": "z", "session": "s2", "provider": "gemini_bridge", "owner_chat": False, "body": body})
+        # The next turn goes to the same adapter; a stop cancels it, sends its text late and ends it.
+        told = dict(body, messages=body["messages"] + [{"role": "assistant", "content": "hi"},
+                                                       {"role": "user", "content": "second"}])
+        answer({**fb_call, "id": "f", "body": told, "fetched_at": time.time()})
+        slow = dict(told, messages=told["messages"] + [{"role": "user", "content": "WAIT"}])
+        threading.Timer(1.5, stop_calls, [["w"]]).start()
+        answer({**fb_call, "id": "w", "body": slow, "fetched_at": time.time()})
+        assert not FREEBUFF_CHATS
     finally:
-        post = real_post
+        post, freebuff_command, FREEBUFF_SETTLE_SECS = real_post, saved_command, saved_settle
+        drop_freebuff(folder / "s")
     # Each call heartbeats as it starts; the replies follow.
     assert any(path.endswith("/progress") and body == {"id": "x"} for path, body in posted)
     posted = [entry for entry in posted if not entry[0].endswith("/progress")]
@@ -3932,8 +4287,11 @@ def selftest():
     assert posted[0][1]["message"]["tool_calls"][0]["function"]["name"] == "file_list"
     assert posted[1][1] == {"id": "x", "error": "no harness for unknown_bridge on this client", "source": "harness"}
     assert posted[2][1] == {"id": "y", "error": "no session fork for claude_bridge on this client", "source": "harness"}
-    assert posted[3][1]["id"] == "z" and posted[3][1]["error"].startswith("refused: this client runs muse_bridge")
-    assert posted[4][1]["id"] == "f" and posted[4][1]["message"]["content"] == "fb"
+    assert posted[3][1]["id"] == "z" and posted[3][1]["error"].startswith("refused: this client runs gemini_bridge")
+    assert posted[0][1]["message"]["content"] == "turn 1 refused:no"
+    assert posted[4][1]["id"] == "f" and posted[4][1]["message"]["content"] == "turn 2 refused:no, whole reply"
+    assert posted[5][1] == {"id": "w", "late": True, "message": {"role": "assistant", "content": "turn 3 "}}
+    assert acp_refusal({}) == {"outcome": "cancelled"}
     assert not (folder / "s2").exists()
     # A usage limit leads the failure (WebAgent keeps 300 characters), from an error event, never the model's text.
     tail = '{"type":"result","exitCode":1,"sessionId":"' + "0" * 280 + '"}'
@@ -3986,7 +4344,7 @@ def selftest():
     assert may_answer({"provider": "codex_bridge", "owner_chat": True})
     assert not may_answer({"provider": "codex_bridge", "owner_chat": False}) and not may_answer({"provider": "codex_bridge"})
     SANDBOX = "bwrap"
-    assert may_answer({"provider": "codex_bridge"}) and not may_answer({"provider": "muse_bridge"})
+    assert may_answer({"provider": "codex_bridge"}) and not may_answer({"provider": "gemini_bridge"})
     assert not may_answer({"provider": "claude_bridge"})
     # Codex's own tools are off by its switches when sandboxed, as before in personal-use mode.
     CODEX_FEATURES = ["shell_tool", "apps", "web_search_request"]
@@ -4082,6 +4440,24 @@ def selftest():
     assert opencode_facts([{"providerID": "opencode", "modelID": "a", "limit": {"context": 9000, "output": 0},
                             "capabilities": {"input": ["text"]}, "cost": [{"input": 0, "output": 0}]}]) == [
         {"id": "opencode/a", "context": 9000, "max_output": 0, "input": ["text"], "free": True}]
+    listing = ("kilo/a/b:free\n" + json.dumps({"id": "a/b:free", "providerID": "kilo", "name": "B", "isFree": True,
+        "limit": {"context": 9000, "output": 100}, "capabilities": {"input": {"text": True, "image": False}},
+        "variants": {"low": {}, "high": {}}}, indent=2) + "\nkilo/c\n{\n \"id\": \"c\", \"providerID\": \"kilo\"\n}\n")
+    # Freebuff runs in the sandbox but is never reported as sandboxed, so visitors need an acknowledged route.
+    assert "freebuff_bridge" not in SANDBOXED and not may_answer({"provider": "freebuff_bridge"})
+    assert parse_kilo_models(listing) == ["kilo/a/b:free", "kilo/c"] and parse_kilo_models("no models") == []
+    assert kilo_facts(listing) == [{"id": "kilo/a/b:free", "name": "B", "context": 9000, "max_output": 100,
+                                    "input": ["text"], "efforts": ["low", "high"], "free": True}, {"id": "kilo/c"}]
+    # Kilo's error events, and its own layout, address and settings beside OpenCode's.
+    kilo_error = error_of({"error": {"name": "APIError", "data": {"message": "Unauthorized: sign in", "statusCode": 401}}})
+    assert kilo_error == {"type": "APIError", "message": "Unauthorized: sign in", "status": 401}
+    assert harness_failure([kilo_error], 1, "", "kilo").category == "auth"
+    kilo_work, open_work = folder / "kilo" / "chat", folder / "opencode" / "chat"
+    assert json.loads(opencode_config(kilo_work, "kilo/a:free"))["agent"]["webagent-bridge"]["permission"] == {
+        "*": "deny", "webagent_*": "allow"}
+    assert (own_tools(open_work, "opencode/a"), own_tools(open_work, "x/a")) == ("ask", "deny")
+    assert run_command("U", kilo_work, "m")[1:6] == ["run", "--attach", "U", "--dir", str(kilo_work)]
+    assert run_command("U", open_work, "m")[1:4] == ["run", "--server", "U"]
     assert parse_gemini_models("Available Gemini Models:\n\nauto (Auto)\n  Description: x (y)\n"
                                "gemini-2.5-pro (gemini-2.5-pro)\n") == ["auto", "gemini-2.5-pro"]
     assert parse_grok_models("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n"
@@ -4218,11 +4594,11 @@ def cleanup_due(schedule, last, now):
 
 
 def chat_folders():
-    """(chat folder, its OpenCode work folder) for the default folders and every route's."""
-    roots = [(SESSIONS, OPENCODE_HOME)]
+    """(chat folder, the folder holding the harnesses' work folders) for the default folders and every route's."""
+    roots = [(SESSIONS, RUNTIME)]
     routes = RUNTIME / "routes"
     if routes.is_dir():
-        roots += [(r / "sessions", r / "opencode") for r in sorted(routes.iterdir()) if r.is_dir()]
+        roots += [(r / "sessions", r) for r in sorted(routes.iterdir()) if r.is_dir()]
     return [(chat, home) for sessions, home in roots if sessions.is_dir() for chat in sorted(sessions.iterdir())]
 
 
@@ -4232,7 +4608,7 @@ def cleanup(dry_run=False):
     now = time.time()
     before = usage_report()["total_bytes"]
     removed, trimmed, sessions = [], 0, 0
-    for chat, opencode_home in chat_folders():
+    for chat, root in chat_folders():
         if not chat.is_dir():
             continue
         with BUSY_LOCK:
@@ -4241,12 +4617,13 @@ def cleanup(dry_run=False):
         newest = max([chat.stat().st_mtime] + [p.stat().st_mtime for p in chat.rglob("*") if p.is_file()])
         if now - newest >= settings["max_idle_hours"] * 3600:
             state = load_state(chat)
-            ids = [state.get("opencode_session"), (state.get("opencode_checkpoint") or {}).get("session")]
+            ids = [(flavour, session) for flavour in (OPENCODE_FLAVOUR, KILO_FLAVOUR)
+                   for session in (state.get(flavour.session), (state.get(flavour.checkpoint) or {}).get("session"))]
             removed.append(chat.name)
             if dry_run:
                 continue
-            for session in filter(None, ids):
-                sessions += delete_opencode_session(session, opencode_home / chat.name)
+            for flavour, session in ids:
+                sessions += delete_opencode_session(session, root / flavour.name / chat.name)
             # Codex keeps every thread in its own store; a removed chat's thread goes with it.
             if state.get("codex_session") and (Path(CODEX).exists() or shutil.which("codex")):
                 try:
@@ -4258,8 +4635,11 @@ def cleanup(dry_run=False):
             if project.is_dir():
                 sessions += len(list(project.glob("*.jsonl")))
                 shutil.rmtree(project, ignore_errors=True)
-            for path in (chat, opencode_home / chat.name, opencode_home / (chat.name + ".fork")):
-                shutil.rmtree(path, ignore_errors=True)
+            drop_freebuff(chat)
+            for harness in ("opencode", "kilo", "freebuff"):  # Freebuff's holds a sign-in copy
+                for name in (chat.name, chat.name + ".fork"):
+                    shutil.rmtree(root / harness / name, ignore_errors=True)
+            shutil.rmtree(chat, ignore_errors=True)
             continue
         copies = sorted((chat / "requests").glob("*.json")) if (chat / "requests").is_dir() else []
         for old in copies[:-settings["keep_requests_per_chat"]] if settings["keep_requests_per_chat"] else copies:
@@ -4368,12 +4748,12 @@ WINDOWS_TASK = "WebAgent Bridge"
 
 
 def cli_of(provider):
-    """The provider's CLI path when installed, "" for Muse (no CLI), None when missing."""
+    """The provider's CLI path when installed, None when missing."""
     path = {"claude_bridge": shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude"),
-            "opencode_bridge": OPENCODE, "codex_bridge": CODEX, "antigravity_bridge": AGY,
+            "opencode_bridge": OPENCODE, "kilo_bridge": KILO, "codex_bridge": CODEX, "antigravity_bridge": AGY,
             "gemini_bridge": GEMINI, "grok_bridge": GROK, "copilot_bridge": COPILOT}.get(provider)
-    if path is None:
-        return ""
+    if provider == "freebuff_bridge":
+        return None if freebuff_missing() else FREEBUFF
     return path if Path(path).exists() or shutil.which(Path(path).name) else None
 
 
@@ -4595,7 +4975,7 @@ def cmd_add_route(rid, provider, pairings, agents, home, acknowledged):
         print(NO_SANDBOX_WARNING, file=sys.stderr)
         sandbox = "off-acknowledged"
     elif provider not in SANDBOXED:
-        sys.exit(f"{provider} cannot run inside the bridge sandbox, so a sandboxed route for it would answer only "
+        sys.exit(f"{provider} is not contained by the bridge sandbox, so a sandboxed route for it would answer only "
                  "the link owner's own chats (a Model Catalog model on it would never answer). Re-run with "
                  "--no-sandbox-acknowledged only after telling the user: " + NO_SANDBOX_WARNING)
     elif LINUX and shutil.which("bwrap"):
@@ -4612,9 +4992,8 @@ def cmd_add_route(rid, provider, pairings, agents, home, acknowledged):
 
 
 def cmd_remove_route(rid):
-    routes = load_routes()
-    kept = [r for r in routes if r["id"] != rid]
-    if len(kept) == len(routes):
+    kept = [r for r in load_routes() if r["id"] != rid]
+    if all(r["id"] != rid for r in saved_routes()):
         sys.exit(f"no route {rid}")
     write_private(ROUTES_FILE, kept)
     print(f"removed route {rid}; restart the service (or `auto`) to apply it")
@@ -4671,9 +5050,6 @@ if __name__ == "__main__":
         cmd_next(session)
     elif args[:1] == ["reply"] and len(args) == 3:
         cmd_reply(args[1], args[2])
-    elif args[:1] == ["freebuff-inbox"]:
-        found = options(args[1:], ("--wait",))
-        cmd_freebuff_inbox(float(found.get("--wait", 0)))
     elif args[:1] == ["auto"] and args[1:] in ([], ["--personal-own-tools"]):
         PERSONAL = args[1:] == ["--personal-own-tools"]
         cmd_auto(session)

@@ -73,6 +73,20 @@ test('every declared ability setting is shown, editable only at the Operator lev
       const member = await page.evaluate(([a]) => window.render(a, 'member'), [ability]);
       assert.equal(member.enabled, 0, `${ability.id}: a control is editable at another level: ${member.open.join(" | ")}`);
     }
+    // A setting that means nothing beside another one is out of sight, and what it holds is kept.
+    const paired = { id: 'paired', config: { settings: [
+      { key: 'open', label: 'Open to all', type: 'boolean', default: false },
+      { key: 'list', label: 'Only these', type: 'text', default: 'a.example', hidden_when: { open: true } },
+    ] } };
+    await page.evaluate(([a]) => window.render(a, 'operator'), [paired]);
+    const listed = page.locator('.list-row', { hasText: 'Only these' });
+    const flip = () => page.locator('.list-row', { hasText: 'Open to all' }).locator('input').click({ force: true });
+    assert.equal(await listed.evaluate(row => row.hidden), false);
+    await flip();
+    await page.waitForFunction(() => [...document.querySelectorAll('.list-row')].some(row => row.hidden), null, { timeout: 5000 });
+    assert.match(await listed.textContent(), /a\.example/);
+    await flip();
+    await page.waitForFunction(() => ![...document.querySelectorAll('.list-row')].some(row => row.hidden), null, { timeout: 5000 });
   } finally {
     server.close();
     await browser.close();

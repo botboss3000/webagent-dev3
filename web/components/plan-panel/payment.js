@@ -2,6 +2,8 @@
 // before it and the chat to go back to. The payment page returns to Manage account with
 // `billing=done` after a payment and with nothing when the person turned back; "Add credit" in a
 // chat opens the same page with `billing=buy`.
+import { sessionInAddress } from '../../shell/agent-address.js';
+
 const KEY = 'plan-payment';
 // An older note belongs to a payment page that has expired.
 const KEPT = 3600;
@@ -15,7 +17,7 @@ export function planAddress() {
 }
 
 function openChat() {
-  const chat = new URLSearchParams(location.search).get('session_id') || '';
+  const chat = sessionInAddress(location.href);
   return ID.test(chat) ? chat : '';
 }
 

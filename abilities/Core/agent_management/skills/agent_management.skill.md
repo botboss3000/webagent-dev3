@@ -27,7 +27,10 @@ On an agent another owner runs, these tools reach only that owner's agents and t
 user's chats with them; promote_spawn, agent creation and listing all of the user's
 chats need the user's own agent or one an administrator owns.
 
-Agents: use list_my_agents/get_agent before updates and provide the current
+Agents: name an agent by its short name or exact name; both lists show them with
+the description and take words to `find`. Names can repeat, short names cannot.
+Renaming an agent gives it a new short name and ends every link with the old one:
+say so first. Use list_my_agents/get_agent before updates and provide the current
 owning API revision. create_agent uses safe platform defaults; models and
 permissions remain separate. One call changes only its named ability or tool.
 get_agent, list_agent_tools and manage_agent_chat_config answer a result over

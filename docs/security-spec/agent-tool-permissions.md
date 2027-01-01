@@ -3,7 +3,7 @@ title: "3.4 Agent tool permissions (TOOL)"
 status: living (cite requirement IDs)
 summary: "3.4 Agent tool permissions (TOOL), a part of Security specification"
 index: false
-covers: crates/modules/access/src/authority.rs, crates/modules/browser/src/lib.rs
+covers: crates/modules/access/src/authority.rs, crates/modules/browser/src/lib.rs, crates/modules/extensions/host/mcp/connections.rs
 ---
 
 # 3.4 Agent tool permissions (TOOL)
@@ -31,3 +31,4 @@ Part of [Security specification](../security-spec.md).
 | TOOL-16 | Every server-side request to a user-influenced URL uses the shared outbound check (https, no credentials, global IPs only, DNS pinned, no redirects). | In force | skill "Tool execution and outbound requests"; sweep: web fetch SSRF guarded |
 | TOOL-17 | The built-in `loadtest` model provider (capacity tests) answers on the server from the user message's script and never reaches the network. Only an administrator can create or key its connections; others reach it only through an administrator's agent, subject to their tier's allowed models. | In force | `7124ae5`: `models/src/api/selection.rs` save and `connection_key`; test `only_administrators_create_loadtest_connections` |
 | TOOL-18 | A direct tool call of an outside agent never uses a model of the app and is over once stopped; with the Tool guard enforcing, every critical call of a run an outside agent started waits for the person; and no such run, nor any work it caused (a message, an opened chat, a notice, an automation), goes on unless the live check of its connection says yes. | In force (no address starts such a run yet) | `crates/modules/engine/src/runtime/outside.rs` and its tests; `run_model_grant`, `outside_grant` in `runtime/mod.rs`; `outside_allowed` in `crates/modules/chat/access`; `crates/modules/outside_agents/host-storage`; `src/runtime_tests/outside_runs_tests.rs`; `scripts.rs` test `no_critical_tool_can_be_a_step` |
+| TOOL-19 | Only an agent's owner and operators change its MCP connections. Any of them may turn off or remove any connection, whoever added it, and removing it deletes its stored credential. Changing its name, address, credential or allowed tools, or turning it on again, stays with the person who added it, because it runs on that person's credential. | In force | `save`, `only_turns_off` and `remove` in `extensions/host/mcp/connections.rs`; its test `managers_turn_off_and_remove_each_others_connections_but_cannot_change_them` |

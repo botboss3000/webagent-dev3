@@ -60,6 +60,12 @@ try{
   assert.deepEqual(brief.state,brief.dropdown,'the state field has the dropdown’s box');
   assert.equal(brief.below[0],brief.below[1],'and drops under the title when it does');
   assert.ok(brief.closed<20&&brief.open>brief.closed*2,'the hint is one line, then whole');
+  assert.deepEqual(await page.evaluate(()=>{
+   const host=document.createElement('div');document.body.append(host);
+   const {row,slot}=rowsModule.createControlRow(rowsModule.createConfigList(host),{title:'Own control',hint:'Drawn by the caller'});
+   slot.append(document.createElement('button'));
+   const found=[row.textContent.includes('Own control'),row.textContent.includes('Drawn by the caller'),row.contains(slot)&&host.contains(row)];host.remove();return found;
+  }),[true,true,true],'a row can hold a control its caller makes');
   await page.locator('.conn-toggle-wrap').first().click();await wait(500);
   assert.deepEqual(await page.evaluate(()=>saves.at(-1)),['enabled',true]);
   await page.evaluate(()=>{window.failNext=true;});

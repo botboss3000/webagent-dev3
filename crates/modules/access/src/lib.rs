@@ -135,6 +135,29 @@ pub fn install_role_access(ability: AbilityRoles, tool: ToolRoles) {
     let _ = ABILITY_ROLES.set(ability);
     let _ = TOOL_ROLES.set(tool);
 }
+/// Whether an ability's or a tool's `agent_access` admits an agent (name, whether the caller
+/// owns the agent, whether it is the app's own agent).
+pub type AgentAccess = fn(&str, bool, bool) -> bool;
+static ABILITY_AGENTS: std::sync::OnceLock<AgentAccess> = std::sync::OnceLock::new();
+static TOOL_AGENTS: std::sync::OnceLock<AgentAccess> = std::sync::OnceLock::new();
+/// The app installs these from the ability catalog, once per process.
+pub fn install_agent_access(ability: AgentAccess, tool: AgentAccess) {
+    let _ = ABILITY_AGENTS.set(ability);
+    let _ = TOOL_AGENTS.set(tool);
+}
+/// Without installed manifests no agent limit applies; tiers still fail closed.
+#[must_use]
+pub fn ability_agent_allowed(id: &str, own: bool, app: bool) -> bool {
+    ABILITY_AGENTS
+        .get()
+        .is_none_or(|allowed| allowed(id, own, app))
+}
+#[must_use]
+pub fn tool_agent_allowed(name: &str, own: bool, app: bool) -> bool {
+    TOOL_AGENTS
+        .get()
+        .is_none_or(|allowed| allowed(name, own, app))
+}
 /// Whether a tool changes anything (name): its definition's effect is `write`, or it is critical.
 pub type ToolChanges = fn(&str) -> bool;
 static TOOL_CHANGES: std::sync::OnceLock<ToolChanges> = std::sync::OnceLock::new();
@@ -1051,6 +1074,7 @@ pub mod repository;
 pub mod run_limits;
 pub mod runtime;
 pub mod saved_approvals;
+pub mod secret_guard;
 pub mod storage;
 pub mod widget_trial;
 pub fn require_administrator(account: &serde_json::Value) -> anyhow::Result<()> {

@@ -58,7 +58,7 @@
       "prerelease": "prerelease true marks it as a pre-release."
     }
   },
-  "critical": true,
+  "record": "ledger_guarded",
   "guard": {
     "check": "The user asked to publish this release tag",
     "show": [

@@ -268,6 +268,8 @@ pub trait MainGuidance<S>: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<String>>> + Send + 'a;
     /// Main Notes context for one model call of `requester` in session `sid` at history
     /// `basis`: section definitions `(id, body)` and updates (diffs) not yet in the history.
+    /// `access` is the step's own read, if there is one; it answers only for the same person and
+    /// agent, otherwise the access is read here.
     fn main_notes<'a>(
         &'a self,
         store: &'a S,
@@ -275,6 +277,7 @@ pub trait MainGuidance<S>: Clone + Send + Sync + 'static {
         sid: &'a str,
         requester: &'a str,
         basis: &'a str,
+        access: Option<&'a webagent_access::authority::LiveAccess>,
     ) -> impl Future<Output = Result<(Vec<(String, String)>, Vec<(u64, String)>)>> + Send + 'a;
     /// Session task list context for one model call in session `sid` at
     /// history `basis`: the snapshot definition `(id, body)`, the step's guidance line (the

@@ -7,7 +7,7 @@ with a one-line `warning` instead of refused.
 
 | Action | Takes |
 | --- | --- |
-| `begin` | `broker_id: new`, `label` (unique lowercase hyphenated slug), `summary` (one sentence; it becomes the release note), optional `paths` |
+| `begin` | `broker_id: new`, `label` (unique lowercase hyphenated slug), `summary` (one sentence; it becomes the release note), optional `paths`, `on`, `alternative_of` with `version` |
 | `review` | none: `expected_inputs_sha256`, per-file counts and a bounded diff |
 | `reservations` / `reserve` | none / `paths`, `expected_revision`, `expected_epoch` |
 | `rebase` | `expected_revision`, `expected_epoch`, `request_id`; conflicting files in `keep_draft`, `take_live` or `revert` |
@@ -36,5 +36,8 @@ with a one-line `warning` instead of refused.
 - To build on such a task's unreleased work instead of redoing it, `begin` with `on` (its Broker ID; one level):
   your draft starts from its draft and holds only your change. The broker re-fits you when its draft changes and wakes
   you, and moves you onto published source when it releases or ends. Your release waits for its release.
+- Asked for several versions of something on screen, begin one task per version, each with the same
+  `alternative_of` ("chat header") and its own `version` ("A", "B"). An administrator with the live preview on
+  sees one at a time and switches between them. When the user has chosen, keep that task and `abandon` the others.
 - A Cargo.toml edit may add only crates already in Cargo.lock.
 - When you name another session's task, link it as `[<session name>](/app?session_id=<id>)`.

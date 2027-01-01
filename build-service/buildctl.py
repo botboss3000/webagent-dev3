@@ -1075,6 +1075,16 @@ def main():
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
     begin.add_argument("--on", metavar="TASK", help="stack on this open task: start from its draft, so this task's draft "
                        "holds only its own change on top; its release waits for TASK's (README \"Stacked tasks\")")
+    begin.add_argument("--alternative-of", metavar="NAME", help="this task is one of several versions of NAME (the same text on "
+                       "each version's task); the Live preview shows one of them at a time (docs/live-preview.md)")
+    begin.add_argument("--version", metavar="LABEL", help="with --alternative-of: this task's version, e.g. B")
+    withdraw = commands.add_parser("withdraw", help="take a queued release back to edit it: the task opens again and finishing "
+                                   "within 4 hours takes the old queue place (README \"Withdraw for edits\")")
+    withdraw.add_argument("task_id")
+    withdraw.add_argument("--request-id", required=True, help="stable: the same ID repeats the same answer")
+    preview = commands.add_parser("preview-pass", help="a link pass that works once, within 2 minutes: the administrator's browser that "
+                                  "opens it sees the release plus this one task's page edits (docs/live-preview.md)")
+    preview.add_argument("task_id")
     stack_alone = commands.add_parser("stack-alone", help="release a stacked task alone: its release stops waiting for the task "
                                       "it is stacked on and applies only its own changes")
     stack_alone.add_argument("task_id")
@@ -1289,7 +1299,7 @@ def main():
     check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies","combined","plugin"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying; plugin compiles and tests the abilities with their own Cargo workspace (abilities/*/*/plugin.json), without deploying")
     check.add_argument("--test-filter",help="check=test only: run the tests whose names contain this text")
     check.add_argument("--part",action="append",metavar="PART",help="check=combined (implied by --part), repeatable, 1-16: dependencies, compile:default, compile:live, compile:core, compile:stable or test:<filter>; one job, one test build, one verdict per part (README \"Combined checks\")")
-    check.add_argument("--feature-profile",choices=("default","live","core","stable"))
+    check.add_argument("--feature-profile",choices=("default","live","core","stable","light"))
     check.add_argument("--timeout",type=int,default=600)
     check.add_argument("--compiler-memory-cap",type=int)
     check.add_argument("--ui-test",action="append",metavar="FILE[::NAME]",help="check=ui_test only: run just this fixture file, or one exact test in it (repeatable); the result is marked partial and lists skipped fixtures")
@@ -1302,13 +1312,15 @@ def main():
     waive.add_argument("task_id")
     waive.add_argument("--test",action="append",default=[],metavar="FILE::NAME",help="exact failing test to let through; it still runs")
     waive.add_argument("--reason",help="10-300 characters, required with --test")
-    lessons=commands.add_parser("lessons",help="Look up build lessons for paths, tests or an error line; flag a wrong hint; or collect suggested candidates (docs/build-lessons.md)")
+    lessons=commands.add_parser("lessons",help="Look up build lessons for paths, tests or an error line; flag a wrong hint; answer for a task which helped (--task alone lists what is unanswered); or collect suggested candidates (docs/build-lessons.md)")
     lessons.add_argument("--paths",nargs="+",metavar="PATH",help="changed or about-to-change paths (space or comma separated)")
     lessons.add_argument("--tests",nargs="+",metavar="NAME",help="failing test names")
     lessons.add_argument("--error",default="",help="error line text")
     lessons.add_argument("--moment",choices=("edit","failure"),help="edit for paths only; failure matches test and error text")
     lessons.add_argument("--flag",metavar="LESSON_ID",help="report a shown hint as wrong or misleading")
-    lessons.add_argument("--task",metavar="TASK",help="the task that saw the hint (with --flag; optional when --proof names a job)")
+    lessons.add_argument("--task",metavar="TASK",help="the task that saw the hints (with --answer and --missing; with --flag optional when --proof names a job)")
+    lessons.add_argument("--answer",action="append",default=[],metavar="ID=ANSWER",help="helped, not_needed or wrong:WHY for one lesson the task was shown (repeatable)")
+    lessons.add_argument("--missing",default="",help="the id of a lesson you added, or what a hint should have said")
     lessons.add_argument("--reason",default="",help="why the hint is wrong (10-500 characters, with --flag)")
     lessons.add_argument("--proof",default="",help="a job id (job:ID), a file and line (file:path:line) or error text (error:text)")
     lessons.add_argument("--collect",action="store_true",help="operator: scan failed jobs and audit findings for suggested candidates")
@@ -1330,6 +1342,12 @@ def main():
             request={"action":"lesson_flag","lesson_id":args.flag,"reason":args.reason,"proof":args.proof}
             if args.task:request["task_id"]=args.task
             print(json.dumps(call("build_work",request),sort_keys=True));return 0
+        if args.task:
+            answers=[]
+            for item in args.answer:
+                lesson_id,_,answer=item.partition("=");answer,_,reason=answer.partition(":")
+                answers.append({"lesson_id":lesson_id,"answer":answer,**({"reason":reason.strip()}if reason.strip()else{})})
+            print(json.dumps(call("build_work",{"action":"lesson_answer","task_id":args.task,"answers":answers,"missing":args.missing}),sort_keys=True));return 0
         request={"action":"lessons"}
         if args.paths:request["paths"]=[p for item in args.paths for p in item.split(",") if p]
         if args.tests:request["tests"]=[t for item in args.tests for t in item.split(",") if t]
@@ -1373,6 +1391,10 @@ def main():
         except Exception:pass  # noqa: BLE001 - information only; the check stands
         if args.fmt_write:request["fmt_write"]=True
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
+    if args.command=="withdraw":
+        print(json.dumps(call("build_work",{"action":"withdraw","task_id":args.task_id,"request_id":args.request_id}),sort_keys=True));return 0
+    if args.command=="preview-pass":
+        print(json.dumps(call("v3_build_preview",{"action":"pass","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="stack-alone":
         print(json.dumps(call("build_work",{"action":"stack_alone","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="session-details":
@@ -1548,6 +1570,8 @@ def main():
                 arguments["mode"] = "isolated"
             if args.on:
                 arguments["on"] = args.on
+            if args.alternative_of or args.version:
+                arguments.update(alternative_of=args.alternative_of, version=args.version)
             if args.purpose_file:
                 purpose = (sys.stdin.read() if args.purpose_file == "-" else Path(args.purpose_file).read_text()).strip()[:4000]
                 if purpose:

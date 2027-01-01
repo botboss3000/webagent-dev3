@@ -37,20 +37,17 @@ without one is kept. The app attaches each counted message's `label` and message
 (`intent_record` in `crates/modules/administration/host/src/tools.rs`), so cited labels
 work end to end. The
 pre-build auditor validates that record against the raw request. Version 1 is frozen
-before build admission. Later versions are amendments:
-
-- Found / why / 1–3 alternatives.
-- How-only change: the pre-build auditor approves and versions advance (`v2`, ...).
-- What-changes: an audit card goes to the user.
-- Dropping a requirement to dodge difficulty: rejected.
-- Every version stores its approver and reason. The broker stores the record beside the
-  task receipt.
+before build admission. Every version stores its approver and reason.
 
 ### Amendments
 
+Not in use: the audit store has these methods, but no tool or broker action calls them, so today every audit is
+judged on version 1. What the user writes later reaches the auditor as "Later user messages"
+(`docs/build-audit/send-backs.md`).
+
 The intent record is versioned in `intent_versions`: every version stores its criteria,
-approver, reason and timestamp, and the audit points at the current version. The
-builder files a change request with `request_amendment(audit_id, found, why,
+approver, reason and timestamp, and the audit points at the current version. A
+change request is filed with `request_amendment(audit_id, found, why,
 alternatives, criteria)`: `found` and `why` are required text, `alternatives` is one
 to three non-empty strings, and the proposed criteria are validated like frozen
 criteria.
@@ -85,8 +82,8 @@ component; the open chat receives the raised `component_revision` on its session
 stream and reloads its snapshot. The card's answer travels back through the broker:
 the app checks the choice is one of the displayed options (or free text of at most
 2000 characters), sends `answer_card` as the signed-in user, and settles the card
-without posting a chat message. The builder sees only the outcome (amended intent or
-proceed) and which criteria are held, never the question wording.
+without posting a chat message. The builder sees only the outcome and which criteria are
+held, never the question wording.
 
 Stage cards (an auditor timeout on the high tier) decide how to continue: `Proceed on best guess`
 moves the audit to `prebuild_passed` once no other card is open, and `Stop this change` stops it. Amendment cards approve or reject
@@ -186,7 +183,9 @@ for each control, whether it would flag the change and why:
 one row per control in the `shadow_controls` table: the control, whether it triggered,
 its detail, the auditor's verdict, whether the control agreed with the auditor
 (agreement means the control would have flagged exactly when the auditor's verdict was
-`revise`, `ask` or `stop`) and the time. The change defaults `paths` to the audit's
+`revise`, `ask` or `stop`) and the time. The broker passes only the paths today, with an empty diff text, 0 changed
+lines and coverage 0, so only `path_rules` says something about the change: `coverage_gate` always flags, and
+`permission_detectors` and `diff_size_limit` never do. The change defaults `paths` to the audit's
 recorded tier files and accepts `diff_text`, `diff_lines` and `coverage`. The method
 returns the recorded rows with `agreed` and `total` counts. Shadow records never change
 audit state and never gate deployment: `deployment_allowed`, `before_deploy` and
@@ -198,7 +197,7 @@ Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
 ## Tier log, feedback groups and accuracy
 
 `tier_log(audit_id)` lists every tier decision for an audit: the deterministic
-starting tier and any raise by the pre-build auditor, each with its reasons and
+starting tier and any later raise, each with its reasons and
 files. The builder-visible snapshot includes `tier_decisions`.
 
 Audit feedback groups findings by root cause and area:
@@ -207,12 +206,13 @@ Audit feedback groups findings by root cause and area:
   `model limitation`, `auditor false positive`.
 - `FEEDBACK_LABEL` is `audit-feedback`.
 - `record_audit_feedback(audit_id, criterion, cause, area, note)` validates the
-  criterion against the frozen intent version and returns the broker payload. The
-  first occurrence of a cause and area creates one feedback record with an
-  `issue_request` for `issue_write` (`action: submit`, `kind: improvement`,
-  `feature` = the area) and top-level `labels: ["audit-feedback"]`. Later
-  occurrences on the same cause and area add an occurrence row and return
-  `action: occurrence` with the linked tracker entry.
+  criterion against the frozen intent version and only counts the finding: the first one of a
+  cause and area creates a feedback record, each later one adds an occurrence row.
+- `pending_feedback()` builds what the app files: one `issue_write` request per record
+  (`action: submit`, `kind: improvement`, `feature` = the area, `labels: ["audit-feedback"]`)
+  once 3 different audits found it (`FEEDBACK_MIN_AUDITS`), then `action: occurrence` with the
+  linked tracker entry for each further one. `model limitation` and `unclear intent` are
+  counted but never filed (`UNFILED_CAUSES`).
 - `link_feedback(feedback_id, issue_entry)` records the issue tracker entry
   number returned by `issue_write`; until then the record stays `open`.
 - `feedback()` lists every grouped record and `feedback_occurrences(feedback_id)`
@@ -220,7 +220,8 @@ Audit feedback groups findings by root cause and area:
 
 Accuracy tracking: `record_accuracy(audit_id, kind, note, criterion=None)`
 records a `user_override` or a `bug_after_pass` event (the criterion, when given,
-must be in the frozen intent version). `accuracy(audit_id)` lists events and
+must be in the frozen intent version). The broker records an override when the user lets a finding go live;
+nothing records `bug_after_pass` yet, so bugs after a pass always count 0. `accuracy(audit_id)` lists events and
 `accuracy_stats()` returns `verdicts`, `passes`, `user_overrides`,
 `bugs_after_pass` and `pass_accuracy` (passes without a recorded bug, over
 passes; `null` when there is no pass). The builder-visible snapshot includes the
@@ -233,16 +234,15 @@ Tests: `tests/test_build_audit.py` (`FeedbackTests`, `TierLogTests`).
 The builder runs each task's verification steps and may record evidence per criterion
 (`build_work evidence`, `buildctl audit --evidence`); the next pre-build auditor's brief lists it.
 
-Every finding gets a root cause: unclear intent, missing guidance, missing or weak tool,
-model limitation, or auditor false positive. The broker files one grouped Issue per
-cause and area with the `audit-feedback` label and adds occurrences instead of new
-entries. Accuracy tracking records user overrides and bugs found after a `pass`.
+A finding may name a root cause and an area. The broker groups those that ask for a change, and files one Issue
+per cause and area once 3 different audits found it (see "Tier log, feedback groups and accuracy").
 
 ## Feedback filing
 
 Each verdict finding may carry `cause` (one of `FEEDBACK_CAUSES`) and `area` (1-120
-characters); the verdict tool (`prebuild_audit_verdict`) and
-the broker check them. After recording a verdict the broker groups every finding with a
+characters). They are only labels for these groups: the verdict tool (`prebuild_audit_verdict`) leaves
+out a pair that is incomplete or unusable and still passes the verdict on. The broker refuses such a pair, which
+can reach it only from an agent outside the app (`record_outside`). After recording a verdict the broker groups every finding with a
 cause that is not `met` (`record_verdict_feedback`). `pending` returns the feedback still
 to file (`pending_feedback`): one `submit` per unlinked record, from its first
 occurrence, and one `occurrence` per later occurrence once the record has its Issue;
@@ -280,11 +280,12 @@ the release is live does the tracker change (table `issue_updates`, `_keep_issue
 - `seen again`: `pending_feedback` returns an occurrence for that issue.
 - `fixed`: `pending_resolutions` lists it, and `pending` returns it as `resolved_issues`, for the app to close.
 - `worked on` and `related`: nothing is filed.
-- An `existing` fault without a known issue becomes a new issue.
+- An `existing` fault becomes a new issue, unless one of its known issues is `seen again`.
 
-Each update has the occurrence id `AUDIT!N` and is settled with `feedback_filed`. The auditor's tool and instructions
-that send these fields, and the app part that closes issues, are In progress (broker tasks `known-issues-app` and
-`known-issues-rules`).
+Every pre-build verdict of the release counts, because a repeat audit does not raise a thing twice; the newest one that names
+an issue, or asks for the same change to an older fault, decides. A late audit's verdict is kept the same way when it comes in.
+
+Each update has the occurrence id `AUDIT!N` and is settled with `feedback_filed`.
 
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`), `tests/test_docs_remarks.py`.

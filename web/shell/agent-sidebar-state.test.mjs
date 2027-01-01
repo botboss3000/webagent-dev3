@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, visibleIds, moveBy, moveTo, toggleStar, menuItems } from './agent-sidebar-state.js';
+import { arrange, visibleIds, moveBy, moveTo, toggleStar, menuItems, isShown, toggleShown } from './agent-sidebar-state.js';
 
 const actions = (agent) => menuItems(agent).map((item) => item.action);
 
@@ -50,4 +50,20 @@ test('the build agents can only be opened: no rename, archive or delete', () => 
   for (const id of ['build_auditor', 'broker_steward']) {
     assert.deepEqual(menuItems({ id, owned: true }).map((item) => item.action), ['open'], id);
   }
+});
+
+test('the session shelf shows the starred agents until a tick decides, and a tick changes no star', () => {
+  let saved = { order: ['a', 'b', 'c'], starred: ['a', 'b'] };
+  const shown = () => saved.order.filter((id) => isShown(saved, id)).join('');
+  assert.equal(shown(), 'ab');
+  saved = { ...saved, ...toggleShown(saved, 'c') };
+  saved = { ...saved, ...toggleShown(saved, 'a') };
+  assert.equal(shown(), 'bc');
+  assert.deepEqual(saved.starred, ['a', 'b']);
+  assert.equal(shown(saved = { ...saved, starred: ['a', 'b', 'c'] }), 'bc');
+  assert.equal(shown(saved = { ...saved, starred: [] }), 'c');
+  assert.equal(isShown(saved, 'new'), true, 'an agent not saved yet counts as starred');
+  assert.equal(isShown({ ...saved, shelf_hidden: ['new'] }, 'new'), false);
+  saved = { ...saved, ...toggleShown({ ...saved, order: ['b', 'c'] }, 'c') };
+  assert.deepEqual([saved.shelf_shown, saved.shelf_hidden], [[], ['c']], 'an agent that is gone is forgotten');
 });

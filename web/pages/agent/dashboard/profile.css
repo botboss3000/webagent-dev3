@@ -282,3 +282,16 @@ legend.profile-label {
     text-align: center;
   }
 }
+
+.profile-short-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.profile-short-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

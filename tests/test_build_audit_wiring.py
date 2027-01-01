@@ -423,6 +423,9 @@ class FakeBroker:
     def _audit_wake_queue(self):
         self.woken += 1
 
+    def _maintenance(self):
+        return {"drained": False, "task_id": None}
+
     def _audit_reading(self, paths):
         return {"guides": [], "docs": ["docs/build-audit.md"]}
 
@@ -1857,6 +1860,47 @@ class DeployHoldTests(unittest.TestCase):
                "changed_paths": ["v3/src/a.rs"]}
         return broker, job, started
 
+    def rebuilt(self, live_edit):
+        """A release that builds again on source another release moved (_audit_rebuilt); returns (job, started launches)."""
+        broker, job, started = self.resumed_live_task(live_edit)
+        job.update(audit_inputs=self.store._audit(self.aid)["audited_inputs"], audit_passed=True, operation="build_deploy")
+        broker._audit_gate = lambda audit_id: self.store.deploy_gate(audit_id)
+        host.Broker._audit_rebuilt(broker, job, broker._rebase_after_ui(job, b""))
+        return job, started
+
+    def test_a_rebuild_with_the_same_change_keeps_its_verdict(self):
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        job, started = self.rebuilt(b'{"a": 2}\n')  # only other.rs moved
+        self.assertEqual(([], True), (started, job["audit_passed"]))
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+
+    def test_a_rebuild_whose_own_change_differs_is_audited_again(self):
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        before = self.store._audit(self.aid)["audited_inputs"]
+        job, started = self.rebuilt(b'{"a": 3}\n')
+        self.assertEqual([self.aid], started)
+        self.assertFalse(self.store.deploy_gate(self.aid)["deploy"])  # it cannot go live on the earlier verdict
+        self.assertNotIn("audit_passed", job)
+        self.assertNotEqual(before, job["audit_inputs"])
+        self.assertEqual(job["audit_inputs"], self.store._audit(self.aid)["audited_inputs"])
+
+    def answered(self, live_edit):
+        """The user let this release go on ("Proceed anyway"); then it builds again on moved source."""
+        self.aid = self.asked_audit("finding")
+        card, = self.store.cards(self.aid, "open")
+        self.store.answer_card(card["id"], {"choice": "Proceed anyway"}, "builder")
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+        return self.rebuilt(live_edit)[1]
+
+    def test_the_users_answer_holds_for_a_rebuild_with_the_same_change(self):
+        self.assertEqual([], self.answered(b'{"a": 2}\n'))
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+
+    def test_the_users_answer_does_not_cover_a_rebuild_whose_own_change_differs(self):
+        started = self.answered(b'{"a": 3}\n')
+        self.assertEqual([self.aid], started)
+        self.assertFalse(self.store.deploy_gate(self.aid)["deploy"])
+
     def test_a_rebased_resume_with_live_files_needs_no_new_audit(self):
         self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
         broker, job, started = self.resumed_live_task(b'{"a": 2}\n')
@@ -2190,7 +2234,8 @@ class DeployHoldTests(unittest.TestCase):
             raise ValueError("Compiler-attested runtime input changed during rebase")
         broker, job = self.resumed_broker(rebase)
         with unittest.mock.patch.object(host, "context_digest", return_value=("new",)):
-            self.assertEqual(host.Broker._rebase_resumed(broker, job, b"built"), (b"built", True))
+            self.assertEqual(host.Broker._rebase_resumed(broker, job, b"built"), (b"built", False))
+        self.assertEqual("queued", job["status"])  # its next start merges it onto current source (#926)
         self.assertNotIn("audit_resume", job)
         self.assertIn("rebuilding on current source", job["rebuild_on_resume"])
 
@@ -2496,6 +2541,38 @@ class OperatorAuditTests(HostAuditRequestTests):
             self.call(rerun, builder)
         self.assertEqual(started, ["prebuild"] * audit.AUDIT_RERUNS)
         self.assertEqual(len(self.store.cards(self.aid, "open")), 1)  # still the user's to answer
+
+    def failed_run(self, started):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=30)
+        if started:
+            self.store.acknowledge_launch(launch["id"], "chat-" + launch["id"], "model")
+        self.store.fail_launch(launch["id"], "sending the message kept failing")
+
+    def test_an_auditor_that_never_started_uses_up_no_repeat_but_ends_the_brokers_own(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        for _ in range(audit.AUDIT_RERUNS + 3):
+            self.failed_run(started=False)
+            self.assertEqual(self.store.reopen_unanswered(self.aid), "prebuild")
+        self.failed_run(started=False)
+        self.assertEqual(self.store.unanswered_audits(), [])
+        self.assertEqual(self.store.unanswered_audits(20), [self.aid])
+
+    def test_a_started_auditor_uses_up_the_live_number_of_repeats(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid, "user_id": "t480", "status": "open"}
+        self.broker._audit_enqueue_launch = lambda aid, role: None
+        rerun = {"action": "operator_rerun", "task_id": "task-1"}
+        with mock.patch.dict(host.CONFIG["scheduler"], {"audit_timing": {"auditor_restarts": 1}}):
+            self.failed_run(started=True)
+            self.call(rerun, self.LOCAL)
+            self.failed_run(started=True)
+            with self.assertRaisesRegex(ValueError, "no verdict more than 1 times"):
+                self.call(rerun, self.LOCAL)
+        self.call(rerun, self.LOCAL)  # the setting is read at each repeat: back to 2
 
     def test_a_long_failure_reason_still_asks_the_user_and_can_be_repeated(self):
         self.store.start_build(self.aid)

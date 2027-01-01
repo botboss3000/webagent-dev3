@@ -37,12 +37,12 @@ fn a_request_from_a_page_without_https_is_refused() {
 #[test]
 fn a_refused_token_names_the_sign_in_document_of_its_address() {
     assert_eq!(
-        challenge(ORIGIN, "a/helper/mcp", false),
+        challenge(ORIGIN, "agent/helper/mcp", false),
         "Bearer resource_metadata=\"https://app.example/.well-known/oauth-protected-resource\
-         /a/helper/mcp\", scope=\"agent\""
+         /agent/helper/mcp\", scope=\"agent\""
     );
-    assert!(challenge(ORIGIN, "a/helper/a2a", true)
-        .ends_with("/a/helper/a2a\", scope=\"agent\", error=\"invalid_token\""));
+    assert!(challenge(ORIGIN, "agent/helper/a2a", true)
+        .ends_with("/agent/helper/a2a\", scope=\"agent\", error=\"invalid_token\""));
 }
 
 #[test]

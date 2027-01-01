@@ -18,7 +18,7 @@ up the whole v3 data directory, including its key, before a deployment that
 migrates live state. A compatible rollback may read the preserved old records;
 an incompatible rollback requires restoring that whole backup. Never copy v2
 accounts, tokens, credentials, keys, or session data into v3 as part of this
-phase. Existing split-storage migration uses `storage:split_migrated` version 2;
+phase. The migration from one single database (`storage:split_migrated`) was removed;
 future schema changes need their own versioned marker and tested retry path.
 
 Restoring a backup brings back notification devices a person had removed, their sign-ins and

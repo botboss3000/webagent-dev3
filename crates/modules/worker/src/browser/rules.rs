@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::Path;
+use webagent_browser::pages::open_in_drafts;
 pub use webagent_browser::pages::Pages;
 
 /// URL parameters the app itself writes. Invite and embed authentication parameters stay
@@ -125,6 +126,18 @@ pub fn valid_origin(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|value| value.starts_with("https://") && origin_of(value) == value)
+}
+
+/// The allow list entry that stands for every public website (Browser Control's Unrestricted).
+pub const ANY_SITE: &str = "*";
+
+/// Whether the allow list `sites` opens `host`: listed, or any site is allowed. The app's own
+/// address (`app`, its host), what it belongs to and its subdomains open only when listed.
+#[must_use]
+pub fn site_open(host: &str, app: &str, sites: &[String]) -> bool {
+    let within = |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}"));
+    host_matches(host, sites)
+        || (sites.iter().any(|site| site == ANY_SITE) && !within(host, app) && !within(app, host))
 }
 
 /// A pattern covers its host and every subdomain.
@@ -301,15 +314,22 @@ impl Trusted {
     }
 }
 
-fn host_list(value: &Value) -> Option<Vec<String>> {
-    let list = value.as_array().filter(|list| list.len() <= 200)?;
+/// The most hosts in one site list, as the app sends them (`SERVER_SITES_MAX` there).
+const SITES_MAX: usize = 600;
+
+/// The hosts of a site list; `any` also takes [`ANY_SITE`], which only an allow list may hold.
+fn host_list(value: &Value, any: bool) -> Option<Vec<String>> {
+    let list = value.as_array().filter(|list| list.len() <= SITES_MAX)?;
     list.iter()
         .map(|host| {
             host.as_str()
                 .filter(|host| {
-                    shaped(host, 1, 253, |c| {
-                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'
-                    })
+                    (any && *host == ANY_SITE)
+                        || shaped(host, 1, 253, |c| {
+                            c.is_ascii_lowercase()
+                                || c.is_ascii_digit()
+                                || matches!(c, '.' | '-' | '_')
+                        })
                 })
                 .map(str::to_owned)
         })
@@ -352,8 +372,8 @@ pub fn validate_trusted(base: &Path, trusted: &Value) -> Result<Trusted, Fault> 
                 return None;
             }
             Some(Sites {
-                allow: host_list(sites.get("allow")?)?,
-                block: host_list(sites.get("block")?)?,
+                allow: host_list(sites.get("allow")?, true)?,
+                block: host_list(sites.get("block")?, false)?,
             })
         });
         Some(parsed.ok_or_else(|| Fault::rejected("Invalid trusted site policy"))?)
@@ -577,6 +597,16 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     }
     let host = host.unwrap_or_default();
     let host = host.trim_end_matches('.');
+    // Chrome turns other letters, wide dots and %-codes into another name than the one the site
+    // lists are compared with here.
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+    {
+        return Err(Fault::rejected(
+            "Write the site's name in plain letters: a name in other letters in its xn-- form",
+        ));
+    }
     let internal = || Fault::rejected("Private and internal addresses are not allowed");
     if let Ok(ip) = host.parse::<IpAddr>() {
         if !is_global(ip) {
@@ -600,7 +630,9 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     }
     // Only the agent's saved sites and sites approved for this conversation open; an empty
     // list opens nothing, the app's own address included.
-    if !host_matches(host, &sites.allow) {
+    let app = origin_of(origin);
+    let app = app.split_once("://").map_or("", |(_, app)| app);
+    if !site_open(host, app, &sites.allow) {
         return Err(Fault::refused(
             SITE_NOT_ALLOWED,
             not_allowed(host, &sites.allow),
@@ -608,7 +640,7 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     }
     // The app opens only signed in, where its page rules apply; signed out it would offer
     // its sign-in page to whatever credentials the agent can type.
-    if origin_of(origin).split_once("://").map(|(_, app)| app) == Some(host) {
+    if app == host {
         return Err(Fault::rejected(APP_SIGNED_OUT));
     }
     let path = if parsed.path.is_empty() {
@@ -635,6 +667,9 @@ pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -
     if pages.persona || route.is_empty() {
         return true;
     }
+    if pages.draft {
+        return open_in_drafts(route);
+    }
     if route == "chat" || route.starts_with("chat/") {
         return pages.allows(&[("tab".to_owned(), "chat".to_owned())]);
     }
@@ -653,10 +688,69 @@ pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -
     route == page || route.starts_with(&format!("{page}/"))
 }
 
+/// `route` as the browser opens it: a draft check shows its own conversation beside the page.
+fn beside(route: String, session_id: &str, pages: &Pages) -> String {
+    if pages.draft {
+        webagent_browser::page::beside_chat(&route, session_id)
+    } else {
+        route
+    }
+}
+
+/// Checks an agent's address, `address` being what follows `/agent/`: the app shows the open
+/// chat at `<agent>/chat/<session>`. Only the browser's own conversation opens, when the chat
+/// page is allowed; an agent's settings pages open to a test account's browser alone.
+fn agent_address(
+    address: &str,
+    query: &[(String, String)],
+    session_id: &str,
+    pages: &Pages,
+) -> Result<(), Fault> {
+    let named = |text: &str| {
+        shaped(text, 1, 128, |c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
+        })
+    };
+    let parts: Vec<&str> = address.split('/').collect();
+    let known = matches!(parts[..], [_] | [_, _] | [_, "chat", _])
+        && parts.iter().all(|part| named(part))
+        && !matches!(parts[..], [_, "mcp" | "a2a"])
+        && query
+            .iter()
+            .all(|(name, _)| APP_PARAMS.contains(&name.as_str()));
+    if !known {
+        return Err(Fault::rejected("Unsupported agent page"));
+    }
+    if pages.persona {
+        return Ok(());
+    }
+    if pages.draft && !matches!(parts[..], [_, "chat", _]) {
+        let view = parts.get(1).copied().unwrap_or_default();
+        return if open_in_drafts(&format!("agents/{}/{view}", parts[0])) {
+            Ok(())
+        } else {
+            Err(closed_in_draft())
+        };
+    }
+    let chat = pages.allows(&[("tab".to_owned(), "chat".to_owned())]);
+    match parts[..] {
+        [_, "chat", sid] if chat && sid == session_id => Ok(()),
+        [_, "chat", _] if chat => Err(Fault::rejected(format!(
+            "This browser opens only its own conversation; use session_id={session_id}"
+        ))),
+        _ => Err(Fault::rejected(format!(
+            "{PAGE_BLOCKED} (/agent/{address}): agent settings never open here; config/browser/browser-pages.json lists the pages that do"
+        ))),
+    }
+}
+
 /// The refusal for `host` outside the allowed `sites`, naming them and the next step.
 #[must_use]
 pub fn not_allowed(host: &str, sites: &[String]) -> String {
-    let listed = if sites.is_empty() {
+    let listed = if sites.iter().any(|site| site == ANY_SITE) {
+        "This agent may open any public website, but this app's own address only when it is listed"
+            .to_owned()
+    } else if sites.is_empty() {
         "This agent has no allowed sites".to_owned()
     } else {
         format!("This agent may only open: {}", sites.join(", "))
@@ -668,6 +762,13 @@ pub fn not_allowed(host: &str, sites: &[String]) -> String {
 pub const APP_SIGNED_OUT: &str = "This app opens only in a signed-in browser, and signing agent browsers in is turned off in config/browser/browser-pages.json";
 /// The start of the refusal for an app page agent browsers may not use.
 pub const PAGE_BLOCKED: &str = "This app page is closed to agent browsers";
+
+/// The refusal for a page a draft check never opens.
+fn closed_in_draft() -> Fault {
+    Fault::rejected(format!(
+        "{PAGE_BLOCKED}: a draft check opens every page except those with passwords, keys, approvals or files; ask the person to look at this one with Live preview"
+    ))
+}
 
 /// Confines navigation to the fixed development origin, the current session's
 /// implemented routes and the allowed app `pages`; returns the normalized route.
@@ -723,6 +824,11 @@ pub fn validate_path(
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     };
+    if let Some(address) = parsed.path.strip_prefix("/agent/") {
+        agent_address(address, &query, session_id, pages)?;
+        let route = urlunsplit("", "", &parsed.path, &urlencode(&query), "");
+        return Ok(beside(route, session_id, pages));
+    }
     if parsed.path == "/app" {
         if query
             .iter()
@@ -761,6 +867,22 @@ pub fn validate_path(
             return Err(Fault::rejected(format!(
                 "This browser opens only its own conversation; use session_id={session_id}"
             )));
+        }
+        // A draft check looks at any agent's pages and the administrator pages, view-only.
+        if pages.draft {
+            let page = match get("tab").unwrap_or_default() {
+                "app" => format!("admin/{}", get("appView").unwrap_or_default()),
+                "host-admin" => "admin/host-admin".to_owned(),
+                tab => tab.to_owned(),
+            };
+            if !shaped(get("agentView").unwrap_or("config"), 1, 40, lower_id) {
+                return Err(Fault::rejected("Unsupported agent view"));
+            }
+            if !open_in_drafts(&page) {
+                return Err(closed_in_draft());
+            }
+            let route = urlunsplit("", "", &parsed.path, &urlencode(&query), "");
+            return Ok(beside(route, session_id, pages));
         }
         if get("agent").is_some_and(|agent| agent != agent_id) {
             return Err(Fault::rejected("Another agent is unavailable"));
@@ -1310,6 +1432,54 @@ mod preview_route_tests {
     }
 
     #[test]
+    fn a_draft_check_opens_the_apps_pages_but_not_keys_or_other_conversations() {
+        let sid = "12345678-1234-4123-8123-123456789abc";
+        let other = "87654321-4321-4321-8321-cba987654321";
+        let draft = Pages::from_authority(&Pages::draft_check().authority()).expect("rules");
+        let check =
+            |path: &str| validate_path(&Value::from(path), sid, "shared_default", &draft).is_ok();
+        // The chat beside the page is its own, never the person's latest one.
+        for (path, shown) in [
+            ("/app?tab=builds", "/app?tab=builds&session_id="),
+            (
+                "/agent/helper/abilities",
+                "/agent/helper/abilities?session_id=",
+            ),
+        ] {
+            let opened = validate_path(&Value::from(path), sid, "shared_default", &draft);
+            assert_eq!(opened.ok(), Some(format!("{shown}{sid}")));
+        }
+        for open in [
+            "/app?tab=builds",
+            "/app?tab=app&appView=issues",
+            "/app?tab=session-metrics",
+            "/agent/helper/abilities",
+            "/agent/helper",
+        ] {
+            assert!(check(open), "{open}");
+        }
+        assert!(check(&format!("/agent/helper/chat/{sid}")));
+        assert!(check(&format!("/app?tab=chat&session_id={sid}")));
+        for closed in [
+            "/app?tab=account".to_owned(),
+            "/app?tab=profile".into(),
+            "/app?tab=host-admin".into(),
+            "/app?tab=app&appView=files".into(),
+            "/agent/helper/connections".into(),
+            "/agent/helper/permissions-actions".into(),
+            format!("/agent/helper/chat/{other}"),
+            format!("/app?tab=chat&session_id={other}"),
+            "/api/v3/admin/builds".into(),
+            "/web/shell/shell.js".into(),
+        ] {
+            assert!(!check(&closed), "{closed}");
+        }
+        let shown = |hash: &str| super::hash_allowed(hash, &[], &draft);
+        assert!(shown("/admin/builds") && shown("/agents/one/abilities") && shown(""));
+        assert!(!shown("/account") && !shown("/agents/one/permissions-actions"));
+    }
+
+    #[test]
     fn source_asset_route_points_to_file_read() {
         let sid = "083cd9bb-7c27-4022-a9de-09e7110a9e92";
         let fault = validate_path(
@@ -1354,6 +1524,40 @@ mod preview_route_tests {
             "{shipped:?}"
         );
         assert!(format!("{shipped:?}").contains("agentView=abilities"));
+    }
+
+    #[test]
+    fn an_agent_address_opens_only_the_browsers_own_conversation() {
+        let sid = "083cd9bb-7c27-4022-a9de-09e7110a9e92";
+        let other = "21e5ab5f-89d9-46ee-a417-96b1de77c1a8";
+        let check = |path: &str, pages: &Pages| {
+            validate_path(&Value::from(path), sid, "shared_default", pages).is_ok()
+        };
+        let chat = Pages::from_authority(
+            &json!({"landing_tab":"wiki","app_pages":[{"tab":"wiki"},{"tab":"chat"}]}),
+        )
+        .expect("rules");
+        let own = format!("/agent/helper/chat/{sid}");
+        assert!(check(&own, &chat));
+        assert!(check(&format!("{own}?main=%2Fwiki"), &chat));
+        let persona = Pages::from_authority(&Pages::test_persona().authority()).expect("rules");
+        for closed in [
+            format!("/agent/helper/chat/{other}"),
+            "/agent/helper".into(),
+            "/agent/helper/abilities".into(),
+        ] {
+            assert!(!check(&closed, &any_tab()), "{closed}");
+            assert!(check(&closed, &persona), "{closed}");
+        }
+        for never in [
+            "/agent/helper/mcp",
+            "/agent/helper/a2a",
+            "/agent/",
+            "/agent/helper/chat/x/y",
+            "/agent/helper?embed_auth=x",
+        ] {
+            assert!(!check(never, &persona), "{never}");
+        }
     }
 
     /// A URL for another session names both ids, so the caller can fix it in one step.

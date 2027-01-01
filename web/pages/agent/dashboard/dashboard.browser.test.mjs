@@ -26,7 +26,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 async function mount({manage,archived=false,id='a1'}){
  const {renderDashboard}=await import('/web/pages/agent/dashboard/page.js');
  const NOW=Math.floor(Date.now()/1000),DAY=86400;
- const identity={revision:4,can_manage:manage,name:'Basil',description:'Helps with orders.',short_name:'basil',admin_contact_email:'',avatar_color:'#3B82F6',avatar_image:''};
+ const identity={revision:4,can_manage:manage,name:'Basil',description:'Helps with orders.',short_name:'basil-bcdfgh',admin_contact_email:'',avatar_color:'#3B82F6',avatar_image:''};
  window.fixture={identity,puts:[]};
  const owner={viewer_is_owner:true,plan:{name:'Plus'},notices:[{message:'New guests per day reached its limit.',severity:'warning'}],resets:{day:NOW+DAY,month:NOW+9*DAY},
   usage:{today:[{model:'Fixture one',calls:3,input_tokens:1200,output_tokens:300,cost_micros:12000}],month:[]},
@@ -35,7 +35,7 @@ async function mount({manage,archived=false,id='a1'}){
  // As the server answers a member: 403 on the managers' identity route and on the figures.
  const refused=()=>Object.assign(Error('Forbidden'),{status:403});
  const request=async(url,method='GET',body)=>{
-  if(url==='/models/agents/'+id+'/identity'){if(!manage)throw refused();if(method==='PUT'){fixture.puts.push(structuredClone(body));Object.assign(identity,body,{revision:identity.revision+1});}return structuredClone(identity);}
+  if(url==='/models/agents/'+id+'/identity'){if(!manage)throw refused();if(method==='PUT'){fixture.puts.push(structuredClone(body));if(body.name&&body.name!==identity.name)identity.short_name='ember-jkmnpq';Object.assign(identity,body,{revision:identity.revision+1});}return structuredClone(identity);}
   if(url==='/agents/'+id+'/dashboard'){if(!manage)throw refused();return structuredClone(owner);}
   if(url==='/billing')return {configured:false};
   const entry={id,name:'Basil',description:'Helps with orders.',avatar_color:'#3B82F6',avatar_image:'',is_owner:manage,can_manage:manage,status:archived?'archived':'active',revision:2};
@@ -86,6 +86,25 @@ try{
   const [sent]=await page.evaluate(()=>fixture.puts);
   assert.equal(sent.description,'Helps with orders and returns.');
   assert.equal('name' in sent,false,'only the changed field');
+  await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
+  // The short name is made by the app: shown with Copy, not typed. Another name asks first, then shows the new one.
+  const short=profile.locator('.profile-short-name');
+  assert.equal(await short.textContent(),'basil-bcdfgh');
+  assert.equal(await profile.locator('[data-field="short_name"]').count(),0);
+  await profile.getByRole('button',{name:'Copy the short name'}).waitFor();
+  await page.evaluate(()=>{fixture.told=[];window.addEventListener('v3:agent-identity-changed',event=>fixture.told.push(event.detail.agent.short_name));});
+  await profile.locator('[data-field="name"]').fill('Ember');
+  await page.locator('.save-pill-save').click();
+  const ask=page.locator('.confirm-dialog');
+  await ask.getByText(/every link with “basil-bcdfgh” stops working/).waitFor();
+  await ask.getByRole('button',{name:'Cancel'}).click();
+  await ask.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>fixture.puts.length),1,'nothing renamed without a yes');
+  await page.waitForFunction(()=>document.querySelector('.save-pill-save')?.getAttribute('aria-disabled')==='false');
+  await page.locator('.save-pill-save').click();
+  await ask.getByRole('button',{name:'Rename'}).click();
+  await page.waitForFunction(()=>document.querySelector('.profile-short-name')?.textContent==='ember-jkmnpq');
+  assert.deepEqual(await page.evaluate(()=>[fixture.puts[1].name,fixture.told]),['Ember',['ember-jkmnpq']]);
   await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
   await fits();
   if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'dashboard-owner-'+where+'.png'),fullPage:true});

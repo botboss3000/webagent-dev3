@@ -55,10 +55,16 @@ pub async fn save(
     let access = caller.store.live_access(actor, &agent).await?;
     let (_, visibility, state) = ability_controls(&caller, &sid).await?;
     let mode = session_mode(&caller, &sid).await?;
+    // A box another ability's action opened (`requested_by`, such as `cf_account`) is
+    // allowed by that tool's permission, so it works where request_credential is off.
+    let tool = match request["state"]["requested_by"].as_str() {
+        Some(tool) if webagent_abilities::tool_definitions::get(tool).is_some() => tool,
+        _ => "request_credential",
+    };
     let decision = live_tool_decision(
         &caller,
         &access,
-        "request_credential",
+        tool,
         &visibility,
         &state,
         &run["loaded_abilities"],

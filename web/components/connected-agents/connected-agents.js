@@ -126,7 +126,7 @@ export async function mountConnectedAgents(host, request, { agent = '', quiet = 
   /** The form for a new token. */
   async function create() {
     const agents = agent ? [{ short_name: shown.short_name, name: '' }]
-      : (await request('/oauth/consent/agents', 'POST', { search: '' })).agents;
+      : (await request('/models/agents')).agents.filter((one) => one.short_name && one.status === 'active');
     if (disposed) return;
     const form = node('div', '', 'connected-agents-form'), said = status();
     if (!agents.length) {
