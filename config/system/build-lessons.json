@@ -1385,6 +1385,27 @@
       "approved_by": "Shelf repairs",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "raw-sql-on-a-transaction",
+      "hint": "`sqlx::raw_sql(..).execute(&mut *tx)` makes every async fn that awaits it non-Send. In code a request reaches, use `sqlx::query(..)` for one statement or run raw_sql on the pool; search the whole call path, also calls split over lines.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "implementation of `Executor` is not general enough",
+        "implementation of `sqlx::Executor` is not general enough"
+      ],
+      "evidence": [
+        "job:9daac43c-1265-4619-98d8-54640fb5651a",
+        "job:d7590f73-993d-4543-b926-489786f2eecd"
+      ],
+      "state": "active",
+      "approved_by": "Account databases: step 1",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
