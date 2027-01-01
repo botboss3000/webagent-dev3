@@ -33,7 +33,9 @@ shows, **Some Agents**, or **No Agents** (`shownLabel` in `shelf-agents.js`). It
 starred in the sidebar in its order, the unstarred ones under **Show hidden**, each with a drag handle
 and a tick. An agent shows while it is starred until its tick is changed; from then on the tick decides,
 whatever happens to the star (`isShown` and `setShown` in `web/shell/agent-sidebar-state.js`). The list changes no
-star. A tick moves no agent in the list, and the sessions behind it follow at once.
+star. A tick moves no agent in the list, and the sessions behind it follow at once: a choice not read before shows
+what is known of it from the rows on screen (`narrowGroups` in `shelf-pages.js`), then the server's answer adds the rest.
+A section whose rows were not all read shows … instead of its count until then.
 A name shows that agent alone until the name is pressed again, a tick is changed, or the shelf closes.
 
 An agent made since the page loaded, here or elsewhere, joins the list by itself: the shelf reads the agents when it

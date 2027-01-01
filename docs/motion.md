@@ -24,13 +24,15 @@ value keeps its default.
   defaults. The file's values replace them, so it alone needs changing to tune the motion. A transition takes the time of the state it goes to: the closed rule
   has `--motion-close`, the open one `--motion-open`.
 - **Scripts** ask `motion()` for `openMs`, `closeMs` and `easing`. `unfold(body, open)`, called after the
-  change itself, lets a row that opens in place grow or shrink.
+  change itself, lets a row that opens in place grow or shrink; it resolves once the row rests, so what a
+  closed row held can go then. A closing row can't be pressed or reached with the keyboard.
 
 It is used by the shelves, bottom sheets and phone sidebar (`web/components/shelf/`), the desktop sidebar's
 width, groups and account section, the session list's section headings (`web/chat/session/row-motion.js`),
 the height and steps of the Chat options sheet, the Chat designer's sheet, and rows that open in place (expand list, data table,
-model table, modes, settings rows). Rows on the Account page, sections on
-the Sessions page, an ability's configuration panels and the Capacity page's sections open at once.
+model table, modes, settings rows, rows on the Account page and inside an ability, the Capacity page's sections;
+one opened there by its tile is open at once, as the page scrolls to it). On the Sessions page a section's rows come out
+of its heading as in the shelf; closed, they go at once and the rest moves up.
 
 Separate on purpose: button presses (`config/web/press.json`), stretching and springing back
 (`config/web/rubber-band.json`), the phone's switch between page and chat, menus, and the landing page. With reduced motion

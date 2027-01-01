@@ -65,10 +65,11 @@ try {
         row('g1', 'gamma', { flag: 'needs_input', flag_set_at: 900, last_active_at: 400 })];
       window.calls = [];
       window.hold = null;
+      window.holdRead = null;
       window.refuse = false;
       window.request = async (url, method = 'GET', body) => {
         calls.push({ url, method, body });
-        if (url.startsWith('/sessions?')) return answerGroups(rows, url);
+        if (url.startsWith('/sessions?')) { if (holdRead) await holdRead; return answerGroups(rows, url); }
         if (hold) await hold;
         if (refuse) throw Error('Refused by the server');
         if (url === '/sessions') return { id: 'new', agent_id: body.agent_id };
@@ -155,9 +156,18 @@ try {
     assert.equal(await heading.innerText(), 'All Visible');
     await page.waitForFunction(() => puts.length === 1 && puts[0].starred.join() === 'alpha,beta' && puts[0].shelf_shown.join() === 'gamma' && !puts[0].shelf_hidden.length);
     assert.deepEqual(await names(), ['Alpha', 'Beta', 'Show less', 'Gamma'], 'the agents keep their places');
+    // A choice never read before shows at once what is known of it, before the server answers.
+    await page.evaluate(() => { window.holdRead = new Promise((resolve) => { window.releaseRead = () => { window.holdRead = null; resolve(); }; window.failRead = () => { window.holdRead = null; resolve(Promise.reject(Error('No answer'))); }; }); });
     await press(tick('alpha'));
     await rowsAre(['g1', 'b1']);
+    assert.equal(await count('open'), '1', 'the unticked agent no longer counts');
     assert.equal(await heading.innerText(), 'Some Agents');
+    // A failed reading is made again by itself.
+    await page.evaluate(() => failRead());
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent === 'No answer');
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent !== 'No answer');
+    await page.waitForTimeout(200);
+    await rowsAre(['g1', 'b1']);
     if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/some-${touch ? 'phone' : 'desktop'}.png` });
     // The sidebar's star no longer decides for an agent ticked or unticked here.
     await page.evaluate(() => sidebar.changeAgentSidebar({ starred: ['alpha', 'beta', 'gamma'] }));

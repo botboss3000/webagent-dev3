@@ -3,7 +3,8 @@
 // from its old place to the new one, lets a new one appear, and sends one whose section is closed
 // into that section's heading, behind every heading (`into(key)` names the heading's place key). The rows of
 // the section just opened (`opened`, its heading's place key) come out of that heading the same way. `over` is the row the
-// person changed: it passes over the others. Nothing moves for someone who asked their device for
+// person changed: it passes over the others. `closing` is for a list whose leaving rows can't be
+// drawn apart (a table): the rest moves up in their time. Nothing moves for someone who asked their device for
 // less motion. Speed and curve are the app's shared ones.
 
 import { motion } from '../../components/motion/motion.js';
@@ -16,12 +17,12 @@ export function watchPlaces(list) {
   for (const el of list.querySelectorAll('[data-place]')) before.set(el.dataset.place, { el, box: el.getBoundingClientRect() });
   // A row's look while it is behind its heading.
   const tucked = (heading, box) => ({ opacity: 0, transform: `translateY(${heading.top + heading.height / 2 - (box.top + box.height / 2)}px) scale(0.92, 0.5)` });
-  return ({ over = null, into = () => null, opened = null } = {}) => {
+  return ({ over = null, into = () => null, opened = null, closing = false } = {}) => {
     const { openMs, closeMs, easing } = motion();
     const found = new Map();
     for (const el of list.querySelectorAll('[data-place]')) found.set(el.dataset.place, { el, box: el.getBoundingClientRect() });
     // A section closing takes its rows away and moves the rest up in the same time.
-    const closed = [...before.keys()].some((place) => !found.has(place) && found.has(into(place)));
+    const closed = closing || [...before.keys()].some((place) => !found.has(place) && found.has(into(place)));
     for (const [place, now] of found) {
       const old = before.get(place);
       if (!old) {

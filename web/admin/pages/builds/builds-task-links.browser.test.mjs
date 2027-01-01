@@ -49,15 +49,22 @@ const card=page=>page.evaluate(()=>{const c=document.querySelector('.task-panel'
  return c?{task:c.dataset.taskId,strip:face.textContent,clear:title.getBoundingClientRect().right<=close.getBoundingClientRect().left+.5&&title.scrollHeight<=title.clientHeight+1,
   text:c.querySelector('.bc-body').innerText,own:[...c.querySelectorAll('.task-link')].some(a=>a.dataset.taskId===c.dataset.taskId)}:null;});
 const opened=(page,task)=>page.waitForFunction(id=>document.querySelector('.task-panel')?.dataset.taskId===id,task);
-// Press the middle of what the link shows, with a real mouse or finger.
+// Press the middle of what the link shows, with a real mouse or finger. An answer that arrives between the measuring and
+// the press may move the page, mostly on a busy computer: a press that landed beside it is made again, as a person would.
 async function press(page,selector,phone){
+ for(let tries=0;tries<5;tries++)if(await pressOnce(page,selector,phone))return;
+ assert.fail('the press never reached '+selector);
+}
+async function pressOnce(page,selector,phone){
  const point=await page.evaluate(async selector=>{
   // Sections that just opened may still move the page: press only once the link stands still for a few frames.
   let last='',still=0,at;
   while(still<5){const node=document.querySelector(selector);node.scrollIntoView({block:'center'});const r=node.getClientRects()[0];at={x:r.x+r.width/2,y:r.y+r.height/2};
    const now=JSON.stringify(at);still=now===last?still+1:0;last=now;await new Promise(requestAnimationFrame);}
+  window.pressed=new Promise(done=>addEventListener('click',event=>done(Boolean(event.target.closest?.(selector))),{capture:true,once:true}));
   return at;},selector);
  if(phone)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y);
+ return page.evaluate(()=>window.pressed);
 }
 let browser;
 try{

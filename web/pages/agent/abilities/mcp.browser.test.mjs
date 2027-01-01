@@ -50,9 +50,13 @@ test('managers edit MCP connections from the operator view; others only read the
           && document.querySelectorAll('.v3-mcp-settings .ab-rows .ab-expandable').length === 2
           && (manage ? !![...document.querySelectorAll('button')].find(b => b.textContent === 'Add HTTPS endpoint') : true), manage);
         // Each connection is a row that opens to its controls (with a note on one someone else added).
-        const expand = async index => page.evaluate(index => {
-          document.querySelectorAll('.v3-mcp-settings .ab-rows .ab-expandable')[index].click();
-        }, index);
+        const expand = async index => {
+          await page.evaluate(index => {
+            document.querySelectorAll('.v3-mcp-settings .ab-rows .ab-expandable')[index].click();
+          }, index);
+          // The one it closes is gone once it has shrunk.
+          await page.waitForFunction(() => !document.querySelector('.ab-row-band[inert]'));
+        };
         const counts = () => page.evaluate(() => {
           const buttons = [...document.querySelectorAll('button')];
           const enabled = text => buttons.filter(b => b.textContent === text && !b.disabled).length;

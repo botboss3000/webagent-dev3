@@ -9,6 +9,7 @@ import { icon } from '../../components/icon/icon.js';
 import { createSubpageLinks } from '../../components/subpage-list/subpage-list.js';
 import { createAccountSignIn } from '../../components/account-sign-in/account-sign-in.js';
 import { loadOwnPlan, mountOwnPlan, planState } from '../../components/plan-panel/plan-panel.js';
+import { unfold } from '../../components/motion/motion.js';
 import { takePlanReturn } from '../../components/plan-panel/payment.js';
 import { actions, button, help, item, node, rows as list } from '../shared/account-parts.js';
 
@@ -174,13 +175,16 @@ export function mountAccount(mount) {
     stop();
     row.box.classList.remove('expanded');
     row.head.setAttribute('aria-expanded', 'false');
-    row.body.replaceChildren();
+    // What it held goes once it has shrunk.
+    const held = [...row.body.childNodes];
+    void unfold(row.body, false).then(() => { for (const part of held) part.remove(); });
   }
 
   function toggle(id) {
     const row = rows.get(id), was = open?.id === id;
     // The row pressed stays under the finger while a longer one above it closes.
     const scroller = root.closest('.content-body') || document.scrollingElement, top = row.head.getBoundingClientRect().top;
+    const stay = () => { scroller.scrollTop += row.head.getBoundingClientRect().top - top; };
     close();
     if (!was) {
       let stopped = false, end = null;
@@ -189,13 +193,17 @@ export function mountAccount(mount) {
       row.head.setAttribute('aria-expanded', 'true');
       const host = node('div', '', 'account-section');
       const bar = node('div', '', 'account-loading sk-shimmer');
-      row.body.append(bar, host);
-      Promise.resolve(ROWS[id].mount(host, page)).then((stop) => { bar.remove(); if (stopped) { stop?.(); return; } end = stop; reveal(row.box, scroller); }, (error) => {
+      row.body.replaceChildren(bar, host);
+      let moving = true;
+      const follow = () => { if (moving && open?.id === id) { stay(); requestAnimationFrame(follow); } };
+      const rests = unfold(row.body, true).then(() => { if (open?.id === id) stay(); moving = false; });
+      follow();
+      Promise.resolve(ROWS[id].mount(host, page)).then((stop) => { bar.remove(); if (stopped) { stop?.(); return; } end = stop; void rests.then(() => { if (!stopped) reveal(row.box, scroller); }); }, (error) => {
         bar.remove();
         host.replaceChildren(help(error.message), actions(button('Try again', '', () => { toggle(id); toggle(id); void states([id]); })));
       });
     }
-    scroller.scrollTop += row.head.getBoundingClientRect().top - top;
+    stay();
   }
 
   /** Scrolls an opened row up until its end shows clear of the view's edge fade, but never past its own heading. */

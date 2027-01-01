@@ -1,4 +1,5 @@
 import { readCapacity, capacityModel, MARKS } from './capacity.js';
+import { unfold } from '../../../components/motion/motion.js';
 // App → Capacity (administrator only): can this server take more load, and is anything already
 // refusing people? One request every 5 s while the page is visible (no push stream carries these
 // numbers), paused while hidden and refreshed on return. Updates patch values in place, so open
@@ -80,7 +81,7 @@ export async function mountCapacity(host){
       const body=node('div','cap-section-body');body.id='capacity-section-'+section.id;
       toggle.setAttribute('aria-controls',body.id);
       toggle.setAttribute('aria-expanded','false');body.hidden=true;
-      toggle.onclick=()=>{const expanded=toggle.getAttribute('aria-expanded')==='true';toggle.setAttribute('aria-expanded',String(!expanded));body.hidden=expanded;};
+      toggle.onclick=()=>{const expanded=toggle.getAttribute('aria-expanded')==='true';toggle.setAttribute('aria-expanded',String(!expanded));body.hidden=expanded;void unfold(body,!expanded);};
       root.append(toggle,body);sectionList.append(root);
       entry={root,toggle,name,badge,body,rows:[]};sections.set(section.id,entry);
     }

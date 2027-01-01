@@ -4,6 +4,7 @@
 // the page's draft (draft.js) and are sent with Save. The limits are the server's
 // (crates/modules/storage/host/src/prompt_slots.rs).
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
+import { unfold } from '../../../components/motion/motion.js';
 import { createConfigList } from '../../../components/config-rows/config-rows.js';
 import { addModeField, MODE_FIELDS, modeTitle } from '../agent-models/mode-fields.js';
 import { agentPagePath } from '../../../shell/agent-address.js';
@@ -123,11 +124,11 @@ function newPrompt({ slots, form, add, added }) {
     open.classList.toggle('list-row-open', on);
     open.setAttribute('aria-expanded', String(on));
   };
-  open.addEventListener('click', event => { requestTouchVibration(event); show(band.hidden); if (!band.hidden) name.focus(); });
+  open.addEventListener('click', event => { requestTouchVibration(event); show(band.hidden); void unfold(band, !band.hidden); if (!band.hidden) name.focus(); });
   name.addEventListener('input', () => { form.name = name.value; problem.textContent = ''; });
   text.addEventListener('input', () => { form.content = text.value; problem.textContent = ''; });
   const clear = () => { form.name = form.content = name.value = text.value = problem.textContent = ''; show(false); };
-  cancel.addEventListener('click', () => { clear(); open.focus(); });
+  cancel.addEventListener('click', () => { clear(); void unfold(band, false); open.focus(); });
   band.addEventListener('submit', event => {
     event.preventDefault();
     const title = name.value.trim(), content = text.value;
@@ -251,7 +252,8 @@ function historyPart(options) {
   let versions = null;
   open.addEventListener('click', event => {
     requestTouchVibration(event);
-    if (versions) { versions.remove(); versions = null; } else part.append(versions = buildPromptVersions(options));
+    if (versions) { const closing = versions; versions = null; void unfold(closing, false).then(() => closing.remove()); }
+    else { part.append(versions = buildPromptVersions(options)); void unfold(versions, true); }
     open.setAttribute('aria-expanded', String(!!versions));
   });
   part.append(open);

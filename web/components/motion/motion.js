@@ -44,10 +44,13 @@ export function installMotion() {
 }
 
 const moving = new WeakMap();
+// How each body lays out its content while open, for its way out.
+const layouts = new WeakMap();
 
 /**
  * Lets `body` grow open or shrink closed. Call it after the change itself: the page's state is then
  * already the new one, and a closing body only stays in view, out of reach, until it has shrunk.
+ * Resolves once it rests, at once when nothing moves: what a closed body held can go then.
  */
 export function unfold(body, open) {
   // Turned round halfway, it goes on from where it is.
@@ -57,10 +60,12 @@ export function unfold(body, open) {
     from = { height, paddingTop, paddingBottom, opacity };
     moving.get(body)();
   }
-  if (!body.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  if (!open) { body.style.setProperty('display', 'block', 'important'); body.style.pointerEvents = 'none'; }
-  const clear = () => { if (!open) Object.assign(body.style, { display: '', pointerEvents: '' }); };
-  if (!body.offsetHeight) { clear(); return; }
+  if (!body.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  const { display } = getComputedStyle(body);
+  if (display !== 'none') layouts.set(body, display);
+  if (!open) { body.style.setProperty('display', layouts.get(body) || 'block', 'important'); body.style.pointerEvents = 'none'; body.inert = true; }
+  const clear = () => { if (open) return; Object.assign(body.style, { display: '', pointerEvents: '' }); body.inert = false; };
+  if (!body.offsetHeight) { clear(); return Promise.resolve(); }
   // `auto` follows content that arrives while the body grows; older browsers get its height now.
   const follows = CSS.supports('interpolate-size', 'allow-keywords');
   if (follows) body.style.interpolateSize = 'allow-keywords';
@@ -78,5 +83,5 @@ export function unfold(body, open) {
     clear();
   };
   moving.set(body, stop);
-  run.finished.then(stop, () => {});
+  return run.finished.then(stop, () => {});
 }

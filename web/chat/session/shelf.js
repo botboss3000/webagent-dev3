@@ -22,7 +22,7 @@
 // move a row the same way, but never press a button by themselves.
 
 import { api } from '../../shell/api.js';
-import { ALL_GROUPS, MOST_ROWS, PAGE_SIZE, keepGroups, keptGroups, readGroups } from './shelf-pages.js';
+import { ALL_GROUPS, MOST_ROWS, PAGE_SIZE, keepGroups, keptGroups, narrowGroups, readGroups } from './shelf-pages.js';
 import { filterRows, hiddenAgents, newSessionRows, shownLabel, sortAgents } from './shelf-agents.js';
 import { watchPlaces } from './row-motion.js';
 import { createButton } from '../../components/button/button.js';
@@ -938,15 +938,17 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     return rows;
   }
   function headFor(key) {
-    const { count } = groups[key];
+    const { count, partial, next } = groups[key];
+    // Not known until the server answers: the rows not read yet may be of agents now left out.
+    const unsure = partial && next !== null;
     const head = document.createElement('button');
     head.type = 'button';
     head.className = 'chat-shelf-section-head';
     head.dataset.section = key;
     head.dataset.place = 'section:' + key;
     head.setAttribute('aria-expanded', String(isOpen(key)));
-    head.setAttribute('aria-label', SECTION_LABELS[key] + ', ' + count + ' session' + (count === 1 ? '' : 's'));
-    head.innerHTML = '<span class="chat-shelf-section-name">' + SECTION_LABELS[key] + '</span><span class="chat-shelf-section-count">' + count + '</span>';
+    head.setAttribute('aria-label', SECTION_LABELS[key] + (unsure ? '' : ', ' + count + ' session' + (count === 1 ? '' : 's')));
+    head.innerHTML = '<span class="chat-shelf-section-name">' + SECTION_LABELS[key] + '</span><span class="chat-shelf-section-count">' + (unsure ? '…' : count) + '</span>';
     head.addEventListener('click', () => toggleSection(key, head));
     return head;
   }
@@ -980,7 +982,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   // Not under a finger swiping a row, nor while a name is being typed.
   const busy = () => swipe !== null || !!list.querySelector('.is-renaming, .session-row-title-input');
   function drawPending() { if (waiting && !busy()) { waiting = false; draw(); } }
-  const lookOf = () => JSON.stringify([mode, shownKeys(), sectionKeys().map((key) => groups[key]?.count), shownKeys().map((key) => [groups[key]?.rows, groups[key]?.next]), controls]);
+  const lookOf = () => JSON.stringify([mode, shownKeys(), sectionKeys().map((key) => groups[key]?.count), shownKeys().map((key) => [groups[key]?.rows, groups[key]?.next, groups[key]?.partial]), controls]);
   /** Draws Main Chats or the list, then each section with a session, from what was read. */
   function draw({ top = false } = {}) {
     drawn = lookOf();
@@ -1028,7 +1030,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     for (const [key, group] of Object.entries(page.groups)) {
       const old = groups[key];
       // An unchanged count keeps the same object, so a page of it on its way still fits.
-      if (group.rows || old?.count !== group.count) groups[key] = group;
+      if (group.rows || old?.partial || old?.count !== group.count) groups[key] = group;
     }
   }
   // Agents met in an answer that the roster did not list: read once, then taken as they are
@@ -1058,12 +1060,15 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     hidden = JSON.stringify(scope);
     if (changed) {
       const kept = keptGroups(request, scope);
-      groups = kept ? { ...kept.groups } : {};
-      controls = kept ? kept.controls : {};
+      // Never read before: what is on screen of these agents stays, and the rest joins it.
+      groups = kept ? { ...kept.groups } : narrowGroups(groups, scope);
+      controls = kept ? kept.controls : controls;
       if (kept) setFlagCatalog(kept.flags);
       setRoster(agentChoices || lastRoster || []);
       status.textContent = 'Loading sessions…';
+      const play = list.querySelector('.chat-shelf-row') ? watchPlaces(list) : null;
       draw({ top: true });
+      play?.();
     }
     const read = async (keys) => {
       const most = Math.max(PAGE_SIZE, ...keys.map((key) => groups[key]?.rows?.length || 0));
@@ -1090,12 +1095,14 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       if (run !== generation) return;
       if (list.querySelector('.chat-shelf-row')) showError(error);
       else status.textContent = 'Sessions unavailable: ' + error.message;
+      // What only stands in for the answer is not left standing.
+      if (Object.values(groups).some((group) => group.partial)) setTimeout(() => { if (open === done && run === generation) void load(); }, READ_AGAIN_MS);
     }
   }
   /** Reads a group's next page (its first, when only its count is known) and adds the rows. */
   async function loadMore(key) {
     const group = groups[key];
-    if (!group || reading.has(key) || (group.rows && group.next === null)) return;
+    if (!group || group.partial || reading.has(key) || (group.rows && group.next === null)) return;
     reading.add(key);
     const run = generation;
     let wait = 0;

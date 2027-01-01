@@ -111,6 +111,19 @@ try {
   }, id);
   const head = (key) => page.locator(`#sessions-table-body .sess-section-head[data-section="${key}"]`);
   await page.waitForFunction(() => document.querySelectorAll('#sessions-table-body tr[data-section]').length === 6);
+  // A section opened lets its rows come out of its heading; closed, the headings below move up in the shorter time.
+  const moved = (key) => page.evaluate((key) => {
+    document.querySelector(`#sessions-table-body .sess-section-head[data-section="${key}"]`).click();
+    return [...document.querySelectorAll('#sessions-table-body [data-place]')].flatMap((el) => el.getAnimations().filter((one) => !(one instanceof CSSTransition)).map((one) => {
+      const seen = [el.dataset.place, one.effect.getTiming().duration, one.effect.getKeyframes()[0].opacity ?? null];
+      one.finish();
+      return seen;
+    }));
+  }, key);
+  const closing = await moved('open');
+  assert.ok(closing.length > 0 && closing.every(([place, ms, opacity]) => place.startsWith('section:') && ms === 200 && opacity === null), JSON.stringify(closing));
+  const opening = await moved('open');
+  for (const id of ['open', 'open2', 'other', 'parent', 'shared']) assert.deepEqual(opening.find(([place]) => place === id), [id, 250, '0'], JSON.stringify(opening));
   // Section mode is the default: the toggle shows it and the Active/Archived/All selector is hidden.
   assert.equal(await page.evaluate(() => localStorage.getItem('v3:sessions-mode')), null);
   const toggle = page.locator('#sessions-mode-toggle');

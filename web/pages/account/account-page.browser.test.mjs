@@ -147,7 +147,8 @@ for (const width of [PHONE, COMPUTER]) {
     await p.toggle('zone'); await p.says('zone', 'Your agents use it');
     await p.toggle('browsers'); await p.says('browsers', 'Safari on iPhone');
     assert.deepEqual(await p.page.locator('.account-row.expanded').evaluateAll((rows) => rows.map((r) => r.dataset.row)), ['browsers']);
-    assert.equal(await p.row('zone').locator('.account-body').textContent(), '', 'the closed row is emptied');
+    // The closed row is emptied once it has shrunk.
+    await p.page.waitForFunction(() => !document.querySelector('.account-row[data-row="zone"] .account-body').childNodes.length);
     assert.equal(await p.row('browsers').locator('.spl-row').getAttribute('aria-expanded'), 'true');
     await p.toggle('browsers');
     assert.equal(await p.page.locator('.account-row.expanded').count(), 0);

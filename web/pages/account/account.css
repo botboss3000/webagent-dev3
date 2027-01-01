@@ -26,13 +26,12 @@
 /* Something waits for the person: a dot and stronger words, so it does not rest on colour alone. */
 .account-state.is-warn { color: var(--fg-1); }
 .account-state.is-warn::before, .account-warning::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--warning); vertical-align: 1px; }
-.account-chevron { display: inline-flex; flex: none; transition: transform 0.18s ease; }
-.account-row.expanded .account-chevron { transform: rotate(90deg); }
+.account-chevron { display: inline-flex; flex: none; transition: transform var(--motion-close) var(--motion-ease); }
+.account-row.expanded .account-chevron { transform: rotate(90deg); transition-duration: var(--motion-open); }
 
 /* An open row. */
-.account-body { display: none; }
-.account-row.expanded > .account-body { display: block; margin-inline: 4px; padding: 6px 0 18px; animation: account-open 0.2s ease-out; }
-@keyframes account-open { from { opacity: 0; transform: translateY(-4px); } }
+.account-body { display: none; margin-inline: 4px; padding: 6px 0 18px; }
+.account-row.expanded > .account-body { display: block; }
 .account-loading { height: 34px; border-radius: 8px; }
 .account-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 /* A guest's sign-in form stands open under its group's title. */
@@ -94,6 +93,5 @@
   .account-section :is(.cfr-actions, .cfr-form-bar) .btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .account-row.expanded > .account-body { animation: none; }
   .account-chevron { transition: none; }
 }

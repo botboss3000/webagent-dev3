@@ -110,7 +110,7 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
     } }, async (tools) => {
     const { page, press } = tools;
     const frame = page.frameLocator('iframe');
-    await frame.locator('#chat-panel[data-session="s1"] .bubble-row').first().waitFor({ state: 'attached' });
+    await frame.locator('#chat-panel[data-session="s1"] .bubble-row').first().waitFor({ state: 'attached', timeout: 30000 }); // the whole framed chat loads first: slow on a busy computer
     const launch = async () => { await press(page.locator('.wa-launcher-main')); await frame.locator('.composer-input').waitFor(); };
     const options = () => press(frame.getByRole('button', { name: 'Chat options' }));
     const until = async (what, why) => { for (let i = 0; i < 160 && !what(); i++) await page.waitForTimeout(50); assert.ok(what(), why); };

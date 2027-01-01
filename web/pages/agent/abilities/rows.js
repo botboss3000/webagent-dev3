@@ -5,6 +5,7 @@
 // holding them has the class `ab-rows`; its look is in web/pages/shared/abilities/ability-table.css.
 import { buildConfigRow, buildStateFlag, coreState } from './ability-row-controls/ability-row-controls.js';
 import { createBriefRow } from '../../../components/config-rows/config-rows.js';
+import { unfold } from '../../../components/motion/motion.js';
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 // Inline (lucide sticky-note and wrench): ability pages are built after the page's one icon pass.
 const svg = paths => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
@@ -56,11 +57,14 @@ export function makeRowExpandable(row, { icon, load = null }) {
   row.setAttribute('aria-expanded', 'false');
   let band = null, open = false;
   row._closeRow = () => {
-    band?.remove();
+    const closing = band;
     band = null;
     open = false;
     row.classList.remove('list-row-open');
     row.setAttribute('aria-expanded', 'false');
+    if (!closing) return;
+    closing.hidden = true;
+    void unfold(closing, false).then(() => closing.remove());
   };
   const toggle = () => {
     if (open) { row._closeRow(); return; }
@@ -73,6 +77,7 @@ export function makeRowExpandable(row, { icon, load = null }) {
     band.className = 'ab-row-band';
     band.textContent = 'Loading…';
     row.after(band);
+    void unfold(band, true);
     Promise.resolve().then(load).then(sections => {
       if (band === mine) mine.replaceChildren(...sections);
     }, error => {

@@ -26,6 +26,7 @@ import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.j
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
 import { SECTION_KEYS,SECTION_LABELS,canMark,disarmMark,goToSection,isArchived,isMainChat,keepHeaderInView,layoutStickySections,markButtonsHTML,readMode,readOpenSections,sessionSection,toggleOpenSection,writeMode } from '../../../chat/session/sections.js';
 import { changeSection,sectionActions } from '../../../chat/session/section-changes.js';
+import { watchPlaces } from '../../../chat/session/row-motion.js';
 import { icon as svgIcon } from '../../../components/icon/icon.js';
 
 export function mountSessions(host, options) {
@@ -1080,12 +1081,19 @@ function _sectionHeaderHTML(entry) {
   const columns = _activeConfig ? getColumns(_activeConfig).length : 1;
   const title = entry.label + ', ' + entry.count + ' session' + (entry.count === 1 ? '' : 's');
   return '<tr class="sess-section-row" data-section="' + entry.key + '">'
-    + '<th colspan="' + columns + '" scope="colgroup" class="sess-section-cell">'
+    + '<th colspan="' + columns + '" scope="colgroup" class="sess-section-cell" data-place="section:' + entry.key + '">'
     + '<button type="button" class="sess-section-head" data-section="' + entry.key + '" aria-expanded="' + (entry.open ? 'true' : 'false') + '" aria-label="' + _escAttr(title) + '">'
     + '<span class="sess-section-caret" aria-hidden="true">' + (entry.open ? '▾' : '▸') + '</span>'
     + '<span class="sess-section-name">' + _esc(entry.label) + '</span>'
     + '<span class="sess-section-count">' + entry.count + '</span>'
     + '</button></th></tr>';
+}
+
+// The `data-place` of the section header above a session's row; a row no longer drawn has none.
+function _headingPlace(place) {
+  let row = _qs('sessions-table-body')?.querySelector('tr[data-place="' + CSS.escape(place) + '"]');
+  while (row && !row.dataset.section) row = row.previousElementSibling;
+  return row ? 'section:' + row.dataset.section : null;
 }
 
 // Keeps every section header cell on screen, stacked under the table head or at the bottom of the
@@ -1301,7 +1309,7 @@ function _renderRow(row, ctx) {
   // search surfaced them in the Sessions view. Cross rows get a dimmed class.
   var origin = row._origin || (_viewId === 'archived' ? 'archived' : 'active');
   var cls = (rowCls || '') + (row._cross ? ' sess-cross-row' : '') + (row._context ? ' sess-context-row' : '');
-  var html = '<tr data-session-id="' + sid + '" data-id="' + _esc(rowId) + '" data-agent-id="' + _esc(row.agent_id || row._agentId || '') + '" data-row-type="' + row._rowType + '" data-origin="' + _esc(origin) + '"' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + cells + '</tr>';
+  var html = '<tr data-session-id="' + sid + '"' + (sid ? ' data-place="' + sid + '"' : '') + ' data-id="' + _esc(rowId) + '" data-agent-id="' + _esc(row.agent_id || row._agentId || '') + '" data-row-type="' + row._rowType + '" data-origin="' + _esc(origin) + '"' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + cells + '</tr>';
   if (ctx.own) return html;
   // An expanded family renders its members immediately below the parent. The
   // tree map is built in _renderTable; without this recursion the toggle state
@@ -2565,9 +2573,13 @@ function _wireDom() {
         if (_searchQuery.trim() || _flagFilterOn) {
           if (_filterCollapsed.has(key)) _filterCollapsed.delete(key); else _filterCollapsed.add(key);
         } else toggleOpenSection(key);
+        const play = watchPlaces(_qs('sessions-table-wrap'));
         _renderTable(_sessionsData);
         const row = _qs('sessions-table-body')?.querySelector('tr[data-section="' + key + '"]');
-        if (row) keepHeaderInView(_qs('sessions-table-wrap'), row.firstElementChild, { flow: row, expanded: row.querySelector('.sess-section-head').getAttribute('aria-expanded') === 'true' });
+        const expanded = row?.querySelector('.sess-section-head').getAttribute('aria-expanded') === 'true';
+        if (row) keepHeaderInView(_qs('sessions-table-wrap'), row.firstElementChild, { flow: row, expanded });
+        // The rows of a section come out of its heading, as in the shelf; closed, the rest moves up.
+        play({ closing: !expanded, opened: expanded ? 'section:' + key : null, into: _headingPlace });
         return;
       }
       // The left column's settle and archive squares.

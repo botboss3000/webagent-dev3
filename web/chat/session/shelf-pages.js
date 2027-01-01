@@ -34,6 +34,19 @@ export function readGroups(request, scope, groups, { offset = 0, limit = PAGE_SI
   }));
 }
 
+/**
+ * What is known of `scope` from the groups of another choice, until its own are read: their rows of its
+ * agents, {} when there are none. Such a group is `partial`: its count may be off and it has no next page.
+ */
+export function narrowGroups(groups, scope) {
+  const listed = (item) => (scope.agent ? item.agent_id === scope.agent : !(scope.without || []).includes(item.agent_id));
+  const known = Object.entries(groups).filter(([, group]) => group.rows).map(([key, group]) => {
+    const rows = group.rows.filter(listed);
+    return [key, { count: group.next === null ? rows.length : group.count - (group.rows.length - rows.length), rows, next: group.next, partial: true }];
+  });
+  return known.some(([, group]) => group.rows.length) ? Object.fromEntries(known) : {};
+}
+
 const keyOf = (scope) => JSON.stringify([scope.agent || null, scope.agent ? [] : [...(scope.without || [])].sort()]);
 
 /** The groups last shown for `scope`, or null before any. */

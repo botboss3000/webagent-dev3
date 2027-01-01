@@ -1294,7 +1294,8 @@ async function boot() {
   // On a phone the sign-in form sits in the sidebar drawer, so a signed-out visitor starts
   // with it open. Drawing the first page closes the drawer, so this comes after it. A link to a chat
   // or to Plans (the landing page's pricing) shows that instead, unless the form says why this browser was signed out.
-  const pageLink = /^\/(chat|plans)/.test(state.route) || Boolean(state.chatLink || sessionInAddress(window.location.href));
+  // Any other page opens the form, also when its address keeps the conversation beside it.
+  const pageLink = state.chatLink || /^\/(chat|plans)/.test(state.route);
   if (signedOut && (!pageLink || window.__webagentSignedOutReason) && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
     document.dispatchEvent(new CustomEvent('shell:sidebar'));
   }
