@@ -688,6 +688,15 @@ pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -
     route == page || route.starts_with(&format!("{page}/"))
 }
 
+/// `route` as the browser opens it: a draft check shows its own conversation beside the page.
+fn beside(route: String, session_id: &str, pages: &Pages) -> String {
+    if pages.draft {
+        webagent_browser::page::beside_chat(&route, session_id)
+    } else {
+        route
+    }
+}
+
 /// Checks an agent's address, `address` being what follows `/agent/`: the app shows the open
 /// chat at `<agent>/chat/<session>`. Only the browser's own conversation opens, when the chat
 /// page is allowed; an agent's settings pages open to a test account's browser alone.
@@ -817,7 +826,8 @@ pub fn validate_path(
     };
     if let Some(address) = parsed.path.strip_prefix("/agent/") {
         agent_address(address, &query, session_id, pages)?;
-        return Ok(urlunsplit("", "", &parsed.path, &urlencode(&query), ""));
+        let route = urlunsplit("", "", &parsed.path, &urlencode(&query), "");
+        return Ok(beside(route, session_id, pages));
     }
     if parsed.path == "/app" {
         if query
@@ -871,7 +881,8 @@ pub fn validate_path(
             if !open_in_drafts(&page) {
                 return Err(closed_in_draft());
             }
-            return Ok(urlunsplit("", "", &parsed.path, &urlencode(&query), ""));
+            let route = urlunsplit("", "", &parsed.path, &urlencode(&query), "");
+            return Ok(beside(route, session_id, pages));
         }
         if get("agent").is_some_and(|agent| agent != agent_id) {
             return Err(Fault::rejected("Another agent is unavailable"));
@@ -1427,6 +1438,17 @@ mod preview_route_tests {
         let draft = Pages::from_authority(&Pages::draft_check().authority()).expect("rules");
         let check =
             |path: &str| validate_path(&Value::from(path), sid, "shared_default", &draft).is_ok();
+        // The chat beside the page is its own, never the person's latest one.
+        for (path, shown) in [
+            ("/app?tab=builds", "/app?tab=builds&session_id="),
+            (
+                "/agent/helper/abilities",
+                "/agent/helper/abilities?session_id=",
+            ),
+        ] {
+            let opened = validate_path(&Value::from(path), sid, "shared_default", &draft);
+            assert_eq!(opened.ok(), Some(format!("{shown}{sid}")));
+        }
         for open in [
             "/app?tab=builds",
             "/app?tab=app&appView=issues",

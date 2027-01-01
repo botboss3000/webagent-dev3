@@ -11,6 +11,7 @@
 // private one (guard.js, checked at every action and again before each input).
 import {ACTIONS, ANY_SITE, TEST_READS, TEST_SETTINGS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, INPUT_CHANGED, INPUT_PRESSED, describeRefusal, expectRefusal, inputAnswer, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal, blockedSites} from './guard.js';
+import {DRAFT_ACTIONS, draftOf, draftRules, draftTabs, inDraft, LOOK_ONLY} from './draft.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
 
@@ -18,7 +19,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.18.1';
+const VERSION = '0.19.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -40,9 +41,11 @@ const session = {
   get: async key => (await chrome.storage.session.get(key))[key],
   set: (key, value) => chrome.storage.session.set({[key]: value}),
 };
-// Every app site this build may link to: the agent acts on none of them, linked or not.
+// Every app site this build may link to: the agent acts on none of them, linked or not, except to look
+// at its own draft in a tab opened for that (draft.js).
 const APP_HOSTS = chrome.runtime.getManifest().content_scripts.flatMap(script => script.matches)
   .map(match => new URL(match.replace('*', '')).hostname);
+const drafts = draftTabs(session, chrome.declarativeNetRequest);
 // Whether the call under way may have changed something (#810, guard.js effectTracker).
 const effects = effectTracker();
 const failure = (message, started = false) => Object.assign(new Error(message), {started});
@@ -70,6 +73,7 @@ export function start(pageDriver) {
   });
   chrome.tabs.onRemoved.addListener(async tabId => {
     candidates.delete(tabId);
+    await drafts.drop(tabId).catch(() => {});
     // A closed tab's settings are gone with it, and so is its quick retry.
     dropRetry(tabId);
     await changeRecord(tabId, () => null).catch(() => {});
@@ -80,7 +84,7 @@ export function start(pageDriver) {
   });
   chrome.runtime.onMessage.addListener(onMessage);
   chrome.alarms.create('poll', {periodInMinutes: 0.5});
-  chrome.alarms.onAlarm.addListener(() => { if (!running) sweepEmulation().catch(() => {}); poll(); });
+  chrome.alarms.onAlarm.addListener(() => { if (!running) { sweepEmulation().catch(() => {}); endDrafts().catch(() => {}); } poll(); });
   chrome.runtime.onStartup.addListener(() => poll());
   chrome.runtime.onInstalled.addListener(() => poll());
   poll();
@@ -295,7 +299,7 @@ async function run(link, call) {
     const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean)),
       ...blockedSites(call.blocked_sites)];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
-      look, confined: call.confined === true, chat: call.session || null})};
+      look, confined: call.confined === true, chat: call.session || null, draft: draftOf(call, link.origin)})};
   } catch (error) {
     // started=false only when proven (#810): nothing that can leave an effect was sent for this call.
     body = {id: call.id, error: String(error.message || error), started: error.started === true || effects.started(call.id)};
@@ -340,11 +344,13 @@ async function showsOverlay(tabId) {
   const link = await local.get('link');
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !/^https?:/.test(tab.url || '') || !await isAgentTab(tabId)) return false;
-  return forbiddenHost(hostOf(tab.url), await overlayBlocked(link)) === null;
+  return forbiddenHost(hostOf(tab.url), await overlayBlocked(tabId, link)) === null;
 }
 
-// The hosts the overlay never shows on: this app's own and the linked address's.
-async function overlayBlocked(link) {
+// The hosts the overlay never shows on: this app's own and the linked address's, except in a draft
+// check's tab.
+async function overlayBlocked(tabId, link) {
+  if (await drafts.has(tabId)) return [];
   link ??= await local.get('link');
   return [...APP_HOSTS, hostOf(link?.origin)].filter(Boolean);
 }
@@ -1099,6 +1105,38 @@ async function testAction(tab, action, args, rules, still, overlay) {
   return result;
 }
 
+// Draft checks that are over or idle: their tabs are closed (they were opened for the check only). One
+// the person uses or moved out of the agent's tabs stays, with its request rules.
+async function endDrafts() {
+  if (await session.get('paused')) return;
+  for (const tabId of await drafts.over()) {
+    if (!await isAgentTab(tabId)) continue;
+    await driver.detach(tabId).catch(() => {});
+    await chrome.tabs.remove(tabId).catch(() => {});
+    await drafts.drop(tabId);
+  }
+}
+
+// Where a call runs while its agent checks a draft: `rules` for the draft's tab when it is about that
+// tab, and that tab (`tab`, none yet when one must be opened). Null for any other call.
+async function draftCall(args, rules) {
+  const {action} = args;
+  if (!rules.draft || action === 'tabs') return null;
+  const leads = ['open', 'navigate'].includes(action);
+  const to = leads && inDraft(args.url, rules.draft);
+  const at = action === 'open' ? null : await currentTab(args.tab, rules).catch(error => {
+    if (to && args.tab == null) return null;
+    throw error;
+  });
+  const known = at && (await drafts.all())[at.id];
+  if (!to && !known) return null;
+  if (!DRAFT_ACTIONS.has(action)) throw failure(LOOK_ONLY);
+  if (leads && !to) throw failure('This tab is for the draft check only; use open for another website');
+  // What an earlier check, or another agent's, left on the page is not this one's.
+  if (!leads && action !== 'close' && known.cookie !== rules.draft.cookie) throw failure('This tab still shows an earlier draft check; navigate to the page again');
+  return {tab: known ? at : null, rules: draftRules(rules)};
+}
+
 // `acting` is cleared however an action ends, a failed input or refusal included, so no later tab
 // the person opens counts as the agent's.
 async function act(args, rules) {
@@ -1164,6 +1202,15 @@ async function actIn(args, rules) {
     throw failure('pinch needs scale between 0.25 (fingers together, zoom out) and 4 (apart, zoom in)');
   }
   await refuseIfTaken();
+  const check = await draftCall(args, rules);
+  if (check) {
+    rules = check.rules;
+    // Always a tab of its own, and its request rules before the app is asked for anything.
+    const tab = check.tab || await openTab('about:blank', rules.look.name);
+    await drafts.put(tab.id, rules.draft);
+    args = {...args, tab: tab.id, ...(action === 'open' ? {action: 'navigate'} : {})};
+    return actInTab(args, rules);
+  }
   if (action === 'tabs') {
     const current = await session.get('current');
     const ctx = await context(rules);
@@ -1179,7 +1226,7 @@ async function actIn(args, rules) {
   if (action === 'open') {
     const tab = await openTab(args.url, rules.look.name, rules.confined);
     rememberRules(tab.id, rules);
-    await driver.attach(tab.id, await overlayBlocked());
+    await driver.attach(tab.id, await overlayBlocked(tab.id));
     const loaded = await driver.settle(tab.id);
     await refuseIfTaken();
     if (loaded === 'old') throw failure(NOT_STARTED);
@@ -1188,6 +1235,11 @@ async function actIn(args, rules) {
     await guard(tab.id, 'navigate', rules);
     return loading(await page(tab.id, rules), loaded);
   }
+  return actInTab(args, rules);
+}
+
+async function actInTab(args, rules) {
+  const {action} = args;
   // Checked at every action against where the tab is now; navigate's target was checked
   // above, so it may also lead off a page that left the list.
   const current = await currentTab(args.tab, rules);
@@ -1209,7 +1261,7 @@ async function actIn(args, rules) {
   // taken over (during the pointer animation, between typed chunks): nothing more is sent then.
   const still = async () => { await refuseIfTaken(); return guard(tab.id, action, rules); };
   const overlay = (...call) => driver.overlay(tab.id, ...call);
-  await driver.attach(tab.id, await overlayBlocked());
+  await driver.attach(tab.id, await overlayBlocked(tab.id));
   await dress(tab.id, rules.look);
   // Real input to a tab in the background may hang or do nothing in Chrome.
   if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot', 'touch', 'pinch'].includes(action)) await showTab(tab);

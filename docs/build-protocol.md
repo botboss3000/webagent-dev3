@@ -26,7 +26,9 @@ replaces nothing in them. Sections A and B state the access and background-work 
 4. **Fail closed.** A missing or unreadable revision, identity or policy value means "changed" or
    "refused", never "allowed".
 5. **Credential kinds keep their limits.** Widget and agent-browser sign-ins never carry
-   administrator power; agent browsers are read-only; a disabled or unapproved account is refused
+   administrator power; agent browsers are read-only. The one exception: an agent's browser
+   that checks its own draft for an administrator has that power to read only, on the routes marked `.draft()` in
+   `src/api/credential_routes.rs`, until its run ends ([live-preview.md](live-preview.md)). A disabled or unapproved account is refused
    on every route. A new route states which kinds may call it.
 6. **On the model-call path, read once.** Take what you need from the `CallContext` built at the
    start of the model call; do not add another `live_access`, mode, ability-state or catalog read

@@ -520,13 +520,15 @@ fn plain_host(host: &str) -> bool {
 /// that sends a run id and is at least [`CONFINED_MIN`], which keeps its tabs apart from the
 /// person's own agents. A Browser Control call (`shared`) goes only to an extension at least
 /// [`own::SHARED_MIN`], whose action messages it relies on, also after `forget` requeues it, and
-/// one for an agent that may open any site (`any_site`) only to one at least [`ANY_SITE_MIN`].
+/// one for an agent that may open any site (`any_site`) only to one at least [`ANY_SITE_MIN`];
+/// one made during a draft check (`draft`) only to one at least [`own::DRAFT_MIN`].
 pub fn offered_to(call: &Value, device: &str, boot: Option<&str>, version: Option<&str>) -> bool {
     pin_admits(&call["pin"], device, boot)
         && (call["confined"] != true
             || (boot.is_some() && extension_supported(version, CONFINED_MIN)))
         && (call["shared"] != true || extension_supported(version, own::SHARED_MIN))
         && (call["any_site"] != true || extension_supported(version, ANY_SITE_MIN))
+        && (call["draft"].is_null() || extension_supported(version, own::DRAFT_MIN))
 }
 
 /// Refusal of `tabs` and `close` on another owner's agent.
@@ -1353,6 +1355,9 @@ mod tests {
         assert!(!offered_to(&shared, "old", None, Some("0.2.0")));
         assert!(!offered_to(&shared, "old", None, None));
         assert!(offered_to(&shared, "new", None, Some("0.10.0")));
+        let draft = json!({"shared":true,"draft":"browser_own_draft:u:a"});
+        assert!(!offered_to(&draft, "old", None, Some("0.18.1")));
+        assert!(offered_to(&draft, "new", None, Some("0.19.0")));
         // A call queued before the old Browser Extension ability was removed still goes to 0.2.0.
         assert!(offered_to(
             &json!({"confined": false}),

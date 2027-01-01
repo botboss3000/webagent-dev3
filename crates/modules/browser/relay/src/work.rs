@@ -83,7 +83,8 @@ async fn next(app: &App, user: &str, agent: &str, asks: &Value) -> anyhow::Resul
             app.store.put(&key, &call).await?;
             return Ok(Some(
                 json!({"id":call["id"],"session":call["session"],"args":call["args"],
-                "sites":call["sites"],"blocked":call["blocked"],"ask_sites":call["ask_sites"],"look":call["look"]}),
+                "sites":call["sites"],"blocked":call["blocked"],"ask_sites":call["ask_sites"],"look":call["look"],
+                "view_only":call["view_only"]}),
             ));
         }
     }

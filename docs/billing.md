@@ -194,7 +194,8 @@ no call. The records stay in `catalog_calls` until they are confirmed ([model-us
 
 ## What people see
 
-All routes refuse guests, widgets, outside links and agent browsers. A refusal is `error` (a code) with
+All routes refuse guests, widgets, outside links and agent browsers; only the view-only sign-in of a
+draft check ([live-preview.md](live-preview.md)) may read `GET /api/v3/billing`. A refusal is `error` (a code) with
 `message` (what the person reads).
 
 | Route | Answer |

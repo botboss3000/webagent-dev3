@@ -2,7 +2,7 @@
 //! it gets back a 4-byte length, a JSON description (the status and headers, or why it failed) and
 //! the body as the website sent it, still packed.
 use crate::limiter::{shared, Counts, Limiter, Place};
-use crate::{address, admitted, sites, Caller, Peer};
+use crate::{address, admitted, draft, sites, Caller, Peer};
 use axum::body::{Body, Bytes};
 use axum::extract::Extension;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -116,8 +116,8 @@ pub(crate) fn problem(error: &reqwest::Error) -> &'static str {
     }
 }
 
-/// The app's own hosts, which this browser never opens: a page of the app here would be the app
-/// inside itself, and its requests would come back to this relay.
+/// The app's own hosts, which this browser does not open: a page of the app here would be the app
+/// inside itself. The one exception is an agent that checks its own draft ([`draft`]).
 pub(crate) fn own_hosts() -> Vec<String> {
     webagent_browser::blocked_hosts(&webagent_configuration::brand::public_origin())
 }
@@ -189,7 +189,13 @@ pub(crate) async fn hop(
     let Ok(url) = ask.url.parse::<reqwest::Url>() else {
         return Ok(failed("blocked"));
     };
-    if !address::allowed(&url, &own_hosts()) {
+    let own = own_hosts();
+    let checking = if draft::is_app(&url, &own) {
+        draft::sign_in(&app, app.identity.as_deref(), &asker).await?
+    } else {
+        None
+    };
+    if checking.is_none() && !address::allowed(&url, &own) {
         return Ok(failed("blocked"));
     }
     let written = ask
@@ -203,7 +209,7 @@ pub(crate) async fn hop(
     let Some(wait) = limiter.ask(&counts, url.host_str().unwrap_or("")) else {
         return Ok(failed("limit"));
     };
-    if !sites::may_ask(&app, &asker, &ask).await? {
+    if checking.is_none() && !sites::may_ask(&app, &asker, &ask).await? {
         return Ok(failed("not_allowed"));
     }
     if !wait.is_zero()
@@ -214,7 +220,25 @@ pub(crate) async fn hop(
     {
         return Ok(failed("connect"));
     }
-    let Some(client) = address::client() else {
+    let (client, url, ask) = match &checking {
+        None => (address::client(), url, ask),
+        Some(token) => {
+            let Some(ask) = draft::asked(ask, token) else {
+                // As the app itself answers this sign-in, without asking it.
+                let about =
+                    json!({"status": 403, "headers": [["content-type", "application/json"]]});
+                let mut answer = frame(&about);
+                answer.extend_from_slice(br#"{"error":"This sign-in is read-only"}"#);
+                return Ok(packet(Body::from(answer)));
+            };
+            let listen = std::env::var("V3_LISTEN").ok();
+            let Some(url) = draft::here(&url, listen.as_deref()) else {
+                return Ok(failed("connect"));
+            };
+            (address::app_client(), url, ask)
+        }
+    };
+    let Some(client) = client else {
         return Ok(failed("connect"));
     };
     limiter.spent(&counts, size);
@@ -223,6 +247,7 @@ pub(crate) async fn hop(
         counts,
         _place: place,
         stop,
+        cookies: checking.is_none(),
     };
     Ok(exchange(client, url, &ask, body, hold).await)
 }
@@ -234,6 +259,8 @@ pub(crate) struct Hold {
     counts: Counts,
     _place: Place,
     stop: CancellationToken,
+    /// Whether the answer's cookies are passed on: not those of this app.
+    cookies: bool,
 }
 
 /// Sends the request and passes the answer on as it arrives. The person's place is held, and the
@@ -275,7 +302,11 @@ pub(crate) async fn exchange(
     {
         return failed("limit");
     }
-    let about = json!({"status": answer.status().as_u16(), "headers": passed(answer.headers())});
+    let mut headers = passed(answer.headers());
+    if !hold.cookies {
+        headers.retain(|(name, _)| name != "set-cookie");
+    }
+    let about = json!({"status": answer.status().as_u16(), "headers": headers});
     let (parts, taken) = tokio::sync::mpsc::channel(2);
     tokio::spawn(pump(answer, Bytes::from(frame(&about)), hold, end, parts));
     // The parts end with an empty one. Without it the answer is not whole, which the browser must
@@ -348,6 +379,7 @@ mod tests {
             limiter,
             counts,
             stop: stop.clone(),
+            cookies: true,
         }
     }
 

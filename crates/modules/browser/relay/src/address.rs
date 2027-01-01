@@ -70,6 +70,12 @@ pub(crate) fn builder() -> reqwest::ClientBuilder {
         .pool_idle_timeout(Duration::from_secs(30))
 }
 
+/// The client this app itself is asked with, on this computer ([`crate::draft`]).
+pub(crate) fn app_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| builder().build().ok());
+    CLIENT.as_ref()
+}
+
 /// The client every website is reached with; `None` when it could not be made.
 pub(crate) fn client() -> Option<&'static reqwest::Client> {
     static CLIENT: LazyLock<Option<reqwest::Client>> =

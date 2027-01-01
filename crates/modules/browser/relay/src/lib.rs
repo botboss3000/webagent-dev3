@@ -2,7 +2,8 @@
 //! browser itself (the engine, the pages, the cookies) runs in the person's own tab; a web page
 //! cannot ask another website for its files, so each request comes here and goes on to that
 //! website. Bodies pass through unread. The page also gets here what the agent asks of the browser
-//! ([`work`]). Only public addresses are reached, never this app, and
+//! ([`work`]). Only public addresses are reached, this app only while the agent checks its own
+//! draft ([`draft`]), and
 //! only for a person whose agent has Browser Control, checked on every request. Somebody
 //! signed in to the chat on a website has it there too, with that chat's agent only. A visitor
 //! has it only on the sites the agent's owner listed ([`visitors`]).
@@ -20,6 +21,7 @@ use webagent_host_core::ApiError;
 use webagent_store_host::Store;
 
 mod address;
+mod draft;
 mod engine;
 mod hop;
 mod limiter;

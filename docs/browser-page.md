@@ -142,7 +142,7 @@ in `src/api/embed.rs`). Anybody without it gets nothing of it, and none of its f
 
 ### Websites
 
-Which sites are allowed, what Unrestricted changes, and what holds for the person's own browsing: [browser-sites.md](browser-sites.md). The agent opens only its allowed sites and those the person allowed through `request_site`, never a blocked one or the app itself. The rules come
+Which sites are allowed, what Unrestricted changes, and what holds for the person's own browsing: [browser-sites.md](browser-sites.md). The agent opens only its allowed sites and those the person allowed through `request_site`, never a blocked one or the app itself (but for [a draft check](live-preview.md)). The rules come
 with each call and are checked in the worker at every action. Before a page in the agent's tab leaves for another website, by link, redirect, form or script, the
 visit is stopped before it is sent. A frame from another address may load for the page's sake; the agent neither sees nor
 presses it unless its website is allowed. On an agent that somebody else owns, the person also agrees to each website once
@@ -206,7 +206,8 @@ With **Point** in the bar the person chooses something on the website and writes
 
 - `http` on port 80 and `https` on port 443, at public IPv4 addresses. A name is looked up for the connection itself,
   and one private address among the answers refuses it, so a name cannot pass a check and then lead elsewhere.
-- Never the app's own addresses.
+- Never the app's own addresses, except while the agent checks its own unreleased page edits for an administrator: then the app opens view-only,
+  with a sign-in that stays on the server (`relay/src/draft.rs`, [live-preview.md](live-preview.md)). A press there asks the person nothing, since nothing can be saved or sent.
 - The relay follows no redirect: the browser asks again, and the new address is checked like the first.
 - At most 4 MB sent and 24 MB received per request, 20 seconds to the first part and 60 seconds in all.
 

@@ -58,11 +58,20 @@ but view-only. It opens the app at its own address, with its real data.
   that hold keys, sign-ins, tokens, approvals, connections to other services, other people's messages to a team or the guest archive
   stay empty or show an error.
 - **Conversations**: the list shows, but only the agent's own conversation opens, and it cannot search the others.
+- **The chat beside the page** is the one the agent works in, never the person's latest one.
 - **End**: the sign-in works only while the run that opened it goes on, at most 30 minutes; then the agent opens the
   draft again. If the view cannot open, or the agent goes back to the release or to another website, it ends at once.
 
-This needs the app's address on the agent's allowed sites and sign-in turned on, as for every signed-in page. The person's own
-browser (the extension) and the browser inside the app do not open a draft yet.
+The server browser needs the app's address on the agent's allowed sites and sign-in turned on, as for every signed-in page.
+
+**In the browser inside the app** ([browser-page.md](browser-page.md)) the same `preview_task` works, for an agent of the
+administrator's own or the app's; only the sign-in switch must be on. The app's address opens there for the draft check alone. The server holds the sign-in and
+adds it to each request, so neither the page nor the device gets it; requests that are not for reading are refused before
+they reach the app, and live connections do not open. One draft at a time for a person and agent: the newest counts. Some
+icons and columns can be missing there, since its engine is no full web browser. The closed pages can show their frame there, but not what they hold.
+
+**In the person's own browser**, through the extension (0.19.0 or newer), the agent only looks: it reads, scrolls and takes pictures in a tab
+opened for the check. That tab uses the draft sign-in, never the person's. See [browser-extension-draft.md](browser-extension-draft.md).
 
 `CredentialKind::DraftBrowser` is the sign-in, `draft()` in `src/api/credential_routes.rs` marks the addresses it reads besides an
 agent browser's, and `CLOSED_IN_DRAFTS` in `crates/modules/browser/src/pages.rs` lists the closed pages.

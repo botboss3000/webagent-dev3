@@ -556,7 +556,11 @@ fn a_draft_check_reads_pages_but_no_keys_approvals_or_other_conversations() {
         .iter()
         .filter(|route| route.draft || route.agent_browser)
     {
-        assert!(registered[route.path].0.contains("GET"), "{}", route.path);
+        assert!(
+            registered[route.path].0.contains("GET"),
+            "{}: `.draft()` is for routes with a GET (src/api/route_guard_table.rs)",
+            route.path
+        );
         for refused in [
             "credentials",
             "credential",

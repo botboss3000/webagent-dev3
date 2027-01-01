@@ -26,6 +26,47 @@ pub fn seen(user: &str, agent: &str) -> String {
     format!("browser_page_seen:{user}:{agent}")
 }
 
+/// Where the draft check in the page browser of `user` with `agent` is noted: its view-only
+/// sign-in, its run, chat and task, and its end. One at a time; the newest counts.
+pub fn draft(user: &str, agent: &str) -> String {
+    format!("browser_page_draft:{user}:{agent}")
+}
+
+/// Whether the address `url` is an https page of one of `hosts` themselves.
+pub fn leads_to(url: &Value, hosts: &[String]) -> bool {
+    url.as_str()
+        .and_then(|url| url::Url::parse(url).ok())
+        .is_some_and(|url| {
+            url.scheme() == "https"
+                && url
+                    .host_str()
+                    .is_some_and(|to| hosts.iter().any(|host| host == to))
+        })
+}
+
+/// `url`, a page of this app, with the chat beside it set to the conversation `sid`. Without one
+/// the app shows the person's latest conversation there, which a draft check may not open.
+pub fn beside_chat(url: &str, sid: &str) -> String {
+    let (address, part) = url
+        .split_once('#')
+        .map_or((url, None), |(address, part)| (address, Some(part)));
+    let query = address.split_once('?').map(|(_, query)| query);
+    let page = |path: &str| {
+        address
+            .split('?')
+            .next()
+            .is_some_and(|at| at.contains(path))
+    };
+    let named =
+        query.is_some_and(|query| query.split('&').any(|pair| pair.starts_with("session_id=")));
+    if named || page("/chat/") || !(page("/app") || page("/agent/")) {
+        return url.to_owned();
+    }
+    let join = if query.is_some() { '&' } else { '?' };
+    let part = part.map(|part| format!("#{part}")).unwrap_or_default();
+    format!("{address}{join}session_id={sid}{part}")
+}
+
 /// Whether a page asked for work recently enough to be there at `at`.
 pub fn is_open(seen: &Value, at: u64) -> bool {
     seen["seen"]
@@ -151,7 +192,7 @@ pub fn action(tool: &str, args: &Value) -> Result<Value, String> {
         }
         return Ok(call);
     }
-    own::extension_call(tool, args).map_err(|why| {
+    own::extension_call(tool, args, false).map_err(|why| {
         why.replace("the person's own browser", "the browser inside the app")
             .replace("your own browser", "the browser inside the app")
     })
@@ -226,6 +267,26 @@ mod tests {
         );
         let click = action("browser_input", &json!({"action":"click","ref":"[24]"})).unwrap();
         assert_eq!(click, json!({"action":"click","ref":24}));
+    }
+
+    #[test]
+    fn a_draft_check_shows_its_own_chat_beside_the_page() {
+        for (url, shown) in [
+            (
+                "https://app.example/app?tab=builds",
+                "https://app.example/app?tab=builds&session_id=s1",
+            ),
+            (
+                "https://app.example/agent/helper/abilities",
+                "https://app.example/agent/helper/abilities?session_id=s1",
+            ),
+            ("/app#/admin/builds", "/app?session_id=s1#/admin/builds"),
+            ("/app?session_id=s2&tab=app", "/app?session_id=s2&tab=app"),
+            ("/agent/helper/chat/s1", "/agent/helper/chat/s1"),
+            ("/api/v3/status", "/api/v3/status"),
+        ] {
+            assert_eq!(beside_chat(url, "s1"), shown);
+        }
     }
 
     #[test]

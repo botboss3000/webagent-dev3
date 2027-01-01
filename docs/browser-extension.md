@@ -16,7 +16,8 @@ Each action's behaviour is in [browser-extension-actions.md](browser-extension-a
 
 `content_scripts.matches` in both manifests lists the WebAgent sites a build can link to:
 `dev.webagent.live` and `webagent.live`. A browser is linked to one at a time; linking to the other
-asks first. The agent never acts on any of them, linked or not (`APP_HOSTS` in `core.js`).
+asks first. The agent never acts on any of them, linked or not (`APP_HOSTS` in `core.js`), except to look at its own draft in the
+linked one ([browser-extension-draft.md](browser-extension-draft.md)).
 A site works only once it runs a release with the extension's API and pages.
 
 Adding a site changes the manifests (and `host_permissions` in Chrome). Chrome then normally turns the
@@ -45,7 +46,7 @@ call's pending record, checks that the chat still uses it, and queues the call f
 Browser Control's allow and block lists as its sites (`rules::own_sites`; the blocked hosts also go out in `blocked_hosts` and `blocked_sites`, see
 docs/roadmap/browser-control-merge.md).
 `crates/modules/browser/src/own.rs` turns it into the extension's action: browser_read `tabs`, `open`, `navigate`,
-`read`, `scroll`, `close` and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
+`read`, `scroll`, `close` (and `screenshot` during a draft check) and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
 0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an
 extension that new, also after `forget` returns it to the queue, so an older linked browser never takes it. Everything else is refused before it is queued, with the reason; nothing falls back to
 the server browser. A switch away from the own browser withdraws an action the extension has not taken yet (under
@@ -70,6 +71,7 @@ Upload the zip and set visibility to Unlisted. Permission reasons for the dashbo
 | `sidePanel` | Shows the person's chat beside the page when they click Open chat. |
 | `storage` | Keeps the link to the person's account. |
 | `alarms` | Reconnects after the browser suspends the background worker. |
+| `declarativeNetRequestWithHostAccess` | Keeps the person's own sign-in out of the tab in which an agent looks at its unreleased page of the app. |
 | App sites | Links to the signed-in account and exchanges actions and results. |
 
 Single purpose: let the person's agent work on allowed sites in its own tabs while they watch, chat

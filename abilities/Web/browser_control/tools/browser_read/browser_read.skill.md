@@ -3,7 +3,7 @@
 A private Chromium browser on the server for looking at web pages: read rendered text,
 wait for conditions, scroll, and screenshot into the reply.
 It drives the person's own browser instead only when the agent's Browser setting chooses it:
-then only tabs, open, navigate, read, scroll and close work, with `tab` (see `browser_status`).
+then only tabs, open, navigate, read, scroll and close work (screenshot too in a draft check), with `tab` (see `browser_status`).
 The same goes for the browser inside the app (setting Browser page): a read gives numbered
 controls, 12,000 characters at a time (`next_offset`). There every call but read, scroll and close also returns
 `page_link`, a link that shows the person the open page; `page_link_note` says when to give it.
@@ -83,7 +83,8 @@ steps never run in a script.
   results name it in `previewing`. This sign-in is view-only and also opens the agent, settings and administrator pages
   (`/app?tab=builds`, `/app?tab=app&appView=<page>`, `/agent/<name>/<page>`): press and type freely, but anything that
   saves or sends is refused, which is no fault of your draft. Pages with passwords, keys, approvals or files stay
-  closed, and only your own conversation opens. After a new edit wait about 3 seconds and navigate again. Without it you always see
+  closed, and only your own conversation opens. It works in all three browsers; the server browser also needs the app's address
+  on the allowed sites, and the person's own browser only looks (read, scroll, screenshot; no press or typing) in a tab of its own. After a new edit wait about 3 seconds and navigate again. Without it you always see
   the release, also when the user has the live preview on.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`

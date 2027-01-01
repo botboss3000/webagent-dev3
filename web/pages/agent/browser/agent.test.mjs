@@ -65,6 +65,17 @@ test('a risky button is pressed only with the yes for that very button', async (
   assert.equal(page.sent.filter(([tag]) => tag === 'pointer-down').length, 1);
 });
 
+test('in this app, where a draft check only reads, no press asks the person', async () => {
+  const { agent, page } = made([{ role: 'button', name: 'Delete' }]);
+  const call = (args, view_only) => agent.run({ call: { session: 's', args, sites: ['shop.example', 'app.example'], blocked: [], ask_sites: false, view_only } });
+  await call({ action: 'read' });
+  assert.ok((await call({ action: 'click', ref: 1 }, 'app.example')).ask, 'another website still asks');
+  page.url = 'https://app.example/app?tab=builds';
+  await call({ action: 'read' });
+  assert.ok((await call({ action: 'click', ref: 1 })).ask, 'and the app without a draft check');
+  assert.equal((await call({ action: 'click', ref: 1 }, 'app.example')).output.clicked, 'Delete');
+});
+
 test('typing is no way around that question', async () => {
   const { act, pressed } = made([
     { role: 'button', name: 'Pay now' }, { role: 'link', name: 'Delete', tag: 'a' },

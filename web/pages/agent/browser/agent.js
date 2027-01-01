@@ -48,7 +48,7 @@ const ASKED_MS = 120_000;
  * `control` is control.js; `shows(entry, what)`, `pace(entry, ms)` and `watched(entry)` let the person follow what is done (overlay.js).
  */
 export function createAgent(host) {
-  /** The rules of each chat: { sites, blocked, agreed }, from its newest call. */
+  /** The rules of each chat: { sites, blocked, agreed, viewOnly }, from its newest call. */
   const rules = new Map();
   /** The tab each chat works in. */
   const current = new Map();
@@ -61,6 +61,12 @@ export function createAgent(host) {
 
   // ── Websites ──
   const rulesOf = (entry) => rules.get(entry.chat) ?? { sites: [], blocked: [] };
+  /** Why a press needs the person's yes, or ''. Not in this app while the agent checks its own draft: the
+   *  sign-in there only reads, and the server refuses everything else. */
+  const reasonFor = (entry, about, enter) => {
+    const only = rulesOf(entry).viewOnly;
+    return only && siteName(entry.tab.url()) === only ? '' : reasonToAsk(about, enter);
+  };
   const problemAt = (entry, url) => siteProblem(url, rulesOf(entry));
   /** Where a tab is, or was before the app was reloaded. */
   const placeAt = (entry) => entry.kept?.url ?? entry.tab.url();
@@ -497,7 +503,7 @@ export function createAgent(host) {
       if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
       const asks = () => {
         const now = describe(entry, handle);
-        const why = reasonToAsk(now);
+        const why = reasonFor(entry, now);
         return why && yes !== now.mark ? ask(entry, 'Press ' + said(now), why, now.mark) : null;
       };
       const it = describe(entry, handle);
@@ -519,7 +525,7 @@ export function createAgent(host) {
       // Typing starts with a press, and anything can call itself a text box.
       const asks = () => {
         const now = describe(entry, handle);
-        const why = (submit && reasonToAsk(now, true)) || (now.editor && reasonToAsk(now)) || '';
+        const why = (submit && reasonFor(entry, now, true)) || (now.editor && reasonFor(entry, now)) || '';
         return why && yes !== now.mark ? ask(entry, `Type into ${said(now)}${submit ? ' and press Enter' : ''}`, why, now.mark, String(text)) : null;
       };
       let question = asks();
@@ -541,7 +547,7 @@ export function createAgent(host) {
         // The keyboard may have gone on to another field while the text came: Enter there can send something else.
         const now = (handle.frame === entry.main && focused(entry)) || handle;
         const agreed = yes !== undefined && sameNode(now, handle);
-        if (!agreed && reasonToAsk(describe(entry, now), true)) throw refuse('The text was typed, but Enter was not pressed: the keyboard is in a field where it may send something the person was not asked about. Read the page again.');
+        if (!agreed && reasonFor(entry, describe(entry, now), true)) throw refuse('The text was typed, but Enter was not pressed: the keyboard is in a field where it may send something the person was not asked about. Read the page again.');
         key(entry, 'Enter');
       }
       await settle(entry);
@@ -553,7 +559,7 @@ export function createAgent(host) {
       if (handle && !frameAllowed(entry, handle.frame)) throw refuse('The keyboard is in a part of the page from a website that is not allowed.');
       const it = handle && describe(entry, handle);
       const typing = Boolean(it?.field || it?.editor);
-      const why = name === 'Enter' || (name === 'Space' && !typing) ? reasonToAsk(it, typing) : '';
+      const why = name === 'Enter' || (name === 'Space' && !typing) ? reasonFor(entry, it, typing) : '';
       const mark = it?.mark ?? 'nothing';
       if (why && yes !== mark) { if (handle) pointOut(entry, ref, handle); return ask(entry, `Press ${name}${it ? ' on ' + said(it) : ''}`, why, mark); }
       free(entry);
@@ -648,7 +654,7 @@ export function createAgent(host) {
    * has the tab and nothing was done. One at a time, so nothing here waits for a person.
    */
   function run({ call, yes, agreed }) {
-    rules.set(call.session, { sites: call.sites ?? [], blocked: call.blocked ?? [], agreed: call.ask_sites ? agreed ?? [] : null });
+    rules.set(call.session, { sites: call.sites ?? [], blocked: call.blocked ?? [], agreed: call.ask_sites ? agreed ?? [] : null, viewOnly: call.view_only ?? '' });
     const turn = line.then(async () => {
       touched = false;
       host.control.called(call.session);

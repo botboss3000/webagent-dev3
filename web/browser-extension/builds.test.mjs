@@ -98,6 +98,7 @@ test('the packed manifests hold the brand\'s addresses', () => {
     assert.equal(manifest.homepage_url, 'https://app.example.com');
     assert.deepEqual(manifest.content_scripts[0].matches, ['https://app.example.com/*', 'https://example.com/*']);
     assert.ok(!text.includes('webagent.live'), file);
+    if (file.includes('chrome')) assert.deepEqual(manifest.host_permissions.slice(2), ['wss://app.example.com/*', 'wss://example.com/*']);
   }
 });
 

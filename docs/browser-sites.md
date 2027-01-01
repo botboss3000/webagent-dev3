@@ -27,7 +27,8 @@ A setting's `hidden_when: { "other_key": value }` in an ability's file hides its
 
 - Blocked sites.
 - The app's own address, with what it belongs to and its subdomains. In the server browser it opens when it is listed by name, so an
-  agent still asks for it with `request_site`. The other two browsers never open it.
+  agent still asks for it with `request_site`. The other two browsers open it only
+  while an administrator's agent checks its own unreleased page edits ([live-preview.md](live-preview.md)).
 - Private and internal addresses, checked as before in each browser.
 - Everything but the listed sites, for a visitor without an account.
 
@@ -72,4 +73,4 @@ not start, and Try again reads it anew.
 **What the server checks.** The relay refuses a visit to a website that is not allowed (`not_allowed`), read from the settings each time. It knows a visit by the mark the engine
 puts on the opening of a page (the `upgrade-insecure-requests` header), and takes the page's word for whether that is a frame and which chats count. Somebody who
 changes the page on their own device can leave the mark out, so this keeps people on course; it is not a wall against its own user. The app's own address
-and private addresses are refused for every request, marked or not.
+and private addresses are refused for every request, marked or not; the one exception is the app during a draft check, view-only.

@@ -323,7 +323,15 @@ pub(crate) async fn next(
                 call["device"] = json!(device.id);
                 call["boot"] = json!(boot);
                 app.store.put(&key, &call).await?;
-                return Ok(Json(json!({"call":offer(&call, version.as_deref())})));
+                let mut offered = offer(&call, version.as_deref());
+                if let Some(kept) = call["draft"].as_str() {
+                    // Its sign-in is not kept with the call; an ended check leaves the app closed.
+                    offered["draft_check"] = app.store.get(kept).await?.map_or(
+                        Value::Null,
+                        |kept| json!({"cookie":kept["cookie"],"host":blocked_hosts().first(),"ends":kept["expires_at"]}),
+                    );
+                }
+                return Ok(Json(json!({"call":offered})));
             }
         }
         if now() >= deadline {
@@ -2209,8 +2217,25 @@ pub(crate) async fn execute(
                 tools::native_host::Host(app)
                     .authorize(call, name, args, &cancel)
                     .await?;
-                match rules::own::extension_call(name, args) {
-                    Ok(action) => Box::pin(extension_action(app, call, &action, cancel)).await,
+                let own = access::browser_choice::Browser::Own;
+                let draft = match own_draft(app, call, args, own).await? {
+                    Ok(draft) => draft,
+                    Err(why) => return Ok(refused(&why)),
+                };
+                match rules::own::extension_call(name, &without_preview(args), draft.is_some()) {
+                    Ok(mut action) => {
+                        if draft.is_some() {
+                            action = beside_chat(action, call.sid);
+                        }
+                        Box::pin(extension_action(
+                            app,
+                            call,
+                            &action,
+                            draft.as_deref(),
+                            cancel,
+                        ))
+                        .await
+                    }
                     Err(why) => Ok(refused(&why)),
                 }
             }
@@ -2218,8 +2243,20 @@ pub(crate) async fn execute(
                 tools::native_host::Host(app)
                     .authorize(call, name, args, &cancel)
                     .await?;
-                match rules::page::action(name, args) {
-                    Ok(action) => Box::pin(page_action(app, call, &action, cancel)).await,
+                let action = match rules::page::action(name, &without_preview(args)) {
+                    Ok(action) => action,
+                    Err(why) => return Ok(refused(&why)),
+                };
+                let page = access::browser_choice::Browser::Page;
+                match own_draft(app, call, args, page).await? {
+                    Ok(draft) => {
+                        let action = if draft.is_some() {
+                            beside_chat(action, call.sid)
+                        } else {
+                            action
+                        };
+                        Box::pin(page_action(app, call, &action, draft.as_deref(), cancel)).await
+                    }
                     Err(why) => Ok(refused(&why)),
                 }
             }
@@ -2378,11 +2415,13 @@ fn any_site_update() -> String {
 
 /// The person's browser extension runs `args`: a Browser Control call decided for the own
 /// browser and already authorized as the model made it (`execute`), turned into its extension
-/// action (`rules::own::extension_call`).
+/// action (`rules::own::extension_call`). While the agent checks its own `draft` ([`own_draft`])
+/// the extension may open this app, in a tab of its own and to look only.
 async fn extension_action(
     app: &App,
     call: tools::native::Call<'_>,
     args: &Value,
+    draft: Option<&str>,
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
@@ -2476,26 +2515,42 @@ async fn extension_action(
             Err(why) => return Ok(json!({"status":"denied","no_effect":true,"output":why})),
         }
     };
-    if sites.is_empty() {
+    let to_app = draft.is_some() && rules::page::leads_to(&args["url"], &blocked_hosts());
+    let checks_draft =
+        |d: &Value| rules::extension_supported(d["version"].as_str(), rules::own::DRAFT_MIN);
+    if draft.is_some()
+        && !devices
+            .iter()
+            .any(|d| d["online"] == true && checks_draft(d))
+    {
+        return Ok(json!({"status":"failed","no_effect":true,
+            "output":format!("The person's {} browser extension is too old to check a draft; ask them to download it again from {} and reload it. Nothing was done.", webagent_configuration::brand::name(), install_url())}));
+    }
+    if sites.is_empty() && draft.is_none() {
         return Ok(
             json!({"status":"denied","output":"No sites are allowed for this agent yet; the agent's owner adds them in the agent's browser settings"}),
         );
     }
-    if let Some(url) = args["url"].as_str() {
+    if let Some(url) = args["url"].as_str().filter(|_| !to_app) {
         if let Some(refusal) = own.refusal(url, parents_open) {
             return Ok(json!({"status":"denied","no_effect":true,"output":refusal}));
         }
     }
     // Blocked hosts (and their parents while no 0.14.0 browser is online) were refused just
     // above with their own reason; here only the app's own hosts, so a parent opens.
-    if let Err(error) = rules::check_action(args, &sites, &blocked_hosts()) {
+    let checked = if to_app || args["action"] == "screenshot" {
+        Ok(())
+    } else {
+        rules::check_action(args, &sites, &blocked_hosts())
+    };
+    if let Err(error) = checked {
         return Ok(json!({"status":"denied","output":error.to_string()}));
     }
     // A page open to the agent only because it may open any site needs an extension that knows
     // that: an older one would refuse it as not listed.
     let only_any = args["url"]
         .as_str()
-        .is_some_and(|url| rules::only_any_site(url, &sites));
+        .is_some_and(|url| !to_app && rules::only_any_site(url, &sites));
     let knows = |d: &Value| rules::extension_supported(d["version"].as_str(), rules::ANY_SITE_MIN);
     if only_any && !devices.iter().any(|d| d["online"] == true && knows(d)) {
         return Ok(json!({"status":"denied","no_effect":true,
@@ -2507,7 +2562,15 @@ async fn extension_action(
     let consent = if needs_consent(&app.store, &user, &agent).await? {
         let store = app.store.for_user(&user).await?;
         let agreed = agreed_sites(&store, &agent, &sites).await?;
-        if let Err(entry) = rules::consent_refusal(args, &sites, &agreed) {
+        // The person's own app needs no agreement; for other tabs the extension checks it.
+        let app_page = to_app || (draft.is_some() && args["url"].is_null());
+        if let Err(entry) = rules::consent_refusal(args, &sites, &agreed).or_else(|entry| {
+            if app_page {
+                Ok(())
+            } else {
+                Err(entry)
+            }
+        }) {
             let place = format!(
                 "Manage account → Linked browsers ({}/app?tab=account)",
                 webagent_webapp::pages::public_origin()
@@ -2539,11 +2602,13 @@ async fn extension_action(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,"blocked_sites":own.block,
                     "blocked_hosts":blocked,"app_hosts":blocked_hosts(),"consent":consent,"look":agent_look(app, &agent).await,
-                    "pin":pin,"confined":!whole,"shared":true,"any_site":only_any,"state":"pending","created":now()}),
+                    "pin":pin,"confined":!whole,"shared":true,"any_site":only_any,
+                    "draft":draft.map(|_| draft_key(access::browser_choice::Browser::Own, &user, &agent)),
+                    "state":"pending","created":now()}),
             )
             .await?;
     }
-    let (result, doc) = outcome(
+    let (mut result, doc) = outcome(
         app,
         call.sid,
         &key,
@@ -2555,17 +2620,198 @@ async fn extension_action(
     if !whole && result["status"] == "success" {
         remember_replied(app, &user, &opened_key, args, &doc).await?;
     }
+    if let Some(task) = draft {
+        result["previewing"] = json!(task);
+    }
+    attach_own_picture(app, call, &id, &mut result).await;
     Ok(result)
+}
+
+/// The picture in an extension's `result`, if it took one, as an attachment of this run's reply
+/// instead: the model gets it from there. `id` is the action's.
+async fn attach_own_picture(
+    app: &App,
+    call: tools::native::Call<'_>,
+    id: &str,
+    result: &mut Value,
+) {
+    let Some(mut output) = result["output"].as_object().cloned() else {
+        return;
+    };
+    let Some(Value::String(image)) = output.remove("image") else {
+        return;
+    };
+    let media = output.remove("mime");
+    result["output"] = Value::Object(output);
+    let (media, ending) = match media.as_ref().and_then(Value::as_str) {
+        Some("image/jpeg") => ("image/jpeg", "jpg"),
+        _ => ("image/png", "png"),
+    };
+    // The same id for a retried call, which finds the saved file.
+    let file = id.get(..32).unwrap_or(id);
+    let name = format!("screenshot-{}.{ending}", id.get(..8).unwrap_or(id));
+    match crate::api::uploads::publish_reply_file(
+        app,
+        call.sid,
+        call.run_id,
+        file,
+        &name,
+        media,
+        &image,
+    )
+    .await
+    {
+        Ok(saved) => result["attachment"] = saved,
+        Err(error) => result["attachment_error"] = json!(error.1),
+    }
+}
+
+/// `args` without the draft they ask for, which [`own_draft`] reads.
+fn without_preview(args: &Value) -> Value {
+    let mut args = args.clone();
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("preview_task");
+    }
+    args
+}
+
+/// `args` of a draft check's navigation with the chat's own conversation beside the page
+/// ([`rules::page::beside_chat`]).
+fn beside_chat(mut args: Value, sid: &str) -> Value {
+    if rules::page::leads_to(&args["url"], &blocked_hosts()) {
+        let url = args["url"].as_str().unwrap_or_default();
+        args["url"] = json!(rules::page::beside_chat(url, sid));
+    }
+    args
+}
+
+/// Where the draft check of `user` with `agent` in `browser`, one of the person's two, is kept.
+fn draft_key(browser: access::browser_choice::Browser, user: &str, agent: &str) -> String {
+    if browser == access::browser_choice::Browser::Page {
+        rules::page::draft(user, agent)
+    } else {
+        rules::own::draft(user, agent)
+    }
+}
+
+/// The draft check in the person's `browser` (the one inside the app, or their own) after this
+/// call, as its task's id, or why it cannot open: `preview_task` on a navigate to this app opens
+/// one for the rest of the run, with a view-only sign-in. Only the relay uses that
+/// (`webagent_browser_relay`, `draft`), or the extension for the tab it opens for the check.
+async fn own_draft(
+    app: &App,
+    call: tools::native::Call<'_>,
+    args: &Value,
+    browser: access::browser_choice::Browser,
+) -> Result<std::result::Result<Option<String>, String>> {
+    use tools::native::NativeHost;
+    let host = tools::native_host::Host(app);
+    let asked = args["preview_task"].as_str();
+    let user = host.actor().to_owned();
+    let agent = host.session_agent_id(call.sid).await?;
+    let key = draft_key(browser, &user, &agent);
+    let kept = app.store.get(&key).await?;
+    let mine = kept.as_ref().filter(|kept| {
+        kept["session"] == call.sid
+            && kept["run_id"] == call.run_id
+            && kept["expires_at"].as_u64().unwrap_or(0) > now() + 5
+    });
+    let Some(task) = asked else {
+        return Ok(Ok(
+            mine.and_then(|mine| mine["task_id"].as_str().map(str::to_owned))
+        ));
+    };
+    let end = |kept: Option<Value>| {
+        let key = key.clone();
+        async move {
+            if let Some(token) = kept.as_ref().and_then(|kept| kept["cookie"].as_str()) {
+                app.store.accounts_repository().logout(token).await?;
+                app.store.delete(&key).await?;
+            }
+            anyhow::Ok(())
+        }
+    };
+    if task.is_empty() {
+        if let Some(mine) = mine {
+            let _closed = task_preview(app, call, mine, args).await?;
+            end(kept.clone()).await?;
+        }
+        return Ok(Ok(None));
+    }
+    let opens = browser == access::browser_choice::Browser::Own && args["action"] == "open";
+    if args["action"] != "navigate" && !opens {
+        return Ok(Err(rules::own::PREVIEW_ON_NAVIGATE.into()));
+    }
+    if !rules::page::leads_to(&args["url"], &blocked_hosts()) {
+        return Ok(Err(format!(
+            "preview_task opens this app: navigate to a page under {}",
+            webagent_webapp::pages::public_origin()
+        )));
+    }
+    let account = app
+        .store
+        .account_by_id(&user)
+        .await?
+        .ok_or_else(|| anyhow!("Caller unavailable"))?;
+    if crate::access::require_administrator(&account).is_err()
+        || !rules::pages::Pages::live().sign_in_app
+        || !tools::native::personal_reach(&host, call.sid)
+            .await?
+            .0
+            .all()
+    {
+        return Ok(Err("A draft opens only for an administrator, with an agent of their own or the app's, while agent browsers may sign in to this app".into()));
+    }
+    let token = match mine.and_then(|mine| mine["cookie"].as_str()) {
+        Some(token) => token.to_owned(),
+        None => {
+            end(kept.clone()).await?;
+            let signed = app
+                .store
+                .accounts_repository()
+                .issue_draft_browser_session(
+                    &user,
+                    account["generation"].as_str().unwrap_or_default(),
+                    now(),
+                    rules::SIGN_IN_SECS,
+                    webagent_accounts::AgentBrowserBinding {
+                        agent_id: &agent,
+                        allowed_session_ids: &[call.sid.to_owned()],
+                    },
+                    call.run_id,
+                )
+                .await?;
+            let record = json!({"cookie":signed.token,"expires_at":signed.expires,
+                "run_id":call.run_id,"session":call.sid,"task_id":task});
+            app.store.put(&key, &record).await?;
+            signed.token
+        }
+    };
+    match task_preview(app, call, &json!({"cookie":token}), args).await {
+        Ok(Ok(Some(shown))) => {
+            if let Some(mut record) = app.store.get(&key).await? {
+                record["task_id"] = json!(shown);
+                app.store.put(&key, &record).await?;
+            }
+            Ok(Ok(Some(shown)))
+        }
+        other => {
+            end(Some(json!({"cookie":token}))).await?;
+            Ok(other?.and(Err("The draft could not be opened; try again".into())))
+        }
+    }
 }
 
 /// The browser inside the app, on the device of the person in the chat, runs `args`: a Browser
 /// Control call decided for it and already authorized as the model made it (`execute`), turned
 /// into its action (`rules::page::action`). An open page of that person's app takes it
-/// (`webagent_browser_relay`); with none open nothing is done.
+/// (`webagent_browser_relay`); with none open nothing is done. While it checks its own `draft`
+/// ([`own_draft`]) this app is one of its sites.
 async fn page_action(
     app: &App,
     call: tools::native::Call<'_>,
     args: &Value,
+    draft: Option<&str>,
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
@@ -2573,8 +2819,12 @@ async fn page_action(
     let user = host.actor().to_owned();
     let agent = host.session_agent_id(call.sid).await?;
     let visibility = host.ability_controls(call.sid).await?.1;
-    let sites = page_sites(app, call.sid, &user, &agent, &visibility).await?;
-    if let Some(why) = rules::page::refusal(args, &sites, &blocked_hosts()) {
+    let mut sites = page_sites(app, call.sid, &user, &agent, &visibility).await?;
+    let own = blocked_hosts();
+    let here = own.first().filter(|_| draft.is_some());
+    sites.allow.extend(here.cloned());
+    let closed: &[String] = if here.is_some() { &[] } else { &own };
+    if let Some(why) = rules::page::refusal(args, &sites, closed) {
         return Ok(json!({"status":"denied","no_effect":true,"output":why}));
     }
     // One document per tool call: a retried call finds its earlier action instead of queuing it
@@ -2588,7 +2838,7 @@ async fn page_action(
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites.allow,"blocked":sites.block,
-                    "ask_sites":ask_sites,"look":look,"state":"pending","created":now()}),
+                    "ask_sites":ask_sites,"look":look,"view_only":here,"state":"pending","created":now()}),
             )
             .await?;
     }
@@ -2604,8 +2854,13 @@ async fn page_action(
     if matches!(doc["state"].as_str(), Some("pending" | "offered")) {
         result["no_effect"] = json!(true);
     }
+    if let Some(task) = draft {
+        result["previewing"] = json!(task);
+    }
+    // No link to this app's own page there: it opens for the agent's draft check only.
+    let in_app = rules::page::leads_to(&result["output"]["url"], &own);
     // Made here, not on the page: a window opened before the last release would not know it.
-    if result["status"] == "success" {
+    if result["status"] == "success" && !in_app {
         let action = args["action"].as_str().unwrap_or("");
         let origin = doc["origin"]
             .as_str()
@@ -3355,11 +3610,31 @@ mod tests {
                     generation: "",
                     pending_id,
                 };
-                page_action(&app, call, &args, CancellationToken::new())
+                page_action(&app, call, &args, None, CancellationToken::new())
                     .await
                     .unwrap()
             }
         };
+        // A draft check opens with a navigate to this app and nothing else.
+        for (args, why) in [
+            (json!({"action":"read","preview_task":"t"}), "navigate"),
+            (
+                json!({"action":"navigate","url":"https://other.example/","preview_task":"t"}),
+                "opens this app",
+            ),
+        ] {
+            let call = tools::native::Call {
+                sid: &sid,
+                run_id: "run",
+                generation: "",
+                pending_id: "p",
+            };
+            let refused = own_draft(&app, call, &args, access::browser_choice::Browser::Page)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
         let elsewhere = json!({"action":"open","url":"https://other.example/"});
         assert_eq!(act("p0", elsewhere).await["status"], "denied");
 
@@ -3459,7 +3734,10 @@ mod tests {
             cancel.cancel();
             mine
         };
-        let (result, mine) = tokio::join!(page_action(&app, call, &click, cancel.clone()), person);
+        let (result, mine) = tokio::join!(
+            page_action(&app, call, &click, None, cancel.clone()),
+            person
+        );
         assert_eq!(result.unwrap()["status"], "failed");
         assert_eq!(ask("/ack", mine).await.0, StatusCode::CONFLICT);
     }
