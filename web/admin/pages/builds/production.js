@@ -125,7 +125,7 @@ export function productionReleases({redraw}) {
     close.addEventListener('click', event => { requestTouchVibration(event); onClose(); });
     strip.root.append(close);
     const body = el('div', 'bc-body'), titles = el('div', 'tp-titles');
-    titles.append(el('h3', 'tp-name', 'Production release v' + release.version), line('tp-meta', (release.bump ? release.bump[0].toUpperCase() + release.bump.slice(1) + ' update by ' : 'By ') + (release.requested_by || 'an unknown session')));
+    titles.append(el('h3', 'tp-name', 'Production Release v' + release.version), line('tp-meta', (release.bump ? release.bump[0].toUpperCase() + release.bump.slice(1) + ' update by ' : 'By ') + (release.requested_by || 'an unknown session')));
     body.append(titles);
     const caption = line('bc-row bc-caption'), ends = el('span');
     caption.append(el('span', '', job.started_at ? 'Started ' + clock(job.started_at) : 'Asked for at ' + clock(release.requested_at)), ends);

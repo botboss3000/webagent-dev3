@@ -1,7 +1,7 @@
 'use strict';
 // Rows of the settings look that open in place, as the chat modes do: a chevron, a title and a hint
 // in the head, the body built on first opening. Used by the chat modes, the final response and
-// message review on Modes and Models, the Levels and limits card and the record lists (records.js).
+// message review on Modes & Models, the Access & Limits card and the record lists (records.js).
 import {unfold} from '../../../components/motion/motion.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 

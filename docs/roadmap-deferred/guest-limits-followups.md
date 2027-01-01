@@ -18,7 +18,7 @@ guest counts, or the built-in 500 fallback causing a wrong cap.
     unconfirmed in the design docs.
   - Waits for: the user choosing the number (300 or 500); the app-wide `app_guests_per_day` (500)
     stays as the separate cap across all administrators' agents.
-- **Operator visibility of guest counts on Members and access.** The counts (cap and its source, guests
+- **Operator visibility of guest counts on Members & Access.** The counts (cap and its source, guests
   admitted in 24 hours, retention) are sent when `rights.can_manage` is true (`crates/modules/agents/host/api.rs`),
   and `can_manage` is true for every active operator (`crates/modules/access/src/repository.rs`). So
   operators see them, not only the owner, although `docs/person-limits.md` says "managers".

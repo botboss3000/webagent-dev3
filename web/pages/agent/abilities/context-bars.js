@@ -2,6 +2,7 @@
 // models usage chart's format (components/models/chart-kit.js, model-analytics.css), with one panel
 // over them that is the total and the legend, or a bar's own figures while it is pointed at.
 import { HEIGHT, barMark, barPath, esc, formatTokens, niceStep, placePanel } from '../../../components/models/chart-kit.js';
+import { createChartTouch } from '../../../components/models/chart-touch.js';
 import { isNarrow } from '../../../components/narrow/narrow.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { promptTitle } from './prompts.js';
@@ -153,16 +154,22 @@ export function buildContextBars({ element, chart, controls }) {
     if (through && (x < 0 || x > box.width || event.clientY < box.top || event.clientY > box.bottom)) return -1;
     return Math.max(0, Math.min(view.bars.length - 1, Math.floor(x / (box.width / view.bars.length))));
   }
-  chart.addEventListener('pointerdown', event => {
-    const index = event.button === 0 ? barAt(event) : -1;
+  const touch = createChartTouch();
+  // A finger's press counts once it taps or goes sideways.
+  function pressBar(event) {
+    const index = barAt(event);
     if (index < 0) return;
     try { plot.querySelector('.ac-model-analytics-hover-layer').setPointerCapture(event.pointerId); } catch { /* the pointer is gone */ }
     // A press picks the bar; a second press on it lets it go on release.
     press = { id: event.pointerId, close: picked && index === focused };
     requestTouchVibration(event);
     focusBar(index, true);
-  });
+  }
+  chart.addEventListener('pointerdown', event => { if (event.button === 0 && !touch.holds(event)) pressBar(event); });
   chart.addEventListener('pointermove', event => {
+    const turn = touch.turns(event);
+    if (turn === 'holds') return;
+    if (turn === 'reads') { pressBar(event); return; }
     const index = barAt(event);
     if (index < 0) return;
     const pressing = press?.id === event.pointerId;
@@ -172,12 +179,13 @@ export function buildContextBars({ element, chart, controls }) {
     focusBar(index, picked);
   });
   chart.addEventListener('pointerup', event => {
+    if (touch.taps(event)) pressBar(event);
     const close = press?.id === event.pointerId && press.close;
     press = null;
     if (close) rest();
   });
-  // A page scroll that starts on the chart takes the touch over.
-  chart.addEventListener('pointercancel', rest);
+  // A page scroll that starts on the chart takes the touch over, and leaves the chart as it was.
+  chart.addEventListener('pointercancel', event => { if (!touch.drops(event)) rest(); });
   chart.addEventListener('pointerleave', event => { if (event.pointerType === 'mouse' && !picked) rest(); });
   chart.addEventListener('keydown', event => {
     const last = (view?.bars.length || 0) - 1;

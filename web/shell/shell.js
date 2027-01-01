@@ -11,7 +11,7 @@ import { reportScriptErrors } from './script-errors.js';
 import { loadAgentSidebar, syncAgentSidebar, agentRows, filterButton, wireAgentSidebar } from './agent-sidebar.js';
 import { agentBackground, agentColor, agentLetter } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
-import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
+import { answerBack, backSettled, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
 import { agentRoute, openRoute, readAgentPath, sessionInAddress, shownAddress } from './agent-address.js';
 import { takeInvitation, watchJoinLinks } from './join-link.js';
@@ -32,6 +32,7 @@ import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
 import { paintNotificationCount, startNotificationCount } from './notification-count.js';
 import { createAgentNav } from './agent-nav.js';
+import { ADMIN_PAGES, PINNED_PAGES } from './nav-pages.js';
 import { linkAgentBrowser } from '../pages/agent/browser/agent-link.js';
 import { keptAs, nowHere } from '../pages/agent/browser/visitor.js';
 
@@ -144,6 +145,8 @@ function toggleCollapse() {
 
 // The phone's back press closes the open sidebar before it leaves the page.
 let sidebarBack = null;
+// The open drawer's second entry, held while it shows a list under the main menu (syncListBack).
+let listBack = null;
 
 // The sidebar and its backdrop belong to the shell; on a phone they move inside the view on
 // stage and come back here when the drawer closes.
@@ -159,7 +162,9 @@ let sidebarShelf = null;
 function closeMenu({ immediate = false } = {}) {
   const back = sidebarBack;
   sidebarBack = null;
-  back?.();
+  // Two entries go one after the other: the browser may merge two steps back into one.
+  if (listBack) { dropListBack(); void backSettled().then(back); }
+  else back?.();
   document.body.classList.remove('menu-open');
   for (const button of document.querySelectorAll('.sidebar-button')) {
     button.setAttribute('aria-expanded', 'false');
@@ -306,10 +311,15 @@ function groupChoices() {
 /* A group with `open` set is collapsible: its title is a button that shows or hides the items,
    starting from `open` until the viewer chooses (remembered in this browser). A group holding
    the current page opens. The icon rail shows every item whatever the choice. An item may be a
-   prebuilt `node`; `action` is a button at the end of a fixed group's title; `key` names the remembered choice. */
+   prebuilt `node`; `action` is a button at the end of a fixed group's title; `key` names the remembered choice.
+   Without a `title` the items stand alone. */
 function navGroup(title, items, { open, action, key = title } = {}) {
   const group = document.createElement('div');
   group.className = 'nav-group';
+  if (!title) {
+    for (const item of items) group.append(item.node || navItem(item));
+    return group;
+  }
   if (open === undefined) {
     const heading = document.createElement('div');
     heading.className = 'nav-group-title';
@@ -348,41 +358,14 @@ function navGroup(title, items, { open, action, key = title } = {}) {
   return group;
 }
 
-/* The main menu; agent-nav.js swaps it for an agent's own pages while one is picked. */
+/* The main menu; agent-nav.js swaps it for an agent's own pages, or the administrators', while they are picked. */
 function drawApp(host) {
-  if (state.me?.is_admin) {
-    host.append(
-      navGroup('Administrator', [
-        { iconName: 'grid', label: 'Dashboard', href: '#/admin/dashboard' },
-        { iconName: 'users', label: 'Users', href: '#/admin/users' },
-        { iconName: 'message', label: 'Messages', href: '#/admin/messages' },
-        { iconName: 'shield', label: 'User policies', href: '#/admin/user-policies' },
-        { iconName: 'lock', label: 'Page access', href: '#/admin/page-access' },
-        { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/model-catalog' },
-        { iconName: 'box', label: 'Modules', href: '#/admin/modules' },
-        { iconName: 'puzzle', label: 'Ability configuration', href: '#/admin/ability-configuration' },
-        { iconName: 'zap', label: 'Functions', href: '#/admin/functions' },
-        { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
-        { iconName: 'list', label: 'Actions', href: '#/admin/actions' },
-        { iconName: 'list', label: 'Issues', href: '#/admin/issues' },
-        { iconName: 'gauge', label: 'Performance tracker', href: '#/admin/performance' },
-        { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
-        { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
-        { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },
-        { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
-        { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
-        { iconName: 'layers', label: 'Components', href: '#/admin/components' },
-      ], { open: false }),
-    );
-  }
-
-  // Session Management and its All sessions row always show, for everyone, even with no sessions yet.
-  host.append(
-    navGroup('Session Management', [
-      { iconName: 'message', label: 'All sessions', href: '#/sessions' },
-      ...(state.automations ? [{ iconName: 'zap', label: 'Automations', href: '#/automations' }] : []),
-    ]),
-  );
+  // The first group has no heading. All sessions always shows, for everyone, even with no sessions yet.
+  host.append(navGroup('', [
+    ...(state.me?.is_admin ? [{ node: nav.adminRow(), href: '' }] : []),
+    { iconName: 'message', label: 'All Sessions', href: '#/sessions' },
+    ...(state.automations ? [{ iconName: 'zap', label: 'Automations', href: '#/automations' }] : []),
+  ]));
 
   syncAgentSidebar(state.agents);
   const link = (agent) => navItem({
@@ -395,19 +378,11 @@ function drawApp(host) {
   const agentItems = rows.active.map(asItem);
   if (!rows.active.length) agentItems.push({ node: agentsNote(), href: '' });
   agentItems.push(...rows.stopped.map(asItem));
-  agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
+  agentItems.push({ iconName: 'plus', label: 'New Agent', href: '#/agents/new' });
   host.append(navGroup('Agent Management', agentItems, { action: filterButton() }));
   if (rows.archived.length) {
     host.append(navGroup(`Archived (${rows.archived.length})`, rows.archived.map(asItem), { open: false, key: 'Archived agents' }));
   }
-
-  host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
-
-  host.append(navGroup('Account', [
-    { iconName: 'tag', label: 'Plans', href: '#/plans' },
-    { iconName: 'bell', label: 'Notifications', href: '#/notifications' },
-  ]));
-  paintNotificationCount();
 }
 
 // A sidebar link opens its page. With the phone sidebar open, the link replaces the sidebar's
@@ -416,7 +391,15 @@ function drawApp(host) {
 // the one the phone chat swipes back to. `stay` (an agent picked in the drawer) keeps the drawer
 // open on that agent's pages, and its back entry with it.
 let keepMenuOpen = false;
-function openFromSidebar(href, { stay = false } = {}) {
+let sidebarPick = 0;
+async function openFromSidebar(href, { stay = false } = {}) {
+  const pick = ++sidebarPick;
+  // The page takes the drawer's history entry, so the entry of the list above it goes first.
+  if (listBack) {
+    dropListBack();
+    await backSettled();
+    if (pick !== sidebarPick) return;
+  }
   const url = new URL(window.location.href);
   url.hash = href;
   url.searchParams.delete('main');
@@ -424,18 +407,35 @@ function openFromSidebar(href, { stay = false } = {}) {
   goTo(url.href, Boolean(sidebarBack), keepMenuOpen ? history.state : null);
 }
 
+// While the open drawer shows an agent's or the administrators' pages, the next back press returns
+// to the main menu, whatever page was open before.
+function dropListBack() {
+  const back = listBack;
+  listBack = null;
+  back?.();
+}
+function syncListBack() {
+  if (!sidebarBack || !nav?.inList()) dropListBack();
+  else listBack ||= pushBackHandler(() => { listBack = null; nav.back(); return true; });
+}
+
 const sidebarNavHost = document.getElementById('sidebar-nav');
 const nav = sidebarNavHost && createAgentNav(sidebarNavHost, {
   agents: () => state.agents,
   me: () => state.me,
+  adminPages: () => (state.me?.is_admin ? ADMIN_PAGES : []),
+  pinsHost: document.getElementById('sidebar-pins'),
+  pins: PINNED_PAGES,
   drawApp,
   navItem,
   goTo: openFromSidebar,
+  onList: syncListBack,
 });
 
 function renderNav() {
   if (!nav) return;
   nav.draw();
+  paintNotificationCount();
   nav.follow(state.route);
 }
 
@@ -987,6 +987,7 @@ async function boot() {
       button.setAttribute('aria-expanded', 'true');
     }
     sidebarBack ||= pushBackHandler(() => { sidebarBack = null; closeMenu(); return true; });
+    syncListBack();
   });
   const sidebarBackdrop = document.getElementById('sidebar-backdrop');
   sidebarBackdrop?.addEventListener('click', closeMenu);
@@ -1063,6 +1064,8 @@ async function boot() {
       isOpen: () => document.body.classList.contains('menu-open'),
       open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
       close: closeMenu,
+      canBack: () => Boolean(nav?.inList()),
+      back: () => nav.back(),
       enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
     },
   });

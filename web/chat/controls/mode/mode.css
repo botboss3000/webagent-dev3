@@ -3,11 +3,12 @@
 .composer-btn-mode .mode-chevron { display: grid; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
 .composer-btn-mode[aria-expanded="true"] .mode-chevron { transform: rotate(180deg); }
 
-.mode-list { margin: 0; padding: 0; list-style: none; }
-.mode-list button { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--ap-radius-inner, 14px); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.mode-list button:hover, .mode-list button:focus-visible { background: var(--bg-tint); outline: none; }
-.mode-list .mode-name { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: var(--font-body); font-weight: 600; }
-.mode-list .mode-note { font-size: 12px; line-height: 1.3; color: var(--fg-2); }
-.mode-list [aria-selected="true"] .mode-name::after { content: '✓'; color: var(--accent); }
-.mode-list .is-confirm { background: color-mix(in oklab, var(--danger) 14%, transparent); }
+/* ul: the settings pages' rows that open in place are a .mode-list too, with buttons of their own. */
+ul.mode-list { margin: 0; padding: 0; list-style: none; }
+ul.mode-list button { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--ap-radius-inner, 14px); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+ul.mode-list button:hover, ul.mode-list button:focus-visible { background: var(--bg-tint); outline: none; }
+ul.mode-list .mode-name { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: var(--font-body); font-weight: 600; }
+ul.mode-list .mode-note { font-size: 12px; line-height: 1.3; color: var(--fg-2); }
+ul.mode-list [aria-selected="true"] .mode-name::after { content: '✓'; color: var(--accent); }
+ul.mode-list .is-confirm { background: color-mix(in oklab, var(--danger) 14%, transparent); }
 @media (prefers-reduced-motion: reduce) { .composer-btn-mode .mode-chevron { transition: none; } }

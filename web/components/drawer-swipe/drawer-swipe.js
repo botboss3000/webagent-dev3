@@ -13,6 +13,8 @@
 //     isOpen: () => bool,                   (default: open while registered)
 //     panel, backdrop: element or () => element,
 //     close: () => void,
+//     back, canBack: () => void, () => bool, optional, for an open left drawer: while canBack() says so, a
+//                                           swipe in from its edge runs back once it is distance_px in
 //     open: () => void,                     optional: also opens from the edge; afterwards an
 //                                           open drawer on that side (this one, or one that
 //                                           registers as it opens, even a moment later while
@@ -174,7 +176,7 @@ function onMove(event) {
   const touch = event.touches[0];
   const dx = touch.clientX - gesture.startX;
   const dy = touch.clientY - gesture.startY;
-  const { lock_px: lock, horizontal_ratio: ratio, reverse_px: reverse, distance_px: distance } = rubberBand().edge_swipe;
+  const { start_zone_px: zone, lock_px: lock, horizontal_ratio: ratio, reverse_px: reverse, distance_px: distance } = rubberBand().edge_swipe;
   if (!gesture.locked) {
     if (Math.max(Math.abs(dx), Math.abs(dy)) < lock) return;
     const sideways = Math.abs(dx) >= Math.abs(dy) * ratio;
@@ -187,7 +189,9 @@ function onMove(event) {
     gesture.locked = true;
     // Only a drawer opened from the edge has an opener; an already-open drawer closes instead.
     gesture.opener?.begin?.();
-    if (gesture.open) gesture.held = hold(gesture.open, false);
+    gesture.back = Boolean(gesture.open?.side === 'left' && dx > 0 && gesture.startX <= zone && gesture.open.canBack?.());
+    if (gesture.back) { /* the drawer stays put: its content goes one list up */ }
+    else if (gesture.open) gesture.held = hold(gesture.open, false);
     else if (gesture.opener.open) {
       gesture.opener.open();
       const opened = openDrawer(gesture.opener.side);
@@ -199,6 +203,10 @@ function onMove(event) {
   const onY = gesture.axis === 'Y';
   const d = onY ? dy : dx;
   gesture.dx = d;
+  if (gesture.back) {
+    if (dx >= distance) { gesture.spent = true; gesture.open.back(); }
+    return;
+  }
   // The way the finger is going, once it has gone reverse_px that way.
   const pos = onY ? touch.clientY : touch.clientX;
   const step = pos - (onY ? gesture.lastY : gesture.lastX);

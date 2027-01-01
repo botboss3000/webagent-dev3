@@ -54,7 +54,7 @@ but view-only. It opens the app at its own address, with its real data.
 
 - **Open**: every page an administrator sees, such as Builds, All Settings, Users and any agent's pages. The agent may
   press and type; the server refuses every request that would save, send or start something.
-- **Closed**: Manage account, the File Manager, an agent's "Connections and sharing" and "Permissions & Actions" pages. On other pages the parts
+- **Closed**: Manage account, the File Manager, an agent's "Connections & Sharing" and "Permissions & Actions" pages. On other pages the parts
   that hold keys, sign-ins, tokens, approvals, connections to other services, other people's messages to a team or the guest archive
   stay empty or show an error.
 - **Conversations**: the list shows, but only the agent's own conversation opens, and it cannot search the others.

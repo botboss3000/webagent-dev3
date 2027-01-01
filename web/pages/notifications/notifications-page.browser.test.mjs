@@ -106,7 +106,7 @@ try{
  for(const mobile of [false,true]){
   page=await open({notices:[STORAGE],help:{requests,count:2}},mobile?{width:390,height:844}:{width:1200,height:800},mobile);
   const titles=()=>page.locator('#mount h2').allTextContents();
-  assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);
+  assert.deepEqual(await titles(),['People Asking For Help (2)','Your notifications (1 unread)']);
   const rows=page.locator('.alerts-help-requests .alert-item');
   assert.deepEqual(await rows.locator('.alert-message').allTextContents(),['Maria Holm asks for help with Basil','Tom asks for help with Basil']);
   assert.equal(await rows.first().locator('.alert-reason').textContent(),'Reason: <b>Refund</b> over the limit');assert.equal(await rows.locator('b').count(),0);
@@ -122,7 +122,7 @@ try{
   const reads=()=>page.evaluate(()=>fixture.reads);
   await hide(true);const count=await reads();await page.clock.runFor(61000);assert.equal(await reads(),count);
   await page.evaluate(()=>{fixture.help=null;});await hide(false);await page.waitForFunction(n=>fixture.reads===n+1,count);
-  assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);
+  assert.deepEqual(await titles(),['People Asking For Help (2)','Your notifications (1 unread)']);
   // Someone joined: gone at the next minute.
   await page.evaluate(()=>{fixture.help={requests:[],count:0};});await page.clock.runFor(61000);
   await page.waitForFunction(()=>!document.querySelector('.alerts-help-requests'));

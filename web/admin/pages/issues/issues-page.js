@@ -18,11 +18,11 @@ export const COLUMNS = [
   {key: 'priority', label: 'Priority', sortValue: (row) => ({high: 0, normal: 1, low: 2})[row.priority] ?? 3},
   {key: 'occurrences', label: 'Seen', sortValue: (row) => row.occurrences},
   {key: 'comments', label: 'Comments', sortValue: (row) => row.comments},
-  {key: 'created_by', label: 'Filed by'},
+  {key: 'created_by', label: 'Filed By'},
   {key: 'created_at', label: 'Filed', value: (row) => day(row.created_at), sortValue: (row) => row.created_at},
   {key: 'updated_at', label: 'Updated', value: (row) => day(row.updated_at), sortValue: (row) => row.updated_at},
-  {key: 'claimed_task', label: 'Claimed task'},
-  {key: 'resolution_commit', label: 'Fixed by'},
+  {key: 'claimed_task', label: 'Claimed Task'},
+  {key: 'resolution_commit', label: 'Fixed By'},
 ];
 
 function field(label, value) {

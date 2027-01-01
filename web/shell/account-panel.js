@@ -35,7 +35,7 @@ function feedbackForm(onDone) {
   form.setAttribute('aria-label', 'Send feedback');
   form.hidden = true;
   form.innerHTML = `
-    <h2>Send feedback</h2>
+    <h2>Send Feedback</h2>
     <fieldset class="account-feedback-types" aria-label="Feedback type">
       <label data-press="wide"><input type="radio" name="feedback-type" value="bug" checked>Bug</label>
       <label data-press="wide"><input type="radio" name="feedback-type" value="feature">Idea</label>
@@ -118,9 +118,9 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     themes.append(button);
   }
 
-  const feedbackButton = action('message', 'Send feedback');
+  const feedbackButton = action('message', 'Send Feedback');
   feedbackButton.hidden = true;
-  const shutoff = action('square', 'Shut off execution', 'account-danger');
+  const shutoff = action('square', 'Shut Off Execution', 'account-danger');
   shutoff.hidden = !me?.is_admin;
   const signOut = action('logout', 'Sign Out');
   manage.hidden = signedOut;
@@ -171,8 +171,8 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     try {
       shutoffOn = (await api('/status')).shutoff === true;
       shutoff.querySelector('.nav-label').textContent = shutoffOn
-        ? 'Execution shut off — enable'
-        : 'Shut off execution';
+        ? 'Execution Shut Off — Enable'
+        : 'Shut Off Execution';
     } catch {
       /* the label keeps its last known state */
     }

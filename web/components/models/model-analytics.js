@@ -3,6 +3,7 @@
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { isNarrow } from '../narrow/narrow.js';
+import { createChartTouch } from './chart-touch.js';
 import { HEIGHT, barMark, barPath, esc, formatTokens, niceStep, placePanel } from './chart-kit.js';
 
 /**
@@ -96,6 +97,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   // LEGEND-PANEL: the pressed bucket, which the panel stays on, or -1, and the press in progress.
   let pickedBucket = -1;
   let press = null;
+  const touch = createChartTouch();
   let listOpen = false;
   // Active x-axis band drag: {x0, width} in band-local pixels, or null.
   let rangeDrag = null;
@@ -731,6 +733,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   }
 
   function beginPinch() {
+    touch.clear();
     press = null;
     rangeDrag = null;
     pinch = null;
@@ -771,26 +774,35 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       try { band.setPointerCapture(event.pointerId); } catch (_) {}
       return;
     }
+    if (touch.holds(event)) return;
+    pressPlot(event);
+  });
+  // A press in the plot; a finger's counts once it taps or goes sideways (chart-touch.js).
+  function pressPlot(event) {
     const point = chartPoint(event);
     if (!point) return;
     try { point.layer.setPointerCapture(event.pointerId); } catch (_) {}
-    if (!legendPanel) return;
+    if (!legendPanel) { if (event.pointerType === 'touch') trackPointer(point); return; }
     // A press picks the bar under it; a second press on the picked bar lets it go on release.
     const bucket = bucketAt(point);
     press = { id: event.pointerId, close: bucket === pickedBucket };
     requestTouchVibration(event);
     trackPointer(point);
     pickBar(bucket);
-  });
+  }
   chart.addEventListener('pointermove', event => {
     if (activePointers.has(event.pointerId)) activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pinch) { updatePinch(); return; }
+    const turn = touch.turns(event);
+    if (turn === 'holds') return;
+    if (turn === 'reads') pressPlot(event);
     if (rangeDrag) {
       const band = event.target.closest('.ac-model-analytics-axis-band');
       const zbox = chart.querySelector('.ac-model-analytics-zoombox');
       if (band && zbox) {
         const rect = band.getBoundingClientRect();
         const x = event.clientX - rect.left;
+        if (zbox.hidden && Math.abs(x - rangeDrag.x0) < DRAG_THRESHOLD) return;
         const x0 = Math.max(0, Math.min(rangeDrag.x0, x));
         const x1 = Math.min(rect.width, Math.max(rangeDrag.x0, x));
         zbox.style.left = `${x0}px`;
@@ -878,6 +890,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   });
   chart.addEventListener('pointerup', event => {
     endPointer(event);
+    if (touch.taps(event)) pressPlot(event);
     const pressed = press && press.id === event.pointerId ? press : null;
     if (pressed) press = null;
     if (pressed?.close && pickedBucket >= 0) { hideHover(); return; }
@@ -905,7 +918,14 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     suppressPopoverUntil = performance.now() + 300;
     render();
   });
-  chart.addEventListener('pointercancel', event => { endPointer(event); press = null; hideHover(); });
+  chart.addEventListener('pointercancel', event => {
+    endPointer(event);
+    if (rangeDrag) { rangeDrag = null; chart.querySelector('.ac-model-analytics-zoombox')?.setAttribute('hidden', ''); return; }
+    // The page scrolled under the finger before it read anything: what the chart showed stays.
+    if (touch.drops(event)) return;
+    press = null;
+    hideHover();
+  });
 
   // Pointing at a list row lights its series and dims the rest.
   function highlight(series) {
@@ -1154,14 +1174,14 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   // MODEL-ROW-FOCUS: the sibling model table points the chart at one model while its
   // row is open, and calls this with '' to hand the whole group back. It drives the
   // same filter the picker does. A model with no recorded usage keeps the whole
-  // view and says why, rather than blanking the plot.
+  // view and says why, rather than blanking the plot; false says the chart was not narrowed.
   function setModelFocus(model) {
-    if (model && groupBy !== 'models') return;
+    if (model && groupBy !== 'models') return false;
     const key = String(model || '').trim();
     if (key && payload && !(Array.isArray(payload.models) ? payload.models : []).includes(key)) {
       if (visibleModels) { visibleModels = null; renderModelPicker(); render(); }
       flashFocusNote('Selected model has no usage yet');
-      return;
+      return false;
     }
     visibleModels = key ? new Set([key]) : null;
     if (!payload) return;

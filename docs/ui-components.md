@@ -103,16 +103,53 @@ what its rows hold; it does not redraw the frame, lines or text. Test: `web/comp
 
 Every box to type or choose in is `ac-input` (`web/components/config-controls/config-controls.css`), on an
 `input`, a `textarea` or a `select`; `ac-input-sm` is for dense rows and `ac-input-lg` for a form that stands
-alone, where its larger text keeps a phone from zooming in. A surface with its own look sets `--field-bg`,
+alone, where its larger text keeps a phone from zooming in. A text to copy, such as an address, is a `code` with
+`ac-input ac-input-text`: the box of a setting row's field around words that can't be typed over. A surface with its own look sets `--field-bg`,
 `--field-border`, `--field-radius` and `--field-area-h` on itself; the chat's panels do. A page only places its
-fields. In a setting row a dropdown or text field is 260px wide and a number or short text (`createTextRow`
+fields. In a setting row fields have no border, a `--bg-tint` fill and 6px corners, and a dropdown's words, with the list it opens,
+end at the right. There a dropdown or text field is 260px wide and a number or short text (`createTextRow`
 `short`) 120px; in a list narrower than 500px the field drops under its title. A switch is grey when off,
 green when on and flat grey when it cannot be changed; a button with `role="switch"` and `aria-checked`
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list
 are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.
 
+A row that opens, such as an agent's skill or tool, is `createBriefRow` (`config-rows.js`): a setting row whose
+hint stays on one line until it is pressed. A control that names a state and opens a menu, such as "On request", is
+`createStateField` (`config-controls.js`): a dropdown's box in the state's colour, placed as a dropdown is.
+
+Words in a row stay short. A hint or a note is one or two sentences, and leaves out what the title or the choices
+already say; a choice is a few words, its effect told in the hint. Keep the warning a person needs before they
+change the setting. An ability's own settings, in its `<ability_id>.json`, follow the same rule. This is not for what the agent
+reads: a tool's or skill's `description` and the texts it is sent. Test: `tests/test_setting_texts.py`.
+
+A chart that reads the finger leaves an up or down swipe to the page: its area has `touch-action: pan-y`, and it asks
+`createChartTouch` (`web/components/models/chart-touch.js`) whether a press is a tap or a sideways move before it shows
+anything. Test: `chart-touch.test.mjs` beside it.
+
+A number field with arrows (`createStepper`, or a `createNumberRow`) shows commas, "4,000", also while typing, and
+reports the plain number (`config-controls/number-text.js`). Never draw arrows on a field of your own.
+
+A list of web addresses is `createAddressRow` (`config-rows.js`): a field for each, an empty one for the next, and
+`google.com` completed to `https://www.google.com` when its field is left (`web-address.js`). Never ask for addresses in
+one text box.
+
 A box to search or filter with is `createSearchField` (`web/components/search-field/search-field.js`): its
 magnifier, clear button and Escape are always the same. `page-search` is that field plus finding settings.
+
+## Tables of data
+
+`createDataTable` (`web/components/data-table/data-table.js`) draws every table of data; give it an `id`, so
+that it keeps its columns. The main column and the last one stay in place while the rest scrolls between
+them. A person moves any other column by dragging its header (on a touch screen after holding it; with the
+keyboard, Shift and an arrow key). The order is kept in that browser under the table's `id`, and the button at
+the far right of the header puts the usual one back. A table that draws its own rows, as the models table does,
+uses `column-order.js` for the same. Tests: `web/components/data-table/data-table.browser.test.mjs` and
+`column-order.test.mjs`.
+
+## Headings
+
+Page names, card titles, column headers and other headings start every word with a capital letter, with "&" on the agent pages
+for "and": "Members & Access". The title of a single setting inside a card stays a plain sentence.
 
 ## Popover and menus
 

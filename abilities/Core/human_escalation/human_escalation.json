@@ -8,7 +8,7 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Compiled Rust adapter storing staff messages in the agent plane. Message review is staff-only (owner or member) in addition to capability-ladder grants. request_human reuses the shared-chat help request and requires the agent's help policy. Deployment requires rebuilding both API and loop.",
+  "migration_note": "Only the agent's staff can read these messages. Asking a person to join needs Request help turned on.",
   "skill_summary": "Ask staff to join the chat or leave them a message; staff review messages.",
   "owner_tier": [
     "free",

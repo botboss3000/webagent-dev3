@@ -132,7 +132,7 @@ body.sidebar-collapsed #sidebar:not(.shelf) {
 }
 
 .sidebar-scroll {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   /* A thin, always-reserved scrollbar, so the right padding can give back its width. */
@@ -438,8 +438,8 @@ body.has-unread .sidebar-button-dot { display: block; }
   font-weight: 600;
 }
 
-/* An agent picked in the sidebar (agent-nav.js): the back row (arrow, avatar and name) over
-   the agent's own pages. */
+/* An agent, or Administrator, picked in the sidebar (agent-nav.js): the back row (arrow, avatar or icon,
+   and name) over its own pages. */
 .nav-agent-back {
   display: flex;
   align-items: center;
@@ -513,6 +513,13 @@ body.has-unread .sidebar-button-dot { display: block; }
   .sidebar-scroll[data-swap] > * {
     animation: none;
   }
+}
+
+/* The pages kept above the account row. They give way only where an open account section needs the whole height. */
+.sidebar-pins {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .sidebar-foot {
@@ -1067,6 +1074,10 @@ body.page-full-bleed .content-body {
   padding: var(--space-1) max(2px, calc(var(--sidebar-pad) - 8px)) var(--sidebar-pad) var(--sidebar-pad);
 }
 
+.sidebar-pins {
+  padding: var(--space-1) var(--sidebar-pad);
+}
+
 .sidebar-foot {
   padding: var(--space-2) var(--sidebar-pad);
 }
@@ -1085,7 +1096,7 @@ body.page-full-bleed .content-body {
   padding-inline: var(--nav-pad-x);
 }
 
-/* Collapsible sidebar groups (Administrator, Agent Management): the title is a button with a
+/* A collapsible sidebar group (the archived agents): the title is a button with a
    chevron that turns down while the group is open. The icon rail ignores the choice. */
 .nav-group-toggle {
   display: flex;

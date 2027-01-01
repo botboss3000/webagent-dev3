@@ -5,7 +5,7 @@ import { api } from '../../shell/api.js';
 import { openInChat } from '../../shell/open-chat.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 
-export const meta = { title: 'All sessions', legacyIds: ['tab-agents'], fullBleed: true };
+export const meta = { title: 'All Sessions', legacyIds: ['tab-agents'], fullBleed: true };
 
 const SHARED = '../../components/';
 const DROPDOWN = '../../chat/controls/session-dropdown/';

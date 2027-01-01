@@ -5,7 +5,7 @@
   "color": "#9ece6a",
   "description": "Git version control, remote GitHub source editing, and Cloudflare website previews and publishing. Not needed to read or search source code.",
   "skill_summary": null,
-  "migration_note": "Remote provider tools require user-owned connections. Live GitHub/Cloudflare acceptance is pending; configuration and automated tests do not certify provider access.",
+  "migration_note": "GitHub and Cloudflare need your own connections. They haven't been tried with a live account yet.",
   "order": 3,
   "placeholder": false,
   "tools": [
@@ -30,7 +30,7 @@
         "label": "Notify me about repo changes",
         "type": "boolean",
         "default": false,
-        "hint": "OFF (default) does nothing. ON quietly watches the project in the background and drops a passive heads-up into this agent's chat whenever the saved files stop matching the latest commit (uncommitted edits) or there are local commits that haven't been pushed yet. It only pings when something NEWLY diverges — not the same notice over and over — and the agent takes no action on its own; it's an FYI you can act on or ignore. The notice lands wherever you're chatting with this agent, so you'll see it when that chat is open."
+        "hint": "Posts a note in this agent's chat when saved files differ from the last commit, or commits aren't pushed. The agent does nothing about it by itself."
       }
     ]
   },

@@ -1,4 +1,4 @@
-/* Modes and Models page. The chart sits on the page; every other part is a shared card
+/* Modes & Models page. The chart sits on the page; every other part is a shared card
    (web/components/card), and the shared grid (web/components/grid) spaces them. The rows that open
    in place (chat modes, final response, message review: shared/settings-look/open-rows.js) take their look from the
    settings look (shared/settings-look); a model row's Context section from shared/compaction.css. */

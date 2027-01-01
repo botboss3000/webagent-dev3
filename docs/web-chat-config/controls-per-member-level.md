@@ -67,7 +67,7 @@ highest effort (docs/model-assignment.md, "Models per member level").
 
 **While an agent takes no visitors** (Registered, `member_access.visitor_access` off; docs/person-limits.md, "Who
 can use an agent"), the picker on these three pages lists Visitor greyed. Pressing it by mouse, touch or keyboard leaves the level as it is and opens a small dialog
-that says so, with a link to the agent's Members and access page (it asks first when there are unsaved changes). The
+that says so, with a link to the agent's Members & Access page (it asks first when there are unsaved changes). The
 Visitor settings are kept and can be edited again once visitors are let in. For the built-in
 Designer, which is always private, the dialog says that instead. When the setting cannot be read, Visitor stays open. This is guidance on the page only:
 the server still accepts a change to that level. The rule is `web/pages/agent/visitor-level.js`, the picker

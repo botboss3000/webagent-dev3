@@ -4,6 +4,7 @@
 .record-card > .card-hint { margin-top: 4px; }
 .record-card > .card-hint.is-error { color: var(--danger); }
 .record-card > .cfr-list { margin: 8px calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); }
+.record-card > .datatable { margin: 8px calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); }
 .record-card > .connected-agents { margin-top: 12px; }
 .record-card .connected-agents .cfr-list { margin-inline: calc(-1 * var(--space-4)); }
 .record-badge { flex: none; margin-left: auto; }
@@ -18,7 +19,12 @@
 .record-label { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--fg-2); }
 .record-json { max-height: 240px; margin: 4px 0 0; padding: 8px 10px; overflow: auto; border-radius: 10px; background: var(--bg-tint); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .record-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-/* Members and access: the small forms that add a person or a level, and the guest archive's messages. */
+/* Members & Access: what a table's row opens to, a value that needs notice, and Add a person in the footer. */
+.member-detail > .cfr-list { margin-inline: 0; }
+.member-alert { color: var(--danger); }
+.datatable-foot .member-form { flex: 1 1 100%; padding: 4px 0 8px; }
+.member-form[hidden], .datatable-foot .btn[hidden] { display: none; }
+/* Members & Access: the small forms that add a person or a level, and the guest archive's messages. */
 .member-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; font-size: 13px; }
 .member-form > .ac-input:not(.ctl-select) { flex: 1 1 160px; min-width: 0; width: auto; }
 .member-link .list-hint { user-select: text; }

@@ -42,7 +42,7 @@ try{
   assert.match(labels[slot],/Decision default/,slot);
  for(const slot of ['mode:ask','role:image','role:voice','role:dictation'])
   assert.match(labels[slot],/Modes default/,slot);
- // Message review (review.js): only its decision model offers None, which is saved as an empty
+ // Message review (review.js): only its decision model offers Text model only, which is saved as an empty
  // entry and shown again, unlike the default, which removes the choice.
  const review=await page.evaluate(async()=>{
   const {createReview}=await import('/web/pages/agent/agent-models/review.js');
@@ -52,13 +52,13 @@ try{
   const host=document.getElementById('host');host.replaceChildren();
   const card=createReview(host,{request:async()=>({}),agentId:'one',identity:{can_manage:true,manager_incoming_message:{enabled:true,criteria:'x'}},draft,canEditModels:true});
   const pick=key=>host.querySelector('[data-model-slot="role:'+key+'"]');
-  const noneOffers=[...host.querySelectorAll('select[data-model-slot]')].filter(s=>[...s.options].some(o=>/^None/.test(o.textContent))).map(s=>s.dataset.modelSlot);
+  const noneOffers=[...host.querySelectorAll('select[data-model-slot]')].filter(s=>[...s.options].some(o=>/^Text model only/.test(o.textContent))).map(s=>s.dataset.modelSlot);
   const choose=async label=>{const s=pick('review_decision');s.value=[...s.options].find(o=>o.textContent.startsWith(label)).value;s.dispatchEvent(new Event('change',{bubbles:true}));await new Promise(r=>setTimeout(r,50));card.refresh();return pick('review_decision').selectedOptions[0].textContent;};
-  const shown=[await choose('None'),await choose('m1'),await choose('Decision default')];
+  const shown=[await choose('Text model only'),await choose('m1'),await choose('Decision default')];
   return {noneOffers,shown,saved};
  });
  assert.deepEqual(review,{noneOffers:['role:review_decision'],
-  shown:['None (text model only)','m1','Decision default'],saved:[{review_decision:{entry_id:''}},{review_decision:{entry_id:'m1'}},{}]});
+  shown:['Text model only','m1','Decision default'],saved:[{review_decision:{entry_id:''}},{review_decision:{entry_id:'m1'}},{}]});
  // The save pill names the choice, and undoing it brings no empty model into the list.
  const undone=await page.evaluate(async()=>{
   const {draftChanges,draftedEntries}=await import('/web/pages/agent/agent-models/draft-shelf.js');

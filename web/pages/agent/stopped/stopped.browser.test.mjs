@@ -73,7 +73,7 @@ for (const size of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phon
         assert.equal(await row.count(), 0);
       } else {
         await card.waitFor();
-        assert.match(await card.innerText(), /Stopped by the safety check[\s\S]*foreign rows[\s\S]*agent_closed[\s\S]*Folder created/i);
+        assert.match(await card.innerText(), /Stopped By The Safety Check[\s\S]*foreign rows[\s\S]*agent_closed[\s\S]*Folder created/i);
         assert.equal(await row.locator('.nav-label').textContent(), `${ID} (stopped)`);
         assert.equal(await row.locator('button.nav-agent-chat').count(), 0);
         const fits = await card.evaluate((node) => node.getBoundingClientRect().right <= innerWidth && node.scrollWidth <= node.clientWidth);

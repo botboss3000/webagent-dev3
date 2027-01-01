@@ -40,6 +40,26 @@ try{
    return {rows:list.children.length};
   });
   assert.equal(saved.rows,7);
+  // The rows' fields: a filled box, no line around it, small corners; a dropdown's words, and its open list's, end at the right.
+  const drawn=await page.evaluate(()=>['Mode','Name','Limit'].map(name=>{const s=getComputedStyle(document.querySelector('[aria-label="'+name+'"]'));return [s.borderTopColor,s.borderTopLeftRadius,s.backgroundColor!=='rgba(0, 0, 0, 0)'];}));
+  assert.deepEqual(drawn,Array(3).fill(['rgba(0, 0, 0, 0)','6px',true]));
+  const mode=page.locator('select[aria-label="Mode"]');
+  assert.equal(await mode.evaluate(field=>getComputedStyle(field).textAlign),'right');
+  await mode.click();assert.equal(await page.locator('.ctl-select-option').first().evaluate(row=>getComputedStyle(row).textAlign),'right');
+  await page.keyboard.press('Escape');
+  // A brief row: its state field is drawn and placed as the dropdown is, and its hint is one line until the row is open.
+  const brief=await page.evaluate(async()=>{
+   const {createStateField}=await import('/web/components/config-controls/config-controls.js');
+   const list=document.querySelector('.cfr-list'),state=createStateField();state.show('On request','request');
+   const made=rowsModule.createBriefRow(list,{title:'A skill',hint:'What it is for. '.repeat(40),field:state.element});
+   const box=element=>{const b=element.getBoundingClientRect(),s=getComputedStyle(element);return [b.width,b.height,Math.round(b.right),s.borderTopLeftRadius,s.fontSize];};
+   const dropdown=document.querySelector('select[aria-label="Mode"]'),below=(field,row)=>field.getBoundingClientRect().top>=row.querySelector('.list-title').getBoundingClientRect().bottom;
+   const out={state:box(state.element),dropdown:box(dropdown),below:[below(state.element,made.row),below(dropdown,dropdown.closest('.cfr-row'))],closed:made.hint.getBoundingClientRect().height};
+   made.row.classList.add('list-row-open');out.open=made.hint.getBoundingClientRect().height;made.row.remove();return out;
+  });
+  assert.deepEqual(brief.state,brief.dropdown,'the state field has the dropdown’s box');
+  assert.equal(brief.below[0],brief.below[1],'and drops under the title when it does');
+  assert.ok(brief.closed<20&&brief.open>brief.closed*2,'the hint is one line, then whole');
   assert.deepEqual(await page.evaluate(()=>{
    const host=document.createElement('div');document.body.append(host);
    const {row,slot}=rowsModule.createControlRow(rowsModule.createConfigList(host),{title:'Own control',hint:'Drawn by the caller'});

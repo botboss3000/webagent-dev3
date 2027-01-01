@@ -33,7 +33,7 @@ export function createModelLevels(host, {request, agentId, draft, order, names, 
     const upper = levelEntries(record, order, order[order.indexOf(level) - 1]);
     const open = text.filter(id => !upper || upper.includes(id));
     const mine = (levelEntries(record, order, level) || open).filter(id => open.includes(id));
-    const section = cardSection(host, {title: 'Models for ' + name(level), hint: 'A level never has more than the one above it. The agent’s own jobs, such as naming chats, keep the setup of the Operator level.'});
+    const section = cardSection(host, {title: 'Models for ' + name(level), hint: 'Never more than the level above. The agent’s own jobs, such as naming chats, use the Operator level.'});
     const list = document.createElement('div');
     list.className = 'model-level-list';
     for (const id of text) {

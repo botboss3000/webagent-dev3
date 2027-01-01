@@ -1,4 +1,3 @@
-import { brand } from '../../../shared-assets/brand/brand.js';
 import { agentWideOff, toolOnForAgent } from './agent-wide.js';
 import { buildSourceControlControls } from "./source-control.js";
 import { buildAuthorizedAccess } from "./authorized-access.js";
@@ -24,6 +23,7 @@ import { buildStaleSettings } from './stale-settings.js';
 import { buildRuntimeCard } from './runtime.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
+import { createBriefRow } from '../../../components/config-rows/config-rows.js';
 import { addTile, blockRow, buildSkillRow, dressSettings, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, BRANCH_ICON, NOTE_ICON, PLUG_ICON, WRENCH_ICON } from './rows.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
@@ -148,7 +148,7 @@ export async function renderAbilities(host, send, options) {
   if (canManage) stack.append(chart.element);
   else stack.append(node('p', 'card-note ab-read-only', 'Read-only: what your membership of this agent lets you use.'));
   stack.append(lists);
-  // The outside agents card moved to the Connections and sharing page.
+  // The outside agents card moved to the Connections & Sharing page.
   if (canManage && data.capability_levels?.levels?.[levelId])
     lists.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true, chat: draft.chat(), results: draft.results() }));
   // The composition carries one entry per ability and every figure reads it, so a
@@ -538,8 +538,8 @@ export async function renderAbilities(host, send, options) {
     if (notYetAvailable(ability)) {
       // One still on can be switched off, but not back on until it is available: say so before the click.
       config.body.append(node('p', 'v3-ability-note', ability.visibility === 'off'
-        ? `Not available yet: ${brand.name} cannot use this yet, so it cannot be switched on.`
-        : `Not available yet: ${brand.name} cannot use this yet. It is on now; switched off, it cannot be switched on again until it is available.`));
+        ? 'Not available yet, so it can’t be switched on.'
+        : 'Not available yet. If you switch it off, you can’t switch it on again until it is.'));
     } else if (ability.migration_note) config.body.append(node('p', 'v3-ability-note', ability.migration_note));
     detail.append(config.element);
   };
@@ -628,12 +628,8 @@ export async function renderAbilities(host, send, options) {
       showResult(ability);
     };
     const addSearchRow = (ability, {title, desc, text, kind, toolName}) => {
-      const row = node('div', 'list-row ac-config-row ab-search-result' + (kind === 'tool' ? ' ac-tool-row' : ' ability-skill-row'));
+      const { row } = createBriefRow(null, { title, hint: desc, className: 'ab-search-result ' + (kind === 'tool' ? 'ac-tool-row' : 'ability-skill-row') });
       row.dataset.searchItem = '';
-      const label = node('span', 'list-text');
-      label.append(node('span', 'list-title' + (kind === 'tool' ? ' ac-tool-name' : ''), title),
-        node('span', 'list-hint' + (kind === 'tool' ? ' ac-tool-description' : ''), desc || ''));
-      row.append(label);
       addTile(row, kind === 'tool' ? WRENCH_ICON : NOTE_ICON);
       row.tabIndex = 0;
       const base = [ability.name, title, desc, text || ''].filter(Boolean).join(' ');

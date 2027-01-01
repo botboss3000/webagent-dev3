@@ -1,5 +1,5 @@
-// App → Performance tracker: how the in-app builder agents and the build auditors perform
-// (docs/build-audit.md, "Performance tracker"). Every number is counted by the build broker
+// App → Performance Tracker: how the in-app builder agents and the build auditors perform
+// (docs/build-audit.md, "Performance Tracker"). Every number is counted by the build broker
 // from its audit store; the summary is written by an auditor agent from those numbers.
 // Data: GET /admin/performance?window_days=N, POST /admin/performance/summary.
 import { el, request, button } from '../users/support.js';
@@ -82,7 +82,7 @@ export async function mountPerformance(host) {
   } catch { /* storage may be blocked */ }
   let timer = null;
   host.replaceChildren(
-    el('h2', '', 'Performance tracker'),
+    el('h2', '', 'Performance Tracker'),
     el('p', 'ac-hint', 'How the builder agents and the build auditors perform. Every number is counted from the build audit records; the summary is written by an auditor agent from those numbers.'));
   const controls = el('div', 'pt-controls');
   const choose = el('select', 'ac-input pt-window');

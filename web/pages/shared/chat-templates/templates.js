@@ -1,5 +1,5 @@
 // Chat style templates (web/pages/new-agent/templates/index.json): each holds a saved agent's `web` chat
-// overlay (docs/agent-chat-templates.md). Shared by the Create agent page and the Chat designer. The JSON
+// overlay (docs/agent-chat-templates.md). Shared by the Create agent page and the Chat Designer. The JSON
 // files stay in new-agent/templates/, where the server's template test reads them.
 // "none" and "default" both mean an empty overlay: the agent follows the app's JSON configuration.
 import { brand } from '../../../shared-assets/brand/brand.js';
@@ -14,7 +14,7 @@ export async function loadTemplates() {
   return (await response.json()).templates.map(t => [t.id, t.name + ' — ' + t.description]);
 }
 
-/** Every saved template whole, for the Chat designer: {id, name, description, overlay}. */
+/** Every saved template whole, for the Chat Designer: {id, name, description, overlay}. */
 export async function loadTemplateOverlays() {
   const response = await fetch(new URL('index.json', templatesUrl));
   if (!response.ok) throw Error('Templates unavailable');

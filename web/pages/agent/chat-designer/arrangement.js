@@ -1,6 +1,6 @@
 'use strict';
 
-// Which control sits where, for the Chat designer's Content mode (no DOM). A place is one list in
+// Which control sits where, for the Chat Designer's Content mode (no DOM). A place is one list in
 // the agent's `web` overlay (a header or message-box cell, the Chat options rows, the buttons under
 // a message and their More menu, a session row's menu and swipe); the launcher's four corners hold
 // one control each. A control has one place in its group, or is in the warehouse. Who has a control
@@ -15,7 +15,7 @@ const CORNER_ICONS = {sessions: 'list', new_session: 'plus', element_pickup: 'cr
 /** What a corner button says on hover and to a screen reader. */
 const CORNER_TIPS = {sessions: 'Show sessions', new_session: 'New session', element_pickup: 'Point at an element', open_all: 'Open all', close_all: 'Close all'};
 const LISTS = [
-  {key: 'options', group: 'chat', area: 'options', title: 'Chat options', component: 'controls', path: ['controls', 'chat-options', 'items']},
+  {key: 'options', group: 'chat', area: 'options', title: 'Chat Options', component: 'controls', path: ['controls', 'chat-options', 'items']},
   {key: 'mine', group: 'mine', area: 'mine', title: 'Buttons under your messages', component: 'gutters', path: ['gutters', 'user', 'order']},
   {key: 'mine-more', group: 'mine', area: 'mine', title: 'Its More menu', component: 'gutters', path: ['gutters', 'user', 'more']},
   {key: 'replies', group: 'replies', area: 'replies', title: 'Buttons under agent messages', component: 'gutters', path: ['gutters', 'agent', 'order']},

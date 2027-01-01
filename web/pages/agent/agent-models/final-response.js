@@ -1,5 +1,5 @@
 'use strict';
-// The Final response card on Modes and Models (moved from Identity): whether every message becomes a
+// The Final response card on Modes & Models (moved from Identity): whether every message becomes a
 // chat bubble (`message_visibility`), the run status model, and the run completion flag and statement
 // a finished run leaves (`closing_message`). Edits wait in the page's save pill; the model is part
 // of the shared model draft (`roster.roles.run_status`).
@@ -28,16 +28,16 @@ export function createFinalResponse(host, {request, agentId, identity, draft, ca
   let now = {...saved};
   const model = (roster = draft.roster()) => roster?.roles?.[ROLE]?.entry_id || '';
   const publishedModel = () => { const view = draft.view(); return view ? model(view.published?.roster) : model(); };
-  const list = createConfigList(host, {label: 'Final response'});
+  const list = createConfigList(host, {label: 'Final Response'});
   list.classList.add('mode-list');
   const rows = {};
   const toggle = (key, title, hint) => {
     rows[key] = besideOpenRows(createToggleRow(list, {title, hint, draft: true, disabled, onSave: async (on) => { now[key] = on; refresh(); changed(); }}));
     rows[key].control.dataset.finalKey = key;
   };
-  toggle('promote', 'Promote all messages', 'Every message becomes a chat bubble. Off: the agent chooses which working messages to show, with the publish_main_message tool.');
+  toggle('promote', 'Promote all messages', 'Every message becomes a chat bubble. Off: the agent chooses which working messages to show.');
   const writer = besideOpenRows(createSelectRow(list, {title: 'Run status model', draft: true, disabled: !canEditModels,
-    hint: 'Writes the flag and the statement a finished run leaves, and suggests next prompts. With both off, it suggests none.',
+    hint: 'Writes the flag, the statement and the next prompts.',
     onSave: (value) => saveSlot(draft, 'role', ROLE, value)}));
   writer.control.dataset.modelSlot = 'role:' + ROLE;
   toggle('flag', 'Run completion flag', 'Marks how the run ended' + (Array.isArray(flags) && flags.length ? ': ' + flags.map((flag) => flag.replaceAll('_', ' ')).join(', ') : '') + '.');

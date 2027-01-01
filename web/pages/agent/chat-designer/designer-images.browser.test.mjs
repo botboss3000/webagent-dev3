@@ -1,4 +1,4 @@
-// Browser fixture: Identity → Chat designer's background images, against a stubbed API, in Chromium at
+// Browser fixture: Identity → Chat Designer's background images, against a stubbed API, in Chromium at
 // phone and desktop width. An image is uploaded or picked for one part, shows in the sample at once and
 // saves as a link; the dark theme can have its own; a photo is shrunk before it is sent; an image
 // nothing shows can be deleted; the website launcher takes one too, and pictures of its own to be drawn from.
@@ -99,7 +99,7 @@ try{
   await page.waitForSelector('.cd-host .bubble-agent',{timeout:20000});
   if(matcherOnly){
    // Upload but no "Make with AI" (it could only end in "not available yet"), while the message box shows.
-   await openPart('Widget launcher');const pictures=block('widget.launcher:launcher.image.src');
+   await openPart('Widget Launcher');const pictures=block('widget.launcher:launcher.image.src');
    await ask.locator('.composer-input').waitFor();
    await pictures.locator('.cd-image-tile').click();await pictures.locator('.cd-image-upload').waitFor();
    assert.equal(await pictures.getByRole('button',{name:'Make with AI',exact:true}).count(),0,'no Make with AI without a Designer');
@@ -108,7 +108,7 @@ try{
   }
 
   // A background image: uploaded for the agent's messages alone, shown at once, saved as a link.
-  await openPart('Agent messages');
+  await openPart('Agent Messages');
   const image=()=>block('bubble.agent:agent.surface.image.src');
   const paint=selector=>page.locator(selector).last().evaluate(n=>{const c=getComputedStyle(n);return [c.backgroundImage,c.backgroundSize,c.backgroundRepeat].join(' | ');});
   await image().locator('.cd-image-tile').click();await image().locator('.cd-image-upload').waitFor();
@@ -140,7 +140,7 @@ try{
   await save();
   assert.deepEqual((await lastCall()).patch['bubble.agent'],{common:{agent:{surface:{image:{src:{light:PICTURE(3),dark:PICTURE(1)},fit:'tile',tile_px:24,opacity:0.3}}}}});
   // No image, then an image nothing shows is deleted on the second press.
-  await openPart('Agent messages');
+  await openPart('Agent Messages');
   await image().locator('.cd-image-themes input').uncheck();
   await image().locator('.cd-image-tile').click();
   await image().getByRole('button',{name:'No image',exact:true}).click();
@@ -153,7 +153,7 @@ try{
   await until(async()=>await image().locator('.cd-image-drop').count()===drops-1,'the second deletes it');
   // The website launcher takes the same option, with the app's full address.
   await page.keyboard.press('Escape');await shut();
-  await openPart('Widget launcher');
+  await openPart('Widget Launcher');
   const launcher=block('widget.launcher:launcher.image.src');
   await launcher.locator('.cd-image-tile').click();await launcher.locator('.cd-image-pick').last().click();
   await until(async()=>/url\("http:.*\/chat-images\/one\/1+\.svg"\)/.test(await paint('.cd-launcher .wa-launcher-main')),'the launcher shows it');
@@ -179,12 +179,12 @@ try{
   await save();
   const kept={src:PICTURE(1),near:{turn_deg:20},news:'shake'};
   assert.deepEqual((await lastCall()).patch['widget.launcher'].common.launcher.art,[{...kept,size_pct:30},{...kept,size_pct:60}]);
-  await openPart('Widget launcher');
+  await openPart('Widget Launcher');
   await layers.nth(1).locator('summary').click();await layers.nth(1).getByRole('button',{name:'Remove Picture 2'}).click();
   await until(async()=>await drawn()===1,'a removed picture is gone');
   await page.keyboard.press('Escape');await shut();
   // "Make with AI" is offered only with a Designer: it readies the message box for a picture, in a session of that task.
-  await openPart('Widget launcher');
+  await openPart('Widget Launcher');
   await launcher.locator('.cd-image-tile').click();await launcher.locator('.cd-image-upload').waitFor();
   const makeOne=launcher.getByRole('button',{name:'Make with AI',exact:true});
   assert.equal(await makeOne.count(),0,'no Designer, no button');

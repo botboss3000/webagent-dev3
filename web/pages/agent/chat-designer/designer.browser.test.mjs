@@ -1,4 +1,4 @@
-// Browser fixture: Identity → Chat designer against a stubbed chat-config/web API. It runs the real
+// Browser fixture: Identity → Chat Designer against a stubbed chat-config/web API. It runs the real
 // designer.js, its option model, the sample chat and the save pill in Chromium at phone and desktop
 // width: a part's options open from the component row and from a press on the sample, Common holds one
 // value until a layout's box splits the row, every edit stays a draft until Save sends one patch with
@@ -103,7 +103,7 @@ try{
   if(touch)assert.equal(await pop.getAttribute('data-snap'),'folded','the phone starts with the sheet closed');
   assert.equal(await page.locator('.cd-composer').isVisible(),false,'no message box until something is picked');
   // Picking a component shows its options.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   assert.equal(await pop.getAttribute('data-part'),'bubble-user');
   assert.equal(await pop.evaluate(n=>n.classList.contains('is-sheet')),touch,'a sheet on a phone only');
   assert.deepEqual(await pop.evaluate(n=>[n.classList.contains('shelf'),n.dataset.shelfSide||'',n.classList.contains('is-open')]),touch?[true,'bottom',true]:[false,'',false],'the phone sheet is the shared shelf');
@@ -122,7 +122,7 @@ try{
   assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{mobile:{user:{surface:{fill:'accent'}}}}},expected_revision:2});
 
   // Ticking Common on the Mobile row makes its value everyone's: Common takes it, Mobile's own goes.
-  await openPart('Your messages');
+  await openPart('Your Messages');
   assert.equal(await fill.locator('.cd-row').count(),2,'the saved split shows as its own row');
   await fill.locator('.cd-row').first().locator('input[data-layer="common"]').check();
   await until(async()=>await fill.locator('.cd-row').count()===1);
@@ -134,7 +134,7 @@ try{
 
   // The parts drop-down sits over the sample; a pick lights the part and opens its options.
   assert.ok(await page.evaluate(()=>document.querySelector('.cd-part-select').getBoundingClientRect().bottom<=document.querySelector('.cd-canvas').getBoundingClientRect().top+1),'the parts drop-down is above the sample');
-  await openPart('Message box button: Send');
+  await openPart('Message Box Button: Send');
   assert.equal(await pop.getAttribute('data-part'),'composer-control');
   await idle();
   const litNow=()=>page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();
@@ -197,12 +197,12 @@ try{
   await page.keyboard.press('Escape');await shut();
 
   // A look is a template of the parts it paints.
-  await openPart('Message box');await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor();
+  await openPart('Message Box');await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor();
   await save();
   assert.deepEqual((await lastCall()).body.patch,{composer:{common:{surface:{style:'glass'}}}});
 
   // Each part starts with its templates: App look, then the looks that paint it, cut to that part.
-  await openPart('Message box');
+  await openPart('Message Box');
   assert.deepEqual(await pop.locator('.cd-template').allTextContents(),['App look','Basil & Ember','Brightwater Tutoring','Manager console',
    'Halftone Paper Co.','Marlow Hair Studio','Fernhill Animal Clinic','Juniper Hale','Ridgeline Outfitters','Northgate Lofts',
    'Paper Kite Press','Cedar & Pine Bookkeeping','Bayview Community Library','Kestrel Web Studio','Night']);
@@ -266,7 +266,7 @@ try{
   assert.equal(await template.inputValue(),'basil-ember');
   assert.notEqual(await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft),before,'the sample redraws with the template before Save');
   assert.equal(await page.evaluate(()=>stub.calls.length),callsBefore,'picking a template sends nothing');
-  await openPart('Your messages');
+  await openPart('Your Messages');
   assert.equal(await block('bubble.user:user.surface.padding_px').locator('input').first().inputValue(),'10 14');
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').getAttribute('data-template'),'template:basil-ember');
   await block('bubble.user:user.surface.padding_px').locator('input').first().fill('6 20');
@@ -282,7 +282,7 @@ try{
   // Back to the app's look, saved, so the footer's layout starts from the app's rows.
   await template.selectOption('default');await shelf.waitFor();
   await save();
-  await openPart('Message box');
+  await openPart('Message Box');
   // The footer has a Design and a Content mode. Content turns the sample's footer into its grid: a
   // cell takes a control, a placed control opens its own options, and Back steps out again.
   assert.deepEqual(await pop.locator('.cd-mode').evaluateAll(n=>n.map(e=>e.textContent+':'+e.getAttribute('aria-checked'))),['Design:true','Content:false']);

@@ -1,5 +1,4 @@
 // Saved site sign-ins belong to the signed-in user; cookies and vault values never come back from the API.
-import { brand } from '../../../shared-assets/brand/brand.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { blockRow, listRow, GLOBE_ICON } from './rows.js';
@@ -14,9 +13,8 @@ export function buildBrowserSites({ request }) {
   const row = blockRow({ icon: GLOBE_ICON, name: 'Signed-in sites', desc: 'Sites the browser stays signed in to for you', content });
   const summary = row.querySelector('.list-hint');
   content.append(
-    node('p', 'ac-hint', `Sites the browser stays signed in to for you. The ${brand.name} app always signs in by itself (Sign in to ${brand.name} above).`),
-    node('p', 'ac-hint', 'To add one, ask the agent in a chat to set up your sign-in for the site. It asks you to save your user name, password and any authenticator secret in the private credential panel, signs in with them, then asks you to approve saving the sign-in.'),
-    node('p', 'ac-hint', 'The agent only names vault entries and never sees a password, code or cookie. Each value is typed only into sign-in fields on its own site, and each saved sign-in opens only its own site. Removing a site deletes its saved sign-in; your vault entries stay.'));
+    node('p', 'ac-hint', 'To add a site, ask the agent in a chat to set up your sign-in. You type the password in a private form and approve saving the sign-in.'),
+    node('p', 'ac-hint', 'The agent never sees a password, code or cookie, and each sign-in opens only its own site. Removing a site deletes its sign-in; your saved passwords stay.'));
   const list = node('div', 'ab-rows');
   const notice = node('p', 'ac-hint', 'Loading signed-in sites…');
   notice.setAttribute('role', 'status');

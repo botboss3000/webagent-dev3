@@ -6,6 +6,8 @@ import { _markSaving, _flashSaveCheck } from '../../../../components/models/dom-
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {pushBackHandler} from '../../../../shell/history-back.js';
 import { openPopover } from '../../../../components/popover/popover.js';
+import { createStateField } from '../../../../components/config-controls/config-controls.js';
+import { createBriefRow } from '../../../../components/config-rows/config-rows.js';
 import { advancedPolicyItem } from './advanced-policies.js';
 const _noop = () => {};
 function _moreDotsSvg() {
@@ -33,22 +35,21 @@ export function _buildMoreButton(items, opts = {}) {
   return btn;
 }
 
-/**
- * A state flag: a pill naming a skill's or tool's current setting, coloured by tone (`off` grey,
- * `request` orange, `loaded` green). It is the row's only control: pressing it opens the row
- * menu where the setting is chosen, and the row repaints it with `_show(label, tone)`.
- */
+/** A skill's or tool's state field (config-controls, createStateField): the row's only control. Pressing it opens
+ *  the row menu where the setting is chosen, and the row repaints it with `_show(label, tone)`. */
 export function buildStateFlag({ canEdit = true } = {}) {
-  const flag = document.createElement('button');
-  flag.type = 'button';
-  flag.className = 'ac-state-flag';
-  flag.setAttribute('aria-haspopup', 'menu');
-  flag.disabled = !canEdit;
-  // The label has its own span: the save spinner and check are drawn inside the flag too.
-  const text = document.createElement('span');
-  flag.append(text);
-  flag._show = (label, tone) => { text.textContent = label; flag.dataset.tone = tone; };
-  return flag;
+  const { element, show } = createStateField({ disabled: !canEdit });
+  element.classList.add('ac-state-flag');
+  element._show = show;
+  return element;
+}
+
+/** The state of a core skill or tool: always on, so there is nothing to press. */
+export function coreState(title) {
+  const { element, show } = createStateField({ fixed: true });
+  show('Core');
+  element.title = title;
+  return element;
 }
 
 function _refreshLucideIcons(host) {
@@ -104,49 +105,16 @@ export function _buildToolRow(toolMeta, opts) {
   const onPermissionChange = (opts && opts.onPermissionChange) || _noop;
   const onVisibilityChange = (opts && opts.onVisibilityChange) || (async () => {});
 
-  const row = document.createElement('div');
-  row.className = 'list-row ac-tool-row';
-
-  // Name (+ description) — promoted to flex children of the row by the shared
-  // `.list-text` (display:contents), so the name sits on the title line
-  // and the description drops to its own full-width line below it.
-  const label = document.createElement('span');
-  label.className = 'list-text';
-  // The name is plain text: the whole row opens the tool's description, skill and
-  // parameters (makeRowExpandable in rows.js), so no part of it is a separate link.
-  const nameEl = document.createElement('span');
-  nameEl.className = 'list-title ac-tool-name';
-  nameEl.textContent = toolMeta.name;
-  nameEl.title = toolMeta.name;
-  // The semantic header wraps the name while `display: contents` preserves the
-  // shared stacked-row flex layout.
-  const header = document.createElement('span');
-  header.className = 'ac-tool-header';
-  header.appendChild(nameEl);
-  label.appendChild(header);
   // Only the per-agent V3 catalog supplies callCount; it ends the description, which
   // reads in full once the row is open.
   const calls = Number.isSafeInteger(toolMeta.callCount) && toolMeta.callCount >= 0
     ? `${toolMeta.callCount} ${toolMeta.callCount === 1 ? 'call' : 'calls'}` : '';
-  const description = [toolMeta.description, calls].filter(Boolean).join(' · ');
-  if (description) {
-    // The description line is a separate, full-width flex item.
-    const descLine = document.createElement('span');
-    descLine.className = 'ac-tool-description-line';
-    const descEl = document.createElement('span');
-    descEl.className = 'list-hint ac-tool-description';
-    descEl.textContent = description;
-    if (calls) descEl.title = `${toolMeta.callCount} recorded calls in your sessions with this agent`;
-    descLine.appendChild(descEl);
-    label.appendChild(descLine);
-  }
-  row.appendChild(label);
-
-  // The control slot — the SAME right-aligned `.list-control` a config row
-  // uses, so a tool's control and a setting's field/menu land on the same edge.
-  const ctrl = document.createElement('span');
-  ctrl.className = 'list-control';
-  row.appendChild(ctrl);
+  // The name is plain text: the whole row opens the tool's description, skill and
+  // parameters (makeRowExpandable in rows.js), so no part of it is a separate link.
+  const { row, control: ctrl, name, hint } = createBriefRow(null, { title: toolMeta.name,
+    hint: [toolMeta.description, calls].filter(Boolean).join(' · '), className: 'ac-tool-row' });
+  name.classList.add('ac-tool-name');
+  if (calls) hint.title = `${toolMeta.callCount} recorded calls in your sessions with this agent`;
 
   // TOOL-STATE-PANEL: the row owns NO interactive toggle. Its only control is a
   // launcher that opens a panel holding the tool's WHOLE state — Permission
@@ -156,11 +124,7 @@ export function _buildToolRow(toolMeta, opts) {
   // row's panel-driven selection.
   // Core tools are always sent, so their state is fixed — no panel at all.
   if (toolMeta.locked) {
-    const pill = document.createElement('span');
-    pill.className = 'agents-tool-always-on';
-    pill.textContent = 'Core';
-    pill.title = 'Core tool — always sent, cannot be changed.';
-    ctrl.appendChild(pill);
+    ctrl.append(coreState('Core tool — always sent, cannot be changed.'));
     return row;
   }
 
@@ -226,11 +190,10 @@ function _buildToolStateControl(toolMeta, opts) {
     ? toolMeta.max_supported_concurrency : 1;
   const backgroundReason = 'Background execution is not supported for this tool.';
 
-  // ── The control — a state flag naming availability and approval together
+  // ── The control — a state field naming availability and approval together
   // ("Off", "On request/Approval", "Loaded/Allowed" …), coloured by availability like a
   // skill's flag. Pressing it opens the panel where both are chosen.
   const flag = buildStateFlag({ canEdit: canEdit && !roleBlocked });
-  flag.classList.add('ac-tool-state-flag');
 
   const _permText = m => (m === 'off' ? 'Off' : (m === 'require_approval' ? 'Require approval' : 'Allow'));
   const _visText = m => (m === 'on_request' ? 'Skill on request' : 'Skill loaded');
@@ -355,19 +318,19 @@ function _buildToolStateControl(toolMeta, opts) {
     if (roleBlocked) out.push({ info: true, className: 'v3-role-note', label: 'Not available to this level' });
     if (agentOff) {
       out.push({ info: true, className: 'v3-agent-off-note',
-        label: 'Off for the whole agent: no level can use it until it is turned back on here.' });
+        label: 'Off for the whole agent, on every level.' });
       if (canEdit && typeof onAgentOn === 'function') out.push({ label: 'Turn on for the whole agent',
         action: onAgentOn });
     }
     if (toolMeta.tierBlocked) out.push({ info: true, className: 'v3-tier-note',
-      label: 'Unavailable on the agent owner’s tier: the agent sees this tool, but calls fail until the owner upgrades.' });
+      label: 'Not in the agent owner’s plan: calls fail until they upgrade.' });
     if (showResultDeduplication) {
       out.push({ separator: true });
       out.push({ info: true, className: 'ac-tool-state-head', label: 'Result context' });
       out.push({ label: 'Suppress identical results', checkbox: true,
         checked: resultDeduplication, disabled: !canEdit || savingResultDeduplication,
         keepOpen: true, action: saveResultDeduplication });
-      out.push({ info: true, label: 'Uses this agent’s tool result settings. Every call executes and saves its original output; only successful exact repeats can become references. Does not grant permission or skip actions.' });
+      out.push({ info: true, label: 'A repeated result points to the earlier one. The call itself still runs.' });
     }
     const policies = toolMeta.advanced_policies;
     const policiesItem = advancedPolicyItem(policies, toolMeta.repeats, toolMeta.everyone);
@@ -384,7 +347,7 @@ function _buildToolStateControl(toolMeta, opts) {
         disabled: !canEdit || savingExecution, keepOpen: true,
         action: () => saveExecution('duplicate_protection', value),
       });
-      out.push({ info: true, label: 'Saved and uncertain actions remain protected. A matching additional action needs fresh user intent and specific authorization.' });
+      out.push({ info: true, label: 'Saved and uncertain actions stay protected. Repeating one needs a new request from you.' });
     }
     if (showExecution) {
       out.push({ separator: true });
@@ -404,7 +367,7 @@ function _buildToolStateControl(toolMeta, opts) {
       }
       if (backgroundCapable) out.push({
         info: true,
-        label: 'Background results that arrive after the run ends wake the agent; only the second Stop cancels them.',
+        label: 'Late background results wake the agent. Only a second Stop cancels them.',
       });
       if (!backgroundCapable) out.push({ info: true, label: backgroundReason });
       out.push({

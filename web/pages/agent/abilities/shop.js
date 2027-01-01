@@ -23,20 +23,20 @@ const steps = {
   shopify: [
     'In Shopify, open the Dev Dashboard and create an app in your own organization.',
     'Give it access to read products, read discounts and read orders, then install it on your shop.',
-    'For order status questions: in the app\'s Settings, Access requests, "Protected customer data access", request the email field (custom apps get it at once).',
-    'Type your shop\'s .myshopify.com address and copy the app\'s client ID and secret into the fields below, then save and test.',
+    'For order status questions, request the email field under Settings, Access requests, "Protected customer data access".',
+    'Fill in the shop\'s address, client ID and secret below, then save and test.',
   ],
   woocommerce: [
     'Your shop needs WooCommerce 10.0 or later (it makes the payment links).',
     'Selling needs no key: type the shop\'s address below and save.',
-    'For order status questions, add a read-only REST API key: WooCommerce > Settings > Advanced > REST API > Add key, permission Read. Copy its consumer key and secret below.',
+    'For order status questions, add a key with permission Read under WooCommerce > Settings > Advanced > REST API. Copy its key and secret below.',
   ],
 };
 
 export function buildShopControls({ ability, request, scope, canManage, levelId }) {
   if (ability.id !== 'shop') return null;
   const panel = node('section', 'v3-shop-settings');
-  const intro = node('p', 'ac-hint', 'Not yet proven with a real shop: it was tested against a pretend shop only. Try it with your own shop and a test order before relying on it.');
+  const intro = node('p', 'ac-hint', 'Not yet proven with a real shop. Try it with a test order before relying on it.');
   const loading = node('p', 'ac-hint', 'Loading the shop connection…');
   const body = node('div');
   panel.append(intro, loading, body);
@@ -103,13 +103,13 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
       // A key belongs to the software and address it was made for.
       const stored = current?.has_secret && current.kind === kind.value;
       keyHint.textContent = shopify
-        ? (stored ? 'A secret is stored and is never shown again. Leave both fields empty to keep it; a new address needs it again.'
+        ? (stored ? 'A secret is stored and never shown again. Leave both empty to keep it; a new address needs it again.'
           : 'Both are needed. Stored privately; the secret is never shown again.')
-        : (stored ? 'A key is stored and is never shown again. Leave both fields empty to keep it; with a new address the stored key is removed, and order status questions stop working until a new one is typed.'
-          : 'Both or neither. Only order status questions use them; selling needs no key. Stored privately and never shown again.');
+        : (stored ? 'A key is stored and never shown again; leave both empty to keep it. A new address removes it, and order status stops working until you type one.'
+          : 'Fill in both or neither; only order status questions need them. Stored privately and never shown again.');
       address.placeholder = shopify ? 'https://your-shop.myshopify.com' : 'https://your-shop.example.com';
       addressHint.textContent = shopify
-        ? 'Your shop\'s own Shopify address, ending in .myshopify.com (not your own domain), so the secret only goes to Shopify.'
+        ? 'Ends in .myshopify.com, not your own domain, so the secret only goes to Shopify.'
         : 'The address of your WordPress site with WooCommerce.';
     };
     // Switching the software empties both key fields, so a key typed for one is never sent
@@ -132,7 +132,7 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
       next => report(next.message || (next.ok ? 'The shop answered.' : 'The shop did not answer.'), next.ok !== true));
     const remove = button('Remove connection', 'btn-danger');
     remove.onclick = async () => {
-      if (!await confirmDialog({ title: 'Remove this agent\'s shop connection?', text: 'Its stored secret is removed too. The agent can no longer show products or payment links.', approveLabel: 'Remove', danger: true })) return;
+      if (!await confirmDialog({ title: 'Remove this agent\'s shop connection?', text: 'Its stored secret is removed too, and the agent can no longer show products or payment links.', approveLabel: 'Remove', danger: true })) return;
       act(() => request(base, 'DELETE', { expected_revision: revision }), next => { render(next); report('Shop connection removed.'); });
     };
     const actions = node('div', 'v3-shop-actions');
@@ -142,7 +142,7 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
       field('Shop software', kind, how),
       field('Shop address', address, addressHint),
       keys,
-      field('Codes the agent may offer', codes, node('p', 'ac-hint', 'Comma-separated; leave empty for none. Anyone chatting with the agent can be told these codes. The agent never sets a price or discount; other codes the customer types on the shop\'s own payment page.')),
+      field('Codes the agent may offer', codes, node('p', 'ac-hint', 'Comma-separated. Anyone chatting can be told these codes.')),
       on, actions, result);
     locks();
   };

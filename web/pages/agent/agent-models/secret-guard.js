@@ -15,7 +15,7 @@ export function createSecretGuard(host, {request, agentId, identity}) {
   const path = '/models/agents/' + encodeURIComponent(agentId) + '/identity';
   const disabled = identity.can_manage !== true;
   let saved = {enabled: settings.enabled !== false, send_anyway: {...settings.send_anyway}};
-  const list = createConfigList(host, {label: 'Secret guard'});
+  const list = createConfigList(host, {label: 'Secret Guard'});
   // Each switch sends only its own change, merged into the setting as the server has it now, and
   // saves run one after another: quick taps, or another tab, never write back an older value.
   let queue = Promise.resolve();

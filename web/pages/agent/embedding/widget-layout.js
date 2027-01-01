@@ -1,9 +1,11 @@
-// Embedding Options, "Layout and size": whether a website shows the chat as a floating window or as a
+// Embedding Options, "Layout & Size": whether a website shows the chat as a floating window or as a
 // side panel, and how big each is. The values are part of the agent's `web` look overlay
 // (chat-widget.json's widget.layout and widget.window, widget layer), so saving them does not sign
-// widget visitors out. The rows edit a draft that waits for the page's save pill.
+// widget visitors out. Only the chosen layout's rows show. The rows edit a draft that waits for the
+// page's save pill.
 import {createChoiceRow, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {getAt, mergePatch, nest} from '../../../components/appearance/appearance-model.js';
+import {numberText} from '../../../components/config-controls/number-text.js';
 import {createRowDraft} from '../../shared/settings-look/row-draft.js';
 
 /** The page's settings: key → where the value sits under a component's widget layer. A size covers two keys. */
@@ -27,6 +29,8 @@ const RANGES = {
   window_height: {px: {min: 320, max: 2000, start: 620}, '%': share(70)},
 };
 const TITLES = {panel_width: 'Panel width', window_width: 'Window width', window_height: 'Window height'};
+/** The rows only one layout uses. The others, like `resizable`, always show. */
+const ONLY = {panel: ['panel_width', 'side', 'make_room', 'start_open'], floating: ['window_width', 'window_height']};
 const unitPath = path => [...path.slice(0, -1), path.at(-1) + '_unit'];
 
 /** The values as the agent's website chat has them now. */
@@ -58,20 +62,35 @@ export async function createWidgetLayout(made, request, {agentId, changed}) {
   let first;
   try { first = layoutValues((await request(path)).effective); }
   catch (error) { made.say('Layout settings unavailable: ' + error.message, true); return null; }
-  const draft = createRowDraft(first, changed);
+  const rows = {};
+  const draft = createRowDraft(first, () => { fit(); changed(); });
   const {list} = made;
-  const size = (key, hint) => draft.add(createNumberRow, list, key, {title: TITLES[key], hint, units: ['px', '%'], ranges: RANGES[key]});
-  draft.add(createChoiceRow, list, 'layout', {title: 'Layout', options: [
+  const add = (create, key, options) => { rows[key] = draft.add(create, list, key, options); };
+  const size = (key, hint) => add(createNumberRow, key, {title: TITLES[key], hint, units: ['px', '%'], ranges: RANGES[key]});
+  add(createChoiceRow, 'layout', {title: 'Layout', options: [
     {value: 'floating', title: 'Floating window', hint: 'Over the page, opened with the chat button.'},
     {value: 'panel', title: 'Side panel', hint: 'Full height at the edge. Phones still get the floating window.'}]});
   size('panel_width', 'Pixels, or a share of the visitor’s browser window.');
-  draft.add(createSelectRow, list, 'side', {title: 'Panel side', options: [['right', 'Right'], ['left', 'Left']]});
-  draft.add(createSelectRow, list, 'make_room', {title: 'When the panel opens', hint: 'It slides over where the page would get too narrow.',
+  add(createSelectRow, 'side', {title: 'Panel side', options: [['right', 'Right'], ['left', 'Left']]});
+  add(createSelectRow, 'make_room', {title: 'When the panel opens', hint: 'It slides over where the page would get too narrow.',
     options: [['push', 'Push the page over'], ['over', 'Slide over the page']]});
-  draft.add(createToggleRow, list, 'start_open', {title: 'Panel starts open', hint: 'On a first visit, where there is room beside the page.'});
+  add(createToggleRow, 'start_open', {title: 'Panel starts open', hint: 'On a first visit, where there is room beside the page.'});
   size('window_width');
   size('window_height');
-  draft.add(createToggleRow, list, 'resizable', {title: 'Visitors can resize', hint: 'Their size is remembered on that website.'});
+  add(createToggleRow, 'resizable', {title: 'Visitors can resize', hint: 'Their size is remembered on that website.'});
+  // Hides the other layout's rows. They keep their values; a size one of them refused goes back to its
+  // last good one, so nothing out of sight holds up Save.
+  function fit() {
+    const layout = draft.now.layout === 'panel' ? 'panel' : 'floating';
+    for (const [name, keys] of Object.entries(ONLY)) for (const key of keys) {
+      const {row, control, setValue} = rows[key];
+      row.hidden = name !== layout;
+      if (!row.hidden || control.getAttribute('aria-invalid') !== 'true') continue;
+      setValue(draft.now[key]);
+      control.removeAttribute('aria-invalid');
+    }
+  }
+  fit();
   return {
     changes: draft.changes,
     reset: draft.reset,
@@ -79,7 +98,7 @@ export async function createWidgetLayout(made, request, {agentId, changed}) {
     problems: () => draft.refused().map(key => {
       const {unit} = draft.now[key];
       const {min, max} = RANGES[key][unit];
-      return TITLES[key] + ' must be ' + min + ' to ' + max + (unit === '%' ? '%.' : ' px.');
+      return TITLES[key] + ' must be ' + numberText(min) + ' to ' + numberText(max) + (unit === '%' ? '%.' : ' px.');
     }),
     async save() {
       const patch = layoutPatch(draft.saved, draft.now);
@@ -87,6 +106,7 @@ export async function createWidgetLayout(made, request, {agentId, changed}) {
       // Only these settings are written, so the look's latest revision is the right one to write on.
       const latest = await request(path);
       draft.take(layoutValues((await request(path, 'PATCH', {patch, expected_revision: latest.revision})).effective));
+      fit();
     },
   };
 }

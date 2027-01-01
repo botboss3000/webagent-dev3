@@ -258,9 +258,9 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.match(await contextCard.locator('.chat-options-row').innerText(), /Context[\s\S]*40,000\/200,000/, 'the row shows the sample total');
       assert.ok(await contextCard.locator('.context-legend-row').count() >= 5, 'the opened view lists the sample layout');
 
-      // The Chat designer card draws the row a manager sees; pressing it goes nowhere.
+      // The Chat Designer card draws the row a manager sees; pressing it goes nowhere.
       const chatConfigCard = page.locator('.spl-detail-body .gallery-card[data-component="chat-configurator"]');
-      assert.deepEqual(await chatConfigCard.locator('.chat-options-row-label').allInnerTexts(), ['Chat designer']);
+      assert.deepEqual(await chatConfigCard.locator('.chat-options-row-label').allInnerTexts(), ['Chat Designer']);
       const pageUrl = page.url();
       const askedNow = [];
       page.on('request', (request) => { if (request.url().includes('/api/')) askedNow.push(request.url()); });

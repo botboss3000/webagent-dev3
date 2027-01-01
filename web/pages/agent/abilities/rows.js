@@ -1,8 +1,10 @@
 'use strict';
 // The one row everything inside an ability is built from: the ability list's own (icon tile, name over
-// one line of text, figure, control), for its tools, skills, settings and connections alike. The list
+// one line of text, figure, control), for its tools, skills, settings and connections alike. Skills and
+// tools are brief setting rows (config-rows.js createBriefRow). The list
 // holding them has the class `ab-rows`; its look is in web/pages/shared/abilities/ability-table.css.
-import { buildConfigRow, buildStateFlag } from './ability-row-controls/ability-row-controls.js';
+import { buildConfigRow, buildStateFlag, coreState } from './ability-row-controls/ability-row-controls.js';
+import { createBriefRow } from '../../../components/config-rows/config-rows.js';
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 // Inline (lucide sticky-note and wrench): ability pages are built after the page's one icon pass.
 const svg = paths => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
@@ -78,7 +80,9 @@ export function makeRowExpandable(row, { icon, load = null }) {
     });
   };
   row.addEventListener('click', event => {
-    if (event.target.closest('button, a, input, select, .list-control, .cfr-field')) return;
+    const slot = event.target.closest('.list-control, .cfr-field');
+    // Beside a brief row's field, on its own line on a phone, is the row too.
+    if (event.target.closest('button, a, input, select') || (slot && !(slot === event.target && row.classList.contains('cfr-brief')))) return;
     event.stopPropagation();
     toggle();
   });
@@ -100,7 +104,7 @@ export function rowSection(label, content) {
   return section;
 }
 
-// Skill and prompt text is read here and edited on the administrator Ability configuration page: the shared editor, read-only.
+// Skill and prompt text is read here and edited on the administrator Ability Configuration page: the shared editor, read-only.
 export function readOnlyText(label, value, maxHeight = 280) {
   return createRichTextEditor({ value, label, readOnly: true, minHeight: 40, maxHeight }).element;
 }
@@ -149,11 +153,8 @@ export function buildSkillRow(skill, { canEdit, menu, loadContent }) {
 const skillMode = skill.mode || 'on_request';
 let skillCtrl;
 if (skillMode === 'core') {
- // A core skill (skill.json) is always loaded: a locked pill, not a menu.
- skillCtrl = document.createElement('span');
- skillCtrl.className = 'agents-tool-always-on';
- skillCtrl.textContent = 'Core';
- skillCtrl.title = 'Core skill — always loaded, cannot be changed.';
+ // A core skill (skill.json) is always loaded: nothing to choose.
+ skillCtrl = coreState('Core skill — always loaded, cannot be changed.');
 } else {
 // A flag naming the availability: grey Off, orange On request, green Loaded. It opens the
 // availability menu, which repaints it through _showMode once a choice is saved.
@@ -170,15 +171,13 @@ skillCtrl.addEventListener('click', event => {
  menu.click();
 });
 }
-    // "Skill" is the row HEADING and the skill text drops to its own line below it,
-    // exactly like a tool row's name + description (shared buildConfigRow).
-    const skillRow = buildConfigRow({
-      name: skill.skill_id === 'core' ? 'Skill' : (skill.title || skill.skill_id),
-      desc: skill.when_to_use || 'How-to for this ability',
-      descTitle: skill.when_to_use || '',
-      control: skillCtrl,
+    const { row: skillRow, hint } = createBriefRow(null, {
+      title: skill.skill_id === 'core' ? 'Skill' : (skill.title || skill.skill_id),
+      hint: skill.when_to_use || 'How-to for this ability',
+      field: skillCtrl,
       className: 'ability-skill-row',
     });
+    if (skill.when_to_use) hint.title = skill.when_to_use;
     makeRowExpandable(skillRow, { icon: NOTE_ICON, load: async () => {
       const d = await loadContent();
       return [rowSection('Skill', readOnlyText('Skill text', (d && d.content) || 'No skill text.'))];

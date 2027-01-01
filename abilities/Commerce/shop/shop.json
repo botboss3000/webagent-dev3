@@ -14,7 +14,7 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Compiled Rust adapter over the webagent-shop module crate (docs/shop.md). The connection is stored on the agent, its secret as a separate sealed application record. Tested against a pretend shop only; not yet proven with a real shop. Replaces the former Shopify and WooCommerce placeholder abilities.",
+  "migration_note": "Tested against a pretend shop only; not yet proven with a real one.",
   "skill_summary": "Find products in the agent's own shop, give the customer the shop's payment link, tell them their order's status and pass refund requests on to staff.",
   "owner_tier": [
     "plus",

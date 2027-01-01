@@ -1,4 +1,4 @@
 /* A model row's Context section (agent-models/compaction.js), inside its opened details: on the
-   agent's Modes and Models page and the administrator's model catalog. */
+   agent's Modes & Models page and the administrator's model catalog. */
 .model-row-compaction { display: grid; gap: 2px; margin: 10px 0 4px; }
 .model-row-compaction-title { font-size: 12px; font-weight: 650; color: var(--fg-2); }

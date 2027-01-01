@@ -155,7 +155,7 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   Require approval shows the card to whoever asked in the preview, Off turns the request away. Refund
   requests go to staff, who refund in the shop; Edit stock carries the one-card-per-item checks. "Tool use" counts calls per tool in the words of the app's Permissions & Actions page
   ("2 calls · asked 1"). There is no phone-hiding switch: the app has no such setting.
-  "Modes and Models" shows a main model with backups to add and order; when its connection is broken the next backup answers, and the card,
+  "Modes & Models" shows a main model with backups to add and order; when its connection is broken the next backup answers, and the card,
   not the chat, tells what happened (`mpStory`).
 
 With a chat minimized, its demo shows words, chips and cards on the open background, with "Open the chat again" by the button.

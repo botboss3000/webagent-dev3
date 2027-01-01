@@ -70,7 +70,7 @@ export function buildPromptsList({ slots, failed = false, figureFor, agentId, fo
   };
   for (const slot of [...profile, ...own])
     add(slot.slot_name, slotRow(slot, { figureFor, agentId, path, request, write, others: own.filter(other => other !== slot) }));
-  if (modes.length) list.append(node('h3', 'ab-prompts-title', 'Modes and per turn guidance'), modesNote(agentId));
+  if (modes.length) list.append(node('h3', 'ab-prompts-title', 'Modes & Per Turn Guidance'), modesNote(agentId));
   for (const mode of modes) add('mode/' + mode.id, modeRow(mode, { edit: editModes, savedMode, writeMode }));
   return list;
 }
@@ -151,7 +151,7 @@ function profileNote(agentId) {
 
 function modesNote(agentId) {
   const note = node('p', 'ac-hint ab-prompts-note');
-  const link = node('a', '', 'Modes and Models');
+  const link = node('a', '', 'Modes & Models');
   link.href = agentPagePath(agentId, 'agent-models');
   note.append('The chat modes’ prompts are the same here and on ', link, '. Go there to change a mode’s model, its name or the mode new chats start in.');
   return note;

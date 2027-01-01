@@ -1,5 +1,5 @@
 // A picture setting: the picture it has now (one, or one for each theme) and, once pressed, the agent's
-// images to pick from, with an upload. Used by the Chat designer's options and the agent's avatar.
+// images to pick from, with an upload. Used by the Chat Designer's options and the agent's avatar.
 import {isPair} from '../appearance/appearance-model.js';
 import {requestTouchVibration} from '../vibrate/vibrate.js';
 import {imageData} from './image-file.js';

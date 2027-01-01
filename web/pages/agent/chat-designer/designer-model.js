@@ -214,38 +214,38 @@ export function componentOptions(component, inherited, extras = []) {
 /** The parts a click can pick, each with the components (and paths) it shows; a path's settings can be split over named
  *  groups, each with the keys it takes (the last group takes the rest). */
 export const PARTS = {
-  frame: {title: 'Chat card',
+  frame: {title: 'Chat Card',
     take: [['frame', []], ['appearance', ['appearance', 'misc', 'shape']]]},
-  window: {title: 'Widget window', take: [['widget.window', []]]},
-  launcher: {title: 'Widget launcher', take: [
+  window: {title: 'Widget Window', take: [['widget.window', []]]},
+  launcher: {title: 'Widget Launcher', take: [
     ['widget.launcher', ['launcher'], 'Button', ['mode', 'shape', 'position', 'icon', 'art', 'image', 'size_px', 'icon_size_px', 'label', 'hover', 'entrance']],
-    ['widget.launcher', ['launcher'], 'Colours and border', ['surface', 'accent', 'glow']],
-    ['widget.launcher', ['launcher'], 'Label text', ['font', 'label_size_px', 'label_weight', 'label_gap_px']],
-    ['widget.launcher', ['launcher'], 'Messages by the button', ['bubble']],
-    ['widget.launcher', ['launcher'], 'Count of new messages', ['badge']],
-    ['widget.launcher', ['launcher'], 'Corner buttons', ['corners', 'corner_buttons']],
-    ['widget.launcher', [], 'Place and wording']]},
+    ['widget.launcher', ['launcher'], 'Colours & Border', ['surface', 'accent', 'glow']],
+    ['widget.launcher', ['launcher'], 'Label Text', ['font', 'label_size_px', 'label_weight', 'label_gap_px']],
+    ['widget.launcher', ['launcher'], 'Messages By The Button', ['bubble']],
+    ['widget.launcher', ['launcher'], 'Count Of New Messages', ['badge']],
+    ['widget.launcher', ['launcher'], 'Corner Buttons', ['corners', 'corner_buttons']],
+    ['widget.launcher', [], 'Place & Wording']]},
   header: {title: 'Header',
     take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows']],
       ['header', ['rows_may_drop']]]},
-  'header-control': {title: 'Header button',
+  'header-control': {title: 'Header Button',
     take: [['header', ['controls', '{id}']], ['header', ['buttons']]]},
-  'bubble-agent': {title: 'Agent messages',
+  'bubble-agent': {title: 'Agent Messages',
     take: [['bubble.agent', []], ['appearance', ['appearance', 'messages', 'agent']]]},
-  'bubble-user': {title: 'Your messages',
+  'bubble-user': {title: 'Your Messages',
     take: [['bubble.user', []], ['appearance', ['appearance', 'messages', 'user']]]},
-  composer: {title: 'Message box',
+  composer: {title: 'Message Box',
     take: [['composer', ['surface']], ['composer', ['bar_shape']], ['composer', ['divider']], ['composer', ['motion']],
       ['appearance', ['appearance', 'composer']], ['composer', ['idle']], ['composer', ['compact']], ['composer', ['primary']], ['composer', []]]},
-  field: {title: 'Message field', take: [['controls', ['controls', 'input']]]},
-  'composer-control': {title: 'Message box button',
+  field: {title: 'Message Field', take: [['controls', ['controls', 'input']]]},
+  'composer-control': {title: 'Message Box Button',
     take: [['controls', ['controls', '{id}']], ['composer', ['buttons']], ['appearance', ['appearance', 'composer_controls']]]},
-  chips: {title: 'Chips and progress', take: [['chips', []]]},
-  panels: {title: 'Panels and pop-ups',
+  chips: {title: 'Chips & Progress', take: [['chips', []]]},
+  panels: {title: 'Panels & Pop-ups',
     take: [['appearance', ['appearance', 'misc']]]},
   // The panel the Chat options button opens: its button, how it opens, and the look every panel has.
-  options: {title: 'Chat options',
-    take: [...['icon', 'context_ring', 'phone_surface'].map(key => ['controls', ['controls', 'chat-options', key], 'Button and panel']),
+  options: {title: 'Chat Options',
+    take: [...['icon', 'context_ring', 'phone_surface'].map(key => ['controls', ['controls', 'chat-options', key], 'Button & Panel']),
       ['appearance', ['appearance', 'misc']]]},
   // With no look of its own: only which actions a session's row offers.
   sessions: {title: 'Session list', take: []},
@@ -369,14 +369,14 @@ const leafPaths = (tree, path = []) => (isPlain(tree) && !isPair(tree) && !isNon
 const sortKeys = value => (isPlain(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])])) : value);
 
 const STAGE_TITLES = {idle: 'Layout when idle', compact: 'Layout while typing', primary: 'Layout when open',
-  rows: 'Header rows'};
+  rows: 'Header Rows'};
 function groupTitle(component, prefix, sub) {
-  if (component === 'composer' && !prefix.length) return 'More message box settings';
+  if (component === 'composer' && !prefix.length) return 'More Message Box Settings';
   if (STAGE_TITLES[prefix.at(-1)] && prefix.length === 1) return STAGE_TITLES[prefix[0]];
   if (component === 'appearance') return 'Appearance: ' + titleOf(prefix.slice(1).join(' ') || 'all');
   if (prefix[0] === 'controls' && prefix[1]) return titleOf(prefix[1]) + ' button';
   if (prefix.length) return titleOf(prefix.at(-1));
-  return {frame: 'Card and surround', 'widget.window': 'Window', 'widget.launcher': 'Launcher', 'bubble.agent': 'Bubble',
+  return {frame: 'Card & Surround', 'widget.window': 'Window', 'widget.launcher': 'Launcher', 'bubble.agent': 'Bubble',
     'bubble.user': 'Bubble', chips: 'Chips'}[component] || titleOf(component);
 }
 
@@ -584,9 +584,9 @@ export const LAYOUT_IDS = {
   header: ['agent-avatar', 'agent-name', 'session-title', 'session-button', 'share', 'request-help', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
-export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode', browser: 'Browser',
-  models: 'Models', 'chat-options': 'Chat options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
-  'chat-configurator': 'Chat designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
+export const CONTROL_TITLES = {input: 'Message Field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode', browser: 'Browser',
+  models: 'Models', 'chat-options': 'Chat Options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
+  'chat-configurator': 'Chat Designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
   'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
   'session-button': 'Session button', share: 'Share', 'request-help': 'Request help', people: 'People', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};

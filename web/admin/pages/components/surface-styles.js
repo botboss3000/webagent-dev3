@@ -158,7 +158,7 @@ export function surfaceStylesCard() {
   head.className = 'card-head';
   const title = document.createElement('h2');
   title.className = 'card-title';
-  title.textContent = 'Surface styles';
+  title.textContent = 'Surface Styles';
   const file = document.createElement('span');
   file.className = 'badge badge-count';
   file.textContent = 'config/web/styles.json';

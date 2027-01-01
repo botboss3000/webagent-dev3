@@ -1,7 +1,7 @@
 {
   "display_name": "Event Runtime",
   "kind": "service",
-  "description": "Watches configured event sources (webhooks, pollers, inboxes) and triggers agents when they fire. Turn off to stop all event-driven triggers. Applies after a restart.",
+  "description": "Starts agents when a webhook, poller or inbox gets an event. Applies after a restart.",
   "tools": [],
   "icon": "radio",
   "color": "#7dcfff",

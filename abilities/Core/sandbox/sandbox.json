@@ -8,7 +8,7 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Compiled Rust adapters calling the isolated worker's strict sandbox (Landlock with no TCP, a seccomp filter refusing every socket and io_uring call, resource limits and a folder cap). Limits come from limits.json and the storage owner's remaining room.",
+  "migration_note": "Limits come from limits.json and the room left in the owner's storage.",
   "skill_summary": "Build and test small files and scripts in a private scratch folder with sandbox_shell, sandbox_python and sandbox_file.",
   "owner_tier": [
     "free",

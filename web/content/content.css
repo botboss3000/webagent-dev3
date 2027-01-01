@@ -38,6 +38,44 @@
   white-space: nowrap;
 }
 
+/* "Garden planner > Abilities": the page's name always shows whole where the header can hold it. Its owner's
+   shortens first, down to a few letters; with no room for those, the page's name wraps to a line of its own,
+   which wrap-reverse puts on top, and the one line of height hides the owner's below it. */
+.content-head-centre h1:has(> .content-head-page) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  height: 1.5em;
+  line-height: 1.5;
+}
+
+.content-head-from {
+  display: flex;
+  flex: 1 1 4em;
+  min-width: 0;
+  max-width: max-content;
+  color: var(--fg-3);
+}
+
+.content-head-owner,
+.content-head-page {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content-head-into {
+  flex: none;
+  white-space: pre;
+}
+
+.content-head-page {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
 /* The chat button: the same footprint and states as the shared sidebar button. */
 .content-head-btn {
   display: inline-flex;

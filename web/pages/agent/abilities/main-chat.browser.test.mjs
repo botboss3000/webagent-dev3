@@ -38,7 +38,7 @@ try{
   assert.equal(await page.locator('[data-register-section="main-chat"] .spl-section-body').isVisible(),true);
   assert.equal(await page.getByRole('button',{name:/Expand Main Chat/}).count(),0);
   // On/off moved to the Main Notes ability: no toggle here, and saves keep the server's state.
-  assert.equal(await page.locator('input[type=checkbox]').count(),0);await page.locator('.main-chat-settings .main-chat-notes-size').click();assert.match(await page.locator('.main-chat-settings').innerText(),/Turning this ability off/);
+  assert.equal(await page.locator('input[type=checkbox]').count(),0);await page.locator('.main-chat-settings .main-chat-notes-size').click();assert.match(await page.locator('.main-chat-settings').innerText(),/Turning this off/);
   assert.equal(await page.getByLabel('Main Chat name',{exact:true}).inputValue(),'Main one');
   assert.equal(await page.locator('[data-main-chat-field="context_kib"],[data-main-chat-field="reporting"]').count(),0);
   // The overrides are shared Markdown editors; the fallback shows as their grey default text.

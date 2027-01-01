@@ -167,7 +167,7 @@ export const components = [
   {
     id: 'drawer-swipe',
     title: 'Drawer swipe',
-    summary: 'Phone gesture for the sidebar and chat shelves: the drawer follows the finger in from its screen edge and back out from anywhere on screen, and settles the way the finger last moved; tuned in config/web/rubber-band.json (edge_swipe).',
+    summary: 'Phone gesture for the sidebar and chat shelves: the drawer follows the finger in from its screen edge and back out from anywhere on screen, and settles the way the finger last moved. On an open sidebar showing the pages of an agent or of the administrators, a swipe in from the edge returns to the main menu; tuned in config/web/rubber-band.json (edge_swipe).',
     js: 'drawer-swipe/drawer-swipe.js',
     group: 'behaviour',
   },
@@ -299,7 +299,7 @@ export const components = [
   {
     id: 'data-table',
     title: 'Data table',
-    summary: 'A header, rows and footer at one height. Its columns stand side by side where there is room; where there isn\'t, they scroll between the main column and the last one, which stay in place, with a fade at each side that has more. It draws no box: put it in a card, or straight on the page. The models table is built on it.',
+    summary: 'A header, rows and footer at one height. Its columns stand side by side where there is room; where there isn\'t, they scroll between the main column and the last one, which stay in place, with a fade at each side that has more. A column is moved by dragging its header (or with Shift and an arrow key); the order is kept in this browser, and the button at the far right of the header puts the usual one back. It draws no box: put it in a card, or straight on the page. The models table is built on it.',
     css: 'data-table/data-table.css',
     js: 'data-table/data-table.js',
     group: 'block',
@@ -315,11 +315,11 @@ export const components = [
   {
     id: 'config-controls',
     title: 'Config controls',
-    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, number stepper and choice cards. Config rows wrap them.',
+    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper and choice cards. Config rows wrap them.',
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
     group: 'block',
-    options: 'Fields: small, normal or large (for a form that stands alone); a surface sets --field-bg, --field-border, --field-radius and --field-area-h',
+    options: 'Fields: small, normal or large (for a form that stands alone), or a text to copy (ac-input-text); a surface sets --field-bg, --field-border, --field-radius and --field-area-h',
     classes: ['ac-input'],
   },
   {
@@ -501,7 +501,7 @@ export const chatComponents = [
   { id: 'run-activity', title: 'Run activity', summary: 'The space above the message box: progress while a reply runs, then suggested next messages.', js: 'controls/run-activity/run-activity.js', css: 'composer-above.css' },
   { id: 'staged-files', title: 'Files waiting to be sent', summary: 'The row of chosen files inside the message box, each with its preview and a remove button.', js: 'session/attachments.js', css: 'session/attachments.css' },
   { id: 'context-summary', title: 'Context summary', summary: 'The ring around the Chat options button that fills as the session nears automatic compaction, and the Context row inside Chat options that opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
-  { id: 'chat-configurator', title: 'Chat designer', summary: 'The Chat options row that opens the agent’s Chat designer page.', js: 'controls/chat-configurator/chat-configurator.js' },
+  { id: 'chat-configurator', title: 'Chat Designer', summary: 'The Chat options row that opens the agent’s Chat Designer page.', js: 'controls/chat-configurator/chat-configurator.js' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
   { id: 'agent-name', title: 'Agent name', summary: 'The agent’s name in the header, with an optional line and dot under it.', js: 'controls/agent-name/agent-name.js', css: 'header/header.css' },

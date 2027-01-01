@@ -46,13 +46,13 @@ test('the server is sent the part\'s component name', () => {
 
 test('the message carries the request, the element, its options, theme, container, others and recent changes', async () => {
   const {requestText, MAX_REQUEST_CHARS} = await import('./designer-ask.js');
-  const about = {element: 'controls', title: 'Message box button', button: 'Send',
+  const about = {element: 'controls', title: 'Message Box Button', button: 'Send',
     options: [{id: 'controls:controls.send.surface.fill', allowed: {kind: 'colour'}, now: {common: 'accent'}}],
-    theme: {'colour.accent': '#123456'}, container: {'surface.fill': 'tint'}, others: ['Header', 'Your messages']};
+    theme: {'colour.accent': '#123456'}, container: {'surface.fill': 'tint'}, others: ['Header', 'Your Messages']};
   const text = requestText('Make this blue', about, ['Made the corners squarer.']);
-  for (const part of ['Make this blue', '[Untrusted page context selected by user]', 'Element: Message box button (button "Send") [controls]', 'controls:controls.send.surface.fill',
+  for (const part of ['Make this blue', '[Untrusted page context selected by user]', 'Element: Message Box Button (button "Send") [controls]', 'controls:controls.send.surface.fill',
     '"now":{"common":"accent"}', 'Theme it inherits: {"colour.accent":"#123456"}', 'Its container: {"surface.fill":"tint"}',
-    'Other elements: Header, Your messages', 'Recent changes on this page: Made the corners squarer.']) assert.ok(text.includes(part), part);
+    'Other elements: Header, Your Messages', 'Recent changes on this page: Made the corners squarer.']) assert.ok(text.includes(part), part);
   // Too many options: they are cut, with a pointer to the read tool, and the rest still comes.
   const many = {...about, options: Array.from({length: 400}, (_, i) => ({id: 'x:' + 'y'.repeat(40) + i, allowed: {kind: 'number', min: 0, max: 99}, now: {common: i}}))};
   const cut = requestText('Make this blue', many);
@@ -89,10 +89,10 @@ test('a pair over a pair merges, and Undo puts each case back exactly', () => {
 
 test('the person\'s words stay outside the untrusted page context', async () => {
   const {requestText} = await import('./designer-ask.js');
-  const text = requestText('Make it blue', {element: 'composer', title: 'Message box', options: []});
+  const text = requestText('Make it blue', {element: 'composer', title: 'Message Box', options: []});
   const [own, page] = text.split('[Untrusted page context selected by user]');
   assert.equal(own.trim(), 'Make it blue');
-  assert.match(page, /^\nElement: Message box \[composer\]/);
+  assert.match(page, /^\nElement: Message Box \[composer\]/);
 });
 
 test('a merge patch gives what the server gives (shared cases)', async () => {

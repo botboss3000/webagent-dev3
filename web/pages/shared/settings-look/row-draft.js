@@ -1,7 +1,7 @@
 'use strict';
 // A draft over a set of shared config rows (components/config-rows) for pages with one save pill: each
 // row edits `now[key]` instead of saving, its tint shows while it differs from the saved value, and
-// changes() lists the waiting edits for the pill, each with its undo. Used by the Chat designer's
+// changes() lists the waiting edits for the pill, each with its undo. Used by the Chat Designer's
 // welcome and the Embedding page.
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 
@@ -17,7 +17,8 @@ export function createRowDraft(saved, changed = () => {}) {
   // Rows show the draft: a row the person is still correcting keeps its text, unless `all`.
   function show(all = false) {
     for (const [key, { row, clean }] of rows) {
-      if ((all || !refused(row)) && !same(clean(row.getValue()), now[key])) {
+      // A refused text is not in getValue(), so a full reset always puts that row back.
+      if (refused(row) ? all : !same(clean(row.getValue()), now[key])) {
         row.setValue(now[key]);
         row.control.removeAttribute('aria-invalid');
       }

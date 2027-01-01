@@ -103,7 +103,7 @@ try{
   // The People card: ann's row opens to her Level select and her Block button.
   const people=page.locator('section.card').filter({has:page.getByRole('heading',{name:'People',exact:true})});
   await people.getByRole('button',{name:/^ann/}).click();
-  const level=people.getByLabel('Level'),block=people.getByRole('button',{name:'Block',exact:true});
+  const level=people.getByRole('table').getByLabel('Level'),block=people.getByRole('button',{name:'Block',exact:true});
   await level.selectOption('operator');await press('Cancel');await gone();
   assert.equal(await level.inputValue(),'member','Cancel puts the level back');
   await level.selectOption('operator');await press('Appoint');await page.waitForFunction(()=>sent.length===1);

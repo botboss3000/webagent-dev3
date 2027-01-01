@@ -63,7 +63,7 @@ test('the connection can be edited with a level picked, and switching the softwa
       // The real page always has a level picked (Operator by default); it must not lock the form.
       assert.deepEqual(seen.locked, [false, false], `width ${width}: editable with a level picked`);
       assert.deepEqual(seen.emptied, ['', ''], `width ${width}`);
-      assert.match(seen.hint, /Both or neither/, `width ${width}`);
+      assert.match(seen.hint, /both or neither/, `width ${width}`);
       assert.equal(seen.sent.length, 1, `width ${width}`);
       assert.equal(seen.sent[0].connection.kind, 'woocommerce');
       assert.equal(seen.sent[0].client_id, undefined, `width ${width}: no key sent`);

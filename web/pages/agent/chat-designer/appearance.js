@@ -1,5 +1,5 @@
 'use strict';
-// The agent's chat files as the draft makes them: the Chat designer's sample and its message box
+// The agent's chat files as the draft makes them: the Chat Designer's sample and its message box
 // read every chat file through draftFiles, so a waiting edit shows before it is saved.
 
 // The chat file that owns each component (docs/web-chat-config.md).

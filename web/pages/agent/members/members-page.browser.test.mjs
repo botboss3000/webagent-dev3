@@ -1,5 +1,5 @@
-// The Members and access page: Access, People, Levels and limits, Help and chats and, for the owner,
-// the Guest archive, as cards. Setting edits wait for the save pill and go out as one save per kind,
+// The Members & Access page: Access & Limits, Help & Chats, People and, for the owner,
+// the Guest Archive, as cards. Setting edits wait for the save pill and go out as one save per kind,
 // also when the agent changed in another tab; the Visitor level is refused under Registered; people,
 // help requests and archived chats; the built-in private agent. Phone and desktop, dark and light.
 import http from 'node:http';
@@ -10,7 +10,7 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','shared-assets/shell/app.css','components/card/card.css','components/grid/grid.css','components/list/list.css',
  'components/button/button.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css','components/models/save-indicator.css','components/save-pill/save-pill.css',
- 'components/confirm-dialog/confirm-dialog.css','components/popover/popover.css','pages/shared/agents.css','pages/shared/settings-look/settings-look.css','pages/shared/settings-look/records.css'];
+ 'components/confirm-dialog/confirm-dialog.css','components/data-table/data-table.css','components/popover/popover.css','pages/shared/agents.css','pages/shared/settings-look/settings-look.css','pages/shared/settings-look/records.css'];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
@@ -46,8 +46,9 @@ async function mount({owned=false,isPrivate=false}={}){
   }
   if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==embed.revision)refuse();embed.config=structuredClone(body.config);embed.revision++;}return structuredClone(embed);}
   if(url==='/agents/one/capability-ladder'){if(body.expected_revision!==agent.capability_levels.revision)refuse();agent.capability_levels={...structuredClone(body.ladder),revision:body.expected_revision+1};return {capability_levels:agent.capability_levels};}
-  if(url==='/agents/one/members')return {capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[
-   {user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'assigned',revision:4},
+  if(url==='/agents/one/members')return {costs:true,capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[
+   {user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'explicit',revision:4,session_count:2,
+    usage:{input_tokens:12000,output_tokens:500,compute_ms:900,cost_micros:2500000,messages:{day:12,week:30,month:41}}},
    {user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'}]};
   if(url==='/agents/one/shared-sessions')return structuredClone(fixture.list);
   if(url.endsWith('/join')&&method==='POST'){fixture.joins.push(url);return {joined:true};}
@@ -74,22 +75,22 @@ try{
   const save=async()=>{await page.locator('.save-pill-save').click();};
 
   // The cards, in order, under the page title.
-  assert.equal(await page.locator('.look-title').textContent(),'Members and access');
-  assert.deepEqual(await page.locator('section.card > .card-title').allTextContents(),['Access','People','Levels and limits','Help and chats','Guest archive']);
+  assert.equal(await page.locator('.look-title').textContent(),'Members & Access');
+  assert.deepEqual(await page.locator('section.card > .card-title').allTextContents(),['Access & Limits','Help & Chats','People','Guest Archive']);
   await card('People').getByText('2 people. Everyone else with an account is a Member.').waitFor();
-  await card('Help and chats').getByText('1 person is waiting for help. Everyone in a chat sees when you join.').waitFor();
+  await card('Help & Chats').getByText('1 person is waiting for help. Everyone in a chat sees when you join.').waitFor();
   await fits();
 
   // Registered: no link row, and the Visitor level says why it can't be set up.
-  assert.equal(await card('Access').getByText('Share a',{exact:false}).isVisible(),false);
-  await card('Levels and limits').getByText('Visitors can’t use this agent. To set up the Visitor level, change who can use this agent to Visitors.').waitFor();
-  assert.equal(await card('Levels and limits').getByText('20 messages a day').count(),1,'a level row shows its limits');
+  assert.equal(await card('Access & Limits').getByText('Share a',{exact:false}).isVisible(),false);
+  await card('Access & Limits').getByText('Visitors can’t use this agent. To set up the Visitor level, change who can use this agent to Visitors.').waitFor();
+  assert.equal(await card('Access & Limits').getByText('20 messages a day').count(),1,'a level row shows its limits');
 
   // Visitors: the edit waits, the link and the Visitor level appear, Save sends it once even after another tab saved.
-  await card('Access').getByLabel('Who can use this agent').selectOption('visitors');
+  await card('Access & Limits').getByLabel('Who can use this agent').selectOption('visitors');
   assert.deepEqual(await sent(),[],'nothing is sent before Save');
-  await card('Access').getByText('Share a',{exact:false}).first().waitFor();
-  await card('Levels and limits').getByText('New guests per day').waitFor();
+  await card('Access & Limits').getByText('Share a',{exact:false}).first().waitFor();
+  await card('Access & Limits').getByText('New guests per day').waitFor();
   await page.locator('.save-pill.has-changes').waitFor();
   await page.evaluate(()=>{fixture.elsewhere=true;});
   await save();
@@ -97,38 +98,42 @@ try{
   await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
   const puts=(await sent()).filter(one=>one.url==='/models/agents/one/identity');
   assert.equal(puts.at(-1).body.member_access.visitor_access,true);
-  await card('Levels and limits').getByText('4 in the last 24 hours, up to 10 a day, the plan’s limit.').waitFor();
+  await card('Access & Limits').getByText('4 in the last 24 hours, up to 10 a day, the plan’s limit.').waitFor();
 
   // A level's limit: opened, edited, saved into the ladder.
-  await card('Levels and limits').getByRole('button',{name:/^Member/}).click();
+  await card('Access & Limits').getByRole('button',{name:/^Member/}).click();
   const daily=page.getByLabel('Member messages per 24 hours',{exact:true});
   await daily.fill('12');await daily.press('Enter');
   await page.locator('.save-pill.has-changes').waitFor();
   await save();
   await page.waitForFunction(()=>fixture.agent.capability_levels.levels.member.daily_turns===12);
-  await card('Levels and limits').getByText('12 messages a day').waitFor();
+  await card('Access & Limits').getByText('12 messages a day').waitFor();
 
   // Conversation privacy is a draft edit too.
-  await card('Help and chats').getByLabel('Conversation privacy').selectOption('private');
-  await card('Help and chats').getByText('Operators can open a new chat only when its owner asks for help.').waitFor();
+  await card('Help & Chats').getByLabel('Conversation privacy').selectOption('private');
+  await card('Help & Chats').getByText('Operators can open a new chat only when its owner asks for help.').waitFor();
   await save();
   await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');
 
   // A help request: joined, then opened; the reason is plain text.
-  const join=card('Help and chats').getByRole('button',{name:'Join chat with Maria Holm'});
-  assert.match(await card('Help and chats').innerText(),/<b>Refund<\/b>/);
+  const join=card('Help & Chats').getByRole('button',{name:'Join chat with Maria Holm'});
+  assert.match(await card('Help & Chats').innerText(),/<b>Refund<\/b>/);
   await join.click();
   await page.waitForFunction(()=>fixture.joins.length===1);
 
   // People: inactive people show on request; a person opens to their level.
   await card('People').getByRole('button',{name:'Show inactive (1)'}).click();
   await card('People').getByText('gone',{exact:true}).waitFor();
-  await card('People').getByRole('button',{name:/^ann/}).click();
+  const ann=card('People').locator('.datatable-row').filter({hasText:'ann'});
+  assert.deepEqual((await ann.locator('.datatable-cell').allTextContents()).slice(0,7),['ann','Member','41','12 of 12 a day','13K','$2.50','2'],'what a person used, and the limit they reached');
+  assert.equal(await ann.locator('.member-alert').count(),1);
+  await card('People').getByRole('button',{name:'ann',exact:true}).click();
   await card('People').getByRole('button',{name:'Block'}).waitFor();
 
-  // The Guest archive: guest text is never HTML.
-  await card('Guest archive').getByRole('button',{name:/^Opening hours/}).click();
-  await card('Guest archive').getByText('Yes, until six.').waitFor();
+  // The Guest Archive: guest text is never HTML.
+  assert.deepEqual((await card('Guest Archive').locator('.datatable-row').nth(1).locator('.datatable-cell').allTextContents()).slice(0,3),['Opening hours','Guest 7','2']);
+  await card('Guest Archive').getByRole('button',{name:'Opening hours',exact:true}).click();
+  await card('Guest Archive').getByText('Yes, until six.').waitFor();
   assert.equal(await page.locator('.archive-text img').count(),0);
   await fits();
   if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'members-'+where+'.png'),fullPage:true});
@@ -136,12 +141,12 @@ try{
   // Someone else's agent: no archive. The built-in private agent: no choice, no link.
   await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});
   await page.evaluate(mount,{isPrivate:true});
-  await card('Access').getByText('This agent is private: only people added below can use it.').waitFor();
-  assert.equal(await card('Guest archive').count(),0);
+  await card('Access & Limits').getByText('This agent is private: only people added below can use it.').waitFor();
+  assert.equal(await card('Guest Archive').count(),0);
   assert.equal(await page.getByLabel('Who can use this agent').count(),0);
   await fits();
   assert.deepEqual(errors,[],where);
   await context.close();
  }
- console.log('Members and access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, people, Guest archive, private agent, phone and desktop.');
+ console.log('Members & Access: cards in order, draft edits with one Save per kind and a conflict reread, Visitor refusal, levels, privacy, help requests, the tables of people and of archived chats, private agent, phone and desktop.');
 }finally{await browser?.close();server.close();}

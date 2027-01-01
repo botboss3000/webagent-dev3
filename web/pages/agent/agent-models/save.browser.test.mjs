@@ -92,19 +92,24 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'no sideways scroll');
   // Max ceiling: automatic until edited, up to the model's full limit, blank returns to automatic.
   await page.evaluate(async()=>{
-   const {createRowCompaction}=await import('/web/pages/agent/agent-models/compaction.js');
-   for(const catalog of [false,true]){
-    const host=document.createElement('div');host.id=catalog?'ceiling-catalog':'ceiling-agent';document.body.append(host);
-    const row={entry_id:'b1',compaction:null};window[host.id]=row;
-    const model={context_tokens:900000,full_context_tokens:1000000,context_source:'reported',limits:{ceiling_tokens:900000,output_tokens:64000,trigger_tokens:540000}};
-    createRowCompaction({view:()=>({models:{b1:model},draft:{compaction:catalog?{}:{ceiling_tokens:400000}}})},{catalog}).mount(host,row,async()=>{});
-   }
+   const {createCatalogLimits,rowLimit}=await import('/web/pages/agent/agent-models/compaction.js');
+   const model={context_tokens:900000,full_context_tokens:1000000,context_source:'reported',limits:{ceiling_tokens:900000,output_tokens:64000,trigger_tokens:540000}};
+   const draft={view:()=>({models:{b1:model},draft:{compaction:{}}})};
+   const host=document.createElement('div');host.id='ceiling-catalog';document.body.append(host);
+   createCatalogLimits(draft).mount(host,window['ceiling-catalog']={entry_id:'b1',compaction:null},async()=>{});
+   // On an agent the same limit is a column of the models table.
+   const row={entry_id:'b1',compaction:null},limit=()=>rowLimit(draft,row,'ceiling_tokens',async()=>{});
+   const before=limit();await limit().save(950000);const set=limit().current;
+   let refused='';try{await limit().save(1000001);}catch(error){refused=error.message;}
+   const kept=limit().current;await limit().save(undefined);
+   window.agentCeiling={placeholder:before.placeholder,current:before.current,set,refused,kept,row:row.compaction};
   });
-  for(const id of ['ceiling-agent','ceiling-catalog']){
+  assert.deepEqual(await page.evaluate(()=>window.agentCeiling),{placeholder:'900,000 (automatic)',current:null,set:950000,
+   refused:'Enter a whole number from 32,768 to 1,000,000, or leave it blank for automatic.',kept:950000,row:null});
+  for(const id of ['ceiling-catalog']){
    const line=page.locator('#'+id+' .ct-line',{hasText:'Max ceiling:'});
    const set=async value=>{await line.locator('.ct-v').click();await line.locator('.ct-field').fill(value);await line.locator('.ct-field').press('Enter');await line.locator('.ct-v').waitFor();};
    assert.match(await line.textContent(),/900,000 \(automatic, 10% below 1,000,000\)/);
-   assert.equal((await line.textContent()).includes('agent ceiling 400,000 applies'),id==='ceiling-agent','a lower agent ceiling is named');
    await set('950,000');
    assert.match(await line.textContent(),/950,000 \(set here\)/);
    assert.deepEqual(await page.evaluate(id=>window[id].compaction,id),{ceiling_tokens:950000});
@@ -139,7 +144,7 @@ try{
   });
   assert.deepEqual(dense.open,[],'4 bytes per token fits');
   assert.equal(dense.dense.length,1);
-  assert.match(dense.dense[0],/can take 104,576 tokens on this model, and one request holds 98,000/);
+  assert.match(dense.dense[0],/can take 104,576 tokens, and one request holds 98,000/);
   assert.match(await page.locator('#dense-2').innerText(),/Sets Output to 23k/i,'Resolve offers a lower output reservation');
   if(process.env.SHOTS)await page.locator('#dense-2').screenshot({path:process.env.SHOTS+'/dense-'+(touch?'phone':'desktop')+'.png'});
   await page.locator('#dense-2').getByRole('button',{name:'Resolve'}).click();

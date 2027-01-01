@@ -144,13 +144,13 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
     if (!models().includes(id)) return [];
     const L = limits(id), out = [];
     const floor = L.tail + agent('summary_tokens');
-    if (L.trigger <= floor) out.push(`The summary trigger (${fmt(L.trigger)}) must be above the verbatim tail plus the summary allowance (${fmt(floor)}).`);
+    if (L.trigger <= floor) out.push(`The summary trigger (${fmt(L.trigger)}) must be above the tail plus the summary allowance (${fmt(floor)}).`);
     else if (L.trigger > L.fold) out.push(`The summary trigger (${fmt(L.trigger)}) must not be above ${fmt(L.fold)}, where the run stops to fold.`);
     const needed = fixed() + floor + reserve() + L.output;
     const filled = fixed() + L.merge + L.tail + agent('min_fold_tokens');
-    if (L.trigger > floor && L.trigger <= L.fold && filled > L.trigger) out.push(`Instructions, skills and tools (${fmt(fixed())}), the merge threshold (${fmt(L.merge)}), the verbatim tail (${fmt(L.tail)}) and the minimum fold (${fmt(agent('min_fold_tokens'))}) need ${fmt(filled)} tokens, more than its summary trigger of ${fmt(L.trigger)}. Lower the tail or the merge threshold, or raise ${L.ownTrigger ? 'the trigger set in this model’s own row' : 'the trigger'}.`);
-    if (needed > L.ceiling) out.push(`Instructions, skills and tools (${fmt(fixed())}) plus the verbatim tail, summary allowance, summary reserve and output reservation need ${fmt(needed)} tokens, more than its ${fmt(L.ceiling)}-token ceiling.`);
-    else if (keptTokens(id) >= L.input) out.push(`Instructions, skills and tools plus the summary reserve can take ${fmt(keptTokens(id))} tokens on this model, and one request holds ${fmt(L.input)}, so a chat could stop with an error. Lower the output reservation, raise the ceiling if it is below the model’s own limit, or turn off abilities the agent does not need.`);
+    if (L.trigger > floor && L.trigger <= L.fold && filled > L.trigger) out.push(`Instructions, tools, merge threshold, tail and minimum fold need ${fmt(filled)} tokens, more than its summary trigger of ${fmt(L.trigger)}. Lower the tail or the merge threshold, or raise ${L.ownTrigger ? 'this model’s own trigger' : 'the trigger'}.`);
+    if (needed > L.ceiling) out.push(`Instructions, tools, tail, summaries and the output reservation need ${fmt(needed)} tokens, more than its ${fmt(L.ceiling)}-token ceiling.`);
+    else if (keptTokens(id) >= L.input) out.push(`Instructions, tools and summaries can take ${fmt(keptTokens(id))} tokens, and one request holds ${fmt(L.input)}. Lower the output reservation, raise the ceiling or turn off abilities.`);
     return out;
   }
   /** By how many tokens the models miss those checks, all together. A trigger past the fold point is not counted:
@@ -296,10 +296,10 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
       tip: 'Room kept on every call for the model’s reply.',
       at: (S) => [S.trigger, S.trigger + S.out]},
     {key: 'margin', cls: 'is-margin', label: 'Safety margin', panel: null,
-      tip: `A fixed safety margin of ${100 - FOLD_PERCENT}% of the room for input, in case the token estimate runs low; it can’t be changed.`,
+      tip: `A fixed ${100 - FOLD_PERCENT}% kept free in case the token estimate runs low.`,
       at: (S) => [S.trigger + S.out, S.trigger + S.out + S.margin]},
     {key: 'room', cls: 'is-room', label: 'Room to grow', panel: 'ceiling',
-      tip: 'Room the conversation can still grow into while the background summary is written; the run stops to fold when it runs out.',
+      tip: 'Room to keep working while the summary is written. When it runs out, the run stops to fold.',
       at: (S) => [S.trigger + S.out + S.margin, 100]},
   ];
 
@@ -340,7 +340,9 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
       else { dragging = false; flush(); }
       drag = null;
     };
-    mk.addEventListener('pointerup', end); mk.addEventListener('pointercancel', end);
+    mk.addEventListener('pointerup', end);
+    // A finger that moved up or down scrolled the page: the marker stays as it was.
+    mk.addEventListener('pointercancel', () => { if (drag?.moved) end(); drag = null; });
     mk.addEventListener('keydown', (e) => {
       const step = (e.shiftKey ? 5 : 1) * (def.flip ? -1 : 1);
       if (!disabled && (e.key === 'ArrowRight' || e.key === 'ArrowUp')) { e.preventDefault(); def.nudge(step); }
@@ -467,15 +469,15 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
   function exceptions(id) {
     if (!models().includes(id)) return [];
     const L = limits(id), out = [];
-    if (L.inputHeld) out.push(`It accepts requests of at most ${fmt(L.input)} tokens, so when it runs the ceiling drops to ${fmt(L.ceiling)} (that plus the output reservation) and every share is taken of that.`);
-    else if (L.ceilingReduced) out.push(`Its limit is ${fmt(L.window)} tokens, so when it runs the ceiling drops to ${fmt(L.ceiling)} and every share is taken of that.`);
-    if (L.triggerLowered) out.push(`${agent('trigger_percent')}% of its ceiling (${fmt(L.triggerShare)}) is past its fold point, so its summary starts at ${fmt(L.fold)}.`);
+    if (L.inputHeld) out.push(`It takes at most ${fmt(L.input)} tokens per request, so its ceiling is ${fmt(L.ceiling)}.`);
+    else if (L.ceilingReduced) out.push(`Its limit is ${fmt(L.window)} tokens, so its ceiling is ${fmt(L.ceiling)}.`);
+    if (L.triggerLowered) out.push(`${agent('trigger_percent')}% of its ceiling is past its fold point, so its summary starts at ${fmt(L.fold)}.`);
     if (L.outputReduced) out.push(`It writes at most ${fmt(L.output)} tokens, so its output reservation is ${fmt(L.output)}.`);
     return out;
   }
 
   // ---- Fields ----
-  const limitNote = (k) => ` It can go up to ${shareMax(k)}% here, so that it fits under the summary trigger with the instructions, the ${k === 'tail' ? 'summary blocks' : 'verbatim tail'} and a minimum fold.`;
+  const limitNote = (k) => ` Up to ${shareMax(k)}% fits here.`;
   function fieldTop(label, scope = 'All models') {
     const top = h('div', 'mcs-f-top');
     top.append(h('span', 'mcs-f-label', label), h('span', 'mcs-scope', scope));
@@ -614,7 +616,7 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
     const field = (key, label, hint) => toggleField({label, hint, get: () => keep()[key], set: (v) => setKeep(key, v), drafted: () => !same(keep()[key], publishedKeep()[key])});
     const whileOn = (f) => { f.el.classList.add('is-sub'); return {el: f.el, sync() { f.el.hidden = !keep().enabled; f.sync(); }}; };
     return [
-      field('enabled', 'Keep-alive (experimental)', 'Shortly before a model’s cache timeout, resends the last request with a one-word question so the provider keeps its prompt cache warm. Each ping is a small extra model call.'),
+      field('enabled', 'Keep-alive (experimental)', 'Keeps the provider’s prompt cache warm with a tiny request before it times out. Each one is a small extra model call.'),
       ...[numberField({label: 'Stop after', unit: 'min', min: 1, max: 240, hint: 'Stop pinging this long after the session’s last real model call.',
         get: () => keep().limit_minutes, set: (v) => setKeep('limit_minutes', v), drafted: () => !same(keep().limit_minutes, publishedKeep().limit_minutes)}),
       field('completed', 'While completed', 'The last run finished normally.'),
@@ -626,7 +628,7 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
 
   const PANELS = {
     fixed: {title: 'Instructions, skills and tools', color: 'var(--mcs-fixed)',
-      hint: 'Sent on every call ahead of the history (estimated). Compaction never folds them; trim them on Abilities.',
+      hint: 'Sent on every call and never folded. Trim them on Abilities.',
       readout: (S) => {
         const need = (l) => fixed() + l.tail + agent('summary_tokens') + reserve() + l.output;
         return [`<b>${fmt(fixed())}</b> tokens, <b>${pct(S.fixed)}</b> of the ceiling. With the verbatim tail, summary allowance, summary reserve and output reservation each model needs:`,
@@ -634,46 +636,46 @@ export function mountCompactionCard(host, draft, {canManage, onExceptions = null
       },
       fields: () => []},
     merge: {title: 'Summary blocks', color: 'var(--mcs-summary)',
-      hint: 'Each fold adds a summary block. Past the merge threshold the oldest blocks merge into one, keeping the newest two.',
+      hint: 'Each fold adds a block. Past the merge threshold the oldest merge into one, keeping the newest two.',
       readout: (S) => [`Summary blocks merge past <b>${pct(S.merge)}</b> of the ceiling, or ${fmt(agent('merge_floor_tokens'))} tokens if that comes to less:`,
         perModel((L) => fmt(L.merge) + (L.mergeRaw < agent('merge_floor_tokens') ? ' (minimum)' : ''))],
       fields: () => [
         shareField({label: 'Total summary allowance', pctKey: 'merge_percent', tokensKey: 'merge_floor_tokens', pctMin: 1, pctMax: () => shareMax('merge'), fallbackLabel: 'Fallback',
-          hint: () => `Summary blocks add up to ${agent('merge_percent')}% of the ceiling. On smaller ceilings, the summary blocks add up to ${fmt(agent('merge_floor_tokens'))} tokens. At this point, older blocks get merged and the latest 2 blocks remain unchanged.${limitNote('merge')}`}),
+          hint: () => `Older blocks merge past ${agent('merge_percent')}% of the ceiling, or ${fmt(agent('merge_floor_tokens'))} tokens on smaller ceilings.${limitNote('merge')}`}),
         targetField({label: 'Individual summary block', targetKey: 'summary_tokens', maxKey: 'max_summary_tokens', min: 512, maxLimit: 20000, maxLabel: 'Maximum',
-          hint: () => `Each summary targets ${fmt(agent('summary_tokens'))} tokens. Summaries over ${fmt(agent('max_summary_tokens'))} tokens get rejected and retried.`}),
+          hint: () => `Each summary aims for ${fmt(agent('summary_tokens'))} tokens. Over ${fmt(agent('max_summary_tokens'))}, it is written again.`}),
       ]},
     conversation: {title: 'Conversation history', color: 'var(--mcs-bg)',
-      hint: 'When older conversation is summarized while the agent keeps working, and how much stays word for word.',
+      hint: 'When older conversation is summarized, and how much stays word for word.',
       readout: (S) => [`The summary starts at <b>${pct(S.trigger)}</b> of the ceiling; the run stops to fold at <b>${pct(S.fold)}</b>:`,
         perModel((L) => fmt(L.trigger) + (L.ownTrigger ? ' (own)' : L.triggerLowered ? ' (fold point)' : '')),
         `Each fold keeps <b>${pct(S.tail)}</b> word for word:`,
         perModel((L) => fmt(L.tail) + (L.tailRaw < agent('tail_floor_tokens') ? ' (fallback)' : ''))],
       fields: () => [
-        agentNum('trigger_percent', 'Summary trigger', 'Share of each model’s ceiling at which a background summary starts. On a smaller model, where that lands past its fold point (its limit minus the output reservation and the 2% margin), the summary starts at the fold point instead. A model’s own trigger in its row overrides it.', '%', 10, 95,
+        agentNum('trigger_percent', 'Summary trigger', 'Share of the ceiling at which a background summary starts. A model’s own trigger in its row overrides it.', '%', 10, 95,
           {minNow: triggerMin, maxNow: () => Math.max(10, Math.floor(shares().fold))}),
-        agentNum('min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused. The same room is kept free under the summary trigger, so every summary has enough to fold.', 'tokens', 1, 10000000, {sliderMin: 1000, sliderMax: 100000, log: true}),
+        agentNum('min_fold_tokens', 'Minimum fold', '/compact and task folds leave less history than this alone. The same room stays free under the summary trigger.', 'tokens', 1, 10000000, {sliderMin: 1000, sliderMax: 100000, log: true}),
         shareField({label: 'Verbatim tail', pctKey: 'tail_percent', tokensKey: 'tail_floor_tokens', pctMin: 1, pctMax: () => shareMax('tail'), fallbackLabel: 'Fallback',
-          hint: () => `Each fold keeps the latest ${agent('tail_percent')}% of the ceiling word for word. On smaller ceilings, it keeps the latest ${fmt(agent('tail_floor_tokens'))} tokens. Everything older is summarized, cut at a whole turn.${limitNote('tail')}`}),
-        toggleField({label: 'Fold when the cache is lost', hint: 'After a resume past the cache timeout, a model change, or a fork or undo, the Compaction model summarizes everything before the verbatim tail. Off: only above the trigger.',
+          hint: () => `The latest ${agent('tail_percent')}% of the ceiling, or ${fmt(agent('tail_floor_tokens'))} tokens on smaller ceilings, stays word for word.${limitNote('tail')}`}),
+        toggleField({label: 'Fold when the cache is lost', hint: 'Summarizes older conversation when the prompt cache is gone, for example after a model change. Off: only above the trigger.',
           get: () => local.fold_when_cache_lost !== false, set: (v) => setAgent('fold_when_cache_lost', v ? undefined : false),
           drafted: () => (local.fold_when_cache_lost !== false) !== (publishedC().fold_when_cache_lost !== false)}),
         ...keepFields(),
       ]},
     output: {title: 'Output reservation', color: 'var(--mcs-out)',
-      hint: 'Room kept for the reply inside the ceiling, for every model; each call asks the provider for at most this much.',
+      hint: 'Room kept for the reply on every call, inside the ceiling.',
       readout: (S) => [`<b>${fmt(S.O)}</b> tokens (${pct(S.out)} of the ceiling) are kept for the reply. A model with a lower maximum output keeps its maximum:`,
         perModel((L) => fmt(L.output) + (L.outputReduced ? ' (model max)' : ''))],
       fields: () => [
-        agentNum('output_tokens', 'Output reservation', 'Tokens kept for the reply on every model, held at a model’s maximum output when that is lower.', 'tokens', 1024, 1000000,
+        agentNum('output_tokens', 'Output reservation', 'Kept for the reply on every model, up to what the model can write.', 'tokens', 1024, 1000000,
           {sliderMin: 1024, sliderMax: () => Math.max(2048, ceilingAll() - 16384), log: true, maxNow: () => Math.max(1024, ceilingAll() - 16384)}),
       ]},
     ceiling: {title: 'Token ceiling', color: 'var(--fg-1)',
-      hint: 'The most one call may hold, request and reply together, for every model. The bar ends here.',
+      hint: 'The most one call may hold, request and reply together.',
       readout: (S) => [`Ceiling <b>${fmt(S.C)}</b> tokens. A model whose own limit is lower runs with its limit:`,
         perModel((L) => fmt(L.ceiling) + (L.ceilingReduced ? ' (model limit)' : ''))],
       fields: () => [
-        agentNum('ceiling_tokens', 'Token ceiling', 'The most one call may hold on any model of this agent. A model with a lower limit uses its limit.', 'tokens', 32768, 10000000,
+        agentNum('ceiling_tokens', 'Token ceiling', 'The same for every model. A model with a lower limit uses its own.', 'tokens', 32768, 10000000,
           {sliderMin: 50000, sliderMax: () => Math.max(2000000, ...models().map((id) => info(id).context_tokens || 0)), log: true}),
       ]},
   };

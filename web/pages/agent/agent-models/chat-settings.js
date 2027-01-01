@@ -1,5 +1,5 @@
 'use strict';
-// The few chat settings Modes and Models edits in the agent's own chat configuration
+// The few chat settings Modes & Models edits in the agent's own chat configuration
 // (/agents/<id>/chat-config/chat): whether people confirm Auto, the agent's own default mode
 // and the attachment limits. Edits wait for the page's save pill and go in one PATCH.
 import {getAt, setAt} from '../../../components/appearance/appearance-model.js';

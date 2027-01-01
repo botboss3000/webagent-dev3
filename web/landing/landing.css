@@ -1969,7 +1969,7 @@ body.rm .mw{height:650px}
 .co.on{opacity:1;visibility:visible;transform:translate(-50%,-50%);transition:opacity .25s,transform .35s cubic-bezier(.3,1.4,.5,1)}
 .co i{width:34px;height:34px;border-radius:50%;border:4px solid #ffe1ec;border-top-color:#ff3d7f;animation:spin .9s linear infinite}
 .co b{font-size:17px;line-height:1.3}.co small{font-size:12.5px;opacity:.7}
-/* ---------- admin: Permissions and Modes and Models ---------- */
+/* ---------- admin: Permissions and Modes & Models ---------- */
 .mt{display:flex;gap:4px;margin-right:auto;margin-left:12px;border-bottom:1px solid var(--line)}
 .mt button{border:0;background:none;color:inherit;font:600 14px/1 Inter,sans-serif;padding:0 12px;min-height:40px;border-bottom:2.5px solid transparent;opacity:.65;cursor:pointer}
 .mt button[aria-pressed=true]{opacity:1;border-color:var(--brand)}

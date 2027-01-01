@@ -215,25 +215,6 @@ body {
 }
 @keyframes agents-spin { to { transform: rotate(360deg); } }
 
-/* ── Tool rows (shared, in ability cards) ── */
-/* The old agent-card "Tools tab" was retired: guardrails/execution moved to the
-   Config tab and per-tool exposure now lives in the Abilities cards, so its
-   `.agents-tool-*` styles were removed. `.agents-tool-always-on` survives because
-   the shared tool rows built by legacy shared/js/dom-utils.js (buildToolRow) still use
-   it for the "always on" pill. */
-.agents-tool-always-on {
-  font-size: 10px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: var(--border-soft);
-  color: var(--fg-3);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-/* Tool "always on" pill (shared, in ability cards) */
-body.light-mode .agents-tool-always-on               { background: var(--bg-tint); color: var(--fg-2); }
-
 /* The abilities-tab content. */
 .conn-tab-content { padding: 5px; }
 
@@ -385,7 +366,7 @@ body.light-mode .agents-tool-always-on               { background: var(--bg-tint
    needle's tip is measured against — so the crosshair marks the area the locator
    actually reads, not just the drawn disc. */
 .agent-context-composition-primary:has(.agent-context-composition-chart:not(.is-loading):not(.is-empty)) { cursor: crosshair; }
-.agent-context-composition-chart { touch-action: none; outline: none; }
+.agent-context-composition-chart { touch-action: pan-y; outline: none; }
 .agent-context-composition-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .agent-context-composition-node {
   position: absolute;

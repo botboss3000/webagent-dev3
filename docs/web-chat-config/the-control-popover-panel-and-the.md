@@ -52,7 +52,7 @@ size** (`web/pages/agent/embedding/widget-layout.js`): floating window or side p
 They wait for that page's save pill. They are not part of a look: a chat style picked in the
 designer leaves them as they are (`withWidgetLayout` in `chat-designer/arrangement.js`). The few
 behaviour values an agent page edits in its `chat` overlay (confirm Auto, its own default mode,
-attachment limits) are on Modes and Models (Chat modes card) and Abilities (Tool settings and runtime card), through
+attachment limits) are on Modes & Models (Chat modes card) and Abilities (Tool Settings & Runtime card), through
 `web/pages/agent/agent-models/chat-settings.js`.
 
 The Chat options row **Browser** (`web/chat/controls/browser/`, listed in `chat-footer.json`'s

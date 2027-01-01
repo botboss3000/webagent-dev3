@@ -52,7 +52,7 @@ let browser;try{
    await new Promise(r=>setTimeout(r,300));
    return [...document.querySelectorAll('.storage-panel-use')].map(row=>[row.querySelector('dt').firstChild.textContent,row.querySelector('dd').textContent,row.querySelector('dt .storage-panel-help')?.textContent||'']);
   },MIB);
-  assert.deepEqual(rows,[['Chats and history','2 MB',''],['Guest archive','1 MB',"Your agents' guests' chats. Delete them on the agent's Guest archive page."]]);
+  assert.deepEqual(rows,[['Chats and history','2 MB',''],['Guest Archive','1 MB',"Your agents' guests' chats. Delete them on the agent's Guest Archive page."]]);
   assert.deepEqual(errors,[]);
   await page.close();
  }

@@ -1,4 +1,4 @@
-/* Performance tracker page. Theme-safe: design-system variables only. */
+/* Performance Tracker page. Theme-safe: design-system variables only. */
 .pt-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .pt-window { flex: 0 1 200px; min-width: 0; }
 .pt-section { margin: 16px 0; min-width: 0; }

@@ -1,5 +1,4 @@
 // Remote sites belong to the signed-in user; credentials never come back from the API.
-import { brand } from '../../../shared-assets/brand/brand.js';
 import { createConfigList, createTextRow, createToggleRow, createConfigForm } from '../../../components/config-rows/config-rows.js';
 const node = (tag, text = '') => { const el = document.createElement(tag); el.textContent = text; return el; };
 const fields = [
@@ -12,7 +11,7 @@ const fields = [
 /** What the ability's Remote sites row opens to: each site's settings, and a form for a new one. */
 export function buildSourceControlControls({ data, request, scope, enabled, status, rerender }) {
   const content = node('div'); content.className = 'ab-help';
-  content.append(node('p', `Remote sites use GitHub for source and Cloudflare for builds and previews. Nothing is cloned or built on ${brand.name}. Connections belong to your user; credentials use the private vault panel. Live provider testing remains pending until configured.`));
+  content.append(node('p', 'GitHub holds the source; Cloudflare builds and previews it. Connections are yours, and keys go in a private form.'));
   if (!data || data.load_failed) { content.append(node('p', 'Remote site connections are unavailable. Reload to retry.')); return content; }
   const sites = data.sites || [];
   const add = site => {
@@ -48,7 +47,7 @@ export function buildSourceControlControls({ data, request, scope, enabled, stat
       key === 'build_command' || site?.runtime?.provisioned === true);
     if (site) {
       for (const entry of site.credential_requests || []) list.append(node('p', 'Vault key: ' + entry.name + ' · ' + entry.origin));
-      list.append(node('p', 'Ask the agent to call request_credential for the keys above. Enter tokens only in the private credential panel. The agent receives saved status, never values.'));
+      list.append(node('p', 'Ask the agent for the private form and enter these keys only there. It never sees their values.'));
     }
     rows.push([createToggleRow(list, { title: 'Revoke connection', value: !!site?.revoked, disabled: !enabled,
       key: 'revoked', form }), !enabled]);
@@ -57,6 +56,6 @@ export function buildSourceControlControls({ data, request, scope, enabled, stat
   };
   for (const site of sites) add(site);
   if (sites.length < 32) add(null);
-  content.append(node('p', `One-time setup: authorize the Cloudflare GitHub App for the repository and configure a Cloudflare build token. GitHub tokens need repository Contents access; creating repositories needs additional account permission. Cloudflare tokens need the selected account’s Workers and Workers CI permissions. Public previews may remain reachable until Cloudflare deletion propagates; ${brand.name} verifies cleanup.`));
+  content.append(node('p', 'Once: authorize the Cloudflare GitHub App for the repository and add a Cloudflare build token. A deleted public preview can stay reachable for a while.'));
   return content;
 }

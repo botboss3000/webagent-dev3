@@ -6,7 +6,7 @@ import { mountSettingsPage } from '../../../components/config-rows/settings-page
 
 const SHARED = '../../../components/';
 
-export const meta = { title: 'All settings', legacyIds: ['tab-app', 'app-all-settings-page'] };
+export const meta = { title: 'All Settings', legacyIds: ['tab-app', 'app-all-settings-page'] };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {

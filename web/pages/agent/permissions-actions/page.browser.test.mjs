@@ -48,7 +48,7 @@ try {
         return {};
       };
       await renderPermissionsActions(host, request, {agentId: 'a1'});
-      const connect = () => [...host.querySelectorAll('.card-title')].some((title) => title.textContent === 'Connect your assistant');
+      const connect = () => [...host.querySelectorAll('.card-title')].some((title) => title.textContent === 'Connect Your Assistant');
       for (let tries = 0; tries < 50 && !(connect() && host.querySelector('.record-card .mode-row') && host.querySelector('.figure-value')); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
       const cards = [...host.querySelectorAll('.card-title')].map((title) => title.textContent);
       const approval = host.querySelector('.record-card .mode-row');
@@ -64,7 +64,7 @@ try {
       return {cards, open: approval.classList.contains('expanded'), before, after, sent,
         figure: host.querySelector('.figure-row .figure-value')?.textContent, wide: document.documentElement.scrollWidth <= innerWidth};
     });
-    assert.deepEqual(result.cards.filter((title) => title !== 'Permissions & Actions'), ['Connect your assistant', 'Saved approvals', 'Actions', 'Tool use']);
+    assert.deepEqual(result.cards.filter((title) => title !== 'Permissions & Actions'), ['Connect Your Assistant', 'Saved Approvals', 'Actions', 'Tool Use']);
     assert.equal(result.open, true, 'a lapsed approval opens');
     assert.deepEqual([result.before, result.after], [true, false]);
     assert.deepEqual(result.sent, [{url: '/agents/a1/saved-approvals/e1', body: {expected_revision: 4, action: 'change', match: 'any', reach: 'chat'}}]);

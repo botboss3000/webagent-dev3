@@ -115,3 +115,21 @@ test('left edge still opens sideways, and a corner start goes the way the finger
   swipe([[10, 834], [40, 833], [90, 832], [150, 831]]);
   assert.equal(left.state.opened, 2);
 });
+
+test('an open left drawer with a list above: a swipe in from the edge goes back once, elsewhere it does not', () => {
+  const panel = { offsetHeight: 800, offsetWidth: 280, style: {} };
+  const state = { back: 0, closed: 0, can: true };
+  const remove = addDrawer({ side: 'left', panel, close: () => { state.closed += 1; }, canBack: () => state.can, back: () => { state.back += 1; } });
+  const right = (from, to) => { const out = []; for (let x = from; x <= to; x += 10) out.push([x, 300]); return out; };
+  swipe(right(5, 200));
+  assert.deepEqual([state.back, state.closed, panel.style.transform], [1, 0, undefined], 'the drawer itself stays put');
+  swipe(right(5, 40));
+  swipe(right(120, 260));
+  swipe(path(10, 300, 500, 10));
+  state.can = false;
+  swipe(right(5, 200));
+  assert.equal(state.back, 1, 'too short, not from the edge, up and down, or nothing above');
+  swipe(right(5, 200).reverse());
+  assert.equal(state.closed, 1, 'a swipe toward the edge still closes it');
+  remove();
+});

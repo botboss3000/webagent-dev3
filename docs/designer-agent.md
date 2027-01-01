@@ -83,7 +83,7 @@ carrying the retired `agent_id` reads as before, its value ignored.
   over a change made later, its model included.
 - It cannot be registered, removed, archived, deleted or stopped through the agent routes (`built_in`), and its
   access cannot be opened: it is private by its id (`membership::private`), so nobody joins it by signing in or as a
-  visitor whatever is stored, saving Visitors or the share link is refused, and Members and access says so.
+  visitor whatever is stored, saving Visitors or the share link is refused, and Members & Access says so.
 - Who may use it: a person who manages the designed agent gets their own hidden chat. They are let in at the
   Designer's **Member** level (its limits and tools; `designer_member_access`) when all hold, read from the records at
   each decision and never from the run: the chat is hidden, it is a chat of `shared_designer`, its owner is the
@@ -122,7 +122,7 @@ the administrator included, cannot read the session.
   `crates/modules/models/host/harness_bridge.rs`, docs/recovery-policy.md). The Designer-only rule that kept these
   chats off acknowledged routes was removed by user decision on 2026-12-26.
 - **One mode per task.** `task` is `element` (also when left out) or `picture`; anything else is refused. The session
-  starts in the Designer's mode of that name, set on the agent's Modes and Models page (Chat modes card: its
+  starts in the Designer's mode of that name, set on the agent's Modes & Models page (Chat modes card: its
   instructions and its model; blank is the default; the instructions also show under Abilities → Prompts). Without that mode it uses the agent's default one, and the server logs it. A mode
   brings no tools, permissions or limits of its own. The agent cannot change it, and message admission does not put
   it back to the default for people who may not choose modes, as it does in other chats.
@@ -250,7 +250,7 @@ also raises no notification, push, unread count or sound: `stage_notification` a
 
 The setup it is made with; an administrator may change it afterwards (except opening its access):
 
-- **Access** (Members and access): private by its id, share link off, conversations private. Its
+- **Access** (Members & Access): private by its id, share link off, conversations private. Its
   only member is its owner. Who may use it from the Chat designer is checked by `live_access` (docs above).
 - **Refusals**: a session request refused for being off, a guest, not managing the designed agent, or not being let
   in logs which check refused (`Designer session refused`, `check=…`), never who asked or what they wrote. Reading the

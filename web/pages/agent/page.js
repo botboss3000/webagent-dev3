@@ -1,10 +1,11 @@
 // One agent's page at /agent/<name>/<page> (the shell's route #/agents/<id>/<page>): the sidebar lists the agent's pages (catalog.json); the
-// shell header shows the agent's name and the selected page fills the content area. An address
+// shell header shows the agent's name and the page's ("Garden planner > Abilities") and the selected page fills the content area. An address
 // with no page, or one this viewer may not open, goes to the agent's landing page (its Dashboard).
 // Operator pages ("operator": true) show only to the agent's managers; the server refuses everyone
 // else as well.
 
 import { api } from '../../shell/api.js';
+import { showPageName } from '../../content/content.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { agentPageAllowed, landingPage, loadAgentPages } from './catalog.js';
 import { renderDashboard } from './dashboard/page.js';
@@ -49,13 +50,12 @@ const VIEWS = {
 
 // The table the Models page mounts keeps listeners; it is destroyed when another page opens.
 let mounted = null;
-// The agent whose name the header shows; a rename on its Dashboard updates it there.
-let named = '';
+// The agent and page the header names; a rename on the agent's Dashboard updates it there.
+let named = { id: '', page: '' };
 
 window.addEventListener('v3:agent-identity-changed', (event) => {
   const next = event.detail?.agent;
-  const title = document.getElementById('page-title');
-  if (next?.name && next.id === named && title && document.querySelector('.agent-page')) title.textContent = next.name;
+  if (next?.name && next.id === named.id && document.querySelector('.agent-page')) showPageName(named.page, next.name);
 });
 
 export function render(host, ctx) {
@@ -77,9 +77,8 @@ async function show(host, ctx) {
   if (requested === 'sessions') { window.location.replace('#/sessions'); return; }
   const address = new URL(window.location.href);
   const agent = (ctx.agents || []).find((item) => item.id === agentId);
-  const title = document.getElementById('page-title');
-  named = agentId;
-  if (title && agent?.name) title.textContent = agent.name;
+  named = { id: agentId, page: '' };
+  if (agent?.name) showPageName('', agent.name);
   const allowed = (page) => VIEWS[page.id] && agentPageAllowed(page, agent);
 
   // The old pages' CSS expects #tab-agents > #agents-detail-panel around the page body.
@@ -120,6 +119,8 @@ async function show(host, ctx) {
     window.location.replace(address.href);
     return;
   }
+  named.page = selected.title;
+  showPageName(selected.title, agent?.name);
   // The browser takes the whole content area; the shell takes this off again at the next page.
   if (selected.id === 'browser' && frame.isConnected) document.body.classList.add('page-wide');
   const body = document.createElement('section');

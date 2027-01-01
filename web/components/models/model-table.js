@@ -18,6 +18,8 @@ import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { motion, unfold } from '../motion/motion.js';
 import { fitDataTable } from '../data-table/data-table.js';
+import { arrangeCells, columnOrder, moveColumns } from '../data-table/column-order.js';
+import { createModelCells } from './model-columns.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 import { createSelectRow } from '../config-rows/config-rows.js';
 import { createSwitch } from '../config-controls/config-controls.js';
@@ -99,6 +101,10 @@ function esc(s) {
   ));
 }
 const isBridgeRow = p => String(p?.provider || '').endsWith('_bridge');
+const CAPABILITY_NAMES = [
+  ['Decision', p => !!p.decision_capable], ['Text', p => p.text_capable !== false], ['Vision', p => !!p.vision_capable],
+  ['Image', p => !!p.image_capable], ['Voice', p => !!p.voice_capable], ['Video', p => !!p.video_capable],
+];
 function makeCheck() {
   const el = document.createElement('span');
   el.className = 'agents-autosave-check';
@@ -554,11 +560,54 @@ export function mountModelTable(host, opts = {}) {
   const saved = document.createElement('div');
   saved.className = 'list ac-model-config ac-model-saved-list';
   savedCard.appendChild(saved);
-  // MODEL-DETAIL-COLUMNS: opts.detailColumns [{key, label, title, width, value(p, info, ctx)}]
-  // adds a column per model detail (context, ceiling, effort...) between Usage and More. The shared
-  // data table (web/components/data-table) lays them out: side by side where there is room, and
-  // otherwise scrolling between Model and More, which stay in place.
-  const detailCols = Array.isArray(opts.detailColumns) ? opts.detailColumns.filter(col => col && col.key) : [];
+  // MODEL-DETAIL-COLUMNS: opts.detailColumns lists the columns after Usage, each the key of one of the
+  // table's own (model-columns.js: 'effort', 'backup', 'leave'...) or a page's {key, label, title, width,
+  // value(p, info), edit?(p, save)}, where edit says how pressing the value changes it. Such a table has no
+  // details to open: pressing a name renames the model, and pressing its usage shows only that model in
+  // the chart above. opts.editable: false makes every cell plain text. The shared data table
+  // (web/components/data-table) lays the columns out: side by side where there is room, and otherwise
+  // scrolling between Model and More, which stay in place. Their headers are dragged to change the order,
+  // which this browser keeps under opts.columnsId.
+  const cells = Array.isArray(opts.detailColumns) ? createModelCells({
+    editable: opts.editable !== false,
+    saved: SAVED,
+    refresh: () => refreshColumns(),
+    opened: close => { closeRolesPopover = close; },
+    nameOf: p => rowDisplayName(p),
+    modelOf: p => modelNameOf(p),
+    efforts: p => modelEfforts(S.presets?.[p.provider], p.model),
+    saveEffort: (p, level, line) => saveRowEffort(p, level, line),
+    trackEffort: (p, control) => trackRowEffort(p, control),
+    backupsOf: p => (p.aliases || []).filter(id => S.providers.some(row => String(row.entry_id) === id)),
+    backupEditor: (p, changed) => aliasEditor(p, 'aliases', changed),
+    startsNewAgents: p => S.defaultEntryId !== '' && S.defaultEntryId === String(p.entry_id || ''),
+    newAgentsBox: (p, line) => {
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.className = 'ac-model-default-check'; box.dataset.entryId = String(p.entry_id || '');
+      box.checked = S.defaultEntryId !== '' && S.defaultEntryId === box.dataset.entryId;
+      box.setAttribute('aria-label', 'New agents start on ' + rowDisplayName(p));
+      wireDefaultCheck(p, box, line);
+      return box;
+    },
+    canResume: p => !!p.entry_id && isBridgeRow(p) && !!p.own_entry,
+    resumeSwitch: p => usageResumeSwitch(p),
+    leave: (p, onFail) => removeSavedRow(p, onFail),
+    canDelete: p => typeof adapter.deleteMyModel === 'function' && !!p.own_entry && !!p.entry_id,
+    remove: p => deleteOwnModel(p),
+    providerOf: p => rowProviderName(p),
+    showsProvider: p => showsProviderDetails(p),
+    providerHtml: p => providerDetailsHtml(p),
+    accountOf: p => p.credential_email || '',
+    runsOn: p => (isBridgeRow(p) && !isCatalogRow(p) ? bridgeRouteText(p).text : ''),
+    runsOnWarning: p => (isBridgeRow(p) && !isCatalogRow(p) ? routeWarningBadge(bridgeRouteText(p).route) : null),
+    abilitiesOf: p => CAPABILITY_NAMES.filter(([, on]) => on(p)).map(([name]) => name),
+    priceOf: (p, info) => {
+      if (!isCatalogRow(p)) return [fmtPrice(numericCost(p.reference_cost_input), numericCost(p.reference_cost_output)) || fmtPrice(info.cost_input, info.cost_output)];
+      // An agent's copy of a catalog model is priced as the model it was copied from.
+      return Promise.resolve(adapter.fetchCatalogRate?.(p.entry_id)).then(rate => rate || (p.catalog_source_id ? adapter.fetchCatalogRate?.(p.catalog_source_id) : null)).then(rate => [fmtRate(rate).replace(' per 1M tokens', ''), fmtRateDetails(rate)]);
+    },
+  }) : null;
+  const detailCols = cells ? opts.detailColumns.map(col => (typeof col === 'string' ? cells.columns[col] : col)).filter(col => col?.key) : [];
   // SPLIT-FOOTER: where the list can scroll sideways, the footer (Add a model, options) is its own
   // box under it, so the list's bar sits right under the rows. Such a table also draws its header,
   // rows and footer to one height, inset and type size, those of the shared data table.
@@ -589,14 +638,15 @@ export function mountModelTable(host, opts = {}) {
   const noticesFor = p => [...(rowNotice ? rowNotice(p) || [] : []), ...healthNotices(p)];
   const HEALTH_REASON_LABEL = HEALTH_REASON;
   const noticeIcons = new Set();
-  let dataTable = null;
+  let dataTable = null, order = null, mover = null;
   if (detailCols.length) {
     saved.classList.add('mt-has-cols');
-    dataTable = fitDataTable(saved, { lead: 20, min: 200, keep: [64], end: 24, extra: detailCols.map(col => Math.max(48, Number(col.width) || 76)) });
+    const width = new Map([['usage', 64], ...detailCols.map(col => [col.key, Math.max(48, Number(col.width) || 76)])]);
+    order = columnOrder(opts.columnsId || 'models', [...width.keys()]);
+    const widths = () => { const [first, ...rest] = order.get().map(key => width.get(key)); return { keep: [first], extra: rest }; };
+    dataTable = fitDataTable(saved, { lead: 20, min: 200, ...widths(), end: 24, stay: [64] });
+    mover = moveColumns(saved, order, next => { arrangeCells(saved, next); dataTable.setWidths(widths()); });
   }
-  // MODEL-ROW-MENU: the More menu also sets the row's effort and removes or deletes the model;
-  // a page whose viewer can't change the roster passes rowMenuActions: false.
-  const rowMenuActions = opts.rowMenuActions !== false;
   // Holds the always-visible add-model table; hidden whole on the read-only catalog.
   const addWrap = document.createElement('div');
 
@@ -767,6 +817,7 @@ export function mountModelTable(host, opts = {}) {
     renderBridgeClients();
     paintOverLimit();
     refreshProviderRows();
+    refreshColumns();
   }
   // PROVIDER-DETAILS: the Over limit flag of every own row, from the limits its computers last reported.
   function paintOverLimit() {
@@ -2289,22 +2340,30 @@ export function mountModelTable(host, opts = {}) {
     return body.querySelector('.ac-model-meta-nameline');
   }
   // BRIDGE-ROUTE-CHOICE: the computer and route a saved bridge row runs on, with its sandbox warning.
+  /** The computer and route model `p` runs on, in words, with the route itself when it is known. */
+  function bridgeRouteText(p) {
+    const clientId = (p.bridge_clients || [])[0] || '';
+    const client = (S.bridgeClients || []).find(c => c.id === clientId);
+    const route = (client?.routes || []).find(r => r.id === p.bridge_route);
+    return { route, text: !clientId ? 'any paired computer'
+      : !S.bridgeClients ? `${clientId}${p.bridge_route ? ' · ' + p.bridge_route : ''}`
+        : !client ? 'a computer that was revoked: add the model again on a paired computer'
+          : `${client.name} · ${route ? routeLabel(route, S.presets) : (p.bridge_route ? p.bridge_route + ' (not reported now)' : 'any route')}` };
+  }
   function bridgeRouteLine(p) {
     const line = document.createElement('div'); line.className = 'ac-model-meta-line model-bridge-route';
     line.innerHTML = '<span class="ac-model-meta-k">Runs on:</span>';
     const value = document.createElement('span'); value.className = 'ac-model-meta-v';
-    const clientId = (p.bridge_clients || [])[0] || '';
-    const client = (S.bridgeClients || []).find(c => c.id === clientId);
-    const route = (client?.routes || []).find(r => r.id === p.bridge_route);
-    value.textContent = !clientId ? 'any paired computer'
-      : !S.bridgeClients ? `${clientId}${p.bridge_route ? ' · ' + p.bridge_route : ''}`
-        : !client ? 'a computer that was revoked: add the model again on a paired computer'
-          : `${client.name} · ${route ? routeLabel(route, S.presets) : (p.bridge_route ? p.bridge_route + ' (not reported now)' : 'any route')}`;
+    const { text, route } = bridgeRouteText(p);
+    value.textContent = text;
     line.append(value);
     const badge = routeWarningBadge(route);
     if (badge) line.append(badge);
     return line;
   }
+  /** A provider's accounts for model `p`: computers, routes, limits and the other models on them. */
+  const providerDetailsHtml = p => providerTipHtml(rowProviderName(p), accountsOf(p), key => S.providers
+    .filter(o => o !== p && showsProviderDetails(o) && accountsOf(o).some(a => a.key === key)).map(rowDisplayName));
 
   async function loadSavedDetail(p, body, stat, readOnly) {
     await fillUsage(p, stat, readOnly);
@@ -2405,14 +2464,7 @@ export function mountModelTable(host, opts = {}) {
     // roles at once), so no Text/System or "Text +" label belongs
     // here. The on/off meaning stays: a supported capability is a bright value,
     // an unsupported one drops to the muted label tone.
-    const capHtml = [
-      ['Decision', !!p.decision_capable],
-      ['Text', p.text_capable !== false],
-      ['Vision', !!p.vision_capable],
-      ['Image', !!p.image_capable],
-      ['Voice', !!p.voice_capable],
-      ['Video', !!p.video_capable],
-    ].map(([name, on]) => metaValue(name, on ? '' : ' is-off')).join('<span class="ac-model-meta-sep"> · </span>');
+    const capHtml = CAPABILITY_NAMES.map(([name, on]) => metaValue(name, on(p) ? '' : ' is-off')).join('<span class="ac-model-meta-sep"> · </span>');
     const capsHtml = metaLine('Capabilities:', capHtml);
     const desc = meta.description ? `<div class="ac-model-meta-desc" style="margin-top:8px;">${esc(meta.description)}</div>` : '';
     // Provider and true model identifiers are visible only in the owning row's
@@ -2465,8 +2517,7 @@ export function mountModelTable(host, opts = {}) {
     if (showsProviderDetails(p)) {
       const provValue = body.querySelector('.ac-model-provider');
       provValue.setAttribute('aria-label', 'Provider details: ' + provName);
-      tipAnchor(provValue, () => ({ html: providerTipHtml(provName, accountsOf(p), key => S.providers
-        .filter(o => o !== p && showsProviderDetails(o) && accountsOf(o).some(a => a.key === key)).map(rowDisplayName)) }));
+      tipAnchor(provValue, () => ({ html: providerDetailsHtml(p) }));
     }
 
     // MODEL-ALIASES: an agent model's ordered backups. A call that fails on this model moves
@@ -2694,30 +2745,7 @@ export function mountModelTable(host, opts = {}) {
     // successful write every row's box is re-synced in place — no full re-render,
     // so the expanded detail the user is reading stays open.
     const defaultCheck = body.querySelector('.ac-model-default-check');
-    if (defaultCheck) {
-      defaultCheck.addEventListener('click', (event) => event.stopPropagation());
-      defaultCheck.addEventListener('change', async () => {
-        const line = defaultCheck.closest('.ac-model-meta-defaultline') || defaultCheck;
-        const before = S.defaultEntryId;
-        S.defaultEntryId = defaultCheck.checked ? String(p.entry_id || '') : '';
-        defaultCheck.disabled = true;
-        _markSaving(line);
-        try {
-          if (typeof adapter.saveDefaultEntryId === 'function') await adapter.saveDefaultEntryId(S.defaultEntryId);
-          else await saveRoster();
-          saved.querySelectorAll('.ac-model-default-check').forEach((cb) => {
-            cb.checked = String(cb.dataset.entryId || '') === S.defaultEntryId;
-          });
-          _flashSaveCheck(line, SAVED);
-        } catch (error) {
-          S.defaultEntryId = before;
-          defaultCheck.checked = before === String(p.entry_id || '');
-          _flashSaveCheck(line, false, (error && error.message) || 'Save failed');
-        } finally {
-          defaultCheck.disabled = false;
-        }
-      });
-    }
+    if (defaultCheck) wireDefaultCheck(p, defaultCheck, defaultCheck.closest('.ac-model-meta-defaultline') || defaultCheck);
     if (typeof opts.rowDetailExtra === 'function') opts.rowDetailExtra(body, p, saveRoster);
     const delWrap = document.createElement('div'); delWrap.className = 'ac-saved-del-row';
     const delBtn = document.createElement('button'); delBtn.className = 'btn btn-danger ac-saved-del-btn';
@@ -2756,6 +2784,28 @@ export function mountModelTable(host, opts = {}) {
       });
     }
     delWrap.appendChild(delBtn); body.appendChild(delWrap);
+  }
+  /** Saves the box that makes `p` the model new agents start on; `line` shows how saving goes. */
+  function wireDefaultCheck(p, box, line) {
+    box.addEventListener('click', event => event.stopPropagation());
+    box.addEventListener('change', async () => {
+      const before = S.defaultEntryId;
+      S.defaultEntryId = box.checked ? String(p.entry_id || '') : '';
+      box.disabled = true;
+      _markSaving(line);
+      try {
+        if (typeof adapter.saveDefaultEntryId === 'function') await adapter.saveDefaultEntryId(S.defaultEntryId);
+        else await saveRoster();
+        saved.querySelectorAll('.ac-model-default-check').forEach(other => { other.checked = String(other.dataset.entryId || '') === S.defaultEntryId; });
+        _flashSaveCheck(line, SAVED);
+      } catch (error) {
+        S.defaultEntryId = before;
+        box.checked = before === String(p.entry_id || '');
+        _flashSaveCheck(line, false, (error && error.message) || 'Save failed');
+      } finally {
+        box.disabled = false;
+      }
+    });
   }
   // Removes saved row `p` from the roster and saves; on failure the row fades back in and
   // `onFail` resets whichever control asked.
@@ -2819,13 +2869,12 @@ export function mountModelTable(host, opts = {}) {
   }
   // MODEL-DETAIL-COLUMNS: fills one row's detail cells; a blank value shows a dash.
   function fillDetailCells(entry) {
-    const ctx = { providerName: rowProviderName(entry.p), effortLevels: modelEfforts(S.presets?.[entry.p.provider], entry.p.model).levels };
+    const { p } = entry, info = entry.info || {};
     for (const [col, cell] of entry.cells) {
+      if (col.paint) { col.paint(cell, p, info); continue; }
       let text = '';
-      try { text = col.value ? col.value(entry.p, entry.info || {}, ctx) ?? '' : ''; } catch (_) { text = ''; }
-      text = String(text);
-      cell.textContent = text || '—';
-      cell.title = (col.title || col.label || '') + (text ? ': ' + text : '');
+      try { text = String(col.value?.(p, info) ?? ''); } catch (_) { text = ''; }
+      cells.value(cell, p, { text, title: (col.title || col.label || '') + (text ? ': ' + text : ''), edit: col.edit?.(p, saveRoster) });
     }
   }
   /** Repaints every row's detail columns from the latest data (a page calls it after a draft change). */
@@ -2905,6 +2954,7 @@ export function mountModelTable(host, opts = {}) {
     if (document.querySelector('.popover .mt-computer-menu')) closeRolesPopover?.();
     saved.querySelectorAll('.mt-provider-row').forEach(n => n.remove());
     _buildProviderRows(listEnd);
+    if (order) arrangeCells(saved, order.get());
   }
   function _buildProviderRows(cfgAnchor) {
     const cells = [];
@@ -2919,6 +2969,7 @@ export function mountModelTable(host, opts = {}) {
       if (!end) { end = document.createElement('span'); end.className = 'ac-saved-more-th'; }
       if (!lead) lead = document.createElement('span');
       lead.classList.add('datatable-lead'); label.classList.add('datatable-main'); end.classList.add('datatable-end');
+      if (cells) cell.dataset.col = 'usage';
       row.append(lead, label, cell);
       for (const col of detailCols) { const c = document.createElement('span'); c.className = 'ac-saved-col datatable-extra'; c.dataset.col = col.key; row.appendChild(c); }
       row.appendChild(end);
@@ -3059,8 +3110,8 @@ export function mountModelTable(host, opts = {}) {
     }
     // Single-line label: just the model name (the provider moved into the expanded
     // detail panel, so the row stays one line tall).
-    const label = document.createElement('span'); label.className = 'list-text ac-saved-name-click datatable-main';
-    label.title = 'Show usage details';
+    const label = document.createElement('span'); label.className = 'list-text datatable-main' + (cells ? '' : ' ac-saved-name-click');
+    if (!cells) label.title = 'Show usage details';
     const badge = readOnly
       ? ' <span class="ac-cap-badge on" title="Inherited from the app default — read-only reference" style="margin-left:6px;">Inherited</span>'
       : (catalogReadOnly
@@ -3112,7 +3163,7 @@ export function mountModelTable(host, opts = {}) {
       const overFlag = document.createElement('span');
       overFlag.className = 'ac-saved-over';
       overFlag.textContent = 'Over limit';
-      overFlag.title = 'The provider reports this model\'s account is over its usage limit. Open the row and its provider for details.';
+      overFlag.title = 'The provider reports this model\'s account is over its usage limit.';
       overFlag.hidden = !overLimit(accountsOf(p));
       label.querySelector('.ac-saved-model-name').appendChild(overFlag);
     }
@@ -3207,7 +3258,6 @@ export function mountModelTable(host, opts = {}) {
     });
     popover.appendChild(rolesSection);
     _buildHealthActions(popover, p);
-    if (rowMenuActions && !readOnly && !catalogReadOnly) _buildRowMenuActions(popover, p);
 
     _wireMorePopover(rolesBtn, popover);
     } else {
@@ -3218,6 +3268,18 @@ export function mountModelTable(host, opts = {}) {
     row.appendChild(usageCell);
     for (const [, cell] of detailEntry.cells) row.appendChild(cell);
     row.appendChild(rolesCell);
+    if (cells) {
+      usageCell.dataset.col = 'usage';
+      wireUsageFocus(usageCell, p);
+      if (opts.editable !== false && !readOnly) {
+        label.classList.add('mt-rename');
+        cells.renames(label, p, { current: () => userDisplayName(p), placeholder: modelNameOf(p), save: text => renameModel(p, text) });
+      }
+      rowWrap.appendChild(row);
+      saved.insertBefore(rowWrap, cfgAnchor);
+      fillUsage(p, usageStat, readOnly);
+      return rowWrap;
+    }
     const body = document.createElement('div'); body.className = 'list-body datatable-body';
     body.innerHTML = '<div class="ac-hint" style="margin:0;">Loading details…</div>';
     label.addEventListener('click', () => {
@@ -3237,6 +3299,46 @@ export function mountModelTable(host, opts = {}) {
     saved.insertBefore(rowWrap, cfgAnchor);
     fillUsage(p, usageStat, readOnly);
     return rowWrap;
+  }
+
+  // MODEL-ROW-FOCUS where rows have no details: pressing a model's usage shows only that model in the
+  // chart above, and pressing it again shows them all.
+  function wireUsageFocus(cell, p) {
+    const model = String(p.model || '').trim();
+    if (!onModelFocus || !model) return;
+    cell.classList.add('mt-usage-focus');
+    cell.setAttribute('role', 'button');
+    cell.tabIndex = 0;
+    const paint = () => {
+      for (const one of saved.querySelectorAll('.mt-usage-focus')) one.setAttribute('aria-pressed', String(one === cell && S.focusedModel === model));
+    };
+    const toggle = () => { if (cell.getAttribute('aria-pressed') === 'true') _releaseModelFocus(); else _publishModelFocus(model); paint(); };
+    cell.setAttribute('aria-pressed', 'false');
+    cell.setAttribute('aria-label', `Show only ${rowDisplayName(p)} in the chart`);
+    cell.addEventListener('click', event => { event.stopPropagation(); requestTouchVibration(event); toggle(); });
+    cell.addEventListener('keydown', event => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); toggle(); } });
+  }
+  /** Gives `p` the user's own name `text` (blank: the model's name again) and shows it everywhere. */
+  async function renameModel(p, text) {
+    const row = () => saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`);
+    const before = p.display_name, conflict = displayNameConflict(text, p, modelNameOf(p));
+    if (conflict) { _flashSaveCheck(row(), false, conflict); return; }
+    p.display_name = text;
+    _markSaving(row());
+    try { await saveRoster(); renderSaved(); _flashSaveCheck(row(), SAVED); }
+    catch (error) { p.display_name = before; _flashSaveCheck(row(), false, error?.message || 'Save failed'); }
+  }
+  /** Deletes the caller's own model from My Models, once they confirm. */
+  async function deleteOwnModel(p) {
+    const name = rowDisplayName(p);
+    if (!await confirmDeleteModel(name)) return;
+    try {
+      await adapter.deleteMyModel(p.entry_id);
+      await reload();
+      setModelStatus(`Deleted ${name} from My Models.`, true);
+    } catch (error) {
+      setModelStatus(error?.message || 'Could not delete the model.');
+    }
   }
 
   // Opens and closes a row's More popover from its button; one is open at a time.
@@ -3412,64 +3514,6 @@ export function mountModelTable(host, opts = {}) {
     scheduleHealthPoll();
   }
 
-  // MODEL-ROW-MENU: the More menu's Effort slider, then Remove (two presses: the first arms it)
-  // and, for the caller's own saved model, Delete from My Models.
-  function _buildRowMenuActions(popover, p) {
-    const section = (title) => {
-      const el = document.createElement('div'); el.className = 'ac-pm-section';
-      const head = document.createElement('div'); head.className = 'ac-pm-section-head';
-      const label = document.createElement('span'); label.className = 'ac-pm-section-title'; label.textContent = title;
-      head.appendChild(label); el.appendChild(head); popover.appendChild(el);
-      return el;
-    };
-    if (modelEfforts(S.presets?.[p.provider], p.model).levels.length) {
-      const effort = section('Effort');
-      const wrap = document.createElement('div'); wrap.className = 'chat-model-list-panel ac-model-effort ac-pm-effort';
-      const control = createEffortSlider({ defaultName: p.catalog_effort ? 'Catalog default' : 'Provider default', onCommit: level => saveRowEffort(p, level, wrap) });
-      wrap.appendChild(control.element);
-      effort.appendChild(wrap);
-      trackRowEffort(p, control);
-    }
-    const actions = section('Model');
-    const action = (text, onClick) => {
-      const btn = document.createElement('button'); btn.type = 'button';
-      btn.className = 'popover-item is-danger'; btn.textContent = text;
-      btn.addEventListener('click', event => { event.stopPropagation(); onClick(btn); });
-      actions.appendChild(btn);
-      return btn;
-    };
-    const removeLabel = agentLocalRoster ? 'Remove from agent' : 'Remove model';
-    const confirmLabel = agentLocalRoster ? 'Press again to remove from this agent' : 'Press again to remove';
-    action(removeLabel, btn => {
-      if (btn.dataset.armed !== '1') {
-        btn.dataset.armed = '1'; btn.classList.add('is-armed'); btn.textContent = confirmLabel;
-        clearTimeout(btn._disarm);
-        btn._disarm = setTimeout(() => { delete btn.dataset.armed; btn.classList.remove('is-armed'); btn.textContent = removeLabel; }, 4000);
-        return;
-      }
-      clearTimeout(btn._disarm);
-      closeRolesPopover?.();
-      void removeSavedRow(p);
-    });
-    // Only the caller's own saved models (never a catalog model) can be deleted from My Models.
-    if (typeof adapter.deleteMyModel === 'function' && p.own_entry && p.entry_id) {
-      action('Delete from My Models', async btn => {
-        const name = rowDisplayName(p);
-        if (!await confirmDeleteModel(name)) return;
-        btn.disabled = true;
-        try {
-          await adapter.deleteMyModel(p.entry_id);
-          closeRolesPopover?.();
-          await reload();
-          setModelStatus(`Deleted ${name} from My Models.`, true);
-        } catch (error) {
-          btn.disabled = false;
-          setModelStatus(error?.message || 'Could not delete the model.');
-        }
-      });
-    }
-  }
-
   // Build the saved-list header (Model · Usage · (empty for More)) once.
   function _buildSavedHead(cfgAnchor) {
     const head = document.createElement('div');
@@ -3491,7 +3535,7 @@ export function mountModelTable(host, opts = {}) {
       headName.appendChild(th); head.appendChild(headName);
     } else { headName.innerHTML = '<span class="ac-saved-th">Model</span>'; head.appendChild(headName); }
     const headUsage = document.createElement('span'); headUsage.className = 'ac-saved-th ac-saved-usage-th';
-    headUsage.textContent = 'Usage'; headUsage.title = 'Total tokens in / out and provider cost'; head.appendChild(headUsage);
+    headUsage.textContent = 'Usage'; headUsage.title = 'Total tokens in / out and provider cost' + (cells && onModelFocus ? '. Press a model’s usage to show only that model in the chart' : ''); head.appendChild(headUsage);
     const moreHead = document.createElement('span'); moreHead.className = 'ac-saved-more-th datatable-end'; // empty — More button has no header label
     for (const col of detailCols) {
       const th = document.createElement('span'); th.className = 'ac-saved-th ac-saved-col ac-saved-col-th datatable-extra';
@@ -3499,6 +3543,12 @@ export function mountModelTable(host, opts = {}) {
       head.appendChild(th);
     }
     head.appendChild(moreHead);
+    if (mover) {
+      headUsage.dataset.col = 'usage';
+      for (const th of head.querySelectorAll('[data-col]')) th.dataset.move = '';
+      moreHead.classList.add('has-reset');
+      moreHead.append(mover.resetButton());
+    }
     saved.insertBefore(head, cfgAnchor);
   }
 
@@ -3524,6 +3574,7 @@ export function mountModelTable(host, opts = {}) {
   function _releaseModelFocus() {
     if (!S.focusedModel) return;
     S.focusedModel = '';
+    for (const cell of saved.querySelectorAll('.mt-usage-focus')) cell.setAttribute('aria-pressed', 'false');
     if (onModelFocus) { try { onModelFocus(''); } catch (_) {} }
   }
 
@@ -3535,6 +3586,19 @@ export function mountModelTable(host, opts = {}) {
   // with up/down/remove, then a dropdown of the other models and a + that appends the chosen one.
   function renderAliases(p, body, key = 'aliases') {
     const backups = key === 'backups';
+    // The rows are rebuilt after a change; this one is opened again so that the editor stays in view.
+    const editor = aliasEditor(p, key, () => {
+      renderSaved();
+      saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"] .ac-saved-name-click`)?.click();
+    });
+    const label = document.createElement('span');
+    label.className = 'ac-model-meta-k'; label.textContent = 'Backups:';
+    editor.prepend(label);
+    body.querySelector('.ac-model-meta-list').appendChild(editor);
+  }
+  // The editor itself; `changed` runs after each saved change, to draw it again.
+  function aliasEditor(p, key, changed) {
+    const backups = key === 'backups';
     const saved = new Map(S.providers.filter(row => row.entry_id).map(row => [String(row.entry_id), row]));
     const aliases = (p[key] || []).filter(id => saved.has(id));
     const button = (label, html, onClick) => {
@@ -3545,14 +3609,12 @@ export function mountModelTable(host, opts = {}) {
       element.addEventListener('click', event => { requestTouchVibration(event); onClick(element); });
       return element;
     };
-    // Save, rebuild the rows and reopen this one so the editor stays in view.
     const save = async (next, control) => {
       const before = p[key];
       p[key] = next; control.disabled = true; _markSaving(control);
       try {
         await saveRoster();
-        renderSaved();
-        saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"] .ac-saved-name-click`)?.click();
+        changed();
       } catch (error) {
         p[key] = before; control.disabled = false;
         _flashSaveCheck(control, false, error?.message || 'Not saved');
@@ -3560,12 +3622,9 @@ export function mountModelTable(host, opts = {}) {
     };
     const section = document.createElement('div');
     section.className = 'ac-model-meta-line ac-model-meta-aliases';
-    const label = document.createElement('span');
-    label.className = 'ac-model-meta-k'; label.textContent = backups ? 'Backups:' : 'Aliases:';
-    section.appendChild(label);
     const list = document.createElement('div');
     list.className = 'ac-model-alias-list';
-    list.setAttribute('aria-label', `${backups ? 'Backups' : 'Aliases'} of ${rowDisplayName(p)}`);
+    list.setAttribute('aria-label', `Backups of ${rowDisplayName(p)}`);
     aliases.forEach((id, index) => {
       const row = document.createElement('div');
       row.className = 'ac-model-alias-row';
@@ -3575,7 +3634,7 @@ export function mountModelTable(host, opts = {}) {
       const move = (from, to) => { const next = [...aliases]; next.splice(to, 0, next.splice(from, 1)[0]); return next; };
       const up = button('Move up', icon('chevron-up', { size: '15px' }), el => save(move(index, index - 1), el));
       const down = button('Move down', icon('chevron-down', { size: '15px' }), el => save(move(index, index + 1), el));
-      const remove = button(backups ? 'Remove backup' : 'Remove alias', icon('x', { size: '15px' }), el => save(aliases.filter(other => other !== id), el));
+      const remove = button('Remove backup', icon('x', { size: '15px' }), el => save(aliases.filter(other => other !== id), el));
       up.disabled = index === 0; down.disabled = index === aliases.length - 1;
       row.append(name, up, down, remove);
       list.appendChild(row);
@@ -3584,7 +3643,7 @@ export function mountModelTable(host, opts = {}) {
     addRow.className = 'ac-model-alias-add-row';
     const select = document.createElement('select');
     select.className = 'ac-input ac-model-alias-select';
-    select.setAttribute('aria-label', `Model to add as ${backups ? 'a backup' : 'an alias'} of ${rowDisplayName(p)}`);
+    select.setAttribute('aria-label', `Model to add as a backup of ${rowDisplayName(p)}`);
     select.add(new Option('Choose a model…', ''));
     for (const [id, row] of saved) {
       if (row === p || aliases.includes(id)) continue;
@@ -3593,38 +3652,42 @@ export function mountModelTable(host, opts = {}) {
       option.disabled = !fits;
       select.add(option);
     }
-    const add = button(backups ? 'Add backup' : 'Add alias', icon('plus', { size: '15px' }), el => save([...aliases, select.value], el));
+    const add = button('Add backup', icon('plus', { size: '15px' }), el => save([...aliases, select.value], el));
     add.disabled = true;
     select.addEventListener('change', () => { add.disabled = !select.value; });
     addRow.append(select, add);
     const hint = document.createElement('div');
     hint.className = 'ac-hint';
     hint.textContent = backups
-      ? 'When a call on this model fails, it tries these catalog models in order, before the agent\'s own aliases, under the agent\'s backup policy.'
+      ? 'When a call on this model fails, it tries these catalog models in order, before the agent\'s own backups, under the agent\'s backup policy.'
       : 'When a call on this model fails, it moves down this list to the next model able to do that call, under the agent\'s backup policy.';
-    section.append(list, addRow, hint);
     // No backup-model warning; bridge availability is handled by runtime fallback/backup configuration.
-    body.querySelector('.ac-model-meta-list').appendChild(section);
+    section.append(list, addRow, hint);
+    return section;
   }
 
   // A bridge model's own switch: when it hits its usage limit with no backup left, the run waits
   // and resumes 60 s after the limit resets. It applies to every agent that uses this model.
-  function renderUsageResume(p, body) {
-    const section = document.createElement('div');
-    section.className = 'ac-model-meta-line ac-model-meta-usage-resume';
-    const label = document.createElement('span');
-    label.className = 'ac-model-meta-k'; label.textContent = 'Resume after usage limit:';
+  function usageResumeSwitch(p) {
     const toggle = createSwitch({ label: `Resume ${rowDisplayName(p)} after its usage limit resets`,
       value: !!p.auto_resume_on_usage_reset,
       onChange: async on => {
         const before = !!p.auto_resume_on_usage_reset;
         p.auto_resume_on_usage_reset = on; _markSaving(toggle.element);
-        try { await saveRoster(); _flashSaveCheck(toggle.element, true); }
+        try { await saveRoster(); _flashSaveCheck(toggle.element, SAVED); }
         catch (error) {
           p.auto_resume_on_usage_reset = before; toggle.setValue(before);
           _flashSaveCheck(toggle.element, false, error?.message || 'Not saved');
         }
       } });
+    return toggle;
+  }
+  function renderUsageResume(p, body) {
+    const section = document.createElement('div');
+    section.className = 'ac-model-meta-line ac-model-meta-usage-resume';
+    const label = document.createElement('span');
+    label.className = 'ac-model-meta-k'; label.textContent = 'Resume after usage limit:';
+    const toggle = usageResumeSwitch(p);
     const hint = document.createElement('div');
     hint.className = 'ac-hint';
     hint.textContent = 'When this model reaches its usage limit and no backup is left, the run waits and resumes 60 s after the limit resets, on a fresh session. Applies to every agent using this model.';
@@ -3661,6 +3724,7 @@ export function mountModelTable(host, opts = {}) {
     _buildSavedHead(cfgAnchor);
     rows.forEach(({ p, readOnly, rolesEditable }) => _buildSavedRow(p, readOnly, false, cfgAnchor, rolesEditable));
     if (providerView) { _buildProviderRows(cfgAnchor); setSavedView(savedViewNow); }
+    if (order) { arrangeCells(saved, order.get()); mover.dress(); }
     // Bridge-sharing standing warning removed per request.
     // keep the advanced row pinned last
     (footer || saved).appendChild(advRow);
@@ -4038,6 +4102,7 @@ export function mountModelTable(host, opts = {}) {
     clearTimeout(credentialValidationTimer);
     bridgeComputers?.destroy();
     pairing?.destroy();
+    mover?.destroy();
     dataTable?.destroy();
     host.innerHTML = '';
   }

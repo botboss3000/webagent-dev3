@@ -5,7 +5,7 @@ import { api } from '../../shell/api.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { renderCreateAgent } from './create-page.js';
 
-export const meta = { title: 'New agent', wide: true };
+export const meta = { title: 'New Agent', wide: true };
 
 export function render(host) {
   // The old page's CSS expects #tab-agents > #create-agent-page around the form.

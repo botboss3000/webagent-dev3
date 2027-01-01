@@ -33,8 +33,8 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
   }
   rows.reach = createSelectRow(list, {
     title: 'Reach',
-    options: [['account', 'All repositories this token can reach'], ['repos', 'Only these repositories'],
-      ['branch', 'Only these branches of one repository']],
+    options: [['account', 'All repositories'], ['repos', 'Chosen repositories'],
+      ['branch', 'Chosen branches']],
     value: scope.kind || 'account', form, key: 'reach',
   });
   rows.repos = createTextRow(list, { title: 'Repositories', hint: 'owner/name, comma separated',

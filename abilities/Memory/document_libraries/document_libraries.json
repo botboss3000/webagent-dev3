@@ -1,7 +1,7 @@
 {
   "display_name": "Document Libraries",
   "kind": "ability",
-  "description": "Search and read approved business documents from Google Drive, OneDrive, SharePoint, and Dropbox, with optional relevant-document recall before a turn.",
+  "description": "Search and read approved documents from Google Drive, OneDrive, SharePoint and Dropbox.",
   "tools": [
     "document_list_sources",
     "document_search",
