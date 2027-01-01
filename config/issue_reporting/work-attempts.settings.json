@@ -1,0 +1,114 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "issue_reporting.work_attempts.lease_minutes",
+      "description": "Minutes a work attempt on an issue counts as live after a claim or renewal, when the claim names no lease of its own. After it the issue goes back to open, or to needs review when the work changed something.",
+      "type": "integer",
+      "pointer": "/lease_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "issue claims expire after an hour",
+        "longer leases for issue work",
+        "how long a claimed issue stays in progress"
+      ],
+      "areas": [
+        "issue tracker",
+        "work attempts"
+      ],
+      "unit": "minutes",
+      "min": 5,
+      "max": 10080,
+      "bounds": "validator"
+    },
+    {
+      "id": "issue_reporting.work_attempts.max_lease_minutes",
+      "description": "Longest lease, in minutes, that one claim or an administrator may set on a work attempt.",
+      "type": "integer",
+      "pointer": "/max_lease_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow a day-long lease on one issue",
+        "cap per-task issue leases",
+        "maximum lease for a claimed issue"
+      ],
+      "areas": [
+        "issue tracker",
+        "work attempts"
+      ],
+      "unit": "minutes",
+      "min": 5,
+      "max": 10080,
+      "bounds": "validator"
+    },
+    {
+      "id": "issue_reporting.work_attempts.sweep_seconds",
+      "description": "Seconds between the app's background checks for work attempts whose lease ran out. Every tracker read checks too.",
+      "type": "integer",
+      "pointer": "/sweep_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "check lapsed issue claims every minute",
+        "how often expired issue work is noticed",
+        "issue lease sweep interval"
+      ],
+      "areas": [
+        "issue tracker",
+        "work attempts"
+      ],
+      "unit": "seconds",
+      "min": 30,
+      "max": 3600,
+      "bounds": "validator"
+    },
+    {
+      "id": "issue_reporting.work_attempts.renew_from_broker",
+      "description": "Whether an open broker task keeps its issue work attempts alive by itself, without the worker renewing them.",
+      "type": "boolean",
+      "pointer": "/renew_from_broker",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "stop build tasks from renewing issue claims",
+        "keep issue claims alive while the build task is open",
+        "broker renews issue leases"
+      ],
+      "areas": [
+        "issue tracker",
+        "work attempts"
+      ]
+    },
+    {
+      "id": "issue_reporting.work_attempts.lapse_without_effect",
+      "description": "Where an issue goes when its work attempt lapsed and its task changed nothing: back to open, or to needs review.",
+      "type": "enum",
+      "pointer": "/lapse_without_effect",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "send every lapsed issue claim to review",
+        "expired issue claims go back to open",
+        "what happens when issue work times out"
+      ],
+      "areas": [
+        "issue tracker",
+        "work attempts"
+      ],
+      "enum": [
+        "open",
+        "needs_review"
+      ]
+    }
+  ],
+  "excluded": {
+    "/schema_version": "File format version."
+  }
+}

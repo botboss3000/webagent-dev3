@@ -7,7 +7,7 @@ with a one-line `warning` instead of refused.
 
 | Action | Takes |
 | --- | --- |
-| `begin` | `broker_id: new`, `label` (unique lowercase hyphenated slug), `summary` (one sentence; it becomes the release note), optional `paths`, `on`, `alternative_of` with `version` |
+| `begin` | `broker_id: new`, `label` (unique lowercase hyphenated slug), `summary` (one sentence; it becomes the release note), optional `paths`, `on`, `alternative_of` with `version`, `issues` |
 | `review` | none: `expected_inputs_sha256`, per-file counts and a bounded diff |
 | `reservations` / `reserve` | none / `paths`, `expected_revision`, `expected_epoch` |
 | `rebase` | `expected_revision`, `expected_epoch`, `request_id`; conflicting files in `keep_draft`, `take_live` or `revert` |
@@ -17,6 +17,9 @@ with a one-line `warning` instead of refused.
 | `note` / `note_remove` | `target_task_id`, `reason` / `note_id`, `kind` (clear needs `reason`) |
 | `ui_waivers` | the full list of `{test: "web/x.test.mjs::exact name", reason}` (≤ 8); `[]` clears |
 
+- Working on tracker issues: pass their numbers in `begin` `issues` (or write "issue #12" in the summary). The
+  tracker then claims them while the task is open and marks them unverified by the release commit, so no
+  `issue_manage` claim or resolve call is needed.
 - Order: `begin` before the first write; the first write quotes `begin`'s
   `workspace_inputs_sha256`. A closed task (failed release) is reopened with build_release
   `reopen` before any edit or waiver.

@@ -79,6 +79,52 @@ async fn close_fixed<'a>(tracker: &Issues, item: &'a Value) -> anyhow::Result<(&
     Ok((occurrence_id, entry))
 }
 
+/// When the work attempt exchange last ran, and the broker events applied since then.
+#[derive(Default)]
+pub(super) struct AttemptsReport {
+    read: Option<Instant>,
+    acked: Vec<Value>,
+}
+
+/// Once a minute: sweeps lapsed work attempts, then tells the broker which tasks hold attempts,
+/// the takeover notes for their owners and the events applied last time, and applies its answer
+/// (which tasks are open or changed something, and new begin/released/ended events). An older
+/// broker refuses the action: the attempts then keep only their own leases.
+pub(super) async fn exchange_attempts(
+    app: &App,
+    report: &mut AttemptsReport,
+) -> anyhow::Result<()> {
+    let now = Instant::now();
+    if report
+        .read
+        .is_some_and(|read| now.duration_since(read) < READ_EVERY)
+    {
+        return Ok(());
+    }
+    report.read = Some(now);
+    let tracker = Issues::open(&app.store.root).await?;
+    tracker.sweep_if_due().await?;
+    let request = tracker.broker_request().await?;
+    let answer = webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "issue_attempts", "tasks": request["tasks"], "notes": request["notes"],
+               "acked": std::mem::take(&mut report.acked)}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    // Only the notes the broker posted (or can never post) stop; the rest go again next minute.
+    let noted: Vec<i64> = answer["noted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .collect();
+    tracker.broker_report(&answer, &noted).await?;
+    let events = answer["events"].as_array().cloned().unwrap_or_default();
+    report.acked = tracker.broker_events(&events).await?;
+    Ok(())
+}
+
 async fn ask(app: &App, request: Value) -> anyhow::Result<()> {
     webagent_administration_host::dashboard::audit(&Host(app), request)
         .await

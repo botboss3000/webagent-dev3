@@ -5,7 +5,7 @@ when_to_use: Triage tracker rows and their relations, verify premises against co
 default_mode: on_request
 owner_tier: [administrator]
 minimum_access: administrator
-keywords: issue, tracker, triage, relate, verify, resolve, revise, deferred, unverified
+keywords: issue, tracker, triage, relate, verify, resolve, revise, deferred, unverified, claim, lease, release, needs_review
 ---
 
 # issue_manage: audit and edit the shared issue tracker
@@ -65,8 +65,22 @@ Work the queue in this order, and write what you actually verified.
   `skip_reasons` (missing, or already closed so its note was not stored). Add a `comment`
   to a closed entry instead of resolving it again.
 - Duplicate rows in the same feature fold with `merge` (`entry` into `into`), which keeps
-  `merged_into` pointing at the canonical row. `claim` records the broker task doing the
-  work; `set_priority`, `feature_rename`, `feature_merge` curate.
+  `merged_into` pointing at the canonical row. `set_priority`, `feature_rename`,
+  `feature_merge` curate.
+- Working on entries: `claim` once (`entries`, optional `broker_id` and `lease_minutes`)
+  and keep the `attempts` ids it returns. A broker task that names the issues (its summary,
+  request or `issues` at begin) claims and finishes them by itself, so skip both calls then.
+  While your broker task is open it keeps the lease alive; without one, `touch` (`attempts`)
+  before the lease (default 30 min) runs out. When the lease lapses the entry leaves
+  `in_progress`: `open` if your task changed nothing, `needs_review` if it applied or released.
+- Finish with `resolve` passing your `attempts`. Stop early with `release` (`attempts`,
+  `reason` `blocked`, `deferred` or `gave_up`, and a `handoff` note for the next worker).
+  A `skipped` or `refused` reason naming another attempt means someone holds it: leave it,
+  or take over with `force` and a `reason` (their task gets a note). A stale id's reason
+  names the attempt that replaced it. `set_lease` (`attempts`, `lease_minutes`) changes one
+  attempt's lease.
+- `needs_review`: someone's lapsed work may have landed. Check the linked task or commit in
+  the entry's `attempts`, then `resolve` it, `claim` it to continue, or `set_status` `open`.
 - Read the calibration with `issue_read` `calibration` before touching the threshold:
   `same` verdicts above the `match_score` and `dismissed` ones below it mean it separates
   the verdicts well; mixed bands mean it is too loose or too strict.

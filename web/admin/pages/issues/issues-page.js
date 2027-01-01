@@ -4,6 +4,7 @@
 // GET /admin/issues/{id}, POST /admin/issues/manage (the issue_manage rules).
 import { el, request, button } from '../users/support.js';
 import { createDataTable } from './data-table.js';
+import { leaseLeft, workBadge } from './work.js';
 
 const date = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '');
 const day = (seconds) => (seconds ? new Date(seconds * 1000).toISOString().slice(0, 10) : '');
@@ -15,6 +16,7 @@ export const COLUMNS = [
   {key: 'feature', label: 'Feature'},
   {key: 'kind', label: 'Kind'},
   {key: 'status', label: 'Status', value: (row) => row.status.replace('_', ' ')},
+  {key: 'work', label: 'Work', value: workBadge, sortValue: (row) => row.work?.lease_expires_at ?? 0},
   {key: 'priority', label: 'Priority', sortValue: (row) => ({high: 0, normal: 1, low: 2})[row.priority] ?? 3},
   {key: 'occurrences', label: 'Seen', sortValue: (row) => row.occurrences},
   {key: 'comments', label: 'Comments', sortValue: (row) => row.comments},
@@ -99,6 +101,21 @@ export async function mountIssues(host) {
       reopenRow.append(el('span', 'it-label', 'Deferred'), button('Reopen', () => manage({action: 'set_status', entries: [entry.entry], status: 'open'})));
       actions.append(reopenRow);
     }
+    if (entry.status === 'needs_review') {
+      // A lapsed attempt whose task may have landed: check its task (Work attempts below) first.
+      const reviewRow = el('div', 'it-action');
+      reviewRow.append(el('span', 'it-label', 'Needs review'), button('Reopen', () => manage({action: 'set_status', entries: [entry.entry], status: 'open'})));
+      actions.append(reviewRow);
+    }
+    const live = (data.attempts || []).find((item) => item.state === 'active');
+    if (live) {
+      // An administrator may change one attempt's lease (bounded by the live max).
+      const minutes = el('input', 'ac-input'); minutes.type = 'number'; minutes.min = '5'; minutes.value = String(live.lease_minutes); minutes.setAttribute('aria-label', 'Lease minutes');
+      const leaseRow = el('div', 'it-action');
+      leaseRow.append(el('span', 'it-label', 'Lease (min)'), minutes,
+        button('Set lease', () => manage({action: 'set_lease', entries: [entry.entry], attempts: [live.attempt], lease_minutes: Number(minutes.value)})));
+      actions.append(leaseRow);
+    }
     if (entry.status === 'unverified') {
       // A fix shipped in a commit but not confirmed: resolving it is the confirmation step.
       const note = el('input', 'ac-input'); note.placeholder = 'Confirmation note'; note.setAttribute('aria-label', 'Confirmation note'); note.maxLength = 2000; note.value = entry.resolution_note || '';
@@ -111,7 +128,7 @@ export async function mountIssues(host) {
         button('Reopen', () => manage({action: 'set_status', entries: [entry.entry], status: 'open'})));
       actions.append(verifyRow);
     }
-    if (['open', 'in_progress'].includes(entry.status)) {
+    if (['open', 'in_progress', 'needs_review'].includes(entry.status)) {
       // Revise: prefilled copies of the entry's words. The store keeps each replaced text
       // as a comment and refuses when nothing differs, so the page only sends non-empty
       // fields and surfaces the refusal's reason.
@@ -133,7 +150,9 @@ export async function mountIssues(host) {
       // it ("none" when nothing did).
       const note = el('input', 'ac-input'); note.placeholder = 'Resolution note'; note.setAttribute('aria-label', 'Resolution note'); note.maxLength = 2000;
       const commit = el('input', 'ac-input'); commit.placeholder = 'Commit, release or none'; commit.setAttribute('aria-label', 'Commit or release'); commit.maxLength = 200;
-      const resolve = (state) => manage({action: 'resolve', entries: [entry.entry], status: state, note: note.value.trim(), commit: commit.value.trim()});
+      // Over someone's live attempt the note doubles as the reason for ending it.
+      const resolve = (state) => manage({action: 'resolve', entries: [entry.entry], status: state, note: note.value.trim(), commit: commit.value.trim(),
+        ...(live ? {force: true, reason: note.value.trim()} : {})});
       const close = [button('Resolve', () => resolve('resolved')), button('Unverified fix', () => resolve('unverified')), button('Won’t fix', () => resolve('wontfix'))];
       const ready = () => { for (const b of close) b.disabled = !note.value.trim() || !commit.value.trim(); };
       note.oninput = commit.oninput = ready; ready();
@@ -181,6 +200,17 @@ export async function mountIssues(host) {
     for (const item of data.comments) comments.append(el('p', 'it-item', date(item.created_at) + ' · ' + item.created_by + ': ' + item.body));
     // Relations in both directions, with the kind that records the verdict (a dismissed
     // suggestion stays visible) and the score the machine offered.
+    // Work attempts, newest first (the last 3): who, which task, the lease and how it ended.
+    const attempts = el('details'); attempts.open = Boolean(live) || entry.status === 'needs_review';
+    attempts.append(el('summary', '', 'Work attempts (' + (data.attempts || []).length + ')'));
+    for (const item of data.attempts || []) {
+      const parts = ['#' + item.attempt, item.worker, item.broker_task ? 'task ' + item.broker_task : 'no task', 'started ' + date(item.started_at),
+        item.state === 'active' ? leaseLeft(item.lease_expires_at) : item.state + ' ' + date(item.ended_at) + (item.end_reason ? ' (' + item.end_reason + ')' : '')];
+      if (item.takeover_of) parts.push('after #' + item.takeover_of);
+      if (item.had_effect === true) parts.push('changed something');
+      if (item.handoff_note) parts.push('handoff: ' + item.handoff_note);
+      attempts.append(el('p', 'it-item', parts.join(' · ')));
+    }
     const links = el('details'); links.open = data.links.length > 0;
     links.append(el('summary', '', 'Related (' + data.links.length + ')'));
     for (const item of data.links) {
@@ -189,7 +219,7 @@ export async function mountIssues(host) {
       if (item.score) parts.push(item.score.toFixed(2));
       links.append(el('p', 'it-item', parts.join(' · ')));
     }
-    lists.append(causes, occurrences, comments, links);
+    lists.append(attempts, causes, occurrences, comments, links);
     detail.replaceChildren(head, fields, text, actions, lists);
     detail.scrollIntoView({block: 'nearest'});
   }

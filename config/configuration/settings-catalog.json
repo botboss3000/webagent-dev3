@@ -106,6 +106,10 @@
       "descriptors": "config/worker/transport.settings.json"
     },
     {
+      "config": "config/issue_reporting/work-attempts.json",
+      "descriptors": "config/issue_reporting/work-attempts.settings.json"
+    },
+    {
       "config": "config/administration/job-renewal.json",
       "descriptors": "config/administration/job-renewal.settings.json"
     },
@@ -159,6 +163,7 @@
     "config/accounts/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/agents/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/browser/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
+    "config/issue_reporting/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/system/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/chat/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/media/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",

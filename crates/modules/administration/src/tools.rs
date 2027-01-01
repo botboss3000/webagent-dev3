@@ -102,6 +102,7 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
             "on",
             "alternative_of",
             "version",
+            "issues",
         ],
     ),
     ("stack_alone", &[]),

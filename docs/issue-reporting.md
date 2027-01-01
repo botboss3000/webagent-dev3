@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/issue_reporting/**, abilities/*/issue_reporting/**
-summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), filing per capability level chosen by the agent owner (visitors included, with per-visitor and per-agent visitor limits and a no-name consent card), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
+covers: crates/modules/issue_reporting/**, abilities/*/issue_reporting/**, config/issue_reporting/**
+summary: Issue Reporting ability: the shared tracker, work attempts with live-configured leases (needs_review on uncertain lapses) at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), filing per capability level chosen by the agent owner (visitors included, with per-visitor and per-agent visitor limits and a no-name consent card), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
 ---
 
 # Issue Reporting
@@ -47,7 +47,7 @@ status) was applied to the existing live database once by rebuilding `entries` a
   verified_at, verified_by, verified_commit, created_by, created_at, updated_at,
   resolved_at)` —
   one reported problem. `kind` is `bug`, `improvement` or `friction`. `status` is `open`,
-  `in_progress`, `deferred`, `unverified`, `resolved`, `wontfix` or `duplicate`, validated
+  `in_progress`, `needs_review`, `deferred`, `unverified`, `resolved`, `wontfix` or `duplicate`, validated
   by the module rather than a table constraint (the status set is workflow state that grows
   by design), and a `duplicate` row carries `merged_into` pointing at its canonical entry.
   `unverified` means a fix was released in `resolution_commit` but its behaviour has not
@@ -90,7 +90,7 @@ kind)` and `links(related_id, kind)`.
 | --- | --- | --- |
 | `issue_write` | `submit`, `occurrence`, `comment` | anyone whose capability level has Issue Reporting (guests included); outside an administrator's own turn only `submit`, which waits for the person's Send |
 | `issue_read` | `search`, `get`, `calibration` | administrator only |
-| `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause`, `clear_tool_text` | administrator only |
+| `issue_manage` | `claim`, `touch`, `release`, `set_lease`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause`, `clear_tool_text` | administrator only |
 
 The three tools are declared with `owner_tier` in the ability's tool JSON, and the adapter
 rechecks the caller's live access (`session_access(...).principal.administrator()`) before
@@ -142,7 +142,7 @@ themselves, and it holds only ids, the run's status and its public error text, n
 case-insensitive) or text overlap (token Jaccard similarity at or above `MATCH_SCORE`,
 0.34), and the match's `status` decides what happens:
 
-- An exact signature match on a live row (`open` or `in_progress`) is the same failure,
+- An exact signature match on a live row (`open`, `in_progress` or `needs_review`) is the same failure,
   whatever the title: `submit` appends an occurrence there and returns `created: false` with
   that entry. The build audit's docs-page and late-audit filings then add their symptom text there as a comment (`submit_feedback` in
   `audit_watch.rs`). A filer who really disagrees passes `confirm_new: true`; the separate row is
@@ -175,15 +175,15 @@ auditor classifies it as a regression, a detection flaw or an unrelated report.
 `issue_read search` finds the related entries for a report (every word of `query`, up to 32,
 must appear in the title, body, detail or error signature, in any order) and `issue_read get` shows the
 entry with its occurrences, comments and relations (both directions, with the kind and
-score); its `status` filter accepts `open`, `in_progress`, `deferred`, `unverified`,
+score) plus its last 3 work attempts; its `status` filter accepts `open`, `in_progress`, `needs_review`, `deferred`, `unverified`,
 `resolved`, `wontfix`, `duplicate` and `all`. `issue_manage verify` (`entries`, the `commit`
 the premise was checked against, an optional `note`) stamps `verified_at`, `verified_by`
 and `verified_commit` on each live entry and keeps the note as a comment; it is evidence
 about a premise, so the status never moves, and a closed or unverified row is skipped.
-`issue_manage set_status` (`entries`, `status` `open`, `in_progress`, `deferred` or
-`unverified`) parks, unparks or records an unverified fix; moving to `unverified` requires
+`issue_manage set_status` (`entries`, `status` `open`, `deferred` or
+`unverified`; `in_progress` comes only from `claim`; it ends any active attempt) parks, unparks or records an unverified fix; moving to `unverified` requires
 `commit` and stores an optional `note`, leaves `resolved_at` zero, and applies only to
-open or in-progress rows. The closed states stay with `resolve` and `merge`. `issue_manage
+open, in-progress or needs-review rows. The closed states stay with `resolve` and `merge`. `issue_manage
 resolve` takes `entries` (one or many), `status` `resolved`, `wontfix` or `unverified`, the
 `commit` (commit hash or broker release id that delivered the fix) and a `note`; the commit
 and note are stored on every entry it changes (`resolution_commit`, `resolution_note`), so
@@ -193,16 +193,63 @@ with status `resolved` confirms the behaviour and sets `resolved_at`. Entries `r
 unchanged are listed in `skipped`, and `skip_reasons` gives `{entry, reason}` for each
 (missing, or already closed so its commit and note were not stored). `issue_manage claim`
 takes `entries` and the
-`broker_id` of the task doing the work, and records it in `claimed_task` beside
-`claimed_by`. `merge` marks a duplicate against its canonical entry; both must share a
+`broker_id` of the task doing the work, records it in `claimed_task` beside
+`claimed_by`, and starts a work attempt per entry (see Work attempts). `merge` marks a duplicate against its canonical entry; both must share a
 feature, and the duplicate keeps `merged_into` pointing at the canonical entry. `revise`
 takes one entry plus any of `title`, `body`, `detail`,
 `error_signature`, `feature` (moves that one entry; a new name is created) and `kind`,
 replaces them, and stores each replaced text as an append-only comment
 (each previous value capped at 3,600 characters so a trail with several large fields still
 fits one comment), so correcting an entry never erases what it said before. Only
-an `open` or `in_progress` row's text can change; any other row can only be refiled with
+an `open`, `in_progress` or `needs_review` row's text can change; any other row can only be refiled with
 `feature` or `kind`, and a text field on it returns `revised: false` with the reason.
+
+## Work attempts
+
+An `in_progress` entry means someone is working on it now, not that someone once claimed it
+(`src/attempts.rs`). `work_attempts(id, entry_id, worker, broker_task, started_at,
+last_seen_at, lease_minutes, lease_expires_at, state, ended_at, end_reason, handoff_note,
+takeover_of, had_effect, noted)` holds one row per try; a partial unique index allows one
+`active` attempt per entry.
+
+- `claim` (`entries`, optional `broker_id` and `lease_minutes`) starts an attempt per entry and
+  returns `attempts` (`{entry, attempt, lease_expires_at, takeover_of}`). A task's `begin` event adopts
+  a live attempt on its issues that names no task, and its `released` event also finishes its
+  attempts that lapsed while they were still the newest on the entry. An entry held by a
+  live attempt is skipped with who holds it; `force` with a `reason` ends that attempt
+  `taken_over` and queues a note to its broker task. Claiming an entry whose last attempt
+  lapsed or was released links it in `takeover_of`.
+- `touch` (`attempts`) renews; `set_lease` (`attempts`, `lease_minutes`) changes one attempt's
+  lease; `release` (`attempts`, `reason` `blocked`, `deferred` or `gave_up`, `handoff`) ends
+  it `released` and moves the entry to `open` (`deferred` for that reason) with the handoff
+  as a comment. A stale attempt id is refused with what replaced it ("superseded by attempt N").
+- `resolve` ends the attempt `finished`. It refuses (`refused`) entries a live attempt of
+  someone else holds unless the caller passes that attempt in `attempts`, or `force` with a
+  `reason`. Resolutions the app makes itself (a release fixed it, a detected cause works
+  again) end attempts too. `merge` and `set_status` end them `released`.
+- A lease runs out at `lease_expires_at`. Every tracker read (`search`, `get`, the page) and
+  the build audit poll (every `sweep_seconds`) lapse such attempts: the entry goes to
+  `open` when its task changed nothing, and to `needs_review` when it applied, queued or
+  released work, or when the attempt had a broker task whose effects were never reported.
+  It never silently goes back to `open`. A lapse and a claim each change the attempt and the entry in one transaction.
+  Each lapse adds a comment. `merge` ends the attempt only when the merge happened.
+- Live settings in `config/issue_reporting/work-attempts.json` (descriptors beside it; All
+  Settings and the change tools save it as `work_attempts`, checked by the same parser):
+  `lease_minutes` (30), `max_lease_minutes` (480), `sweep_seconds` (300),
+  `renew_from_broker` (true), `lapse_without_effect` (`open` or `needs_review`).
+- On first open each database moves entries left `in_progress` by older claims: with a
+  claimed task to `needs_review`, otherwise to `open`, each with a comment (none were
+  `in_progress` on dev when this shipped).
+- Once a minute the build audit poll sends the broker action `issue_attempts` (`tasks`
+  holding attempts, takeover `notes`, `acked` event ids) and applies its answer: a note
+  stops once the broker lists it `noted`, an alive task (open, not suspended, its session
+  still renewing, or its release queued or running) renews its attempts, a task that applied, queued or released sets `had_effect`, and
+  task events `begin` (claims the issues a task names), `released` (entries `unverified`
+  with the commit) and `ended` (abandoned: lapse now). A task names issues with `begin`
+  `issues` (in-app `build_edit`/`build_work`, `buildctl.py begin --issues 12,34`,
+  `tools/broker-cycle.py begin --issues`) or "issue #12" / "issues=12,13" in its summary or
+  purpose; the broker side is in `build-service/README.md` "Issue work attempts". A failed
+  release sends no event: the task stops renewing and its attempts lapse by the rules above.
 
 ## Causes
 

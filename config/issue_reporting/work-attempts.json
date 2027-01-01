@@ -1,0 +1,9 @@
+{
+  "_instructions": "Work attempts on issue tracker entries (crates/modules/issue_reporting/src/attempts.rs, read live: edits apply at the next tracker call, no release). lease_minutes: lease a claim gets when it names none (5 to max_lease_minutes). max_lease_minutes: longest lease a claim's lease_minutes or an administrator's set_lease may ask for (5 to 10080). sweep_seconds: seconds between the app's background sweeps for lapsed attempts (30 to 3600; every tracker read also sweeps). renew_from_broker: an open broker task keeps its attempts alive by itself. lapse_without_effect: where an entry goes when its attempt lapsed and its task changed nothing: open or needs_review (work that did change something always goes to needs_review).",
+  "schema_version": 1,
+  "lease_minutes": 30,
+  "max_lease_minutes": 480,
+  "sweep_seconds": 300,
+  "renew_from_broker": true,
+  "lapse_without_effect": "open"
+}

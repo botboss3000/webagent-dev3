@@ -13,6 +13,7 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+webagent-configuration = { path = "../configuration" }
 webagent-storage = { path = "../storage" }
 
 [dev-dependencies]

@@ -1,6 +1,6 @@
 {
   "name": "issue_manage",
-  "description": "Claim, revise, resolve, merge or curate entries in the shared issue tracker; administrators only.",
+  "description": "Claim (with a lease), renew, release, revise, resolve, merge or curate entries in the shared issue tracker; administrators only.",
   "effect": "write",
   "task": "exempt",
   "owner_tier": ["administrator"],
@@ -14,7 +14,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["claim", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority", "resolve_cause", "clear_tool_text"]
+        "enum": ["claim", "touch", "release", "set_lease", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority", "resolve_cause", "clear_tool_text"]
       },
       "entries": {
         "type": "array",
@@ -30,7 +30,36 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 200,
-        "description": "claim: the broker task doing the work."
+        "description": "claim (optional): the broker task doing the work; while it is open it keeps the attempt alive."
+      },
+      "attempts": {
+        "type": "array",
+        "items": {"type": "integer", "minimum": 1},
+        "minItems": 1,
+        "maxItems": 100,
+        "description": "touch, release, set_lease, resolve: the work attempt ids claim returned."
+      },
+      "lease_minutes": {
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 10080,
+        "description": "claim: this attempt's lease (default 30, at most the live max); set_lease: the new lease."
+      },
+      "force": {
+        "type": "boolean",
+        "description": "claim, resolve: go ahead over another worker's live attempt; needs reason."
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "release: blocked, deferred or gave_up; with force: why."
+      },
+      "handoff": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "release: what the next worker should know."
       },
       "entry": {
         "type": "integer",
@@ -106,7 +135,7 @@
       "status": {
         "type": "string",
         "enum": ["resolved", "wontfix", "unverified", "open", "in_progress", "deferred", "expected"],
-        "description": "resolve: resolved (default), wontfix or unverified; set_status: open, in_progress, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation. resolve_cause: resolved (default, fixed by a commit) or expected (a refusal working as designed)."
+        "description": "resolve: resolved (default), wontfix or unverified; set_status: open, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation. resolve_cause: resolved (default, fixed by a commit) or expected (a refusal working as designed)."
       },
       "commit": {
         "type": "string",
@@ -130,6 +159,6 @@
       "resolve the reported bugs",
       "mark this issue as a duplicate"
     ],
-    "keywords": ["issue", "tracker", "resolve", "claim", "revise", "merge", "duplicate", "priority"]
+    "keywords": ["issue", "tracker", "resolve", "claim", "lease", "release", "revise", "merge", "duplicate", "priority"]
   }
 }

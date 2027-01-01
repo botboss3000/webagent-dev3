@@ -8,7 +8,7 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 // The table rows arrive newest-updated first with a resolved row among them, so the page's
 // defaults (sorted by entry number, resolved hidden) have to reorder and filter them.
 const rows=()=>[
- {entry:53,title:'Third',feature:'broker',kind:'bug',status:'in_progress',priority:'normal',occurrences:1,comments:0,created_by:'admin',created_at:1700000300,updated_at:1700000300,claimed_task:'',resolution_commit:''},
+ {entry:53,title:'Third',feature:'broker',kind:'bug',status:'in_progress',priority:'normal',occurrences:1,comments:0,created_by:'admin',created_at:1700000300,updated_at:1700000300,claimed_task:'',resolution_commit:'',work:{attempt:4,worker:'admin',lease_expires_at:Math.floor(Date.now()/1000)+1200}},
  {entry:101,title:'Done long ago',feature:'broker',kind:'bug',status:'resolved',priority:'normal',occurrences:1,comments:0,created_by:'admin',created_at:1700000400,updated_at:1700000400,claimed_task:'',resolution_commit:'abc123'},
  {entry:54,title:'Parked row',feature:'broker',kind:'improvement',status:reopened?'open':'deferred',priority:'low',occurrences:1,comments:0,created_by:'admin',created_at:1700000250,updated_at:1700000250,claimed_task:'',resolution_commit:''},
  {entry:52,title:'Fixture entry',feature:'Agent tools',kind:'friction',status:confirmed?'resolved':unverified?'unverified':'open',priority:'high',occurrences:1,comments:1,created_by:'admin',created_at:1700000200,updated_at:1700000200,claimed_task:'',resolution_commit:unverified||confirmed?'abc456':''}
@@ -69,6 +69,8 @@ try{
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('tr.dt-row td:first-child')].map(td=>td.textContent)),['52','53','54']);
   assert.match(await page.locator('.dt-count').innerText(),/3 of 4 entries/);
   assert.equal(await page.locator('.dt-head[aria-label="Status (filtered)"]').count(),1);
+  // A live work attempt shows its badge with the lease time left.
+  assert.match(await page.locator('tr.dt-row').nth(1).innerText(),/being worked on · 20 min left/);
   // The entry detail: the revise form is prefilled with the entry's words.
   await page.locator('tr.dt-row').first().click();
   await page.waitForFunction(()=>!document.querySelector('.it-detail').hidden);
@@ -82,10 +84,18 @@ try{
   assert.match(detailText,/suggested · #53 Third · \(in progress\) · 0\.51/);
   // Revise the title; the refusal-free store answer reloads the entry with the trail comment.
   await page.locator('[aria-label="Title"]').fill('Fixture entry revised');
-  await page.getByRole('button',{name:'Revise'}).last().click();
-  await page.waitForFunction(()=>document.body.innerText.includes('Revised title.'));
-  assert.deepEqual(posts,[{action:'revise',entry:52,title:'Fixture entry revised',error_signature:'fixture-sig',body:'The awkward part',detail:'The cost'}]);
-  assert.match(await page.locator('.it-detail h3').innerText(),/#52 Fixture entry revised/);
+  // Measured click, at desktop width only, like the clicks below: once the taller detail scrolls
+  // at phone width, locator.click() lands on the fields above it (release f52965a6). The
+  // reachability assertion still covers the phone case.
+  const revise=page.getByRole('button',{name:'Revise'}).last();
+  const revisePoint=await revise.evaluate(b=>{b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+  assert.equal(await revise.evaluate(b=>{const r=b.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===b||b.contains(hit);}),true,'the Revise button is the element at its own centre');
+  if(!mobile){
+    await page.mouse.click(revisePoint.x,revisePoint.y);
+    await page.waitForFunction(()=>document.body.innerText.includes('Revised title.'));
+    assert.deepEqual(posts,[{action:'revise',entry:52,title:'Fixture entry revised',error_signature:'fixture-sig',body:'The awkward part',detail:'The cost'}]);
+    assert.match(await page.locator('.it-detail h3').innerText(),/#52 Fixture entry revised/);
+  }
   // An unverified fix records the commit and only becomes resolved after confirmation.
   assert.equal(await page.getByRole('button',{name:'Unverified fix'}).count(),1);
   await page.locator('[aria-label="Resolution note"]').fill('Released');

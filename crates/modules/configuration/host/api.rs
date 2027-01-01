@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 29] = [
+const IDS: [&str; 30] = [
     "app_settings",
     "build_audit",
     "build_lessons",
@@ -38,6 +38,7 @@ const IDS: [&str; 29] = [
     "auto_plus",
     "message_review",
     "shared_chats",
+    "work_attempts",
 ];
 /// Live files (checkout-relative, listed in `live-files.json`) for configuration edited in place.
 pub(crate) fn live(id: &str) -> Option<&'static str> {
@@ -61,6 +62,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "auto_plus" => webagent_engine::runtime::auto_plus::FILE,
         "message_review" => webagent_manager::decision_settings::FILE,
         "shared_chats" => webagent_chat::shared_settings::FILE,
+        "work_attempts" => webagent_issue_reporting::attempts::LIVE_CONFIG,
         "build_audit" => "config/system/build-audit.json",
         "build_lessons" => "config/system/build-lessons.json",
         "build_limits" => webagent_configuration::build_limits::LIVE,
@@ -195,6 +197,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "message_review" => {
             webagent_manager::decision_settings::Settings::parse(&serde_json::to_vec(value)?)?;
+        }
+        "work_attempts" => {
+            webagent_issue_reporting::attempts::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "shared_chats" => {
             webagent_chat::shared_settings::Settings::parse(&serde_json::to_vec(value)?)?;

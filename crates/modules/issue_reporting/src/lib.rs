@@ -27,6 +27,7 @@ pub const KINDS: &[&str] = &["bug", "improvement", "friction"];
 pub const STATUSES: &[&str] = &[
     "open",
     "in_progress",
+    "needs_review",
     "deferred",
     "unverified",
     "resolved",
@@ -39,6 +40,7 @@ pub const PRIORITIES: &[&str] = &["high", "normal", "low"];
 pub const STATUS_FILTERS: &[&str] = &[
     "open",
     "in_progress",
+    "needs_review",
     "deferred",
     "unverified",
     "resolved",
@@ -97,6 +99,9 @@ pub const LINK_KINDS: &[&str] = &["suggested", "same", "regards", "dismissed"];
 /// The actions `issue_manage` accepts.
 pub const MANAGE_ACTIONS: &[&str] = &[
     "claim",
+    "touch",
+    "release",
+    "set_lease",
     "revise",
     "resolve",
     "relate",
@@ -398,7 +403,7 @@ pub struct ManageArgs {
     #[serde(default)]
     pub priority: Option<String>,
     /// `resolve`: `resolved` (default), `wontfix` or `unverified`; `set_status`: one of
-    /// `open`, `in_progress`, `deferred` or `unverified`.
+    /// `open`, `deferred` or `unverified` (`in_progress` only comes from `claim`).
     #[serde(default)]
     pub status: Option<String>,
     /// `resolve` or `set_status` `unverified`: the note stored on each entry.
@@ -423,6 +428,22 @@ pub struct ManageArgs {
     /// `claim`: the broker task id doing the work, recorded with the claim.
     #[serde(default)]
     pub broker_id: Option<String>,
+    /// `touch`, `release`, `set_lease`, `resolve`: the work attempt ids `claim` returned.
+    #[serde(default)]
+    pub attempts: Option<Vec<i64>>,
+    /// `claim`: this attempt's lease in minutes (default and bound are live settings);
+    /// `set_lease`: an administrator's new lease for an active attempt.
+    #[serde(default)]
+    pub lease_minutes: Option<i64>,
+    /// `claim` or `resolve`: go ahead over another worker's live attempt (needs `reason`).
+    #[serde(default)]
+    pub force: Option<bool>,
+    /// `release`: `blocked`, `deferred` or `gave_up`; with `force`: why.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// `release`: what the next worker should know.
+    #[serde(default)]
+    pub handoff: Option<String>,
     /// `resolve_cause`: the cause key, as `issue_read` `get` lists it under `causes`.
     #[serde(default)]
     pub cause: Option<String>,
@@ -569,15 +590,14 @@ pub fn check_read(args: &ReadArgs) -> Option<String> {
 /// Why `args` cannot be managed, or `None` when they can.
 #[must_use]
 pub fn check_manage(args: &ManageArgs) -> Option<String> {
+    if let Some(reason) = attempts::check(args, &attempts::Settings::live()) {
+        return Some(reason);
+    }
     let entries = args.entries.as_deref().unwrap_or(&[]);
     match args.action.trim() {
-        "claim" => required_entries(entries).or_else(|| {
-            bounded(
-                args.broker_id.as_deref().unwrap_or(""),
-                COMMIT_LIMIT,
-                "broker_id",
-            )
-        }),
+        "touch" | "release" | "set_lease" => None,
+        "claim" => required_entries(entries)
+            .or_else(|| optional_bounded(args.broker_id.as_deref(), COMMIT_LIMIT, "broker_id")),
         "resolve" => required_entries(entries).or_else(|| {
             match args.status.as_deref().unwrap_or("resolved").trim() {
                 "resolved" | "wontfix" | "unverified" => {
@@ -662,18 +682,20 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
             .or_else(|| bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")),
         "set_status" => {
             required_entries(entries).or_else(|| match args.status.as_deref().map(str::trim) {
-                Some(status) if ["open", "in_progress", "deferred"].contains(&status) => None,
+                Some("in_progress") => Some(
+                    "in_progress comes only from claim, which starts a work attempt with a lease"
+                        .to_owned(),
+                ),
+                Some(status) if ["open", "deferred"].contains(&status) => None,
                 Some("unverified") => {
                     bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")
                         .or_else(|| optional_bounded(args.note.as_deref(), NOTE_LIMIT, "note"))
                 }
                 Some(other) => Some(format!(
-                    "set_status takes open, in_progress, deferred or unverified, not {other}; \
+                    "set_status takes open, deferred or unverified, not {other}; \
                      resolve and merge own resolved and wontfix rows"
                 )),
-                None => {
-                    Some("status is required: open, in_progress, deferred or unverified".to_owned())
-                }
+                None => Some("status is required: open, deferred or unverified".to_owned()),
             })
         }
         "feature_rename" | "feature_merge" => bounded(
@@ -1009,6 +1031,7 @@ impl Issues {
                 None => {
                     let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
                     sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+                    sqlx::raw_sql(attempts::SCHEMA).execute(&pool).await?;
                     // Databases made before occurrence pointers or hit counts lack the column.
                     for (column, definition) in [
                         ("meta", "TEXT NOT NULL DEFAULT '{}'"),
@@ -1034,6 +1057,7 @@ impl Issues {
             }
         };
         let issues = Self { pool };
+        issues.migrate_old_claims().await?;
         issues.snapshot_if_stale(&path).await;
         Ok(issues)
     }
@@ -1328,7 +1352,7 @@ impl Issues {
                     && statuses.contains(&hit["status"].as_str().unwrap_or(""))
             })
         };
-        let live_hit = by_signature(&["open", "in_progress"]);
+        let live_hit = by_signature(&["open", "in_progress", "needs_review"]);
         let fixed_hit = live_hit
             .is_none()
             .then(|| by_signature(&["resolved", "unverified"]))
@@ -1574,6 +1598,7 @@ impl Issues {
 
     /// Stored entries matching `args`, newest update first.
     pub async fn search(&self, args: &ReadArgs) -> Result<Value> {
+        self.sweep_lapsed(unix_now()).await?;
         let status = args.status.as_deref().unwrap_or("all").trim();
         let limit = i64::try_from(args.limit.unwrap_or(DEFAULT_LIST_LIMIT).min(LIST_LIMIT))
             .unwrap_or(DEFAULT_LIST_LIMIT as i64);
@@ -1656,6 +1681,7 @@ impl Issues {
 
     /// Entry `entry` with its occurrences and comments, or `None` when it does not exist.
     pub async fn get(&self, entry: i64) -> Result<Option<Value>> {
+        self.sweep_lapsed(unix_now()).await?;
         let row = sqlx::query(
             "SELECT e.id,e.kind,e.status,e.priority,e.title,e.body,e.detail,
                  e.error_signature,e.merged_into,e.claimed_by,e.claimed_task,e.claimed_at,
@@ -1740,6 +1766,7 @@ impl Issues {
         })
         .collect::<Vec<_>>();
         let causes = self.causes(entry, &occurrences).await?;
+        let attempts = self.recent_attempts(entry).await?;
         Ok(Some(json!({
             "entry": {
                 "entry": row.get::<i64, _>("id"),
@@ -1766,6 +1793,7 @@ impl Issues {
                 "verified_commit": row.get::<String, _>("verified_commit"),
             },
             "causes": causes,
+            "attempts": attempts,
             "occurrences": occurrences,
             "comments": comments,
             "links": links,
@@ -1916,30 +1944,15 @@ impl Issues {
         Ok(json!({"match_score": MATCH_SCORE, "features": features}))
     }
 
-    /// Claim the open entries in `entries` for `user`.
+    /// Claim `entries` for `user` and task `task`: one work attempt each with the default lease.
     pub async fn claim(&self, entries: &[i64], task: &str, user: &str) -> Result<Value> {
-        let now = unix_now();
-        let mut claimed = Vec::new();
-        let mut skipped = Vec::new();
-        for entry in entries {
-            let changed = sqlx::query(
-                "UPDATE entries SET status='in_progress',claimed_by=?,claimed_task=?,
-                 claimed_at=?,updated_at=? WHERE id=? AND status='open'",
-            )
-            .bind(user)
-            .bind(task.trim())
-            .bind(now)
-            .bind(now)
-            .bind(entry)
-            .execute(&self.pool)
-            .await?;
-            if changed.rows_affected() > 0 {
-                claimed.push(*entry);
-            } else {
-                skipped.push(*entry);
-            }
-        }
-        Ok(json!({"action": "claim", "claimed": claimed, "skipped": skipped}))
+        let args = ManageArgs {
+            action: "claim".to_owned(),
+            entries: Some(entries.to_vec()),
+            broker_id: Some(task.to_owned()),
+            ..ManageArgs::default()
+        };
+        self.claim_attempts(&args, user).await
     }
 
     /// Move the open, in-progress or unverified entries in `entries` to `status`
@@ -1960,7 +1973,7 @@ impl Issues {
         for entry in entries {
             let changed = sqlx::query(
                 "UPDATE entries SET status=?,resolution_commit=?,resolution_note=?,
-                 resolved_at=?,updated_at=? WHERE id=? AND status IN ('open','in_progress','unverified')",
+                 resolved_at=?,updated_at=? WHERE id=? AND status IN ('open','in_progress','needs_review','unverified')",
             )
             .bind(status)
             .bind(commit.trim())
@@ -1979,6 +1992,10 @@ impl Issues {
                 );
             }
         }
+        // System resolutions (a release that fixed it, a detected cause that works again) end
+        // any attempt still open on the entry too.
+        self.end_attempts_on(&resolved, "finished", &format!("entry {status}"))
+            .await?;
         Ok(json!({
             "action": "resolve",
             "status": status,
@@ -1994,7 +2011,7 @@ impl Issues {
         let entries: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM entries WHERE substr(error_signature,1,length(?1))=?1
              AND body LIKE 'Detected by the app in %'
-             AND status IN ('open','in_progress','unverified')",
+             AND status IN ('open','in_progress','needs_review','unverified')",
         )
         .bind(place)
         .fetch_all(&self.pool)
@@ -2014,7 +2031,7 @@ impl Issues {
         Ok(match status {
             None => format!("No entry is numbered {entry}"),
             Some(status) => format!(
-                "already {status}; resolve takes open, in_progress or unverified entries, so its note was not stored"
+                "already {status}; resolve takes open, in_progress, needs_review or unverified entries, so its note was not stored"
             ),
         })
     }
@@ -2087,7 +2104,7 @@ impl Issues {
             || args.body.is_some()
             || args.detail.is_some()
             || args.error_signature.is_some();
-        if status != "open" && status != "in_progress" && rewords {
+        if !["open", "in_progress", "needs_review"].contains(&status.as_str()) && rewords {
             return Ok(json!({"action":"revise","revised":false,
                 "reason":format!("entry {entry} is {status}: a closed entry can only be refiled with feature or kind; its title, body, detail and error_signature stay as closed")}));
         }
@@ -2251,7 +2268,7 @@ impl Issues {
         for entry in entries {
             let result = sqlx::query(
                 "UPDATE entries SET verified_at=?, verified_by=?, verified_commit=?, updated_at=?
-                 WHERE id=? AND status IN ('open','in_progress','deferred')",
+                 WHERE id=? AND status IN ('open','in_progress','needs_review','deferred')",
             )
             .bind(now)
             .bind(user)
@@ -2295,7 +2312,7 @@ impl Issues {
             let result = if status == "unverified" {
                 sqlx::query(
                     "UPDATE entries SET status='unverified',resolution_commit=?,resolution_note=?,
-                     resolved_at=0,updated_at=? WHERE id=? AND status IN ('open','in_progress')",
+                     resolved_at=0,updated_at=? WHERE id=? AND status IN ('open','in_progress','needs_review')",
                 )
                 .bind(commit.trim())
                 .bind(note.trim())
@@ -2409,23 +2426,36 @@ impl Issues {
     pub async fn manage(&self, args: &ManageArgs, user: &str) -> Result<Value> {
         let entries = args.entries.as_deref().unwrap_or(&[]);
         match args.action.trim() {
-            "claim" => {
-                self.claim(entries, args.broker_id.as_deref().unwrap_or(""), user)
-                    .await
-            }
+            "claim" => self.claim_attempts(args, user).await,
+            "touch" | "release" | "set_lease" => self.attempt_action(args).await,
             "resolve" => {
+                let refused = self.resolve_guard(args).await?;
+                if !refused.is_empty() {
+                    return Ok(json!({"action": "resolve", "resolved": [], "refused": refused}));
+                }
                 let status = args.status.as_deref().map(str::trim).unwrap_or("resolved");
                 let commit = args.commit.as_deref().unwrap_or("");
                 let note = args.note.as_deref().unwrap_or("");
+                let reason = match args.reason.as_deref().map(str::trim) {
+                    Some(why) if args.force == Some(true) => {
+                        format!("resolved over it by {user}: {why}")
+                    }
+                    _ => format!("resolved {status} by {user}"),
+                };
+                self.end_attempts_on(entries, "finished", &reason).await?;
                 self.resolve(entries, status, commit, note).await
             }
             "merge" => {
-                self.merge(
-                    args.entry.unwrap_or_default(),
-                    args.into.unwrap_or_default(),
-                    user,
-                )
-                .await
+                let entry = args.entry.unwrap_or_default();
+                let answer = self
+                    .merge(entry, args.into.unwrap_or_default(), user)
+                    .await?;
+                // Only a merge that happened ends the attempt; a refused one leaves it running.
+                if answer["merged"] == true {
+                    self.end_attempts_on(&[entry], "released", "merged as a duplicate")
+                        .await?;
+                }
+                Ok(answer)
             }
             "revise" => {
                 self.revise(args.entry.unwrap_or_default(), args, user)
@@ -2458,6 +2488,8 @@ impl Issues {
                 .await
             }
             "set_status" => {
+                self.end_attempts_on(entries, "released", &format!("status set by {user}"))
+                    .await?;
                 self.set_status_with(
                     entries,
                     args.status.as_deref().unwrap_or("open").trim(),
@@ -2594,14 +2626,17 @@ impl Issues {
     /// Every entry with its feature, occurrence and comment counts, latest activity first
     /// (at most [`TABLE_LIMIT`]), for the tracker page; the page sorts and filters them.
     pub async fn table(&self) -> Result<Value> {
+        self.sweep_lapsed(unix_now()).await?;
         let rows = sqlx::query(
             "SELECT e.id,e.kind,e.status,e.priority,e.title,e.error_signature,e.merged_into,
                  e.claimed_by,e.claimed_task,e.resolution_commit,e.created_by,e.created_at,
                  e.updated_at,e.resolved_at,f.name AS feature,
                  (SELECT COALESCE(SUM(o.hits),0) FROM occurrences o WHERE o.entry_id=e.id)
                      AS occurrences,
-                 (SELECT COUNT(*) FROM comments c WHERE c.entry_id=e.id) AS comments
+                 (SELECT COUNT(*) FROM comments c WHERE c.entry_id=e.id) AS comments,
+                 a.id AS attempt,a.worker,a.lease_expires_at
              FROM entries e JOIN features f ON f.id=e.feature_id
+             LEFT JOIN work_attempts a ON a.entry_id=e.id AND a.state='active'
              ORDER BY e.updated_at DESC, e.id DESC LIMIT ?",
         )
         .bind(TABLE_LIMIT)
@@ -2628,6 +2663,12 @@ impl Issues {
                     "resolved_at": row.get::<i64, _>("resolved_at"),
                     "occurrences": row.get::<i64, _>("occurrences"),
                     "comments": row.get::<i64, _>("comments"),
+                    // The live work attempt, when one holds the entry (the page's badge).
+                    "work": row.get::<Option<i64>, _>("attempt").map(|attempt| json!({
+                        "attempt": attempt,
+                        "worker": row.get::<Option<String>, _>("worker"),
+                        "lease_expires_at": row.get::<Option<i64>, _>("lease_expires_at"),
+                    })),
                 })
             })
             .collect();
@@ -2643,7 +2684,7 @@ impl Issues {
              FROM entries WHERE error_signature GLOB 'docs-page:docs/*.md'
                  AND substr(error_signature,11) NOT GLOB '*[^A-Za-z0-9_./*-]*'
                  AND error_signature NOT GLOB '*/.*' AND error_signature NOT GLOB '*//*'
-                 AND status IN ('open','in_progress','unverified')
+                 AND status IN ('open','in_progress','needs_review','unverified')
              ORDER BY id DESC LIMIT 500",
         )
         .fetch_all(&self.pool)
@@ -2879,7 +2920,7 @@ async fn keyed_entry(
              FROM chain c JOIN entries e ON e.id=c.into_id
              WHERE c.status='duplicate' AND c.depth<16)
          SELECT id,status FROM chain
-         ORDER BY status IN ('open','in_progress','deferred') DESC,status='duplicate',
+         ORDER BY status IN ('open','in_progress','needs_review','deferred') DESC,status='duplicate',
              start DESC,depth DESC LIMIT 1",
     )
     .bind(key)
@@ -3163,6 +3204,7 @@ fn excerpt(text: &str, limit: usize) -> String {
     format!("{cut} … ({count} characters, truncated)")
 }
 
+pub mod attempts;
 pub mod consent;
 pub mod system;
 
@@ -3268,7 +3310,7 @@ mod tests {
         (root, issues)
     }
 
-    fn submission(kind: &str, title: &str, feature: &str) -> WriteArgs {
+    pub(crate) fn submission(kind: &str, title: &str, feature: &str) -> WriteArgs {
         WriteArgs {
             action: "submit".to_owned(),
             kind: Some(kind.to_owned()),
@@ -3300,7 +3342,7 @@ mod tests {
         }
     }
 
-    fn only_entry(value: &Value) -> i64 {
+    pub(crate) fn only_entry(value: &Value) -> i64 {
         value["entry"].as_i64().unwrap()
     }
 
@@ -4946,9 +4988,15 @@ mod tests {
             ..ManageArgs::default()
         })
         .is_some());
+        // A claim needs no broker task: a worker without one renews it with touch.
         assert!(check_manage(&ManageArgs {
             action: "claim".to_owned(),
             entries: Some(vec![1]),
+            ..ManageArgs::default()
+        })
+        .is_none());
+        assert!(check_manage(&ManageArgs {
+            action: "claim".to_owned(),
             ..ManageArgs::default()
         })
         .is_some());

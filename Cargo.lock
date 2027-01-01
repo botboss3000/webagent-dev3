@@ -3577,6 +3577,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webagent-configuration",
  "webagent-storage",
 ]
 

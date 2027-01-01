@@ -45,6 +45,8 @@
     "config/engine/gates/*.md",
     "config/engine/loop-runtime.json",
     "config/inference/value-words.json",
+    "config/issue_reporting/*.settings.json",
+    "config/issue_reporting/work-attempts.json",
     "config/media/*.settings.json",
     "config/media/voice.json",
     "config/models/*.settings.json",

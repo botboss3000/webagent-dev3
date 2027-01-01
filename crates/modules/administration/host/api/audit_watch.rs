@@ -59,11 +59,12 @@ pub(crate) async fn watch(app: App) {
     // When each launch's chat first failed to start for another reason (`LATER_FOR`).
     let mut stuck = HashMap::new();
     let mut docs = known_issues::DocsReport::default();
+    let mut attempts = known_issues::AttemptsReport::default();
     loop {
         if app.stop.is_cancelled() {
             break;
         }
-        let polled = tick(&app, &mut refused, &mut stuck, &mut docs).await;
+        let polled = tick(&app, &mut refused, &mut stuck, &mut docs, &mut attempts).await;
         forget_streaks_after(&polled, &mut refused, &mut stuck);
         match polled {
             Ok(()) => unavailable = 0,
@@ -111,6 +112,7 @@ async fn tick(
     refused: &mut HashMap<String, Instant>,
     stuck: &mut HashMap<String, Instant>,
     docs: &mut known_issues::DocsReport,
+    attempts: &mut known_issues::AttemptsReport,
 ) -> anyhow::Result<()> {
     if webagent_administration::broker_sleep::asleep(&app.build_socket) {
         return Ok(()); // it sleeps only with nothing pending here, and a request would wake it
@@ -175,6 +177,10 @@ async fn tick(
     if let Err(error) = known_issues::report_docs_issues(&caller, docs).await {
         // The broker keeps the last list; the next read, a minute later, sends it again.
         tracing::warn!(%error, "Open docs issues not reported");
+    }
+    if let Err(error) = known_issues::exchange_attempts(&caller, attempts).await {
+        // Leases still run out on their own; the next minute asks again.
+        tracing::debug!(%error, "Issue work attempts not exchanged with the broker");
     }
     // Send-backs, dispute results and answered finding questions for in-app builders (R3a).
     for note in page["builder_notes"]
