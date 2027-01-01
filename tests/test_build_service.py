@@ -361,6 +361,21 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertEqual(fixtures.host.checked_digests(item,after),{after,before})
         self.assertEqual(fixtures.host.checked_digests(item,"f"*64),{"f"*64})
         self.assertFalse(any("no longer count"in t for t in self.notes(open_draft)))
+    def test_a_check_before_a_docs_edit_survives_an_independent_remerge(self):
+        """#1018: check, docs edit, then another release lands: only docs pages differ from what the check ran on."""
+        host=fixtures.host;snapshot=lambda item:host.release.snapshot(Path(item["workspace_path"]).parent,host.TASK_CONTEXT,host.context_digest)
+        open_draft=self.begin("docs-carry-open");released=self.begin("docs-carry-released")
+        check={"check_task":"test","inputs_sha256":self.digest(open_draft),"code_sha256":host.code_digest(snapshot(open_draft))}
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        # A released file no Rust check reads, so the merged draft's code digest differs from the check's.
+        self.write(released,"config/x.json","{}\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md","v3/config/x.json"]
+        self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        item=self.stored(open_draft);counts=lambda:host.check_counts(check,item,self.digest(open_draft),snapshot(open_draft))
+        self.assertNotEqual(check["code_sha256"],host.code_digest(snapshot(open_draft)))
+        self.assertTrue(counts())
+        self.write(open_draft,"docs/r.md","A\nB\nc\nd\nE\n");self.assertTrue(counts())
+        self.write(open_draft,"src/open_extra.rs","fn open() {}\n");self.assertFalse(counts())
     def test_dependent_remerge_drops_earlier_checks_and_names_the_crates(self):
         open_draft=self.begin("recheck-open");released=self.begin("recheck-released")
         self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(open_draft,"src/open_extra.rs","fn open() {}\n")

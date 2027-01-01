@@ -4726,6 +4726,14 @@ names the check relied on (`job_id`) and any older red checks it outweighed (`ou
 A passed `python_test` check counts only when the release is nothing but installed broker files (`host_service_deploy`)
 and the check ran every file of the broker test gate on these exact inputs (#618), or no broker test reaches the changed
 files, on the check (`not_applicable`) and on the release alike (#813). A refusal for such a release names the gate check as the next step.
+Docs pages (#1018, 2027-01-01): a `test`, `check`, `combined` or `ui_test` result also counts when only `docs/**/*.md` pages
+differ between the inputs it ran on and the draft now; those checks read no docs page. `check_counts` compares the check's
+`code_sha256` (`code_digest`: the inputs without those pages, recorded when it starts) with the draft's, and through
+`checks_carried` also after one re-merge that reaches no check of that kind. It works both ways: a check that failed still
+refuses the release after a docs edit, until a newer pass outweighs it. `evidence_choice.docs_changed_since` marks a pass kept
+this way. Every other file needs a new check, ability skills and `README.md` included, and a `python_test` check always needs
+the exact inputs, because a broker test may read a page. A docs edit while the check still runs ends it as before. The
+release runs its own tests and docs checks in any case.
 All of this is `Broker._check_evidence`, which finish and the release-when-live order both ask.
 
 ### Release when live

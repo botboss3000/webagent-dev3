@@ -139,6 +139,46 @@ class EvidenceChoiceTests(unittest.TestCase):
         self.assertEqual(("passed", "test"), (job["check_evidence"]["status"], job["check_evidence"]["route"]))
         self.assertEqual("if_checked_default", job["evidence_choice"]["source"])
 
+    def edited(self, label, *paths, **check):
+        """A check that recorded its code digest, then one more edit of each path."""
+        item, _ = self.checked(label, **{"check_task": "test", "rust_tests": {"status": "passed"}, "ownership_id": None, **check})
+        job = self.broker.jobs[item["last_check_job_id"]]
+        tree = Path(item["workspace_path"]).parent
+        job.update(ownership_id=item["key"], code_sha256=host.code_digest(self.broker.scheduler_task_snapshot(tree)))
+        for path in paths:
+            self.write(item, path, label + " edited later\n")
+        return item, self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree)), job
+
+    def test_a_docs_page_changed_after_a_passed_check_keeps_it(self):
+        """#1018: 2027-01-01 a 35-minute check was lost to one corrected docs page."""
+        compiled = {"feature_profile": "default", "tests_compiled": True}
+        for kind, extra in (("test", {}), ("check", compiled)):
+            with self.subTest(kind=kind):
+                item, digest, check = self.edited("docs-after-" + kind, "docs/r.md", check_task=kind, **extra)
+                self.assertNotEqual(digest, check["inputs_sha256"])
+                job = self.broker.jobs[self.finish(item, digest, if_checked=True)["job_id"]]
+                self.assertEqual(check["job_id"], job["check_evidence"]["job_id"])
+                self.assertEqual((digest, check["inputs_sha256"]),
+                                 (job["check_evidence"]["inputs_sha256"], job["check_evidence"]["checked_inputs_sha256"]))
+                self.assertIs(True, job["evidence_choice"]["docs_changed_since"])
+
+    def test_any_other_file_changed_after_the_check_still_refuses_it(self):
+        for number, path in enumerate(("README.md", "src/main.rs", "docs/data.json", "abilities/x/skills/x.skill.md")):
+            with self.subTest(path=path):
+                item, digest, check = self.edited("other-after-%d" % number, "docs/r.md", path)
+                with self.assertRaisesRegex(ValueError, "inputs changed after check " + check["job_id"][:8]):
+                    self.finish(item, digest, if_checked=True)
+
+    def test_a_docs_edit_hides_no_failed_check(self):
+        item, digest, check = self.edited("docs-after-red", "docs/r.md", rust_tests={"status": "failed"}, status="failed",
+                                          failure_kind="test", failing_tests=["suite::case"])
+        with self.assertRaisesRegex(ValueError, check["job_id"][:8] + " .*failed on these inputs"):
+            self.finish(item, digest, if_checked=True)
+
+    def test_a_broker_test_check_still_needs_the_exact_inputs(self):
+        check = {"check_task": "python_test", "inputs_sha256": "a", "code_sha256": "never read"}
+        self.assertFalse(host.check_counts(check, {}, "b", b""))
+
 
 if __name__ == "__main__":
     unittest.main()

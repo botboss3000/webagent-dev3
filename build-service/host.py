@@ -2872,6 +2872,33 @@ def checked_digests(item, current, kind=None):
               and (kinds is None or kind in kinds) else None)
     return {current} | ({origin} if origin else set())
 
+# Checks that read no docs page: cargo compiles and tests, and the page tests. A broker test may read one (test_components_guide.py).
+DOCS_FREE_CHECKS = frozenset({"test", "check", "combined", "ui_test"})
+_CODE_DIGESTS = {}
+
+def code_digest(blob):
+    """Digest of a build context without its docs/*.md pages; the same bytes are read once. Ability skills do count: the app reads them."""
+    key = hashlib.blake2b(blob, digest_size=32).digest()
+    if key not in _CODE_DIGESTS:
+        files = {name: (mode, hashlib.sha256(body).hexdigest()) for name, (mode, body) in release.entries(blob, context_digest).items()
+                 if not (name.startswith("v3/docs/") and name.endswith(".md"))}
+        _CODE_DIGESTS[key] = hashlib.sha256(canonical(files)).hexdigest()
+        while len(_CODE_DIGESTS) > 32:
+            _CODE_DIGESTS.pop(next(iter(_CODE_DIGESTS)), None)
+    return _CODE_DIGESTS[key]
+
+def check_counts(job, item, current, task_blob):
+    """Whether this check's result, passed or failed, speaks for the draft as it is now: its inputs are the draft's (checked_digests), or
+    only docs pages differ, also when a release that reaches no check of this kind was merged in since (#1018)."""
+    kind, code = job.get("check_task"), job.get("code_sha256")
+    if job.get("inputs_sha256") in checked_digests(item, current, kind):
+        return True
+    if kind not in DOCS_FREE_CHECKS or not code:
+        return False
+    now, carried = code_digest(task_blob), item.get("checks_carried") or {}
+    return code == now or (carried.get("code_sha256") == now and carried.get("from_code_sha256") == code
+                           and (carried.get("kinds") is None or kind in carried["kinds"]))
+
 # Failed-check reasons that prove nothing was compiled or tested (the receipt keeps no per-step record of that, so
 # only these named stops are skipped; any other failed check on the same inputs refuses an older pass).
 CHECK_STOPPED_BEFORE_WORK = ("Cleanup busy", "Resource admission timed out", "Offline dependency cache miss",
@@ -15750,7 +15777,8 @@ class Broker:
                 staged, previous = self._stage_draft_base(tree, merged, live, checkout), None
                 # #451/#474: the merged draft's digest, computed here so the lock never reads the task tree. A wrong
                 # value only ends a moved check as stale (_restore_queued_check snapshots the draft at its turn).
-                merged_digest = context_digest(self.scheduler_preserve_inspection(merged, tree))[0]
+                merged_draft = self.scheduler_preserve_inspection(merged, tree)
+                merged_digest, merged_code = context_digest(merged_draft)[0], code_digest(merged_draft)
                 draft_digest = context_digest(draft)[0]
                 try:
                     with self.lock:
@@ -15777,7 +15805,7 @@ class Broker:
                     for folder in (staged, previous):
                         if folder is not None:
                             shutil.rmtree(folder, ignore_errors=True)
-                self._carry_checks(other, item, released, changed, draft, merged_digest)
+                self._carry_checks(other, item, released, changed, draft, merged_digest, merged_code)
             except Exception as error:
                 broker_log("draft re-merge failed: " + type(error).__name__)
         if holds:
@@ -16227,10 +16255,10 @@ class Broker:
             item["rebase_pending"] = pending
             raise
 
-    def _carry_checks(self, other, item, released, changed, draft, new=None):
+    def _carry_checks(self, other, item, released, changed, draft, new=None, new_code=None):
         """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent.
         new is the merged draft's digest, computed before the lock: the digest the swapped tree has, where a later read
-        could include an apply landing after the swap (#452)."""
+        could include an apply landing after the swap (#452); new_code is its code_digest."""
         old = context_digest(draft)[0]
         if new is None:
             new = context_digest(release.snapshot(Path(other["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
@@ -16252,6 +16280,9 @@ class Broker:
                 kinds = [k for k in (kinds or carried["kinds"]) if k in carried["kinds"]]
             other["checks_carried"] = {"inputs_sha256": new, "from_inputs_sha256": origin, "previous_inputs_sha256": old,
                                        "release_task": item["task_id"],
+                                       # #1018: for a check that ran before the draft's docs pages last changed (check_counts).
+                                       **({"code_sha256": new_code, "from_code_sha256": carried.get("from_code_sha256") if same
+                                           else code_digest(draft)} if new_code else {}),
                                        **({"kinds": kinds} if kinds is not None else {})}
             if not crates and "ui" in affected:
                 self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed UI files. Your earlier "
@@ -19261,6 +19292,7 @@ class Broker:
             if event.is_set():raise PermissionError("Check cancelled before execution")
             if root is not None and context_digest(swap_safe_snapshot(root,TASK_CONTEXT))[0]!=before:
                 raise ValueError("Task changed before check execution"+self._changed_since(blob,swap_safe_snapshot(root,TASK_CONTEXT)))
+            if root is not None and task in DOCS_FREE_CHECKS:job["code_sha256"]=code_digest(blob)
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=job;self.runner.job_context.event=event
             if together is not None:log=self._check_group_result(job,together)
             elif task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
@@ -25517,7 +25549,7 @@ class Broker:
             if check_job.get("status") != "completed":
                 refused("check job " + str(check_job.get("job_id"))[:8] + " is " + str(check_job.get("status")) + ".",
                         "Wait for it or fix it, then run the check again for these inputs.")
-            if check_job.get("inputs_sha256") not in checked_digests(item, current, check_job.get("check_task")):
+            if not check_counts(check_job, item, current, task_blob):
                 refused("check evidence not used: inputs changed after check " + str(check_job.get("job_id"))[:8] + " ("
                         + self._check_inputs_diff(check_job, folder, task_blob) + ").",
                         "Run check again on these inputs, then finish --if-checked.")
@@ -25576,7 +25608,7 @@ class Broker:
         rank = {"test": 0, "ui_test": 1, "combined": 2, "check": 3}
         latest = self.jobs.get(item.get("last_check_job_id") or "")
         own = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("ownership_id") == item.get("key")
-               and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))]
+               and check_counts(j, item, current, task_blob)]
         if latest is not None and latest not in own:
             own.append(latest)
         # A check that ran only the affected tests stands behind a full suite or full ui_test.
@@ -25606,7 +25638,7 @@ class Broker:
             if empty_filters_only(j):
                 return False
             return (j.get("status") not in ("cancelled", "stale", "interrupted")
-                    and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
+                    and check_counts(j, item, current, task_blob)
                     and ((j.get("status") == "failed" and not check_stopped_before_work(j)
                           and not (j.get("failure_kind") in ("input-drift", "authority") and not j.get("failing_tests")))
                          or (j.get("rust_tests") or {}).get("status") == "failed"
@@ -25700,6 +25732,9 @@ class Broker:
                 evidence_choice = {"source": "if_checked" if strict else "if_checked_default",
                                    "job_id": check_job["job_id"], "check_task": check_evidence["check_task"],
                                    "route": check_evidence["route"],
+                                   # #1018: the draft's docs pages changed after the check.
+                                   **({"docs_changed_since": True} if check_job.get("inputs_sha256")
+                                      not in checked_digests(item, current, task_kind) else {}),
                                    # #420: older red checks a newer pass of the same kind outweighed.
                                    **({"outweighed_failed": outweighed[:10]} if outweighed else {})}
             else:
@@ -25714,7 +25749,7 @@ class Broker:
         refusal = None
         for job in sorted(self.jobs.values(), key=lambda job: -(job.get("created_at") or 0)):
             if (job.get("operation") == "check" and job.get("ownership_id") == item.get("key") and job.get("status") in ("queued", "running")
-                    and job.get("inputs_sha256") in checked_digests(item, current, job.get("check_task"))):
+                    and check_counts(job, item, current, task_blob)):
                 try:
                     self._check_evidence(item, folder, task_blob, current, trusted, strict=True, to_install=True, if_passed=job)
                     return job

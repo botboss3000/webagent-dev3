@@ -93,6 +93,7 @@ class BrokerFixTenTests(unittest.TestCase):
         self.broker.runner.cargo_task = cargo
         self.broker._execute_check(job, item, root, blob, digest, "check", 60, host.threading.Event())
         self.assertEqual("completed", job["status"])
+        self.assertEqual(host.code_digest(blob), job["code_sha256"])  # #1018: what finish compares after a docs edit
         self.assertEqual(([name], "failed"), (removed, resources.rows[name]["state"]))
         self.assertTrue(resources.can_admit(1))
 
