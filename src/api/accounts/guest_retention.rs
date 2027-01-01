@@ -266,12 +266,7 @@ async fn chats(app: &App, store: &Store) -> anyhow::Result<Vec<(String, GuestCha
 async fn joined_until(app: &App, guest: &str, now: u64) -> anyhow::Result<Option<u64>> {
     let mut until: Option<u64> = None;
     for (sid, owner, agent, joined_at) in app.store.shared_joined_by(guest).await? {
-        if !app
-            .store
-            .accounts_repository()
-            .account_exists(&owner)
-            .await?
-        {
+        if !app.store.account_exists(&owner).await? {
             continue;
         }
         let session = app
@@ -464,11 +459,7 @@ mod tests {
     }
 
     async fn exists(app: &App, user: &str) -> bool {
-        app.store
-            .accounts_repository()
-            .account_exists(user)
-            .await
-            .unwrap()
+        app.store.account_exists(user).await.unwrap()
     }
 
     #[tokio::test]

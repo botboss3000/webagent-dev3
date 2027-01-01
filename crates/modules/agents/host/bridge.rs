@@ -295,7 +295,7 @@ async fn existing_account(
 ) -> Result<Option<crate::store::Store>> {
     match store.for_user(user).await {
         Ok(account) => Ok(Some(account)),
-        Err(_) if !store.accounts_repository().account_exists(user).await? => Ok(None),
+        Err(_) if !store.account_exists(user).await? => Ok(None),
         Err(error) => Err(error),
     }
 }

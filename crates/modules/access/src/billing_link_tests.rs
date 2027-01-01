@@ -420,12 +420,14 @@ async fn agent(f: &Fixture, id: &str, owner: &str) {
         .execute(&f.app)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO agents VALUES(?,'active',?,1,0)")
-        .bind(id)
-        .bind(f.repo().seal(&json!({"owner_id":owner})).unwrap())
-        .execute(&f.agent)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES(?,'active',?,1,0)",
+    )
+    .bind(id)
+    .bind(f.repo().seal(&json!({"owner_id":owner})).unwrap())
+    .execute(&f.agent)
+    .await
+    .unwrap();
 }
 
 async fn access(f: &Fixture, user: &str, agent: &str) -> crate::authority::LiveAccess {

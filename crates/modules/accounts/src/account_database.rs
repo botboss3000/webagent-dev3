@@ -3,12 +3,14 @@
 //!
 //! The files, locks and keys are `webagent_accounts_host::place`; `docs/account-databases.md`
 //! describes the whole.
+use crate::groups::{self, AccountsId};
 use crate::{RecordCodec, Repository};
 use anyhow::{ensure, Result};
 use sqlx::{Connection, Row, SqliteConnection, SqlitePool};
 use std::collections::HashSet;
 
-/// The ID of the app's own accounts. Every account belongs to this group today.
+/// The ID of the app's own accounts. Every account belongs to this group today: nothing makes
+/// another one yet (`groups.rs`).
 pub const APP_ACCOUNTS: &str = "app_accounts";
 
 pub(crate) const DOCS: &str = "docs";
@@ -70,7 +72,7 @@ pub enum Marker {
     CopiedBack,
 }
 
-/// What the application database keeps: the index of accounts and the marker.
+/// What the application database keeps: the index of accounts, the marker and the clients' groups.
 pub async fn app_schema(app: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS account_index(user_id TEXT PRIMARY KEY,
@@ -81,7 +83,7 @@ pub async fn app_schema(app: &SqlitePool) -> Result<()> {
     )
     .execute(app)
     .await?;
-    Ok(())
+    groups::schema(app).await
 }
 
 /// Needs [`app_schema`].
@@ -154,9 +156,10 @@ pub struct Description {
     pub wrapped_key: Vec<u8>,
 }
 
-/// Writes the description of a new file.
+/// Writes the description of a new file for the accounts of `group`.
 pub async fn describe(
     file: &mut SqliteConnection,
+    group: &AccountsId,
     file_id: &str,
     wrapped_key: &[u8],
 ) -> Result<()> {
@@ -168,7 +171,7 @@ pub async fn describe(
     .execute(&mut *file)
     .await?;
     sqlx::query("INSERT INTO accounts_file VALUES(1,?,?,'copied',?,unixepoch())")
-        .bind(APP_ACCOUNTS)
+        .bind(group.as_str())
         .bind(file_id)
         .bind(wrapped_key)
         .execute(file)
@@ -176,14 +179,14 @@ pub async fn describe(
     Ok(())
 }
 
-/// The description of `file`. An error when it is not a complete file of the app's accounts:
-/// the ordinary start would otherwise add a missing table, empty.
-pub async fn description(file: &mut SqliteConnection) -> Result<Description> {
+/// The description of `file`. An error when it is not a complete file of `group`'s accounts:
+/// what opens it would otherwise add a missing table, empty.
+pub async fn description(file: &mut SqliteConnection, group: &AccountsId) -> Result<Description> {
     let row = sqlx::query("SELECT * FROM accounts_file WHERE id=1")
         .fetch_one(&mut *file)
         .await?;
     ensure!(
-        row.try_get::<&str, _>("accounts_id")? == APP_ACCOUNTS,
+        row.try_get::<&str, _>("accounts_id")? == group.as_str(),
         "The file holds another group's accounts"
     );
     for table in TABLES {
@@ -262,27 +265,33 @@ pub(crate) async fn is_there(db: &mut SqliteConnection, table: &str) -> Result<b
     .await?)
 }
 
-// The index is written after the account and removed after it, each in a transaction of its
-// own: no transaction covers both files. What a crash leaves between them, the next start puts
-// right ([`Repository::repair_index`]), so a failure here is logged and changes no answer.
+// For the app's own accounts the index is written after the account and removed after it, each
+// in a transaction of its own: no transaction covers both files. What a crash leaves between
+// them, the next start puts right ([`Repository::repair_index`]), so a failure here is logged and changes no answer. A
+// client group's entry is already there, marked `pending` (`groups.rs`); a mark that stays only
+// makes each look ask the group's file.
 impl<C: RecordCodec> Repository<'_, C> {
-    /// Adds the stored account `id` to the index.
+    /// Adds the stored account `id` to the index, or settles its entry there.
     pub async fn index_account(&self, id: &str) {
-        let added =
-            sqlx::query("INSERT OR IGNORE INTO account_index(user_id,accounts_id) VALUES(?,?)")
-                .bind(id)
-                .bind(APP_ACCOUNTS)
-                .execute(self.app_pool)
-                .await;
+        let added = sqlx::query(if self.group.is_app() {
+            "INSERT OR IGNORE INTO account_index(user_id,accounts_id) VALUES(?,?)"
+        } else {
+            "UPDATE account_index SET pending=0 WHERE user_id=? AND accounts_id=?"
+        })
+        .bind(id)
+        .bind(self.group.as_str())
+        .execute(self.app_pool)
+        .await;
         if let Err(error) = added {
-            tracing::warn!(%error, "A new account is not in the index until the next start");
+            tracing::warn!(%error, "The index entry of a new account is not finished");
         }
     }
 
     /// Removes the deleted account `id` from the index.
     pub(crate) async fn forget_account(&self, id: &str) {
-        let removed = sqlx::query("DELETE FROM account_index WHERE user_id=?")
+        let removed = sqlx::query("DELETE FROM account_index WHERE user_id=? AND accounts_id=?")
             .bind(id)
+            .bind(self.group.as_str())
             .execute(self.app_pool)
             .await;
         if let Err(error) = removed {
@@ -290,20 +299,23 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
     }
 
-    /// At every start: adds the accounts missing in the index. An entry without an account
-    /// gives no access; it is only counted.
+    /// At every start, for the app's own accounts: adds those missing in the index. An entry
+    /// without an account gives no access; it is only counted.
     pub async fn repair_index(&self) -> Result<()> {
+        self.app_accounts_only()?;
         let accounts: HashSet<String> = sqlx::query_scalar("SELECT user_id FROM user_accounts")
             .fetch_all(self.accounts)
             .await?
             .into_iter()
             .collect();
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
-        let indexed: HashSet<String> = sqlx::query_scalar("SELECT user_id FROM account_index")
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .collect();
+        let indexed: HashSet<String> =
+            sqlx::query_scalar("SELECT user_id FROM account_index WHERE accounts_id=?")
+                .bind(APP_ACCOUNTS)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
         for id in accounts.difference(&indexed) {
             sqlx::query("INSERT INTO account_index(user_id,accounts_id) VALUES(?,?)")
                 .bind(id)

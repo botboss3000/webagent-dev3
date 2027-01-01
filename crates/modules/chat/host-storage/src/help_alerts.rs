@@ -253,7 +253,7 @@ pub fn waiting<'a>(
                 .bind(agent)
                 .fetch_one(&store.app_pool)
                 .await?;
-        if !there || !store.accounts_repository().account_exists(owner).await? {
+        if !there || !store.account_exists(owner).await? {
             return Ok(None);
         }
         let owned = store.for_user(owner).await?;

@@ -169,6 +169,7 @@ webagent-models = { path = "crates/modules/models", features = ["test-support"] 
 webagent-models-host-storage = { path = "crates/modules/models/host-storage", features = ["test-support"] }
 webagent-host-core = { path = "crates/host-core", features = ["test-support"] }
 webagent-storage-host = { path = "crates/modules/storage/host", features = ["test-support"] }
+webagent-accounts-host = { path = "crates/modules/accounts/host", features = ["test-support"] }
 webagent-store-host = { path = "crates/store-host", features = ["test-support"] }
 webagent-app-access = { path = "crates/modules/access/app", features = ["test-support"] }
 webagent-extensions-registry = { path = "crates/modules/extensions/registry", features = ["test-support"] }

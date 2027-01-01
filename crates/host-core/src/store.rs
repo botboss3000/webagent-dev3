@@ -23,6 +23,8 @@ pub struct AccountsPlace {
     pub cipher: Option<AccountsCipher>,
     /// Tells other programs that the accounts are in use, as long as any handle lives.
     pub in_use: Option<Arc<std::fs::File>>,
+    /// The clients' groups open in this process.
+    pub groups: Arc<crate::account_groups::OpenGroups>,
 }
 
 /// One storage view: the three authority pools bound to a user and an agent, the

@@ -362,6 +362,23 @@ fn connected_user_bound_is_validated() {
     }
 }
 
+#[test]
+fn open_group_bound_is_validated() {
+    let read = |text: &str| settings::max_open_groups(&serde_json::from_str(text).unwrap());
+    assert_eq!(read("{}").unwrap(), pool::DEFAULT_MAX_OPEN_GROUPS);
+    for (limit, good) in [
+        ("4", true),
+        ("64", true),
+        ("3", false),
+        ("65", false),
+        ("\"9\"", false),
+    ] {
+        let text = format!(r#"{{"account_database_pools":{{"max_connected":{limit}}}}}"#);
+        assert_eq!(read(&text).is_ok(), good, "{text}");
+        assert_eq!(settings::parse(text.as_bytes()).is_ok(), good, "{text}");
+    }
+}
+
 #[tokio::test]
 async fn user_plane_registry_keeps_active_and_admin_handles() {
     let root = tempfile::tempdir().unwrap();

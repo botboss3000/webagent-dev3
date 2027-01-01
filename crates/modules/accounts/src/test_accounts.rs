@@ -118,6 +118,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         if tier_id == "anonymous" || role == "guest" {
             bail!("The anonymous tier's test visitor is a fresh guest per sign-in");
         }
+        self.app_accounts_only()?;
         let id = test_account_id(tier_id);
         if !crate::valid_id(tier_id) || !crate::valid_id(&id) || !crate::valid_id(role) {
             bail!("Invalid test account tier");

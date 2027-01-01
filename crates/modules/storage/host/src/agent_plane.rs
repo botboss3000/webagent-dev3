@@ -58,7 +58,27 @@ async fn set_up_agent_pool(pool: SqlitePool) -> Result<SqlitePool> {
     }
     webagent_storage::revisions::install_agent(&pool).await?;
     webagent_agents::avatar::install(&pool).await?;
+    add_accounts_column(&pool).await?;
     Ok(pool)
+}
+
+/// Whose accounts an agent uses, by default the app's own (`webagent_accounts::groups`).
+pub(crate) async fn add_accounts_column(pool: &SqlitePool) -> Result<()> {
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agents') WHERE name='accounts_id')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if there {
+        return Ok(());
+    }
+    webagent_storage::pool::add_column(
+        pool,
+        "agents",
+        "accounts_id",
+        "TEXT NOT NULL DEFAULT 'app_accounts'",
+    )
+    .await
 }
 
 impl StorageStore {

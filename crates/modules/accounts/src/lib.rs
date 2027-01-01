@@ -9,6 +9,7 @@ mod address_lookup;
 mod auth_ceremonies;
 mod authentication;
 mod cbor;
+pub mod groups;
 pub mod guest_archive;
 pub mod guest_log;
 pub mod guest_retention;
@@ -84,6 +85,8 @@ pub struct Repository<'a, C: RecordCodec> {
     /// notification devices, the counted guest log, the key for address lookups).
     app_pool: &'a SqlitePool,
     codec: C,
+    /// Whose accounts these are.
+    group: groups::AccountsId,
     /// Mail settings used instead of the live file (tests); `None` reads the live settings.
     mail: Option<webagent_notifications::mail::Settings>,
 }
@@ -94,8 +97,15 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             accounts,
             app_pool,
             codec,
+            group: groups::AccountsId::app(),
             mail: None,
         }
+    }
+    /// The same over a client group's file: `accounts` and the codec have to be that group's.
+    #[must_use]
+    pub fn in_group(mut self, group: groups::AccountsId) -> Self {
+        self.group = group;
+        self
     }
     /// Use `settings` instead of the live mail settings for the warnings this repository
     /// queues (tests).
@@ -126,17 +136,21 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     /// application database's own; Access and Storage retain their own schema initialization.
     pub async fn initialize(&self) -> Result<()> {
         account_database::app_schema(self.app_pool).await?;
-        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,value BLOB NOT NULL);
-   CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
-   .execute(self.accounts).await?;
         webagent_notifications::mail::outbox::schema(self.app_pool).await?;
         // Notification devices end with the sign-in they were opened under (sessions.rs).
         webagent_notifications::push::schema(self.app_pool).await?;
+        guest_log::schema(self.app_pool).await?;
+        self.initialize_file().await
+    }
+    /// The tables of the accounts' file alone, as this version has them.
+    pub async fn initialize_file(&self) -> Result<()> {
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,value BLOB NOT NULL);
+   CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
+   .execute(self.accounts).await?;
         account_tokens::schema(self.accounts).await?;
         account_factors::schema(self.accounts).await?;
         account_passkeys::schema(self.accounts).await?;
         auth_ceremonies::schema(self.accounts).await?;
-        guest_log::schema(self.app_pool).await?;
         guest_log::detail_schema(self.accounts).await?;
         password_reset::schema(self.accounts).await?;
         mail_stage::schema(self.accounts).await?;

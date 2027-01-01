@@ -235,6 +235,9 @@ impl StoreExt for Store {
         webagent_storage::pool::set_max_connected_users(
             webagent_storage::settings::max_connected_users(&settings)?,
         );
+        webagent_storage::pool::set_max_open_groups(webagent_storage::settings::max_open_groups(
+            &settings,
+        )?);
         // API-TASK-BOUND: every account connection is a thread. The process opens at most
         // `max_connected` account databases, each with `max_connections` connections that an
         // idle database gives up after `idle_seconds`; together both bound the thread count.
@@ -390,7 +393,19 @@ impl StoreExt for Store {
         let mut users = store.all_user_ids().await?;
         webagent_engine::partition::retain_owned(&mut users);
         for user in users {
-            store.for_user(&user).await?;
+            if let Err(error) = store.for_user(&user).await {
+                // One client's accounts are no reason to keep everybody out.
+                let client = webagent_accounts::groups::client_entry(&store.app_pool, &user);
+                if client.await?.is_none() {
+                    return Err(error);
+                }
+                tracing::error!(
+                    error = format!("{error:#}"),
+                    user,
+                    "A person in a client group could not be opened at start; left as it is"
+                );
+                continue;
+            }
             // Migrated; close the pool so start-up does not keep a connection per account.
             if user != "admin" {
                 if let Some(state) = store.user_states.write().await.remove(&user) {

@@ -16,7 +16,7 @@ impl StorageStore {
         }
         // The deleted-account fence; scans call this for every account each tick, so it
         // checks the row without decrypting the record.
-        if !self.accounts_repository().account_exists(user_id).await? {
+        if !self.account_exists(user_id).await? {
             return Err(anyhow!("Account not found"));
         }
         self.open_user(user_id).await
@@ -40,7 +40,7 @@ impl StorageStore {
         if user_id == "admin" || !webagent_access::valid_id(user_id) {
             return Err(anyhow!("Invalid account identity"));
         }
-        if self.accounts_repository().account_exists(user_id).await? {
+        if self.account_exists(user_id).await? {
             return Err(anyhow!("Account still exists"));
         }
         // A handle still held elsewhere (an open stream) must not stall the caller: closing

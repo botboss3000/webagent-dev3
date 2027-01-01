@@ -252,7 +252,7 @@ pub(crate) mod integration_tests {
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&app).await.unwrap();
             crate::billing_link::schema(&app, &accounts).await.unwrap();
             webagent_usage::catalog_calls::schema(&app).await.unwrap();
-            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
+            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER,accounts_id TEXT NOT NULL DEFAULT 'app_accounts');
                 CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent).await.unwrap();
             let f = Self {
@@ -293,7 +293,7 @@ pub(crate) mod integration_tests {
                 .execute(&f.app)
                 .await
                 .unwrap();
-            sqlx::query("INSERT INTO agents VALUES('shared_default','active',?,1,0)")
+            sqlx::query("INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES('shared_default','active',?,1,0)")
                 .bind(f.codec.seal(&json!({"owner_id":"admin"})).unwrap())
                 .execute(&f.agent)
                 .await
@@ -471,14 +471,14 @@ pub(crate) mod integration_tests {
             )
             .await
             .unwrap();
-        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
+        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER,accounts_id TEXT NOT NULL DEFAULT 'app_accounts');
             CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
             CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent_b).await.unwrap();
         sqlx::query("INSERT INTO agent_directory VALUES('agent_b','admin')")
             .execute(&f.app)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO agents VALUES('agent_b','active',?,1,0)")
+        sqlx::query("INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES('agent_b','active',?,1,0)")
             .bind(f.codec.seal(&json!({"owner_id":"admin"})).unwrap())
             .execute(&agent_b)
             .await
@@ -549,6 +549,32 @@ pub(crate) mod integration_tests {
     /// #432: an agent whose owner is suspended, disabled or gone serves nobody else; a pending
     /// owner and a reactivated one do. The refusal is an ordinary Ok access, blocked.
     #[tokio::test]
+    async fn an_agent_with_accounts_of_its_own_is_closed_to_everybody() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        for linked in ["acc_0123456789abcdef0123456789abcdef", "", "other"] {
+            sqlx::query("UPDATE agents SET accounts_id=?")
+                .bind(linked)
+                .execute(&f.agent)
+                .await
+                .unwrap();
+            for user in ["admin", "alice", "guest_test"] {
+                assert!(repo.live_access(user, "shared_default").await.is_err());
+                assert!(repo.agent_authority(user, "shared_default").await.is_err());
+                let membership = repo.resolved_membership(user, "shared_default").await;
+                assert!(membership.is_err(), "{user} {linked}");
+            }
+            assert!(repo.agent_owner("shared_default").await.is_err());
+        }
+        sqlx::query("UPDATE agents SET accounts_id='app_accounts'")
+            .execute(&f.agent)
+            .await
+            .unwrap();
+        let access = repo.live_access("alice", "shared_default").await.unwrap();
+        assert!(access.admitted());
+    }
+
+    #[tokio::test]
     async fn a_restricted_owners_agent_serves_nobody_else() {
         let f = Fixture::new().await;
         let agent_c = SqlitePoolOptions::new()
@@ -560,14 +586,14 @@ pub(crate) mod integration_tests {
             )
             .await
             .unwrap();
-        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
+        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER,accounts_id TEXT NOT NULL DEFAULT 'app_accounts');
             CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
             CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent_c).await.unwrap();
         sqlx::query("INSERT INTO agent_directory VALUES('agent_c','owner_c')")
             .execute(&f.app)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO agents VALUES('agent_c','active',?,1,0)")
+        sqlx::query("INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES('agent_c','active',?,1,0)")
             .bind(f.codec.seal(&json!({"owner_id":"owner_c"})).unwrap())
             .execute(&agent_c)
             .await

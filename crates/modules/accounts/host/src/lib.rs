@@ -2,6 +2,7 @@
 //! (`webagent_accounts::Repository`); this crate binds it to `StoreCore`'s
 //! account and application pools and codec. Root calls these methods on its `Store` through
 //! `Deref` with this trait imported.
+pub mod groups;
 pub mod place;
 
 use anyhow::Result;
@@ -33,7 +34,8 @@ impl RecordCodec for AccountsCodec<'_> {
 /// Accounts record access for one storage handle. Futures are `Send` so routes
 /// and background tasks can hold them across awaits.
 pub trait AccountsStore {
-    /// The Accounts repository over the application authority.
+    /// The repository of the app's own accounts. The functions below, which take an account's
+    /// ID, also find the accounts of a client group.
     fn accounts_repository(&self) -> Repository<'_, AccountsCodec<'_>>;
     /// Every account id, guests included, in id order.
     fn all_user_ids(&self) -> impl Future<Output = Result<Vec<String>>> + Send;
@@ -47,12 +49,14 @@ pub trait AccountsStore {
     ) -> impl Future<Output = Result<Value>> + Send + 'a;
     /// Whether the built-in administrator account exists.
     fn has_admin_account(&self) -> impl Future<Output = Result<bool>> + Send;
+    /// Whether the account exists, without reading its record. An error never means no.
+    fn account_exists<'a>(&'a self, id: &'a str) -> impl Future<Output = Result<bool>> + Send + 'a;
     /// The account record for an id, if it exists.
     fn account_by_id<'a>(
         &'a self,
         id: &'a str,
     ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
-    /// The account record for a username, if it exists.
+    /// The record of the app's own account with this username, if it exists.
     fn account_by_username<'a>(
         &'a self,
         name: &'a str,
@@ -74,7 +78,13 @@ impl AccountsStore for StoreCore {
         Repository::new(&self.accounts_pool, &self.app_pool, AccountsCodec(self))
     }
     async fn all_user_ids(&self) -> Result<Vec<String>> {
-        self.accounts_repository().all_user_ids().await
+        let mut users = self.accounts_repository().all_user_ids().await?;
+        let clients = groups::client_user_ids(self).await?;
+        if !clients.is_empty() {
+            users.extend(clients);
+            users.sort_unstable();
+        }
+        Ok(users)
     }
     async fn create_guest_account(&self) -> Result<Value> {
         self.accounts_repository()
@@ -98,7 +108,17 @@ impl AccountsStore for StoreCore {
         self.accounts_repository().has_admin_account().await
     }
     async fn account_by_id<'a>(&'a self, id: &'a str) -> Result<Option<Value>> {
-        self.accounts_repository().account_state(id).await
+        if let Some(account) = self.accounts_repository().account_state(id).await? {
+            return Ok(Some(account));
+        }
+        match groups::of_client(self, id).await? {
+            Some(group) => group.repository().account_state(id).await,
+            None => Ok(None),
+        }
+    }
+    async fn account_exists<'a>(&'a self, id: &'a str) -> Result<bool> {
+        Ok(self.accounts_repository().account_exists(id).await?
+            || groups::client_exists(self, id).await?)
     }
     async fn account_by_username<'a>(&'a self, name: &'a str) -> Result<Option<Value>> {
         self.accounts_repository()
@@ -106,13 +126,27 @@ impl AccountsStore for StoreCore {
             .await
     }
     async fn verified_email<'a>(&'a self, id: &'a str) -> Result<Option<String>> {
-        self.accounts_repository().verified_email(id).await
+        if let Some(email) = self.accounts_repository().verified_email(id).await? {
+            return Ok(Some(email));
+        }
+        match groups::of_client(self, id).await? {
+            Some(group) => group.repository().verified_email(id).await,
+            None => Ok(None),
+        }
     }
     async fn user_profile<'a>(&'a self, id: &'a str) -> Result<Option<Value>> {
-        self.accounts_repository().user_profile(id).await
+        if let Some(profile) = self.accounts_repository().user_profile(id).await? {
+            return Ok(Some(profile));
+        }
+        match groups::of_client(self, id).await? {
+            Some(group) => group.repository().user_profile(id).await,
+            None => Ok(None),
+        }
     }
 }
 
+#[cfg(test)]
+mod groups_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

@@ -1,12 +1,13 @@
 ---
 status: living
-covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
-summary: Where the account records are stored: in a file of their own with its own key; the index, how a new installation makes it, and what every start checks
+covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/groups.rs, crates/host-core/src/account_groups.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
+summary: Where the account records are stored: in a file of their own with its own key; the index, groups of accounts for clients (none is made yet), how a new installation makes it, and what every start checks
 ---
 
 # Account databases
 
-All accounts belong to one group, `app_accounts`. **Its records are in a file of their own,
+All accounts belong to one group, `app_accounts`; the app can read groups for clients, but makes none yet ("Groups for
+clients"). **Its records are in a file of their own,
 `user_accounts/app_accounts/app_accounts.db`.** Every start reads the marker (`accounts_place`) in `db/app.db`,
 which names the file; the accounts have a connection of their own (`StoreCore::accounts_pool`).
 
@@ -29,8 +30,8 @@ group's file does not open there, nor with the installation key. What accounts w
 stays under the installation key: `RecordCodec` in the accounts crate has one pair of functions
 for each side. A missing installation key is never replaced while this file exists.
 
-**Index.** `account_index` is written after an account is made and cleared after it is deleted, each
-in its own transaction. Every start adds missing entries. Nothing decides access by it today.
+**Index.** For the app's own accounts `account_index` is written after an account is made and cleared after it is deleted,
+each in its own transaction. Every start adds missing entries. Nothing decides access by it today.
 
 ## A new installation
 
@@ -44,6 +45,31 @@ programs starting together make one file. The second one waits up to 60 seconds,
 Every program holds its share of `user_accounts/use.lock` while it runs.
 
 `app.db` of a new installation has no account tables.
+
+## Groups for clients
+
+In progress (step 2 of the account databases): the app reads such groups, but **nothing outside tests makes one.** A client's group
+has an ID `acc_` and 32 hex digits, and a file of the same kind with its own key, `user_accounts/<id>/<id>.db`.
+
+| In `app.db` | Holds |
+| --- | --- |
+| `account_groups` | Each group: owner, its file's ID, state (`making`, `in_use`, `deleting`) |
+| `account_index` | Who belongs to which group; `pending` while an account is being made or deleted |
+
+**Finding somebody.** `AccountsStore` (`crates/modules/accounts/host/src/lib.rs`) looks an ID up in the app's own file first, then
+in the index. `account_by_username` and the repository itself stay in the app's own accounts, and so does `admin`, whatever the index says.
+
+**"No such account" is only said when it is certain**: the index has no entry, or the group's file was read and has none. A group that
+is unknown, unfinished, being deleted, missing, damaged or another file is an error. It is never made again, and nobody is looked for in
+another group instead. In a client group the index entry comes before the account and goes after it, so a missing entry is
+certain. A stop between the two leaves `pending`, and then the file decides. A settled entry is enough to say that somebody exists, so
+going through everybody opens no group. An unreadable client group does not stop the start.
+
+**Open groups.** At most `account_database_pools.max_connected` (16) in each process, each with up to 4 connections. One in use is never
+closed; when all are, a request waits and is then told to try again (503).
+
+**Agents.** `accounts_id` in an agent's own record (`agents`) says whose accounts it uses, `app_accounts` for all. An agent with any other value
+is closed to everybody, its owner too, until the access rules know groups.
 
 ## Older accounts
 
@@ -127,7 +153,7 @@ hashes and sign-ins, also of people who deleted theirs. The app never deletes th
 A backup put back brings back its accounts too: people blocked since then can sign in again, and
 passwords, passkeys and sign-ins that were ended since then count again. So before the app starts, with
 every program of it stopped, run the app's program with `--end-all-sign-ins` on the state folder: it ends
-every sign-in, one-time link, widget credential, event reader and notification device, in both places, and
+every sign-in, one-time link, widget credential, event reader and notification device, in `app.db` and every group's file, and
 withdraws every invitation link to a shared chat. Website visitors without an account can't get back to
 their earlier chats after it: they have no password to sign in with. Three things it leaves to a person:
 

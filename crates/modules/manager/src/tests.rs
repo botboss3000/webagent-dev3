@@ -890,8 +890,8 @@ mod independent_runtime_io {
                 .unwrap();
             sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE owner_admissions(id TEXT PRIMARY KEY); CREATE TABLE loop_commands(command_id TEXT PRIMARY KEY);").execute(&user).await.unwrap();
-            sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));").execute(&agent).await.unwrap();
-            sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));").execute(&default_agent).await.unwrap();
+            sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER,accounts_id TEXT NOT NULL DEFAULT 'app_accounts'); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));").execute(&agent).await.unwrap();
+            sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER,accounts_id TEXT NOT NULL DEFAULT 'app_accounts'); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));").execute(&default_agent).await.unwrap();
             let storage = Storage {
                 root: root.path().to_owned(),
                 app,
@@ -940,10 +940,10 @@ mod independent_runtime_io {
                     .await
                     .unwrap();
             }
-            sqlx::query("INSERT INTO agents VALUES(?,'active',?,1,0)").bind(DEFAULT_AGENT)
+            sqlx::query("INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES(?,'active',?,1,0)").bind(DEFAULT_AGENT)
                 .bind(storage.seal(&json!({"owner_id":OWNER,"manager_incoming_message":{"enabled":false,"criteria":"Wrong default agent trap"},"manager_incoming_message_revision":99})).unwrap())
                 .execute(&storage.default_agent).await.unwrap();
-            sqlx::query("INSERT INTO agents VALUES(?,'active',?,1,0)").bind(AGENT)
+            sqlx::query("INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES(?,'active',?,1,0)").bind(AGENT)
                 .bind(storage.seal(&json!({"owner_id":OWNER,"manager_incoming_message":{"enabled":true,"criteria":CRITERIA},"manager_incoming_message_revision":1})).unwrap())
                 .execute(&storage.agent).await.unwrap();
             storage

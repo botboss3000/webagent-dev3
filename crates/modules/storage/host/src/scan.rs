@@ -196,6 +196,8 @@ static LOOKED: LazyLock<Mutex<HashMap<(&'static str, String), (WriteMarks, Insta
 struct Accounts {
     root: PathBuf,
     version: (i64, i64),
+    /// Those of the clients' groups among `users`.
+    clients: Vec<String>,
     users: Vec<String>,
 }
 
@@ -321,19 +323,25 @@ impl StorageStore {
     /// process, only the accounts it serves (see `webagent_engine::partition`).
     pub async fn account_ids(&self) -> Result<Vec<String>> {
         let version = self.accounts_repository().account_list_version().await?;
+        let clients = webagent_accounts_host::groups::client_user_ids(self).await?;
         if let Some(cached) = ACCOUNTS
             .lock()
             .map_err(registry_error)?
             .as_ref()
-            .filter(|cached| cached.root == self.root && cached.version == version)
+            .filter(|cached| {
+                cached.root == self.root && cached.version == version && cached.clients == clients
+            })
         {
             return Ok(cached.users.clone());
         }
-        let mut users = self.all_user_ids().await?;
+        let mut users = self.accounts_repository().all_user_ids().await?;
+        users.extend(clients.iter().cloned());
+        users.sort_unstable();
         webagent_engine::partition::retain_owned(&mut users);
         *ACCOUNTS.lock().map_err(registry_error)? = Some(Accounts {
             root: self.root.clone(),
             version,
+            clients,
             users: users.clone(),
         });
         Ok(users)

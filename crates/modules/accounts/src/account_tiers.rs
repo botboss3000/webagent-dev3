@@ -48,7 +48,7 @@ pub async fn ensure_tier_tables(pool: &SqlitePool, newest: i64, kept: bool) -> R
             sqlx::query(add).execute(&mut *tx).await?;
         }
     }
-    sqlx::raw_sql(CHANGES).execute(&mut *tx).await?;
+    sqlx::query(CHANGES).execute(&mut *tx).await?;
     sqlx::query("UPDATE tier_change_counter SET newest=max(newest,?),kept=max(kept,?) WHERE id=1")
         .bind(newest)
         .bind(kept)

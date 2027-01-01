@@ -392,6 +392,9 @@ impl<C: RecordCodec> Repository<'_, C> {
     ) -> Result<Value> {
         initial.validate()?;
         let test = kind == GuestKind::Test;
+        if test {
+            self.app_accounts_only()?;
+        }
         let id = if test {
             format!("guest_{}", uuid::Uuid::new_v4().simple())
         } else {
@@ -434,6 +437,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             &json!({"user_id":id,"role":initial.role}),
         )
         .await?;
+        self.expect_account(&id).await?;
         tx.commit().await?;
         self.index_account(&id).await;
         Ok(crate::access_records::state(&account))
@@ -480,6 +484,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let mut payload = details.clone();
         payload["user_id"] = json!(id);
         audit(&mut tx, self, "guest_expired", &payload).await?;
+        self.expect_deletion(id).await?;
         tx.commit().await?;
         self.forget_account(id).await;
         Ok(GuestDeletion::Deleted)
@@ -593,6 +598,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             &json!({"user_id":id,"status":"pending"}),
         )
         .await?;
+        self.expect_account(&id).await?;
         tx.commit().await?;
         self.index_account(&id).await;
         Ok(

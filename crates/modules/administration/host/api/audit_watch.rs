@@ -759,7 +759,7 @@ async fn settle_closed_card(admin: &App, app: &App, card: &Value) -> anyhow::Res
 /// The app acting as a delivery's owner account, or none once that account is really gone
 /// (an operator task's owner such as `t480` never is an app account). `key` names the delivery.
 async fn owner_app(admin: &App, app: &App, owner: &str, key: &str) -> anyhow::Result<Option<App>> {
-    let exists = app.store.accounts_repository().account_exists(owner).await;
+    let exists = app.store.account_exists(owner).await;
     if !owner_exists(admin, owner, key, exists).await? {
         return Ok(None);
     }

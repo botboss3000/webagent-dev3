@@ -13,6 +13,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         initial: crate::InitialAccess<'_>,
     ) -> Result<()> {
         initial.validate()?;
+        self.app_accounts_only()?;
         let account = json!({
             "user_id": ADMIN_ID,
             "username": username,

@@ -98,6 +98,7 @@ impl StorageStore {
         }
         tx.commit().await?;
         webagent_agents::avatar::install(&self.agent_pool).await?;
+        crate::agent_plane::add_accounts_column(&self.agent_pool).await?;
         Ok(())
     }
 

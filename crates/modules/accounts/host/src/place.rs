@@ -9,16 +9,19 @@ use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{ConnectOptions, Connection, SqlitePool};
 use std::fs::{File, OpenOptions, TryLockError};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use webagent_accounts::account_database::{self as database, Marker, APP_ACCOUNTS};
+use webagent_accounts::account_database::{self as database, Marker};
+use webagent_accounts::groups::{self, AccountsId};
 use webagent_accounts::{old_rows, RecordCodec, Repository};
 use webagent_host_core::AccountsPlace;
 use webagent_platform::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use webagent_storage::accounts_cipher::AccountsCipher;
 use webagent_storage::codec::Codec;
-use webagent_storage::pool::{close_pool, connect_pool, APP_ACCOUNTS_DATABASE};
+use webagent_storage::pool::{close_pool, connect_pool};
 
 /// Held while a start looks for the accounts or makes their file.
 const MOVE_LOCK: &str = "user_accounts/move.lock";
@@ -131,8 +134,10 @@ async fn alone(root: &Path, app: &SqlitePool) -> Result<File> {
     }
 }
 
-fn database_file(root: &Path) -> PathBuf {
-    root.join(APP_ACCOUNTS_DATABASE)
+/// Where the accounts of `group` are.
+fn database_file(root: &Path, group: &AccountsId) -> PathBuf {
+    let id = group.as_str();
+    root.join(format!("user_accounts/{id}/{id}.db"))
 }
 /// `path` with `end` after its whole name (`-wal`, `.new`).
 fn beside(path: &Path, end: &str) -> PathBuf {
@@ -162,9 +167,9 @@ async fn connect_unfinished(path: &Path) -> Result<SqlitePool> {
 /// What the file at `path` says about itself. Changes nothing in a file with no log beside it,
 /// whatever it is, and leaves no file beside it, also when it is refused. A log that is there is
 /// written into the file, as every last connection does.
-async fn described(path: &Path) -> Result<database::Description> {
+async fn described(path: &Path, group: &AccountsId) -> Result<database::Description> {
     let mut file = options(path).connect().await?;
-    let found = database::description(&mut file).await;
+    let found = database::description(&mut file, group).await;
     let closed = file.close().await;
     let found = found?;
     closed?;
@@ -254,10 +259,11 @@ const OLDER: &str = "This version does not read them there, and nothing was chan
 /// returns its ID. The commit at the end is the turning point; what a stop before it leaves holds
 /// no account and is made again.
 async fn make(root: &Path, app: &SqlitePool, codec: &Codec) -> Result<String> {
-    let path = database_file(root);
+    let group = AccountsId::app();
+    let path = database_file(root, &group);
     let unreadable = || format!("{} cannot be read", path.display());
     if path.try_exists().with_context(unreadable)? {
-        let found = described(&path).await.with_context(unreadable)?;
+        let found = described(&path, &group).await.with_context(unreadable)?;
         ensure!(
             !found.in_use && !found.holds_accounts,
             "{} holds accounts, but the application database does not know it: probably an older \
@@ -267,12 +273,27 @@ async fn make(root: &Path, app: &SqlitePool, codec: &Codec) -> Result<String> {
         );
         remove(&path)?;
     }
+    let file_id = uuid::Uuid::new_v4().simple().to_string();
+    make_file(root, app, codec, &group, &file_id).await?;
+    database::decide(app, &file_id).await?;
+    Ok(file_id)
+}
+
+/// Makes the file `file_id` for the accounts of `group`, where none is, and writes it to the
+/// disk. Nothing uses it before the application database names it.
+async fn make_file(
+    root: &Path,
+    app: &SqlitePool,
+    codec: &Codec,
+    group: &AccountsId,
+    file_id: &str,
+) -> Result<()> {
+    let path = database_file(root, group);
     let folder = path.parent().context("File without a folder")?;
     private_folder(folder)?;
     let unfinished = beside(&path, ".new");
     remove(&unfinished)?;
-    let file_id = uuid::Uuid::new_v4().simple().to_string();
-    let (cipher, wrapped_key) = AccountsCipher::create(codec, APP_ACCOUNTS)?;
+    let (cipher, wrapped_key) = AccountsCipher::create(codec, group.as_str())?;
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -285,12 +306,15 @@ async fn make(root: &Path, app: &SqlitePool, codec: &Codec) -> Result<String> {
             app: codec,
             accounts: &cipher,
         };
-        Repository::new(&file, app, keys).initialize().await?;
+        Repository::new(&file, app, keys)
+            .in_group(group.clone())
+            .initialize()
+            .await?;
         webagent_storage::revisions::install_accounts(&file).await?;
         webagent_accounts::ensure_tier_tables(&file, 0, false).await?;
         let mut file = file.acquire().await?;
-        database::describe(&mut file, &file_id, &wrapped_key).await?;
-        database::description(&mut file).await
+        database::describe(&mut file, group, file_id, &wrapped_key).await?;
+        database::description(&mut file, group).await
     }
     .await;
     file.close().await;
@@ -304,9 +328,7 @@ async fn make(root: &Path, app: &SqlitePool, codec: &Codec) -> Result<String> {
     std::fs::rename(&unfinished, &path)?;
     sync_folder(&path)?;
     sync_folder(folder)?;
-    webagent_platform::sync_dir(root)?;
-    database::decide(app, &file_id).await?;
-    Ok(file_id)
+    Ok(webagent_platform::sync_dir(root)?)
 }
 /// Deletes a file that never counted, with what lies beside it.
 fn remove(path: &Path) -> Result<()> {
@@ -326,7 +348,8 @@ pub(crate) async fn own_file(
     codec: &Codec,
     id: &str,
 ) -> Result<Accounts> {
-    let path = database_file(root);
+    let group = AccountsId::app();
+    let path = database_file(root, &group);
     let in_use = in_use(root).await?;
     // Read again with this process's share: from here on nobody can change it.
     let marker = database::marker(app).await?;
@@ -335,23 +358,13 @@ pub(crate) async fn own_file(
         "The accounts' file changed while this program started; start it again"
     );
     let opened = async {
-        ensure!(path.try_exists()?, "The file is missing");
-        // Before the pool, which would write into an empty file.
-        let found = described(&path).await?;
-        ensure!(
-            found.file_id == id,
-            "It is another file than the one in use"
-        );
-        let cipher = AccountsCipher::open(codec, APP_ACCOUNTS, &found.wrapped_key)?;
-        let pool = connect_pool(&path, true, false).await?;
-        if !found.in_use {
-            database::mark_in_use(&pool).await?;
-        }
+        let (pool, cipher) = open_file(&path, codec, &group, id).await?;
         anyhow::Ok(Accounts {
             pool,
             place: AccountsPlace {
                 cipher: Some(cipher),
                 in_use,
+                groups: Arc::default(),
             },
         })
     };
@@ -366,10 +379,92 @@ pub(crate) async fn own_file(
     })
 }
 
+/// Opens the existing file at `path`, which has to be the file `file_id` of `group`.
+async fn open_file(
+    path: &Path,
+    codec: &Codec,
+    group: &AccountsId,
+    file_id: &str,
+) -> Result<(SqlitePool, AccountsCipher)> {
+    ensure!(path.try_exists()?, "The file is missing");
+    // Before the pool, which would write into an empty file.
+    let found = described(path, group).await?;
+    ensure!(
+        found.file_id == file_id,
+        "It is another file than the one in use"
+    );
+    let cipher = AccountsCipher::open(codec, group.as_str(), &found.wrapped_key)?;
+    // The app's own accounts have as many connections as app.db, a client's group a few.
+    let pool = connect_pool(path, group.is_app(), false).await?;
+    if !found.in_use {
+        database::mark_in_use(&pool).await?;
+    }
+    Ok((pool, cipher))
+}
+
+/// Opens the file `file_id` of a client group and brings its tables up to this version, as every
+/// start does for the app's own.
+pub(crate) fn open_group<'a>(
+    root: &'a Path,
+    app: &'a SqlitePool,
+    codec: &'a Codec,
+    group: &'a AccountsId,
+    file_id: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<(SqlitePool, AccountsCipher)>> + Send + 'a>> {
+    // Boxed: requests open a group too, and this is rare and long beside one allocation.
+    Box::pin(async move {
+        let path = database_file(root, group);
+        let opened = async {
+            let (pool, cipher) = open_file(&path, codec, group, file_id).await?;
+            let keys = Keys {
+                app: codec,
+                accounts: &cipher,
+            };
+            Repository::new(&pool, app, keys)
+                .in_group(group.clone())
+                .initialize_file()
+                .await?;
+            webagent_storage::revisions::install_accounts(&pool).await?;
+            webagent_accounts::ensure_tier_tables(&pool, 0, false).await?;
+            anyhow::Ok((pool, cipher))
+        };
+        opened
+            .await
+            .with_context(|| format!("The accounts in {} cannot be used", path.display()))
+    })
+}
+
+/// Makes a group for the client `owner`. Tests only: nothing in the app may make one yet.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn make_group(
+    root: &Path,
+    app: &SqlitePool,
+    codec: &Codec,
+    owner: &str,
+) -> Result<AccountsId> {
+    let group = AccountsId::parse(&format!("acc_{}", uuid::Uuid::new_v4().simple()))?;
+    let file_id = uuid::Uuid::new_v4().simple().to_string();
+    sqlx::query(
+        "INSERT INTO account_groups(accounts_id,owner_id,file_id,state,created_at)
+        VALUES(?,?,?,'making',unixepoch())",
+    )
+    .bind(group.as_str())
+    .bind(owner)
+    .bind(&file_id)
+    .execute(app)
+    .await?;
+    make_file(root, app, codec, &group, &file_id).await?;
+    sqlx::query("UPDATE account_groups SET state='in_use' WHERE accounts_id=?")
+        .bind(group.as_str())
+        .execute(app)
+        .await?;
+    Ok(group)
+}
+
 /// Both keys, without a storage handle.
-struct Keys<'a> {
-    app: &'a Codec,
-    accounts: &'a AccountsCipher,
+pub(crate) struct Keys<'a> {
+    pub app: &'a Codec,
+    pub accounts: &'a AccountsCipher,
 }
 impl RecordCodec for Keys<'_> {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
@@ -412,21 +507,10 @@ pub async fn end_all_sign_ins(root: &Path) -> Result<u64> {
         let _alone = alone(root, &app).await?;
         let mut ended = 0;
         if let Marker::OwnFile(id) = database::marker(&app).await? {
-            let path = database_file(root);
-            let own = async {
-                let mut file = options(&path).connect().await?;
-                let found = database::description(&mut file).await?;
-                ensure!(
-                    found.file_id == id,
-                    "It is another file than the one in use"
-                );
-                let ended = database::end_sign_ins(&mut file, false).await?;
-                file.close().await?;
-                anyhow::Ok(ended)
-            };
-            ended += own
-                .await
-                .with_context(|| format!("The sign-ins in {} were not ended", path.display()))?;
+            ended += end_in_file(root, &AccountsId::app(), &id).await?;
+        }
+        for (group, id) in groups::finished(&app).await? {
+            ended += end_in_file(root, &group, &id).await?;
         }
         // The application database has sign-ins of its own, and may have old rows.
         ended += database::end_sign_ins(&mut *app.acquire().await?, true).await?;
@@ -435,4 +519,22 @@ pub async fn end_all_sign_ins(root: &Path) -> Result<u64> {
     .await;
     close_pool(&app).await;
     ended
+}
+
+/// Ends every sign-in in the file `file_id` of `group`.
+async fn end_in_file(root: &Path, group: &AccountsId, file_id: &str) -> Result<u64> {
+    let path = database_file(root, group);
+    let own = async {
+        let mut file = options(&path).connect().await?;
+        let found = database::description(&mut file, group).await?;
+        ensure!(
+            found.file_id == file_id,
+            "It is another file than the one in use"
+        );
+        let ended = database::end_sign_ins(&mut file, false).await?;
+        file.close().await?;
+        anyhow::Ok(ended)
+    };
+    own.await
+        .with_context(|| format!("The sign-ins in {} were not ended", path.display()))
 }

@@ -63,6 +63,7 @@ fn check_values(value: &Value) -> Result<()> {
     }
     admin_encryption_enabled(value)?;
     max_connected_users(value)?;
+    max_open_groups(value)?;
     pool_connections(value)?;
     idle_seconds(value)?;
     connect_wait_ms(value)?;
@@ -76,7 +77,7 @@ fn check_values(value: &Value) -> Result<()> {
 
 /// STORAGE-SETTINGS-SAVE: the sections of the settings file and the keys this module reads in
 /// each. Extend it together with the reader of a new key.
-const KNOWN_KEYS: [(&str, &[&str]); 7] = [
+const KNOWN_KEYS: [(&str, &[&str]); 8] = [
     ("dictionaries", &["_instructions", "budget_bytes"]),
     ("admin_database_encryption", &["_instructions", "enabled"]),
     (
@@ -88,6 +89,10 @@ const KNOWN_KEYS: [(&str, &[&str]); 7] = [
             "idle_seconds",
             "connect_wait_ms",
         ],
+    ),
+    (
+        "account_database_pools",
+        &["_instructions", "max_connected"],
     ),
     (
         "deleted_sessions",
@@ -234,6 +239,26 @@ pub fn max_connected_users(settings: &Value) -> Result<usize> {
             anyhow!(
                 "storage-settings.json user_database_pools.max_connected must be an integer of at least {}",
                 crate::pool::MIN_CONNECTED_USERS
+            )
+        })
+}
+
+/// How many clients' groups of accounts may be open at once
+/// (`account_database_pools.max_connected`, within [`crate::pool::OPEN_GROUPS`]); absence keeps
+/// the default.
+pub fn max_open_groups(settings: &Value) -> Result<usize> {
+    let Some(value) = settings.pointer("/account_database_pools/max_connected") else {
+        return Ok(crate::pool::DEFAULT_MAX_OPEN_GROUPS);
+    };
+    value
+        .as_u64()
+        .and_then(|limit| usize::try_from(limit).ok())
+        .filter(|limit| crate::pool::OPEN_GROUPS.contains(limit))
+        .ok_or_else(|| {
+            anyhow!(
+                "storage-settings.json account_database_pools.max_connected must be an integer from {} to {}",
+                crate::pool::OPEN_GROUPS.start(),
+                crate::pool::OPEN_GROUPS.end()
             )
         })
 }

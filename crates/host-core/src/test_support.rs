@@ -34,6 +34,9 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
     webagent_notifications::schema(&pool, webagent_notifications::Plane::User)
         .await
         .expect("fixture staging tables");
+    webagent_accounts::account_database::app_schema(&app_pool)
+        .await
+        .expect("fixture account index");
     let codec = Codec::new(&[7; 32]).expect("fixture key");
     let (models_pool, models_cipher) =
         webagent_storage::pool::open_models_pool(&root.join("models.db"), &codec)

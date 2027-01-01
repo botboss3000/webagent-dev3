@@ -594,7 +594,7 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
 
 /// Add a column to a table unless another process (the API or another loop setting up the same
 /// database at the same moment) added it first.
-pub(crate) async fn add_column(
+pub async fn add_column(
     pool: &SqlitePool,
     table: &str,
     name: &str,
@@ -730,6 +730,26 @@ pub fn set_max_connected_users(limit: usize) {
 /// The process-wide bound on connected account databases.
 pub fn max_connected_users() -> usize {
     MAX_CONNECTED_USERS.load(Ordering::Relaxed)
+}
+
+/// Clients' groups of accounts that may be open at once unless
+/// `config/storage/storage-settings.json` `account_database_pools.max_connected` says otherwise.
+pub const DEFAULT_MAX_OPEN_GROUPS: usize = 16;
+/// The accepted bounds. Each open group has up to [`SHARED_CONNECTIONS`] connections.
+pub const OPEN_GROUPS: std::ops::RangeInclusive<usize> = 4..=64;
+static MAX_OPEN_GROUPS: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_OPEN_GROUPS);
+
+/// Set how many clients' groups may be open at once (read once at `Store::open`).
+pub fn set_max_open_groups(limit: usize) {
+    MAX_OPEN_GROUPS.store(
+        limit.clamp(*OPEN_GROUPS.start(), *OPEN_GROUPS.end()),
+        Ordering::Relaxed,
+    );
+}
+
+/// How many clients' groups of accounts may be open at once in this process.
+pub fn max_open_groups() -> usize {
+    MAX_OPEN_GROUPS.load(Ordering::Relaxed)
 }
 
 /// API-SLOT-WAIT: the account-database slots and the requests waiting for one. A request that

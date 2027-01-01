@@ -635,9 +635,28 @@ async fn all_sign_ins_end_in_both_databases() {
         .execute(&f.app)
         .await
         .unwrap();
+    let group = place::make_group(f.root.path(), &f.app, &f.codec, "client")
+        .await
+        .unwrap();
+    let id = group.as_str();
+    let path = f.root.path().join(format!("user_accounts/{id}/{id}.db"));
+    let file = SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO docs(key,value) VALUES(?,x'00')")
+        .bind(&old)
+        .execute(&file)
+        .await
+        .unwrap();
+    close_pool(&file).await;
     assert!(place::end_all_sign_ins(f.root.path()).await.unwrap() > 0);
     assert_eq!(place::end_all_sign_ins(f.root.path()).await.unwrap(), 0);
 
+    let file = SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    assert_eq!(count(&file, "SELECT COUNT(*) FROM docs").await, 0);
+    close_pool(&file).await;
     let after = f.start().await.unwrap();
     for left in [
         "SELECT COUNT(*) FROM docs WHERE key GLOB 'auth:*' AND length(key)=69",

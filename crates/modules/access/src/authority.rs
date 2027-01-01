@@ -1075,7 +1075,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?;
         // The agent row and the caller's membership (decrypted only where it was read before).
         let agent = sqlx::query(
-            "SELECT status,metadata,revision,
+            "SELECT status,metadata,revision,accounts_id,
                 (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2)
                     AS membership
             FROM agents WHERE id=?2",
@@ -1120,6 +1120,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         // A missing directory row, then a missing agent row, fails as its own `fetch_one` did.
         let owner: String = owner.ok_or(sqlx::Error::RowNotFound)?;
         let agent = agent.ok_or(sqlx::Error::RowNotFound)?;
+        crate::repository::app_accounts_only(agent.try_get("accounts_id")?)?;
         let metadata = self.unseal_agent(&agent.get::<Vec<u8>, _>("metadata"))?;
         if metadata["owner_id"].as_str() != Some(owner.as_str())
             && !(agent_id == "shared_default" && owner == "admin" && metadata["owner_id"].is_null())

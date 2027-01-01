@@ -213,6 +213,15 @@ pub(crate) const OTHER_EVENTS: &str = "'agent_membership_changed','agent_status_
     'agent_tool_permissions_changed','agent_tool_callers_changed',\
     'agent_ability_permissions_changed','outside_connection_created','outside_connection_ended'";
 
+/// An agent linked to a client's group of accounts is closed to everybody, its owner too, until
+/// the access rules ask whose account a person has.
+pub(crate) fn app_accounts_only(accounts: &str) -> Result<()> {
+    if !webagent_accounts::groups::AccountsId::parse(accounts)?.is_app() {
+        bail!("This agent has accounts of its own, which can't be used yet");
+    }
+    Ok(())
+}
+
 /// The agent's own record names the same owner as the directory.
 fn owner_agrees(agent: &str, owner: &str, metadata: &Value) -> Result<()> {
     if metadata["owner_id"].as_str() != Some(owner)
@@ -748,10 +757,12 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn agent_owner(&self, agent: &str) -> Result<String> {
         self.for_agent(agent).await?;
         let owner = self.directory_owner(agent).await?;
-        let blob: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
-            .bind(agent)
-            .fetch_one(self.agent_pool)
-            .await?;
+        let (blob, accounts): (Vec<u8>, String) =
+            sqlx::query_as("SELECT metadata,accounts_id FROM agents WHERE id=?")
+                .bind(agent)
+                .fetch_one(self.agent_pool)
+                .await?;
+        app_accounts_only(&accounts)?;
         owner_agrees(agent, &owner, &self.unseal_agent(&blob)?)?;
         Ok(owner)
     }
@@ -779,15 +790,17 @@ impl<C: RecordCodec> Repository<'_, C> {
             bail!("Invalid membership identity");
         }
         self.for_agent(agent).await?;
-        let (metadata, membership): (Vec<u8>, Option<Vec<u8>>) = sqlx::query_as(
+        let (metadata, membership, accounts): (Vec<u8>, Option<Vec<u8>>, String) = sqlx::query_as(
             "SELECT metadata,
-                (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2)
+                (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2),
+                accounts_id
             FROM agents WHERE id=?2",
         )
         .bind(user)
         .bind(agent)
         .fetch_one(self.agent_pool)
         .await?;
+        app_accounts_only(&accounts)?;
         let metadata = self.unseal_agent(&metadata)?;
         owner_agrees(agent, owner, &metadata)?;
         let membership = membership

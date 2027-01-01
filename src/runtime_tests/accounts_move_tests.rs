@@ -50,6 +50,58 @@ async fn the_accounts_are_only_in_their_own_file_and_a_read_error_is_an_error() 
     assert!(!access.is_ok_and(|access| access.admitted()));
 }
 
+/// A client group beside the app's accounts: its people are in every scan, and an unreadable
+/// group stops neither the start nor makes anybody's files go.
+#[tokio::test]
+async fn an_unreadable_client_group_stops_no_start_and_deletes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let (group, person) = {
+        let store = Store::open(root.path()).await.unwrap();
+        let group = place::make_group(root.path(), &store.app_pool, &store.codec, "client")
+            .await
+            .unwrap();
+        let made = webagent_accounts_host::groups::open(&store, group.clone())
+            .await
+            .unwrap()
+            .repository()
+            .create_user_account(
+                "client-person",
+                "long-fixture-password-hash",
+                webagent_access::initial_user_access(),
+            )
+            .await
+            .unwrap();
+        let person = made["user_id"].as_str().unwrap().to_owned();
+        let own = store.for_user(&person).await.unwrap();
+        own.put("probe", &json!({"kept":true})).await.unwrap();
+        assert!(store.account_ids().await.unwrap().contains(&person));
+        // No access yet, neither to the app's agents nor with a forged place in them.
+        let access = store.live_access(&person, "shared_default").await;
+        assert!(!access.is_ok_and(|access| access.admitted()));
+        (group, person)
+    };
+    let id = group.as_str();
+    std::fs::remove_file(root.path().join(format!("user_accounts/{id}/{id}.db"))).unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    assert!(people(&store).await.contains(&person));
+    assert!(store.account_by_id(&person).await.is_err());
+    assert!(store.remove_account_files(&person).await.is_err());
+    // Also when a stop left open whether the account is there.
+    sqlx::query("UPDATE account_index SET pending=1 WHERE user_id=?")
+        .bind(&person)
+        .execute(&store.app_pool)
+        .await
+        .unwrap();
+    assert!(store.remove_account_files(&person).await.is_err());
+    drop(store);
+    Store::open(root.path()).await.unwrap();
+    assert!(root.path().join("user_data").join(&person).exists());
+    assert!(!root
+        .path()
+        .join(format!("user_accounts/{id}/{id}.db"))
+        .exists());
+}
+
 /// Another program that is starting may hold `app.db` for longer than a connection waits for it:
 /// a start waits for that program, not for the database.
 #[tokio::test]

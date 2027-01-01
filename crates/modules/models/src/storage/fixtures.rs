@@ -186,12 +186,14 @@ impl Fixture {
             .execute(&self.storage.app)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO agents VALUES(?,'active',?,1,0)")
-            .bind(id)
-            .bind(self.storage.seal(&json!({"owner_id":owner})).unwrap())
-            .execute(&self.storage.agent)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES(?,'active',?,1,0)",
+        )
+        .bind(id)
+        .bind(self.storage.seal(&json!({"owner_id":owner})).unwrap())
+        .execute(&self.storage.agent)
+        .await
+        .unwrap();
         let value = json!({"user_id":owner,"agent_id":id,"relationship":"owner","agent_administrator":false,"revision":1});
         sqlx::query("INSERT INTO agent_memberships VALUES(?,?,?)")
             .bind(owner)
@@ -237,7 +239,7 @@ impl Fixture {
             .await
             .unwrap();
         webagent_usage::catalog_calls::schema(&app).await.unwrap();
-        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
+        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER,accounts_id TEXT NOT NULL DEFAULT 'app_accounts');
             CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
             CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent).await.unwrap();
         let storage = Storage {
@@ -282,7 +284,7 @@ impl Fixture {
             .execute(&f.storage.app)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO agents VALUES('shared_default','active',?,1,0)")
+        sqlx::query("INSERT INTO agents(id,status,metadata,revision,updated_at) VALUES('shared_default','active',?,1,0)")
             .bind(f.storage.seal(&json!({"owner_id":"admin"})).unwrap())
             .execute(&f.storage.agent)
             .await
