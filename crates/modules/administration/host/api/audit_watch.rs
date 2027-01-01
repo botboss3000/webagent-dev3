@@ -194,7 +194,7 @@ async fn tick(
         }
     }
     for launch in page["running"].as_array().cloned().unwrap_or_default() {
-        if let Err(error) = report_failed_auditor(&caller, &launch).await {
+        if let Err(error) = report_auditor_run(&caller, &launch).await {
             // The launch stays listed; the next poll reads its run again.
             tracing::error!(%error, "Build auditor run check deferred");
         }
@@ -243,17 +243,36 @@ fn run_reason(status: &str, error: Option<&str>) -> String {
         .collect()
 }
 
+/// Whether an auditor chat's last run is under way. One that waits for a person or is paused is not.
+fn run_works(run: &Value) -> bool {
+    matches!(run["status"].as_str(), Some("queued" | "running"))
+}
+
 /// Reports an auditor whose run ended early, so its release is settled now with the reason
 /// instead of waiting for the auditor time limit. A run that completed without a verdict is
-/// left to that limit, because a turn-end reminder may still start another run.
-async fn report_failed_auditor(app: &App, launch: &Value) -> anyhow::Result<()> {
+/// left to that limit, because a turn-end reminder may still start another run. Near that limit
+/// the broker asks (`ask_working`) whether the auditor still works: then it gets extra time.
+async fn report_auditor_run(app: &App, launch: &Value) -> anyhow::Result<()> {
     let (id, sid) = running_chat(launch)?;
     let last = app.store.followup_last_run(sid).await?;
-    let Some(Some(reason)) = last.as_ref().and_then(run_end) else {
+    if let Some(Some(reason)) = last.as_ref().and_then(run_end) {
+        file_failed_run(app, "build auditor", sid, &reason).await;
+        return report_launch_failed(app, id, &reason).await;
+    }
+    let Some(answer) = working_answer(launch, id, last.as_ref()) else {
         return Ok(());
     };
-    file_failed_run(app, "build auditor", sid, &reason).await;
-    report_launch_failed(app, id, &reason).await
+    webagent_administration_host::dashboard::audit(&Host(app), answer)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// The answer to the broker's `ask_working`; `None` when it did not ask.
+fn working_answer(launch: &Value, id: &str, last: Option<&Value>) -> Option<Value> {
+    (launch["ask_working"] == true).then(|| {
+        json!({"action": "launch_working", "launch_id": id, "working": last.is_some_and(run_works)})
+    })
 }
 
 /// Tells the broker that a launch failed, so it settles that launch's audit with `reason`.
@@ -1424,7 +1443,7 @@ mod feedback_tests {
 
 #[cfg(test)]
 mod owner_tests {
-    use super::{owner_exists, run_end};
+    use super::{owner_exists, run_end, working_answer};
     use crate::store::StoreRootExt;
 
     #[test]
@@ -1441,6 +1460,34 @@ mod owner_tests {
             let reason = end(bad, "The model is unreachable").flatten().unwrap();
             assert!(reason.starts_with(&format!("its run {bad}: ")), "{reason}");
         }
+    }
+
+    #[test]
+    fn the_broker_hears_only_when_it_asks_whether_an_auditor_works() {
+        use serde_json::json;
+        let asked = json!({"id": "l-1", "session_id": "s-1", "ask_working": true});
+        let working = |last: Option<&serde_json::Value>| {
+            let answer = working_answer(&asked, "l-1", last).unwrap();
+            assert_eq!(answer["action"], "launch_working");
+            assert_eq!(answer["launch_id"], "l-1");
+            answer["working"].as_bool().unwrap()
+        };
+        for status in ["queued", "running"] {
+            assert!(working(Some(&json!({"status": status}))), "{status}");
+        }
+        for status in [
+            "completed",
+            "stopped",
+            "paused",
+            "parked",
+            "waiting_approval",
+        ] {
+            assert!(!working(Some(&json!({"status": status}))), "{status}");
+        }
+        assert!(!working(None), "a chat without a run");
+        let not_asked = json!({"id": "l-1", "session_id": "s-1"});
+        let running = json!({"status": "running"});
+        assert_eq!(working_answer(&not_asked, "l-1", Some(&running)), None);
     }
 
     #[tokio::test]

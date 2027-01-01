@@ -42,6 +42,27 @@
       "min": 5,
       "max": 60,
       "notes": "Used from the next audit."
+    },
+    {
+      "id": "system.build_limits.audit_extra_minutes",
+      "description": "Extra minutes, once, for a build auditor that is still working when its time is over.",
+      "type": "integer",
+      "pointer": "/audit_extra_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give an auditor that is still working 20 extra minutes",
+        "no extra time for the auditors"
+      ],
+      "areas": [
+        "builds",
+        "limits"
+      ],
+      "unit": "min",
+      "min": 0,
+      "max": 30,
+      "notes": "0 gives no extra time. The release waits as long. Used at once."
     }
   ],
   "excluded": {}

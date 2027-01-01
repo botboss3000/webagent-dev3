@@ -198,13 +198,14 @@ try{
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.bq-more>details')].slice(-2).map(d=>d.querySelector('h3').textContent)),['Auditors','Time limits']);
    const limitsRow=page.locator('#tab-builds .build-limits');
    await limitsRow.locator('summary').click();
-   assert.equal(await page.evaluate(()=>document.querySelectorAll('#tab-builds .build-limits .cfr-row').length),2);
+   assert.equal(await page.evaluate(()=>document.querySelectorAll('#tab-builds .build-limits .cfr-row').length),3);
+   assert.equal(await limitsRow.locator('input').nth(2).inputValue(),'10','the minutes the broker uses while none are saved');
    assert.equal(await limitsRow.locator('.btn-primary').isDisabled(),true);
-   const field=limitsRow.locator('input').nth(1);
-   await field.fill('25');await field.press('Tab');
+   const field=limitsRow.locator('input').nth(1),extra=limitsRow.locator('input').nth(2);
+   await field.fill('25');await field.press('Tab');await extra.fill('0');await extra.press('Tab');
    await limitsRow.locator('.btn-primary').click();
    await page.waitForFunction(()=>/audit 25 min/.test(document.querySelector('#tab-builds .build-limits summary').textContent));
-   assert.deepEqual(JSON.parse(limits.text),{_instructions:'Limits.',check_compile_minutes:20,audit_minutes:25});
+   assert.deepEqual(JSON.parse(limits.text),{_instructions:'Limits.',check_compile_minutes:20,audit_minutes:25,audit_extra_minutes:0});
    if(process.env.SHOTS){await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors').scrollIntoView());await page.screenshot({path:process.env.SHOTS+'/limits-'+(mobile?'phone':'desktop')+(light?'-light':'-dark')+'.png'});}
    await limitsRow.locator('summary').click();
    limits={text:JSON.stringify({_instructions:'Limits.',check_compile_minutes:20,audit_minutes:15}),digest:'l-1'};
