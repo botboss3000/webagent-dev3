@@ -729,6 +729,11 @@ pub async fn save_token(
     let store = app.store.for_user(&actor).await?;
     let key = format!("core_vault:{name}");
     let prior = store.get(&key).await?.unwrap_or(Value::Null);
+    if prior["purpose"] == "sign_in" {
+        return Err(bad(
+            "This name belongs to a sign-in saved from the browser. Use another name",
+        ));
+    }
     if prior.is_null()
         && store
             .count("core_vault:")

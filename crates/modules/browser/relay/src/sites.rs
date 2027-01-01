@@ -3,11 +3,13 @@
 //! page keeps to them itself; the visits it marks as such are checked here once more. For a visitor
 //! every request is checked, marked or not ([`crate::visitors`]).
 use crate::hop::{own_hosts, Ask};
-use crate::{admitted, visitors, Asker, Caller, ABILITY};
+use crate::{admitted, person, visitors, Asker, Caller, ABILITY};
 use axum::extract::Extension;
 use axum::http::HeaderMap;
 use axum::Json;
 use serde_json::{json, Value};
+use webagent_access::browser_choice::may_move;
+use webagent_access::identity::CredentialKind;
 use webagent_app_state::App;
 use webagent_browser::visitors::Purpose;
 use webagent_browser::{any_site, grants, named_sites, page, site_allowed, unrestricted, OwnSites};
@@ -39,8 +41,23 @@ async fn sites(app: &App, user: &str, agent: &str, chats: &[&str]) -> anyhow::Re
     Ok(page::sites(settings, &own_hosts(), allowed, any))
 }
 
-/// `{session}` (none: no chat is open) → `{unrestricted, sites, blocked}`: what the page's address
-/// bar offers and which visits it stops. For a visitor also `visitor: true`: nothing but the
+/// Whether the page of `user`, a person with an account, may open `url` with `agent` now.
+///
+/// # Errors
+/// When a record cannot be read; callers treat that as no.
+pub async fn page_opens(
+    app: &App,
+    user: &str,
+    agent: &str,
+    chats: &[&str],
+    url: &str,
+) -> anyhow::Result<bool> {
+    Ok(verdict(&sites(app, user, agent, chats).await?, url, false))
+}
+
+/// `{session}` (none: no chat is open) → `{unrestricted, sites, blocked, sign_ins}`: what the page's
+/// address bar offers, which visits it stops and whether the agent may go on in the server browser,
+/// so that a sign-in can be worth saving (docs/browser-sign-ins.md). For a visitor also `visitor: true`: nothing but the
 /// listed addresses loads.
 pub(crate) async fn rules(
     Extension(app): Caller,
@@ -59,8 +76,12 @@ pub(crate) async fn rules(
             "sites": lists.sites.allow, "blocked": lists.blocked_within()})));
     }
     let sites = sites(&app, &asker.user, &asker.agent, chat.as_slice()).await?;
+    let in_app = person(&app)?.kind == CredentialKind::Person;
+    let abilities = app.store.for_agent(&asker.agent).await?;
+    let abilities = abilities.agent_abilities_for(&asker.agent).await?;
     Ok(Json(json!({"unrestricted": any_site(&sites.allow),
-        "sites": named_sites(&sites.allow), "blocked": sites.block})))
+        "sites": named_sites(&sites.allow), "blocked": sites.block,
+        "sign_ins": in_app && may_move(&abilities)})))
 }
 
 /// Whether `ask` says that it opens a page: the engine's mark, or the headers a browser sends with

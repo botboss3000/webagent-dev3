@@ -86,7 +86,8 @@ pub async fn execute(
     if tool != "request_credential" {
         return Err(anyhow!("Unknown credential tool"));
     }
-    if hidden {
+    // A sign-in saved from the app's browser is never replaced by a form.
+    if hidden || prior["purpose"] == "sign_in" {
         return Err(anyhow!(
             "invalid_arguments: This agent can't use that key name; request the key under \
              another name"

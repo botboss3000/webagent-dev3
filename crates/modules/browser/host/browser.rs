@@ -21,6 +21,10 @@ use webagent_browser_relay::change;
 use webagent_configuration::digest;
 use webagent_person_requests::{close_panel, ended_as, stage_notice, Notice, Outcome};
 
+#[path = "sign_ins.rs"]
+mod sign_ins;
+pub(crate) use sign_ins::page_sign_in;
+
 /// `{id, user, pending, args, sites, blocked_hosts, state, created, ...}` per queued action,
 /// under its user.
 const CALLS: &str = "browser_call:";
@@ -1254,7 +1258,12 @@ async fn vault_values(
             continue;
         };
         if origin.is_none_or(|origin| origin == site) {
-            values.insert(name.clone(), json!({"value":value,"origin":site}));
+            let mut typed = json!({"value":value,"origin":site});
+            // A password the person typed in the app's browser goes nowhere a page could show it.
+            if entry["purpose"] == rules::sign_ins::PURPOSE && name.ends_with("_password") {
+                typed["password_only"] = json!(true);
+            }
+            values.insert(name.clone(), typed);
         }
     }
     Ok(Value::Object(values))
@@ -1284,7 +1293,7 @@ pub(crate) async fn sites(
     Ok(Json(json!({"sites":sites})))
 }
 
-/// Delete one of the caller's saved site sign-ins; its vault entries stay.
+/// Delete one of the caller's saved site sign-ins, with the vault entries its card made; others stay.
 pub(crate) async fn forget_site(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
@@ -1294,14 +1303,12 @@ pub(crate) async fn forget_site(
         return Err(ApiError(StatusCode::BAD_REQUEST, "Site id required".into()));
     }
     let store = app.store.for_user(signed_in(&identity)?).await?;
-    let key = format!("{}{id}", rules::SITE_PREFIX);
-    if store.get(&key).await?.is_none() {
+    if !sign_ins::forget(&store, &id).await? {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
             "Saved sign-in not found".into(),
         ));
     }
-    store.delete(&key).await?;
     Ok(Json(json!({"removed":true})))
 }
 
@@ -1340,18 +1347,33 @@ async fn settle_sign_in(
     // PERSONAL-REACH: renewed cookies go back only into the record they came from, under this
     // reach's key, so a sign-in renewed through one owner's agent never reaches another
     // owner's agents.
-    if let Some((origin, mut record)) = site {
-        if let Some(cookies) = renewed_cookies {
-            record["cookies"] = cookies;
-        }
-        record["status"] = match (output["site_login"].as_str(), output["error_kind"].as_str()) {
-            (Some("expired"), _) => json!("expired"),
-            (Some(_), _) => json!("signed_in"),
-            (_, Some("signin_failed")) => json!("failed"),
-            _ => record["status"].clone(),
+    if let Some((origin, record)) = site {
+        let status = match (output["site_login"].as_str(), output["error_kind"].as_str()) {
+            (Some("expired"), _) => Some("expired"),
+            (Some(_), _) => Some("signed_in"),
+            (_, Some("signin_failed")) => Some("failed"),
+            _ => None,
         };
-        record["last_used"] = json!(now());
-        store.put(&site_key(&origin, reach), &record).await?;
+        // The person may have removed or replaced it while the page was open: then it stays so.
+        let same = |now: &Value| {
+            ["saved_at", "version"]
+                .iter()
+                .all(|field| now[*field] == record[*field])
+        };
+        let change = |kept: Option<Value>| match kept {
+            Some(mut kept) if same(&kept) => {
+                if let Some(cookies) = renewed_cookies {
+                    kept["cookies"] = cookies;
+                }
+                if let Some(status) = status {
+                    kept["status"] = json!(status);
+                }
+                kept["last_used"] = json!(now());
+                (Some(kept), ())
+            }
+            other => (other, ()),
+        };
+        store.update(&site_key(&origin, reach), change).await?;
     }
     Ok(output)
 }
@@ -4290,7 +4312,7 @@ mod tests {
         grant_site(&store, &rules::grants::chat_key(&sid), "news.example", 3600)
             .await
             .unwrap();
-        let answer = |sites: Value, any: bool| json!({"unrestricted":any,"sites":sites,"blocked":["bad.example"]});
+        let answer = |sites: Value, any: bool| json!({"unrestricted":any,"sites":sites,"blocked":["bad.example"],"sign_ins":false});
         assert_eq!(rules_for("").await, answer(json!(["shop.example"]), false));
         assert_eq!(
             rules_for(&sid).await,

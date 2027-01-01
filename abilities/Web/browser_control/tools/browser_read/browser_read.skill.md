@@ -58,7 +58,7 @@ steps never run in a script.
 - Every input needs a `browser_read` read under 120 seconds old on the same URL whose region
   contains the target. Each input uses up that read.
 - Passwords and codes are never typed as literal text. On the server browser `browser_sign_in` `fill` types saved ones, if you have that
-  tool; without it tell the person you can't sign in there. Inside the app the person signs in: `your_turn`.
+  tool; without it tell the person you can't sign in there. Inside the app the person signs in: `your_turn`; the app may then offer them to save it.
 - After an uncertain input, read before repeating; nothing replays clicks or typing.
 - One browser per chat session, at most two on the server, closed after 180 seconds idle.
 - Allowed sites open signed out behind the egress guard. This app opens signed in

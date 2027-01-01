@@ -4,6 +4,7 @@
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { readLink } from '../../pages/agent/browser/page-link.js';
 import { door } from '../../pages/agent/browser/door.js';
+import { createSignInCard } from '../../pages/agent/browser/sign-in-card.js';
 import { overlayLook } from '../../pages/agent/browser/look.js';
 import { controlText } from '../../pages/agent/browser/overlay.js';
 import { addStyles, pictureBox } from './pictures.js';
@@ -38,7 +39,9 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   const says = Object.assign(document.createElement('span'), { className: 'chat-browser-says' });
   const back = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm', textContent: 'Hand back' });
   control.append(says, back);
-  card.append(show, control);
+  /** A sign-in in a tab of this chat that could be saved; never on a website. */
+  const signIn = createSignInCard(async (id, yes) => (await import('../../pages/agent/browser/page.js')).answerSignIn(agentId, userId, id, yes));
+  card.append(show, control, signIn.element);
   show.dataset.press = 'wide';
   back.addEventListener('click', async (event) => {
     requestTouchVibration(event);
@@ -145,10 +148,17 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     doing = detail.text;
     paint();
   };
+  const onSignIn = async ({ detail }) => {
+    if (detail.agentId !== agentId) return;
+    const { signInOf } = await import('../../pages/agent/browser/page.js');
+    if (!ended) signIn.show(signInOf(agentId, userId, chat));
+  };
   const onSent = () => { sent = Date.now(); paint(); };
   const warn = (error) => console.warn('browser:', error?.message);
   document.addEventListener('agent-browser:tabs', onTabs);
   document.addEventListener('agent-browser:doing', onDoing);
+  document.addEventListener('agent-browser:sign-in', onSignIn);
+  void onSignIn({ detail: { agentId } }).catch(warn);
   surface.addEventListener('chat:sent', onSent);
   document.addEventListener('visibilitychange', onBack);
   window.addEventListener('online', onBack);
@@ -164,6 +174,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     ended = true;
     document.removeEventListener('agent-browser:tabs', onTabs);
     document.removeEventListener('agent-browser:doing', onDoing);
+    document.removeEventListener('agent-browser:sign-in', onSignIn);
     surface.removeEventListener('chat:sent', onSent);
     document.removeEventListener('visibilitychange', onBack);
     window.removeEventListener('online', onBack);

@@ -1,0 +1,80 @@
+---
+status: living
+summary: Saving a sign-in the person made in the browser inside the app, so that the agent can go on there in the server browser - when the card appears, what is kept after Save and where, how the session is renewed, what ends it, and why the agent, the chat and the website never see it
+covers: web/pages/agent/browser/signin.js, web/pages/agent/browser/signin-watch.js, web/pages/agent/browser/sign-in-card.js, crates/modules/browser/host/sign_ins.rs, crates/modules/browser/src/sign_ins.rs
+---
+
+# Saving a sign-in from the browser inside the app
+
+The browser inside the app ([browser-page.md](browser-page.md)) keeps its cookies on the person's device. When the person closes the app and the agent
+goes on in the server browser ([browser-page-away.md](browser-page-away.md)), that browser is signed in nowhere. So the app offers to save a sign-in. Nothing is saved without the person's **Save**.
+
+## The card
+
+It stands over the website, and in the chat under the browser's card when the tab belongs to that chat. It is no message, and the agent does not
+wait for it. It says what is saved, where it is used and how to remove it.
+
+| It appears | When |
+| --- | --- |
+| After the person signs in | They typed a password, and then the page asked for no password or code for 1.5 seconds, offers no "sign in" without a "sign out", loaded without an error and has cookies. A wrong password or a code step in between brings none |
+| When the agent first reads a website that is signed in already | The page shows a "sign out" control in one of the known languages. Without a password only the session can be saved, and the card says so |
+
+All of this must hold, and the server decides it (`keeper` in `host/sign_ins.rs`): the person has an account and is no visitor; the agent's Browser setting is
+**Browser page, then server**; they may use the server browser with this agent; the website is https, allowed for the agent here and now, and not the app. In the chat on a website there is no card.
+
+**Not now** keeps nothing and ends the offers for that website in this browser until **Clear browsing data**. **Save** can be pressed 0.6 seconds after the card appears, since the
+website decides when that is. A session without a password never takes away a saved password: the saved steps and entries stay, and only the session is replaced. A missed card is better than a wrong one: where the page is unclear, none appears.
+
+## What the person typed
+
+- It is read in the worker only (`LOOK` in `signin.js`), after the person's own keys, in the main page of their tab, and only when one single password field shows that is not for a new
+  password, a code, a PIN or a card. The user name is the field before it, or that of the page before. A code is known by the field's name or label; an unnamed password field that wants a code can't be told apart.
+- It stays in the worker's memory and is dropped with the tab, its sleep, another website, **Not now**, 5 minutes, or a website that is no longer allowed. The page around the browser, the card, the chat, the log and the agent only
+  get the website's name and a number.
+- After **Save** the worker sends it straight to `POST /api/v3/browser/page/sign-in`. The card's number counts once, for the tab, website and values it was made for.
+- The request names the person the browser was started for. When somebody else has signed in to the app in another window meanwhile, the server refuses it. It also refuses a Save when the saved sign-in is no longer the one the card spoke of.
+- The website's address is the browser's, never what the page says of itself. A website can therefore only get a card for its own name.
+
+## What is kept
+
+One save is one step in the person's own store: all of it or nothing.
+
+| Record | Holds |
+| --- | --- |
+| `administrator_browser:site:<id>`, the same as `save_login` makes | Cookies this website gets, the sign-in steps and the names of the vault entries. The server writes the steps from the field names; a page cannot send steps |
+| `core_vault:signin_<host>_<random>_user` and `…_password` | The user name and the password, encrypted like every vault entry, for this website's origin only |
+
+- No other store exists. The entries carry `purpose: sign_in`. An entry the person or another tool made is never replaced. A full vault saves nothing and says so.
+- A password saved this way is typed only into a password field (`password_only`), by the agent's `browser_sign_in` and by the saved steps alike; anywhere else the server browser refuses. The Git tools, Cloudflare and plugins refuse an entry with this `purpose`, and no credential form or token page can replace it.
+- On an agent of another owner the sign-in is kept apart, beside the person's own, and opens for that owner's agents only (PERSONAL-REACH). The person's own agents don't open it, but can type its vault entries on that website, as they can all of the person's.
+
+## Kept up to date
+
+While the person goes on using the website in the app, newer cookies replace the saved ones: compared every 10 seconds, and when the app is hidden. A change is sent only after it has stood for 1.5
+seconds, with every open page of the website looking signed in; a session that changes faster than that is not sent. What the pages show decides. It ends when
+
+- a page of the website asks for a password, or shows "sign in" without "sign out", or a protected cookie of the save is gone;
+- the person types a password on that website's page again, as it may be another account: only the card's **Update** starts it again;
+- the website is no longer allowed, or the browsing data is cleared;
+- the sign-in was removed or saved again elsewhere: a renewal names the save it belongs to (`version`) and never makes a new record.
+
+The server browser renews the cookies as before when it signs in again. It too writes only into the record it read.
+
+## Removing it
+
+Browser Control, **Signed-in sites** lists it. **Remove sign-in** deletes the record with the two vault entries the card made; entries saved in another way stay. It does not sign the
+person out at the website, and a renewal that arrives later changes nothing. Clearing the browsing data in the app removes nothing from the account.
+
+## Limits
+
+- A sign-out or a change of account the website's open pages don't show can't be recognised: no "sign in" and no password field afterwards, a page that was not loaded again, or a sign-in on another
+  address or in a frame. Then the newer session is saved.
+- The person's own agents can use the entries of a sign-in saved on another owner's agent in a sign-in of their own (`save_login`). Removing the first one takes the entries with it, and the second has to be set up again.
+- A website may refuse the same session from another address or ask for a code: the agent then says that it needs the person.
+- Pages that sign in through another website's address, or in a frame, are not offered with a password; the session is.
+- A website that is allowed for the agent and runs hostile code can read what is typed on it, as in any browser.
+
+## Tests
+
+`src/runtime_tests/browser_sign_ins_tests.rs` (who may, what is kept, removal, renewal, another owner), `a_password_from_the_apps_browser_goes_only_into_a_password_field`
+(`crates/modules/worker/src/browser/tests.rs`), `signin.test.mjs`, `signin-watch.test.mjs` and `sign-in.browser.test.mjs` in `web/pages/agent/browser/`.

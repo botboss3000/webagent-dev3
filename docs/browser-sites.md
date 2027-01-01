@@ -66,7 +66,7 @@ The list holds the saved sites and those the person allowed for this chat or for
 - A tab kept from last time at a website that is no longer allowed does not open; the page says why.
 - A page that is already open stays when the rules change; its next visit is judged by the new ones.
 
-`POST /api/v3/browser/page/rules` with `{session}` answers `{unrestricted, sites, blocked}`. The page reads it before anything opens, and again when the
+`POST /api/v3/browser/page/rules` with `{session}` answers `{unrestricted, sites, blocked, sign_ins}`; `sign_ins` says whether the page may offer to save a sign-in ([browser-sign-ins.md](browser-sign-ins.md)). The page reads it before anything opens, and again when the
 person comes back to the page (from the settings, for example) or to the window, goes to another chat, or answers a request for a site. When it cannot be read at the start the browser does
 not start, and Try again reads it anew.
 

@@ -1,0 +1,232 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { STAND_MS, cookiesFor, createSignIns, HOLD_MS, originOf, seen } from './signin.js';
+
+const SITE = 'https://shop.example';
+const field = (selector, value, hint = selector) => ({ selector, value, hint });
+const look = (over = {}) => ({ url: SITE + '/login', passwords: [], user: null, code: false, signOut: false, signIn: false, ...over });
+const form = (password = 'pw-1', over = {}) => look({ user: field('#user', 'ann'), passwords: [field('#pass', password)], ...over });
+const cookie = (over = {}) => ({ name: 'sid', value: 'a', domain: 'shop.example', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax', hostOnly: true, ...over });
+const inside = look({ url: SITE + '/home', signOut: true });
+const ok = { ok: true, cookies: [cookie()] };
+
+function make(allowed = new Set([SITE])) {
+  const clock = { at: 1e12 };
+  return { clock, allowed, its: createSignIns({ may: (origin) => allowed.has(origin), now: () => clock.at }) };
+}
+const signedIn = () => { const all = make(); all.its.typed(1, form()); all.card = all.its.offer(1, inside, ok); return all; };
+
+test('a sign-in brings a card, and only Save gives the values out, once', () => {
+  const { its, card } = signedIn();
+  assert.deepEqual(card, { id: 1, tab: 1, origin: SITE, password: true });
+  assert.ok(!JSON.stringify(card).includes('pw-1'));
+  const got = its.take(card.id, inside.url, ok.cookies);
+  assert.deepEqual(got.login, { url: SITE + '/login', user: { selector: '#user', value: 'ann' }, password: { selector: '#pass', value: 'pw-1' }, two_pages: false });
+  assert.equal(its.take(card.id, inside.url, ok.cookies), null);
+  assert.equal(its.holds(1), false);
+});
+
+test('no card after a wrong password, before a code, on an error page or without cookies', () => {
+  for (const [page, state] of [[form(''), ok], [look({ code: true }), ok], [inside, { ...ok, ok: false }], [inside, { ok: true, cookies: [] }]]) {
+    const { its } = make();
+    its.typed(1, form());
+    assert.equal(its.offer(1, page, state), null);
+  }
+  const { its } = make();
+  its.typed(1, form());
+  assert.equal(its.offer(1, look({ code: true }), ok), null);
+  assert.equal(its.offer(1, inside, ok).password, true, 'after the code it comes');
+});
+
+test('codes, cards, new and repeated passwords are never held', () => {
+  for (const hint of ['one-time-code', 'otp', 'PIN', 'passcode', 'cc-csc cvc', 'new-password', 'Confirm password']) {
+    const { its } = make();
+    its.typed(1, form('123456', { passwords: [field('#p', '123456', hint)] }));
+    assert.equal(its.holds(1), false, hint);
+  }
+  const { its } = make();
+  its.typed(1, form());
+  its.typed(1, form('a', { passwords: [field('#a', 'a'), field('#b', 'b')] }));
+  assert.equal(its.holds(1), false);
+});
+
+test('a password shown in plain letters meanwhile is dropped, as it may have been changed', () => {
+  const { its } = make();
+  its.typed(1, form('pw'));
+  its.typed(1, look({ user: field('#user', 'ann') }));
+  assert.equal(its.offer(1, inside, ok), null);
+});
+
+test('a code at the same address is the next step, not the password in plain letters', () => {
+  const { its } = make();
+  its.typed(1, form());
+  its.typed(1, look({ code: true, user: field('#code', '123456', 'one-time-code') }));
+  assert.equal(its.offer(1, inside, ok).password, true);
+});
+
+test('a user name on the page before belongs to the password', () => {
+  const { its } = make();
+  its.typed(1, look({ user: field('#mail', 'ann@x.example') }));
+  for (const password of ['p', 'pw']) its.typed(1, look({ url: SITE + '/login/2', passwords: [field('#pass', password)] }));
+  const card = its.offer(1, inside, ok);
+  assert.deepEqual(its.take(card.id, inside.url, ok.cookies).login, { url: SITE + '/login', user: { selector: '#mail', value: 'ann@x.example' }, password: { selector: '#pass', value: 'pw' }, two_pages: true });
+});
+
+test('a password of another address, or without a user name, is not saved, the session is', () => {
+  const other = make(new Set([SITE, 'https://accounts.example']));
+  other.its.typed(1, form('pw', { url: 'https://accounts.example/' }));
+  assert.equal(other.its.offer(1, inside, ok).password, false);
+  const { its } = make();
+  its.typed(1, form('pw', { user: null }));
+  const card = its.offer(1, inside, ok);
+  assert.equal(its.take(card.id, inside.url, ok.cookies).login, null);
+});
+
+test('a website already signed in is offered only when the agent reads it and it shows a way out', () => {
+  const { its } = make();
+  assert.equal(its.offer(1, inside, ok), null);
+  assert.equal(its.offer(1, look({ url: SITE + '/' }), { ...ok, agent: true }), null);
+  assert.equal(its.offer(1, inside, { ...ok, agent: true }).password, false);
+});
+
+test('not allowed: nothing is held or offered, also when that changes before Save', () => {
+  const none = make(new Set());
+  none.its.typed(1, form());
+  assert.equal(none.its.holds(1), false);
+  assert.equal(none.its.offer(1, inside, { ...ok, agent: true }), null);
+  const atSave = signedIn();
+  atSave.allowed.clear();
+  assert.equal(atSave.its.take(atSave.card.id, inside.url, ok.cookies), null);
+  atSave.allowed.add(SITE);
+  assert.equal(atSave.its.take(atSave.card.id, inside.url, ok.cookies), null, 'wiped, not only refused');
+  const waiting = signedIn();
+  waiting.allowed.clear();
+  waiting.its.sweep();
+  assert.equal(waiting.its.holds(1), false);
+});
+
+test('a card ends with its page, its time, a new password or Not now', () => {
+  const moved = signedIn();
+  assert.equal(moved.its.take(moved.card.id, 'https://other.example/', ok.cookies), null);
+  assert.equal(moved.its.holds(1), false);
+  const late = signedIn();
+  late.clock.at += HOLD_MS;
+  assert.equal(late.its.take(late.card.id, inside.url, ok.cookies), null);
+  const again = signedIn();
+  again.its.typed(1, form('pw-2'));
+  assert.equal(again.its.take(again.card.id, inside.url, ok.cookies), null);
+  const no = signedIn();
+  assert.equal(no.its.refuse(no.card.id), SITE);
+  assert.equal(no.its.holds(1), false);
+  no.its.typed(1, form());
+  assert.equal(no.its.offer(1, inside, ok), null);
+  assert.equal(no.its.holds(1), false, 'nor is anything held for it');
+  const left = signedIn();
+  left.its.sweep();
+  assert.equal(left.its.holds(1), true);
+  left.its.drop(1);
+  assert.equal(left.its.take(left.card.id, inside.url, ok.cookies), null);
+});
+
+/** What is sent when the same is seen twice, as the second look decides. */
+const renew = ({ its, clock }, page, cookies) => its.renew(SITE, [page], cookies) ?? (clock.at += STAND_MS, its.renew(SITE, [page], cookies));
+
+test('only a saved session that is still signed in is renewed', () => {
+  const start = () => { const all = signedIn(); all.its.saved(all.its.take(all.card.id, inside.url, ok.cookies), 'v1'); return all; };
+  const newer = [cookie({ value: 'b' })];
+  assert.equal(renew(signedIn(), inside, newer), null, 'not before Save');
+  const good = start();
+  assert.equal(renew(good, inside, ok.cookies), null, 'nothing new');
+  assert.equal(good.its.renew(SITE, [inside], newer), null, 'not at the first sight of a change');
+  assert.equal(good.its.renew(SITE, [inside], newer), null, 'nor in the same moment');
+  good.clock.at += STAND_MS;
+  assert.equal(good.its.renew(SITE, [inside], newer).cookies[0].value, 'b');
+  assert.equal(renew(good, inside, newer), null);
+  for (const [why, page, cookies] of [
+    ['password field', form(''), newer],
+    ['sign in where sign out stood', look({ signIn: true }), newer],
+    ['the protected cookie is gone', inside, [cookie({ name: 'visitor', httpOnly: false })]],
+  ]) {
+    const all = start();
+    assert.equal(renew(all, page, cookies), null, why);
+    assert.equal(renew(all, inside, [cookie({ value: 'c' })]), null, why + ': it does not start again by itself');
+  }
+  const gone = start();
+  gone.allowed.clear();
+  assert.equal(renew(gone, inside, newer), null);
+  gone.allowed.add(SITE);
+  assert.equal(renew(gone, inside, newer), null);
+  for (const end of ['clear', 'stop']) { const all = start(); all.its[end](SITE, 'v1'); assert.equal(renew(all, inside, newer), null, end); }
+  const other = start();
+  other.its.typed(1, form('', { passwords: [field('#a', 'a'), field('#b', 'b')] })); // no password to hold, yet one is typed
+  assert.equal(other.its.renews(SITE), false);
+  other.its.typed(1, form('pw-2'));
+  assert.equal(renew(other, inside, newer), null, 'signing in again may be another account');
+  assert.equal(other.its.offer(1, inside, ok).password, true);
+});
+
+test('a sign-out seen in any tab, or between two looks, ends it before anything is sent', () => {
+  const start = () => { const all = signedIn(); all.its.saved(all.its.take(all.card.id, inside.url, ok.cookies), 'v1'); return all.its; };
+  const out = look({ url: SITE + '/', signIn: true });
+  const anonymous = [cookie({ value: 'nobody' })];
+  const between = start();
+  assert.equal(between.renew(SITE, [inside], anonymous), null);
+  assert.equal(between.renew(SITE, [out], anonymous), null);
+  assert.equal(between.renews(SITE), false);
+  const old = start();
+  assert.equal(old.renew(SITE, [inside, out], anonymous), null);
+  assert.equal(old.renews(SITE), false);
+});
+
+test('a password typed while Save is on its way keeps the next account out of this one', () => {
+  const { its, card } = signedIn();
+  const sent = its.take(card.id, inside.url, ok.cookies);
+  its.typed(1, form('pw-2'));
+  its.saved(sent, 'v1');
+  assert.equal(its.renews(SITE), false);
+});
+
+test('a card for the session alone goes when the website no longer shows a way out', () => {
+  const { its } = make();
+  assert.equal(its.offer(1, inside, { ...ok, agent: true }).password, false);
+  assert.equal(its.offer(1, look({ url: SITE + '/' }), ok), null);
+  assert.equal(its.holds(1), false);
+});
+
+test('what the device keeps holds the answers and no typed value', () => {
+  const { its, card } = signedIn();
+  its.typed(2, form('pw-3'));
+  its.saved(its.take(card.id, inside.url, ok.cookies), 'v1');
+  const kept = its.keeps();
+  assert.ok(!/pw-|"a"/.test(JSON.stringify(kept)), JSON.stringify(kept));
+  const clock = { at: 1e12 };
+  const next = createSignIns({ may: () => true, kept, now: () => clock.at });
+  assert.equal(renew({ its: next, clock }, inside, ok.cookies).version, 'v1');
+  its.stop(SITE, 'v0');
+  assert.equal(its.renews(SITE), true);
+});
+
+test('a page that offers to sign in has not been signed in to', () => {
+  const { its } = make();
+  its.typed(1, form());
+  assert.equal(its.offer(1, look({ url: SITE + '/', signIn: true }), ok), null);
+  assert.equal(its.holds(1), true);
+});
+
+test('the address is the tab\u2019s, whatever the page says of itself', () => {
+  const says = JSON.stringify({ ...form(), url: 'https://bank.example/' });
+  assert.equal(seen(says, SITE + '/login').url, SITE + '/login');
+  for (const odd of ['', 'null', '{}', '{"passwords":1}', undefined]) assert.equal(seen(odd, SITE), null);
+});
+
+test('only cookies this website gets go along', () => {
+  const names = cookiesFor([
+    cookie({ name: 'own' }), cookie({ name: 'top', domain: '.example', hostOnly: false }), cookie({ name: 'parent', domain: '.shop.example', hostOnly: false }), cookie({ name: 'parents-own', domain: 'example' }),
+    cookie({ name: 'below', domain: 'a.shop.example' }), cookie({ name: 'other', domain: 'bad.example' }), cookie({ name: 'like', domain: 'hop.example', hostOnly: false }),
+    cookie({ name: 'old', expires: 1 }), cookie({ name: 'part', partitionKey: 'x' }),
+  ], SITE).map(({ name }) => name);
+  assert.deepEqual(names, ['own', 'parent']);
+  assert.equal(cookiesFor([cookie({ hostOnly: false })], SITE)[0].domain, '.shop.example');
+  assert.equal(cookiesFor(Array.from({ length: 200 }, () => cookie()), SITE).length, 150);
+  for (const url of ['http://shop.example/', 'https://' + 'a:b' + '@shop.example/', 'about:blank', 'no']) assert.equal(originOf(url), '');
+});

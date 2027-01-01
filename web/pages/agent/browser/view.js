@@ -10,6 +10,7 @@ import { agreedKey } from './agent-link.js';
 import { chatNames } from './chat-names.js';
 import { createPoint } from './point.js';
 import { createOverlay } from './overlay.js';
+import { createSignInCard } from './sign-in-card.js';
 import { runsOf } from './page-link.js';
 import { door, ask } from './door.js';
 import { forget, keeps } from './store.js';
@@ -59,7 +60,7 @@ const modifiersOf = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey || event.
 
 /**
  * A browser with everything around it: { element, agent(call, answer), arrive(link), showTab(id),
- * inChat(id), tabs(chat), readAgain(), answered(), freed(tab, ms), heard(chat, message), handBack(tab), close() }. `element` may
+ * inChat(id), tabs(chat), signIn(chat), answerSignIn(id, yes), readAgain(), answered(), freed(tab, ms), heard(chat, message), handBack(tab), close() }. `element` may
  * leave the page and come back; the browser goes on in between. `agent` does one call of the agent
  * (agent.js `run`) once the browser is ready. `chat` is the one the person has open, '' for none.
  */
@@ -240,7 +241,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   }
   again.addEventListener('click', start);
   clear.addEventListener('click', async () => {
-    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.', approveLabel: 'Clear', danger: true, signal: over.signal });
+    const sure = await confirmDialog({ title: 'Clear browsing data?', text: 'This closes all tabs and removes the cookies, sign-ins and website data of this browser, and the websites you allowed the agent here.' + (door().website ? '' : ' Sign-ins you saved in your account stay there, and this browser no longer keeps them up to date.'), approveLabel: 'Clear', danger: true, signal: over.signal });
     if (!sure) return;
     files.replaceChildren();
     files.hidden = true;
@@ -270,6 +271,21 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   client.addEventListener('tabs', () => document.dispatchEvent(new CustomEvent('agent-browser:tabs', { detail: { agentId: agent } })));
   client.addEventListener('stopped', ({ detail }) => say(problemText(detail.problem), true));
   client.addEventListener('outdated', readAgain);
+  // ── A sign-in that could be saved (signin-watch.js): over its own tab, and in the chat the tab belongs to. ──
+  let signIns = [];
+  async function answerSignIn(card, yes) {
+    const got = await client.call('signIn', { id: card, yes });
+    void client.save(); // what the person chose stays after a reload
+    return got;
+  }
+  const signInCard = createSignInCard(answerSignIn);
+  const signInOf = (fits) => signIns.find(({ tab }) => last?.tabs.some((each) => each.id === tab && fits(each))) ?? null;
+  function drawSignIn() { signInCard.show(signInOf((tab) => tab.active)); }
+  client.addEventListener('sign-ins', ({ detail: { cards } }) => {
+    signIns = cards;
+    drawSignIn();
+    document.dispatchEvent(new CustomEvent('agent-browser:sign-in', { detail: { agentId: agent } }));
+  });
   client.addEventListener('refused', () => say(PROBLEMS.refused, true));
   client.addEventListener('log', ({ detail }) => console.debug('[browser]', detail.text));
   client.addEventListener('state', ({ detail: { state } }) => {
@@ -277,6 +293,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     if (document.activeElement !== address) address.value = url;
     siteBar.setUrl(url);
     last = state;
+    drawSignIn();
     drawEmpty();
     empty.hidden = (Boolean(url) && !state.unopened) || state.loading;
     back.disabled = !state.back;
@@ -369,7 +386,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', 'The website');
     empty.hidden = true;
-    stage.replaceChildren(canvas, empty);
+    signIns = [];
+    drawSignIn();
+    stage.replaceChildren(canvas, empty, signInCard.element);
     overlay.lay();
     listen(canvas);
   });
@@ -531,6 +550,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
       return client.tabs();
     },
     readAgain,
+    /** The card that stands in a tab of `chat`, or null; and the person's answer to it. */
+    signIn: (chat) => signInOf((tab) => tab.chat === chat),
+    answerSignIn,
     async close() {
       over.abort();
       document.removeEventListener('visibilitychange', onReturn);

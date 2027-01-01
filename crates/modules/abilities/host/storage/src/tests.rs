@@ -297,3 +297,26 @@ async fn a_new_receiver_shows_its_token_from_its_own_document_and_an_old_one_los
     assert!(receipt["output"]["artifact"].get("token").is_none());
     assert_eq!(receipt["output"]["artifact"]["token_digest"], "d");
 }
+
+/// A form never replaces a sign-in saved from the app's browser: it would lose what keeps its
+/// password in the website's own form.
+#[tokio::test]
+async fn a_form_never_replaces_a_saved_website_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    let request = digest(&json!(uuid()));
+    let session = json!({"id":"source","status":"active","agent_id":"shared_default"});
+    store.put("session:source", &session).await.unwrap();
+    let form = json!({"request_id":request,"destination":"credential","credential_name":"example",
+        "credential_origin":"https://example.test","actor_id":"admin","expected_revision":1});
+    let ui = json!({"revision":1,"state":form});
+    store.put("module_state:core_ui:source", &ui).await.unwrap();
+    let entry = json!({"name":"example","revision":1,"value":"kept","purpose":"sign_in"});
+    store.put("core_vault:example", &entry).await.unwrap();
+    let refused = store
+        .core_save_credential("source", "example", &request, 1, "new", "bob")
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("sign-in saved"), "{refused}");
+    assert_eq!(store.get("core_vault:example").await.unwrap(), Some(entry));
+}

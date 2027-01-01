@@ -78,6 +78,11 @@ export async function handBack(agentId, userId, tab) {
   await view?.handBack(tab);
 }
 
+/** The offer to save a sign-in that stands in a tab of `chat`, or null, from the browser that runs; and its answer. */
+const viewOf = (agentId, userId) => (running?.id === JSON.stringify([userId, agentId]) ? running.view : null);
+export const signInOf = (agentId, userId, chat) => viewOf(agentId, userId)?.signIn(chat) ?? null;
+export const answerSignIn = async (agentId, userId, id, yes) => viewOf(agentId, userId)?.answerSignIn(id, yes);
+
 /** Shows the browser in `host`, a place in a chat, at the tab or link asked for; false when it cannot.
  *  `lost` is called when it goes elsewhere. */
 export async function showInChat(host, { agentId, userId, tab, link, lost }) {

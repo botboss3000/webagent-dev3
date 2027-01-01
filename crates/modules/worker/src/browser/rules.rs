@@ -242,6 +242,8 @@ pub struct Sites {
 pub struct Secret {
     pub value: String,
     pub origin: String,
+    /// Typed into a password field only, never where the page shows it in plain letters.
+    pub password_only: bool,
 }
 
 /// A saved site sign-in: its cookies, recorded steps and sign-in page.
@@ -478,10 +480,17 @@ fn validate_secrets(value: Option<&Value>) -> Option<BTreeMap<String, Secret>> {
     entries
         .iter()
         .map(|(name, entry)| {
-            let entry = entry.as_object().filter(|entry| {
-                entry.len() == 2 && entry.contains_key("value") && entry.contains_key("origin")
-            })?;
-            let secret = entry["value"]
+            let entry = entry.as_object()?;
+            let password_only = match entry.get("password_only") {
+                None => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => return None,
+            };
+            if entry.len() != 2 + usize::from(password_only) || !entry.contains_key("origin") {
+                return None;
+            }
+            let secret = entry
+                .get("value")?
                 .as_str()
                 .filter(|secret| (1..=8192).contains(&secret.chars().count()))?;
             (vault_name(name) && valid_origin(&entry["origin"])).then(|| {
@@ -490,6 +499,7 @@ fn validate_secrets(value: Option<&Value>) -> Option<BTreeMap<String, Secret>> {
                     Secret {
                         value: secret.to_owned(),
                         origin: entry["origin"].as_str().unwrap_or_default().to_owned(),
+                        password_only,
                     },
                 )
             })

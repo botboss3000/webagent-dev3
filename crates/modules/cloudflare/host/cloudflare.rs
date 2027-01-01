@@ -1790,7 +1790,8 @@ async fn credential(
         )));
     };
     let origin = record["origin"].as_str().unwrap_or_default();
-    if origin != rules::CREDENTIAL_ORIGIN {
+    // A website sign-in saved from the app's browser is no token, whatever its origin.
+    if origin != rules::CREDENTIAL_ORIGIN || record["purpose"] == "sign_in" {
         return Ok(Err(credential_refusal(
             "credential_rejected",
             &name,
@@ -4488,7 +4489,8 @@ async fn vault_value(
             "credential": name
         })));
     };
-    if record["origin"].as_str() != Some(rules::CREDENTIAL_ORIGIN) {
+    if record["origin"].as_str() != Some(rules::CREDENTIAL_ORIGIN) || record["purpose"] == "sign_in"
+    {
         return Ok(Err(json!({
             "status": "error",
             "error_kind": "credential_rejected",

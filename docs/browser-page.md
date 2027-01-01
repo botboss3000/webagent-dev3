@@ -32,6 +32,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | The browser inside a chat: its card, the pictures of its tabs, the browser over the conversation | `web/chat/browser/`: `card.js`, `pictures.js`, `stage.js`; `picture.js` makes the pictures in the worker |
 | How its requests are signed: the app's cookie, or the sign-in of the chat on a website | `door.js` for the page, `relay.js` for the worker |
 | Starting and ending it in the chat on a website | `web/embed/browser.js` |
+| Offering to save a sign-in | `signin.js`, `signin-watch.js`, `sign-in-card.js` ([browser-sign-ins.md](browser-sign-ins.md)) |
 | Asking a website for its files | The server: a web page may not read other websites, so each request goes through `crates/modules/browser/relay` |
 
 The relay passes answers on unread and as the website packed them. It keeps nothing and does not log addresses.
@@ -181,7 +182,7 @@ the top when it would cover what the agent works on. Without a run there is no b
   and, when they differ, the words painted on the control. It shows wherever the person is in the app and counts as No after 90 seconds. If the
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
-- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read.
+- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
 - A robot check is not worked around: the agent is told to give the person the tab (`your_turn`). After "too many requests" it waits 30 seconds.
 
 Not available here: signing in from the vault, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.

@@ -171,7 +171,7 @@ pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
     } else {
         format!("Last open there, newest first: {}", open.join(" , "))
     };
-    format!("The person closed the app, and no page of it answered for {waited} {minutes}, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before. What was typed into forms and sign-ins are not carried over; a sign-in saved for the server's browser is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it; `signed_in` false alone means nothing. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked. Tell the person in one sentence that you go on in the server's browser because the app was closed. {open}")
+    format!("The person closed the app, and no page of it answered for {waited} {minutes}, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before. What was typed into forms is not carried over, nor is a sign-in the person did not save; a saved sign-in, also one they saved in the app's browser, is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it; `signed_in` false alone means nothing. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked. Tell the person in one sentence that you go on in the server's browser because the app was closed. {open}")
 }
 
 /// What the agent is asked with the first result of a chat; `goes_on` when it may move to the server.
@@ -182,7 +182,7 @@ pub fn keep_open(minutes: u64, goes_on: bool) -> String {
         format!("{minutes} minutes")
     };
     let then = if goes_on {
-        "you go on in the server's browser, where what was typed and sign-ins made only in the app are missing"
+        "you go on in the server's browser, where what was typed is missing, and so are sign-ins of the app's browser that the person did not save"
     } else {
         "you stop there"
     };

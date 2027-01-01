@@ -642,6 +642,10 @@ async fn read_credential(store: &StoreCore, name: &str) -> Result<Option<Credent
     read_credential_at(store, name, rules::GITHUB_ORIGIN).await
 }
 
+/// The `purpose` of a user name or password the person saved from the app's browser: it goes only
+/// into the website's own sign-in form (docs/browser-sign-ins.md).
+const SIGN_IN: &str = "sign_in";
+
 /// The stored token for `origin`; a token saved for another origin is refused, never sent.
 async fn read_credential_at(
     store: &StoreCore,
@@ -658,6 +662,11 @@ async fn read_credential_at(
     let value = record["value"].as_str().unwrap_or_default();
     if value.is_empty() {
         return Ok(None);
+    }
+    if record["purpose"] == SIGN_IN {
+        bail!(
+            "credential_rejected: \"{name}\" is a website sign-in, not a token; save a token for {origin}"
+        );
     }
     let saved = record["origin"].as_str().unwrap_or_default();
     if saved != origin {
@@ -1151,7 +1160,8 @@ pub async fn access_view(store: &StoreCore) -> Result<Value> {
             continue;
         };
         let origin = row["origin"].as_str().unwrap_or_default();
-        if origin == rules::GITHUB_ORIGIN || origin == rules::GITLAB_ORIGIN {
+        let token = row["purpose"] != SIGN_IN;
+        if token && (origin == rules::GITHUB_ORIGIN || origin == rules::GITLAB_ORIGIN) {
             names.insert(name.to_owned());
         }
     }

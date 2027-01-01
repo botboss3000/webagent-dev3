@@ -3,6 +3,7 @@
 // on unread. Unpacking, cookies and redirects are done here and in the engine.
 
 const HOP = '/api/v3/browser/page/hop';
+const SIGN_IN = '/api/v3/browser/page/sign-in';
 const SOCKET = '/api/v3/browser/page/socket';
 /** Where the chat on a website connects: its ticket alone admits it, since it has no cookie. */
 const LIVE = '/api/v3/browser/page/live';
@@ -97,7 +98,7 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
   }
 
   /** One request to the app. A token changed elsewhere is read again and the request sent once more. */
-  async function send(path, type, body, signal) {
+  async function send(path, type, body, signal, onNo = onRefused) {
     const attempt = () => fetch(path, {
       method: 'POST', body, signal, cache: 'no-store', credentials: signIn ? 'omit' : 'same-origin',
       headers: { 'content-type': type, 'x-browser-agent': agent, ...signed() },
@@ -109,7 +110,7 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
       // A website's sign-in that may not do this is not renewed for it.
       if (token === used && !(signIn && answer.status === 403)) await readToken();
       if (token && token !== used) answer = await attempt();
-      if (refused(answer)) onRefused();
+      if (refused(answer)) onNo();
     }
     return answer;
   }
@@ -251,5 +252,10 @@ export function createRelay({ agent, onVisit, onRefused, log, mayVisit = async (
     fetch: relayFetch,
     webSocket: (url, handshake) => new RelaySocket(url, handshake),
     visited: (url) => visits.get(bare(url)),
+    /** One request about a sign-in to save (signin-watch.js): { status, body }. */
+    async signIn(what) {
+      const answer = await send(SIGN_IN, 'application/json', JSON.stringify({ ...what, chats: chats() }), undefined, () => {});
+      return { status: answer.status, body: await answer.json().catch(() => null) };
+    },
   };
 }

@@ -584,7 +584,7 @@ impl Host<'_> {
                 let record = store
                     .get(&format!("core_vault:{name}"))
                     .await?
-                    .filter(|record| reach.admits(record["owner"].as_str()))
+                    .filter(|record| is_provider_key(record, &reach))
                     .unwrap_or(Value::Null);
                 let key = record["value"]
                     .as_str()
@@ -784,6 +784,12 @@ fn route_need(name: &str, named: bool) -> RouteNeed {
         _ if named => RouteNeed::Checked,
         _ => RouteNeed::Whole,
     }
+}
+
+/// Whether a plugin may send the vault entry `record` to its provider: one in reach, and never a
+/// website sign-in saved from the app's browser (docs/browser-sign-ins.md).
+fn is_provider_key(record: &Value, reach: &tools::native::PersonalReach) -> bool {
+    reach.admits(record["owner"].as_str()) && record["purpose"] != "sign_in"
 }
 
 /// The vault name a provider key is read under. On another owner's agent (a limited reach) it
@@ -1255,5 +1261,18 @@ mod tests {
             let refused = host.answer(ask(endpoint, body)).await.unwrap_err();
             assert!(refused.starts_with("invalid_request:"), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_website_sign_in_is_no_provider_key() {
+        use crate::tools::native::PersonalReach;
+        use serde_json::{json, Value};
+        let entry = |purpose: Value| json!({"value":"v","owner":"bob","purpose":purpose});
+        for reach in [PersonalReach::All, PersonalReach::Owner("bob".into())] {
+            assert!(super::is_provider_key(&entry(Value::Null), &reach));
+            assert!(!super::is_provider_key(&entry(json!("sign_in")), &reach));
+        }
+        let carol = PersonalReach::Owner("carol".into());
+        assert!(!super::is_provider_key(&entry(Value::Null), &carol));
     }
 }

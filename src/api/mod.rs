@@ -426,6 +426,8 @@ pub(super) fn router(app: App) -> Router {
             "/browser/sites/{id}",
             axum::routing::delete(crate::browser::forget_site),
         )
+        // The browser inside the app: a sign-in the person saves for the server browser.
+        .route("/browser/page/sign-in", post(crate::browser::page_sign_in))
         // Every signed-in caller reads the Wiki; its handlers keep writes to administrators.
         .route("/wiki", get(wiki::list))
         .route("/wiki/search", get(wiki::search))

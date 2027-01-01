@@ -273,12 +273,16 @@ const label=(target.getAttribute('aria-label')||target.innerText||'').trim().sli
 return {allowed:true,secret:secret,credential:credential(target),href:target.closest('a[href]')?.href||'',tag:target.tagName.toLowerCase(),label:label};
 "#;
 
-/// Whether an element is a sign-in field a vault value may go into.
+/// Whether an element is a sign-in field a vault value may go into; with a second argument `true` only
+/// a password field. What the website filled in itself (a remembered user name) makes room.
 pub const CREDENTIAL: &str = r#"
 /* V3_CREDENTIAL */
 const credential=n=>n.matches('input')&&['password','email','text','tel','number',''].includes(n.getAttribute('type')||'')&&
  (n.type==='password'||n.type==='email'||/user|e-?mail|login|otp|one.?time|code|pass/i.test([n.id,n.name,n.autocomplete].join(' ')));
-return credential(arguments[0]);
+const n=arguments[0];
+if (!credential(n)||(arguments[1]===true&&n.type!=='password')) return false;
+if (n.value&&!n.readOnly) {n.value='';n.dispatchEvent(new Event('input',{bubbles:true}));}
+return true;
 "#;
 
 /// Whether a visible password field asks the user to sign in.

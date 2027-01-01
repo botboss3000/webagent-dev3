@@ -1113,6 +1113,18 @@ impl Service {
         Ok(value)
     }
 
+    /// Whether `element` is a sign-in field for this vault entry, emptied for it: a password saved
+    /// from the app's browser goes only into a password field.
+    async fn takes(
+        state: &State,
+        element: &Element,
+        entry: Option<&super::rules::Secret>,
+    ) -> Result<bool, Fault> {
+        let password_only = entry.is_some_and(|entry| entry.password_only);
+        let args = vec![element.reference(), Value::from(password_only)];
+        Ok(wd::execute(state.driver(), scripts::CREDENTIAL, args).await? == true)
+    }
+
     /// The browser's cookies for one site's host and its parent domains, in the fields
     /// `Network.setCookies` takes.
     async fn site_cookies(state: &State, origin: &str) -> Result<Vec<Value>, Fault> {
@@ -1221,20 +1233,14 @@ impl Service {
                 wd::send_keys(state.driver(), &element, code).await
             }
             Some("type") if step.get("vault").is_some() => {
-                let credential = wd::execute(
-                    state.driver(),
-                    scripts::CREDENTIAL,
-                    vec![element.reference()],
-                )
-                .await?;
-                if credential != true {
+                let name = text_of(step.get("vault"));
+                if !Self::takes(state, &element, secrets.get(&name)).await? {
                     return Err(Fault::NotReady {
                         kind: "signin_failed",
                         message: "A saved step would type a vault value outside a sign-in field; sign in step by step and save_login again".into(),
                         errors: None,
                     });
                 }
-                let name = text_of(step.get("vault"));
                 let value = Self::secret_value(state, secrets, &name, step["totp"] == true).await?;
                 wd::send_keys(state.driver(), &element, &value).await
             }
@@ -1822,6 +1828,14 @@ impl Service {
                     .fresh_target(state, selector, vault.is_some(), false)
                     .await?;
                 state.observed = false;
+                let hidden = vault
+                    .and_then(|vault| trusted.secrets.get(vault))
+                    .filter(|entry| entry.password_only);
+                if hidden.is_some() && !Self::takes(state, &target, hidden).await? {
+                    return Err(Fault::rejected(
+                        "That vault entry is a password and goes only into a password field",
+                    ));
+                }
                 let totp = args.get("totp") == Some(&Value::Bool(true));
                 let text = match vault {
                     Some(vault) => {
@@ -1859,7 +1873,11 @@ impl Service {
                             name,
                             crashed: false,
                         }) if NOT_DISPATCHED.contains(&name.as_str()) => {
-                            if name == "StaleElementReferenceException" && !redrawn {
+                            // A password is checked against its field first, so it is not sent on to another.
+                            if name == "StaleElementReferenceException"
+                                && !redrawn
+                                && hidden.is_none()
+                            {
                                 redrawn = true;
                                 state.observed = true;
                                 (target, used) = self

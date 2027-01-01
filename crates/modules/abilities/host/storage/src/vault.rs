@@ -72,6 +72,10 @@ pub(crate) async fn save_credential(
         .await?
         .map(|v| store.unseal(&v))
         .transpose()?;
+    if old.as_ref().is_some_and(|v| v["purpose"] == "sign_in") {
+        // Replaced, it would lose what keeps it in the website's own form (docs/browser-sign-ins.md).
+        bail!("This name belongs to a sign-in saved from the browser. Use another name");
+    }
     if old
         .as_ref()
         .and_then(|v| v["revision"].as_u64())

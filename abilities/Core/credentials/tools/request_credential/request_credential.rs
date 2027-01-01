@@ -97,7 +97,8 @@ pub async fn open_form(
     let stored = store.get(&format!("core_vault:{name}")).await?;
     if stored
         .as_ref()
-        .is_some_and(|key| !reach.admits(key["owner"].as_str()))
+        // A sign-in saved from the app's browser is never replaced by a form.
+        .is_some_and(|key| !reach.admits(key["owner"].as_str()) || key["purpose"] == "sign_in")
     {
         return Err(anyhow!(
             "invalid_arguments: This agent can't use the key name \"{name}\"; pass another credential name"

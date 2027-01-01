@@ -109,7 +109,8 @@ impl Mock {
             }
         } else if source.contains("V3_CREDENTIAL") {
             let id = args[0][ELEMENT].as_str().unwrap_or("");
-            json!(CREDENTIAL_FIELDS.contains(&id))
+            let password_only = args.get(1) == Some(&json!(true));
+            json!(CREDENTIAL_FIELDS.contains(&id) && (!password_only || id == "#password"))
         } else if source.contains("V3_CHECK") {
             json!(true)
         } else if source.contains("V3_MUTATIONS_START") {
@@ -460,7 +461,7 @@ fn page_scripts_are_pinned() {
     }
     assert_eq!(
         hex::encode(digest.finalize()),
-        "3d74f3cbe05c9831dfe6abee716f87448d538239501e834e2756bd4351180821"
+        "5b40196a42482c3da9470df38027a6a6120cedc2a67d0eda7641d2963cbf5a8d"
     );
     // The page sees a JavaScript newline escape, not a raw newline in a string literal.
     assert!(scripts::READ.contains("text+=chunk+'\\n';"));
@@ -1657,6 +1658,41 @@ async fn vault_values_go_only_into_sign_in_fields_on_their_site_and_never_come_b
     assert!(output(&elsewhere).contains("only for https://example.com"));
     let http = f.signed_out(json!({"secrets":{"x":{"value":"v","origin":"http://example.com"}}}));
     assert!(validate_trusted(&f.base, &http).is_err());
+}
+
+/// A password the person saved from the app's browser is typed where the page hides it and nowhere
+/// else, by the agent and by the saved steps (docs/browser-sign-ins.md).
+#[tokio::test]
+async fn a_password_from_the_apps_browser_goes_only_into_a_password_field() {
+    let f = fixture();
+    let value = format!("Pa55-{}", "PRIVATE");
+    let secrets =
+        json!({"app_password":{"value":value,"origin":"https://example.com","password_only":true}});
+    let trusted = f.signed_out(json!({"secrets":secrets}));
+    let open = json!({"action":"navigate","url":"https://example.com/login"});
+    f.tool("browser_read", open.clone(), &trusted).await;
+    for (selector, typed) in [("#user", false), ("#code", false), ("#password", true)] {
+        f.tool("browser_read", json!({"action":"read"}), &trusted)
+            .await;
+        let args = json!({"action":"type","selector":selector,"vault":"app_password"});
+        let done = f.tool("browser_input", args, &trusted).await;
+        assert_eq!(done["status"] == "success", typed, "{selector} {done}");
+        assert_eq!(f.last().page().typed.contains(&value), typed, "{selector}");
+    }
+    f.last().page().typed.clear();
+    f.last().page().signin = true;
+    let mut with = trusted.clone();
+    with["site"] = json!({"origin":"https://example.com","cookies":[],
+        "login_url":"https://example.com/login",
+        "steps":[{"action":"type","selector":"#user","vault":"app_password","totp":false}]});
+    let failed = f.tool("browser_read", open, &with).await;
+    assert_eq!(failed["error_kind"], "signin_failed", "{failed}");
+    assert!(f.last().page().typed.is_empty());
+    for odd in [json!(false), json!("yes")] {
+        let mut wrong = secrets.clone();
+        wrong["app_password"]["password_only"] = odd;
+        assert!(validate_trusted(&f.base, &f.signed_out(json!({"secrets":wrong}))).is_err());
+    }
 }
 
 #[tokio::test]

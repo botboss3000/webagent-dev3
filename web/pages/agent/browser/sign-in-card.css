@@ -1,0 +1,12 @@
+/* The offer to save a sign-in (sign-in-card.js), over the website and in the chat. */
+.sign-in-card { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; max-width: 440px; padding: 12px; border: var(--border-width, 1px) solid var(--border); border-radius: 12px; background: var(--bg-elev); color: var(--fg-1); font-size: 13px; line-height: 1.4; }
+.sign-in-card[hidden], .sign-in-card .btn[hidden] { display: none; }
+.sign-in-card-title { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.sign-in-card-text { margin: 4px 0 0; color: var(--fg-2); overflow-wrap: anywhere; }
+.sign-in-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Over the website, at the top: who has control is said at the bottom. */
+.agent-browser-stage > .sign-in-card { position: absolute; top: 8px; right: 8px; z-index: 2; width: min(440px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow-y: auto; box-shadow: 0 6px 24px rgb(0 0 0 / 28%); }
+.agent-browser[data-pointing] .agent-browser-stage > .sign-in-card { display: none; }
+.agent-browser-stage:has(> .sign-in-card:not([hidden])) .agent-browser-control.is-top { top: auto; bottom: 16px; }
+.chat-browser-card > .sign-in-card { margin-top: 8px; }
+@media (pointer: coarse) { .sign-in-card .btn { min-height: 44px; } }

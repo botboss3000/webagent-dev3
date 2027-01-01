@@ -31,6 +31,7 @@ mod visitors;
 mod work;
 
 use limiter::{Counts, Shared};
+pub use sites::page_opens;
 pub use visitors::visitor_sites;
 pub use work::change;
 
@@ -181,6 +182,22 @@ async fn admitted_with(app: &App, agent: &str) -> Result<Asker, ApiError> {
         }),
         _ => Err(refused()),
     }
+}
+
+/// The person whose own page in the app sends this request, and the agent it names: never the chat
+/// on a website, a visitor or a test account.
+///
+/// # Errors
+/// When somebody else asks, or the browser is not theirs with that agent.
+pub async fn app_person(app: &App, headers: &HeaderMap) -> Result<(String, String), ApiError> {
+    if person(app)?.kind != CredentialKind::Person {
+        return Err(refused());
+    }
+    let asker = admitted(app, headers).await?;
+    if asker.visitor {
+        return Err(refused());
+    }
+    Ok((asker.user, asker.agent))
 }
 
 /// The app as the signed-in caller has it.

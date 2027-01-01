@@ -54,7 +54,7 @@ With the Browser setting **Browser page, then server** (`page_server`) the run d
 - **Permission**: that next call is decided by the server browser's permission, the chat's mode and the agent's sites, like any call there. An approval given for the app's browser does not count.
 - **What goes along**: the addresses of the tabs the agent used last for that person and that were not closed, up to 8 in a chat (`tabs` in the chat's record), the sites allowed in this chat, and the conversation. Never what was typed into a form, the page's state, or a step
   whose outcome is unknown: the agent is told to look first whether it happened.
-- **Sign-ins**: those of the server browser only, of the person who asked. Opening a saved address signs in there; otherwise the page shows signed out.
+- **Sign-ins**: those saved for the server browser only, of the person who asked. In the app's browser the person is offered to save theirs ([browser-sign-ins.md](browser-sign-ins.md)). Opening a saved website signs in there; otherwise the page shows signed out.
 - **Busy**: the limits of the server browser hold. A call waits in line and is told its place.
 - **In the chat**: the agent says so, and a person who comes back sees a line at the end of the chat with **Bring it back** while the run goes on
   (`web/chat/browser/card.js`; `PUT /sessions/{id}/browser` with `page`). The calls of the agent's next step then do nothing and say so, since the tabs in the app do not show what was done on the server; a call still waiting in line is refused. In the chat on a website the line has no button. Without it the run stays on the server to its end. No notification is sent for a move.

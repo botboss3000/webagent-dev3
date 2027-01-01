@@ -12,6 +12,7 @@ import { photographed, REVEALED, WATCH_SECRETS } from './screenshot.js';
 import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
 import { createTurns } from './turns.js';
+import { createSignInWatch } from './signin-watch.js';
 
 const ENGINE = '/api/v3/browser/page/engine/';
 const WASM = ['tinybrowser.core.wasm', 'tinybrowser.core2.wasm', 'tinybrowser.core3.wasm'];
@@ -52,6 +53,9 @@ function keepFile(name, bytes, url, entry) {
   agent.offered(file, entry);
   post('file', { file });
 }
+
+/** Sees to saving what the person signs in with (signin-watch.js); null in a website's chat. */
+let signIns = null;
 
 /** The sign-in of a website's chat (relay.js `signIn`), or null in the app. The page has it and renews it. */
 let signIn = null;
@@ -113,6 +117,14 @@ async function start(message) {
   context = browser.createUserContext({
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...(storageState ? { storageState } : {}),
+  });
+  signIns = signIn || asked ? null : createSignInWatch({
+    entries: () => tabs,
+    may: (origin, entry) => Boolean(rules.signIns) && !problemOf(origin, entry),
+    cookies: () => context.getCookies(),
+    send: (what) => relay.signIn({ ...what, user: message.user }),
+    tell: (cards) => post('sign-ins', { cards }),
+    kept: message.saved?.signIns,
   });
   restore(message.tabs || [], message.reopen);
   post('ready');
@@ -176,6 +188,7 @@ function sleepUntil(most) {
     const entry = toSleep(tabs, active, needed);
     if (!entry) return;
     entry.kept ??= { url: entry.tab.url(), title: entry.tab.title().slice(0, 300), ok: true };
+    signIns?.drop(entry);
     entry.tab.dispose();
     attach(entry, ASLEEP);
   }
@@ -240,6 +253,7 @@ function fit(tab) {
 }
 
 function closeTab(entry) {
+  signIns?.drop(entry);
   handDown(tabs, entry);
   tabs = tabs.filter((item) => item !== entry);
   if (!entry.tab.isDisposed()) entry.tab.dispose();
@@ -312,6 +326,7 @@ async function loop() {
       if (entry.tab.isClosed()) { closeTab(entry); continue; }
       at('page');
       const did = step(entry);
+      signIns?.step(entry);
       busy ||= did.busy;
       wait = Math.min(wait, did.wait);
     }
@@ -323,6 +338,7 @@ async function loop() {
       if (from.driver === 'agent') Object.assign(entry, { driver: 'agent', chat: from.chat, fresh: true });
       else Object.assign(entry, { mine: true, from, openedAt: Date.now() });
     }
+    signIns?.sweep();
     const now = performance.now();
     const rest = Math.max(40, paintCost * 2);
     const recent = now - changedAt < 700;
@@ -520,7 +536,8 @@ function input({ tag, val }) {
   if (tag === 'wheel') control.stepIn(entry, 'scroll');
   if (tag === 'pointer-down') entry.lastPress = { x: val.x, y: val.y, hit: entry.tab.hitTest(val.x, val.y), at };
   if (tag === 'key-down') entry.lastPress = { key: val, at };
-  agent.byPerson(entry, tag, () => send(entry, tag, val));
+  const pass = () => agent.byPerson(entry, tag, () => send(entry, tag, val));
+  if (signIns) signIns.person(entry, tag, val, pass); else pass();
 }
 
 /** Repeats the press a website asked about, now with Yes ready; only on the very same thing. */
@@ -613,6 +630,7 @@ const commands = {
     const got = await agent.run(args);
     const its = lastUsed(tabs, args.call.session);
     if (its && its !== active) void pictureOf(its);
+    if (its && !its.asleep && args.call.args.action === 'read' && got.output) signIns?.read(its);
     return got;
   },
   /** New pictures of the tabs of one chat; the sleeping ones keep theirs. */
@@ -644,7 +662,10 @@ const commands = {
     return openFor(url, emptyTab);
   },
   /** Where the person may go now: read again by the page (view.js). */
-  rules: (next) => { ({ rules } = next); touch(); wakeActive(); },
+  rules: (next) => { ({ rules } = next); signIns?.changed(); touch(); wakeActive(); },
+  /** The person's answer to the card that offers to save a sign-in: { id, yes }. */
+  signIn: (answer) => signIns?.answer(answer),
+  hidden: () => signIns?.hidden(),
   /** The person went to another chat: its tabs come forward, when it has any. */
   chat: ({ id }) => {
     if (id === chatNow) return { ok: true };
@@ -679,7 +700,7 @@ const commands = {
     return shown && active.kept ? wake(active) : { ok: true };
   },
   size: (size) => { view = size; for (const { tab } of tabs) fit(tab); touch(); },
-  save: () => ({ asChrome: [...asChrome], storage: context.exportStorageState() }),
+  save: () => ({ asChrome: [...asChrome], storage: context.exportStorageState(), ...(signIns ? { signIns: signIns.keeps() } : {}) }),
   file: ({ id }) => {
     const file = files.find((item) => item.id === id);
     if (!file) throw new Error('This file is no longer kept. Download it again.');

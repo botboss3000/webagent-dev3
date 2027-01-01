@@ -28,7 +28,7 @@ The user can keep this browser signed in to other sites without you ever seeing 
 2. Navigate to the site's sign-in page, read it, then type every field and submit with one `browser_sign_in` `fill` call. For a code the site sends by email or text, ask the user to save it with `request_credential` and type that entry.
 3. When the page shows the user signed in, save it with `browser_sign_in` `save_login`; the user approves.
 
-Later navigations to the site open it signed in. Captchas and push approvals on a phone need the user. Opening another site clears the saved site's cookies from the browser. The user lists and removes saved sign-ins on the abilities page. On an agent another owner runs, only sign-ins and vault entries saved through that owner's agents are used.
+Later navigations to the site open it signed in. Captchas and push approvals on a phone need the user. Opening another site clears the saved site's cookies from the browser. The user lists and removes saved sign-ins on the abilities page. With the Browser setting Browser page, then server, the app itself offers the person to save a sign-in they make in the browser inside the app; you go on with it here when the app is closed. You neither ask for that card nor see what is saved. On an agent another owner runs, only sign-ins and vault entries saved through that owner's agents are used.
 
 ## Site policy
 

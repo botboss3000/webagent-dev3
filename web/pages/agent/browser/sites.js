@@ -27,8 +27,8 @@ export async function readRules(agent, session, ask) {
   const answer = await ask('rules', { agent, body: { session } });
   if ([401, 403].includes(answer.status)) throw Object.assign(new Error('The browser is not available with this agent.'), { refused: true });
   if (!answer.ok) throw new Error('The app did not say which websites this agent may open. Try again.');
-  const { unrestricted, sites, blocked } = await answer.json();
-  return { unrestricted: unrestricted === true, sites: sites ?? [], blocked: blocked ?? [] };
+  const { unrestricted, sites, blocked, sign_ins: signIns } = await answer.json();
+  return { unrestricted: unrestricted === true, sites: sites ?? [], blocked: blocked ?? [], ...(signIns === true ? { signIns } : {}) };
 }
 
 /** The sites worth offering: not blocked, each once. */

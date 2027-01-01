@@ -45,7 +45,7 @@ export async function readTabs(id) {
 /**
  * One running browser. `id` names the person and the agent, `agent` the agent, `view()` gives the
  * size of the picture and `rules()` reads where the person may go (sites.js), before anything opens. The open tabs are kept too, with a small picture of each, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `tabs`, `file`, `dialog`,
- * `refused`, `stopped`, `outdated` and `log` from the worker; `crashed` when it had to be ended and starts again, with `text` that says why (ended.js).
+ * `refused`, `stopped`, `outdated`, `sign-ins` and `log` from the worker; `crashed` when it had to be ended and starts again, with `text` that says why (ended.js).
  */
 export class BrowserClient extends EventTarget {
   #options;
@@ -68,7 +68,7 @@ export class BrowserClient extends EventTarget {
   constructor(options) {
     super();
     this.#options = options;
-    this.onHide = () => { if (document.hidden) { void this.save(); this.#keepPictures(); } };
+    this.onHide = () => { if (document.hidden) { void this.save(); this.#keepPictures(); this.call('hidden').catch(() => {}); } };
     document.addEventListener('visibilitychange', this.onHide);
   }
 
@@ -114,7 +114,7 @@ export class BrowserClient extends EventTarget {
       else { this.#end('failed'); this.#say('failed', { text: 'The browser could not start on this device.' }); }
     };
     const screen = canvas.transferControlToOffscreen();
-    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, website, token, rules, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
+    worker.postMessage({ type: 'start', canvas: screen, view: this.#options.view(), agent: this.#options.agent, user: JSON.parse(this.#options.id)[0], website, token, rules, saved: this.#saved, tabs: this.#tabs, reopen }, [screen]);
   }
 
   /** The worker's sign-in was refused: it gets the renewed one, but not once this browser is being closed. */

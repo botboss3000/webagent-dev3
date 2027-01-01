@@ -14,6 +14,7 @@ pub mod page;
 pub mod pages;
 pub mod picture;
 pub mod queue;
+pub mod sign_ins;
 pub mod split;
 pub mod visitors;
 
