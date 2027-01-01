@@ -3295,7 +3295,18 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
 """.replace("MOLD_BINARY_HASH",executor_module.MOLD_SHA256)
         images=job.get("images") if publication_id is None else {role:previous[role]["Image"]for role in ("api","loop")}
         if not images or set(images)!={"api","loop"}:raise ValueError("Runtime preflight requires both candidate images")
-        results=[];plans=[]
+        plans=[];runs=[]
+        # The checks only read, each in its own container, so they run at once (20-40 s one after another under load).
+        shared=getattr(self,"job_context",None)
+        context={key:value for key,value in vars(shared).items()if key not in {"phase_container","observation_scope","verification_id","last_observation"}}if shared is not None else {}
+        def runtime_mount_check(role,identity,uid,gid,argv,name):
+            for key,value in context.items():setattr(shared,key,value)
+            try:output=self.command(argv,timeout=60)
+            finally:subprocess.run(["docker","rm","-f",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+            value=json.loads(output)
+            if identity in {"application","worker_catalog"}and not isinstance(value.get("catalog_version"),str):raise ValueError("Candidate runtime catalog validator unavailable")
+            if identity=="worker"and(not value.get("files")or value.get("runtime_files")!=1):raise ValueError("Worker runtime source unreadable or incomplete")
+            return {"role":role,"identity":identity,"uid":uid,"gid":gid,"status":"passed"}
         allowed={"/opt/v3/config","/opt/v3/ui","/opt/v3/abilities","/opt/v3/assets",
             }
         for role in ("api","loop"):
@@ -3320,12 +3331,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 argv=["docker","run","--rm","--name",name,"--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
                     "--pids-limit","64","--memory","512m","--memory-swap","512m","--cpus","1","--user",str(uid)+":"+str(gid),"--tmpfs","/tmp:rw,size=64m,mode=1777"]
                 for source,target in mounts:argv.extend(["--mount","type=bind,src="+source+",dst="+target+",readonly"])
-                try:output=self.command([*argv,"--entrypoint",entry,image,*arguments],timeout=60)
-                finally:subprocess.run(["docker","rm","-f",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
-                value=json.loads(output)
-                if identity in {"application","worker_catalog"}and not isinstance(value.get("catalog_version"),str):raise ValueError("Candidate runtime catalog validator unavailable")
-                if identity=="worker"and(not value.get("files")or value.get("runtime_files")!=1):raise ValueError("Worker runtime source unreadable or incomplete")
-                results.append({"role":role,"identity":identity,"uid":uid,"gid":gid,"status":"passed"})
+                runs.append((role,identity,uid,gid,[*argv,"--entrypoint",entry,image,*arguments],name))
+        # Leaving the pool waits for every check, so none outlives a failed one; the first failure is raised.
+        with concurrent.futures.ThreadPoolExecutor(len(runs))as pool:
+            results=[one.result()for one in [pool.submit(runtime_mount_check,*run)for run in runs]]
         release.verify_publication(root,selected,manifest["candidate_sha256"])
         if publication_id and self.current_asset_id()!=publication_id:raise ValueError("Published source changed during runtime preflight")
         for role,name in zip(("api","loop"),TARGETS):
@@ -4982,14 +4991,16 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             failure=None
             try:built=self._package_roles(job,blob,artifacts,roles)
             except BaseException as error:failure=error
-            compiler_log=tests.result()
+            compiler_log=tests.result();settled=time.monotonic()
             # Tests passed: a packaging failure still leaves a resumable compiler checkpoint.
             job["compiler_checkpoint"]={"source_sha256":image_reuse_module.digest(blob),"compiler_receipt_sha256":image_reuse_module.source_receipt(self,job,blob),"recipe":image_reuse_module.recipe_receipt(self)}
             if failure is not None:raise failure
             for name,(image,package_log,context_sha256) in built.items():
                 self.retain_image(image,job_id)
-                job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256)
+                job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256,job["compiler_checkpoint"]["compiler_receipt_sha256"])
                 job.setdefault("images",{})[name]=image
+            # Time from the last test to the next release step, beside the executor's own part of it.
+            job.setdefault("after_tests",{})["receipts_seconds"]=round(time.monotonic()-settled,3)
             if role=="api":
                 # RELEASE CRITICAL PATH item 4 (12-20): the browser follower image builds beside the next steps (loop
                 # image reuse, plugin stage, UI) instead of before them (52-65 s on the critical path in 7d7b1e05 and

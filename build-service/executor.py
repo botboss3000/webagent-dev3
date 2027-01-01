@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import base64,contextlib,ctypes,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
+import base64,concurrent.futures,contextlib,ctypes,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 import importlib.util
 # The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
@@ -334,6 +334,7 @@ STABLE_FEATURE="stable-abilities"  # root feature a stable release adds to link 
 # tests and checks have it and --no-default-features builds do not: a DEV live compile adds it when the captured root
 # Cargo.toml declares it; a stable release never does, and the core-features check stays without it.
 DEV_BOUNDARY_FEATURE="dev-boundaries"
+HASH_THREADS=4  # files artifact_hashes reads at once
 # Log text that makes a Cargo exit 101 a killed, crashed or starved compiler rather than a code error: the warm target
 # is then never handed on (warm_trusted_failure), since a unit may have been cut off mid-write.
 # What one kept check folder may need before its first return records its size (debug deps about 6 GB, 12-21).
@@ -3645,17 +3646,17 @@ class Executor:
         with path.open("rb")as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
     @staticmethod
     def artifact_hashes(folder):
-        """Bind every packaged output, including descriptors and offline registry, to its exact bytes."""
+        """Bind every packaged output, including descriptors and offline registry, to its exact bytes. About 1.4 GB in
+        15,000 files, read several times per release, so HASH_THREADS files are read at once."""
         if folder.is_symlink():raise ValueError("Artifact symlink")
-        hashes={}
+        files=[]
         for path in sorted(folder.rglob("*")):
             if path.is_symlink():raise ValueError("Artifact symlink")
-            if path.is_file():
-                digest=hashlib.sha256()
-                with path.open("rb")as stream:
-                    for chunk in iter(lambda:stream.read(1024*1024),b""):digest.update(chunk)
-                hashes[path.relative_to(folder).as_posix()]=digest.hexdigest()
-        return hashes
+            if path.is_file():files.append(path)
+        def digest(path):
+            with path.open("rb")as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
+        with concurrent.futures.ThreadPoolExecutor(HASH_THREADS)as pool:
+            return dict(zip([path.relative_to(folder).as_posix()for path in files],pool.map(digest,files)))
     @staticmethod
     def rust_inputs(files):
         """Detect all core Rust/Cargo source changes and added files, independent of old compiler dependencies."""
@@ -3934,10 +3935,10 @@ class Executor:
           pre-activation build_deploy newer than the newest completed job (packaging-only retry);
         - unselectable receipts are deleted before their artifacts, so cached_engine never sees one dangling;
         - output/cargo, previous-cargo-* and workspace-target are never read after a job ends.
-        Symlinks are refused, never followed; the seed lock is held; failures are recorded, never fatal."""
+        Symlinks are refused, never followed; the seed lock is held; failures are recorded, never fatal.
+        It runs beside the rest of the release, so the job gets the finished record only."""
         state=Path(self.config["state_root"]);folder=state/"execution";cache=state/"engine-artifacts";recipe=self.compiler_recipe()
         record={"removed":[],"bytes":0,"artifacts_removed":[],"receipts_removed":0,"scratch_bytes":0,"refused":[]}
-        job["execution_target_prune"]=record
         def size(path):return self.live_size(path.rglob("*"),lambda p:p.is_file()or p.is_symlink())if path.is_dir()else path.lstat().st_size
         def remove(path):
             freed=size(path);shutil.rmtree(path)if path.is_dir()else path.unlink();return freed
@@ -3998,6 +3999,7 @@ class Executor:
                 record["kept_seeds"]=sorted(kept);record["kept_artifacts"]=sorted(keep_artifacts&set(states))
         except (OSError,ValueError)as error:
             record["error"]=type(error).__name__+": "+str(error)[:300]
+        with self.job_lock():job["execution_target_prune"]=record
         getattr(self.runner,"resource_progress",lambda _:None)(job)
         return record
     @staticmethod
@@ -6044,15 +6046,19 @@ exit 0
             logs+=text
             return artifacts,dependencies,hashes
         def settle():
-            """settle_work, then the warm target goes back to its slot or is discarded (no-op when not owned)."""
+            """settle_work, then the warm target goes back to its slot or is discarded (no-op when not owned). Old
+            targets are deleted beside the rest of the release: nothing in it waits for that."""
             try:value=settle_work()
             except BaseException as error:
                 self.warm_target_return(job,error);raise
-            self.warm_target_return(job);return value
+            self.warm_target_return(job)
+            # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
+            self.background(lambda:self.prune_execution_targets(job),"prune-targets")
+            return value
         def settle_work():
             """Join the tests, then attest, retain and record; nothing is kept with a test proof before they pass."""
             nonlocal logs
-            join_tests()
+            join_tests();joined=time.monotonic()
             # Record only: what a narrower pass key would have skipped, and how each executable did.
             self.record_test_skip_shadow(job,blob,application,output,selection,state.get("manifest"),suite_output,state.get("shadow_first"),test_failure is None)
             logs+=core_log
@@ -6089,10 +6095,9 @@ exit 0
                 raise test_failure
             artifacts,dependencies,hashes=finish()
             self.retain_engine(job,blob,dependencies,hashes,logs)
-            # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
-            self.prune_execution_targets(job)
             receipt={"inputs_sha256":inputs,"artifacts":hashes,"log":logs,"test_proof":self.test_proof(blob,job)}
             temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
+            job["after_tests"]={"engine_seconds":round(time.monotonic()-joined,3)}
             return logs
         if early is not None:return early[0],self.background(settle,"engine-tests")
         logs=settle()

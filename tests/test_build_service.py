@@ -2648,6 +2648,7 @@ class RuntimeReadabilityTests(unittest.TestCase):
         proof=self.run_preflight()
         # Four runtime checks, then (since 2cb434b3, by design) the boot launcher hash probe for a release's own image.
         self.assertEqual(len(self.calls),5);self.assertEqual(proof["status"],"passed")
+        # The four run at once, so they are told apart by what they run, not by their order.
         self.assertIn("sha256sum",self.calls[4]);self.assertEqual(self.calls[4][self.calls[4].index("--user")+1],"65534:65534")
         self.assertEqual([(c["role"],c["identity"])for c in proof["checks"]],[("api","application"),("api","worker_catalog"),("api","worker"),("loop","application")])
         for argv in self.calls:
@@ -2655,8 +2656,27 @@ class RuntimeReadabilityTests(unittest.TestCase):
             self.assertNotIn("/state"," ".join(argv));self.assertNotIn("control.sock"," ".join(argv))
             for i,arg in enumerate(argv):
                 if arg=="--mount":self.assertTrue(argv[i+1].endswith(",readonly"))
-        self.assertEqual(self.calls[0][self.calls[0].index("--user")+1],str(self.config["app_uid"])+":"+str(self.config["app_gid"]))
-        self.assertEqual(self.calls[1][self.calls[1].index("--user")+1],str(self.config["worker_uid"])+":"+str(self.config["worker_gid"]))
+        users=[argv[argv.index("--user")+1]for argv in self.calls[:4]if "--validate-assets=/opt/v3/assets/current/v3"in argv]
+        app,worker=(str(self.config[name+"_uid"])+":"+str(self.config[name+"_gid"])for name in ("app","worker"))
+        self.assertEqual(sorted(users),sorted([app,worker,app]))
+    def test_the_four_checks_run_at_once_with_the_jobs_context(self):
+        import threading
+        together=threading.Barrier(4);seen=[];plain=self.runner.command
+        self.runner.job_context=threading.local();self.runner.job_context.job=self.job
+        def command(argv,timeout):
+            if "sha256sum"not in argv:together.wait(10);seen.append(getattr(self.runner.job_context,"job",None)is self.job)
+            return plain(argv,timeout)
+        self.runner.command=command
+        self.assertEqual(self.run_preflight()["status"],"passed");self.assertEqual(seen,[True]*4)
+    def test_one_failed_check_fails_the_step_after_all_ended(self):
+        import time
+        ended=[]
+        def command(argv,timeout):
+            if "python3"in argv:raise RuntimeError("worker cannot read")
+            time.sleep(0.2);ended.append(1);return json.dumps({"catalog_version":"fixture"})
+        self.runner.command=command
+        with self.assertRaisesRegex(RuntimeError,"worker cannot read"):self.run_preflight()
+        self.assertEqual(len(ended),3);self.assertNotIn("runtime_preflight",self.job)
     def test_worker_probe_checks_baked_bytes_and_compiles_the_script(self):
         import subprocess
         self.run_preflight();argv=next(c for c in self.calls if "python3"in c);program=argv[argv.index("-c")+1]

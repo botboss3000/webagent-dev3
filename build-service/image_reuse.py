@@ -47,13 +47,14 @@ def recipe_receipt(runner):
     return result
 
 
-def record(runner, job, blob, role, image, context_sha256):
+def record(runner, job, blob, role, image, context_sha256, compiler_receipt=None):
+    """compiler_receipt: source_receipt's result when the caller has just computed it for this job and blob."""
     if role not in ("api", "loop") or not IMAGE.fullmatch(image):
         raise ValueError("Fixed image role and immutable identity required")
     if not re.fullmatch(r"[a-f0-9]{64}", context_sha256):
         raise ValueError("Verified packaging context digest required")
     return {"version": 1, "job_id": job["job_id"], "role": role,
-            "source_sha256": digest(blob), "compiler_receipt_sha256": source_receipt(runner, job, blob),
+            "source_sha256": digest(blob), "compiler_receipt_sha256": compiler_receipt or source_receipt(runner, job, blob),
             "packaging_context_sha256": context_sha256, "recipe": recipe_receipt(runner),
             "dependency_bases": {k: {p: v[p] for p in ("key", "manifest_digest")}
                                  for k, v in job.get("dependency_bases", {}).items()},

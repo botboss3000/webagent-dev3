@@ -121,6 +121,20 @@ class EarlyPackagingTests(unittest.TestCase):
         # Once the tests pass: the compile is kept with its test log and verified.json is written.
         self.assertNotIn("error",seen);self.assertTrue(seen["verified"]);self.assertEqual(len(seen["kept"]),1);self.assertIsNotNone(seen["kept"][0])
         self.assertIn("1 passed",seen["log"])
+    def test_deleting_old_targets_does_not_hold_the_release(self):
+        pruned,go=threading.Event(),threading.Event()
+        def prepare(worker,job,seen):
+            def prune(job):pruned.set();go.wait(10)
+            worker.prune_execution_targets=prune
+        try:
+            seen=self.engine(prepare=prepare)
+            self.assertNotIn("error",seen);self.assertTrue(seen["verified"]);self.assertTrue(pruned.wait(5))
+            self.assertIn("engine_seconds",seen["job"]["after_tests"])
+        finally:go.set()
+    def test_old_targets_are_kept_when_the_tests_fail(self):
+        calls=[]
+        seen=self.engine(suite_error=FAILED,prepare=lambda worker,job,seen:setattr(worker,"prune_execution_targets",calls.append))
+        self.assertEqual(seen["error"],FAILED);self.assertEqual(calls,[])
     def test_on_the_sidekick_path_packaging_waits_only_for_the_linked_proof(self):
         seen=self.engine(sidekick=True)
         self.assertTrue(seen["returned_before_tests"]);self.assertTrue(seen["live_smoke_suite_running"])

@@ -301,6 +301,14 @@ class CacheTests(unittest.TestCase):
             self.assertFalse((folder/"output/target").exists());self.assertTrue((folder/"source/v3/Cargo.lock").is_file())
         for name in [running,interrupted,uncertain,current["job_id"]]:self.assertTrue((self.root/"execution"/name/"output/artifacts/webagent-v3").is_file())
         self.assertTrue((self.artifacts/"webagent-v3").is_file())
+    def test_artifact_hashes_bind_every_file_and_refuse_links(self):
+        import hashlib
+        folder=self.root/"hashes";(folder/"a/b").mkdir(parents=True)
+        files={"a/b/%d"%n:b"x"*n for n in range(40)}
+        for name,body in files.items():(folder/name).write_bytes(body)
+        self.assertEqual(module.Executor.artifact_hashes(folder),{name:hashlib.sha256(body).hexdigest()for name,body in files.items()})
+        (folder/"link").symlink_to("a/b/1")
+        with self.assertRaisesRegex(ValueError,"symlink"):module.Executor.artifact_hashes(folder)
     def test_prune_also_keeps_the_newest_target_that_can_seed(self):
         """12-20 (aba506b0, 8dda906c started cold): the newest completed target could not seed (a publication rebase
         rewrote its candidate), and keeping only it deleted the last target that could."""

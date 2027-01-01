@@ -1771,9 +1771,9 @@ releases do not use them. Set it to about the number of tasks that check Rust in
 
 ## Execution output pruning
 
-After an engine build passes its compile, suite and smokes (right after its cache
-receipt is retained), the broker removes execution output no future build can
-select (`execution_target_prune` in the job lists job IDs and bytes). Protected
+After an engine build passes its compile, suite and smokes (its cache receipt is
+retained and its warm target handed back), the broker removes, beside the rest of
+the release, execution output no future build can select (`execution_target_prune` in the job lists job IDs and bytes). Protected
 entirely: the current job, the pinned recovery job and any execution whose receipt
 is missing or not completed, failed or cancelled. Otherwise `output/target` stays
 only for the newest completed execution per (current compiler recipe, release
@@ -1941,7 +1941,8 @@ image too, one image after the other on the one BuildKit daemon that owns the
 package cache (built at the same time they lost their BuildKit session on the
 shared dependency read; see `_build_packaged`). In every case `verified.json`, the
 compiler cache entry, the compiler checkpoint and both image receipts are written
-only after the tests pass, so a test failure leaves images no release can deploy
+only after the tests pass (`after_tests` in the job: `engine_seconds` from the last test to `verified.json`,
+`receipts_seconds` for the checkpoint and image receipts), so a test failure leaves images no release can deploy
 and a compile kept only without a test proof, as before (a packaging failure after
 passing tests keeps the checkpoint for a resumed retry).
 
