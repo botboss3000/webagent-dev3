@@ -28,7 +28,7 @@ names the tool to use.
 
 | action | key arguments | returns |
 | --- | --- | --- |
-| navigate | url, signed_in, preview_task | url, ready, ready_ms, previewing |
+| navigate | url, signed_in, preview_task | url, ready, ready_ms, previewing, preview_left_out |
 | read | selector, offset | text, page_errors, url, next_offset when truncated |
 | wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
 | delay | ms | waited_ms |
@@ -87,7 +87,8 @@ steps never run in a script.
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
 - Your own unreleased page edits: navigate to a page of this app with `preview_task` (your Broker ID). Every
   page then shows the release plus that task only, until the run ends or a navigate with an empty `preview_task`;
-  results name it in `previewing`. This sign-in is view-only and also opens the agent, settings and administrator pages
+  results name it in `previewing`. `preview_left_out` lists files that show the release instead, because a later release
+  changed the same lines: redo those edits on the current source. This sign-in is view-only and also opens the agent, settings and administrator pages
   (`/app?tab=builds`, `/app?tab=app&appView=<page>`, `/agent/<name>/<page>`): press and type freely, but anything that
   saves or sends is refused, which is no fault of your draft. Pages with passwords, keys, approvals or files stay
   closed, and only your own conversation opens. It works in all three browsers; the server browser also needs the app's address

@@ -25,6 +25,14 @@ test('versions are switched in place; a conflict comes first', () => {
   assert.equal(message({ on: true, groups: [versions, clash(member('one', true), member('two', false))] }).text, 'Conflict with two');
 });
 
+test('a draft that no longer fits the release is named, after everything to choose', () => {
+  const misfits = [{ task_id: 'mine', files: ['web/a.js', 'web/b.js'] }];
+  assert.deepEqual(message({ on: true, groups: [], misfits }),
+    { text: 'Shows the release, not the draft of mine: web/a.js +1 more', link: true });
+  assert.deepEqual(message({ on: true, groups: [versions], misfits }), { versions: [versions] });
+  assert.equal(message({ on: true, groups: [], misfits: [] }), null);
+});
+
 test('a late copy and a page that did not start come before everything', () => {
   assert.deepEqual(message({ on: true, outdated_minutes: 4, groups: [versions] }), { text: 'Preview out of date (4 min)', link: true });
   assert.equal(message({ on: true, groups: [versions] }, false).broken, true);

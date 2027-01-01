@@ -1627,6 +1627,19 @@ async fn task_preview(
     })
 }
 
+/// What a result of chat `sid` says about the draft `task` the browser shows: its id, and the files
+/// that show the release instead because the draft no longer fits it.
+async fn previewed(app: &App, sid: &str, task: &str) -> Result<serde_json::Map<String, Value>> {
+    let mut fields = serde_json::Map::from_iter([("previewing".to_owned(), json!(task))]);
+    #[cfg(all(unix, feature = "administrator"))]
+    if let Some(left_out) = crate::api::live_preview::left_out(app, sid).await? {
+        fields.insert("preview_left_out".into(), left_out);
+    }
+    #[cfg(not(all(unix, feature = "administrator")))]
+    let _ = (app, sid);
+    Ok(fields)
+}
+
 /// [`execute_server`] after the run's authority is checked.
 pub(crate) async fn browse(
     app: &App,
@@ -1793,7 +1806,7 @@ pub(crate) async fn browse(
     if let Some(fields) = output.as_object_mut() {
         fields.insert("test_sign_in".into(), test_sign_in);
         if let Some(task) = previewing {
-            fields.insert("previewing".into(), json!(task));
+            fields.extend(previewed(app, call.sid, &task).await?);
         }
         // `user_id` names the browser's owner; a test-account browser's page is signed in as
         // the test account, so name it too.
@@ -2325,7 +2338,7 @@ async fn browser_status(
         let mut output = json!({"setting":setting,"browser":"page","app_page_open":open,
             "sites":sites.view(&blocked_hosts(), true)});
         if !open {
-            output["next_step"] = json!("The browser runs in the app on the person's device, and it is not open there at this chat or at this agent's Browser page. Finish what needs no browser, then end your turn and ask them to open it and send a message.");
+            output["next_step"] = json!("The browser runs in the app on the person's device, and it is not seen open there yet. In the first seconds of a run that also happens with the app open: make your browser_read call anyway, it waits for the app. Only when that call says the app is closed, finish what needs no browser and end your turn.");
         }
         return Ok(json!({"status":"success","output":output}));
     }
@@ -2623,8 +2636,8 @@ async fn extension_action(
     if !whole && result["status"] == "success" {
         remember_replied(app, &user, &opened_key, args, &doc).await?;
     }
-    if let Some(task) = draft {
-        result["previewing"] = json!(task);
+    if let (Some(task), Some(fields)) = (draft, result.as_object_mut()) {
+        fields.extend(previewed(app, call.sid, &task).await?);
     }
     attach_taken_picture(app, call, &id, None, &mut result).await;
     Ok(result)
@@ -2883,18 +2896,20 @@ async fn page_action(
         // Nobody took it, or the chat went to another browser meanwhile.
         if result["status"] == "failed" && result["no_effect"] != true {
             let missed = json!({"run":call.run_id,"until":doc["until"]});
-            note_page_chat(app, &chat_key, "missed", missed).await?;
+            // The chat's record never decides how the call itself ended.
+            let _ = note_page_chat(app, &chat_key, "missed", missed).await;
             return Ok(app_closed(result["output"].as_str().unwrap_or("")));
         }
         result["no_effect"] = json!(true);
     }
     if result["status"] == "success" && draft.is_none() {
-        if note_page_chat(app, &chat_key, "told", json!(now())).await? {
+        let first = note_page_chat(app, &chat_key, "told", json!(now())).await;
+        if first.unwrap_or(false) {
             result["keep_open_note"] = json!(rules::page::keep_open(minutes));
         }
     }
-    if let Some(task) = draft {
-        result["previewing"] = json!(task);
+    if let (Some(task), Some(fields)) = (draft, result.as_object_mut()) {
+        fields.extend(previewed(app, call.sid, &task).await?);
     }
     // No link to this app's own page there: it opens for the agent's draft check only.
     let in_app = rules::page::leads_to(&result["output"]["url"], &own);
@@ -3712,6 +3727,26 @@ mod tests {
             .save_agent_abilities(&settings, revision)
             .await
             .unwrap();
+
+        // A page that asks for work leaves the record of a taken call a minute longer: the tool that
+        // waits for it still reads how it ended.
+        let calls = rules::page::calls("admin", "shared_default");
+        let taken = now() - rules::ANSWER_SECS;
+        let rows = [
+            json!({"id":"a","state":"claimed","created":taken - 5,"claimed":taken - 5}),
+            json!({"id":"b","state":"claimed","created":taken - 90,"claimed":taken - 90}),
+            json!({"id":"z","session":sid,"args":{},"state":"pending","created":now()}),
+        ];
+        for row in &rows {
+            let key = format!("{calls}{}", row["id"].as_str().unwrap());
+            app.store.put(&key, row).await.unwrap();
+        }
+        assert_eq!(ask("", page.clone()).await.1["call"]["id"], "z");
+        assert!(app.store.get(&format!("{calls}a")).await.unwrap().is_some());
+        assert!(app.store.get(&format!("{calls}b")).await.unwrap().is_none());
+        for id in ["a", "z"] {
+            app.store.delete(&format!("{calls}{id}")).await.unwrap();
+        }
 
         let act = |pending_id: &'static str, args: Value| {
             let (app, sid) = (app.clone(), sid.clone());

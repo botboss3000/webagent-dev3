@@ -27,6 +27,7 @@ Each file is merged three ways (`release.merge_lines`, as a release does it), ta
 parts of a file join. When two tasks changed the same lines, the first in line wins and the other's version of that one
 file is left out; its other files stay. The tasks that clash form a **conflict group**, and the administrator can pick
 another one. A file whose draft no longer fits the release itself is named as a misfit of its task and shows the release.
+The bar below says so, and an agent's `preview_task` results list those files in `preview_left_out`.
 
 **Versions.** When someone asks for several versions of something, make one task per version and begin each with the
 same `alternative_of` text and its own `version` (`buildctl begin --alternative-of "chat header" --version B`;
@@ -119,6 +120,8 @@ the way out. The bar at the bottom of the page shows only when there is somethin
 3. The copy misses an edit for over a minute: "Preview out of date (N min)", with a link to Builds.
 4. A task is left out of a clash: "Conflict with <task>" and how many more, with a link to Builds.
 5. Versions: "Showing version A of <name>"; picking another waits for its copy and loads the page again.
+6. A later release changed the same lines as a draft: "Shows the release, not the draft of <task>", with the first file and
+   how many more.
 
 It asks every 15 seconds while the page is in view, and is answered from `state.json` without asking the broker.
 

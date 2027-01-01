@@ -37,6 +37,16 @@ struct View {
     build: String,
     #[serde(default)]
     groups: Vec<Group>,
+    /// Files that show the release because a task's draft no longer fits it.
+    #[serde(default)]
+    misfits: Vec<Misfit>,
+}
+
+/// The files of one task that changed the same lines as a later release.
+#[derive(Clone, Deserialize, Serialize)]
+struct Misfit {
+    task_id: String,
+    files: Vec<String>,
 }
 
 /// Tasks of which only one is shown: they changed the same lines, or are versions of one thing.
@@ -83,6 +93,15 @@ pub fn state(folder: &Path) -> State {
     .unwrap_or_default()
 }
 
+/// What an agent that checks its draft in the browser sign-in `mark` has to know: the files it sees
+/// as released, and the way on. `None` when the whole draft shows.
+pub fn left_out(mark: &str) -> Option<Value> {
+    let files = state(&folder()?).unfit_files(mark);
+    (!files.is_empty()).then(|| json!({"files":files,"why":LEFT_OUT}))
+}
+const LEFT_OUT: &str = "A later release changed the same lines, so these files show the release, not \
+    the draft. Redo the edits to them on the current source, then navigate with preview_task again.";
+
 /// How the broker knows a browser's sign-in: never the sign-in itself, nor its stored digest.
 pub fn session_mark(token: &str) -> String {
     webagent_configuration::digest(&json!(["live preview", token]))
@@ -111,6 +130,20 @@ impl State {
                 view: session.view.clone(),
                 own: true,
             })
+    }
+
+    /// The files that the one-task view of the browser sign-in `mark` shows as released, because a
+    /// later release changed the same lines: the task's own and those of the task it is stacked on.
+    pub fn unfit_files(&self, mark: &str) -> Vec<String> {
+        let view = self
+            .sessions
+            .get(mark)
+            .and_then(|session| self.views.get(&session.view));
+        let misfits = view.map(|view| view.misfits.as_slice()).unwrap_or_default();
+        misfits
+            .iter()
+            .flat_map(|misfit| misfit.files.clone())
+            .collect()
     }
 
     /// The combination of administrator `user_id`, while they have the preview on.
@@ -144,6 +177,7 @@ impl State {
             .max();
         json!({"on":true,"own":seen.own,"build":view.map(|view| &view.build),
             "groups":view.map(|view| view.groups.as_slice()).unwrap_or_default(),
+            "misfits":view.map(|view| view.misfits.as_slice()).unwrap_or_default(),
             "outdated_minutes":late.map(|seconds| (seconds / 60).max(1))})
     }
 }
@@ -257,6 +291,27 @@ mod tests {
         assert!(state.bar(&ann, 1200, true)["outdated_minutes"].is_null());
         state.behind_since = Some(700.5);
         assert_eq!(state.bar(&ann, 1000, true)["outdated_minutes"], 5);
+    }
+
+    #[test]
+    fn files_that_no_longer_fit_are_named_in_the_bar_and_for_the_agent() {
+        let (_folder, mut state) = fixture();
+        let view: View = serde_json::from_value(json!({"build":"b2",
+            "misfits":[{"task_id":"mine","files":["web/a.js"]},{"task_id":"below","files":["web/b.js"]}]}))
+        .unwrap();
+        state.views.insert("task-t".into(), view);
+        let own = state.own_view(&session_mark("sign-in"), 1499).unwrap();
+        assert_eq!(
+            state.bar(&own, 1010, false)["misfits"][0]["files"][0],
+            "web/a.js"
+        );
+        assert_eq!(
+            state.unfit_files(&session_mark("sign-in")),
+            ["web/a.js", "web/b.js"]
+        );
+        assert!(state.unfit_files(&session_mark("another")).is_empty());
+        let ann = state.combined_view("ann").unwrap();
+        assert_eq!(state.bar(&ann, 1010, false)["misfits"], json!([]));
     }
 
     #[tokio::test]

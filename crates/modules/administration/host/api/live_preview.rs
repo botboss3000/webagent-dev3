@@ -104,6 +104,13 @@ pub(crate) async fn agent_view(
     Ok(Ok(None))
 }
 
+/// The files that the draft check of chat `sid` shows as released, with the way on, if any.
+pub(crate) async fn left_out(app: &App, sid: &str) -> anyhow::Result<Option<Value>> {
+    let kept = app.store.get(&view_key(sid)).await?;
+    let mark = kept.as_ref().and_then(|kept| kept["mark"].as_str());
+    Ok(mark.and_then(webagent_webapp::live_preview::left_out))
+}
+
 const NOT_SIGNED_IN: &str = "preview_task needs this app opened signed in: navigate to one of its \
     allowed pages (browser_read allowed_sites lists them) without signed_in false";
 

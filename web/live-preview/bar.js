@@ -3,7 +3,7 @@
 // unreleased page edit that breaks the page must not take the way out along.
 //
 // The bar shows only when there is something to say: the page did not start, the copy is out of
-// date, tasks clash, or one of several versions is shown. On Builds it also stands in for the page's own switch
+// date, tasks clash, one of several versions is shown, or a file's draft no longer fits the release. On Builds it also stands in for the page's own switch
 // when that is missing (web/admin/pages/builds/live-preview.js).
 
 const POLL_MS = 15000;
@@ -31,7 +31,12 @@ export function message(state, started = true, controls = true) {
     return { text: `Conflict with ${names[0]}${more}`, link: true };
   }
   const versions = groups.filter((group) => group.kind === 'versions');
-  return versions.length ? { versions } : null;
+  if (versions.length) return { versions };
+  const unfit = state.misfits || [];
+  const files = unfit.flatMap((task) => task.files);
+  if (!files.length) return null;
+  const more = files.length > 1 ? ` +${files.length - 1} more` : '';
+  return { text: `Shows the release, not the draft of ${unfit[0].task_id}: ${files[0]}${more}`, link: true };
 }
 
 /** Whether Builds has stood without its Live preview lane since `since` for too long; `[missing, since]`. */
