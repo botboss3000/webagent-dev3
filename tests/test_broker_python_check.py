@@ -108,7 +108,7 @@ class ReleaseGateTests(unittest.TestCase):
             (tests / "test_uses.py").write_text("import test_fix as fixtures\n")
             (tests / "test_other.py").write_text("import json\n")
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/host.py", "v3/tests/test_other.py"]),
-                             ["test_fix", "test_uses"])
+                             ["test_fix", "test_other", "test_uses"])
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
 
     def test_a_test_that_scans_every_module_runs_for_any_broker_change(self):
@@ -220,10 +220,11 @@ class ReleaseGateTests(unittest.TestCase):
             files = lambda changed: host.broker_test_files(Path(temp), changed, base=checkout)
             # Deleted: judged by the checkout copy.
             self.assertEqual(files(["v3/tests/test_gone.py"]), ["test_gone"])
-            self.assertEqual(files(["v3/tests/test_gone_app.py"]), [])
-            # A shared helper starts the gate only when a broker test file imports it.
+            self.assertEqual(files(["v3/tests/test_gone_app.py"]), ["test_gone_app"])
+            # A shared helper starts the gate only when a test file imports it.
             self.assertEqual(files(["v3/tests/broker_support.py"]), ["broker_support"])
-            self.assertEqual(files(["v3/tests/app_support.py"]), [])
+            self.assertEqual(files(["v3/tests/app_support.py"]), ["app_support"])
+            self.assertEqual(files(["v3/tests/gone_support.py"]), [])
             (tests / "test_fix.py").write_text("host = load('host.py')\nimport json, broker_support as bs, gone_support\n")
             self.assertEqual(files(["v3/tests/gone_support.py"]), ["gone_support"])
             # The gate then runs the broker test files that import the helper.
@@ -274,13 +275,24 @@ class ReleaseGateTests(unittest.TestCase):
             (tests / "test_uses.py").write_text("import test_fix as fixtures\n")
             (tests / "test_app.py").write_text("import json\n")
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/test_fix.py"]), ["test_fix", "test_uses"])
-            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/test_app.py"]), [])
+            # #996: also one that reaches the broker only through another test file, or not at all.
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/test_uses.py"]), ["test_uses"])
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/test_app.py"]), ["test_app"])
             # A merged build whose other member changed Rust: the broker test file still starts the gate.
             merged = {"operation": "build_deploy", "release_root": temp, "merge_members": ["a", "b"],
                       "changed_paths": ["v3/src/main.rs", "v3/tests/test_fix.py"]}
             self.assertTrue(host.broker_change(merged))
             self.assertTrue(host.broker_change({**merged, "changed_paths": ["v3/src/main.rs", "v3/build-service/host.py"]}))
-            self.assertFalse(host.broker_change({**merged, "changed_paths": ["v3/src/main.rs", "v3/tests/test_app.py"]}))
+            self.assertTrue(host.broker_change({**merged, "changed_paths": ["v3/src/main.rs", "v3/tests/test_app.py"]}))
+            self.assertFalse(host.broker_change({**merged, "changed_paths": ["v3/src/main.rs", "v3/web/a.test.mjs"]}))
+
+    def test_every_real_test_file_runs_itself_when_changed(self):
+        source = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "v3").symlink_to(source)
+            changed = ["v3/tests/" + path.name for path in (source / "tests").glob("test_*.py")]
+            self.assertEqual([p for p in changed if not host.broker_test_files(Path(temp), [p])], [])
+            self.assertIn("test_waiting_reasons", host.broker_gate_tests(Path(temp), ["v3/tests/test_waiting_reasons.py"]))
 
     def test_a_host_only_release_runs_its_gate_before_publication_starts(self):
         # A gate failure must fail the release before any publication effect, never leave it uncertain.

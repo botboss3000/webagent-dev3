@@ -20,6 +20,10 @@ def initialize_state(root,c):
   if state_fd is not None:os.close(state_fd)
   os.close(parent)
 
+def name_servers(c):
+ """docker run arguments for the app's fixed name servers (config.app_name_servers)."""
+ return [part for address in cfg.app_name_servers(c.get("scheduler")or{})for part in("--dns",address)]
+
 def main():
  parser=argparse.ArgumentParser();parser.add_argument("action",choices=("build","build-loop","start","start-loop","start-browser"),default="build",nargs="?")
  args=parser.parse_args();c=cfg.load();root=Path(c["checkout_root"])
@@ -37,7 +41,7 @@ def main():
  state=Path(live["/state"])
  if role=="api":initialize_state(root,c)
  mounts=[(state,"/state",False),(root/"config","/opt/v3/config",True),(Path(c["workspace_root"]),"/workspaces",False),(Path(live["/runtime"]),"/runtime",False)]
- argv=["docker","run","-d","--name",name,"--restart","unless-stopped","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true","--pids-limit",str(c["api_pids_limit"]),"--memory","2g","--cpus","2","--ulimit","core=0"]
+ argv=["docker","run","-d","--name",name,"--restart","unless-stopped","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true","--pids-limit",str(c["api_pids_limit"]),"--memory","2g","--cpus","2","--ulimit","core=0",*name_servers(c)]
  if role=="api":
   argv+=["--cap-add","CHOWN","--cap-add","FOWNER","--cap-add","SETUID","--cap-add","SETGID","--cap-add","KILL","--publish",c["bind_address"]+":"+str(c["port"])+":8080"]
   mounts += [(root,"/code",False)]+([(root/"ui","/opt/v3/ui",True)] if (root/"ui").is_dir() else [])
@@ -65,7 +69,7 @@ def start_browser(c):
   "mkdir -p /r/worker/browser /r/browser && chown -R 1104:1104 /r/worker/browser && chmod 0700 /r/worker/browser && chown 1104:1105 /r/browser && chmod 2750 /r/browser"])
  run(["docker","run","-d","--name",name,"--restart","unless-stopped","--read-only","--user","1104:1104","--group-add","1105",
   "--cap-drop","ALL","--security-opt","no-new-privileges:true","--security-opt","seccomp="+BROWSER_SECURITY,"--security-opt","apparmor=webagent-browser",
-  "--network","webagent-browser","--pids-limit","1024","--memory","3g","--cpus","2","--ulimit","core=0",
+  "--network","webagent-browser",*name_servers(c),"--pids-limit","1024","--memory","3g","--cpus","2","--ulimit","core=0",
   "--tmpfs","/tmp:rw,nosuid,nodev,size=512m",
   "--mount","type=bind,src="+str(runtime/"worker"/"browser")+",dst=/runtime/worker/browser",
   "--mount","type=bind,src="+str(runtime/"browser")+",dst=/runtime/browser",

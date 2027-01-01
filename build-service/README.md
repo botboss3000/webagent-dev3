@@ -159,13 +159,11 @@ the live checkout or containers by hand. All commands below run **on the server*
    names `build-service` is reached by no broker file. Known escapes: a module loaded through a name held in a
    variable with no quoted word in a call, a listing whose folder name is built across lines, and a test that reads a
    broker file through an app helper; such a test needs the module named once, or an entry in the guard's
-   `GATE_EXCEPTIONS` with the reason; a changed broker
-   test file, one that imports or loads a
-   `build-service/*.py` module, also starts the gate on its own, with itself and its importers, 12-22, also inside a
-   merged build; so does a deleted broker test file (judged by its checkout copy) and a changed or deleted shared
-   helper `tests/x.py` that a broker test file imports, which then runs those importers, 12-23; other `tests/`
-   files never do) and fails on a new failure; releases with no broker file
-   never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
+   `GATE_EXCEPTIONS` with the reason; a changed
+   `tests/test_*.py` file, whatever it imports (#996), also starts the gate on its own, with itself and its importers, also
+   inside a merged build; so does a deleted one (judged by its checkout copy) and a changed or deleted shared
+   helper `tests/x.py` that a test file imports, which then runs those importers) and fails on a new failure; releases with no broker
+   or Python test file never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
    2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
    (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`), in the same
    `broker_tests` phase. When no broker test reaches the changed files it completes with nothing run and
@@ -549,7 +547,7 @@ step, and the broker takes it over at once. A hand edit of the file is taken ove
 - **between jobs** (`IDLE_KEYS`: `test_threads`, `suite_side_threads`, `warm_target_in_place`): one job
   must see one value, so the broker takes them over at the first moment when no job runs and no release is parked for
   its audit or waits to build again after it (or at a restart).
-- **restart**: everything else (accounts, paths, containers, `mode`, `container_capacity`, `board`, the RAM packaging
+- **restart**: everything else (accounts, paths, containers, `mode`, `app_name_servers`, `container_capacity`, `board`, the RAM packaging
   and package cache switches). `ui_file_reservations`, `component_indexing` and `concurrent_ui_preparation` decide which
   claims and build path a job got when it was queued; `authorship_gate` and `session_reconcile` are protections, so
   changing one stays a deliberate step; `startup_ready_seconds` is read only while a broker starts. `--set` refuses these. While such an edit waits for its restart, CPU and memory policy
@@ -733,6 +731,21 @@ explains itself. A release admitted once the previous one's status is final but 
 freed the slot (12-21: 893778b6 after broker release 3b7a11e2) takes its gap from that job's `finished_at`
 (`before_slot_freed: true`, no per-step split); the late slot-free then opens no second gap. The deferred draft re-merge runs after the job leaves the slot (`after_publication_seconds`). Memory, disk,
 packaging and admission keys are described in their own sections below.
+
+### App name servers (`app_name_servers`)
+
+`scheduler.app_name_servers` lists the name servers the API, loop, browser and worker containers start with (Docker `Dns`):
+2 or 3 different public IPv4 addresses, by default `1.1.1.1` and `9.9.9.9` (two providers, so one outage leaves the other). Without
+them Docker copies the host's own at each start. On 2027-01-01 a release started during a Wi-Fi drop, when that was the home
+router, which the app's firewall blocks: no website, model or push message was reachable and the release read healthy (#994).
+A private address is refused for that reason; the app needs no local or Tailscale name, and its firewall blocks those addresses too.
+A change needs a broker restart and reaches the containers at the next release that replaces them.
+
+After such a release `Runner.outside_names` looks up `OUTSIDE_NAMES` in each running container. When neither name is found, the
+release still completes, its reason ends with `WARNING: No outside name can be looked up in ...` and says whether the
+server itself can (then check these name servers and the app's firewall) or can't either (its internet is down);
+`outside_names` on the job has the result. The same look-up every 5 minutes opens the Steward problem `app_offline` once it has
+failed for 15 minutes, and closes it when a name is found again. Tests: `tests/test_app_name_servers.py`.
 
 ### App container capacity (`container_capacity`)
 
@@ -2398,7 +2411,8 @@ before its install goes live: `lifecycle.py trial` asks `buildctl.py audit TASK 
 install queue and the helper tries again; a revise or stop verdict refuses it with the findings; an answered error refuses it
 too, and a busy broker is asked again. Only a broker that is down (no connection for a minute) lets it go on, with a
 line on the board, or no install could repair that broker. Reverts and `MANUAL_INSTALL=1` ask nothing. The
-`host_service_deploy` afterwards is never held, because its broker is already live. An auditor chat whose run ended without a verdict is reported
+`host_service_deploy` afterwards is never held, because its broker is already live. One that changes only tests or this README
+has no install, so it is audited like a page release and waits for the verdict in the queue (`installs_broker`, #995). An auditor chat whose run ended without a verdict is reported
 by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`), within the 15 minutes that started with the auditor; after
 two retries, when the next would start too late, or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,

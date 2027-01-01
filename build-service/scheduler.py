@@ -166,7 +166,7 @@ def merge_eligible(job,unchecked=1):
     return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
         and merge_checked(job,unchecked)
         and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS)
-        and(not job.get("audit_id")or job.get("audit_passed")is True))
+        and(not job.get("audit_id")or job.get("audit_passed")is True or job.get("audit_skipped")is True))
 def merge_ineligible_reason(job,unchecked=1):
     """Why merge_eligible(job, unchecked) is false, in words for a receipt, or None when it is eligible."""
     if job.get("operation")!="build_deploy"or job.get("isolated")is not True:return"it is not an isolated release"
@@ -178,7 +178,7 @@ def merge_ineligible_reason(job,unchecked=1):
         why=(job.get("evidence_choice")or{}).get("reason")
         return"it has no passed check evidence"+(": "+why if why else" (finish with if_checked after a passing check=check, check=test or full ui_test)")
     if(job.get("merge")or{}).get("alone"):return"it builds alone after a merged build failed"
-    if job.get("audit_id")and job.get("audit_passed")is not True:return"its pre-build audit has not passed yet"
+    if job.get("audit_id")and job.get("audit_passed")is not True and job.get("audit_skipped")is not True:return"its pre-build audit has not passed yet"
     blocker=next((key for key in MERGE_BLOCKERS if job.get(key)),None)
     return"it is a "+blocker.replace("_"," ")+" release, which always builds alone"if blocker else None
 def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True,unchecked=1,same_files=False):

@@ -2424,6 +2424,37 @@ class OperatorAuditTests(HostAuditRequestTests):
         self.assertTrue(self.store.deploy_gate(other)["deploy"])
         self.assertEqual(self.store.mark_deployed(other)["state"], "complete")
 
+    def test_a_release_of_only_tests_or_broker_docs_is_audited_before_it_goes_live(self):
+        """#995: bd587c10 changed one test file, had no install and so no audit, and its record said the audit passed."""
+        for number, path in enumerate(("v3/tests/test_waiting_reasons.py", "v3/build-service/README.md")):
+            self.launched.clear()
+            aid = self.store.create_audit("only-%d" % number, "session-1", None, [path], "broker")["id"]
+            self.store.snapshot_intent(aid, [{"role": "user", "text": "Fix"}], {})
+            self.store.freeze_intent(aid, [{"id": "fix", "text": "Fix"}], "broker", "frozen")
+            self.broker._audit_begin(aid, "b" * 64, [path], "host_service_deploy")
+            self.assertEqual(self.launched, [("prebuild", [path])])
+            self.assertEqual(self.store.deploy_gate(aid)["decision"], "hold")
+            # It waits in the queue, where others pass it, and not under the publication lock.
+            job = {"audit_id": aid, "operation": "host_service_deploy", "audit_wait_until": time.time() + 600}
+            self.assertIn("waits for the build audit", host.Broker._audit_queue_wait(self.broker, job))
+            # As finish queues it: no changed_paths before it starts, only the broker files.
+            closed = lambda paths: host.Broker._audit_choice_closed(self.broker, {"status": "closed"}, {
+                "status": "queued", "operation": "host_service_deploy", "broker_install": {
+                    "service_dir": "/s", "paths": [p for p in paths if p.startswith("v3/build-service/")]}})
+            self.assertEqual(closed([path]), "")
+            self.assertIn("installed already", closed([path, "v3/build-service/host.py"]))
+
+    def test_a_skipped_audit_never_reads_as_passed(self):
+        self.store.skip_stage(self.aid, "pre")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual((gate["deploy"], gate["skipped"]), (True, True))
+        self.assertIn("not audited", gate["reason"])
+        self.assertNotIn("passed", gate["reason"])
+        job = {"job_id": "j1", "status": "queued", "audit_id": self.aid}
+        self.broker.jobs = {"j1": job}
+        host.Broker._audit_mark_passed(self.broker)
+        self.assertEqual((job["audit_passed"], job["audit_skipped"]), (False, True))
+
     def test_the_build_start_never_opens_a_second_auditor_or_drops_an_early_verdict(self):
         job = {"audit_id": self.aid, "audit_inputs": "b" * 64, "inputs_sha256": "c" * 64,
                "operation": "build_deploy", "changed_paths": []}

@@ -99,6 +99,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | `audit_question` | A queued release is held for the user's answer to its build audit; it waits on the user | `wait_other_seconds` | 300 (> 5 min) |
 | `test_by_chance` | A broker test failed once and passed every rerun in the test gate (a release's, or a check of the gate) in the last 7 days, and its file has not changed since; one incident per test file, its detail lists the tests | none | at once |
 | `release_fault` | A release failed in the broker's own code in the last 2 days (`broker_failures`), one incident per exception, file and function; not for a `ValueError`, which is how the broker refuses something in words | none | at once |
+| `app_offline` | The app's containers have looked up no outside name for 15 minutes (asked every 5), so websites, models and push messages are out of reach; the text says whether the server itself can | none | never; it waits for the user |
 | `closeout_stuck` | A live release's closing step (commit, then free its files) was refused 3 times or more and its files stay reserved | none | at once |
 
 "Done nothing since" means no later `job_created`, `claim_requested`, approval, turn or
@@ -177,7 +178,7 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
   could not clear itself. `STEWARD_RUN_AFTER` in `build-service/ownership.py` lists the rules that may start one and how long
   the incident must have been open, counted from when this occurrence opened and again from the broker's own act; how long its
   oldest job has queued does not count. A test that fails by chance and a release that failed on the broker's fault start one at once.
-  `needs_input`, `approval_waiting`, `provider_error`, `uncertain_hold`, `helper_outdated`, `install_uncommitted`, `audit_paused`,
+  `needs_input`, `approval_waiting`, `provider_error`, `uncertain_hold`, `helper_outdated`, `app_offline`, `install_uncommitted`, `audit_paused`,
   `audit_question` and `late_audit_fault` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.

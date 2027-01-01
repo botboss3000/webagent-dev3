@@ -49,7 +49,7 @@ Which stages are off today and what was measured: `docs/switched-off-build-featu
 
 One stage is read from the live config `config/system/build-audit.json`: `prebuild` (`AUDIT_STAGES` in `build-service/audit.py`). It runs only while an agent is assigned to it; choosing **Off** under Auditors on the Builds page turns the build audit off. One build can differ from it: the switches on its card (`docs/build-audit/per-build.md`). There is no separate on/off switch (the validator in `crates/modules/configuration/src/build_audit.rs` rejects the removed `enabled` key). The broker derives the stages with `stage_switches` from `assignments` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart. `_audit_applies` audits a build only while a pre-build auditor is assigned.
 
-An unassigned pre-build stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict` to `skipped`, and `_audit_deploy_allowed` lets the release deploy without waiting. The builder chat hears from the audit only when it must act: a send-back, a dispute result or the answer to a question about a finding (`builder_notes`, `docs/build-audit/send-backs.md` "Messages in the builder chat"), and audit cards. A pass sends nothing. Older chats still draw a passed audit's notice as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
+An unassigned pre-build stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict` to `skipped`, and `_audit_deploy_allowed` lets the release deploy without waiting. Its record then says `not audited`, never that the audit passed. The builder chat hears from the audit only when it must act: a send-back, a dispute result or the answer to a question about a finding (`builder_notes`, `docs/build-audit/send-backs.md` "Messages in the builder chat"), and audit cards. A pass sends nothing. Older chats still draw a passed audit's notice as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
 
 ## Late audit
 
@@ -64,7 +64,7 @@ user's own words before finish (request source `operator`; without it the task s
 source `summary`), questions and send-backs are posted once on the task's blocker board
 (`_audit_note_operator`), `--answer` sends the user's answer and `--wait` returns when someone must act. The app is never offered an operator's cards,
 verdicts or later messages. A broker-only release is never held: its
-pre-build audit ran before the install went live. After a send-back, `--dispute N "reason and proof"` contests
+pre-build audit ran before the install went live. One that changes only tests or the broker README has no install and waits for its audit. After a send-back, `--dispute N "reason and proof"` contests
 findings (see "Disputes"), and `--wait` exits 5 when the audit no longer holds the release: change nothing and finish
 again. Steps and exit codes: `build-service/README.md` "Audits of local operator releases".
 

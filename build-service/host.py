@@ -2473,6 +2473,27 @@ def capacity_role(name):
     return {TARGETS[0]: "api", TARGETS[1]: "loop", BROWSER: "browser", WORKER: "worker"}.get(name.lstrip("/"))
 
 
+# Looked up in the app's containers after a release and every few minutes (#994); either one is enough.
+OUTSIDE_NAMES = ("example.com", "iana.org")
+NAMES_EVERY_SECONDS, NAMES_LASTING_SECONDS = 300, 900
+
+
+def outside_names_note(job):
+    """What a release's reason adds when its new containers can look up no outside name."""
+    text = (job.get("outside_names") or {}).get("text")
+    return ". WARNING: " + text if text else ""
+
+
+def outside_names_text(found):
+    """What a failed Runner.outside_names means, in words for the release outcome and the Steward card."""
+    return ("No outside name can be looked up in " + ", ".join(found["failed"]) + ", so websites, models and push messages can't be "
+            "reached from there. " + (
+                "This server itself can, so the fault is between those containers and their name servers ("
+                + ", ".join(_config_module.app_name_servers(CONFIG.get("scheduler") or {}))
+                + ", scheduler.app_name_servers): check them and the app's firewall" if found["host"] else
+                "This server itself can't either, so its own internet connection is most likely down"))
+
+
 def capacity_limits(role, loops=1):
     """The limits one app role runs with (docs/capacity.md): the operator's settings, a missing
     task limit taken from `api_pids_limit`, and for `loops` loop processes at least one
@@ -2605,7 +2626,7 @@ def worker_container_body(api, image):
         mounts.append({"Type": "bind", "Source": runtime + "/browser", "Target": "/runtime/browser", "ReadOnly": False})
         env.append("V3_BROWSER_HOST=/runtime/browser/host.sock")
     host = capacity_host({}, capacity_limits("worker"))
-    host.update(ReadonlyRootfs=True, CapDrop=["ALL"], SecurityOpt=["no-new-privileges:true"],
+    host.update(Dns=_config_module.app_name_servers(CONFIG.get("scheduler") or {}), ReadonlyRootfs=True, CapDrop=["ALL"], SecurityOpt=["no-new-privileges:true"],
                 NetworkMode=WORKER_NETWORK, RestartPolicy={"Name": "unless-stopped"},
                 Sysctls={"net.ipv4.ip_local_port_range": WORKER_PORT_RANGE,
                          "net.mptcp.enabled": WORKER_MPTCP, "net.ipv4.tcp_fastopen": WORKER_TCP_FASTOPEN,
@@ -2859,6 +2880,11 @@ CHECK_STOPPED_BEFORE_WORK = ("Cleanup busy", "Resource admission timed out", "Of
 def check_stopped_before_work(job):
     return str(job.get("reason") or "").startswith(CHECK_STOPPED_BEFORE_WORK)
 
+def installs_broker(paths):
+    """Whether a broker-only release follows a broker install, which was audited before it went live. One that changes only
+    tests or documentation has no install, so it is audited itself (#995)."""
+    return any(str(p).startswith(("v3/build-service/", "build-service/")) and not str(p).endswith(".md") for p in paths or ())
+
 def broker_change(job):
     """A release whose changed paths include broker files: it runs the broker test gate whatever its operation
     (12-22: ui_deploy job 2fb78177 released build-service/*.py with no gate because web/ files chose its operation)."""
@@ -2896,12 +2922,10 @@ def test_file_refs(text):
 
 def broker_test_files(root,changed,base=None):
     """Changed tests/*.py files that start the broker gate (12-22: a release changing only broker tests ran no
-    broker gate): a test_*.py that imports or loads a build-service module, and a shared helper (tests/x.py) that a
-    broker test file imports. A deleted file is judged by its checkout copy (`base`, default the checkout), so
-    deleting a broker test or a helper still runs the gate; its importers then fail to import. Others never do."""
-    modules={p.stem for p in (Path(root)/"v3/build-service").glob("*.py")}
+    broker gate): every test_*.py, whatever it imports (#996: 67 of 179 reach the broker only through another test file,
+    or not at all, and ran nothing), and a shared helper (tests/x.py) that a test file imports. A deleted file counts by its
+    checkout copy (`base`, default the checkout), so deleting one still runs the gate; its importers then fail to import."""
     tests=Path(root)/"v3/tests";base=Path(SOURCE if base is None else base)/"tests"
-    broker=None
     found=[]
     for p in changed:
         name=re.fullmatch(r"(?:v3/)?tests/(\w+)\.py",str(p))
@@ -2910,11 +2934,8 @@ def broker_test_files(root,changed,base=None):
         if not path.is_file():path=base/(name[1]+".py")
         if not path.is_file():continue
         if name[1].startswith("test_"):
-            if test_file_refs(path.read_text(errors="replace"))&modules:found.append(name[1])
-            continue
-        if broker is None:
-            broker=[t for t in sorted(tests.glob("test_*.py"))if test_file_refs(t.read_text(errors="replace"))&modules]
-        if any(name[1]in test_file_refs(t.read_text(errors="replace"))for t in broker):found.append(name[1])
+            found.append(name[1])
+        elif any(name[1]in test_file_refs(t.read_text(errors="replace"))for t in tests.glob("test_*.py")):found.append(name[1])
     return found
 
 def merge_parts_note(parts):
@@ -3049,8 +3070,8 @@ GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/brand/","v3/ui/","v3/docs/",
 GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
 # These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
 # A gate test that fails only without those files fails the gate until its file is listed here.
-GATE_WHOLE_TREE=("test_ability_files","test_audit_rerun_words","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
-                 "test_builds_page_contract","test_check_parts_schema","test_context_component_builds")
+GATE_WHOLE_TREE=("test_ability_files","test_app_shell_android","test_audit_rerun_words","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_modes","test_build_audit_wiring",
+                 "test_builds_page_contract","test_check_parts_schema","test_components_guide","test_context_component_builds","test_optimization_measure")
 
 # A gate failure of a test file the task did not change is run again this often, on the tree it failed on: by itself, and the last
 # time with all the files it failed among (what an earlier test leaves behind can break it every time). Only a test that passes
@@ -5391,6 +5412,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             # scales for its loop processes (multi-loop). Retained-image reconfiguration keeps its
             # explicitly selected HostConfig.
             host = capacity_host(host, capacity_limits(capacity_role(name), configured_loops()))
+            host["Dns"] = _config_module.app_name_servers(CONFIG.get("scheduler") or {})
         # Container-id-derived values must not be reused. Preserve configured
         # mounts, network, limits, ports, restart policy and security options.
         host.pop("ContainerIDFile", None)
@@ -5459,6 +5481,28 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             return False
         finally:
             connection.close()
+
+    def outside_names(self):
+        """Look up outside names in every running app container. {"failed": [which], "host": whether this server itself can},
+        "host" only after a failure. A container that can't be asked is left out: its health check covers that."""
+        script = " || ".join("getent ahostsv4 " + name for name in OUTSIDE_NAMES) + " || echo none"
+        def blind(argv):
+            try:
+                return self.command([*argv, "sh", "-c", script], timeout=12).strip() == "none"
+            except TimeoutError:
+                return True
+            except Exception:  # noqa: BLE001 - not running, or the broker stops
+                return False
+        def ask(roles):
+            jobs = [(role, self.executor.background(lambda name=name: blind(["docker", "exec", name]), "outside-names"))
+                    for role, name in roles]
+            return [role for role, job in jobs if job.result()]
+        roles = {"the app": TARGETS[0], "its agents": TARGETS[1], "the browser": BROWSER, "the tool worker": WORKER}
+        failed = ask(roles.items())
+        if failed:
+            time.sleep(3)  # one lost answer is no fault
+            failed = ask([(role, roles[role]) for role in failed])
+        return {"failed": failed, **({"host": not blind([])} if failed else {})}
 
     def healthy(self, name, expected):
         deadline = time.monotonic() + 90
@@ -7287,7 +7331,7 @@ class Broker:
                 # #406: detect() returns a list of findings and these return {key: finding}; found.update() raised on
                 # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
                 # one is logged by name and the others still show.
-                for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),
+                for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),("app_offline","_offline_incidents"),
                                   ("install_uncommitted","_install_incidents"),("audit_paused","_audit_incidents"),
                                   ("late_audit_fault","_late_audit_incidents"),("test_by_chance","_chance_incidents"),
                                   ("release_fault","_release_fault_incidents"),("closeout_stuck","_closeout_incidents")):
@@ -12784,7 +12828,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "unconfirmed", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "unconfirmed", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "outside_names", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -15225,7 +15269,7 @@ class Broker:
                     broker_log("merged member " + member["job_id"][:8] + " not settled yet: " + type(error).__name__)
                     continue
                 member.update(status="completed", phase="finished", reason="built and released in a merged build of %d "
-                              "releases; this change's own paths are promoted and committed on their own" % size,
+                              "releases; this change's own paths are promoted and committed on their own" % size + outside_names_note(group),
                               inputs_sha256=group["inputs_sha256"], base_inputs_sha256=group["base_inputs_sha256"],
                               images=dict(group.get("images") or {}), rollback=dict(group.get("rollback") or {}),
                               rust_tests=dict(group.get("rust_tests") or {"status": "passed"}),
@@ -17481,6 +17525,29 @@ class Broker:
                 "text": "host helper " + ("and host file service are" if files_stale else "is")
                         + " older than the broker; changes to install behaviour are not active "
                           "(the Builds page's supervisor_update action installs it)"}
+
+    def _offline_incidents(self, now):
+        """The Steward incident for an app that has looked up no outside name for NAMES_LASTING_SECONDS. The look-up runs on a
+        thread of its own every NAMES_EVERY_SECONDS; this only reads its last answer."""
+        if not hasattr(self.runner, "outside_names"):
+            return {}
+        watch = self.__dict__.setdefault("_names_watch", {"at": 0, "since": None, "found": None})
+        if now - watch["at"] >= NAMES_EVERY_SECONDS:
+            watch["at"] = now
+            def look():
+                try:
+                    found = self.runner.outside_names()
+                except Exception as error:  # noqa: BLE001 - asked again at the next turn
+                    broker_log("outside names not looked up: " + type(error).__name__)
+                    return
+                watch.update(found=found, since=(watch["since"] or now) if found["failed"] else None)
+            threading.Thread(target=look, name="outside-names", daemon=True).start()
+        since = watch["since"]
+        if since is None or now - since < NAMES_LASTING_SECONDS:
+            return {}
+        key = "app_offline:" + str(int(since))
+        return {key: {"rule": "app_offline", "key": key, "since": since, "task": None, "session_name": None, "session_id": None,
+                      "timer": None, "waiting_on_user": True, "detail": watch["found"], "summary": outside_names_text(watch["found"]) + "."}}
 
     def _helper_incidents(self, now):
         """The Steward incident for a running host helper older than this broker release (Builds page Steward card)."""
@@ -20084,7 +20151,9 @@ class Broker:
             return ""
         if release["status"] == "completed":
             return "This release is live. Use Audit now."
-        if release.get("operation") == "host_service_deploy":
+        # changed_paths is written when the job starts; a queued one names its broker files in broker_install.
+        if release.get("operation") == "host_service_deploy" and installs_broker(
+                release.get("changed_paths") or (release.get("broker_install") or {}).get("paths")):
             return "Its broker part is installed already, so nothing is left to hold."
         if release.get("phase") == "batched_waiting":
             return "It is being built together with other releases, so it cannot wait on its own."
@@ -21405,7 +21474,10 @@ class Broker:
                 gate = self._audit_gate(job["audit_id"])
                 if job.get("audit_hold_since"):
                     self._audit_hold_clock(job, gate)
-                job["audit_passed"] = bool(gate.get("deploy"))
+                job["audit_passed"] = bool(gate.get("deploy")) and not gate.get("skipped")
+                job.pop("audit_skipped", None)
+                if gate.get("skipped"):
+                    job["audit_skipped"] = True  # nothing holds it, but nobody judged it either
                 job.pop("audit_send_back", None)  # it left its run another way (bumped, a restart): this gate decides now
                 if gate.get("decision") == "hold":
                     snap = self.audit.snapshot(job["audit_id"])
@@ -21440,7 +21512,7 @@ class Broker:
             gate = self.audit.deploy_gate(job["audit_id"])
             if gate.get("decision") != "hold":
                 return None
-            first = job.get("operation") in HOT_OPERATIONS or (job.get("fast_lane") or {}).get("audit_first") is True
+            first = job.get("operation") in (*HOT_OPERATIONS, "host_service_deploy") or (job.get("fast_lane") or {}).get("audit_first") is True
             extra = self.audit.extra_time(job["audit_id"])
             if (not first or time.time() >= max(job.get("audit_wait_until", 0), extra[0] if extra else 0)) and (
                     self.audit.snapshot(job["audit_id"])["state"] not in ("awaiting_user", "prebuild_hold")):
@@ -21754,7 +21826,7 @@ class Broker:
         state = self.audit.snapshot(audit_id)["state"]
         # A broker-only release follows an install that is already live: holding it would leave the untested broker
         # running and the queue waiting on it. Its pre-build audit ran before the install (_audit_install_gate).
-        skip = operation == "host_service_deploy" or not audit_on(self, audit_task(self, audit_id))
+        skip = operation == "host_service_deploy" and installs_broker(changed_paths) or not audit_on(self, audit_task(self, audit_id))
         local = self._audit_operator_item(audit_id) is not None
         if not skip and state == "awaiting_user" and self.audit.bind_inputs(audit_id, inputs, local=local):
             # The draft changed since the question: bind_inputs closed it, and an auditor judges the new version.
@@ -24962,7 +25034,7 @@ class Broker:
                     lease_until, fingerprint = self._incoming_lease(trusted)
                     audit_id = item.get("audit_id") if self._audit_applies(item) else None
                     config = self._audit_applies(item) and audit_known(self, item)
-                    if audit_id and host_only and (
+                    if audit_id and host_only and installs_broker(current_changed) and (
                             self.audit.snapshot(audit_id)["state"] in ("awaiting_user", "prebuild_hold", "stopped")
                             or (item.get("user_id") not in scheduler_module.LOCAL_OPERATORS
                                 and self.audit.intent_record(audit_id).get("request_source") == "summary")):
@@ -26244,6 +26316,7 @@ class Broker:
                 # checkpoint and live lease check for every health phase.
                 self._check_health_and_browser(job)
                 self._sync_worker(job)
+                self._check_outside_names(job)
                 if self.runner.ui_hot_swappable():
                     self._phase(job, "checking_ui")
                     with host_phase(job,"checking_ui"):
@@ -26263,6 +26336,7 @@ class Broker:
                 self._batch_lease(job)
                 job["status"] = "completed" if after == job["inputs_sha256"] else ("uncertain" if mutated else "stale")
                 job["reason"] = "inputs unchanged" if after == job["inputs_sha256"] else "build inputs changed; artifact cannot be used for deployment"
+                job["reason"] += outside_names_note(job)
                 job["phase"] = "finished"
                 job["finished_at"] = time.time()
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
@@ -26422,6 +26496,19 @@ class Broker:
                 browser.result()
         if browser is None:
             self._sync_browser(job)
+
+    def _check_outside_names(self, job):
+        """Record whether the new containers can look up outside names (#994). Never fails or takes back a release: the
+        server's internet may be down, which an older version would not cure."""
+        if not hasattr(self.runner, "outside_names"):
+            return
+        try:
+            with host_phase(job, "checking_outside_names"):
+                found = self.runner.outside_names()
+            job["outside_names"] = {"status": "failed", "text": outside_names_text(found)} if found["failed"] else {"status": "ok"}
+        except Exception as error:  # noqa: BLE001 - information only
+            job["outside_names"] = {"status": "unknown", "reason": type(error).__name__}
+        self._save(job)
 
     def _sync_worker(self, job):
         """Make the worker container follow the API (stream D4): on the API's image while the API runs

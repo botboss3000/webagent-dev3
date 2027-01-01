@@ -88,6 +88,7 @@
     "worker": {"cpu_weight": 50, "cpu_cap": null, "memory_bytes": 2147483648, "pids_limit": 1024},
     "builds": {"cpu_weight": "idle", "io_weight": 1}
   },
+  "app_name_servers": ["1.1.1.1", "9.9.9.9"],
   "authorship_gate": "report",
   "merge_queued_releases": false,
   "merge_max_members": 4,

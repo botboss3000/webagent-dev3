@@ -3077,6 +3077,9 @@ class AuditStore:
         state = self._audit(audit_id)["state"]
         if state in ("building", "revising") and self.waiting_for_build(audit_id) is not None:
             return {"decision": "hold", "deploy": False, "cancel_job": False, "reason": WAITS_BUILD}
+        if state == "prebuild_passed" and self._audit(audit_id)["prebuild_verdict"] == "skipped":
+            return {"decision": "allow", "deploy": True, "cancel_job": False, "skipped": True,
+                    "reason": "not audited: the pre-build audit was skipped"}
         if state == "prebuild_passed":
             return {
                 "decision": "allow", "deploy": True, "cancel_job": False,
