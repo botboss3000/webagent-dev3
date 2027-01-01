@@ -49,16 +49,21 @@ pub struct Call<'a> {
 }
 
 /// Run one tool and return its output.
+///
+/// # Errors
+/// Every refusal of this plugin's own comes before a write and starts with `invalid_arguments:`:
+/// without that the engine reports an unknown outcome and drops the reason. An error of a host
+/// request passes unchanged, since a write may have begun.
 pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, String> {
     let args = call
         .arguments
         .as_object()
-        .ok_or("Arguments must be an object")?;
+        .ok_or("invalid_arguments: Arguments must be an object")?;
     match call.tool {
         "widget_status" => status(host).await,
         "widget_settings_write" => write(host, args).await,
         "widget_verify" => verify(host, text(args, "url")?).await,
-        _ => Err("Unknown Widget Control tool".into()),
+        _ => Err("invalid_arguments: Unknown Widget Control tool".into()),
     }
 }
 
@@ -70,13 +75,15 @@ fn text<'a>(args: &'a Map<String, Value>, name: &str) -> Result<&'a str, String>
     args.get(name)
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| format!("{name} required"))
+        .ok_or_else(|| format!("invalid_arguments: {name} required"))
 }
 
 fn revision(args: &Map<String, Value>) -> Result<u64, String> {
     args.get("expected_revision")
         .and_then(Value::as_u64)
-        .ok_or_else(|| "expected_revision required: read it with widget_status first".into())
+        .ok_or_else(|| {
+            "invalid_arguments: expected_revision required: read it with widget_status first".into()
+        })
 }
 
 /// The agent's id, from the embed code the app generated for it.
@@ -142,7 +149,7 @@ fn site_host(site: &str) -> Result<String, String> {
     let site = site.trim();
     let rest = site.strip_prefix("https://").unwrap_or(site);
     if rest.contains("://") {
-        return Err("Sites must be https addresses".into());
+        return Err("invalid_arguments: Sites must be https addresses".into());
     }
     let host = rest
         .split(['/', '?', '#'])
@@ -158,7 +165,7 @@ fn site_host(site: &str) -> Result<String, String> {
     if valid {
         Ok(host)
     } else {
-        Err(format!("Not a website address: {site}"))
+        Err(format!("invalid_arguments: Not a website address: {site}"))
     }
 }
 
@@ -179,7 +186,10 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
                 .await?;
             let expected = revision(args)?;
             if settings["revision"] != expected {
-                return Err("The widget settings changed: read widget_status again".into());
+                return Err(
+                    "invalid_arguments: The widget settings changed: read widget_status again"
+                        .into(),
+                );
             }
             let mut config = settings["config"].as_object().cloned().unwrap_or_default();
             let mut sites: Vec<String> = config
@@ -216,7 +226,9 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
                 _ => sites.retain(|site| !named.contains(site)),
             }
             if sites.len() > MAX_SITES {
-                return Err(format!("A widget lists at most {MAX_SITES} sites"));
+                return Err(format!(
+                    "invalid_arguments: A widget lists at most {MAX_SITES} sites"
+                ));
             }
             config.insert("allowed_origins".into(), json!(sites));
             let body = json!({"config": config, "expected_revision": expected});
@@ -234,14 +246,14 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
             let patch = args
                 .get("patch")
                 .filter(|patch| patch.is_object())
-                .ok_or("patch required: an object")?;
+                .ok_or("invalid_arguments: patch required: an object")?;
             if action == "look" {
                 look_patch_valid(patch)?;
             } else if patch
                 .as_object()
                 .is_some_and(|p| p.keys().any(|k| k != "who"))
             {
-                return Err("A levels patch changes only who".into());
+                return Err("invalid_arguments: A levels patch changes only who".into());
             }
             let document = if action == "look" { "web" } else { "controls" };
             let body = json!({"patch": patch, "expected_revision": revision(args)?});
@@ -258,13 +270,15 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
             let rules = args
                 .get("rules")
                 .filter(|r| r.is_array())
-                .ok_or("rules required: a list")?;
+                .ok_or("invalid_arguments: rules required: a list")?;
             let expected = revision(args)?;
             let stored = host
                 .request("agents.widget_triggers.read", agent(), json!({}))
                 .await?;
             if stored["revision"] != expected {
-                return Err("The trigger rules changed: read widget_status again".into());
+                return Err(
+                    "invalid_arguments: The trigger rules changed: read widget_status again".into(),
+                );
             }
             removals_named(&stored["rules"], rules, args.get("remove_rules"))?;
             let body = json!({"rules": rules, "expected_revision": expected});
@@ -274,7 +288,7 @@ async fn write<H: Host + Sync>(host: &H, args: &Map<String, Value>) -> Result<Va
             Ok(json!({"action": action, "revision": saved["revision"],
                 "rules": saved["rules"].as_array().map_or(0, Vec::len)}))
         }
-        _ => Err("Unknown widget settings action".into()),
+        _ => Err("invalid_arguments: Unknown widget settings action".into()),
     }
 }
 
@@ -300,7 +314,7 @@ fn removals_named(stored: &Value, rules: &Value, named: Option<&Value>) -> Resul
         .collect();
     if let Some(both) = named.iter().find(|id| kept.contains(*id)) {
         return Err(format!(
-            "Nothing was saved: rule {both} is in both rules and remove_rules"
+            "invalid_arguments: Nothing was saved: rule {both} is in both rules and remove_rules"
         ));
     }
     let dropped: Vec<&str> = rule_ids(stored)
@@ -311,8 +325,8 @@ fn removals_named(stored: &Value, rules: &Value, named: Option<&Value>) -> Resul
         Ok(())
     } else {
         Err(format!(
-            "Nothing was saved: rules leaves out stored rules {}. Add them from widget_status, \
-             or name the ones to delete in remove_rules",
+            "invalid_arguments: Nothing was saved: rules leaves out stored rules {}. Add them from \
+             widget_status, or name the ones to delete in remove_rules",
             dropped.join(", ")
         ))
     }
@@ -323,7 +337,7 @@ fn removals_named(stored: &Value, rules: &Value, named: Option<&Value>) -> Resul
 /// layer of the theme.
 fn look_patch_valid(patch: &Value) -> Result<(), String> {
     let refused = || {
-        Err("A look patch is {\"widget.layout\"|\"widget.window\"|\"widget.launcher\": {\"common\"|\"widget\": {...}}, \"theme\": {\"widget\": {...}}}".to_owned())
+        Err("invalid_arguments: A look patch is {\"widget.layout\"|\"widget.window\"|\"widget.launcher\": {\"common\"|\"widget\": {...}}, \"theme\": {\"widget\": {...}}}".to_owned())
     };
     let Some(components) = patch.as_object().filter(|map| !map.is_empty()) else {
         return refused();
@@ -686,6 +700,9 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    /// A write whose answer never came: its outcome is unknown.
+    const LOST: &str = "connection lost";
+
     struct Fake {
         seen: Mutex<Vec<(String, Value, Value)>>,
         html: String,
@@ -693,6 +710,8 @@ mod tests {
         /// The owner's trial has ended, and the page answer was cut at the size limit.
         paused: bool,
         rules: Value,
+        /// The connection breaks during a write.
+        lost: bool,
     }
 
     impl Fake {
@@ -703,6 +722,7 @@ mod tests {
                 csp: csp.iter().map(|c| (*c).to_owned()).collect(),
                 paused: false,
                 rules: json!([]),
+                lost: false,
             }
         }
         fn settings(&self) -> Value {
@@ -730,6 +750,13 @@ mod tests {
                 .unwrap()
                 .push((name.into(), params, body.clone()));
             let answer = match name {
+                "widget.settings.write"
+                | "agents.chat_config.patch"
+                | "agents.widget_triggers.write"
+                    if self.lost =>
+                {
+                    Err(LOST.into())
+                }
                 "widget.settings.read" => Ok(self.settings()),
                 "widget.settings.write" => {
                     Ok(json!({"revision": 5, "config": body["config"], "widget_plan": {}}))
@@ -746,7 +773,7 @@ mod tests {
     }
 
     fn run(host: &Fake, tool: &str, arguments: Value) -> Result<Value, String> {
-        block_on(call(
+        let answer = block_on(call(
             host,
             Call {
                 tool,
@@ -754,7 +781,12 @@ mod tests {
                 request_id: "r",
                 now_ms: 0,
             },
-        ))
+        ));
+        if let Err(error) = &answer {
+            let own = error.starts_with("invalid_arguments: ");
+            assert_eq!(own, error != LOST, "{error}");
+        }
+        answer
     }
 
     #[test]
@@ -819,6 +851,47 @@ mod tests {
             json!({"action": "add_site", "site": "http://x.example", "expected_revision": 4})
         )
         .is_err());
+    }
+
+    /// `run` checks the start of every refusal; here each kind is refused once.
+    #[test]
+    fn a_refusal_says_why_and_a_lost_write_stays_unknown() {
+        let mut host = Fake::new("", &[]);
+        for arguments in [
+            json!([]),
+            json!({}),
+            json!({"action": "other"}),
+            json!({"action": "add_site", "expected_revision": 4}),
+            json!({"action": "add_site", "site": "no address", "expected_revision": 4}),
+            json!({"action": "look", "expected_revision": 1}),
+            json!({"action": "look", "patch": {"header": {}}, "expected_revision": 1}),
+            json!({"action": "look", "patch": {"theme": {"widget": {}}}}),
+            json!({"action": "levels", "patch": {"what": {}}, "expected_revision": 1}),
+            json!({"action": "triggers", "expected_revision": 1}),
+            json!({"action": "triggers", "rules": []}),
+        ] {
+            assert!(
+                run(&host, "widget_settings_write", arguments.clone()).is_err(),
+                "{arguments}"
+            );
+        }
+        assert!(run(&host, "other", json!({})).is_err());
+        let written = |host: &Fake| {
+            let seen = host.seen.lock().unwrap();
+            seen.iter()
+                .any(|(name, _, _)| name.ends_with(".write") || name.ends_with(".patch"))
+        };
+        assert!(!written(&host));
+        host.lost = true;
+        for arguments in [
+            json!({"action": "enable", "expected_revision": 4}),
+            json!({"action": "levels", "patch": {"who": {}}, "expected_revision": 1}),
+            json!({"action": "triggers", "rules": [], "expected_revision": 1}),
+        ] {
+            let answer = run(&host, "widget_settings_write", arguments);
+            assert_eq!(answer.unwrap_err(), LOST);
+        }
+        assert!(written(&host));
     }
 
     #[test]
