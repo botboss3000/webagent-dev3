@@ -203,3 +203,28 @@ fn usage_adds_up_the_days_asked_for() {
     );
     assert_eq!(rows["rows"][1]["name"], "small");
 }
+
+/// The agents a person manages are listed with their short names, which the model tools take.
+#[tokio::test]
+async fn the_persons_agents_are_found_by_short_name_and_words() {
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    app.store.set_registration_policy("open").unwrap();
+    let ann = member(&app, "ann").await;
+    let user = ann.store.current_user_id().to_owned();
+    let sid = crate::runtime_tests::conversation(&ann).await;
+    let own = crate::agents_api::ensure_test_agent(&app, &user)
+        .await
+        .unwrap();
+    let list = |args: Value| call(&ann, &sid, "read_account", args);
+    let all = list(json!({"about": "agents"})).await;
+    let rows = all["output"]["agents"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "only the agents they manage: {all}");
+    let short = rows[0]["short_name"].as_str().unwrap().to_owned();
+    let person = Person::of(&ann).await.unwrap();
+    for wanted in [short.as_str(), rows[0]["name"].as_str().unwrap(), &own] {
+        assert_eq!(person.agent(wanted).await.unwrap_or_default(), own);
+    }
+    assert!(person.agent("nobody").await.is_err());
+    let none = list(json!({"about": "agents", "find": "no-such-words"})).await;
+    assert_eq!(none["output"]["agents"], json!([]));
+}

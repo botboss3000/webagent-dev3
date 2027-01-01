@@ -145,7 +145,7 @@ A switch is drafted until Save like the rest (`draft.js` names each change and s
 - **Visitor level**: "Works without an account.", or, while visitors are not let in, "Visitors can't connect yet. Let them in under Members and access." with a link to that page.
   While the agent takes no visitors, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
 - **App-wide switch off**: the card stays and says "Switched off for the whole app.", with a link to All Settings for an administrator and "Ask an administrator." for anyone else. Meanwhile a way can be switched off but not on, and no address is shown.
-- **Links, all levels**: *This agent (MCP)* (`/agent/{short name}/mcp`), *This agent (A2A)* while that way is on, and, for the app's own agent only, *This app (MCP)* (`/mcp`). The short name is changed on the Dashboard's profile card. The app's own agent starts with the app's name in small letters, which no other agent can take. When no way is on for the level, the block says "Turn on a connection above first.". Each address has a Copy button, under the address at phone width.
+- **Links, all levels**: *This agent (MCP)* (`/agent/{short name}/mcp`), *This agent (A2A)* while that way is on, and, for the app's own agent only, *This app (MCP)* (`/mcp`). The app makes the short name; it changes when the agent is renamed. The app's own agent keeps its short name, normally the app's name in small letters. When no way is on for the level, the block says "Turn on a connection above first.". Each address has a Copy button, under the address at phone width.
 - **Connected now, all levels**: the connections list (section 10) of everyone connected to this agent, the same at every level; its Cancel and Create a token act at once, apart from the draft.
 
 The page's main read (`GET /agents/{id}/abilities`) carries what the card needs besides the level:
@@ -154,7 +154,7 @@ The page's main read (`GET /agents/{id}/abilities`) carries what the card needs 
 Members have the card **Connect your assistant** (`buildConnectCard` in `web/pages/agent/abilities/connect-assistant.js`) with the agent's own links on its **Permissions & Actions** page, only while their own level has a way on and the app-wide switch is on. While nothing is open to them the card is titled **Connected assistants** and shows only while they have a connection.
 Its data is `outside_access: {addresses}` in `GET /agents/{id}/access-summary`: only the ways open to that person, absent when nothing is open.
 
-**Short name** (the Dashboard's profile card, `web/pages/agent/dashboard/short-name.js`): the page says while the person types whether a name is free, and asks before saving, because the old links stop at once, the shared chat link included, and everyone connected through them has to connect again.
+**Short name** (the Dashboard's profile card, `web/pages/agent/dashboard/short-name.js`): shown with Copy, not typed. Saving another name for the agent, there or in the sidebar's menu, asks first, because the old links stop at once, the shared chat link included, and everyone connected through them has to connect again. Chats and website widgets go on: they use the agent's id.
 
 ### 8.3 App-wide switch and plan rule
 `outside_agents.enabled` in `config/access/policy.json`, false at first; an administrator changes it in All Settings (`access.outside_agents.enabled`). The limits of the section are read from the same file and are not offered there;

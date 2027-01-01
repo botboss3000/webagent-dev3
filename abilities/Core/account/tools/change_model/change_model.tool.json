@@ -22,7 +22,7 @@
       "agent": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 200
       },
       "model": {
         "type": "string",
@@ -57,7 +57,7 @@
   "hints": {
     "arguments": {
       "session": "One of the person's own chats, by its id. Left out with agent: this chat.",
-      "agent": "An agent the person manages, by its id. The change goes live for everybody who uses it.",
+      "agent": "An agent the person manages, by its short name, exact name or id. The change goes live for everybody who uses it.",
       "model": "A model value list_models gave for the same chat or agent, unchanged. default returns a chat to its mode's own model.",
       "effort": "One of the efforts list_models gave for the model. Left out: a chat uses the model's saved effort, and an agent keeps the effort it has."
     },

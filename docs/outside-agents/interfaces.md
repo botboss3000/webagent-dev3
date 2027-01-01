@@ -69,7 +69,6 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. `outside_co
 | `/.well-known/oauth-protected-resource/{path}`, `/.well-known/oauth-authorization-server`, `/oauth/{token,revoke,register}` | anyone | A4 |
 | `/oauth/authorize`, `/api/v3/oauth/consent/{preview,icon,approve,visitor}` | the person's browser | A5, A6 |
 | `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/agent/{short name}`; it opens the person’s newest chat with that agent, or an empty one): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
-| `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check` | whoever manages the agent | 2026-12-26 |
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
 | `/api/v3/outside-tokens`, `…/ways/{short name}`, `…/{id}/replace`; `/api/v3/outside-agents/agents/{agent}/connections` (list of one agent, cancel) | the person's sign-in; `tokens.md` 5 | 2026-12-28 |
 | `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
@@ -77,7 +76,7 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. `outside_co
 | `/api/v3/outside-agents/chats/{sid}/icon`: the picture of the chat's app, for the page behind a link | the person | after P8 |
 
 Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/mcp` and `/agent/...` only.
-Short names live in `agent_short_names` in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): 3 to 40 characters, lowercase letters, digits and single hyphens, at least one letter; some names are reserved, and one of them, `webagent`, is the app's own agent's; 20 names in all per agent. Deleting an agent frees none of its names.
+Short names live in `agent_short_names` in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): up to 30 characters of the agent's name in lowercase letters, digits and single hyphens, a hyphen, and 6 random characters without vowels and look-alikes (8 after three taken names in a row). Storing the name is what proves it is free. The app's own agent is `webagent`. `PUT /models/agents/{id}/identity` with another `name` makes another short name and answers `links_ended`. Deleting an agent frees none of its names.
 
 ### 3.5 Completion of a request to the person (F1, all chats)
 

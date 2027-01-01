@@ -22,7 +22,7 @@
         "type": "string"
       },
       "agent_id": {
-        "maxLength": 128,
+        "maxLength": 200,
         "type": "string"
       },
       "attachment_id": {
@@ -69,8 +69,10 @@
       "path": "Omit for the whole result; a result over about 7 KB comes back as a summary whose shortened parts read like \"[list of N items; path /x]\". Pass that JSON pointer (starts with /, at most 512 bytes) to fetch that part in full, for example /effective/theme.",
       "svg": "One <svg> element with a viewBox and everything it needs inside it: no scripts, event handlers or links to other files.",
       "attachment_id": "An image the user sent in one of their chats (PNG, JPEG, WebP, GIF, AVIF or SVG), from its attachment details.",
-      "image": "The id or src that images or add_image returned."
-    }
+      "image": "The id or src that images or add_image returned.",
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
   },
   "match": {
     "examples": [

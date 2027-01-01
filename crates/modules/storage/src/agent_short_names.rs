@@ -1,88 +1,31 @@
 //! The short name of each agent, the readable part of its links (`/agent/<name>/mcp`,
-//! `/agent/<name>`). A name an agent once had is never given to another one, so an old link cannot
-//! lead to somebody else.
-use anyhow::{anyhow, Result};
-use sha2::{Digest, Sha256};
+//! `/agent/<name>`): its display name and a random ending, so nobody can guess a link. Another
+//! display name makes another short name. A name an agent once had is never given to another one,
+//! so an old link cannot lead to somebody else.
+use anyhow::{bail, Result};
+use rand::Rng;
 use sqlx::{SqliteConnection, SqlitePool};
 
-const SHORTEST: usize = 3;
-const LONGEST: usize = 40;
-/// Names one agent may ever hold: each is kept for good.
-const MOST: i64 = 20;
-/// What a stranger would take for this app, a part of it or a well-known assistant.
-const RESERVED: [&str; 40] = [
-    "a2a",
-    "about",
-    "account",
-    "admin",
-    "administrator",
-    "anthropic",
-    "api",
-    "app",
-    "auth",
-    "billing",
-    "chat",
-    "chatgpt",
-    "claude",
-    "common",
-    "copilot",
-    "extensions",
-    "gemini",
-    "google",
-    "health",
-    "help",
-    "login",
-    "mail",
-    "mcp",
-    "mcp-tools",
-    "microsoft",
-    "null",
-    "oauth",
-    "official",
-    "openai",
-    "operator",
-    "owner",
-    "root",
-    "security",
-    "sign-in",
-    "sign-up",
-    "support",
-    "system",
-    "undefined",
-    "webagent",
-    "www",
-];
+/// Longest readable part, without the ending.
+const READABLE: usize = 30;
+/// Without vowels and look-alikes: an ending spells no word and can be read out.
+const ENDING: &[u8] = b"bcdfghjkmnpqrstvwxz23456789";
+/// Characters of an ending, and after [`SHORT_TRIES`] taken names in a row.
+const SHORT: usize = 6;
+const LONG: usize = 8;
+const SHORT_TRIES: usize = 3;
+const TRIES: usize = 20;
 
-/// The app's own agent, which the general address leads to. It alone may have the app's name.
+/// The app's own agent, which the general address leads to. It keeps the app's name.
 pub const APP_AGENT: &str = "shared_default";
-/// The app's name as a short name; one of [`RESERVED`].
+/// The app's name as a short name. No other agent can have it: theirs all end at random.
 const APP_NAME: &str = "webagent";
 
-/// Why an agent cannot have a name.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Refused {
-    Form,
-    Reserved,
-    Taken,
-    TooMany,
-}
-
-impl Refused {
-    #[must_use]
-    pub fn text(self) -> &'static str {
-        match self {
-            Self::Form => {
-                "Use 3 to 40 lower-case letters, digits and single hyphens, with at least one letter"
-            }
-            Self::Reserved => "This name is reserved. Choose another one.",
-            Self::Taken => "Another agent has or had this name. Choose another one.",
-            Self::TooMany => "This agent has had too many names. Go back to one of them.",
-        }
-    }
-}
-
-/// Create the tables; `agent_directory` must exist. The names stay when an agent is deleted.
+/// Create the tables; `agent_directory` and `agent_names` must exist. The names stay when an agent
+/// is deleted. An agent whose name was made without a random ending gets a new one, once.
 pub(crate) async fn install(app: &SqlitePool) -> Result<()> {
+    // One process at a time: the web part and the agent loop start together.
+    let mut tx = app.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS agent_short_names(name TEXT PRIMARY KEY,
             agent_id TEXT NOT NULL,current INTEGER NOT NULL,created_at INTEGER NOT NULL);
@@ -93,35 +36,37 @@ pub(crate) async fn install(app: &SqlitePool) -> Result<()> {
             UPDATE agent_short_names SET current=0 WHERE agent_id=OLD.id;
         END;",
     )
-    .execute(app)
+    .execute(&mut *tx)
     .await?;
+    let marked: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('agent_short_names') WHERE name='random'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if marked == 0 {
+        sqlx::raw_sql("ALTER TABLE agent_short_names ADD COLUMN random INTEGER NOT NULL DEFAULT 0")
+            .execute(&mut *tx)
+            .await?;
+    }
+    // The app's own agent keeps the name it has, also one its owner once typed.
+    sqlx::query("UPDATE agent_short_names SET random=1 WHERE agent_id=? AND current=1")
+        .bind(APP_AGENT)
+        .execute(&mut *tx)
+        .await?;
+    let old: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.agent_id,COALESCE(n.name,s.name) FROM agent_short_names s
+         LEFT JOIN agent_names n ON n.agent_id=s.agent_id WHERE s.current=1 AND s.random=0",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (agent, called) in old {
+        give(&mut tx, &agent, &called, ending).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
-/// Whether an owner may choose `name`, apart from who has it.
-pub fn allowed(name: &str) -> std::result::Result<(), Refused> {
-    let form = (SHORTEST..=LONGEST).contains(&name.len())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && name.bytes().any(|byte| byte.is_ascii_lowercase())
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--");
-    // `agent-` and 32 digits is the form of an agent's id, which chat links also take.
-    let id = name
-        .strip_prefix("agent-")
-        .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    if !form {
-        Err(Refused::Form)
-    } else if id || RESERVED.contains(&name) {
-        Err(Refused::Reserved)
-    } else {
-        Ok(())
-    }
-}
-
-/// The readable start of an automatic name.
+/// The readable start of a name.
 fn slug(name: &str) -> String {
     let mut slug = String::new();
     for letter in name.chars().flat_map(char::to_lowercase) {
@@ -130,27 +75,35 @@ fn slug(name: &str) -> String {
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
         }
-        // Room for what makes it unique.
-        if slug.len() == LONGEST - 10 {
+        if slug.len() == READABLE {
             break;
         }
     }
     let slug = slug.trim_end_matches('-');
-    if allowed(slug).is_ok() {
-        slug.to_owned()
-    } else if slug.is_empty() {
-        "my-agent".to_owned()
+    if slug.is_empty() {
+        "agent".to_owned()
     } else {
-        format!("{slug}-agent")
+        slug.to_owned()
     }
+}
+
+fn ending(length: usize) -> String {
+    let mut random = rand::thread_rng();
+    (0..length)
+        .map(|_| char::from(ENDING[random.gen_range(0..ENDING.len())]))
+        .collect()
 }
 
 /// The short name of `agent` now.
 pub async fn of_agent(app: &SqlitePool, agent: &str) -> Result<Option<String>> {
+    now(&mut *app.acquire().await?, agent).await
+}
+
+async fn now(conn: &mut SqliteConnection, agent: &str) -> Result<Option<String>> {
     Ok(
         sqlx::query_scalar("SELECT name FROM agent_short_names WHERE agent_id=? AND current=1")
             .bind(agent)
-            .fetch_optional(app)
+            .fetch_optional(conn)
             .await?,
     )
 }
@@ -166,117 +119,76 @@ pub async fn agent_of(app: &SqlitePool, name: &str) -> Result<Option<String>> {
 }
 
 /// The short name of the registered `agent`, made from its display name `called` when it has
-/// none yet. The app's own agent gets the app's name.
+/// none yet.
 pub async fn ensure(app: &SqlitePool, agent: &str, called: &str) -> Result<String> {
-    let mut base = slug(called);
     if let Some(name) = of_agent(app, agent).await? {
-        // Once, in place of the automatic name it was given before; a name somebody chose stays.
-        let renamed = agent == APP_AGENT
-            && name == base
-            && app_name_unused(app).await?
-            && rename(app, agent, APP_NAME).await?.is_ok();
-        return Ok(if renamed { APP_NAME.to_owned() } else { name });
+        return Ok(name);
     }
+    let mut tx = app.begin_with("BEGIN IMMEDIATE").await?;
+    // Another process may have named it meanwhile.
+    let name = match now(&mut tx, agent).await? {
+        Some(name) => name,
+        None => give(&mut tx, agent, called, ending).await?,
+    };
+    tx.commit().await?;
+    Ok(name)
+}
+
+/// A new short name for `agent`, whose display name is now `called`. From here on its old one leads
+/// nowhere. The app's own agent keeps its name.
+pub async fn rename(app: &SqlitePool, agent: &str, called: &str) -> Result<String> {
     if agent == APP_AGENT {
-        APP_NAME.clone_into(&mut base);
+        return ensure(app, agent, called).await;
     }
-    let digest = Sha256::digest(agent);
-    let last = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
-    let names = std::iter::once(base.clone())
-        .chain((2..=9).map(|number| format!("{base}-{number}")))
-        .chain(std::iter::once(format!("{base}-{last:08x}")));
-    for name in names {
-        // Another process may be naming the same agent, or taking the same name.
-        sqlx::query(
-            "INSERT OR IGNORE INTO agent_short_names(name,agent_id,current,created_at) \
-             VALUES(?,?,1,unixepoch())",
+    let mut tx = app.begin_with("BEGIN IMMEDIATE").await?;
+    let name = give(&mut tx, agent, called, ending).await?;
+    tx.commit().await?;
+    Ok(name)
+}
+
+/// Retire the name of `agent` and give it a new one. Storing the name is what proves it is free;
+/// a taken one is tried again with another ending from `ending`.
+async fn give(
+    conn: &mut SqliteConnection,
+    agent: &str,
+    called: &str,
+    mut ending: impl FnMut(usize) -> String,
+) -> Result<String> {
+    sqlx::query("UPDATE agent_short_names SET current=0 WHERE agent_id=? AND current=1")
+        .bind(agent)
+        .execute(&mut *conn)
+        .await?;
+    if agent == APP_AGENT {
+        let kept = sqlx::query(
+            "INSERT INTO agent_short_names(name,agent_id,current,created_at,random) \
+             VALUES(?,?,1,unixepoch(),1) ON CONFLICT(name) DO UPDATE SET current=1,random=1 \
+             WHERE agent_id=excluded.agent_id",
+        )
+        .bind(APP_NAME)
+        .bind(agent)
+        .execute(&mut *conn)
+        .await?;
+        if kept.rows_affected() == 1 {
+            return Ok(APP_NAME.to_owned());
+        }
+    }
+    let readable = slug(called);
+    for attempt in 0..TRIES {
+        let length = if attempt < SHORT_TRIES { SHORT } else { LONG };
+        let name = format!("{readable}-{}", ending(length));
+        let stored = sqlx::query(
+            "INSERT INTO agent_short_names(name,agent_id,current,created_at,random) \
+             VALUES(?,?,1,unixepoch(),1) ON CONFLICT(name) DO NOTHING",
         )
         .bind(&name)
         .bind(agent)
-        .execute(app)
+        .execute(&mut *conn)
         .await?;
-        if let Some(name) = of_agent(app, agent).await? {
+        if stored.rows_affected() == 1 {
             return Ok(name);
         }
     }
-    Err(anyhow!("No short name is free for this agent"))
-}
-
-/// Whether nobody has had the app's name yet.
-async fn app_name_unused(app: &SqlitePool) -> Result<bool> {
-    let had: Option<i64> = sqlx::query_scalar("SELECT 1 FROM agent_short_names WHERE name=?")
-        .bind(APP_NAME)
-        .fetch_optional(app)
-        .await?;
-    Ok(had.is_none())
-}
-
-async fn refusal(
-    conn: &mut SqliteConnection,
-    agent: &str,
-    name: &str,
-) -> Result<std::result::Result<(), Refused>> {
-    if !(agent == APP_AGENT && name == APP_NAME) {
-        if let Err(refused) = allowed(name) {
-            return Ok(Err(refused));
-        }
-    }
-    let holder: Option<String> =
-        sqlx::query_scalar("SELECT agent_id FROM agent_short_names WHERE name=?")
-            .bind(name)
-            .fetch_optional(&mut *conn)
-            .await?;
-    if let Some(holder) = holder {
-        return Ok(if holder == agent {
-            Ok(())
-        } else {
-            Err(Refused::Taken)
-        });
-    }
-    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_short_names WHERE agent_id=?")
-        .bind(agent)
-        .fetch_one(conn)
-        .await?;
-    Ok(if held < MOST {
-        Ok(())
-    } else {
-        Err(Refused::TooMany)
-    })
-}
-
-/// Whether `agent` could take `name` now.
-pub async fn free(
-    app: &SqlitePool,
-    agent: &str,
-    name: &str,
-) -> Result<std::result::Result<(), Refused>> {
-    refusal(&mut *app.acquire().await?, agent, name).await
-}
-
-/// Give `agent` the name `name`. From here on its old one leads nowhere.
-pub async fn rename(
-    app: &SqlitePool,
-    agent: &str,
-    name: &str,
-) -> Result<std::result::Result<(), Refused>> {
-    let mut tx = app.begin_with("BEGIN IMMEDIATE").await?;
-    if let Err(refused) = refusal(&mut tx, agent, name).await? {
-        return Ok(Err(refused));
-    }
-    sqlx::query("UPDATE agent_short_names SET current=0 WHERE agent_id=? AND current=1")
-        .bind(agent)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO agent_short_names(name,agent_id,current,created_at) \
-         VALUES(?,?,1,unixepoch()) ON CONFLICT(name) DO UPDATE SET current=1",
-    )
-    .bind(name)
-    .bind(agent)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(Ok(()))
+    bail!("No short name is free for this agent")
 }
 
 #[cfg(test)]
@@ -304,134 +216,108 @@ mod tests {
         pool
     }
 
-    #[test]
-    fn a_name_is_readable_and_never_looks_like_the_app_or_an_id() {
-        for good in ["basil-ember", "abc", "a1-2b", &"a".repeat(40)] {
-            assert_eq!(allowed(good), Ok(()), "{good}");
-        }
-        for bad in [
-            "",
-            "ab",
-            "123",
-            "-abc",
-            "abc-",
-            "a--b",
-            "Basil",
-            "a_b",
-            "caf\u{e9}",
-            "a b",
-            &"a".repeat(41),
-        ] {
-            assert_eq!(allowed(bad), Err(Refused::Form), "{bad}");
-        }
-        for reserved in ["webagent", "claude", &format!("agent-{}", "0a".repeat(16))] {
-            assert_eq!(allowed(reserved), Err(Refused::Reserved), "{reserved}");
-        }
+    /// `readable`-`length` characters of an ending.
+    fn made(name: &str, readable: &str, length: usize) -> bool {
+        name.strip_prefix(readable)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|rest| {
+                rest.len() == length && rest.bytes().all(|byte| ENDING.contains(&byte))
+            })
     }
 
     #[test]
     fn every_agent_name_makes_a_usable_start() {
-        let long = "word ".repeat(30);
         for (name, expected) in [
             ("Basil & Ember", "basil-ember"),
             ("  Caf\u{e9} 7 ", "caf-7"),
-            ("Claude", "claude-agent"),
-            ("42", "42-agent"),
-            ("\u{6771}\u{4eac}", "my-agent"),
+            ("Claude", "claude"),
+            ("42", "42"),
+            ("\u{6771}\u{4eac}", "agent"),
         ] {
             assert_eq!(slug(name), expected);
         }
-        let made = slug(&long);
-        assert!(allowed(&format!("{made}-12345678")).is_ok(), "{made}");
+        assert!(slug(&"word ".repeat(30)).len() <= READABLE);
     }
 
     #[tokio::test]
-    async fn the_apps_own_agent_gets_the_apps_name_and_no_other_agent_does() {
+    async fn every_name_ends_at_random_and_another_display_name_makes_a_new_one() {
         let app = app().await;
-        assert_eq!(
-            ensure(&app, "one", "WebAgent").await.unwrap(),
-            "webagent-agent"
-        );
-        assert_eq!(ensure(&app, APP_AGENT, "Basil").await.unwrap(), APP_NAME);
-        // A name its owner chooses afterwards stays.
-        assert_eq!(rename(&app, APP_AGENT, "basil").await.unwrap(), Ok(()));
-        assert_eq!(ensure(&app, APP_AGENT, "Basil").await.unwrap(), "basil");
-    }
+        let one = ensure(&app, "one", "Basil").await.unwrap();
+        let two = ensure(&app, "two", "Basil").await.unwrap();
+        assert!(made(&one, "basil", SHORT), "{one}");
+        assert!(made(&two, "basil", SHORT), "{two}");
+        assert_ne!(one, two);
+        assert_eq!(ensure(&app, "one", "Other").await.unwrap(), one);
 
-    #[tokio::test]
-    async fn the_apps_agent_trades_its_automatic_name_only() {
-        for (had, now) in [("webagent-agent", APP_NAME), ("chosen", "chosen")] {
-            let app = app().await;
-            assert_eq!(rename(&app, APP_AGENT, had).await.unwrap(), Ok(()));
-            assert_eq!(ensure(&app, APP_AGENT, "WebAgent").await.unwrap(), now);
-            assert_eq!(of_agent(&app, APP_AGENT).await.unwrap().unwrap(), now);
+        let next = rename(&app, "one", "Ember").await.unwrap();
+        assert!(made(&next, "ember", SHORT), "{next}");
+        assert_eq!(agent_of(&app, &next).await.unwrap().as_deref(), Some("one"));
+        assert_eq!(agent_of(&app, &one).await.unwrap(), None);
+        // There is no limit, and going back to a display name makes another ending.
+        for _ in 0..30 {
+            assert_ne!(rename(&app, "one", "Basil").await.unwrap(), one);
         }
-    }
-
-    #[tokio::test]
-    async fn an_automatic_name_is_made_once_and_is_unique() {
-        let app = app().await;
-        assert_eq!(ensure(&app, "one", "Basil").await.unwrap(), "basil");
-        assert_eq!(ensure(&app, "two", "Basil").await.unwrap(), "basil-2");
-        // The display name may change; the link stays.
-        assert_eq!(ensure(&app, "one", "Other").await.unwrap(), "basil");
-        for number in 0..12 {
-            ensure(&app, &format!("more-{number}"), "Basil").await.ok();
-        }
-        assert!(ensure(&app, "last", "Basil").await.unwrap().len() > "basil-9".len());
-    }
-
-    #[tokio::test]
-    async fn an_old_name_leads_nowhere_and_is_never_given_away() {
-        let app = app().await;
-        ensure(&app, "one", "Basil").await.unwrap();
-        assert_eq!(rename(&app, "one", "ember").await.unwrap(), Ok(()));
-        assert_eq!(
-            agent_of(&app, "ember").await.unwrap().as_deref(),
-            Some("one")
-        );
-        assert_eq!(agent_of(&app, "basil").await.unwrap(), None);
-        for name in ["basil", "ember"] {
-            assert_eq!(free(&app, "two", name).await.unwrap(), Err(Refused::Taken));
-            assert_eq!(
-                rename(&app, "two", name).await.unwrap(),
-                Err(Refused::Taken)
-            );
-        }
-        // The agent itself may go back.
-        assert_eq!(rename(&app, "one", "basil").await.unwrap(), Ok(()));
-        assert_eq!(
-            of_agent(&app, "one").await.unwrap().as_deref(),
-            Some("basil")
-        );
-        for number in 0..MOST - 2 {
-            let name = format!("name-{number}");
-            assert_eq!(rename(&app, "one", &name).await.unwrap(), Ok(()));
-        }
-        let one_more = rename(&app, "one", "one-more").await.unwrap();
-        assert_eq!(one_more, Err(Refused::TooMany));
         sqlx::query("DELETE FROM agent_directory WHERE id='one'")
             .execute(&app)
             .await
             .unwrap();
         assert_eq!(of_agent(&app, "one").await.unwrap(), None);
-        assert_eq!(
-            free(&app, "two", "basil").await.unwrap(),
-            Err(Refused::Taken)
-        );
     }
 
     #[tokio::test]
-    async fn only_the_apps_own_agent_may_have_the_apps_name() {
+    async fn a_taken_name_is_tried_again_and_longer_after_three() {
         let app = app().await;
-        assert_eq!(
-            free(&app, "one", APP_NAME).await.unwrap(),
-            Err(Refused::Reserved)
-        );
-        assert_eq!(free(&app, APP_AGENT, APP_NAME).await.unwrap(), Ok(()));
-        assert_eq!(
-            free(&app, APP_AGENT, "admin").await.unwrap(),
-            Err(Refused::Reserved)
-        );
+        let mut conn = app.acquire().await.unwrap();
+        let same = |length: usize| "b".repeat(length);
+        let first = give(&mut conn, "one", "Basil", same).await.unwrap();
+        assert_eq!(first, "basil-bbbbbb");
+        // Retired, and still nobody else's.
+        give(&mut conn, "one", "Ember", same).await.unwrap();
+        let mut asked = Vec::new();
+        let second = give(&mut conn, "two", "Basil", |length| {
+            asked.push(length);
+            same(length)
+        })
+        .await
+        .unwrap();
+        assert_eq!(second, "basil-bbbbbbbb");
+        assert_eq!(asked, [SHORT, SHORT, SHORT, LONG]);
+        assert!(give(&mut conn, "three", "Basil", same).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_apps_own_agent_keeps_the_apps_name() {
+        let app = app().await;
+        for called in ["Basil", "Ember"] {
+            let name = rename(&app, APP_AGENT, called).await.unwrap();
+            assert_eq!(name, APP_NAME);
+        }
+        let other = ensure(&app, "one", "WebAgent").await.unwrap();
+        assert!(made(&other, "webagent", SHORT), "{other}");
+    }
+
+    #[tokio::test]
+    async fn names_from_before_get_a_random_ending_once() {
+        let app = app().await;
+        sqlx::raw_sql(
+            "ALTER TABLE agent_short_names DROP COLUMN random;
+            INSERT INTO agent_short_names VALUES('typed','shared_default',1,1),
+                ('basil-ember','one',1,1),('older','one',0,1),('chosen','unnamed',1,1);",
+        )
+        .execute(&app)
+        .await
+        .unwrap();
+        install(&app).await.unwrap();
+        let of = |agent: &'static str| {
+            let app = app.clone();
+            async move { of_agent(&app, agent).await.unwrap().unwrap() }
+        };
+        let (one, unnamed) = (of("one").await, of("unnamed").await);
+        assert!(made(&one, "basil-ember", SHORT), "{one}");
+        assert!(made(&unnamed, "chosen", SHORT), "{unnamed}");
+        assert_eq!(of(APP_AGENT).await, "typed");
+        assert_eq!(agent_of(&app, "basil-ember").await.unwrap(), None);
+        install(&app).await.unwrap();
+        assert_eq!((of("one").await, of("unnamed").await), (one, unnamed));
     }
 }

@@ -19,7 +19,7 @@
       "agent": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 200
       }
     },
     "required": [],
@@ -39,7 +39,7 @@
   "hints": {
     "arguments": {
       "session": "One of the person's own chats, by its id. Left out with agent: this chat.",
-      "agent": "An agent the person manages, by its id, for the model its chats start with."
+      "agent": "An agent the person manages, by its short name, exact name or id, for the model its chats start with."
     },
     "actions": {}
   }

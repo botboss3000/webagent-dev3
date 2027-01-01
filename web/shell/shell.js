@@ -439,9 +439,11 @@ window.addEventListener('v3:agent-identity-changed', (event) => {
   const next = event?.detail?.agent;
   if (!next?.id) return;
   state.agents = state.agents.map((agent) => agent.id === next.id
-    ? { ...agent, name: next.name || agent.name, avatarColor: agentColor(next.avatar_color) || agent.avatarColor, avatarImage: next.avatar_image ?? agent.avatarImage }
+    ? { ...agent, name: next.name || agent.name, shortName: next.short_name || agent.shortName, avatarColor: agentColor(next.avatar_color) || agent.avatarColor, avatarImage: next.avatar_image ?? agent.avatarImage }
     : agent);
   renderNav();
+  // Another name gave the agent another short name, which its page's address is made of.
+  if (next.short_name && state.route) showAddress();
 });
 
 // Rereads the roster and redraws the sidebar; a failed read keeps the roster already shown.

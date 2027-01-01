@@ -29,7 +29,7 @@ changes only their own account here.
 
 | Tool | Does |
 | --- | --- |
-| `read_account` | `details`; `plan` (tier, end, the billing summary with the balance); `usage` (1 to 366 days by model, chat or agent); `sign_ins`; `connections` of outside agents |
+| `read_account` | `details`; `plan` (tier, end, the billing summary with the balance); `usage` (1 to 366 days by model, chat or agent); `agents` the person manages, with name, short name and description, all or those with every word of `find`; `sign_ins`; `connections` of outside agents |
 | `change_account` | display name, time zone |
 | `end_account_access` | ends one sign-in or one outside agent's connection |
 | `list_models` | the models and efforts one of the person's chats, or an agent they manage, can use |
@@ -38,6 +38,9 @@ changes only their own account here.
 The three changing tools are critical tools (`record` `ledger_guarded`): the ledger keeps every call, and the Critical Tool Guard and the ordinary
 permissions decide whether one asks first ([tool-policy.md](tool-policy.md)).
 
+- **An agent is named** by its short name, its exact name or its id (`agents_called.rs`, used by the Agent Management tools too).
+  When several have the name, the refusal lists them with short name and description. `start_session`, `start_spawn` and
+  `delegate_to_agent` point to `list_delegatable_agents` instead, because their check may show only fixed texts.
 - **An agent's model** goes through the Model page's draft and Publish. When unpublished changes wait there, the tool
   refuses, so it never publishes somebody's unfinished work.
 - **Ending the connection a call came through** ends it at once, so the answer still arrives. What it left running is
@@ -47,4 +50,4 @@ permissions decide whether one asks first ([tool-policy.md](tool-policy.md)).
 ## Not here
 
 Username, password, e-mail address, two-step sign-in, payments, new access tokens and approvals stay on the person's
-own pages. A person's default agent cannot be changed: the app stores the field but does not use it yet.
+own pages.

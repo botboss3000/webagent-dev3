@@ -357,6 +357,15 @@ impl Host<'_> {
                 _ => {}
             }
         }
+        for part in [&mut request.params, &mut request.body] {
+            if let Some(wanted) = part["agent_id"].as_str() {
+                let (app, sid) = (self.call.app, Some(self.call.sid));
+                let id = tools::core_agent_management::agent_named(app, sid, wanted)
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                part["agent_id"] = json!(id);
+            }
+        }
         let result = match kind {
             Kind::Route(method, template) => {
                 // manage_session reaches only sessions in the agent's session scope.
@@ -378,11 +387,10 @@ impl Host<'_> {
                 let path =
                     requests::path(template, &request.params).map_err(|error| error.to_string())?;
                 let body = object(request.body)?;
-                let answer =
-                    tools::core_agent_management::request(self.call.app, method, path, body).await;
-                match answer {
-                    Ok(list) if request.name == "agents.list" => self.agents_in_reach(list).await,
-                    answer => answer,
+                if request.name == "agents.list" {
+                    self.agents(method, path, &body).await
+                } else {
+                    tools::core_agent_management::request(self.call.app, method, path, body).await
                 }
             }
             Kind::Skills(action) => self.skills(action, &request.params, &request.body).await,
@@ -429,26 +437,14 @@ impl Host<'_> {
         }
     }
 
-    /// The agents of an `agents.list` answer whose owners are within this agent's reach.
-    async fn agents_in_reach(&self, mut list: Value) -> Result<Value> {
-        let host = tools::native_host::Host(self.call.app);
-        let sid = self.call.sid;
-        // Why an agent was stopped is for people on its page, never for another agent.
-        if let Some(answer) = list.as_object_mut() {
-            answer.remove("stopped");
+    /// The person's agents within this agent's reach, those with every word of `find` when given.
+    async fn agents(&self, method: &str, path: String, body: &Value) -> Result<Value> {
+        let (app, sid) = (self.call.app, self.call.sid);
+        let list = tools::core_agent_management::request(app, method, path, json!({})).await?;
+        let mut list = tools::core_agent_management::agents_in_reach(app, sid, list).await?;
+        if let (Some(agents), Some(find)) = (list["agents"].as_array_mut(), body["find"].as_str()) {
+            tools::native::agents_called::keep(agents, find);
         }
-        let reach = orchestration::reach(&host, sid).await?;
-        if reach.all() {
-            return Ok(list);
-        }
-        let mut kept = Vec::new();
-        for agent in list["agents"].as_array().cloned().unwrap_or_default() {
-            let id = agent["id"].as_str().unwrap_or("");
-            if tools::native::agent_owner_in_reach(&host, &reach, id).await? {
-                kept.push(agent);
-            }
-        }
-        list["agents"] = Value::Array(kept);
         Ok(list)
     }
 
@@ -979,7 +975,7 @@ mod tests {
         let other_bobs = chat_with(&view, &p.bobs).await;
         let on_own = chat_with(&view, &p.own).await;
         let declared = Declaration::parse(
-            &json!({"requests": ["sessions.read", "agents.list", "agents.create"]}),
+            &json!({"requests": ["sessions.read", "agents.list", "agents.create", "agents.abilities.read"]}),
         )
         .unwrap();
         let args = json!({});
@@ -1021,6 +1017,33 @@ mod tests {
         for hidden in [p.own.as_str(), p.carols.as_str(), "shared_default"] {
             assert!(!ids.contains(&hidden), "{hidden}: {listed}");
         }
+        // A short name finds the agent, but not one outside the reach.
+        let short = |id: &str| {
+            let (pool, id) = (app.store.app_pool.clone(), id.to_owned());
+            async move {
+                let name = webagent_storage::agent_short_names::ensure(&pool, &id, "Any").await;
+                name.unwrap()
+            }
+        };
+        let named = |wanted: String| {
+            let (view, sid) = (view.clone(), on_bobs.clone());
+            async move { tools::core_agent_management::agent_named(&view, Some(&sid), &wanted).await }
+        };
+        assert_eq!(named(short(&p.bobs).await).await.unwrap(), p.bobs);
+        let own = short(&p.own).await;
+        assert!(named(own.clone()).await.is_err());
+        let params = json!({"agent_id": own});
+        let refused = host
+            .answer(request("agents.abilities.read", params, Value::Null))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("No agent here"), "{refused}");
+        let none = json!({"find": "no-such-words"});
+        let found = host
+            .answer(request("agents.list", Value::Null, none))
+            .await
+            .unwrap();
+        assert_eq!(found["agents"], json!([]));
         let read = host
             .answer(request(
                 "sessions.read",

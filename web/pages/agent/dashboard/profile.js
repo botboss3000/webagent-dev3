@@ -1,26 +1,27 @@
 // The profile card at the top of an agent's Dashboard: its picture, name and description, and below
-// them its short name, admin email and colour. Managers edit them in place; the edits wait for the
-// page's save pill and go in one identity save (the short name in its own, after a confirm). Others
-// read them. The lifecycle buttons (archive, leave, delete) sit at the card's end (lifecycle.js).
+// them its short name, admin email and colour. Managers edit them in place, except the short name, which
+// the app makes; the edits wait for the page's save pill and go in one identity save (after a confirm when
+// the name changes, because that ends the agent's links). Others read them. The lifecycle buttons (archive, leave, delete) sit at the card's end (lifecycle.js).
 import {agentAvatarElement, agentBackground, agentColor, agentLetter} from '../../../components/agent-avatar/agent-avatar.js';
 import {keepsName} from '../../../shell/built-in-agents.js';
 import {openColourPicker} from '../../../components/colour-picker/colour-picker.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {icon} from '../../../components/icon/icon.js';
 import {imageLibrary, imagePicker} from '../../../components/image-picker/image-picker.js';
+import {copyText} from '../../../components/models/clipboard.js';
 import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {openPopover} from '../../../components/popover/popover.js';
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {saveIdentity} from '../agent-models/identity-save.js';
 import {findAgent, renderLifecycle} from './lifecycle.js';
-import {createShortNameCheck, shortNameQuestion} from './short-name.js';
+import {renameEndsLinks, renameQuestion} from './short-name.js';
 
 const PILL_CSS = '/web/components/save-pill/save-pill.css';
 const AVATAR = 96;
 let cards = 0;
 // The fields the card edits, in the order the save pill lists them.
-const FIELDS = [['name', 'Name'], ['description', 'Description'], ['short_name', 'Short name'], ['admin_contact_email', 'Admin email'],
+const FIELDS = [['name', 'Name'], ['description', 'Description'], ['admin_contact_email', 'Admin email'],
   ['avatar_image', 'Picture'], ['avatar_color', 'Colour']];
 const COLOURS = [['#BE123C', 'Red'], ['#C2410C', 'Orange'], ['#B45309', 'Amber'], ['#15803D', 'Green'], ['#0F766E', 'Teal'],
   ['#1D4ED8', 'Blue'], ['#6D28D9', 'Violet'], ['#BE185D', 'Pink']];
@@ -69,7 +70,6 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
   const saved = {
     name: agent.name || '',
     description: agent.description || '',
-    short_name: agent.short_name || '',
     admin_contact_email: agent.admin_contact_email || '',
     avatar_image: agent.avatar_image || '',
     avatar_color: agentColor(agent.avatar_color).toUpperCase(),
@@ -78,11 +78,7 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
   const group = 'profile-colour-' + ++cards;
   const boxes = {}; // field -> the element its draft tint marks
   const draw = {}; // field -> shows now[field]
-  const set = (key, value) => {
-    now[key] = value;
-    if (key === 'short_name') check(value === saved.short_name ? '' : value);
-    refresh();
-  };
+  const set = (key, value) => { now[key] = value; refresh(); };
   function field(key, control, {label, shown = true, hint = '', clean = value => value.trim()}) {
     const wrap = node('label', 'profile-part profile-part-' + key.replaceAll('_', '-'));
     const box = node('span', 'profile-box');
@@ -140,10 +136,21 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
     about.addEventListener('input', grow);
     requestAnimationFrame(grow);
   }
-  const short = field('short_name', line({maxLength: 40, spellcheck: false, autocapitalize: 'none'}), {label: 'Short name', hint: ' ', clean: value => value.trim().toLowerCase()});
-  short.note.setAttribute('role', 'status');
-  let answer = {};
-  const check = createShortNameCheck(request, agentId, found => { answer = found; refresh(); });
+  let shortName = agent.short_name || '';
+  const short = node('div', 'profile-part profile-part-short-name');
+  const shown = node('code', 'profile-short-name', shortName);
+  const copy = Object.assign(node('button', 'btn btn-sm', 'Copy'), {type: 'button'});
+  const shortRow = node('div', 'profile-short-row');
+  const copied = node('span', 'profile-hint');
+  copied.setAttribute('role', 'status');
+  copy.setAttribute('aria-label', 'Copy the short name');
+  copy.addEventListener('click', async event => {
+    requestTouchVibration(event);
+    try { await copyText(shortName); copied.textContent = 'Copied.'; }
+    catch { copied.textContent = 'Could not copy. Select the short name instead.'; }
+  });
+  shortRow.append(shown, copy);
+  short.append(node('span', 'profile-label', 'Short name, used in its links'), shortRow, copied);
   const email = field('admin_contact_email', line({type: 'email', maxLength: 254, placeholder: 'admin@example.com'}), {label: 'Admin email'});
 
   // The colour: eight swatches and one for any other colour, which opens the colour picker.
@@ -185,31 +192,26 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
   const below = node('div', 'profile-below');
   text.append(name.wrap, description.wrap);
   main.append(picture, text, actions);
-  details.append(...(saved.short_name ? [short.wrap] : []), email.wrap, colour);
+  details.append(...(shortName ? [short] : []), email.wrap, colour);
   card.append(main, below, details);
   void renderLifecycle(actions, below, request, {agentId});
 
   const edited = () => FIELDS.filter(([key]) => now[key] !== saved[key]);
   const problems = () => [
     !now.name && 'Give the agent a name.',
-    now.short_name !== saved.short_name && (now.short_name
-      ? answer.free === false && (answer.reason || 'The short name “' + now.short_name + '” is taken.')
-      : 'Give the agent a short name.'),
     now.admin_contact_email && !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(now.admin_contact_email) && 'Enter an admin email like admin@example.com.',
   ].filter(Boolean);
   const pill = mountSavePill(host, {
     leavePrompt: 'The profile has unsaved changes. Leave it?',
-    onReset: async () => { Object.assign(now, saved); check(''); refresh(); },
+    onReset: async () => { Object.assign(now, saved); refresh(); },
     onSave: async () => {
-      const {short_name: next, ...rest} = Object.fromEntries(edited().map(([key]) => [key, now[key]]));
-      if (next !== undefined && !await confirmDialog(shortNameQuestion(saved.short_name, next))) return;
+      const rest = Object.fromEntries(edited().map(([key]) => [key, now[key]]));
+      if (rest.name !== undefined && renameEndsLinks(agentId, shortName) && !await confirmDialog(renameQuestion(shortName, rest.name))) return;
       try {
-        if (Object.keys(rest).length) {
-          await saveIdentity(request, path, () => rest);
-          Object.assign(saved, rest);
-          announce({id: agentId, name: saved.name, avatar_color: saved.avatar_color, avatar_image: saved.avatar_image});
-        }
-        if (next !== undefined) saved.short_name = (await request('/models/agents/' + encodeURIComponent(agentId) + '/short-name', 'PUT', {short_name: next})).short_name;
+        const answer = await saveIdentity(request, path, () => rest);
+        Object.assign(saved, rest);
+        shown.textContent = shortName = answer?.short_name || shortName;
+        announce({id: agentId, name: saved.name, short_name: shortName, avatar_color: saved.avatar_color, avatar_image: saved.avatar_image});
       } finally {
         refresh();
       }
@@ -219,9 +221,6 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
     const waiting = edited();
     const keys = waiting.map(([key]) => key);
     for (const [key] of FIELDS) { draw[key](); _markDrafted(boxes[key], keys.includes(key), {fit: false}); }
-    const renamed = keys.includes('short_name');
-    short.note.textContent = renamed && now.short_name && answer.text ? answer.text : '';
-    short.note.classList.toggle('is-bad', renamed && answer.free === false);
     pill.set({problems: problems(), changes: waiting.map(([key, label]) => ({label, undo: async () => set(key, saved[key])}))});
   }
   refresh();

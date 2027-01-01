@@ -113,16 +113,20 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
     match tool {
         "list_agent_templates" => Ok(json!({"templates":[{"id":"blank","name":"Blank agent",
             "description":"Caller-owned agent with platform defaults; no new access grants."}]})),
-        "list_my_agents" => host.request("agents.list", json!({}), json!({})).await,
+        "list_my_agents" => {
+            let find = args.text("find").unwrap_or_default();
+            host.request("agents.list", json!({}), json!({ "find": find }))
+                .await
+        }
         "get_agent" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             let result = host
                 .request("agents.identity.read", params, json!({}))
                 .await?;
             bounded(result, args.path()?)
         }
         "list_agent_tools" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             let result = host
                 .request("agents.abilities.read", params, json!({}))
                 .await?;
@@ -134,31 +138,30 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
                 .await
         }
         "update_agent" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             host.request("agents.identity.update", params, Value::Object(body))
                 .await
         }
         "set_agent_tool" => {
-            let params = json!({"agent_id": args.id("agent_id")?,
+            let params = json!({"agent_id": args.agent()?,
                 "ability_id": args.id("ability_id")?, "tool": args.id("tool")?});
             host.request("agents.tool_mode.set", params, Value::Object(body))
                 .await
         }
         "set_agent_ability" => {
-            let params =
-                json!({"agent_id": args.id("agent_id")?, "ability_id": args.id("ability_id")?});
+            let params = json!({"agent_id": args.agent()?, "ability_id": args.id("ability_id")?});
             host.request("agents.ability_visibility.set", params, Value::Object(body))
                 .await
         }
         "edit_agent_prompt" => {
-            let params = json!({"agent_id": args.id("agent_id")?, "slot": args.id("slot")?});
+            let params = json!({"agent_id": args.agent()?, "slot": args.id("slot")?});
             host.request("agents.slot.write", params, Value::Object(body))
                 .await
         }
         "manage_agent_skills" => skills(host, &args).await,
         "manage_agent_chat_config" => bounded(chat_config(host, &args).await?, args.path()?),
         "manage_widget_triggers" => {
-            let params = json!({"agent_id": args.id("agent_id")?});
+            let params = json!({"agent_id": args.agent()?});
             match args.text("action") {
                 Some("read") => {
                     host.request("agents.widget_triggers.read", params, json!({}))
@@ -191,7 +194,7 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
 }
 
 async fn skills<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value, String> {
-    let agent = args.id("agent_id")?;
+    let agent = args.agent()?;
     match args.text("action") {
         Some("list") => {
             host.request("skills.list", json!({"agent_id": agent}), json!({}))
@@ -224,7 +227,7 @@ async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<V
         Some(document @ ("chat" | "web" | "welcome")) => document,
         _ => return Err("Unknown chat configuration document".into()),
     };
-    let agent = args.id("agent_id")?;
+    let agent = args.agent()?;
     if let Some(action @ ("images" | "add_image" | "remove_image")) = args.text("action") {
         if document != "web" {
             return Err("Images belong to the web document".into());
@@ -480,6 +483,13 @@ impl<'a> Arguments<'a> {
         }
     }
 
+    /// The agent as it was named: the app finds it by id, short name or exact display name.
+    fn agent(&self) -> Result<&'a str, String> {
+        self.text("agent_id")
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "agent_id missing".into())
+    }
+
     fn session(&self, name: &str) -> Result<&'a str, String> {
         let value = self.id(name)?;
         if valid_uuid(value) {
@@ -642,11 +652,11 @@ mod tests {
     fn identifiers_cannot_escape_a_route_segment() {
         let host = Fake::new();
         for value in ["../accounts", "x?admin=1", "x/y", "x%2fy", ""] {
-            assert!(
-                run(&host, "get_agent", json!({"agent_id": value})).is_err(),
-                "{value}"
-            );
+            let args = json!({"agent_id": "a", "ability_id": value, "request": {}});
+            assert!(run(&host, "set_agent_ability", args).is_err(), "{value}");
         }
+        // The app turns an agent's name into its id before it builds the route.
+        assert!(run(&host, "get_agent", json!({"agent_id": " "})).is_err());
         assert!(run(
             &host,
             "manage_session",

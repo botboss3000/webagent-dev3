@@ -19,6 +19,7 @@ use webagent_host_core::StoreCore;
 use webagent_models::account_catalog::PlatformPin;
 use webagent_models::model_selection::{Catalog, ModelRole, SelectionPlan};
 
+pub mod agents_called;
 #[path = "../../../../../abilities/Core/app_control/tools/set_app_view/set_app_view.rs"]
 pub mod app_control;
 #[path = "../../../../../abilities/Core/base/tools/shared/base_extras.rs"]

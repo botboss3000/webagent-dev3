@@ -131,6 +131,16 @@ fn public_session_refusal(error: anyhow::Error, own: bool) -> anyhow::Error {
     };
     webagent_access::PublicRefusal(text).into()
 }
+/// Why a name leads to no agent, as a fixed text: a preflight shows the agent no other reason.
+fn unnamed_agent_refusal(error: anyhow::Error) -> anyhow::Error {
+    if !error.to_string().starts_with("invalid_arguments:") {
+        return error;
+    }
+    webagent_access::PublicRefusal(
+        "No single agent here has that name. list_delegatable_agents shows each agent's short name; use that.",
+    )
+    .into()
+}
 /// Resolve an approval binding without any mutation or provider call.
 pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) -> Result<Value> {
     let source = run["session_id"]
@@ -153,8 +163,13 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
     let mut notify = name == "start_spawn";
     let mut fork_message = Value::Null;
     let (target, agent, delivery, mode, text, title) = if starts(name) {
-        let a: StartArgs = serde_json::from_value(args.clone())?;
+        let mut a: StartArgs = serde_json::from_value(args.clone())?;
         checked_text(&a.text)?;
+        if let Some(wanted) = a.agent_id.as_mut() {
+            *wanted = tools::core_agent_management::agent_named(app, Some(source), wanted)
+                .await
+                .map_err(unnamed_agent_refusal)?;
+        }
         if name == "delegate_to_agent" && a.agent_id.is_none() {
             return Err(webagent_access::PublicRefusal(
                 "delegate_to_agent needs agent_id: the id of a saved agent.",
@@ -2216,6 +2231,21 @@ mod tests {
             run["session_id"]
         );
         assert!(entry["template"]["input"].as_array().unwrap().is_empty());
+    }
+    /// A name that leads to no single agent says so and where the short names are, instead of the
+    /// general text about authority.
+    #[tokio::test]
+    async fn an_unknown_agent_name_points_to_the_list() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let text = json!({"text":"Hello"});
+        let (_, run) = prepared(&app, "start_session", text, true, false).await;
+        for tool in ["start_session", "start_spawn", "delegate_to_agent"] {
+            let args = json!({"text":"Hello","agent_id":"Nobody here"});
+            let error = binding(&app, &run, tool, &args).await.unwrap_err();
+            let refusal = error.downcast_ref::<webagent_access::PublicRefusal>();
+            let shown = refusal.map_or("", |refusal| refusal.0);
+            assert!(shown.contains("list_delegatable_agents"), "{tool}: {error}");
+        }
     }
     /// Work an outside agent's run causes stays tied to its connection: the message, the chat it
     /// opens and the run that starts there. Its message joins no run of the person.

@@ -12,7 +12,7 @@
     "type": "object",
     "properties": {
       "agent_id": {
-        "maxLength": 128,
+        "maxLength": 200,
         "type": "string"
       },
       "path": {
@@ -27,8 +27,10 @@
   },
   "hints": {
     "arguments": {
-      "path": "Omit for the whole result; a result over about 7 KB comes back as a summary whose shortened parts read like \"[list of N items; path /x]\". Pass that JSON pointer (starts with /, at most 512 bytes) to fetch that part in full."
-    }
+      "path": "Omit for the whole result; a result over about 7 KB comes back as a summary whose shortened parts read like \"[list of N items; path /x]\". Pass that JSON pointer (starts with /, at most 512 bytes) to fetch that part in full.",
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
   },
   "match": {
     "examples": [

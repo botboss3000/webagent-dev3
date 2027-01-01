@@ -32,7 +32,7 @@ Words used here:
 | `a2a` | `{origin}/agent/{short name}/a2a` | POST |
 | A2A card, public | `{origin}/agent/{short name}/a2a/.well-known/agent-card.json` | GET |
 
-- Both MCP ways share an address: the connection holds the agent and the way the person chose on the connect page, and the endpoint serves the tools of that way. `Address` (`crates/modules/outside_agents/src/address.rs`) reads and writes all of them; the owner changes the short name ([overview](../outside-agents.md) 2.3).
+- Both MCP ways share an address: the connection holds the agent and the way the person chose on the connect page, and the endpoint serves the tools of that way. `Address` (`crates/modules/outside_agents/src/address.rs`) reads and writes all of them; renaming the agent changes the short name ([overview](../outside-agents.md) 2.3).
 - `{origin}` = `webagent_push::public_origin()` (`crates/modules/notifications/push/src/lib.rs:22`): only `V3_PUBLIC_ORIGIN`, never a built-in default.
 - The three POST routes call `access.md`'s check (`caller.rs`, called `outside::bearer` below) before anything else. Every address has a `public(...)` row in the route table, because the app's own sign-in does not run there; the card needs no token at all.
 - `/.well-known/agent-card.json` at the host root stays the app's 404: there are many agents and one host.

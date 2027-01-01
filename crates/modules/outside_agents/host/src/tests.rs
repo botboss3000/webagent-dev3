@@ -10,7 +10,6 @@ use webagent_accounts_host::AccountsStore;
 use webagent_outside_agents::{
     Approved, Basis, ClientFacts, Connection, EndReason, Pause, Standing, Way,
 };
-use webagent_storage_host::agent_short_names;
 use webagent_store_host::{store::StoreExt, Store};
 
 pub(crate) const AGENT: &str = "shared_default";
@@ -28,6 +27,20 @@ pub(crate) struct Fixture {
     pub(crate) user: String,
 }
 
+/// The short name of [`AGENT`] is `name` from now on. The real one of the app's own agent is fixed.
+async fn called(store: &Store, name: &str) {
+    for set in [
+        "UPDATE agent_short_names SET current=0 WHERE agent_id=?",
+        "INSERT INTO agent_short_names(agent_id,name,current,created_at,random) VALUES(?,?,1,1,1)",
+    ] {
+        let mut query = sqlx::query(set).bind(AGENT);
+        if set.starts_with("INSERT") {
+            query = query.bind(name);
+        }
+        query.execute(&store.app_pool).await.unwrap();
+    }
+}
+
 impl Fixture {
     /// The app-wide switch on, and "ask over MCP" open for the Member level.
     pub(crate) async fn new() -> Self {
@@ -40,8 +53,7 @@ impl Fixture {
         schema(&store.app_pool).await.unwrap();
         // A second start finds the tables there.
         schema(&store.app_pool).await.unwrap();
-        let named = agent_short_names::rename(&store.app_pool, AGENT, "helper").await;
-        assert_eq!(named.unwrap(), Ok(()));
+        called(&store, "helper").await;
         let user = store
             .create_user_account("person", "a-fixture-hash-of-enough-length")
             .await
@@ -725,8 +737,7 @@ async fn a_new_short_name_ends_what_was_connected_at_the_old_address() {
     };
     let kept = given(exchange(&f.store, &sent, T0).await.unwrap());
 
-    let renamed = agent_short_names::rename(&f.store.app_pool, AGENT, "other-name").await;
-    assert_eq!(renamed.unwrap(), Ok(()));
+    called(&f.store, "other-name").await;
     let ended = Some(Standing::Ended(EndReason::AddressChanged));
     assert_eq!(f.check(&tokens.access, T0 + 1).await, ended);
     assert_eq!(

@@ -7,7 +7,7 @@ use crate::{Api, ApiError, App, State};
 use axum::{
     extract::{Path, Query},
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
@@ -754,6 +754,14 @@ async fn identity_put(
             return Err(crate::bad("This agent keeps its name: builds refer to it"));
         }
     }
+    let called_before = match &body.name {
+        Some(_) => webagent_agents::repository::Repository::new(&store.agent_pool, &id, (&store))?
+            .identity()
+            .await?["name"]
+            .as_str()
+            .map(|name| name.trim().to_owned()),
+        None => None,
+    };
     let own_update = webagent_agents::IdentityUpdate {
         revision: body.revision,
         name: body.name.clone(),
@@ -878,44 +886,28 @@ async fn identity_put(
             tracing::warn!(%error, agent = %id, "Last known agent name not kept");
         }
     }
-    identity_get(State(app.clone()), Extension(identity), Path(id)).await
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ShortName {
-    short_name: String,
-}
-
-/// Whether a name typed on the Profile page could be this agent's; nothing is kept.
-async fn check_short_name(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-    Json(body): Json<ShortName>,
-) -> Api {
-    authority(&app, &identity, &id, true).await?;
-    let free = agent_short_names::free(&app.store.app_pool, &id, &body.short_name).await?;
-    Ok(Json(match free {
-        Ok(()) => json!({"free":true}),
-        Err(refused) => json!({"free":false,"reason":refused.text()}),
-    }))
-}
-
-/// A new short name. The links with the old one lead nowhere from now on, and the outside agents
-/// connected through them end at their next request.
-async fn set_short_name(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-    Json(body): Json<ShortName>,
-) -> Api {
-    authority(&app, &identity, &id, true).await?;
-    match agent_short_names::rename(&app.store.app_pool, &id, &body.short_name).await? {
-        Ok(()) => Ok(Json(json!({"short_name":body.short_name}))),
-        Err(refused @ agent_short_names::Refused::Form) => Err(crate::bad(refused.text())),
-        Err(refused) => Err(crate::conflict(refused.text())),
+    // Another display name makes another short name, which the agent's links are made of.
+    let mut links_ended = None;
+    if let Some(name) = own_update.name.as_deref().map(str::trim) {
+        if called_before.as_deref() != Some(name) {
+            let pool = &app.store.app_pool;
+            let old = agent_short_names::of_agent(pool, &id).await?;
+            match agent_short_names::rename(pool, &id, name).await {
+                Ok(now) => links_ended = old.filter(|old| *old != now),
+                // The display name is saved; the links go on with the short name they had.
+                Err(error) => tracing::warn!(%error, agent = %id, "Short name not renewed"),
+            }
+        }
     }
+    let Json(mut saved) = identity_get(State(app.clone()), Extension(identity), Path(id)).await?;
+    if let Some(old) = links_ended {
+        saved["links_ended"] = json!(format!(
+            "Links with the old short name {old} no longer work: the agent's shared chat link, \
+             bookmarks, and the addresses outside assistants connected to. Everyone who used one \
+             needs the new one. Chats and website widgets go on."
+        ));
+    }
+    Ok(Json(saved))
 }
 
 /// The agent's agent-wide compaction settings as stored (blank values are the app file's),
@@ -1274,8 +1266,6 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/review-test", post(try_review))
         .route("/agents/{id}/reviews", get(reviews))
         .route("/agents/{id}/reviews/{row}", post(mark_review))
-        .route("/agents/{id}/short-name", put(set_short_name))
-        .route("/agents/{id}/short-name/check", post(check_short_name))
 }
 
 /// Nested under the authenticated administrator router at its existing URL.
@@ -1349,15 +1339,20 @@ mod tests {
         .await
         .unwrap()
         .0;
-        let renamed = json!({"revision":known["revision"],"name":"Harbour"});
-        identity_put(
-            State(app.clone()),
-            Extension(caller),
-            Path(agent.clone()),
-            Json(serde_json::from_value(renamed).unwrap()),
-        )
-        .await
-        .unwrap();
+        let save = |known: &Value, name: &str| {
+            let body = json!({"revision":known["revision"],"name":name,"description":"Boats"});
+            update_identity(app.clone(), caller.clone(), agent.clone(), body)
+        };
+        let renamed = save(&known, "Harbour").await.unwrap().0;
+        // Another name ends the old links and says so; the same name saved again ends none.
+        let (old, new) = (&known["short_name"], &renamed["short_name"]);
+        assert_ne!(old, new);
+        assert!(new.as_str().unwrap().starts_with("harbour-"), "{new}");
+        let said = renamed["links_ended"].as_str().unwrap();
+        assert!(said.contains(old.as_str().unwrap()), "{said}");
+        let same = save(&renamed, "Harbour").await.unwrap().0;
+        assert_eq!(same["short_name"], *new);
+        assert!(same.get("links_ended").is_none());
 
         app.store.stop_agent(&agent, "Foreign rows").await.unwrap();
         // One entry in the tracker, without the name, and none on a second call.

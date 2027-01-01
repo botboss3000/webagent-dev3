@@ -18,7 +18,7 @@
       },
       "agent_id": {
         "type": "string",
-        "maxLength": 128,
+        "maxLength": 200,
         "description": "Delegate instead of forking: start a fresh session of this saved agent (see list_delegatable_agents). The text is its only context."
       },
       "title": {
@@ -43,5 +43,11 @@
       "new session",
       "fork"
     ]
+  },
+  "hints": {
+    "arguments": {
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
   }
 }

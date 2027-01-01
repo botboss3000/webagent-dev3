@@ -385,7 +385,6 @@ POST /api/v3/models/agents/{id}/model-draft/publish
 POST /api/v3/models/agents/{id}/remove
 POST /api/v3/models/agents/{id}/review-test
 POST /api/v3/models/agents/{id}/reviews/{row}
-POST /api/v3/models/agents/{id}/short-name/check
 POST /api/v3/models/agents/{id}/unarchive
 POST /api/v3/models/bridge/pairing
 POST /api/v3/models/bridge/{provider}/pairing
@@ -515,7 +514,6 @@ PUT /api/v3/models/agents/{id}/main-chat
 PUT /api/v3/models/agents/{id}/members
 PUT /api/v3/models/agents/{id}/model-draft
 PUT /api/v3/models/agents/{id}/model-draft/keys/{connection_id}
-PUT /api/v3/models/agents/{id}/short-name
 PUT /api/v3/models/catalog
 PUT /api/v3/models/connections/{id}/api-key
 PUT /api/v3/models/me/catalog

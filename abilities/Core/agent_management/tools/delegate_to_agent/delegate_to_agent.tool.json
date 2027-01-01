@@ -12,7 +12,7 @@
     "type": "object",
     "properties": {
       "agent_id": {
-        "maxLength": 128,
+        "maxLength": 200,
         "type": "string"
       },
       "text": {
@@ -41,5 +41,11 @@
       "hand off"
     ]
   },
-  "record": "ledger_guarded"
+  "record": "ledger_guarded",
+  "hints": {
+    "arguments": {
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
+  }
 }

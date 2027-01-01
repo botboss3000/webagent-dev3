@@ -13,6 +13,8 @@ use webagent_accounts_host::AccountsStore;
 use webagent_chat::controls::Action;
 
 use crate::access::identity::{CredentialKind, TEST_PERSONA};
+use crate::tools::core_agent_management as agent_management;
+use crate::tools::native::agents_called;
 use crate::{api, shared_chat, ApiError, App, State};
 
 /// Tools this adapter executes; their schemas live in the ability's `tools/<tool>/<tool>.tool.json`.
@@ -38,6 +40,8 @@ pub(crate) struct ReadArgs {
     days: Option<usize>,
     #[serde(default)]
     by: Option<String>,
+    #[serde(default)]
+    find: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +135,7 @@ impl Person {
             "details" => self.details().await,
             "plan" => self.plan().await,
             "usage" => self.usage(args.days, args.by).await,
+            "agents" => self.agents(args.find.as_deref().unwrap_or("")).await,
             "sign_ins" => {
                 let Json(mut list) =
                     crate::account_authentication::list_auth_sessions(self.app(), self.identity())
@@ -145,9 +150,36 @@ impl Person {
             }
             "connections" => Ok(webagent_outside_agents_host::own_connections(&self.app).await?),
             _ => Err(crate::bad(
-                "about must be details, plan, usage, sign_ins or connections",
+                "about must be details, plan, usage, agents, sign_ins or connections",
             )),
         }
+    }
+
+    /// The agents the person manages, those with every word of `find`.
+    async fn agents(&self, find: &str) -> Result<Value, ApiError> {
+        let all = agent_management::request(&self.app, "GET", "/models/agents".into(), json!({}));
+        let mut agents: Vec<Value> = all.await?["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| agent["can_manage"] == true)
+            .map(|agent| {
+                json!({"name": agent["name"], "short_name": agent["short_name"],
+                    "description": agent["description"]})
+            })
+            .collect();
+        agents_called::keep(&mut agents, find);
+        Ok(json!({ "agents": agents }))
+    }
+
+    /// The id of an agent the person named (`agents_called`).
+    async fn agent(&self, wanted: &str) -> Result<String, ApiError> {
+        agent_management::agent_named(&self.app, None, wanted)
+            .await
+            .map_err(|refused| {
+                let text = refused.to_string();
+                crate::bad(text.strip_prefix("invalid_arguments: ").unwrap_or(&text))
+            })
     }
 
     async fn details(&self) -> Result<Value, ApiError> {
@@ -263,6 +295,7 @@ impl Person {
         match (args.session, args.agent) {
             (Some(_), Some(_)) => Err(crate::bad("Give session or agent, not both")),
             (None, Some(agent)) => {
+                let agent = self.agent(&agent).await?;
                 crate::model_selection_api::default_model(&self.app, &self.identity, &agent).await
             }
             (session, None) => {
@@ -283,6 +316,7 @@ impl Person {
         match (args.session, args.agent) {
             (Some(_), Some(_)) => Err(crate::bad("Give session or agent, not both")),
             (None, Some(agent)) => {
+                let agent = self.agent(&agent).await?;
                 crate::model_selection_api::set_default_model(
                     &self.app,
                     &self.identity,

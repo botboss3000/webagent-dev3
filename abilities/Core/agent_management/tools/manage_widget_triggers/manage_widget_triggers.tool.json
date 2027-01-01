@@ -18,7 +18,7 @@
         "type": "string"
       },
       "agent_id": {
-        "maxLength": 128,
+        "maxLength": 200,
         "type": "string"
       },
       "request": {
@@ -53,8 +53,10 @@
   "hints": {
     "arguments": {
       "action": "read first: it returns the revision and current rules; save replaces every rule at that revision.",
-      "request": "Each rule: {id, event, template, fields?, text?, guidance?, lifetime?, days?, cooldown_seconds?, once_per_visitor?, match?}."
-    }
+      "request": "Each rule: {id, event, template, fields?, text?, guidance?, lifetime?, days?, cooldown_seconds?, once_per_visitor?, match?}.",
+      "agent_id": "The agent's short name or exact name as the list shows it, or its id."
+    },
+    "actions": {}
   },
   "match": {
     "examples": [
