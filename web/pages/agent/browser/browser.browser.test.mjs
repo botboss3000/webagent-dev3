@@ -32,6 +32,12 @@ self.onmessage = ({ data }) => {
   if (self.stuck) return;
   // A page that takes the worker for itself: it said what it began, and answers nothing any more.
   if (name === 'agent' && args.call.args.url?.endsWith('/stuck')) { self.stuck = true; post('at', { doing: 'draw' }); return; }
+  // A slow page: for a while the worker answers nothing, but it goes from step to step.
+  if (self.late) return self.late.push(data);
+  if (name === 'agent' && args.call.args.url?.endsWith('/steps')) {
+    self.late = []; let doing = ''; const steps = setInterval(() => post('at', { doing: doing = doing ? '' : 'page' }), 50);
+    return setTimeout(() => { clearInterval(steps); const { late } = self; self.late = null; post('done', { id, value: { output: { did: 'open' } } }); for (const item of late) self.onmessage({ data: item }); }, 2000);
+  }
   if (args?.url?.includes('/slow')) { state = { ...state, url: args.url, loading: true }; post('state', { state }); keep(false); state = { ...state, loading: false }; return post('done', { id, value: { ok: true } }); }
   if (name === 'visit' && args.url.includes('taken-away')) return post('done', { id, value: { ok: false, problem: { reason: 'not_allowed', site: 'taken-away.example' } } });
   if (name === 'open' || name === 'visit') {
@@ -585,13 +591,35 @@ try {
       await busy.goto(base);
       await busy.locator('.agent-browser[data-ready]').waitFor();
       work.results.length = 0;
+      const finished = async (id) => {
+        const got = () => work.results.find((item) => item.id === id);
+        for (let step = 0; step < 20 && !got(); step++) { await busy.clock.fastForward(4000); await new Promise((done) => { setTimeout(done, 150); }); }
+        return got();
+      };
+      // Answers that come together are handed to the engine one at a time, and what the app sent goes between them.
+      const order = await busy.evaluate(async () => {
+        const { createTurns } = await import('/web/pages/agent/browser/turns.js');
+        const app = new MessageChannel(); const seen = [];
+        app.port1.onmessage = () => seen.push('app');
+        const get = createTurns().oneByOne(async (name) => { if (name === 'bad') throw new Error('no answer'); return name; });
+        await Promise.all(['a', 'bad', 'c', 'd'].map((name) => get(name).catch((error) => error.message).then((answer) => {
+          seen.push(answer);
+          if (name === 'a') app.port2.postMessage(0);
+        })));
+        return seen;
+      });
+      assert.deepEqual(order.filter((item) => item !== 'app'), ['a', 'no answer', 'c', 'd']);
+      assert.ok(order.includes('app') && order.indexOf('app') < order.indexOf('d'), order.join());
+      // One that is only slow goes on: each step ends, however long they take together.
+      work.waiting.push({ id: 'slow', agent: 'one', session: 's', args: { action: 'open', url: 'https://site.example/steps' }, sites: ['site.example'], blocked: [], ask_sites: false });
+      await busy.waitForFunction(() => document.querySelector('.agent-browser')?.dataset.agent === 'working');
+      assert.equal((await finished('slow'))?.error ?? '', '', 'a slow page was ended');
       for (const [id, args] of [['opens', { action: 'open', url: 'https://site.example/stuck' }], ['presses', { action: 'click', ref: 2, url: 'https://site.example/stuck' }]]) {
         work.waiting.push({ id, agent: 'one', session: 's', args, sites: ['site.example'], blocked: [], ask_sites: false });
         await busy.waitForFunction(() => document.querySelector('.agent-browser')?.dataset.agent === 'working');
-        const got = () => work.results.find((item) => item.id === id);
-        for (let step = 0; step < 12 && !got(); step++) { await busy.clock.fastForward(4000); await new Promise((done) => { setTimeout(done, 150); }); }
-        assert.match(got()?.error || '', /gave no answer for \d+ seconds; it was drawing the page for \d+ seconds, so the browser was restarted\./);
-        assert.equal(Boolean(got().started), id === 'presses', 'only what was pressed or typed is uncertain');
+        const got = await finished(id);
+        assert.match(got?.error || '', /gave no answer for \d+ seconds; it was drawing the page for \d+ seconds, so the browser was restarted\./);
+        assert.equal(Boolean(got.started), id === 'presses', 'only what was pressed or typed is uncertain');
         await busy.getByRole('status').filter({ hasText: 'it was drawing the page' }).waitFor();
       }
       await busy.close();

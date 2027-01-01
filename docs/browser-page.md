@@ -242,10 +242,12 @@ ask for a robot check first.
 The browser goes on while the person is in the chat or on another page of the app, and is there again on return. One
 runs at a time: opening the page of another agent closes the first and keeps its cookies. An agent's call never closes a browser of another agent that is on screen; it is refused. When the tab is hidden or the
 phone is locked, the device may slow it down or stop it; it goes on, or starts again, when the person returns.
-A website that blocks the worker for 20 seconds is ended and the browser starts again, as it does when the engine breaks. The person and the agent are told which of
+A website that blocks the worker for 20 seconds in one step is ended and the browser starts again, as it does when the engine breaks. The person and the agent are told which of
 the two it was, and for a blocked one what the worker was doing and for how long (`ended.js`): the worker says what it begins (`at`), since it can't afterwards. Only a press or
 text under way then ends as uncertain; opening and reading can simply be done again. In this engine reading a computed style costs far more than in Chrome, so a page script
 that does it for every element at each change can block it that long; the app's own did (`web/components/scrollbars/scrollbars.js`).
+Between its steps, and between two answers it hands to the engine (each runs page code at once), the worker lets the app's messages go first (`turns.js`). A page that is slow step by
+step is not ended.
 
 ## What is kept, and where
 

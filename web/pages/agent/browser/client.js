@@ -207,7 +207,9 @@ export class BrowserClient extends EventTarget {
       last = now;
       if (asked) {
         if (document.hidden || slept) asked = now;
-        else if (now - asked > HANG_MS) this.#crashed({ how: 'stuck', ms: now - asked, doing: this.#at.doing, since: now - this.#at.from });
+        // One that began something else since then is not stuck, only slow.
+        const since = Math.max(asked, this.#at.from);
+        if (now - since > HANG_MS) this.#crashed({ how: 'stuck', ms: now - since, doing: this.#at.doing, since: now - this.#at.from });
         return;
       }
       asked = now;

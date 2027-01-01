@@ -11,6 +11,7 @@ import { createPointing } from './pointing.js';
 import { photographed, REVEALED, WATCH_SECRETS } from './screenshot.js';
 import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
+import { createTurns } from './turns.js';
 
 const ENGINE = '/api/v3/browser/page/engine/';
 const WASM = ['tinybrowser.core.wasm', 'tinybrowser.core2.wasm', 'tinybrowser.core3.wasm'];
@@ -28,6 +29,7 @@ const log = (text) => post('log', { text });
 let browser;
 let context;
 let relay;
+const turns = createTurns();
 let canvas;
 let paper;
 let view = { width: 800, height: 600, scale: 1 };
@@ -97,7 +99,7 @@ async function start(message) {
   browser = await createTinyBrowser({
     instantiate,
     module: { modules: Object.fromEntries(modules) },
-    fetch: relay.fetch,
+    fetch: turns.oneByOne(relay.fetch),
     webSocket: relay.webSocket,
     files: {},
     fonts,
@@ -326,10 +328,11 @@ async function loop() {
     const recent = now - changedAt < 700;
     const late = active?.unpictured && now - active.picturedAt > PICTURE_MS; // the last change came too soon after a picture
     if (((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) || late) { at('draw'); await paint(); }
-    at('');
     if (recent) wait = Math.min(wait, rest);
     tell();
+    at('');
     await sleep(wait);
+    await turns.letIn();
   }
 }
 
