@@ -1077,3 +1077,125 @@ fn the_source_check_finds_planted_violations() {
     let found = unrecorded(models, &shipped(mixed), &hosts);
     assert_eq!(found, [format!("{models}: .post( in a")]);
 }
+
+/// Whole replies, counted: how often one more model call with one tool call asks for the caller's
+/// access (#902).
+mod access_checks {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+    use webagent_storage::statement_trace;
+
+    /// Every full access check reads the agent's owner and the billing link in this one statement.
+    const CHECK: &str = ") AS owner,";
+
+    /// Answers chat requests; the first `tools` answers call `load_skill` with `arguments`, so
+    /// the reply needs that many more calls.
+    async fn provider(
+        app: &mut App,
+        arguments: &'static str,
+    ) -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let tools = Arc::new(AtomicUsize::new(0));
+        let left = tools.clone();
+        let decider = Script::new(false, true);
+        let mock = Router::new()
+            .route(
+                "/chat",
+                post(move |Json(_): Json<Value>| {
+                    let more = left
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
+                    let choice = if more {
+                        json!({"delta":{"tool_calls":[{"index":0,"id":uuid(),"function":
+                            {"name":"load_skill","arguments":arguments}}]},
+                            "finish_reason":"tool_calls"})
+                    } else {
+                        json!({"delta":{"content":"Done."},"finish_reason":"stop"})
+                    };
+                    let event = json!({"choices":[choice],
+                        "usage":{"prompt_tokens":1000,"completion_tokens":20}});
+                    async move {
+                        (
+                            [("content-type", "text/event-stream")],
+                            format!("data: {event}\n\ndata: [DONE]\n\n"),
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/chat/v1/systemone",
+                post(move |Json(body): Json<Value>| {
+                    let decider = decider.clone();
+                    async move { Json(decider.decide(&body)) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        app.provider = provider::Provider::for_test(format!("http://{address}/chat"));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, mock).await.unwrap();
+        });
+        (tools, server)
+    }
+
+    /// One whole reply in chat `sid`: how often it asked for access. Each tool call ended as `works`.
+    async fn checks(app: &App, sid: &str, counter: &AtomicU64, works: bool) -> u64 {
+        let id = queued(app, sid).await;
+        running(app, &id, "count").await;
+        counter.store(0, Ordering::SeqCst);
+        execute_fixture_journey(
+            app.clone(),
+            id.clone(),
+            "count".into(),
+            CancellationToken::new(),
+        )
+        .await;
+        let count = counter.load(Ordering::SeqCst);
+        let run = app.run(&id).await.unwrap();
+        assert_eq!(run["status"], "completed", "{}", run["error"]);
+        for item in run["input"].as_array().unwrap() {
+            if item["type"] == "function_call_output" {
+                let output = item["output"].to_string();
+                assert_eq!(!output.contains("error"), works, "{output}");
+            }
+        }
+        count
+    }
+
+    /// The checks one more model call adds for the agent's owner and for a member, when each call
+    /// but the last one asks for one tool.
+    async fn per_call(arguments: &'static str, works: bool) -> [u64; 2] {
+        let mut d = desk(Script::new(false, true)).await;
+        let (tools, server) = provider(&mut d.app, arguments).await;
+        d.mine.provider = d.app.provider.clone();
+        d.theirs.provider = d.app.provider.clone();
+        let mut added = [0; 2];
+        for (added, app) in added.iter_mut().zip([&d.mine, &d.theirs]) {
+            let sid = d.chat(app).await;
+            let counter = statement_trace::counter();
+            statement_trace::attach_pool_matching(&app.store.app_pool, counter, CHECK)
+                .await
+                .unwrap();
+            let mut counted = Vec::new();
+            // The first reply also prepares the chat; it is not compared.
+            for more in [0, 1, 2] {
+                tools.store(more, Ordering::SeqCst);
+                counted.push(checks(app, &sid, counter, works).await);
+            }
+            *added = counted[2] - counted[1];
+        }
+        server.abort();
+        added
+    }
+
+    #[tokio::test]
+    async fn a_model_call_with_a_skill_loaded_asks_for_access_18_times() {
+        // Five more than below: the skill lookup's two and the checks before the tool runs.
+        let added = per_call("{\"skill\":\"list_skills\"}", true).await;
+        assert_eq!(added, [18, 18]);
+    }
+
+    #[tokio::test]
+    async fn a_model_call_with_a_refused_tool_call_asks_for_access_13_times() {
+        assert_eq!(per_call("{\"name\":\"none\"}", false).await, [13, 13]);
+    }
+}

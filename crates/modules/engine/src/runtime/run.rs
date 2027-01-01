@@ -4912,6 +4912,7 @@ impl<
                         &contributions,
                         placement_identity,
                         &cancel,
+                        call_context.as_ref(),
                     )
                     .await
                 {

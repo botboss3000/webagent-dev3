@@ -5,7 +5,8 @@ use webagent_accounts_host::AccountsStore;
 // Native current-source skill reads and identity-only conversation receipts.
 #[cfg(test)]
 use crate::store::StoreRootExt;
-use crate::{ability_controls, live_tool_decision, session_agent_id, session_mode, App};
+use crate::EngineAppExt;
+use crate::{live_tool_decision, session_agent_id, session_mode, App};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 // Skill selection receipts and selector checks are the Abilities crate's (the Engine applies them
@@ -155,20 +156,19 @@ async fn view(app: &App, sid: &str, run_id: &str, name: &str) -> Result<View> {
     }
     let loaded = run["loaded_abilities"].clone();
     let loaded_skills = run["loaded_skills"].clone();
-    let (mode_revision, visibility, state) = ability_controls(&scoped, sid).await?;
+    // The caller's access is read once, last, and serves both the visibility and the decision
+    // below (#902). The selection needs the visibility with the caller's level in it.
+    let engine = scoped.engine();
+    let caller = crate::shared_chat::actor(&scoped);
+    let (mode_revision, mut visibility, state) = engine.ability_controls_parts(sid, caller).await?;
+    let mode = session_mode(&scoped, sid).await?;
+    let access = crate::shared_chat::live_access(&scoped.store, caller, sid, &agent).await?;
+    access.capability_level.decorate_visibility(&mut visibility);
     // Conversation selectors activate only this read's projection, never saved
     // session state. Current Off, suppression and access checks still decide.
     let state = scoped
         .abilities
         .selected_state(&visibility, &state, &loaded);
-    let mode = session_mode(&scoped, sid).await?;
-    let access = crate::shared_chat::live_access(
-        &scoped.store,
-        crate::shared_chat::actor(&scoped),
-        sid,
-        &agent,
-    )
-    .await?;
     if !access.admitted()
         || live_tool_decision(&scoped, &access, name, &visibility, &state, &loaded).permission
             == crate::access::Permission::Off

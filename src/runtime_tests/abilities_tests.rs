@@ -1757,6 +1757,21 @@ async fn tool_skill_loads_by_name_and_obeys_mode_denial_and_suppression() {
     let denied = load("state_inspect").await;
     assert_eq!(denied["status"], "error", "{denied}");
     set_tool_permission(&app, "state_inspect", access::Permission::Auto).await;
+    // Off at the caller's own level alone: the skill lookup knows that level (#902).
+    for (exposure, status) in [
+        (access::capabilities::Exposure::Off, "error"),
+        (access::capabilities::Exposure::OnRequest, "success"),
+    ] {
+        let levels = app.store.capability_levels("shared_default").await.unwrap();
+        let mut level = levels.levels["operator"].clone();
+        level.tool_exposure.insert("state_inspect".into(), exposure);
+        app.store
+            .save_capability_level("shared_default", level, levels.revision)
+            .await
+            .unwrap();
+        let answer = load("state_inspect").await;
+        assert_eq!(answer["status"], status, "{answer}");
+    }
     app.store
         .put(
             &key("session_ability_state", &sid),

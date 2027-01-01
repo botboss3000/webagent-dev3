@@ -152,6 +152,19 @@ pub(crate) async fn guidance_store(
     let text = webagent_chat::main_chat::guidance(&state, name);
     Ok((!text.trim().is_empty()).then_some(text))
 }
+/// Whether the step's `access` is the answer [`notes_context_store`] would read itself: the same
+/// person and agent. In the built-in Designer a chat's access can be wider than the agent's own, so
+/// the notes ask anew there.
+fn answers_for_notes(
+    access: &crate::access::authority::LiveAccess,
+    requester: &str,
+    agent: &str,
+) -> bool {
+    access.principal.user_id == requester
+        && access.agent_id == agent
+        && !webagent_configuration::designer::is_designer(agent)
+}
+
 /// Main Notes context for one model call of session `sid`: the section definitions (how to
 /// use the notes, then the whole notes, pinned until `basis` changes at a rewind or block
 /// merge) and the updates this session has not received yet, one diff per later notes
@@ -163,13 +176,18 @@ pub(crate) async fn notes_context_store(
     sid: &str,
     requester: &str,
     basis: &str,
+    access: Option<&crate::access::authority::LiveAccess>,
 ) -> Result<(Vec<(String, String)>, Vec<(u64, String)>)> {
     // Same boundary as the tools: shared chat membership never receives the notes.
     if requester != store.current_user_id() {
         return Ok((Vec::new(), Vec::new()));
     }
     let store = store.for_agent(agent).await?;
-    if !store.live_access(requester, agent).await?.admitted() || !ability_on(&store, agent).await? {
+    let admitted = match access.filter(|access| answers_for_notes(access, requester, agent)) {
+        Some(access) => access.admitted(),
+        None => store.live_access(requester, agent).await?.admitted(),
+    };
+    if !admitted || !ability_on(&store, agent).await? {
         return Ok((Vec::new(), Vec::new()));
     }
     let state = Box::pin(store.main_chat_state()).await?;
@@ -711,7 +729,7 @@ mod tests {
             let store = store.clone();
             let user = user.clone();
             async move {
-                notes_context_store(&store, "shared_default", sid, &user, basis)
+                notes_context_store(&store, "shared_default", sid, &user, basis, None)
                     .await
                     .unwrap()
             }
@@ -748,10 +766,53 @@ mod tests {
         assert_eq!(rebuilt[0].0, "main-notes");
         assert!(rebuilt[0].1.contains("(done) Review the blocker"));
         let (sections, updates) =
-            notes_context_store(&store, "shared_default", "s1", "someone-else", "b2")
+            notes_context_store(&store, "shared_default", "s1", "someone-else", "b2", None)
                 .await
                 .unwrap();
         assert!(sections.is_empty() && updates.is_empty());
+    }
+    /// The step's access decides about the notes only for the person and the agent it was read for;
+    /// any other answer is not used, and the access is read anew (#902).
+    #[tokio::test]
+    async fn notes_take_the_steps_access_only_for_the_same_person_and_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        enable_ability_for_test(&app.store, "shared_default").await;
+        let store = app.store.clone();
+        let user = store.current_user_id().to_owned();
+        let c = contribution();
+        store
+            .main_chat_change(0, "write", "a", vec![], |s| {
+                contribute(s, &c, "s2", "write", false)
+            })
+            .await
+            .unwrap();
+        let allowed = store.live_access(&user, "shared_default").await.unwrap();
+        assert!(allowed.admitted());
+        let mut ended = allowed.clone();
+        ended.relationship = crate::access::Relationship::Revoked;
+        assert!(!ended.admitted());
+        let mut other_person = ended.clone();
+        other_person.principal.user_id = "someone-else".into();
+        let mut other_agent = ended.clone();
+        other_agent.agent_id = "another-agent".into();
+        for (sid, access, shown) in [
+            ("s3", &allowed, true),
+            ("s4", &ended, false),
+            ("s5", &other_person, true),
+            ("s6", &other_agent, true),
+        ] {
+            let (sections, _) =
+                notes_context_store(&store, "shared_default", sid, &user, "b1", Some(access))
+                    .await
+                    .unwrap();
+            assert_eq!(!sections.is_empty(), shown, "{sid}");
+        }
+        // In the built-in Designer a chat may admit more than the agent does.
+        let designer = webagent_configuration::designer::AGENT;
+        let mut in_designer = allowed.clone();
+        in_designer.agent_id = designer.into();
+        assert!(answers_for_notes(&allowed, &user, "shared_default"));
+        assert!(!answers_for_notes(&in_designer, &user, designer));
     }
     /// #641: deleting a chat for good takes its own copy of the Main Notes and its sub-agents'
     /// copies; the notes, another chat's copy and an archived chat's copy stay. The same for
@@ -782,7 +843,7 @@ mod tests {
             .unwrap();
         let mut copies = Vec::new();
         for sid in [parent.as_str(), child.as_str(), other.as_str()] {
-            notes_context_store(&store, "shared_default", sid, &user, "b1")
+            notes_context_store(&store, "shared_default", sid, &user, "b1", None)
                 .await
                 .unwrap();
             let copy = store

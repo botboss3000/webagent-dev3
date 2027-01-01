@@ -161,16 +161,11 @@ impl<
     }
     /// The visibility `ability_controls` returns, for a caller that reads only the agent's
     /// ability settings (tool result deduplication): the mode and the ability state are not
-    /// read (statement reduction S2 item 6). The caller's access is still read as
-    /// `ability_controls` reads it, so an access error still fails the call where it did.
+    /// read (statement reduction S2 item 6), nor the caller's access: these settings say nothing
+    /// about it, and the checks before and after decide on it (#902).
     /// The capability decoration (`_capability_exposure`) is left out; no setting reads it.
     pub async fn ability_settings(&self, sid: &str) -> Result<Value> {
-        let settings = self.session_agent_abilities(sid).await?;
-        let agent = self.session_agent_id(sid).await?;
-        self.chat
-            .live_access(self.store.records(), self.caller(), sid, &agent)
-            .await?;
-        Ok(settings)
+        self.session_agent_abilities(sid).await
     }
     pub async fn ability_controls(&self, sid: &str) -> Result<(u64, Value, Value)> {
         self.ability_controls_for(sid, self.caller()).await

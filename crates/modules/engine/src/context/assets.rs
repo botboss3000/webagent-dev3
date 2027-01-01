@@ -267,6 +267,7 @@ impl<
         contributions: &[context_input::Contribution],
         call: context_input::CallIdentity,
         cancel: &CancellationToken,
+        context: Option<&crate::runtime::call_context::CallContext>,
     ) -> Result<Working> {
         let (sid, agent, requester) = self.asset_identity(run)?;
         let scoped = self.store.for_agent(&agent).await?;
@@ -276,13 +277,18 @@ impl<
             .await?
             .ok_or_else(|| anyhow::anyhow!("Context session missing"))?;
         let basis = webagent_context::assets::notes_basis(&session);
-        let (mut notes, updates) = Box::pin(self.native.main_notes(
-            self.store.records(),
-            &agent,
-            &sid,
-            &requester,
-            &basis,
-        ))
+        let (mut notes, updates) = Box::pin(
+            self.native.main_notes(
+                self.store.records(),
+                &agent,
+                &sid,
+                &requester,
+                &basis,
+                context
+                    .filter(|context| context.answers(&sid, &requester))
+                    .map(|context| &context.access),
+            ),
+        )
         .await?;
         // The session task list follows the notes, pinned at the same basis; its one-line
         // state joins this step's guidance message only.

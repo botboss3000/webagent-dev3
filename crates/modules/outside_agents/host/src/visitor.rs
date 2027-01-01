@@ -78,6 +78,28 @@ pub(crate) fn cookie(headers: &HeaderMap) -> Option<&str> {
         .filter(|secret| secret.len() == 64 && secret.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
+/// Lets a test change records between the two looks at the owner's account ([`Door::guests`]).
+#[cfg(test)]
+pub(crate) mod between_looks {
+    use std::{cell::RefCell, collections::VecDeque, future::Future, pin::Pin};
+
+    pub(crate) type Change = Pin<Box<dyn Future<Output = ()> + Send>>;
+    tokio::task_local! {
+        /// One change for each round, in order.
+        pub(crate) static CHANGES: RefCell<VecDeque<Change>>;
+    }
+
+    pub(super) async fn change() {
+        let next = CHANGES
+            .try_with(|changes| changes.borrow_mut().pop_front())
+            .ok()
+            .flatten();
+        if let Some(change) = next {
+            change.await;
+        }
+    }
+}
+
 /// Whether somebody without an account may connect to `agent` by `way` now. Whether outside
 /// agents are on in the whole app is asked elsewhere.
 pub async fn visitors_allowed(app: &App, agent: &str, way: Way) -> Result<bool> {
@@ -106,6 +128,8 @@ impl Door<'_> {
             };
             let stored = access.look_at_accounts(&owner, None, &mut looks).await?;
             let target = guest_target_of(self.store, days, agent, true).await?;
+            #[cfg(test)]
+            between_looks::change().await;
             if !access
                 .accounts_unchanged(&stored, &owner, None, &mut looks)
                 .await?
