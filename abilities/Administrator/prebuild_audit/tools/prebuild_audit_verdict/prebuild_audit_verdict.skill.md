@@ -18,7 +18,8 @@ Call `prebuild_audit_verdict` with:
   A finding that is not met may add `cause` (unclear intent, missing guidance, missing
   or weak tool, model limitation, auditor false positive) and `area` (where it sits,
   such as docs or Builds page); the broker files one grouped audit-feedback Issue per
-  cause and area and adds later ones as occurrences.
+  cause and area and adds later ones as occurrences. Give both or neither: a pair that is incomplete or
+  not as described here is left out, and the verdict is still recorded.
   `docs` marks a fault in a docs page (`false page`, `false security page` or `incomplete`); its required change starts
   with the page (`In docs/x.md, …`). `existing: true` marks a fault that was there before the change; it
   needs the verdict `partly`, `not met` or `unclear` and a required change. Neither ever holds

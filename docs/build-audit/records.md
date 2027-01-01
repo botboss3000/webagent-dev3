@@ -240,8 +240,9 @@ per cause and area once 3 different audits found it (see "Tier log, feedback gro
 ## Feedback filing
 
 Each verdict finding may carry `cause` (one of `FEEDBACK_CAUSES`) and `area` (1-120
-characters); the verdict tool (`prebuild_audit_verdict`) and
-the broker check them. After recording a verdict the broker groups every finding with a
+characters). They are only labels for these groups: the verdict tool (`prebuild_audit_verdict`) leaves
+out a pair that is incomplete or unusable and still passes the verdict on. The broker refuses such a pair, which
+can reach it only from an agent outside the app (`record_outside`). After recording a verdict the broker groups every finding with a
 cause that is not `met` (`record_verdict_feedback`). `pending` returns the feedback still
 to file (`pending_feedback`): one `submit` per unlinked record, from its first
 occurrence, and one `occurrence` per later occurrence once the record has its Issue;

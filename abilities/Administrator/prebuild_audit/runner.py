@@ -98,11 +98,8 @@ def _findings(items, ids):
                 raise Invalid("finding confidence must be one of: " + ", ".join(CONFIDENCE))
             row["confidence"] = confidence
         cause, area = item.get("cause"), item.get("area")
-        if cause is not None or area is not None:
-            if cause not in FEEDBACK_CAUSES:
-                raise Invalid("finding cause must be one of: " + ", ".join(FEEDBACK_CAUSES))
-            if not isinstance(area, str) or not area.strip() or len(area.strip()) > 120:
-                raise Invalid("a finding with a cause needs an area of 1-120 characters")
+        # Labels for the feedback statistics only: an incomplete or unusable pair is left out, never a refused verdict.
+        if cause in FEEDBACK_CAUSES and isinstance(area, str) and 1 <= len(area.strip()) <= 120:
             row["cause"], row["area"] = cause, area.strip()
         docs, existing = item.get("docs"), item.get("existing")
         if docs is not None:
