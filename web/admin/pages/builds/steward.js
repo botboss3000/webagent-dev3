@@ -19,6 +19,7 @@ export const RULE_LABELS = {
   uncertain_hold: 'Release to settle',
   check_dropped: 'Check dropped by a restart',
   helper_outdated: 'Host helper out of date',
+  app_offline: 'App cut off from the internet',
   install_uncommitted: 'Broker install not released',
   audit_paused: 'Build auditors paused',
   late_audit_fault: 'Fault found after release',
