@@ -1308,6 +1308,26 @@
       "review_after": "2027-01-30",
       "tests": [],
       "errors": []
+    },
+    {
+      "id": "broker-test-no-temp-program",
+      "hint": "A broker test must not write a program to a temp folder and start it: the test container forbids that, though it works locally. Patch subprocess.Popen to run [\"sh\", \"-c\", script] instead. Run check python_test gate before the install.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "tests/test_build_*.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:ef794b41",
+        "job:35b6ec7c"
+      ],
+      "state": "active",
+      "approved_by": "API messaging callback",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
