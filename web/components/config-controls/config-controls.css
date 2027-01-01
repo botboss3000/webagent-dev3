@@ -102,18 +102,14 @@ body.light-mode .ac-input.ctl-state[data-tone="request"] { --state: #ea580c; }
 .ctl-slider-unit { position: absolute; top: 0; right: 9px; bottom: 0; display: flex; align-items: center; color: var(--fg-3); font-size: 12px; pointer-events: none; }
 
 /* ── Segments: one choice of a few in one box; the picked one is lit ── */
-.ctl-segments { display: inline-flex; box-sizing: border-box; gap: 2px; max-width: 100%; padding: 2px; border-radius: 6px; background: var(--field-bg, var(--bg-tint)); }
-.ctl-segment { min-width: 0; min-height: 28px; padding: 0 14px; border: 0; border-radius: 4px; background: none; color: var(--fg-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.ctl-segment[aria-checked="true"] { background: color-mix(in oklab, var(--fg-1) 12%, transparent); color: var(--fg-1); }
-.ctl-segment:focus-visible, .ctl-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ctl-segment:disabled { opacity: .5; cursor: default; }
+.ctl-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ── Chip: a word to press in a row of them; the picked one is lit ── */
 .ctl-chip { display: inline-flex; flex: none; align-items: center; min-height: var(--ctl-field-h); padding: 0 12px; border: 0; border-radius: 6px; background: var(--field-bg, var(--bg-tint)); color: var(--fg-1); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .ctl-chip:hover:not(:disabled) { background: color-mix(in oklab, var(--fg-1) 10%, var(--bg-tint)); }
 .ctl-chip[aria-checked="true"] { background: color-mix(in oklab, var(--fg-1) 18%, var(--bg-tint)); font-weight: 600; }
 .ctl-chip:disabled { opacity: .5; cursor: default; }
-@media (pointer: coarse) { .ctl-segment { min-height: 32px; } .ctl-chip { min-height: 36px; } }
+@media (pointer: coarse) { .ctl-chip { min-height: 36px; } }
 
 /* ── Ticks: small boxes in columns of one width ── */
 .ctl-ticks { display: inline-grid; flex: none; grid-auto-flow: column; grid-auto-columns: 30px; justify-items: center; align-items: center; }

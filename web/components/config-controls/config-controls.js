@@ -267,45 +267,6 @@ export function createSlider({label = '', value, min = 0, max = 100, step = 1, u
     setDisabled: off => { range.disabled = input.disabled = !!off; }};
 }
 
-/** One choice of a few, side by side in one box: options are {value, label, hint}. onChange(value).
- *  `buttons` maps each value to its button. */
-export function createSegments({label = '', options = [], value = '', disabled = false, onChange} = {}) {
-  const element = node('div', 'ctl-segments'), buttons = new Map();
-  element.setAttribute('role', 'radiogroup');
-  if (label) element.setAttribute('aria-label', label);
-  let current = value;
-  const setValue = next => {
-    current = next;
-    for (const [id, item] of buttons) {
-      item.setAttribute('aria-checked', String(id === next));
-      // One stop for Tab; the arrows go between them.
-      item.tabIndex = id === next || (!buttons.has(next) && id === options[0].value) ? 0 : -1;
-    }
-  };
-  const pick = next => { if (next === current) return; setValue(next); onChange?.(next); };
-  for (const option of options) {
-    const item = node('button', 'ctl-segment', option.label);
-    item.type = 'button';
-    item.disabled = disabled;
-    item.setAttribute('role', 'radio');
-    if (option.hint) item.title = option.hint;
-    item.addEventListener('click', event => { requestTouchVibration(event); pick(option.value); });
-    buttons.set(option.value, item);
-    element.append(item);
-  }
-  element.addEventListener('keydown', event => {
-    const move = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
-    if (!move) return;
-    event.preventDefault();
-    const ids = [...buttons.keys()], next = ids[(ids.indexOf(current) + move + ids.length) % ids.length];
-    buttons.get(next).focus();
-    pick(next);
-  });
-  setValue(value);
-  return {element, input: element, buttons, getValue: () => current, setValue,
-    setDisabled: off => { for (const item of buttons.values()) item.disabled = !!off; }};
-}
-
 /** A chip: one of a row of words to press. With `picked` true or false it is one choice of several (put the row in
  *  a role="radiogroup"); without, it does something, such as adding what it names. */
 export function createChip({label = '', hint = '', picked, disabled = false, onPress} = {}) {

@@ -24,6 +24,7 @@ import {diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, setAt} fro
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
 import {motion} from '../../../components/motion/motion.js';
 import {createShelf} from '../../../components/shelf/shelf.js';
+import {createSlideToggle} from '../../../components/slide-toggle/slide-toggle.js';
 import {AGENT_FILES, loadChatConfig} from '../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {draftFiles} from './appearance.js';
@@ -33,7 +34,7 @@ import {ART_FIELDS, PARTS, PROFILES, PROFILE_TITLES, parseList, partOf, partOpti
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, HEADER_KEPT, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
-import {createChip, createSegments, createTickHead, createTicks} from '../../../components/config-controls/config-controls.js';
+import {createChip, createTickHead, createTicks} from '../../../components/config-controls/config-controls.js';
 import {createActionRow, createConfigGroup, createConfigList, createControlRow, createOrderRow, createRowHeading, createSelectRow, createToggleRow, createValuesRow} from '../../../components/config-rows/config-rows.js';
 import {settingInput} from './setting-input.js';
 import {drawScreen} from './designer-screens.js';
@@ -480,15 +481,11 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
 
   // ---- the sample chat
   const toolbar = node('div', 'cd-toolbar');
-  const views = node('div', 'cd-views');
-  views.setAttribute('role', 'radiogroup');
-  views.setAttribute('aria-label', 'Layout');
-  const viewButtons = VIEWS.map(([id, label]) => {
-    const item = button(label, () => { view = id; paintViews(); popover.close(); if (screen) pendingPick = {part: screen, sub: ''}; schedulePreview(0); }, 'cd-view');
-    item.dataset.view = id;
-    item.setAttribute('role', 'radio');
-    return item;
-  });
+  const layouts = createSlideToggle({label: 'Layout', options: VIEWS.map(([value, label]) => ({value, label})), value: view, round: true,
+    onChange: id => { view = id; paintViews(); popover.close(); if (screen) pendingPick = {part: screen, sub: ''}; schedulePreview(60); }}); // the mark is on its way first
+  const views = layouts.element;
+  views.classList.add('cd-views');
+  for (const [id, item] of layouts.buttons) { item.classList.add('cd-view'); item.dataset.view = id; }
   // What the chat opens over itself, shown open in the sample while its box is ticked: one at a time.
   let screen = '';
   const screenTicks = SCREENS.map(([id, label]) => {
@@ -547,14 +544,16 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     return element ? {part: screen, sub: '', element} : {part: '', sub: '', element: null};
   };
   const paintViews = () => {
-    for (const item of viewButtons) item.setAttribute('aria-checked', String(item.dataset.view === view));
+    layouts.setValue(view);
     canvas.dataset.view = view;
   };
-  views.append(...viewButtons);
   // A drop-down of the parts: picking one brings it into view, lights it and opens its options,
   // as a press on it in the sample would.
   const partLabel = (part, sub) => PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
-  const pickers = createConfigList(toolbar, {label: 'Template, controls and component'});
+  const pickerStack = node('div', 'grid grid-one'), pickerCard = node('section', 'card cd-pickers');
+  pickerStack.append(pickerCard);
+  toolbar.append(pickerStack);
+  const pickers = createConfigList(pickerCard, {label: 'Template, controls and component'});
   // The whole-chat templates (the ones Identity → Profile offers): one pick replaces the draft.
   const templateChoices = () => [{id: 'default', name: `${brand.name} default`, overlay: {}}, ...chatTemplates];
   const templatePicker = createSelectRow(pickers, {title: 'Start with template'}).control;
@@ -1948,6 +1947,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     function fit() { if (!sheet() && !panel.hidden) place(); }
     function place() {
       panel.classList.toggle('is-sheet', sheet());
+      panel.classList.toggle('card', !sheet());
       if (sheet()) {
         // The save pill floats over the sheet's foot; the last options scroll clear of it. Closed, it
         // stands on the heading's line in what the whole heading leaves: 16 px before it and 28 after it.
@@ -2115,7 +2115,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       return scroll;
     }
     function modeSwitch(bar) {
-      const {element, buttons} = createSegments({label: 'Change the ' + bar + '’s design or content', value: api.mode,
+      const {element, buttons} = createSlideToggle({label: 'Change the ' + bar + '’s design or content', value: api.mode, keep: 'designer mode',
         options: [{value: 'design', label: 'Design'}, {value: 'content', label: 'Content'}],
         onChange: id => {
           api.mode = id;
@@ -2312,7 +2312,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const scroll = node('div', 'cd-pop-body cd-layout-body');
       const {component, stage, tree, cells} = layoutNow();
       if (component === 'composer') {
-        const {element: stages, buttons} = createSegments({label: 'Stage', value: stage,
+        const {element: stages, buttons} = createSlideToggle({label: 'Stage', value: stage, keep: 'designer stage',
           options: STAGES.map(([id, label]) => ({value: id, label, hint: STAGE_HINTS[id]})),
           onChange: id => { api.layout = {...api.layout, stage: id, control: ''}; api.refresh(); }});
         for (const [id, item] of buttons) item.dataset.stage = id;

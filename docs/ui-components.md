@@ -135,7 +135,8 @@ reports the plain number (`config-controls/number-text.js`). Never draw arrows o
 The setting rows' other parts, all with the fields' soft fill, 6px corners and no border (`config-controls.js`,
 `config-rows.js`); the Chat Designer's panel is made of them:
 - `createSlider`: a slider with its number and unit in a small field, for a value that is easier to slide.
-- `createSegments`: one of two or three choices side by side. `createChip`: a word to press in a row of them.
+- `createSlideToggle` (`web/components/slide-toggle/slide-toggle.js`): one of two or three choices side by side, with a
+  mark that slides to the chosen one; `round` is the pill. `createChip`: a word to press in a row of them.
 - `createTicks` and `createTickHead`: small boxes in columns, with letters over them.
 - `createColourField` (`colour-picker.js`): a field that shows a colour and opens the picker.
 - `createConfigGroup`: rows that open in place. `createRowHeading`: a small heading between rows.

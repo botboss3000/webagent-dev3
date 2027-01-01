@@ -324,7 +324,7 @@ export const components = [
   {
     id: 'config-controls',
     title: 'Config controls',
-    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper, slider, segments, chips, ticks and choice cards. Config rows wrap them.',
+    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper, slider, chips, ticks and choice cards. Config rows wrap them.',
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
     group: 'block',
@@ -471,6 +471,15 @@ export const components = [
     css: 'skeleton/skeleton.css',
     group: 'block',
     classes: ['sk-shimmer'],
+  },
+  {
+    id: 'slide-toggle',
+    title: 'Slide toggle',
+    summary: 'One choice of two or three, side by side in one box, with a mark that slides to the chosen one. The Chat Designer\'s Desktop, Phone and Widget is one.',
+    css: 'slide-toggle/slide-toggle.css',
+    js: 'slide-toggle/slide-toggle.js',
+    group: 'block',
+    options: 'The setting rows\' square look, or a round pill',
   },
   {
     id: 'subpage-list',

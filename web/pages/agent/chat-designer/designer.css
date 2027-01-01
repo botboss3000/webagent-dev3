@@ -28,6 +28,9 @@
 
 /* The sample chat. */
 .cd-toolbar { display: grid; gap: 10px; }
+/* What the sample starts from: the rows are the card, edge to edge. */
+.card.cd-pickers { padding: 0; overflow: clip; }
+.cd-pickers > .cfr-list { border: 0; border-radius: 0; background: none; }
 /* The layouts and what opens over the sample, always on one row. */
 .cd-tops { display: flex; align-items: center; justify-content: center; container: cd-tops / inline-size; }
 .cd-screen-ticks { display: flex; flex: none; gap: 14px; margin-left: 16px; }
@@ -43,27 +46,25 @@
 .cd-screen-held { position: relative; z-index: 2; }
 .cd-screen .cd-screen-menu { top: calc(100% - 10px); left: min(40px, calc(100% - 220px)); width: 220px; max-height: none; }
 .cd-screen-empty { margin: 0; padding: 12px; }
-.cd-views { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
-.cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
-  border-radius: var(--r-pill); cursor: pointer; }
+.cd-views { flex: none; }
 /* On a phone each box's name takes two short lines, so all five still fit beside each other. */
 @container cd-tops (max-width: 450px) {
-  .cd-view { padding-inline: 7px; }
+  .cd-views { --toggle-pad: 7px; }
   .cd-screen-ticks { gap: 8px; margin-left: 8px; }
   .cd-screen-tick { gap: 4px; }
   .cd-screen-tick input { width: 14px; height: 14px; }
   .cd-screen-tick span { width: min-content; white-space: normal; }
 }
 @container cd-tops (min-width: 346px) and (max-width: 450px) {
-  .cd-view { padding-inline: 8px; }
+  .cd-views { --toggle-pad: 8px; }
   .cd-screen-ticks { gap: 12px; margin-left: 14px; }
 }
 @container cd-tops (max-width: 325px) {
-  .cd-view { padding-inline: 5px; }
-  .cd-view, .cd-screen-tick { font-size: 11px; }
+  .cd-views { --toggle-pad: 5px; }
+  .cd-views { --toggle-size: 11px; }
+  .cd-screen-tick { font-size: 11px; }
   .cd-screen-ticks { gap: 4px; margin-left: 4px; }
 }
-.cd-view[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
 /* The sample sits on the page as it is: no card, frame or corners of its own, so every corner and
    edge in view is the chat design's. The widget's window is the design's too (its radius is set
    from chat-widget.json when the sample draws). */
@@ -147,8 +148,8 @@
 /* The pop-up beside the click; a sheet from the bottom on a phone. */
 .cd-pop { position: fixed; z-index: 9940; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
   flex-direction: column; color: var(--fg-1); }
-/* Beside the sample; the sheet wears the shared shelf's own look (shelf.css), as the chat's options do. */
-.cd-pop:not(.is-sheet) { background: var(--bg-elev); border: var(--border-width) solid var(--border-strong); border-radius: var(--r-lg); }
+/* Beside the sample it is a card (card.css); the sheet wears the shared shelf's own look (shelf.css), as the chat's options do. */
+.card.cd-pop { padding: 0; }
 .cd-pop[hidden] { display: none; }
 .cd-pop-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 6px; }
 .cd-pop-titles { flex: 1; min-width: 0; }
@@ -296,7 +297,7 @@ span.cd-ask-summary { display: inline-flex; align-items: center; max-width: 100%
 
 
 /* Beside the sample the options are a column; on a phone, a sheet. */
-.cd-pop:not(.is-sheet) { position: sticky; top: 12px; z-index: 1; width: auto; box-shadow: none; }
+.cd-pop:not(.is-sheet) { position: sticky; top: 12px; z-index: 1; width: auto; }
 .cd-pop .cd-pop-head { align-items: center; padding: 10px 12px 8px 16px; }
 /* Its line starts under the handle's bar, in the handle's strip. */
 .cd-pop.is-sheet .cd-pop-head { min-height: 40px; margin-top: -6px; padding-block: 0; }

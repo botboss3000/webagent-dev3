@@ -501,7 +501,7 @@ const SPECIMENS = {
       <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
     </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
-  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createSlider, createSegments, createChip, createTicks, createChoiceCards }) => withChoices(body, [
+  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createSlider, createChip, createTicks, createChoiceCards }) => withChoices(body, [
     { key: 'disabled', label: 'Switched off' },
   ], (stage, { disabled }) => {
     const row = node('div', 'g-row');
@@ -512,7 +512,6 @@ const SPECIMENS = {
       ...[['Off', 'off'], ['On request', 'request'], ['Loaded', 'loaded']].map((shown) => { const state = createStateField({ disabled }); state.show(...shown); return state.element; }),
       createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100, disabled }).element,
       createSlider({ label: 'Slider', value: 40, unit: '%', disabled }).element,
-      createSegments({ label: 'Segments', options: [{ value: 'design', label: 'Design' }, { value: 'content', label: 'Content' }], value: 'design', disabled }).element,
       createChip({ label: 'Picked chip', picked: true, disabled }).element, createChip({ label: '+ Chip', disabled }).element,
       createTicks({ label: 'Ticks', options: [{ value: 'a', label: 'First', checked: true, disabled }, { value: 'b', label: 'Second', disabled }] }).element,
     );
@@ -520,6 +519,16 @@ const SPECIMENS = {
     more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone"><code class="ac-input ac-input-text">https://example.com/a-text-to-copy</code>';
     for (const field of more.children) field.disabled = disabled;
     stage.append(row, createChoiceCards({ label: 'Choice', disabled, options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element, more);
+  })),
+  'slide-toggle': (body) => live(body, '../../../components/slide-toggle/slide-toggle.js', ({ createSlideToggle }) => withChoices(body, [
+    { key: 'disabled', label: 'Switched off' },
+  ], (stage, { disabled }) => {
+    const row = node('div', 'g-row');
+    row.append(
+      createSlideToggle({ label: 'Pill', round: true, options: [{ value: 'desktop', label: 'Desktop' }, { value: 'phone', label: 'Phone' }, { value: 'widget', label: 'Widget' }], value: 'desktop', disabled }).element,
+      createSlideToggle({ label: 'In a setting', options: [{ value: 'design', label: 'Design' }, { value: 'content', label: 'Content' }], value: 'design', disabled }).element,
+    );
+    stage.append(row);
   })),
   // The picker on its own, and as a colour field opens it.
   'colour-picker': (body) => live(body, '../../../components/colour-picker/colour-picker.js', ({ createColourPicker, openColourPicker, createColourField: field }) => {

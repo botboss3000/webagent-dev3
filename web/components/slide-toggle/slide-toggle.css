@@ -1,0 +1,18 @@
+/* Slide toggle (slide-toggle.js): two or more choices side by side in one box, with a mark that slides to the
+   chosen one. It wears the setting rows' field look; `is-round` is the pill with a raised mark. A page that is
+   short of room sets --toggle-pad (each choice's side padding) and --toggle-size (its text). */
+.slide-toggle { position: relative; isolation: isolate; display: inline-flex; box-sizing: border-box; gap: 2px; max-width: 100%; padding: 2px;
+  border-radius: 6px; background: var(--field-bg, var(--bg-tint)); }
+.slide-toggle-mark { position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 0; border-radius: 4px; background: color-mix(in oklab, var(--fg-1) 12%, transparent);
+  pointer-events: none; }
+.slide-toggle.is-sliding > .slide-toggle-mark { transition: transform .34s cubic-bezier(.22, 1, .36, 1), width .34s cubic-bezier(.22, 1, .36, 1); }
+.slide-toggle > button { min-width: 0; min-height: 28px; margin: 0; padding: 0 var(--toggle-pad, 14px); border: 0; border-radius: 4px; background: none; color: var(--fg-2);
+  font: inherit; font-size: var(--toggle-size, 13px); font-weight: 600; cursor: pointer; transition: color .2s ease; -webkit-tap-highlight-color: transparent; }
+.slide-toggle > button[aria-checked="true"] { color: var(--fg-1); }
+.slide-toggle > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.slide-toggle > button:disabled { opacity: .5; cursor: default; }
+.slide-toggle.is-round, .slide-toggle.is-round > * { border-radius: var(--r-pill); }
+.slide-toggle.is-round > button { min-height: 0; padding: 5px var(--toggle-pad, 12px); font-size: var(--toggle-size, 12px); }
+.slide-toggle.is-round > .slide-toggle-mark { background: var(--bg-elev); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
+@media (pointer: coarse) { .slide-toggle:not(.is-round) > button { min-height: 32px; } }
+@media (prefers-reduced-motion: reduce) { .slide-toggle > * { transition: none !important; } }
