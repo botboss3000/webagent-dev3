@@ -1,7 +1,7 @@
 {
   "display_name": "SQL Databases",
   "kind": "ability",
-  "description": "Connect read-only business databases so the agent can inspect approved schemas, answer questions with live SQL, and recall relevant records before a turn.",
+  "description": "Answer questions from your business databases, read only.",
   "tools": [
     "sql_list_connections",
     "sql_describe",

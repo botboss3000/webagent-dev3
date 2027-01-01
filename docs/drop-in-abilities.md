@@ -107,6 +107,12 @@ tool an ability lists has a `<tool>.tool.json`; a tool not built yet keeps a ske
 `parameters`, no handler) so its access is declared.
 Abilities not yet moved keep the manifest `tools` list and flat `tools/<tool>.skill.md`.
 
+## Texts people read
+
+A setting's `hint` in `config.settings`, and the ability's `migration_note`, are at most two short sentences; an
+option's `label` is a few words. A pending ability's `description` and that of one without a skill follow the same
+rule. The `description` of an ability with a skill is different: `list_skills` searches it, so write it for the agent.
+
 ## Skill modes
 
 Tools and skills have one of four modes: `core` (always in the prompt, locked; set only by

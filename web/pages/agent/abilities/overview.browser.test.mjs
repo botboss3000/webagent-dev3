@@ -551,7 +551,7 @@ test("a tool row opens its skill, parameters and definition under it", async () 
         raw: band()?.querySelector('.ab-raw-definition')?.textContent || '',
         editable: band()?.querySelector('.rte-doc')?.isContentEditable,
         expanded: link.getAttribute('aria-expanded')};
-      link.querySelector('.ac-tool-description').click();
+      link.querySelector('.list-hint').click();
       return {...opened, shell, after: document.querySelectorAll('.ab-row-band:not([hidden]):not(.ab-prompt-form)').length};
     });
     assert.equal(result.shell, true, 'the ability page is pushed under the group page');
@@ -559,7 +559,7 @@ test("a tool row opens its skill, parameters and definition under it", async () 
     assert.equal(result.text, 'Use the weather tool for forecasts.');
     assert.match(result.params, /city[\s\S]*string · required[\s\S]*City name/);
     assert.equal(JSON.parse(result.raw).name, 'get_weather', 'the definition sent to the model is shown as JSON');
-    assert.equal(result.editable, false, 'a read view: tool skills are edited on the Ability configuration page');
+    assert.equal(result.editable, false, 'a read view: tool skills are edited on the Ability Configuration page');
     assert.equal(result.expanded, 'true');
     assert.equal(result.after, 0, 'a second click anywhere on the row closes it');
   } finally {

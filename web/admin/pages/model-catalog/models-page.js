@@ -6,7 +6,7 @@ import { providerPresets, requireUsable } from '../../../components/models/provi
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
-import { createRowCompaction } from '../../../pages/agent/agent-models/compaction.js';
+import { createCatalogLimits } from '../../../pages/agent/agent-models/compaction.js';
 import { createCatalogBilling } from './billing.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
@@ -44,7 +44,7 @@ export async function mountAppModels(host) {
   const path='/admin/models/catalog';
   // Each model's limits as the server works them out (window, output maximum, defaults), by entry id.
   let limitViews={};
-  const rowCompaction=createRowCompaction({view:()=>({models:limitViews})},{catalog:true});
+  const rowCompaction=createCatalogLimits({view:()=>({models:limitViews})});
   function error(e) {if(live()&&e.name!=='AbortError')status.textContent=e.message;}
   const bridge=row=>String(row.provider||'').endsWith('_bridge');
   function rows(entries) {return Object.values(entries).map(e=>({entry_id:e.id,provider:e.transport,model:e.upstream_model,display_name:e.display_name,

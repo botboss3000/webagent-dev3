@@ -133,7 +133,7 @@ try{
   assert.equal(sent.at(-1)[1].answer_needed,true);assert.equal(await fits(page),true);await shot(page,'team-talk-'+size);
   await page.getByRole('button',{name:'Close conversation'}).click();await page.getByRole('button',{name:'Close, no more answers'}).click();
   await page.getByText('takes no more answers').waitFor();assert.deepEqual(sent.at(-1),['/admin/messages/c1/close',{replies:false}]);
-  await page.evaluate(()=>{location.hash='#/admin/messages/to/u1';});await page.getByText('New message to Maria Holm').waitFor();
+  await page.evaluate(()=>{location.hash='#/admin/messages/to/u1';});await page.getByText('New Message To Maria Holm').waitFor();
   await page.getByLabel('Subject').fill('Hello');await page.getByLabel('Your message').fill('Welcome');await page.getByRole('button',{name:'Send'}).click();
   await page.waitForFunction(()=>location.hash==='#/admin/messages/c4');assert.equal(sent.find(([p])=>p==='/admin/messages')[1].user_id,'u1');
 

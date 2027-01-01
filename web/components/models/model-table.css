@@ -717,9 +717,36 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
   font-variant-numeric: tabular-nums;
 }
 .ac-saved-col.ac-saved-th { color: var(--fg-3); font-size: 10px; font-weight: 700; }
-.ac-saved-col[data-col="provider"] { text-align: left; }
 
-/* MODEL-ROW-MENU: the More menu's effort slider and its Remove / Delete actions. */
+/* Words start at the left; numbers, dates and the usual short values end at the right. */
+.ac-saved-col:is([data-col="provider"], [data-col="model"], [data-col="runs_on"], [data-col="abilities"], [data-col="price"], [data-col="warm"]) { text-align: left; }
+.ac-saved-col:is([data-col="new_agents"], [data-col="resume"], [data-col="leave"], [data-col="delete"]) { text-align: center; }
+/* What a cell changes (model-columns.js): its value underlined, as in config text, and a target as tall as the row. */
+.mt-cell-button {
+  appearance: none; max-width: 100%; min-height: 32px; margin: 0; padding: 0 2px; border: 0; border-radius: 6px; overflow: hidden;
+  background: none; color: inherit; font: inherit; font-variant-numeric: inherit; text-align: inherit; text-overflow: ellipsis; white-space: nowrap;
+  text-decoration: underline dashed var(--fg-3); text-underline-offset: 3px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.mt-cell-button:is(:hover, [aria-expanded="true"]):not(:disabled) { color: var(--accent); text-decoration-style: solid; }
+.mt-cell-button:disabled { text-decoration: none; cursor: default; }
+.mt-cell-icon {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--fg-3); vertical-align: middle; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.mt-cell-icon:hover:not(:disabled) { background: var(--bg-tint); color: var(--fg-1); }
+.mt-cell-icon.is-danger:hover:not(:disabled), .mt-cell-icon:is(.warning, .deleting) { color: var(--danger); }
+.ac-saved-col > .ac-model-default-check { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--accent); cursor: pointer; }
+:is(.mt-cell-button, .mt-cell-icon, .mt-usage-focus, .mt-rename, .ac-saved-col > .ac-model-default-check):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The field a value turns into. A number's is wider than its column, so that a whole one shows. */
+.ac-saved-col.is-editing { position: relative; z-index: 2; overflow: visible; }
+.mt-cell-field.ac-input { box-sizing: border-box; min-height: 0; height: 30px; padding: 2px 8px; font-size: 14px; }
+.mt-cell-field.is-number { position: absolute; top: 50%; right: 0; width: max(100%, 148px); text-align: right; transform: translateY(-50%); }
+.mt-rename { cursor: text; }
+.mt-rename .mt-cell-field { flex: 1 1 auto; min-width: 0; width: 100%; }
+@media (hover: hover) { .mt-rename:hover .ac-saved-model-text { text-decoration: underline dashed var(--fg-3); text-underline-offset: 3px; } }
+.mt-usage-focus { border-radius: 6px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.mt-usage-focus[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+.mt-cell-pop { padding: 8px 10px; }
 .ac-pm-effort { padding: 2px 0; }
 /* ADD-TOGGLE: "Add a model" / "Hide new model panel" at the left of the table's footer. */
 .mt-add-toggle {

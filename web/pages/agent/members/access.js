@@ -1,18 +1,29 @@
-// The Access card: who can use this agent (Registered or Visitors), the shared link of the app and
-// its address. Edits go into the page's draft; the returned function shows the draft on the rows.
+// The Access & Limits card: who can use this agent (Registered or Visitors), the shared link of the app
+// and its address, then how many people it serves and its levels with their limits (levels.js). Edits go
+// into the page's draft; the returned function shows the draft on the rows.
 import {brand} from '../../../shared-assets/brand/brand.js';
 import {createActionRow, createConfigList, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {besideOpenRows} from '../../shared/settings-look/open-rows.js';
 import {agentChatPath} from '../../../shell/agent-address.js';
 import {recordCard} from '../../shared/settings-look/records.js';
+import {createLevelRows} from './levels.js';
 import {mark} from './parts.js';
 
 const WHO = [['registered', 'Registered'], ['visitors', 'Visitors']];
 
-export function createAccessCard(stack, {agentId, agent, draft}) {
-  const {card, say} = recordCard(stack, 'Access');
+export function createAccessCard(stack, context) {
+  const {card, say} = recordCard(stack, 'Access & Limits');
+  const list = createConfigList(card, {label: 'Access & Limits'});
+  list.classList.add('mode-list');
   // The server keeps a private agent private whatever is stored, so there is no choice to offer.
-  if (agent().private) { say('This agent is private: only people added below can use it.'); return () => {}; }
-  const list = createConfigList(card, {label: 'Access'});
+  const hint = context.agent().private ? 'This agent is private: only people added below can use it.' : '';
+  say(hint);
+  const showAccess = hint ? () => {} : createAccessRows(list, context);
+  const showLevels = createLevelRows(list, context, (text, bad) => say(text || hint, bad));
+  return () => { showAccess(); showLevels(); };
+}
+
+function createAccessRows(list, {agentId, agent, draft}) {
   const disabled = !agent().can_manage;
   const saved = key => agent().member_access[key] === true;
   const now = key => draft.value('access/' + key, saved(key));
@@ -28,6 +39,7 @@ export function createAccessCard(stack, {agentId, agent, draft}) {
     setTimeout(() => { copy.buttons[0].textContent = 'Copy link'; }, 1500);
   }}]});
   copy.row.classList.add('member-link');
+  for (const row of [who, link, copy]) besideOpenRows(row);
   const hint = (row, text) => { row.row.querySelector('.list-hint').textContent = text; };
   return function show() {
     const visitors = now('visitor_access');

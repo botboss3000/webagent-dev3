@@ -1,9 +1,10 @@
 'use strict';
-// The Review incoming messages card on Modes and Models (moved from Identity): models check a
+// The Review incoming messages card on Modes & Models (moved from Identity): models check a
 // visitor's message before the agent gets it (`manager_incoming_message`, docs/message-review.md).
 // The switch, prompt, options and limits wait in the page's save pill; the two review models are
 // part of the shared model draft (`roster.roles.review_decision` and `roster.roles.manager`).
 import {createActionRow, createConfigList, createLongTextRow, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {numberText} from '../../../components/config-controls/number-text.js';
 import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {NONE, saveSlot, slotOptions} from './pickers.js';
 import {besideOpenRows, createOpenRow} from '../../shared/settings-look/open-rows.js';
@@ -11,11 +12,11 @@ import {saveIdentity} from './identity-save.js';
 
 // Role key, title, hint, the capability a model needs, the words for choosing none.
 const MODELS = [
-  ['review_decision', 'Decision model', 'Asked first, and fast. The text model decides when it is unsure or fails.', 'decision', 'None (text model only)'],
-  ['manager', 'Text model', 'Decides when the decision model doesn’t, and always on messages with pictures, for which it must see images.', 'text'],
+  ['review_decision', 'Decision model', 'Asked first, and fast. The text model decides when it is unsure or fails.', 'decision', 'Text model only'],
+  ['manager', 'Text model', 'Decides when the decision model doesn’t, and on messages with pictures. It must see images.', 'text'],
 ];
 const SWITCHES = [
-  ['review_staff', 'Also review staff', 'The owner and the members added by hand, who skip review otherwise. People who only have an app login are always reviewed.'],
+  ['review_staff', 'Also review staff', 'Owner and added members, who otherwise skip review. People with only an app login are always reviewed.'],
   ['allow_unreviewed', 'Let messages through when no review model answers', 'After an outage, a usage limit or a time-out. Off: the visitor can try again.'],
 ];
 const ATTACHMENTS = [['review', 'Review them'], ['refuse', 'Refuse them'], ['allow', 'Allow without review']];
@@ -37,16 +38,16 @@ const LIMITS = [
 ];
 // What review covers, as the server reviews it.
 const REVIEWED = [
-  ['Messages', 'typed, dictated, sent while the agent works or from the website widget, events of the widget’s page, and what another agent sends.'],
-  ['Forms and panels', 'the answers a person gives in the agent’s forms, and what the buttons of a page in Artifacts send.'],
-  ['Pictures and files', 'as chosen under “Pictures and long files”. Of audio, video and scans only the name and type are checked.'],
-  ['Tasks and plans', 'new words in the Tasks panel, also when they change the steps of a saved plan.'],
-  ['Main Notes and memories', 'entries a person writes or approves, and memories they save. Main Notes of people who manage the agent are never reviewed, also when staff are.'],
-  ['Automations', 'the instructions and other words of an automation they save.'],
-  ['Outside agents and webhooks', 'what a person’s outside agent sends or saves here, and webhook events when the agent reads them.'],
-  ['Small texts', 'chat titles, the focus of /compact, the note sent with a problem report, and a result typed for an interrupted action.'],
+  ['Messages', 'typed or dictated, from the website widget, and from other agents.'],
+  ['Forms and panels', 'form answers, and what buttons on pages in Artifacts send.'],
+  ['Pictures and files', 'as chosen under “Pictures and long files”. For audio, video and scans, only the name and type.'],
+  ['Tasks and plans', 'new words in the Tasks panel and in saved plans.'],
+  ['Main Notes and memories', 'what a person writes, approves or saves. Never the Main Notes of people who manage the agent.'],
+  ['Automations', 'the words of an automation they save.'],
+  ['Outside agents and webhooks', 'what they send or save here, when the agent reads it.'],
+  ['Small texts', 'chat titles, the focus of /compact, problem report notes and typed action results.'],
 ];
-const NOT_REVIEWED = 'Not reviewed: approving, rejecting, stopping or deleting something, because it carries no words; people’s names, which the agent does not see; and the People panel, which the agent never reads. Other artifacts, such as pages and scripts, have no text a person can edit.';
+const NOT_REVIEWED = 'Not reviewed: approving, stopping or deleting something, people’s names, and the People panel.';
 const paragraph = (text = '') => Object.assign(document.createElement('p'), {className: 'ac-hint', textContent: text});
 
 /** Draws the card into `host`; null when the identity has no message review. Returns the save
@@ -68,11 +69,11 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
   const edit = (change) => { Object.assign(now, change); refresh(); changed(); };
   // Text fields report every edit at once; the save pill keeps them until Save.
   const live = (key) => ({register() {}, set: (_, next, first) => { if (!first) { now[key] = next; paint(); changed(); } }});
-  const list = createConfigList(host, {label: 'Review incoming messages'});
+  const list = createConfigList(host, {label: 'Review Incoming Messages'});
   list.classList.add('mode-list');
   const beside = (make, options) => besideOpenRows(make(list, {draft: true, disabled, ...options}));
   const rows = {};
-  rows.enabled = beside(createToggleRow, {title: 'Review incoming messages', hint: 'Models check a visitor’s message before the agent gets it.',
+  rows.enabled = beside(createToggleRow, {title: 'Review Incoming Messages', hint: 'Models check a visitor’s message before the agent gets it.',
     onSave: async (on) => {
       edit({enabled: on});
       // Review needs a prompt: open it to be written.
@@ -102,7 +103,7 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
   });
   for (const [key, title, hint] of SWITCHES) rows[key] = beside(createToggleRow, {title, hint, onSave: async (on) => edit({[key]: on})});
   rows.attachments = beside(createSelectRow, {title: 'Pictures and long files', options: ATTACHMENTS, value: now.attachments,
-    hint: 'Long: over about 16,000 characters. Of a reviewed long file the agent reads only the checked start. Without review they reach it whole.',
+    hint: 'Long is over about 16,000 characters; a reviewed one is cut to the checked start. Unreviewed files reach the agent whole.',
     onSave: async (value) => edit({attachments: value})});
   rows.rejection = beside(createTextRow, {title: 'Reply to a refused message', hint: 'What the visitor reads. Empty uses the standard text.', value: now.rejection, maxLength: 500,
     placeholder: 'Not sent: this is outside the topics this assistant can help with.', key: 'rejection', form: live('rejection')});
@@ -110,18 +111,18 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
 
   const limitRows = new Map();
   const refused = (row) => row.control.getAttribute('aria-invalid') === 'true';
-  const wrongNumber = (row) => 'Enter a whole number from ' + row.control.min + ' to ' + row.control.max + '.';
+  const wrongNumber = (key) => 'Enter a whole number from ' + numberText(LIMITS.find(([id]) => id === key)[2]) + ' to ' + numberText(most[key]) + '.';
   const limits = defaults && most ? createOpenRow(list, {id: 'review-limits', title: 'Limits', hint: 'Length, pictures, reviews a day and how sure the decision model must be.',
     build: (body) => {
-      body.append(paragraph('Each review asks a model at your cost. How many messages a person may send a day is set per member level in the agent’s access settings.'));
+      body.append(paragraph('Each review asks a model at your cost. Messages per person a day are set under Access & Limits.'));
       const inner = createConfigList(body, {plain: true});
       for (const [key, title, min, unit, hint] of LIMITS) {
         const row = createNumberRow(inner, {title, min, max: most[key], unit, disabled, draft: true, hover: false, value: limitOf(now, key),
-          hint: (hint ? hint + ' ' : '') + 'Default ' + defaults[key] + ', at most ' + most[key] + '.',
+          hint: (hint ? hint + ' ' : '') + 'Default ' + numberText(defaults[key]) + ', at most ' + numberText(most[key]) + '.',
           onSave: async (value) => { setLimit(now.limits, key, value); refresh(); changed(); }});
         // A number out of range stays in its field, said under it, and stops Save.
         row.control.addEventListener('change', () => {
-          row.row.querySelector('.cfr-error').textContent = refused(row) ? wrongNumber(row) : '';
+          row.row.querySelector('.cfr-error').textContent = refused(row) ? wrongNumber(key) : '';
           changed();
         });
         limitRows.set(key, row);
@@ -129,7 +130,7 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
       refresh();
     }}) : null;
   if (!disabled) {
-    createOpenRow(list, {id: 'review-test', title: 'Test a message', hint: 'Ask the reviewer about a message, with the settings above, saved or not. The agent doesn’t get it.',
+    createOpenRow(list, {id: 'review-test', title: 'Test a message', hint: 'Try the settings above, saved or not. The agent doesn’t get the message.',
       build: (body) => trial(body, {request, path: agent + '/review-test', settings: () => ({criteria: now.criteria, limits: now.limits})})});
     createOpenRow(list, {id: 'review-outcomes', title: 'Reviewed messages', hint: 'How many were accepted or refused, and the refused and failed ones.',
       build: (body) => outcomes(body, {request, path: agent + '/reviews'})});
@@ -182,7 +183,7 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
         undo: undo(() => { if (key in saved.limits) now.limits[key] = saved.limits[key]; else delete now.limits[key]; })})),
     ],
     problems: () => [
-      ...[...limitRows].filter(([, row]) => refused(row)).map(([key, row]) => LIMITS.find(([id]) => id === key)[1] + ': ' + wrongNumber(row).replace('Enter', 'enter')),
+      ...[...limitRows].filter(([, row]) => refused(row)).map(([key]) => LIMITS.find(([id]) => id === key)[1] + ': ' + wrongNumber(key).replace('Enter', 'enter')),
       ...(now.enabled && !now.criteria.trim() ? ['Enter an acceptance prompt before you switch on the review of incoming messages.'] : []),
       ...(limits && editedLimits().length && limitOf(now, 'refuse_percent') < limitOf(now, 'accept_percent') ? ['The certainty to refuse can’t be lower than the certainty to accept.'] : []),
     ],

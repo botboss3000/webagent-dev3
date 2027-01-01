@@ -23,7 +23,7 @@
 .mcs .is-room { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--fg-1) 16%, transparent) 0 2px, transparent 2px 6px); }
 .mcs .is-margin { background: color-mix(in oklab, var(--mcs-margin) 70%, transparent); }
 
-.mcs-mk { position: absolute; width: 22px; margin-left: -11px; cursor: ew-resize; touch-action: none; z-index: 2; }
+.mcs-mk { position: absolute; width: 22px; margin-left: -11px; cursor: ew-resize; touch-action: pan-y; z-index: 2; }
 .mcs-mk:focus-visible { outline: none; }
 .mcs-mk[hidden] { display: none; }
 .mcs-mk .mcs-line { position: absolute; left: 10px; top: 0; bottom: 0; width: 2px; background: var(--mk); border-radius: 1px; }

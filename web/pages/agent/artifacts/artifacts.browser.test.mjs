@@ -69,7 +69,7 @@ try {
   assert.equal(result.off.line, 'Off for this agent. Saved notes are kept and return when it is on again.');
   assert.equal(result.off.available, false);
   assert.equal(result.off.hasEditor, false, 'no editor is rendered while the ability is off');
-  assert.deepEqual(result.off.cards, ['Main Notes', 'UI elements', 'Saved scripts']);
+  assert.deepEqual(result.off.cards, ['Main Notes', 'UI Elements', 'Saved Scripts']);
   assert.deepEqual(result.off.says, ['None yet. The agent saves pages worth reusing here.', 'None yet. The agent proposes steps worth reusing here.']);
   assert.equal(result.on.line, '', 'the off line clears when the ability is on');
   assert.equal(result.on.hasEditor, true, 'the notes are drawn into the card when the ability is on');

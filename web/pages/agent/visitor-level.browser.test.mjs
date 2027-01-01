@@ -1,5 +1,5 @@
 // Browser fixture: the level picker of the three pages that set up a member level (Models, Abilities,
-// the Chat designer). While the agent takes no visitors, Visitor is greyed and pressing it
+// the Chat Designer). While the agent takes no visitors, Visitor is greyed and pressing it
 // (mouse, touch or keyboard) says why, with a link to the people page that asks about unsaved changes;
 // while it takes visitors Visitor is picked as before; a private agent (the built-in Designer) gets its own reason. SHOTS=<folder> keeps pictures.
 import http from 'node:http';
@@ -17,7 +17,7 @@ const server=http.createServer(async(req,res)=>{
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<main id="host" style="padding:12px"></main>');return;}
   if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":false}');return;}
   if(u==='/config/web/chat-controls.json'){res.setHeader('content-type','application/json');res.end(JSON.stringify({default_setup:'standard',agent_setups:{},setups:{standard:{title:'Standard'}},
-   controls:{chat:{input:{title:'Message field',fixed:true}},mine:{},replies:{},menu:{},swipe:{},launcher:{}}}));return;}
+   controls:{chat:{input:{title:'Message Field',fixed:true}},mine:{},replies:{},menu:{},swipe:{},launcher:{}}}));return;}
   const file=path.resolve(root,'.'+u);if(!file.startsWith(root+'/web/'))throw Error('outside');
   res.setHeader('content-type',types[path.extname(file)]||'application/octet-stream');res.end(await fs.readFile(file));
  }catch{res.statusCode=404;res.end('missing');}
@@ -52,7 +52,7 @@ async function mount({kind,visitors,isPrivate,unreadable}){
  const request=async(url,method='GET')=>{const answer=answers[url.split('?')[0]];if(method!=='GET'||!answer)throw Object.assign(Error('Unstubbed '+method+' '+url),{status:404});return clone(answer());};
  if(kind==='Models'){const {mountSelectionTable}=await import('/web/pages/agent/agent-models/page.js');await mountSelectionTable(host,{request,agentId:'one',onAssignment(){}});}
  if(kind==='Abilities'){const {renderAbilities}=await import('/web/pages/agent/abilities/page.js');await renderAbilities(host,request,{agentId:'one'});}
- if(kind==='Chat designer'){
+ if(kind==='Chat Designer'){
   const {renderChatDesigner}=await import('/web/pages/agent/chat-designer/designer.js');
   renderChatDesigner(host,request,{agentId:'one',canManage:true,levels:ladder,identity:()=>unreadable?null:identity});
  }
@@ -64,7 +64,7 @@ try{
  const title=JSON.parse(await fs.readFile(root+'/web/pages/agent/catalog.json','utf8')).pages.find(p=>p.id==='members').title;
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  // The pages do not depend on each other, so they are checked side by side.
- await Promise.all(['Models','Abilities','Chat designer'].map(async kind=>{
+ await Promise.all(['Models','Abilities','Chat Designer'].map(async kind=>{
  for(const touch of [true,false])for(const access of ['Registered','Private','Visitors','Unreadable']){
   const visitors=access==='Visitors'||access==='Unreadable',text=access==='Private'?PRIVATE:TEXT;
   const context=await browser.newContext({hasTouch:touch,isMobile:touch,reducedMotion:'reduce',viewport:touch?{width:390,height:844}:{width:1280,height:900}});
@@ -141,8 +141,8 @@ try{
      await press(link);await press(ask.getByRole('button',{name:'Leave'}));
     }else{await press(picker);await list.waitFor();await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);}
     await page.waitForFunction(()=>location.hash==='#/agents/one/members');await closed();
-    if(kind==='Chat designer'){
-     // The setting can change meanwhile (Members and access); the picker asks again when it is used.
+    if(kind==='Chat Designer'){
+     // The setting can change meanwhile (Members & Access); the picker asks again when it is used.
      await page.evaluate(()=>{document.activeElement.blur();setVisitors(true);});
      await press(picker);assert.equal(await visitor.getAttribute('aria-disabled'),null);await press(visitor);
      await isAt('visitor');
@@ -154,5 +154,5 @@ try{
   await context.close();
  }
  }));
- console.log('Level picker: Visitor greyed with its reason, or picked; Models, Abilities and Chat designer; pointer, touch and keyboard; phone and desktop.');
+ console.log('Level picker: Visitor greyed with its reason, or picked; Models, Abilities and Chat Designer; pointer, touch and keyboard; phone and desktop.');
 }finally{await browser?.close();server.close();}

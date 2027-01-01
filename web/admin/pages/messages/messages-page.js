@@ -116,7 +116,7 @@ export function mountMessages(mount) {
   async function openForm(user) {
     const at = { to: user };
     shown = at;
-    const title = el('h2', '', 'New message');
+    const title = el('h2', '', 'New Message');
     talk.replaceChildren(back(), title, messageForm({
       subject: true, answerNeeded: true,
       send: async (message) => {
@@ -126,14 +126,14 @@ export function mountMessages(mount) {
     }));
     const { accounts } = await api('/admin/access/accounts');
     const account = accounts.find((item) => item.user_id === user);
-    if (shown === at) title.textContent = account ? 'New message to ' + (account.profile?.display_name || account.username) : 'This account is gone';
+    if (shown === at) title.textContent = account ? 'New Message To ' + (account.profile?.display_name || account.username) : 'This account is gone';
   }
 
   function openAnnouncementForm() {
     const at = {};
     shown = at;
     const body = el('div', '', 'Loading…');
-    talk.replaceChildren(back(), el('h2', '', 'New announcement'), body);
+    talk.replaceChildren(back(), el('h2', '', 'New Announcement'), body);
     announcementForm(() => { state = ANNOUNCEMENTS; window.location.hash = HOME; })
       .then((form) => { if (shown === at) body.replaceChildren(form); }, (error) => { body.textContent = error.message; });
   }

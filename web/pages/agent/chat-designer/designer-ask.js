@@ -1,4 +1,4 @@
-// The Chat designer's message box by the click: it sends one request about the clicked element to the
+// The Chat Designer's message box by the click: it sends one request about the clicked element to the
 // app's Designer agent and lays its proposal over the unsaved draft (docs/designer-agent.md).
 //
 // - One hidden session per clicked element, made on the first Send (never on a click), continued by follow-ups.

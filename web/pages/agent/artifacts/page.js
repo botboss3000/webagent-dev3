@@ -17,8 +17,8 @@ export async function renderArtifacts(host, request, {agentId}) {
   const stack = recordsPage(host, 'Artifacts');
   const scope = '/agents/' + encodeURIComponent(agentId);
   host._artifactsNotes = drawNotes(stack, request, agentId);
-  recordList(stack, 'UI elements', {current, draw: (card) => drawElements(card, request, scope + '/ui-elements')});
-  recordList(stack, 'Saved scripts', {current, expand: true, draw: (card) => drawScripts(card, request, scope + '/saved-scripts')});
+  recordList(stack, 'UI Elements', {current, draw: (card) => drawElements(card, request, scope + '/ui-elements')});
+  recordList(stack, 'Saved Scripts', {current, expand: true, draw: (card) => drawScripts(card, request, scope + '/saved-scripts')});
 }
 
 // Main Notes drawn straight into its card, titled as the chat names them.

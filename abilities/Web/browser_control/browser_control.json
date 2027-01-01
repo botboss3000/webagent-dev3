@@ -22,19 +22,19 @@
         "options": [
           {
             "value": "server",
-            "label": "Server browser — the app's own private browser"
+            "label": "Server browser"
           },
           {
             "value": "own",
-            "label": "Own browser — the person's browser, through the browser extension"
+            "label": "Own browser"
           },
           {
             "value": "both",
-            "label": "Both — the agent picks per chat and says why; the person can switch"
+            "label": "Both, agent picks"
           },
           {
             "value": "page",
-            "label": "Browser page — a browser inside this app, on the person's own device; nothing to install"
+            "label": "Browser page"
           }
         ],
         "hint": "Which browser the agent works in."
@@ -57,6 +57,7 @@
         "key": "allow_sites",
         "label": "Allowed sites",
         "type": "text",
+        "format": "sites",
         "default": "",
         "max_length": 4000,
         "hint": "The only sites the agent may open, subdomains included. Visitors always keep to them.",
@@ -88,6 +89,7 @@
         "key": "block_sites",
         "label": "Blocked sites",
         "type": "text",
+        "format": "sites",
         "default": "",
         "max_length": 4000,
         "hint": "Sites the agent may never open, subdomains included."

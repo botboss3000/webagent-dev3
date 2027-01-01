@@ -13,7 +13,7 @@
     {
       "id": "chat-designer",
       "operator": true,
-      "title": "Chat designer",
+      "title": "Chat Designer",
       "description": "Edit the look of the agent's chat on a sample chat, and its welcome.",
       "order": 5,
       "panelId": "chat-designer-page",
@@ -23,7 +23,7 @@
     {
       "id": "agent-models",
       "operator": true,
-      "title": "Modes and Models",
+      "title": "Modes & Models",
       "description": "Choose this agent's models, manage their provider connections and edit its chat modes.",
       "order": 10,
       "panelId": "agent-models-page",
@@ -43,8 +43,8 @@
     {
       "id": "connections",
       "operator": true,
-      "title": "Connections and sharing",
-      "description": "Shared conversations, and the assistants that may use this agent.",
+      "title": "Connections & Sharing",
+      "description": "Shared Conversations, and the assistants that may use this agent.",
       "order": 22,
       "panelId": "connections-page",
       "icon": "share-2",
@@ -63,7 +63,7 @@
     {
       "id": "members",
       "operator": true,
-      "title": "Members and access",
+      "title": "Members & Access",
       "description": "Who can use this agent, its people, levels and limits, help requests and the guest archive.",
       "order": 25,
       "panelId": "members-page",
@@ -109,7 +109,7 @@
     },
     {
       "id": "create",
-      "title": "New agent",
+      "title": "New Agent",
       "description": "Create an agent you own, then configure it.",
       "order": 40,
       "panelId": "create-agent-page",

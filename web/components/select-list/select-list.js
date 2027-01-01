@@ -124,6 +124,8 @@ export function joinList(input, {onRefused, action} = {}) {
     });
     joined = null;
   };
+  // A field whose words end at the right has a list that does too, and that grows to the left.
+  const fromRight = () => getComputedStyle(input).textAlign === 'right';
   const place = () => {
     const rect = input.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom - EDGE;
@@ -138,7 +140,7 @@ export function joinList(input, {onRefused, action} = {}) {
     panel.style.width = 'max-content';
     const needs = panel.offsetWidth + (panel.scrollHeight > tall ? 10 : 0);
     const width = Math.max(rect.width, Math.min(needs, window.innerWidth - 2 * EDGE));
-    const left = width > rect.width ? Math.max(EDGE, Math.min(rect.left, window.innerWidth - EDGE - width)) : rect.left;
+    const left = width > rect.width ? Math.max(EDGE, Math.min(fromRight() ? rect.right - width : rect.left, window.innerWidth - EDGE - width)) : rect.left;
     panel.style.width = width + 'px';
     panel.style.left = left + 'px';
     panel.style.setProperty('--ctl-select-join-l', left < rect.left - 1 ? '6px' : '0px');
@@ -155,6 +157,7 @@ export function joinList(input, {onRefused, action} = {}) {
     const small = input.classList.contains('ac-input-sm');
     panel = node('ctl-select-panel' + (small ? ' ctl-select-panel-sm' : ''));
     if (!input.classList.contains('ac-input')) panel.style.fontSize = getComputedStyle(input).fontSize;
+    if (fromRight()) panel.style.textAlign = 'right';
     panel.setAttribute('role', 'listbox');
     const label = nameOf(input);
     if (label) panel.setAttribute('aria-label', label);

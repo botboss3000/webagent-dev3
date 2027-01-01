@@ -1,4 +1,4 @@
-// The Connections card on Connections and sharing (docs/outside-agents/access.md, 8.2): the switches
+// The Connections card on Connections & Sharing (docs/outside-agents/access.md, 8.2): the switches
 // that let assistants such as Claude use this agent for the people of one capability level, the links
 // (the same at every level) and who is connected now. The switches join the page's draft; the server
 // sends the addresses.
@@ -41,7 +41,7 @@ export function guardNote(guard, agentId) {
  *  act at once, apart from the page's draft. Built once and kept across level switches. */
 export function buildConnectedNow({agentId, request}) {
   const connected = node('div', 'oa-connected');
-  connected.append(node('h3', 'oa-connect-title', 'Connected now, all levels'));
+  connected.append(node('h3', 'oa-connect-title', 'Connected Now, All Levels'));
   const said = node('p', 'oa-note');
   said.setAttribute('role', 'status');
   connected.append(said);
@@ -92,7 +92,7 @@ export function buildOutsideAccess({data, levelId, scope, request, connected}) {
   if (levelId === 'visitor') {
     const note = node('p', 'oa-note', facts.visitors ? 'Works without an account.' : 'Visitors can’t connect yet. Let them in under ');
     if (!facts.visitors) {
-      const link = node('a', '', 'Members and access');
+      const link = node('a', '', 'Members & Access');
       link.href = '#/agents/' + encodeURIComponent(data.agent_id) + '/members';
       note.append(link, '.');
     }
@@ -107,7 +107,7 @@ export function buildOutsideAccess({data, levelId, scope, request, connected}) {
     connect.replaceChildren();
     if (!facts.enabled || !facts.addresses) return;
     const {common, mcp, a2a} = facts.addresses;
-    connect.append(node('h3', 'oa-connect-title', 'Links, all levels'),
+    connect.append(node('h3', 'oa-connect-title', 'Links, All Levels'),
       WAYS.some(way => isOn(way.id)) ? node('p', 'oa-note', 'Add one in the assistant as a custom connector.')
         : node('p', 'oa-note is-warning', 'Turn on a connection above first.'));
     connect.append(addressList([

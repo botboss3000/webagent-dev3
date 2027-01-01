@@ -1,4 +1,5 @@
 import { esc } from '../../../components/models/chart-kit.js';
+import { createChartTouch } from '../../../components/models/chart-touch.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 // The context chart's pie (context-chart.js), ported from legacy main-panel/agents/js/tab-abilities.js:
@@ -429,17 +430,25 @@ export function buildAbilitiesOverview() {
   // container. Binding to the disc alone left the surrounding panel — every corner the
   // needle's tip already reached — silently dead.
   const compositionHitRegion = compositionChart?.parentElement || compositionChart;
-  compositionHitRegion?.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+  const touch = createChartTouch();
+  const pressComposition = (event) => {
     requestTouchVibration(event);
     try { compositionHitRegion.setPointerCapture(event.pointerId); } catch (_) {}
     focusCompositionAt(event.clientX, event.clientY);
+  };
+  compositionHitRegion?.addEventListener('pointerdown', (event) => {
+    if (event.button === 0 && !touch.holds(event)) pressComposition(event);
   });
-  compositionHitRegion?.addEventListener('pointermove', (event) => focusCompositionAt(event.clientX, event.clientY));
+  compositionHitRegion?.addEventListener('pointermove', (event) => {
+    const turn = touch.turns(event);
+    if (turn === 'reads') pressComposition(event);
+    else if (!turn) focusCompositionAt(event.clientX, event.clientY);
+  });
+  compositionHitRegion?.addEventListener('pointerup', (event) => { if (touch.taps(event)) pressComposition(event); });
   compositionHitRegion?.addEventListener('pointerleave', (event) => {
     if (event.pointerType === 'mouse') hideCompositionFocus();
   });
-  compositionHitRegion?.addEventListener('pointercancel', hideCompositionFocus);
+  compositionHitRegion?.addEventListener('pointercancel', (event) => { if (!touch.drops(event)) hideCompositionFocus(); });
   compositionChart?.addEventListener('keydown', (event) => {
     if (!compositionSources.length) return;
     const current = compositionSources.indexOf(compositionFocusState?.source);

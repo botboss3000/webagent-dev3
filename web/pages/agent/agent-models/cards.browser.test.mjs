@@ -1,4 +1,4 @@
-// Browser fixture: the cards that moved to Modes and Models from Identity, through the page's save pill.
+// Browser fixture: the cards that moved to Modes & Models from Identity, through the page's save pill.
 // Chat modes with "Confirm before Auto" (a chat setting), Final response, Voice and Review incoming
 // messages each list their change, Save sends only their own fields, and Reset brings them back.
 // Phone and desktop.

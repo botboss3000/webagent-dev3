@@ -126,7 +126,7 @@ export function clearAllCard(count, clear) {
 
 // The lane: {list(), more (the closed ones), update(dashboard), chip(view), card(view, options)}. `now()` is the broker's time.
 export function stewardLane(now) {
-  const past = section('Steward, last 24 hours');
+  const past = section('Steward, Last 24 Hours');
   let model = null, readAt = 0;
   const id = view => 'steward:' + view.id;
   // Red waits on the user; yellow is the steward's to clear. Nothing fills: an incident has no usual length.

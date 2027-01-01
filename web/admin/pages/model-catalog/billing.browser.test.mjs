@@ -177,7 +177,7 @@ try{
   await give.click();await card.getByText('This payment needs an amount of credit now.').waitFor();
   await fits();await shot('held');
   await card.getByLabel('Credit to give').fill('10');await give.click();
-  await card.getByText('Payments that wait for a decision').waitFor({state:'detached'});
+  await card.getByText('Payments That Wait For A Decision').waitFor({state:'detached'});
   assert.deepEqual(sent.at(-1)[2],{reason:'Bought twice',decision:'assign',user:'ann',credit_cents:1000});
 
   // Billing away: the page still opens, and prices say why they are missing.

@@ -1,4 +1,4 @@
-// Ability configuration: administrators edit the app's own ability source files (groups,
+// Ability Configuration: administrators edit the app's own ability source files (groups,
 // manifests, skills and tool definitions) as drafts, then Save them as one release from the shared
 // save pill. Gated by web/admin/.
 
@@ -9,7 +9,7 @@ import { createPageSearch } from '../../../components/page-search/page-search.js
 import { buildAbilityDefaultsPanels, buildAppDefaultsPill, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
 import { notYetAvailable } from '../../../pages/agent/abilities/policy.js';
 
-export const meta = { title: 'Ability configuration' };
+export const meta = { title: 'Ability Configuration' };
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);

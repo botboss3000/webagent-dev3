@@ -65,10 +65,10 @@ try{
   await page.locator('.dash-status').getByText(/^Updated /).waitFor();
   assert.equal(await page.locator('.look-title').textContent(),'Dashboard');
   assert.deepEqual(await page.locator('.dash-page > .grid > .card > .card-title').allTextContents(),
-   ['Limit notices today','Your plan, across all your agents','This agent today','This agent this month','People using this agent','Plan']);
-  await card('This agent today').getByText('3 turns · $0.0120').waitFor();
-  await card('People using this agent').getByText('12 of 50').waitFor();
-  assert.equal(await card('People using this agent').getByRole('link',{name:'Members and access'}).getAttribute('href'),'#/agents/a1/members');
+   ['Limit Notices Today','Your Plan, Across All Your Agents','This Agent Today','This Agent This Month','People Using This Agent','Plan']);
+  await card('This Agent Today').getByText('3 turns · $0.0120').waitFor();
+  await card('People Using This Agent').getByText('12 of 50').waitFor();
+  assert.equal(await card('People Using This Agent').getByRole('link',{name:'Members & Access'}).getAttribute('href'),'#/agents/a1/members');
   const profile=page.locator('.profile-card');
   assert.equal(await profile.locator('[data-field="name"]').inputValue(),'Basil');
   await profile.locator('[data-lifecycle="archive"]').waitFor();

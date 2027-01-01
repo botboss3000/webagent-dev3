@@ -8,7 +8,7 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Compiled Rust adapter storing text files in the agent plane. The owner and appointed agent administrators save and delete; any permitted session reads. No binary/PDF extraction or automatic recall yet. Deployment requires rebuilding both API and loop.",
+  "migration_note": "The owner and agent administrators can save and delete files; everyone allowed can read them. PDFs and other binary files aren't read yet.",
   "skill_summary": "Search and read the agent's knowledge files kept by the agent's owner; the owner and appointed agent administrators can save or delete them.",
   "owner_tier": [
     "free",

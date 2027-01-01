@@ -8,8 +8,8 @@ const PARTS = [
   {key: 'history', label: 'Chats and history'},
   {key: 'files', label: 'Attached files'},
   {key: 'folders', label: 'Browser and Sandbox folders'},
-  {key: 'guest_archives', label: 'Guest archive',
-    help: "Your agents' guests' chats. Delete them on the agent's Guest archive page."},
+  {key: 'guest_archives', label: 'Guest Archive',
+    help: "Your agents' guests' chats. Delete them on the agent's Guest Archive page."},
   {key: 'ui_elements', label: 'Saved UI elements', help: 'Not removed here.'},
   {key: 'other', label: 'Other account data', help: 'Records of past answers, notes and settings. A chat\'s records go when you delete the chat.'},
 ];
@@ -93,11 +93,11 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     days.addEventListener('input', () => resetConfirm());
   }
 
-  const usesHead = el('h3', '', 'What uses your storage');
+  const usesHead = el('h3', '', 'What Uses Your Storage');
   usesHead.hidden = true;
   const uses = el('dl', 'storage-panel-uses');
   uses.hidden = true;
-  const largestHead = el('h3', '', 'Largest sessions');
+  const largestHead = el('h3', '', 'Largest Sessions');
   const largest = el('div', 'list storage-panel-largest');
   largest.append(el('p', 'storage-panel-help', 'Loading…'));
   const picked = new Set();
@@ -112,7 +112,7 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
   buttons.append(previewButton, deleteButton, saveButton);
   const auto = el('div', 'storage-panel-auto');
 
-  panel.append(head, usage, usesHead, uses, el('h3', '', 'Clean up'), rows, largestHead, largest, preview, buttons, auto);
+  panel.append(head, usage, usesHead, uses, el('h3', '', 'Clean Up'), rows, largestHead, largest, preview, buttons, auto);
   documentObject.body.append(backdrop);
   closeButton.focus();
 

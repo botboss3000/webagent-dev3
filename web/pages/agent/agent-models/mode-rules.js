@@ -1,6 +1,6 @@
 'use strict';
 // A chat mode's editable fields (agent identity `execution_modes`) and the words for them, shared by
-// the chat modes on Modes and Models and the instructions on Abilities. No imports, so node tests
+// the chat modes on Modes & Models and the instructions on Abilities. No imports, so node tests
 // can load it. Limits match crates/modules/agents/src/modes.rs.
 
 // `told`: the field is text the agent is told, so Abilities lists it with the instructions.
@@ -10,8 +10,8 @@ export const MODE_FIELDS = [
   {key: 'prompt', title: 'Instructions', word: 'instructions', maxLength: 30000, long: true, told: true, hint: 'What the agent is told about working in this mode.'},
   {key: 'turn_label', title: 'Per-turn label', word: 'per-turn label', maxLength: 60, told: true, hint: 'The heading above the per-turn guidance.'},
   {key: 'turn_guidance', title: 'Per-turn guidance', word: 'per-turn guidance', maxLength: 4000, long: true, told: true,
-    hint: 'Sent with every turn in this mode, after the per-turn label. Leave both empty to send nothing.',
-    tip: 'The per-turn label and this text are sent to the model with every turn while the session is in this mode, after the conversation history, and never saved in it. Use it for guidance the agent must follow on every turn, on top of the mode. Through a bridge (Claude Code, OpenCode), they are added with each user message, and again at the next step when they change.'},
+    hint: 'Sent with every turn in this mode, under the label. Leave both empty to send nothing.',
+    tip: 'Sent with every turn in this mode and never saved in the chat. Use it for what the agent must follow each time.'},
 ];
 
 export const modeTitle = (mode) => mode.label.trim() || 'Unnamed mode';

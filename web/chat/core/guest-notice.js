@@ -1,5 +1,5 @@
 // The line a visitor sees before chatting as a guest, in the app's signed-out chat and the website
-// widget (docs/guest-accounts.md, "Guest archive"). `notice` is the server's
+// widget (docs/guest-accounts.md, "Guest Archive"). `notice` is the server's
 // {keep_days, archive_days}; archive_days 0 means expired guest chats are simply deleted.
 export function guestNoticeText(notice, agent) {
   if (!notice || !(notice.keep_days > 0)) return '';

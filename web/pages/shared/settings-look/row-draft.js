@@ -1,7 +1,7 @@
 'use strict';
 // A draft over a set of shared config rows (components/config-rows) for pages with one save pill: each
 // row edits `now[key]` instead of saving, its tint shows while it differs from the saved value, and
-// changes() lists the waiting edits for the pill, each with its undo. Used by the Chat designer's
+// changes() lists the waiting edits for the pill, each with its undo. Used by the Chat Designer's
 // welcome and the Embedding page.
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 

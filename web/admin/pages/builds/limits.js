@@ -27,7 +27,7 @@ export function limitsSection() {
   chevron.setAttribute('aria-hidden', 'true');
   status.setAttribute('role', 'status');
   status.hidden = true;
-  summary.append(el('h3', '', 'Time limits'), said, chevron);
+  summary.append(el('h3', '', 'Time Limits'), said, chevron);
   body.append(status);
   root.append(summary, body);
   let digest = '', config = {};

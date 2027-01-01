@@ -106,14 +106,14 @@ export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
   {key:'tasks',section:'api',label:'API tasks',value:taskTile.value,level:taskTile.level},
  ];
  const sections=[];
- sections.push({id:'attention',title:'Needs attention ('+reasons.length+')',fields:reasons.length?reasons.map(r=>({label:'',value:r,level:state})):[plain('','Nothing needs attention.')]});
- sections.push({id:'loops',title:'Loops and heartbeat',fields:unavailable(loops)?[{label:'Loops',value:'Unavailable',level:'unavailable'}]:[
+ sections.push({id:'attention',title:'Needs Attention ('+reasons.length+')',fields:reasons.length?reasons.map(r=>({label:'',value:r,level:state})):[plain('','Nothing needs attention.')]});
+ sections.push({id:'loops',title:'Loops & Heartbeat',fields:unavailable(loops)?[{label:'Loops',value:'Unavailable',level:'unavailable'}]:[
   ...loops.members.map(m=>({label:'Loop '+m.index,value:m.state+' · '+(m.heartbeat_age_seconds===null?'no heartbeat':'beat '+m.heartbeat_age_seconds+' s ago')+' · '+plural(m.runs_in_progress,'run')+' · '+plural(m.accounts,'account'),level:m.state==='serving'?'normal':'problem'})),
   plain('Accounts in all',loops.accounts_total),
   later('Loop pass time',loops.pass_time),
   later('Wait for the loop lock',loops.lock_wait),
  ]});
- sections.push({id:'runs',title:'Runs and starts',fields:unavailable(runs)?[{label:'Runs',value:'Unavailable',level:'unavailable'}]:[
+ sections.push({id:'runs',title:'Runs & Starts',fields:unavailable(runs)?[{label:'Runs',value:'Unavailable',level:'unavailable'}]:[
   gaugeField('Runs holding a place (server ceiling)',runs.holding_places),
   plain('Ordinary runs start below',runs.ordinary_limit===null?'no limit':runs.ordinary_limit),
   plain('Places kept for administrators',runs.reserved_admin_runs),
@@ -129,7 +129,7 @@ export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
   later('Refused for want of a slot',databases.refused),
   later('Each loop\'s account databases',databases.loops),
  ]});
- sections.push({id:'api',title:'API and container',fields:unavailable(api)?[{label:'API',value:'Unavailable',level:'unavailable'}]:[
+ sections.push({id:'api',title:'API & Container',fields:unavailable(api)?[{label:'API',value:'Unavailable',level:'unavailable'}]:[
   gaugeField('Container tasks',api.tasks),
   gaugeField('Container memory',api.memory_bytes,bytes),
   plain('Times the container was held back for processor time',api.cpu_throttled),
@@ -140,9 +140,9 @@ export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
  ]});
  sections.push({id:'memory',title:'Memory',fields:memoryFields(view)});
  sections.push({id:'refusals',title:'Refusals',fields:[later('503, 429 and 500 answers by cause',view.refusals)]});
- sections.push({id:'worker',title:'Tool worker',fields:[later('Worker reachable, round trip, commands, terminals, browsers',view.worker)]});
+ sections.push({id:'worker',title:'Tool Worker',fields:[later('Worker reachable, round trip, commands, terminals, browsers',view.worker)]});
  const kinds=object(access?.kinds)?Object.entries(access.kinds):[];
- sections.push({id:'access',title:'Access checks',badge:unavailable(access)?'Unavailable':plural(access.disagreements,'disagreement'),fields:unavailable(access)?[{label:'Access checks',value:'Unavailable',level:'unavailable'}]:[
+ sections.push({id:'access',title:'Access Checks',badge:unavailable(access)?'Unavailable':plural(access.disagreements,'disagreement'),fields:unavailable(access)?[{label:'Access checks',value:'Unavailable',level:'unavailable'}]:[
   plain('Mode',access.mode),
   {label:'Disagreements',value:String(access.disagreements),level:access.disagreements?'problem':'normal'},
   ...kinds.map(([kind,row])=>plain(kind.replace(/_/g,' '),row.checks+' checks · '+row.changed+' changed · '+row.disagreements+' disagreements')),

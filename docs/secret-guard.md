@@ -31,8 +31,8 @@ route calls. They may quote code that looks like a written-out password.
 
 ## The checks
 
-`PATTERNS` lists each check by name and exact rule, and the agent's Modes and Models page
-(`agentView=agent-models`) shows that list in its Secret guard card: private key blocks, AWS access keys, GitHub, GitLab and Slack
+`PATTERNS` lists each check by name and exact rule, and the agent's Modes & Models page
+(`agentView=agent-models`) shows that list in its Secret Guard card: private key blocks, AWS access keys, GitHub, GitLab and Slack
 tokens, Stripe keys, AI provider keys (`sk-`), Google API keys, web tokens (JWT), a password
 inside a link (`scheme://name:password@host`), and a password or key written out
 (`password: ...`, `token=...` and similar, 8 or more characters; values that are plainly
@@ -64,7 +64,7 @@ An outside agent never gets Send anyway: its person cannot see the warning.
 with the resolved levels and the `patterns`): `enabled` (the whole guard; default on) and
 `send_anyway` per built-in level (`operator`, `member`, `visitor`; each default on). A level
 counts as the first built-in level among its rungs (`LiveAccess::built_in_level`). Those who
-manage the agent change them on the Modes and Models page, in the Secret guard card below Review
+manage the agent change them on the Modes & Models page, in the Secret Guard card below Review
 incoming messages; each switch saves at once.
 
 ## The agent's replies

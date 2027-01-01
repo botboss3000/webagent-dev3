@@ -1,7 +1,7 @@
 {
   "display_name": "Message Length Cap",
   "kind": "service",
-  "description": "Truncates user messages exceeding the configured character limit and prepends a system notice so both sides know content was cut. When OFF, messages pass through uncapped. One enforcement point covers normal chat and genui dispatches.",
+  "description": "Cuts user messages over the character limit and adds a notice.",
   "tools": [],
   "icon": "scissors",
   "color": "#7aa2f7",
@@ -18,7 +18,7 @@
         "min": 500,
         "max": 50000,
         "step": 100,
-        "hint": "Messages exceeding this length are truncated with a system notice prepended so the agent and user know content was cut. The default is 8,000 characters."
+        "hint": "Longer messages are cut, with a notice."
       }
     ]
   },

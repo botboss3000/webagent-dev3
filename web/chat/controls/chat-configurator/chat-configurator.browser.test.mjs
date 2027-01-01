@@ -1,5 +1,5 @@
-// Chat designer row in a real browser: in a real chat, a manager gets one row that opens the agent's
-// Chat designer page (no reload) and someone the overlay refuses gets none; the Chat designer's own
+// Chat Designer row in a real browser: in a real chat, a manager gets one row that opens the agent's
+// Chat Designer page (no reload) and someone the overlay refuses gets none; the Chat Designer's own
 // sample chat (data-chat-preview) gets the same row.
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -63,19 +63,19 @@ try {
     // Someone the overlay refuses: no row.
     window.manager = false;
     out.refused = await panelItem(context);
-    // The Chat designer's sample chat (a preview mount) shows the real chat's row.
+    // The Chat Designer's sample chat (a preview mount) shows the real chat's row.
     window.manager = true;
     document.querySelector('[data-chat-mount]').dataset.chatPreview = '1';
     out.sample = (await panelItem(context))?.querySelector('.chat-options-row-label').textContent;
     return out;
   });
-  assert.equal(result.label, 'Chat designer');
+  assert.equal(result.label, 'Chat Designer');
   assert.equal(result.hash, '#/agents/a/chat-designer');
   assert.equal(result.section, null);
   assert.equal(result.hashes, 1, 'the app routes it without a reload');
   assert.equal(result.closed, 1, 'Chat options closes');
   assert.equal(result.refused, null);
-  assert.equal(result.sample, 'Chat designer');
+  assert.equal(result.sample, 'Chat Designer');
   assert.deepEqual(errors, []);
   await page.close();
 } finally {

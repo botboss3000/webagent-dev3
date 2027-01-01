@@ -26,14 +26,14 @@
         "options": [
           {
             "value": "started",
-            "label": "Sessions this conversation started"
+            "label": "Started by this chat"
           },
           {
             "value": "owned",
-            "label": "All of the user's private sessions"
+            "label": "All private sessions"
           }
         ],
-        "hint": "Which sessions read_session, list_sessions, search_sessions, message_session, stop_session and manage_session may reach. Started means this conversation's sub agents and the sessions it started. Owned adds every private session the user owns; shared sessions are never included. The Default Agent uses Owned unless changed."
+        "hint": "Which sessions the agent's session tools may reach. Shared sessions are never included."
       },
       {
         "key": "search_context_chars",
@@ -43,7 +43,7 @@
         "min": 50,
         "max": 2000,
         "step": 50,
-        "hint": "Characters search_sessions and search_this_session show on each side of a match."
+        "hint": "Characters shown on each side of a match."
       },
       {
         "key": "search_max_result_chars",
@@ -53,7 +53,7 @@
         "min": 200,
         "max": 8000,
         "step": 100,
-        "hint": "Longest excerpt one result may have. Matches close together merge into one excerpt up to this length; more start a new result."
+        "hint": "Longest excerpt one result may have. Matches close together merge up to this length."
       },
       {
         "key": "search_results_per_session",
@@ -63,7 +63,7 @@
         "min": 1,
         "max": 10,
         "step": 1,
-        "hint": "Most results search_sessions returns from one session. A merged excerpt counts as one."
+        "hint": "Most results from one session."
       },
       {
         "key": "search_results_total",
@@ -80,14 +80,14 @@
         "label": "Allow delegation",
         "type": "boolean",
         "default": false,
-        "hint": "Whether start_session may start a session of another agent. Off keeps this agent working with its own sub agents and forks. The Default Agent allows delegation unless changed."
+        "hint": "Lets the agent start sessions of other agents. Off: only its own sub agents and forks."
       },
       {
         "key": "allow_session_watch",
         "label": "Allow Session Watching",
         "type": "boolean",
         "default": true,
-        "hint": "Whether watch_sessions may arm a watch that triggers this agent when one of your sessions settles. Sub agent notices do not need it. The agent also needs the Automation ability for watches to be delivered."
+        "hint": "Lets the agent wake when one of your sessions finishes. Needs the Automation ability."
       },
       {
         "key": "delegation_level",
@@ -97,18 +97,18 @@
         "options": [
           {
             "value": "conservative",
-            "label": "Conservative — do it yourself"
+            "label": "Conservative"
           },
           {
             "value": "balanced",
-            "label": "Balanced (default)"
+            "label": "Balanced"
           },
           {
             "value": "eager",
-            "label": "Eager — delegate by default"
+            "label": "Eager"
           }
         ],
-        "hint": "How readily this agent hands work to sub agents. A posture note in the prompt, not a hard rule."
+        "hint": "How readily the agent hands work to sub agents. A note in its prompt, not a hard rule."
       },
       {
         "key": "max_concurrent_spawns",
@@ -142,7 +142,7 @@
       }
     ]
   },
-  "migration_note": "Native V3 implementation. Current schemas, live policy and configured model/module availability determine callable behavior.",
+  "migration_note": "What works depends on this agent's models and permissions.",
   "default_policy": {
     "operator": "loaded",
     "member": "off",

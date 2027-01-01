@@ -1,4 +1,4 @@
-// The Chat designer's sample conversation: one fixed session that shows every transcript
+// The Chat Designer's sample conversation: one fixed session that shows every transcript
 // element, with each message saying which element it is. Static data only: nothing here is read
 // from or sent to a session.
 

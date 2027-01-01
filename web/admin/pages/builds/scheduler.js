@@ -29,8 +29,8 @@ export function schedulerPanel() {
   const summary = document.createElement('p');
   const message = document.createElement('p');
   message.setAttribute('role', 'status');
-  const {details: tasks, count: taskCount, list: taskList} = collapsible('build-scheduler-tasks', 'Unfinished source tasks');
-  const {details: phaseSection, count: phaseCount, list: phases} = collapsible('build-scheduler-phases', 'Measured build phases');
+  const {details: tasks, count: taskCount, list: taskList} = collapsible('build-scheduler-tasks', 'Unfinished Source Tasks');
+  const {details: phaseSection, count: phaseCount, list: phases} = collapsible('build-scheduler-phases', 'Measured Build Phases');
   root.append(summary, message, tasks, phaseSection);
   let snapshot = {}, stopped = false, busy = false, offset = 0, updateRevision = 0;
   // The page's list answer may leave the per-phase rows out (only phase_count); they are read once the

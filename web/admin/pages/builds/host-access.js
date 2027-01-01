@@ -29,7 +29,7 @@ export function left(until, now = Date.now() / 1000) {
 }
 export function who(requester = {}) {
   if (requester.channel === 'ssh') return 'SSH key ' + (requester.identity || '?');
-  if (!requester.session && requester.user) return 'File manager, administrator ' + requester.user;
+  if (!requester.session && requester.user) return 'File Manager, administrator ' + requester.user;
   return 'App session ' + String(requester.session || '?').slice(0, 8);
 }
 const windowName = key => (key.startsWith('ssh:') ? 'SSH key ' + key.slice(4) : 'App session ' + key.slice(0, 8));
@@ -116,7 +116,7 @@ export function hostAccess({redraw}) {
   let page = null, good = null, goodAt = 0, limit = 86400, stopped = false, shownOpen = '', secret = '', before = '';
   // What each waiting request's card keeps across redraws: {seconds, allow, ask, busy, message, failed, sent}.
   const states = new Map(), stateOf = id => states.get(id) || states.set(id, {seconds: 3600, allow: 3600}).get(id);
-  const recent = section('Recent host actions'), changes = section('File changes outside the checkout');
+  const recent = section('Recent Host Actions'), changes = section('File Changes Outside The Checkout');
   // A helper from before the approvers setting took the page's approvals.
   const hostRules = () => ({opens: (page?.window_openers || []).includes('app'), approves: (page?.approvers || ['app', 'host']).includes('app')});
 
@@ -141,7 +141,7 @@ export function hostAccess({redraw}) {
   // ── The window behind the shield ──
   const dialog = el('dialog', 'ha-dialog'), state = {};
   dialog.setAttribute('aria-labelledby', 'ha-title');
-  const head = el('div', 'ha-head'), title = el('h3', '', 'Host access'), close = el('button', 'btn btn-icon btn-quiet ha-close', '×');
+  const head = el('div', 'ha-head'), title = el('h3', '', 'Host Access'), close = el('button', 'btn btn-icon btn-quiet ha-close', '×');
   title.id = 'ha-title';
   close.type = 'button';
   close.setAttribute('aria-label', 'Close host access');

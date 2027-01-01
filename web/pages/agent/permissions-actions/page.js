@@ -27,14 +27,14 @@ export async function renderPermissionsActions(host, request, {agentId}) {
   const place = document.createComment('connect');
   stack.append(place);
   void drawConnect(place, request, agentId, current);
-  recordList(stack, 'Saved approvals', {current, draw: (card) => drawApprovals(card, request, scope + '/saved-approvals')});
+  recordList(stack, 'Saved Approvals', {current, draw: (card) => drawApprovals(card, request, scope + '/saved-approvals')});
   const actions = recordCard(stack, 'Actions');
   const box = node('div');
   actions.say('Calls that must not happen twice.');
   actions.card.append(box);
   void mountActions(box, request, '/actions?agent=' + encodeURIComponent(agentId), {showSession: true, empty: 'None yet.',
     resolvePath: (id) => '/actions/' + encodeURIComponent(id) + '/resolve'});
-  recordList(stack, 'Tool use', {current, draw: (card) => drawToolUse(card, request, scope + '/tool-use')});
+  recordList(stack, 'Tool Use', {current, draw: (card) => drawToolUse(card, request, scope + '/tool-use')});
 }
 
 // Their own assistant's addresses and connections; the card stays hidden while it has neither.

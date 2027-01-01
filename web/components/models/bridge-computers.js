@@ -129,7 +129,7 @@ export function createPairingPrompt(api, { onWait = () => {} } = {}) {
 // its routes and Revoke. api = {clients(), pair(), revoke(id)}; onChange(clients) after each load.
 export function mountBridgeComputers(host, api, { presets = () => ({}), onChange = () => {} } = {}) {
   const section = node('section', null, 'model-bridge-computers');
-  section.append(node('h3', 'Paired computers', 'model-bridge-computers-title'));
+  section.append(node('h3', 'Paired Computers', 'model-bridge-computers-title'));
   const list = node('div', null, 'model-bridge-computers-list');
   const actions = node('div', null, 'model-bridge-computers-actions');
   const pairBtn = node('button', 'Pair a computer', 'btn btn-sm');

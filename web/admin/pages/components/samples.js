@@ -384,6 +384,11 @@ const SPECIMENS = {
     rows.createNumberRow(list, { title: 'Length row', hint: 'createNumberRow with units: a size in px or %', value: { width: 640, unit: 'px' }, min: 0, max: 2000, units: ['px', '%'], onSave: saved });
     rows.createChoiceRow(list, { title: 'Choice row', hint: 'createChoiceRow: radio cards',
       options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask', onSave: saved });
+    const state = Object.assign(document.createElement('span'), { className: 'ac-input ac-input-sm ctl-state', textContent: 'On request' });
+    state.dataset.tone = 'request';
+    const brief = rows.createBriefRow(list, { title: 'Brief row', hint: 'createBriefRow: one line of its hint until it is pressed, for a list of things that open; its field here is a state field', field: state }).row;
+    brief.addEventListener('click', (event) => { if (!event.target.closest('button')) brief.classList.toggle('list-row-open'); });
+    rows.createAddressRow(list, { title: 'Address row', hint: 'createAddressRow: a field per web address, completed when it is left', value: 'https://www.example.com', onSave: saved });
     rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: the rich-text editor', value: 'Be brief and **plain**.', minHeight: 80, onSave: saved });
     rows.createReadTextRow(list, { title: 'Read text row', hint: 'createReadTextRow: read-only text', value: 'Assembled by the server; not editable here.', minHeight: 40 });
     rows.createActionRow(list, { title: 'Action row', hint: 'createActionRow: buttons', actions: [{ label: 'Test', onClick: () => {} }, { label: 'Apply', kind: 'primary', onClick: () => {} }, { label: 'Remove', kind: 'danger', onClick: () => {} }] });
@@ -428,7 +433,7 @@ const SPECIMENS = {
         label: 'Tasks', rows, footer: [add],
         columns: [
           { key: 'name', label: 'Task', main: true }, { key: 'runs', label: 'Runs', width: 64, align: 'right', keep: true },
-          { key: 'repeats', label: 'Repeats', width: 90 }, { key: 'last', label: 'Last run', width: 90 },
+          { key: 'repeats', label: 'Repeats', width: 90 }, { key: 'last', label: 'Last Run', width: 90 },
           { key: 'took', label: 'Took', width: 70, align: 'right' }, { key: 'cost', label: 'Cost', width: 70, align: 'right', end: true }],
         detail: (row) => document.createTextNode(`${row.name} has run ${row.runs} times.`),
       });
@@ -454,7 +459,7 @@ const SPECIMENS = {
       <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
     </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
-  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => withChoices(body, [
+  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createChoiceCards }) => withChoices(body, [
     { key: 'disabled', label: 'Switched off' },
   ], (stage, { disabled }) => {
     const row = node('div', 'g-row');
@@ -462,10 +467,11 @@ const SPECIMENS = {
       createSwitch({ label: 'Switch', value: true, disabled }).element,
       createSelect({ label: 'Menu', options: [['a', 'First'], ['b', 'Second']], value: 'a', disabled }).element,
       createTextField({ label: 'Text', placeholder: 'Type here', disabled }).element,
-      createStepper({ label: 'Number', value: 3, min: 0, max: 9, disabled }).element,
+      ...[['Off', 'off'], ['On request', 'request'], ['Loaded', 'loaded']].map((shown) => { const state = createStateField({ disabled }); state.show(...shown); return state.element; }),
+      createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100, disabled }).element,
     );
     const more = node('div');
-    more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone">';
+    more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone"><code class="ac-input ac-input-text">https://example.com/a-text-to-copy</code>';
     for (const field of more.children) field.disabled = disabled;
     stage.append(row, createChoiceCards({ label: 'Choice', disabled, options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element, more);
   })),
@@ -738,7 +744,7 @@ async function contextSummarySpecimen(body) {
   }
 }
 
-/* The Chat designer row a manager sees in Chat options. Pressing it here goes nowhere. */
+/* The Chat Designer row a manager sees in Chat options. Pressing it here goes nowhere. */
 async function chatConfiguratorSpecimen(body) {
   const { configuratorRow } = await import(stampedModule(new URL('controls/chat-configurator/chat-configurator.js', CHAT_BASE).href));
   const rows = document.createElement('div');

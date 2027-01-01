@@ -25,7 +25,7 @@ rules before anything is created ("Admission" below). The app does not show a fu
 **Guests from a chat link.** Somebody signed out who opens a link to a shared chat
 ([shared-conversations.md](shared-conversations.md)) can continue as a guest with a name: `POST /auth/guest-login` with
 `{"invitation": token, "name": …}`. The link stands in for the Share link only: open mode, an active
-agent that takes visitors (Visitors chosen under Members and access), the owner's plan and every cap below still apply (`invited_guest_target` in
+agent that takes visitors (Visitors chosen under Members & Access), the owner's plan and every cap below still apply (`invited_guest_target` in
 `crates/modules/access/app/src/guest_rules.rs`). The name is 1 to 40 characters on one line; a browser that already has a
 guest keeps it, and its name changes only while it is still "Guest". Everywhere in the chat the name is followed by "(guest)". The link's place is
 used only when the guest then joins.
@@ -151,7 +151,7 @@ only). A returning guest whose cookie still names it creates nothing and is not 
 
 1. The existing per-minute limit (`per_address_per_minute.guest`, with `.invitation` besides for a guest from a chat link, and the widget's 30 a minute).
 2. The agent must take guests: active, an owner tier that reads, and Visitors chosen under
-   Members and access; an app link also needs an owner plan with `public_visitors`, and Share a WebAgent
+   Members & Access; an app link also needs an owner plan with `public_visitors`, and Share a WebAgent
    link or a working link to one of its shared chats (the onboarding agent needs neither), a widget its allowed website. Otherwise 403.
 3. The agent's daily cap (`docs/person-limits.md`, "Guest limits"). At it the visitor gets 503
    "This agent is busy, try later", in the app chat and the widget, phone and desktop alike.
@@ -207,7 +207,7 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   result over the chosen window (daily counts included once detail is gone), the newest entries
   with their detail, and the networks and browser ids behind more than one entry (attempts,
   admitted, distinct addresses, browser ids or networks, agents, last time, detail of the newest entry that has any).
-- Agents → Members and access → Levels and limits shows the agent's managers its guests in the last 24
+- Agents → Members & Access → Access & Limits shows the agent's managers its guests in the last 24
   hours from the same log (a count only), with its guest limits and, on the Visitor level, retention (`docs/person-limits.md`).
 
 ## Retention
@@ -310,14 +310,14 @@ agent's owner (`archive_chat` in `crates/modules/access/app/src/guest_archive.rs
   website widget) a line says "Guest chats are kept for N days after their last use. After that, the
   owner of <agent> keeps a copy for 1 year and can read it." (`web/chat/core/guest-notice.js`; the
   numbers come from `guest_notice` in `GET /auth/access-mode` and the widget descriptor). The
-  Visitor level on Members and access names the archive days too.
+  Visitor level on Members & Access names the archive days too.
 - **Only the owner.** `GET /guest-archives?agent_id=`, `GET /guest-archives/{id}` (a page of 50
   messages), `GET /guest-archives/{id}/download` (Markdown, `Content-Disposition: attachment`,
   `nosniff`) and `POST /guest-archives/delete` (`ids`) read the caller's own store only, so another
   account, an Operator or an administrator finds nothing (404); guests and restricted credentials
-  are refused. The owner sees them in the Guest archive card on Members and access
-  (`/agent/<name>/members`, owner only; `web/pages/agent/members/archive.js`): one row per chat,
-  opening to its messages as plain text (guest text is untrusted, never rendered as HTML),
+  are refused. The owner sees them in the Guest archive card on Members & Access
+  (`/agent/<name>/members`, owner only; `web/pages/agent/members/archive.js`): a table with one row per chat (its guest, messages, size, and when it
+  was archived and will be deleted), opening to its messages as plain text (guest text is untrusted, never rendered as HTML),
   Download, Delete and, for a guest with several chats, Delete all of that guest, each asking once more. Audit: `guest_archive_deleted`.
 - **Clean-up.** Each owner with archives has one `account_due` row of kind `guest_archive_expiry` at
   its earliest delete-after. After each (not dry-run) guest pass, `clean_up` visits at most 25 due

@@ -64,7 +64,7 @@ try {
       return {cards, open: approval.classList.contains('expanded'), before, after, sent,
         figure: host.querySelector('.figure-row .figure-value')?.textContent, wide: document.documentElement.scrollWidth <= innerWidth};
     });
-    assert.deepEqual(result.cards.filter((title) => title !== 'Permissions & Actions'), ['Connect your assistant', 'Saved approvals', 'Actions', 'Tool use']);
+    assert.deepEqual(result.cards.filter((title) => title !== 'Permissions & Actions'), ['Connect your assistant', 'Saved Approvals', 'Actions', 'Tool Use']);
     assert.equal(result.open, true, 'a lapsed approval opens');
     assert.deepEqual([result.before, result.after], [true, false]);
     assert.deepEqual(result.sent, [{url: '/agents/a1/saved-approvals/e1', body: {expected_revision: 4, action: 'change', match: 'any', reach: 'chat'}}]);

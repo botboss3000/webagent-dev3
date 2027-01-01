@@ -13,7 +13,7 @@ const number = (value) => Number(value) || 0;
 function adviceLine(approved, refused) {
   if (approved + refused < ADVICE_MIN_DECISIONS) return null;
   if (refused === 0) return 'Every repeat sent for approval was approved: Low risk (no approval) may fit this tool.';
-  if (refused > approved) return 'Most repeats sent for approval were declined: the agent repeats this tool when it should not, so a clearer hint about what to check first may help.';
+  if (refused > approved) return 'Most repeats sent for approval were declined: a clearer hint about what to check first may help.';
   return null;
 }
 
@@ -86,11 +86,11 @@ export function advancedPolicyItem(policies, repeats, everyone) {
   // Only a high-risk repeat asks for approval (none and low run without one), so only it shows the approval text.
   if (policies.repeat_warning && risk !== 'none' && risk !== 'low') lines.push(`What you are shown when asked to approve a repeat: ${policies.repeat_warning}`);
   if (risk === 'low' || risk === 'high') lines.push(...repeatLines(repeats, everyone));
-  lines.push('Interrupted or unknown result: reported to the agent as uncertain; the call is never re-run automatically.');
+  lines.push('Interrupted or unknown result: the agent is told, and the call is never run again by itself.');
   if (policies.applies_in_auto && risk !== 'none' && risk !== 'low') lines.push('Auto mode: a high-risk repeat still needs your approval.');
   if (policies.build_finish === 'reconcile_existing_job') {
-    lines.push('Build finish: reconciles the existing job and returns its result; do not submit finish again.');
+    lines.push('Build finish: picks up the existing job and returns its result.');
   }
   return { disclosure: true, label: 'Advanced policies', lines,
-    note: "Fixed runtime safeguards. Permission settings do not override them. Edit the tool's repeat_guard in its tool.json to change them." };
+    note: "Built-in safeguards that permissions don’t change. Set in repeat_guard in the tool’s tool.json." };
 }

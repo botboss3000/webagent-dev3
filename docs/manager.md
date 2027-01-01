@@ -9,7 +9,7 @@ covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/stor
 This is an independent V3 implementation. No V2 manager prompts, configuration,
 contracts, or runtime code are imported.
 
-The agent's Modes and Models page has the card Review incoming messages, with its Acceptance prompt.
+The agent's Modes & Models page has the card Review incoming messages, with its Acceptance prompt.
 Agent owners and delegated administrators edit these through the existing
 revision-fenced Identity API. Review defaults off. Enabling requires nonempty
 criteria and an authorized text model of the Message review job, which the review runtime resolves
@@ -23,7 +23,7 @@ account ceilings, provider ownership, CSRF and session ownership remain mandator
 
 ## Limits
 
-An owner sets the limits on the Modes and Models page (Review incoming messages → Limits). An empty one follows the
+An owner sets the limits on the Modes & Models page (Review incoming messages → Limits). An empty one follows the
 app's default. `config/chat/message-review.json` holds the defaults (`limits`) and the most an owner may
 choose (`most`); `Limits::CEILING` in `crates/modules/manager/src/limits.rs` is what the app itself can hold.
 A saved value above a most that was lowered later counts as that most.
@@ -173,7 +173,7 @@ A form it answered in a shared chat stays answered, so the writer types the answ
 
 A separate manager scheduler in the existing loop process claims pending reviews.
 How many run at once is a limit of the agent ("Limits"), independent of agent run concurrency.
-The Review incoming messages card on the Modes and Models page has two models. The decision model is asked first and
+The Review incoming messages card on the Modes & Models page has two models. The decision model is asked first and
 the text model decides what it leaves open (see "The decision model" below). The tool-free call
 to the text model has the administrator's criteria in its trusted instructions and sees, as untrusted data (`incoming_message::input`):
 

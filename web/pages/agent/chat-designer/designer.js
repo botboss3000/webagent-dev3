@@ -1,6 +1,6 @@
 'use strict';
 
-// The Chat designer page (page.js): the agent's chat look, edited by clicking the chat itself. A sample
+// The Chat Designer page (page.js): the agent's chat look, edited by clicking the chat itself. A sample
 // chat (chat/preview, the real chat on a fixed conversation) sits beside the options, which are the
 // whole chat's while nothing is picked. A click on any part of it (card, header and its buttons, bubbles, message box, field and buttons, chips,
 // panels, the widget's launcher and window) shows every option that part has
@@ -51,13 +51,13 @@ const WINDOW_CSS = new URL('../../../chat/widget/window.css', import.meta.url).h
 const VIEWS = [['desktop', 'Desktop'], ['mobile', 'Phone'], ['widget', 'Widget']];
 // What opens over the chat, and the box that shows it open in the sample.
 const SCREENS = [['sessions', 'Show session list'], ['options', 'Show chat options']];
-const COMPONENT_TITLES = {frame: 'Chat card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your messages',
-  'bubble.agent': 'Agent messages', composer: 'Message box', controls: 'Message box controls', chips: 'Chips',
-  'widget.window': 'Widget window', 'widget.launcher': 'Widget launcher', styles: 'Style'};
+const COMPONENT_TITLES = {frame: 'Chat Card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your Messages',
+  'bubble.agent': 'Agent Messages', composer: 'Message Box', controls: 'Message box controls', chips: 'Chips',
+  'widget.window': 'Widget Window', 'widget.launcher': 'Widget Launcher', styles: 'Style'};
 // The parts the drop-down over the sample offers, for keyboards and for parts that are hard to hit.
 const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['sessions', ''], ['bubble-agent', ''], ['bubble-user', ''],
   ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['options', ''], ['launcher', ''], ['window', '']];
-const PLACE_NAMES = {header: 'the header', composer: 'the message box', options: 'Chat options'};
+const PLACE_NAMES = {header: 'the header', composer: 'the message box', options: 'Chat Options'};
 const phone = () => window.matchMedia('(max-width: 800px)').matches;
 const BESIDE = 676; // the sample's and the options' least widths with the gap (designer.css .cd-layout)
 // These parts have two modes: Design (their look) and Content (which controls they have). The footer's and the
@@ -1775,7 +1775,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
           // What every part starts from, then the card's own.
           scroll.append(node('h4', 'cd-scope-title', 'Everywhere'));
           themeOptions(web.inherited, extras()).forEach(addGroup);
-          cardHeading = node('h4', 'cd-scope-title', 'The card itself');
+          cardHeading = node('h4', 'cd-scope-title', 'The Card Itself');
           scroll.append(cardHeading, strip);
           groups.forEach(group => addGroup(group, -1));
         } else groups.forEach(addGroup);
@@ -2050,15 +2050,15 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const all = places(effective, view, 'idle');
       // A lower level's message box list has the Chat options rows too, and each control once whatever stage it shows in.
       const shown = area === 'composer' ? [
-        {title: 'Message box', group: 'chat', ids: [...new Set(STAGES.flatMap(([id]) => places(effective, view, id)).filter(place => place.area === 'composer').flatMap(place => place.ids))]},
+        {title: 'Message Box', group: 'chat', ids: [...new Set(STAGES.flatMap(([id]) => places(effective, view, id)).filter(place => place.area === 'composer').flatMap(place => place.ids))]},
         ...all.filter(place => place.area === 'options')]
         : area === 'header' ? [{title: 'Header', group: 'chat', ids: all.filter(place => place.area === 'header').flatMap(place => place.ids)}]
-          : area === 'launcher' && !isTop() ? [{title: 'Corner buttons', group: 'launcher', ids: all.filter(place => place.area === area).flatMap(place => place.ids)}]
+          : area === 'launcher' && !isTop() ? [{title: 'Corner Buttons', group: 'launcher', ids: all.filter(place => place.area === area).flatMap(place => place.ids)}]
             : all.filter(place => place.area === area);
       const name = (group, id) => catalogue.controls[group]?.[id]?.title || controlName(id);
       if (area === 'launcher' && isTop()) {
-        scroll.append(node('h4', 'cd-scope-title', 'Corner buttons'));
-        const list = createConfigList(scroll, {label: 'Corner buttons'});
+        scroll.append(node('h4', 'cd-scope-title', 'Corner Buttons'));
+        const list = createConfigList(scroll, {label: 'Corner Buttons'});
         const at = {view, stage: 'idle'};
         for (const place of shown) {
           const [id = ''] = place.ids;

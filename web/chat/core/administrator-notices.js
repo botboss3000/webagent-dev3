@@ -7,7 +7,7 @@ export function repositoryNoticeRenderer(root=globalThis.document) {
   return text=>{
     const parent=root?.querySelector?.('#chat-action-panel');if(!parent)return;
     if(!region||region.parentNode!==parent){
-      region=createChatAction({title:'Repository status',message:'',documentObject:root.ownerDocument||root});region.className+=' v3-repository-notice';
+      region=createChatAction({title:'Repository Status',message:'',documentObject:root.ownerDocument||root});region.className+=' v3-repository-notice';
       region.setAttribute('role','status');region.setAttribute('aria-live','polite');parent.prepend(region);
     }
     region.querySelector('.chat-action-message').textContent=text;region.hidden=!text;

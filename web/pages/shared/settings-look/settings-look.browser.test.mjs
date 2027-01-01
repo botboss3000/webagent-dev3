@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 // The settings look shared by the agent pages: the title, then the page's parts
 // in shared cards, each the one box, spaced by the shared grid, and the model pickers laid out as job
-// tiles (the review pair is on Modes and Models' Review card now). Checked at desktop and phone width, in the dark default and the light theme, with no sideways scroll.
+// tiles (the review pair is on Modes & Models' Review card now). Checked at desktop and phone width, in the dark default and the light theme, with no sideways scroll.
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const types={'.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.woff2':'font/woff2'};
 const sheet=file=>'<link rel="stylesheet" href="/web/'+file+'">';

@@ -118,7 +118,7 @@ export function planButton({ label, kind, disabled, href, onClick }, touch = () 
 
 /** Every limit of every plan, side by side; goes in the cards' element, whose width it follows. */
 export function mountPlanLimits(host, plans) {
-  const section = node('section', 'plan-limits'), title = node('h2', 'plan-limits-title', 'Every limit'), table = node('table', 'plan-table');
+  const section = node('section', 'plan-limits'), title = node('h2', 'plan-limits-title', 'Every Limit'), table = node('table', 'plan-table');
   title.id = 'plan-limits-title'; table.setAttribute('aria-labelledby', title.id);
   const head = table.createTHead().insertRow();
   head.append(node('td'));

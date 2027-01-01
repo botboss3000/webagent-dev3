@@ -70,7 +70,7 @@ export function partOptionsList({ docs, part, sub = '', title = '', draft, onCha
     const styles = Object.keys(await loadSharedStyles());
     const draw = () => {
       const body = node('div', 'g-part-options-body');
-      body.append(paragraph('card-note', 'Changes show in the sample above and are not saved. Agents get these settings on their Chat designer page.'));
+      body.append(paragraph('card-note', 'Changes show in the sample above and are not saved. Agents get these settings on their Chat Designer page.'));
       for (const group of groups) body.append(...groupRows(group));
       body.append(createButton({ label: 'Reset options', size: 'sm', onPress: () => {
         for (const key of Object.keys(draft)) delete draft[key];

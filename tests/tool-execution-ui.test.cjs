@@ -244,7 +244,7 @@ test('duplicate protection is independently configurable and retains the complet
   await ui.items().find(item => item.label === 'Off for new actions').action();
   assert.deepEqual({ ...saves[0] }, { mode: 'foreground', max_concurrency: 1, duplicate_protection: 'off' });
   assert(ui.items().find(item => item.label === 'Off for new actions').checked);
-  assert(ui.items().some(item => /Saved and uncertain actions remain protected/.test(item.label)));
+  assert(ui.items().some(item => /Saved and uncertain actions stay protected/.test(item.label)));
   const failed = control({ capable: false, duplicateCapable: true,
     execution: { mode: 'foreground', max_concurrency: 1, duplicate_protection: 'on' },
     save: async () => { throw Error('stale revision'); } });

@@ -34,5 +34,5 @@ test('names in plain words', () => {
   assert.equal(actionName('new_action'), 'New action');
   assert.equal(left(1000, 990), '1 min left');
   assert.equal(who({channel: 'ssh', identity: 'ops'}), 'SSH key ops');
-  assert.equal(who({user: 'admin'}), 'File manager, administrator admin');
+  assert.equal(who({user: 'admin'}), 'File Manager, administrator admin');
 });

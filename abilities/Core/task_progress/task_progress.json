@@ -27,18 +27,18 @@
         "options": [
           {
             "value": "all_tools",
-            "label": "All tool calls — every request that gets tool calls is filed in the task list"
+            "label": "All tool calls"
           },
           {
             "value": "changes",
-            "label": "Changes only — requests are filed before tools that change something"
+            "label": "Changes only"
           },
           {
             "value": "off",
-            "label": "Off — the app files nothing before tool calls"
+            "label": "Off"
           }
         ],
-        "hint": "Before a tool call runs, the app files each new user request in the session task list itself (on the newest open section, or a new section titled from the request), so the agent never spends a step on it. Requests answered without tool calls are set aside when the agent replies. All tool calls (default): before every tool except the core basics (task list, skills, time, mode). Changes only: before tools that change something. Off: nothing is filed before tool calls.",
+        "hint": "Adds each new request to the task list before the agent's tools run, or only before those that change something.",
         "scope": "agent"
       },
       {
@@ -49,18 +49,18 @@
         "options": [
           {
             "value": "2",
-            "label": "Two — up to two reminders before a turn ends with task work left"
+            "label": "Up to two"
           },
           {
             "value": "1",
-            "label": "One — a single reminder"
+            "label": "One"
           },
           {
             "value": "0",
-            "label": "Off — a turn may end with task work left"
+            "label": "Off"
           }
         ],
-        "hint": "When the agent's reply would end its turn while task steps are still open or in progress, and the reply names no blocker (it asks you something, waits on background work, or reports a failure), the app reminds the agent to keep working or to mark the step blocked or cancelled with the reason. Each reminder costs one model call. A turn that still ends with work left gets the Incomplete status.",
+        "hint": "Reminds the agent to go on when it stops with open tasks and names no blocker. Each reminder costs one model call.",
         "scope": "agent"
       },
       {
@@ -71,7 +71,7 @@
         "options": [
           {
             "value": "3",
-            "label": "3 tool calls — work of three or more tool calls is written down as steps"
+            "label": "3 tool calls"
           },
           {
             "value": "5",
@@ -79,10 +79,10 @@
           },
           {
             "value": "0",
-            "label": "Never — only open steps are checked"
+            "label": "Never"
           }
         ],
-        "hint": "A turn that made this many tool calls (not counting the task list, skills, time and mode) while its task section has no steps gets a turn-end reminder to record the steps it did, each with its status and outcome. Shares the Turn-End Reminders limit.",
+        "hint": "Reminds the agent to write down its steps after this many tool calls. Counts toward Turn-End Reminders.",
         "scope": "agent"
       },
       {
@@ -90,7 +90,7 @@
         "label": "Doc Closeout",
         "type": "boolean",
         "default": true,
-        "hint": "Docs the agent may edit and opens or changes during a task are listed on its section. The section ends with a Close out step that finishes only when each doc is marked updated, archived, deleted, or unchanged with a reason. Enforced by the Turn-End Reminders.",
+        "hint": "Lists the docs a task touched, and keeps it open until each is updated, archived, deleted or marked unchanged.",
         "scope": "agent"
       },
       {
@@ -101,18 +101,18 @@
         "options": [
           {
             "value": "enforce",
-            "label": "Enforce — a critical action no message of yours clearly asks for waits for your approval"
+            "label": "Enforce"
           },
           {
             "value": "record",
-            "label": "Record only — the check runs and is recorded in the action ledger, nothing waits"
+            "label": "Record only"
           },
           {
             "value": "off",
-            "label": "Off — no check"
+            "label": "Off"
           }
         ],
-        "hint": "Before a critical tool (sending, buying, changing access or settings) runs, a model compares the action with your newest messages. Only your own messages and the action's short details are shown to it, never pages or files the agent read. The agent's Decision model is asked first, then that model's backups; an agent with no Critical guard model uses its Default model. Enforce (default): unless the check is confident you asked for it, the action waits for your approval. Record only: the result is only recorded. Off: no check.",
+        "hint": "A model checks critical actions, such as sending or buying, against what you asked. Enforce: they wait for your approval unless you clearly asked.",
         "scope": "agent"
       }
     ]

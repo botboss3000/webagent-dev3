@@ -1,4 +1,4 @@
-// "Tool settings and runtime" card on the abilities page: per-level step, time and attempt limits, retry
+// "Tool Settings & Runtime" card on the abilities page: per-level step, time and attempt limits, retry
 // rules and the repeat and tool guards, as the shared config rows. Empty fields use the built-in default
 // shown as placeholder. On the Abilities page it also holds the agent-wide tool result rows (tool-results.js)
 // and the attachment limits (the agent's chat settings), which wait in the page's draft.
@@ -82,11 +82,11 @@ function attachmentRow(list, { key, label }, chat) {
 // `chat` (agent-models/chat-settings.js) and `results` (tool-results.js) add their rows when given.
 export function buildRuntimeCard({ data, levelId, scope, request, drafting = false, chat = null, results = null }) {
   const card = el('section', 'card ab-card v3-runtime-card');
-  card.append(el('h2', 'card-title', 'Tool settings and runtime'));
-  card.append(el('p', 'card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them. The agent owner\'s plan can also limit steps and run time; the stricter applies. Run time does not count time waiting for a person, and continuing a run starts new steps and time.'));
+  card.append(el('h2', 'card-title', 'Tool Settings & Runtime'));
+  card.append(el('p', 'card-hint', 'Lower levels follow when you lower a limit here. The owner’s plan can set stricter steps and run time.'));
   const runtime = data.capability_levels?.levels?.[levelId]?.runtime || {};
   const backup = runtime.model_backup || {};
-  const list = createConfigList(card, { label: 'Tool settings and runtime' });
+  const list = createConfigList(card, { label: 'Tool Settings & Runtime' });
   const readers = {};
   for (const spec of NUMBERS) readers[spec.key] = numberRow(list, spec, runtime[spec.key]);
   const backupReaders = {};

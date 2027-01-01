@@ -1,4 +1,4 @@
-// Browser fixture: the Chat designer's Content, with the app's own chat files and catalogue of controls
+// Browser fixture: the Chat Designer's Content, with the app's own chat files and catalogue of controls
 // (arrangement.fixture.json) behind a stubbed API. At desktop and phone width: a control added to the message box
 // or the header leaves Chat options and the other way round, never twice; a lower level hides a button; a launcher
 // corner chosen while the corners were off brings back no other; a controls preset asks first; Save sends the
@@ -76,26 +76,26 @@ try{
   const press=locator=>locator.evaluate(b=>b.click());
 
   // Chat options holds Tasks; the message box takes it over, and Chat options has it no more.
-  await content('Chat options');
+  await content('Chat Options');
   assert.equal(await placed('tasks').count(),1,'Tasks starts in Chat options');
-  await content('Message box');
+  await content('Message Box');
   await page.locator('.cd-board .cd-cell[data-cell="bar:1:right"]').evaluate(cell=>cell.click());
   assert.equal(await add('tasks').getAttribute('title'),'Moves here from Chat options');
   await press(add('tasks'));await until(()=>placed('tasks').count(),'Tasks sits in the message box');
-  await content('Chat options');
+  await content('Chat Options');
   assert.equal(await placed('tasks').count(),0,'a control sits in one place');
   // The header can hold Mode, and Chat options takes it back from there.
   await content('Header');
   await page.locator('.cd-board .cd-cell[data-cell="bar:1:left"]').evaluate(cell=>cell.click());
   await press(add('mode'));await until(()=>placed('mode').count(),'Mode sits in the header');
-  await content('Chat options');
+  await content('Chat Options');
   assert.equal(await add('mode').getAttribute('title'),'Moves here from the header');
   await press(add('mode'));await until(()=>placed('mode').count(),'Mode is back in Chat options');
   await content('Header');
   assert.equal(await page.locator('.cd-board .cd-chip[data-control="mode"]').count(),0,'and left the header');
 
   // The keyboard stays on the pressed button though the list is drawn anew.
-  await content('Chat options');
+  await content('Chat Options');
   const later=placed('mode').getByRole('button',{name:/earlier$/});
   await later.focus();await page.keyboard.press('Enter');
   await until(()=>page.evaluate(()=>/^Move Mode earlier$/.test(document.activeElement?.getAttribute('aria-label')||'')),'the focus stays on the button');
@@ -112,7 +112,7 @@ try{
   // A lower level only shows or hides; Save sends the look and the levels apart.
   await page.locator('.save-pill-level').click();
   await page.locator('.save-pill-levels [role="menuitemradio"]').nth(1).click();
-  await content('Chat options');
+  await content('Chat Options');
   const line=pop.locator('.cd-layout-body [data-control="models"]');
   const toggle=line.locator('input[type="checkbox"],[role="switch"]').first();
   assert.equal(await pop.locator('.cd-addlist').count(),0,'nothing is placed at a lower level');

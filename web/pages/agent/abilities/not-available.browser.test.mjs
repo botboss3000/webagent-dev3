@@ -2,7 +2,6 @@
 // read "Not available yet" and cannot be switched on; one already on can still be
 // switched off. The real page module runs; only the backend responses are fixtures.
 import test from 'node:test';
-import {brand} from '../../../shared-assets/brand/brand.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -203,9 +202,9 @@ test('an entry with no working code reads Not available yet and cannot be switch
       assert.equal(seen.slackDisabled, false, 'an entry already on can still be switched off');
       assert.equal(seen.workingDisabled, false);
       assert.equal(seen.puts, 0, 'clicking the locked switch saves nothing');
-      assert.match(seen.note, new RegExp(`Not available yet: ${brand.name} cannot use this yet`));
+      assert.match(seen.note, /Not available yet, so it can’t be switched on\./);
       assert.doesNotMatch(seen.note, /Catalog metadata only/);
-      assert.match(seen.slackNote, /switched off, it cannot be switched on again until it is available/);
+      assert.match(seen.slackNote, /If you switch it off, you can’t switch it on again until it is\./);
       assert.equal(seen.title, '', 'the row itself says so; it has no hover text');
       await page.close();
     }

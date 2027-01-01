@@ -47,7 +47,7 @@ without one, and permanent deletion removes the record. The release that first r
 
 ## Controls and required live prompt
 
-The agent-wide switch **Duplicate tool results** (Abilities page, Tool settings and runtime card;
+The agent-wide switch **Duplicate tool results** (Abilities page, Tool Settings & Runtime card;
 `web/pages/agent/abilities/tool-results.js`, saved with the page's Save) defaults enabled. Each tool's
 Abilities panel independently includes/excludes it through **Suppress identical
 results**. Default inclusion is file_read, file_list and file_search; all other

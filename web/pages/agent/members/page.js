@@ -1,5 +1,5 @@
-// The Members and access page: Access, People, Levels and limits, Help and chats, and for the owner the
-// Guest archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
+// The Members & Access page: Access & Limits, Help & Chats, People, and for the owner the Guest
+// archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
 // pill, which sends each kind in turn on the newest revision; people, levels' shape and archived chats
 // change at once. A change made meanwhile in another tab is read again and kept.
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
@@ -7,7 +7,6 @@ import {recordsPage} from '../../shared/settings-look/records.js';
 import {createAccessCard} from './access.js';
 import {createArchiveCard} from './archive.js';
 import {createChatsCard} from './chats.js';
-import {createLevelsCard} from './levels.js';
 import {createDraft, node} from './parts.js';
 import {createPeopleCard} from './people.js';
 
@@ -21,14 +20,14 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
   const id = encodeURIComponent(agentId);
   const identity = '/models/agents/' + id + '/identity';
   const widget = '/agents/' + id + '/embed';
-  const stack = recordsPage(host, 'Members and access');
+  const stack = recordsPage(host, 'Members & Access');
   const status = node('p', 'card-note', 'Loading…');
   status.setAttribute('role', 'status');
   stack.append(status);
   let agent;
   let embed;
   try { [agent, embed] = await Promise.all([request(identity), request(widget).catch(() => null)]); }
-  catch (error) { status.textContent = 'Members and access could not be loaded: ' + error.message; return; }
+  catch (error) { status.textContent = 'Members & Access could not be loaded: ' + error.message; return; }
   if (!current()) return;
   status.textContent = '';
 
@@ -56,12 +55,10 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
       change(ladder);
       return request('/agents/' + id + '/capability-ladder', 'PUT', {expected_revision: agent.capability_levels.revision, ladder, reassignments, confirm_expansion});
     };
-    const names = () => JSON.stringify(agent.capability_levels.order.map(level => agent.capability_levels.levels[level].name));
-    const before = names();
     await again(send, {revision: () => agent.capability_levels.revision, read: readAgent});
     await readAgent();
-    // People's badges show level names.
-    if (before !== names()) people.load();
+    // The people table shows each level's name and limits.
+    people.load();
   });
   const saveGuests = value => serial(async () => {
     embed = await again(() => request(widget, 'PUT', {expected_revision: embed.revision, config: {...embed.config, new_guests_per_day: value}}),
@@ -70,9 +67,8 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
   });
   const draft = createDraft(() => refresh());
   const context = {agentId, owned, request, current, draft, agent: () => agent, embed: () => embed, saveLevels, visible: () => host.offsetParent !== null};
-  const access = createAccessCard(stack, context);
+  const cards = [createAccessCard(stack, context), createChatsCard(stack, context)];
   const people = createPeopleCard(stack, context);
-  const cards = [access, createLevelsCard(stack, context), createChatsCard(stack, context)];
   if (owned) createArchiveCard(stack, context);
   stack.append(status);
   const pill = mountSavePill(host, {

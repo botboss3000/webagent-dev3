@@ -1,7 +1,7 @@
 {
   "display_name": "Context Control",
   "kind": "virtual_core",
-  "description": "Per-agent context controls: choose the token target where compaction activates and the exact recent amount kept verbatim. Unchanged prompt blocks are reused from bounded RAM/disk caches and provider prefix caches, while the app-wide 1.05M-token maximum remains a hard safety ceiling.",
+  "description": "Choose when compaction starts and how much recent text stays word for word.",
   "tools": [],
   "icon": "gauge",
   "color": "#bb9af7",

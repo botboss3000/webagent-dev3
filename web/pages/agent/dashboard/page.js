@@ -59,14 +59,14 @@ function usage(list, rows, empty) {
 
 function drawNotices(stack, data) {
   if (!data.notices?.length) return;
-  const {card, list} = section(stack, 'Limit notices today');
+  const {card, list} = section(stack, 'Limit Notices Today');
   card.classList.add('dash-notices');
   for (const notice of data.notices) figureRow(list, notice.message, '', notice.severity === 'warning' ? 'Limit reached' : 'Nearly reached').dataset.severity = notice.severity;
 }
 
 function drawShared(stack, data) {
   if (!data.shared) return;
-  const {list} = section(stack, data.viewer_is_owner ? 'Your plan, across all your agents' : 'The owner\'s plan, across all their agents');
+  const {list} = section(stack, data.viewer_is_owner ? 'Your Plan, Across All Your Agents' : 'The owner\'s plan, across all their agents');
   figureRow(list, 'Runs going at once', 'Runs on all the agents, now.', ...against(data.shared.runs_at_once));
   figureRow(list, 'Command time today', 'Commands, sandbox and browser. Resets ' + day(data.resets.day) + ' at ' + time(data.resets.day) + '.',
     ...against(data.shared.compute_seconds_today, minutes));
@@ -83,17 +83,17 @@ function drawShared(stack, data) {
 }
 
 function drawUsage(stack, data) {
-  usage(section(stack, 'This agent today').list, data.usage.today || [], 'No model use yet today.');
-  const {list} = section(stack, 'This agent this month');
+  usage(section(stack, 'This Agent Today').list, data.usage.today || [], 'No model use yet today.');
+  const {list} = section(stack, 'This Agent This Month');
   usage(list, data.usage.month || [], 'No model use yet this month.');
   figureRow(list, 'Resets', '', utcDay(data.resets.month));
 }
 
 function drawPeople(stack, data, agentId) {
-  const {card, list} = section(stack, 'People using this agent');
-  figureRow(list, 'People in the last 30 days', 'Members and visitors with a message here. New people are refused at the limit; those counted keep working.',
+  const {card, list} = section(stack, 'People Using This Agent');
+  figureRow(list, 'People in the last 30 days', 'Members and visitors with a message here. At the limit, new people are refused.',
     ...against(data.users.last_30_days));
-  figureRow(list, 'People at once', 'People with a run going or waiting in line now. Past the limit new people wait in line; nobody is refused.',
+  figureRow(list, 'People at once', 'People with a run going or waiting now. Past the limit, new people wait in line.',
     ...against(data.users.at_once));
   for (const level of data.users.levels || []) {
     if (level.operator) continue;
@@ -101,7 +101,7 @@ function drawPeople(stack, data, agentId) {
       level.weekly_turns != null && level.weekly_turns + ' in 7 days', level.monthly_turns != null && level.monthly_turns + ' in 30 days'].filter(Boolean);
     figureRow(list, level.name, limits.length ? limits.join(' · ') : 'No message limits.', count(level.users, 'person', 'people'));
   }
-  note(card, 'Levels and their limits are edited on', 'Members and access', '#/agents/' + encodeURIComponent(agentId) + '/members');
+  note(card, 'Levels and their limits are edited on', 'Members & Access', '#/agents/' + encodeURIComponent(agentId) + '/members');
 }
 
 function drawPlan(stack, data, billing) {

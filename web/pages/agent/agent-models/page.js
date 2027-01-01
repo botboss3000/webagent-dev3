@@ -8,7 +8,7 @@ import { mountDraftShelf, draftedEntries } from './draft-shelf.js';
 import { createModelLevels } from './levels.js';
 import { createModes } from './modes.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
-import { createRowCompaction } from './compaction.js';
+import { detailColumns } from './table-columns.js';
 import { mountCompactionCard } from './compaction-slider.js';
 import { cardSection, renderPickers, SYSTEM_SLOTS } from './pickers.js';
 import { createFirstStep } from './first-step.js';
@@ -20,14 +20,14 @@ import { createSecretGuard } from './secret-guard.js';
 import { levelRefusal } from '../visitor-level.js';
 import { lookHero } from '../../shared/settings-look/settings-look.js';
 
-// Modes and Models, in the settings look: the page title, the usage graph, the Models list (one marked
+// Modes & Models, in the settings look: the page title, the usage graph, the Models list (one marked
 // Modes and System defaults), Compaction, then the chat modes, the final response, voice, message
 // review (these four moved here from Identity) and the app jobs, and the save pill, through the agent
 // catalog adapter. Model edits save to the shared model draft; Save publishes it with the rest.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
-  let levels=null,modes=null,shelf=null,card=null,rowCompaction=null,table=null,paintPickers=()=>{};
+  let levels=null,modes=null,shelf=null,card=null,table=null,paintPickers=()=>{};
   const bridge=createModelAdapter(request,agentId,onAssignment,{
-    onDraft:()=>{shelf?.update();rowCompaction?.refresh();card?.tint();tintRows();paintPickers();table?.refreshColumns?.();},
+    onDraft:()=>{shelf?.update();card?.tint();tintRows();paintPickers();table?.refreshColumns?.();},
     // Another manager saved the draft first: show theirs.
     onConflict:()=>{card?.refresh();table?.reload();paintPickers();}});
   // BRIDGE-SHARING: an agent open to other people or visitors, or with the website widget on,
@@ -56,7 +56,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
     host.append(css,pendingCss,modelCss,shelfCss,group);
-  const hero=lookHero(group,'Modes and Models');
+  const hero=lookHero(group,'Modes & Models');
   group.append(hero);
   // One column spaces the page: the chart straight on the background, then a shared card for each part.
   const stack=document.createElement('div');stack.className='grid grid-one';group.append(stack);
@@ -68,12 +68,12 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const compactionSection=cardSection(stack,{label:'Compaction',flush:true});
   const compactionPicker=document.createElement('div');compactionSection.append(compactionPicker,compactionHost);
   // Each chat mode is edited here, and may use its own text model; unset uses the Modes default.
-  const modesHost=cardSection(stack,{label:'Chat modes',flush:true});
-  const finalHost=cardSection(stack,{label:'Final response',flush:true});
+  const modesHost=cardSection(stack,{label:'Chat Modes',flush:true});
+  const finalHost=cardSection(stack,{label:'Final Response',flush:true});
   const voiceHost=cardSection(stack,{label:'Voice',flush:true});
-  const reviewHost=cardSection(stack,{label:'Review incoming messages',flush:true});
-  const secretHost=cardSection(stack,{label:'Secret guard',flush:true});
-  const systemHost=cardSection(stack,{label:'App jobs',className:'look-jobs',flush:true});
+  const reviewHost=cardSection(stack,{label:'Review Incoming Messages',flush:true});
+  const secretHost=cardSection(stack,{label:'Secret Guard',flush:true});
+  const systemHost=cardSection(stack,{label:'App Jobs',className:'look-jobs',flush:true});
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
@@ -108,7 +108,6 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level,refusal:()=>levelRefusal(agentId,identity.value,level,names[level]?.name)})),value:id,onChange:showLevel});
     };
     levels.ready.then(()=>showLevel(order[0])).catch(()=>{});
-    rowCompaction=createRowCompaction(bridge.draft);
     // Save, Reset and each undo replace the setup the page shows.
     shelf=mountDraftShelf(group,bridge.draft,{modes,final,voice,review,levels,flush:()=>card?.flush(),onChanged:()=>{card.refresh();return table.reload();}});
     card=mountCompactionCard(compactionHost,bridge.draft,{canManage:true,onExceptions:()=>table?.refreshNotices?.(),onRows:()=>table?.reload()});
@@ -125,11 +124,11 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     await request('/usage/models/undo?'+new URLSearchParams({agent_id:agentId}),'POST');await Promise.all([table.reload(),analytics.reload()]);
   }}]});};
   const analytics=initModelAnalytics(analyticsHost,{fetchFn:usageFetch('/usage/models'),apiPath:p=>p,scope:'user',agentId,legendPanel:true,frameless:true,description:'Compare the daily usage of every model used with this agent.',onHistoryCleared:model=>usageCleared('Usage history cleared for '+model)});
-  table=mountModelTable(tableHost,{adapter:bridge.adapter,frameless:true,draftSaves:managed,rowMenuActions:managed,detailColumns:detailColumns(bridge.draft),
+  table=mountModelTable(tableHost,{adapter:bridge.adapter,frameless:true,draftSaves:managed,editable:managed,columnsId:'agent-models',detailColumns:detailColumns(bridge.draft),
     // Where the agent's compaction settings don't fit a model, or work out differently on it, its name carries the reason.
     rowNotice:p=>[{title:"Compaction doesn't fit this model",lines:card?.problems(p.entry_id)||[],error:true},
       {title:'Compaction differs on this model',lines:card?.exceptions(p.entry_id)||[]}].filter(notice=>notice.lines.length),
-    ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)}:{}),sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,cardText:{savedTitle:''},userCatalog:true,inlineCatalogAdd:true,addToggle:true,providerView:true,subscriptionScope:'agent',manualModelEntry:true,
+    sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,cardText:{savedTitle:''},userCatalog:true,inlineCatalogAdd:true,addToggle:true,providerView:true,subscriptionScope:'agent',manualModelEntry:true,
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
       const row=document.createElement('div');row.className='list-item';row.dataset.ownUsage='';row.innerHTML='<div class="list-row"><span class="list-text"><span class="list-title">Reset Usage Counters</span><span class="list-hint">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="list-body cfr-form-bar"><span class="cfr-form-state" role="status"></span><select class="ac-input ctl-select" aria-label="What to clear"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="btn" style="color:var(--danger)">Reset</button></div>';
@@ -146,64 +145,19 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     }});
   await table.reload();
   let stopped=false;
-  function markPending(el){if(el)el.classList.add('v3-pending-feature');}
   function pending(){
     if(stopped)return;
     tintRows();
-    for(const el of group.querySelectorAll('.ac-model-meta-editable')){
-      if(el.closest('.ac-model-meta-nameline'))continue;
-      const line=el.closest('.ac-model-meta-line');markPending(line);el.setAttribute('aria-disabled','true');el.tabIndex=-1;el.style.pointerEvents='none';
-    }
     // Saved subscription credentials remain unported; API keys use the agent vault.
     for(const row of tableHost.querySelectorAll('.ac-model-cfg-row')){
       const unported=row.querySelector('.list-title')?.textContent==='Connection';
       for(const btn of row.querySelectorAll('button'))if(['Load','Save'].includes(btn.textContent)){btn.hidden=unported;btn.style.display=unported?'none':'';}
     }
-    if(!canEdit){for(const el of tableHost.querySelectorAll('.ac-model-meta-editable,.ac-saved-drag-handle')){el.style.pointerEvents='none';el.tabIndex=-1;el.setAttribute('aria-disabled','true');}}
-    // Resetting your own usage and switching the list's view need no roster authority.
-    if(!canEdit){for(const el of tableHost.querySelectorAll('input,select,textarea,button'))if(!el.closest('[data-own-usage],.mt-view-switch'))el.disabled=true;}
+    if(!canEdit){for(const el of tableHost.querySelectorAll('.ac-saved-drag-handle')){el.style.pointerEvents='none';el.tabIndex=-1;el.setAttribute('aria-disabled','true');}}
+    // Resetting your own usage, switching the list's view and what only shows or arranges need no roster authority.
+    if(!canEdit){for(const el of tableHost.querySelectorAll('input,select,textarea,button'))if(!el.closest('[data-own-usage],[data-view-only],.mt-view-switch,.datatable-reset'))el.disabled=true;}
   }
-  // Rebuilt rows and expanded details keep their pending color after rerender.
+  // Rebuilt rows keep their tint, and their locks for someone who only reads them.
   const observer=new MutationObserver(pending);observer.observe(group,{childList:true,subtree:true});pending();
   return {reload:()=>table.reload(),getState:()=>table.getState(),destroy:()=>{stopped=true;shelf?.destroy();observer.disconnect();bridge.destroy();table.destroy();analytics?.destroy?.();host.replaceChildren();}};
-}
-
-// MODEL-DETAIL-COLUMNS: the model table's detail columns on this page, read from the shared
-// model draft as each row's Context section shows them: the row's own value, else the default.
-const short=n=>{
-  if(n==null||n===''||!Number.isFinite(Number(n)))return '';
-  n=Number(n);
-  if(n>=1e6)return +(n/1e6).toFixed(n%1e6?1:0)+'M';
-  if(n>=1e3)return Math.round(n/1e3)+'K';
-  return String(n);
-};
-const LEVEL={none:'None',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max'};
-export function detailColumns(draft){
-  const view=()=>draft.view()||{};
-  const model=p=>view().models?.[p.entry_id]||{};
-  const own=(p,key)=>p.compaction?.[key];
-  const contextWindow=(p,info)=>model(p).context_tokens??info.context;
-  return [
-    {key:'provider',label:'Provider',width:128,title:'Where the model runs',value:(p,info,ctx)=>ctx.providerName},
-    {key:'context',label:'Max ctx',width:70,title:'Model limit: the context window the provider publishes, request and reply together',value:(p,info)=>short(contextWindow(p,info))},
-    {key:'max_output',label:'Max out',width:70,title:'The longest reply the model can write',value:(p,info)=>short(model(p).max_output_tokens??info.max_output)},
-    {key:'max_input',label:'Max in',width:70,title:'The largest request the provider accepts, when it publishes one below the context window; every request stays within it',value:p=>short(model(p).max_input_tokens)},
-    {key:'ceiling',label:'Ceiling',width:70,title:'Max ceiling: the model\'s own or automatic limit, or the agent\'s ceiling if lower',value:(p,info)=>short(model(p).limits?.ceiling_tokens??contextWindow(p,info))},
-    {key:'output',label:'Reserve',width:70,title:'Output reservation: room kept for the reply inside the ceiling',value:p=>short(model(p).limits?.output_tokens??view().defaults?.output_tokens??64000)},
-    {key:'trigger',label:'Trigger',width:70,title:'Summary trigger: the request size at which older history is summarized',value:p=>{
-      const tokens=own(p,'trigger_tokens')??model(p).limits?.trigger_tokens;
-      if(tokens!=null)return short(tokens);
-      const percent=view().draft?.compaction?.trigger_percent??view().defaults?.trigger_percent;
-      return percent!=null?percent+'%':'';
-    }},
-    {key:'cache',label:'Cache',width:70,title:'Cache timeout: how long the provider keeps the prompt cache',value:p=>{
-      const minutes=own(p,'cache_timeout_minutes')??(model(p).catalog?.cache_timeout_minutes||model(p).provider_cache_timeout_minutes||60);
-      return minutes+' min';
-    }},
-    {key:'effort',label:'Effort',width:84,title:'Default reasoning effort for new chats',value:(p,info,ctx)=>{
-      if(!ctx.effortLevels.length)return '';
-      const level=p.default_effort||p.catalog_effort;
-      return level?(LEVEL[level]||level):'Default';
-    }},
-  ];
 }

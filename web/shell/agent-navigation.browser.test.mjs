@@ -90,7 +90,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.waitForFunction(() => location.hash.startsWith('#/agents/alpha/'));
 
     // New agent swaps in its form; choosing an agent again swaps it out.
-    await open('New agent');
+    await open('New Agent');
     await page.waitForFunction(() => location.hash === '#/agents/new');
     if (viewport.touch) await page.waitForFunction(() => !document.body.classList.contains('menu-open'));
     await open('Beta');
@@ -118,4 +118,23 @@ test('the sidebar marks the open agent page, and the agent in the main menu', as
   assert.deepEqual(await current(), ['Beta']);
   assert.equal(await page.evaluate(() => document.activeElement?.closest('.nav-agent-row')?.dataset.agentId), 'beta', 'focus returns to the agent row');
   await page.close();
+});
+
+// Wiki, Plans and Notifications stay above the account row whatever the list shows. The account section
+// may need the whole height: then they give way, not the account row.
+test('the pinned pages stand above the account row', async () => {
+  for (const [width, height] of [[1280, 900], [1280, 420]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    page.setDefaultTimeout(5000);
+    await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/agents/beta/dashboard`);
+    await page.waitForSelector('#sidebar-nav .nav-agent-pages .nav-item');
+    assert.deepEqual(await page.$$eval('#sidebar-pins .nav-label', (nodes) => nodes.map((node) => node.textContent)), ['Wiki', 'Plans', 'Notifications']);
+    const box = (what) => page.$eval(what, (node) => { const { top, bottom } = node.getBoundingClientRect(); return { top, bottom }; });
+    const pins = await box('#sidebar-pins'), foot = await box('.sidebar-foot'), list = await box('#sidebar-nav');
+    assert.ok(Math.abs(pins.bottom - foot.top) < 1 && Math.abs(list.bottom - pins.top) < 1, 'the list, the pinned pages and the account row follow one another');
+    await page.click('#account-button');
+    await page.waitForTimeout(400);
+    assert.ok((await box('#account-button')).bottom <= height, 'the account row stays on screen');
+    await page.close();
+  }
 });

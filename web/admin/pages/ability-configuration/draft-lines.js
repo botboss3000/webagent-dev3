@@ -1,4 +1,4 @@
-// The Ability configuration page's drafts as plain lines for the save pill: one per changed setting
+// The Ability Configuration page's drafts as plain lines for the save pill: one per changed setting
 // of a JSON file ("Web access › web_fetch: timeout seconds 30 → 60"), one per other file ("Web access
 // guidance: 3 lines added, 1 removed"). Pure functions, no DOM; tested in draft-lines.test.mjs.
 import { diffPaths, getAt, setAt } from '../../../components/appearance/appearance-model.js';

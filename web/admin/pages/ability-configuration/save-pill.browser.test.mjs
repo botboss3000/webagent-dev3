@@ -1,4 +1,4 @@
-// Browser fixture for the Ability configuration page's save pill: it floats in the page column and lists each
+// Browser fixture for the Ability Configuration page's save pill: it floats in the page column and lists each
 // drafted setting in plain words, one undo takes back one setting, and Save sends the rest. Only the API is a fixture.
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -43,7 +43,7 @@ export function archivedSection({restore, refresh}) {
   const summary = document.createElement('summary');
   summary.className = 'build-retained-summary';
   const title = document.createElement('h3');
-  title.textContent = 'Archived tasks';
+  title.textContent = 'Archived Tasks';
   const count = document.createElement('span');
   count.className = 'build-retained-count';
   const chevron = document.createElement('span');

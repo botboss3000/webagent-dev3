@@ -13,5 +13,5 @@
   ],
   "config": {},
   "skill_summary": "Work with the user's own GitLab account or self-hosted instance: a vault token, user-chosen access grants, repository reads, sandbox pull and commit, merge requests, issues, pipelines and releases.",
-  "migration_note": "Executable against GitLab.com and self-hosted https origins across access grants, reads, pull and commit, branches, merge requests, issues, pipelines, releases and project creation."
+  "migration_note": "Works with GitLab.com and self-hosted https addresses."
 }

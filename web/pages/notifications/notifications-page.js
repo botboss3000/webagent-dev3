@@ -143,7 +143,7 @@ export function start(mount) {
   /** Administrators: replace the server's notification key after a theft. */
   function newKey() {
     const section = el('section', 'alerts-push-key');
-    section.append(el('h2', '', 'Notification key'));
+    section.append(el('h2', '', 'Notification Key'));
     section.append(el('p', 'alerts-empty', 'Make a new key if the server\u2019s notification key may have been stolen. '
       + `Devices get nothing until ${brand.name} is opened on them again, which switches them to the new key. `
       + 'Until then, a stolen key stays usable against a device.'));
@@ -174,7 +174,7 @@ export function start(mount) {
    *  request ends. */
   function renderHelp() {
     const section = el('section', 'alerts-help-requests');
-    section.append(el('h2', '', 'People asking for help (' + help.count + ')'));
+    section.append(el('h2', '', 'People Asking For Help (' + help.count + ')'));
     const items = el('ul', 'alerts-list');
     for (const item of help.requests) {
       const row = el('li', 'alert-item');
