@@ -2410,8 +2410,12 @@ is no longer `hold`, the release rejoins the queue at `RESUME_POSITION` (`"next"
 queued work; `"end"`: after it), skips the build and the audit start, and `_rebase_resumed`
 rebases it onto current source if the live release moved. Changed inputs go back to the
 pre-build auditor and the release parks again; a rebase that would change compiled inputs drops
-the parked build and the release rebuilds. A parked release with a question for the user returns
-to the queue at once and builds again after the answer. Parked releases survive a broker restart.
+the parked build, and the release goes back to its queue place and builds again. A parked release
+with a question for the user returns to the queue at once and builds again after the answer. Either
+way the new build and its tests use the source that is live by then, in a release folder of their own
+when that moved (the earlier build's `execution/<job id>` folder goes first, `build_leftovers`, unless its images were already built from this source), and the verdict and the user's answer count only while the release's own change is
+the same (`_audit_rebuilt`); a changed one is audited again. Parked releases survive a broker restart: while an
+install drains none of them resumes, whatever its audit decided, until the drain ends.
 
 `audit_minutes` ("Time limits") is how long a release may stay parked, how long a release that cannot park
 waits, and every tier's auditor timeout (set by `_audit_enqueue_launch`). `scheduler.park_after_minutes`

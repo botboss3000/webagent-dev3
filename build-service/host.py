@@ -10386,9 +10386,9 @@ class Broker:
 
     # Removes every container labelled with this job; False when docker could not confirm, so the job is not rerun.
     def _clear_check_scratch(self, job_id):
-        """A requeued check runs again under its own job ID, and its source extract refuses an existing
-        folder ('release snapshot already exists'), so the first run's scratch goes first. False (logged)
-        leaves the check interrupted instead of requeued."""
+        """A requeued check, or a release that builds again on newer source, runs again under its own job ID, and its
+        source extract refuses an existing folder ('release snapshot already exists'), so the first run's scratch goes
+        first. False (logged) leaves the check interrupted instead of requeued, and fails the release."""
         try:
             for area in ("checks", "execution"):
                 path = self.state / area / job_id
@@ -11804,11 +11804,17 @@ class Broker:
                 release_root = folder / "release"
                 (folder / "candidate.tar").write_bytes(candidate)
                 (folder / "admitted_base.tar").write_bytes(live)
-                if release_root.exists() and context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest and resuming:
+                # Started before and back in the queue (a decision, or its audit's question to the user, #926): the live
+                # source may have moved since, so it gets a folder of its own, made from its sealed draft.
+                again = resuming or job.get("rebuild_on_resume")
+                if release_root.exists() and again and context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest:
                     release_root = folder / ("release-" + digest)
+                    for key in ("python_gate", "python_gate_choice", "legacy_image_proof"):
+                        job.pop(key, None)  # the earlier start's proof for other source: the tests and images are made again
+                    job["build_leftovers"] = True
                 if release_root.exists():
                     if context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest:
-                        raise ValueError("prepared release changed across broker restart")
+                        raise ValueError("the release folder prepared at an earlier start no longer matches this release; finish again")
                 else:
                     moved = False
                     if ready is not None and ready["digest"] == digest:
@@ -21892,6 +21898,7 @@ class Broker:
             self.audit.sweep_timeouts()
         except Exception as error:
             broker_log("audit timeout sweep failed: " + type(error).__name__)
+        drained = self._maintenance().get("drained")
         for job in parked:
             self._audit_skip_unassigned(job["audit_id"])
             gate = self._audit_gate(job["audit_id"])
@@ -21918,6 +21925,8 @@ class Broker:
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": now})
                 self._save(job)
                 continue
+            if drained:
+                continue  # the broker is about to stop, which would cut it off (#926); parked, it outlives the restart
             if controlled and len(self.active_jobs) >= CONFIG["scheduler"]["max_phases"]:
                 return False
             if not controlled and (self.active is not None or self.active_ui is not None):
@@ -21932,7 +21941,8 @@ class Broker:
 
     def _rebase_resumed(self, job, blob):
         """Rebase a resumed release onto current source; changed inputs go back to the pre-build audit, and a
-        rebase that touches compiled inputs drops the parked build so the release rebuilds. Returns (blob, proceed)."""
+        rebase that touches compiled inputs drops the parked build: back in its queue place, the release starts again on
+        current source (#926: 468e499a built its old source a second time here, then failed). Returns (blob, proceed)."""
         base = job.get("base_inputs_sha256")
         if not base or context_digest(self._current_release_blob())[0] == base:
             return blob, True
@@ -21941,10 +21951,10 @@ class Broker:
         except ValueError as error:
             with self.lock:
                 job.pop("audit_resume", None)
-                job["rebuild_on_resume"] = "Source moved while parked; rebuilding on current source: " + str(error)[:200]
-                job["progress_note"] = "Rebuilding on current source after parking"
+                job.update(status="queued", phase="waiting", progress_note="Rebuilding on current source after parking",
+                           rebuild_on_resume="Source moved while parked; rebuilding on current source: " + str(error)[:200])
                 self._save(job)
-            return blob, True
+            return blob, False
         audit_id = job.get("audit_id")
         # A sent-back release resumes too: the gate that follows ends it with its findings.
         if audit_id and self.audit.deploy_gate(audit_id).get("deploy"):
@@ -21957,6 +21967,21 @@ class Broker:
             self._park_job(job, {"decision": "hold", "reason": "rebased onto current source; the pre-build audit checks the changed inputs"})
             return blob, False
         return blob, True
+
+    def _audit_rebuilt(self, job, blob):
+        """A release that builds again on newer source keeps its verdict, and the user's answer, only while its own change
+        is still the one they were given for; otherwise it is audited again and waits for that before it goes live."""
+        audit_id = job.get("audit_id")
+        if not audit_id or not audit_known(self, audit_task(self, audit_id)) or not job.get("audit_inputs"):
+            return
+        if self._audit_gate(audit_id).get("decision") not in ("allow", "hold"):
+            return  # sent back or stopped: it ends with those findings
+        change = self._resume_change(job, blob)
+        if change == job["audit_inputs"]:
+            return
+        job["audit_inputs"] = change
+        job.pop("audit_passed", None)
+        self._audit_begin(audit_id, change, job.get("changed_paths") or [], job.get("operation"))
 
     def _parked_views(self):
         """The Builds page's waiting releases: each parked release, its deadline and whether +5 min is still allowed."""
@@ -25558,6 +25583,15 @@ class Broker:
                 if not proceed:
                     return
             if not job.get("audit_resume"):
+                if job.get("build_leftovers"):
+                    # The executor refuses a build folder made from other source. Gigabytes: removed here, without the lock.
+                    # A release already rebuilt on this source keeps its folder: its image receipts need it.
+                    built = {row.get("source_sha256") for row in (job.get("image_receipts") or {}).values()}
+                    if built != {image_reuse_module.digest(blob)} and not self._clear_check_scratch(job["job_id"]):
+                        raise ValueError("the folder of this release's earlier build could not be removed, so it cannot build again; finish again")
+                    job.pop("build_leftovers")
+                if job.get("rebuild_on_resume"):
+                    self._audit_rebuilt(job, blob)
                 self._audit_start_job(job)
             self._retry_failed_first(job)
             if job["operation"]=="host_service_deploy":

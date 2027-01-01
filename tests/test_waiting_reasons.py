@@ -4,7 +4,8 @@ import json
 import os
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 import test_admin_build as fixtures
 from test_queue_merge import CRATES, Recorder
@@ -65,6 +66,229 @@ class WaitingReasonTests(unittest.TestCase):
         self.broker.maintenance_file.write_text(json.dumps({"drained": False, "task_id": None}))
         self.assertIs(job, self.start()[0][1][0])
         self.assertNotIn("waiting_reason", job)
+
+    def parked(self, decision):
+        """A built release that stands parked for its audit, whose gate now answers decision."""
+        job = self.queued({"v3/crates/a/src/lib.rs": "a1"})
+        self.start()
+        self.pool.calls.clear()
+        self.broker.active_jobs.clear()
+        job.update(status="parked", phase="parked_for_audit", audit_id="aud-1", audit_resume=True,
+                   parked_at=time.time(), park_expires_at=time.time() + 600)
+        state = "awaiting_user" if decision == "hold" else "prebuild_passed"
+        audit = Mock(**{"snapshot.return_value": {"state": state}, "_audit.return_value": {"state": state}})
+        for name, value in (("audit", audit), ("_audit_gate", lambda broker, audit_id: dict(self.gate)),
+                            ("_audit_skip_unassigned", lambda *args: None), ("_audit_queue_wait", lambda *args: None),
+                            ("_audit_mark_passed", lambda *args: None), ("_audit_stop_sent_back", lambda *args: None),
+                            ("_audit_start_proven", lambda *args: None)):
+            target = patch.object(host.Broker, name, value)
+            target.start()
+            self.addCleanup(target.stop)
+        self.gate = {"decision": decision, "deploy": decision == "allow"}
+        return job
+
+    def test_a_parked_release_does_not_start_again_while_an_install_drains(self):
+        # #926, 12-31: 02dee2ea started again 38 s into a broker install's drain; the broker stopped 16 s later and the
+        # release, built, tested and audited, ended as cancelled.
+        job = self.parked("allow")
+        self.broker.maintenance_file.parent.mkdir(parents=True, exist_ok=True)
+        self.broker.maintenance_file.write_text(json.dumps({"drained": True, "task_id": "some-install"}))
+        self.assertEqual(0, len(self.start()))
+        self.assertEqual("parked", job["status"])
+        self.broker.request_shutdown()  # the install's restart leaves it parked, with its authority
+        self.assertEqual(("parked", None), (job["status"], job.get("revoked")))
+        self.broker.stopping = False
+        self.broker.maintenance_file.write_text(json.dumps({"drained": False, "task_id": None}))
+        self.assertIs(job, self.start()[0][1][0])
+        self.assertTrue(job["audit_resume"])
+
+    def asked_then_moved(self):
+        """A parked release whose audit asks the user; another release goes live before the answer."""
+        job = self.parked("hold")
+        with patch.object(host.Broker, "_queue_pause", lambda *args: "waits for the user's answer"):
+            self.assertEqual([], self.start())
+        self.assertEqual("queued", job["status"])
+        self.runner.blob = fixtures.context(extra={**CRATES, "v3/crates/c/src/lib.rs": "c1"})
+        self.gate = {"decision": "allow", "deploy": True}
+        return job
+
+    def test_a_release_asked_about_builds_again_on_source_that_moved_meanwhile(self):
+        # #926, 12-31: 73c10363 failed here with "prepared release changed across broker restart"; nothing had restarted.
+        job = self.asked_then_moved()
+        first = job["inputs_sha256"]
+        calls = self.start()
+        self.assertEqual("admitted", job["phase"], job.get("reason"))
+        self.assertIs(job, calls[0][1][0])
+        self.assertNotEqual(first, job["inputs_sha256"])
+        root = fixtures.Path(job["release_root"])
+        self.assertEqual(("a1", "c1"), tuple((root / "v3/crates" / name / "src/lib.rs").read_text() for name in "ac"))
+        prepared = host.release.snapshot(root, host.CONTEXT, host.context_digest)
+        self.assertEqual(job["inputs_sha256"], host.context_digest(prepared)[0])
+
+    def built_again(self, job, blob):
+        """Run the started release up to its audit gate; the sources its images and tests were built from."""
+        self.runner.build_ability_artifacts = lambda *args, **kwargs: []
+        job.update(rust_tests={"status": "passed"}, images={"api": "old", "loop": "old"})
+        self.runner.calls.clear()
+        compares = bool(job.get("rebuild_on_resume"))
+        with patch.object(host.Broker, "_audit_rebuilt") as compared, \
+                patch.object(host.Broker, "_audit_deploy_allowed", lambda *args, **kwargs: False), \
+                patch.object(host.Broker, "_start_next", lambda *args: None):
+            self.broker._run(job, blob)
+        self.assertNotIn(job["status"], ("failed", "cancelled"), job.get("reason"))
+        builds = [row[1:] for row in self.runner.calls if row[0] == "build"]
+        self.assertEqual([call(job, blob)] if builds and compares else [], compared.mock_calls)  # its change is compared first
+        return builds
+
+    def test_a_release_rebuilt_on_newer_source_builds_and_tests_that_source(self):
+        job = self.asked_then_moved()
+        first = job["inputs_sha256"]
+        job["python_gate"] = "passed on the older source"
+        _name, (_job, blob) = self.start()[0]
+        self.assertNotIn("python_gate", job)  # its broker tests run again too
+        newer = host.context_digest(blob)[0]
+        self.assertNotEqual(first, newer)
+        # The image build of the API compiles and runs the Rust tests: both images come from the newer source.
+        self.assertEqual([("api", newer), ("loop", newer)], self.built_again(job, blob))
+        self.assertEqual("passed", job["rust_tests"]["status"])
+        self.assertNotIn("old", job["images"].values())
+
+    def test_a_release_whose_compiled_source_moved_while_parked_builds_the_newer_source(self):
+        # #926, 12-31: 468e499a built its old source a second time here and failed "runtime build inputs changed".
+        job = self.parked("allow")
+        first = job["inputs_sha256"]
+        self.runner.blob = fixtures.context(extra={**CRATES, "v3/crates/c/src/lib.rs": "c1"})
+        _name, (_job, old) = self.start()[0]
+        verified = self.first_build(job)
+        self.assertEqual([], self.built_again(job, old))  # the old source is not built again
+        self.assertEqual("queued", job["status"])
+        self.pool.calls.clear()
+        _name, (_job, blob) = self.start()[0]
+        newer = host.context_digest(blob)[0]
+        self.assertNotEqual(first, newer)
+        self.assertEqual([("api", newer), ("loop", newer)], self.built_again(job, blob))
+        self.assertFalse(verified.exists())
+
+    def first_build(self, job):
+        """What a passed first build leaves in execution/<job id>; returns its verified.json."""
+        folder = self.state / "execution" / job["job_id"]
+        host.release.extract(folder / "source", (self.state / job["job_id"] / "candidate.tar").read_bytes(), host.context_digest)
+        (folder / "verified.json").write_text(json.dumps({"inputs_sha256": job["inputs_sha256"], "artifacts": {}, "log": ""}))
+        return folder / "verified.json"
+
+    def rebuilt_once(self):
+        """A release built again on moved source, with that build's receipts; returns it, its source and verified.json."""
+        job = self.asked_then_moved()
+        self.first_build(job)
+        _name, (_job, blob) = self.start()[0]
+        self.built_again(job, blob)
+        return job, blob, self.receipts(job, blob)
+
+    def receipts(self, job, blob):
+        folder = self.state / "execution" / job["job_id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "verified.json").write_text(json.dumps({"inputs_sha256": host.context_digest(blob)[0]}))
+        job["image_receipts"] = {role: {"source_sha256": host.image_reuse_module.digest(blob)} for role in ("api", "loop")}
+        return folder / "verified.json"
+
+    def queue_again(self, job, **fields):
+        self.pool.calls.clear()
+        self.broker.active_jobs.clear()
+        for key in ("rebuild_on_resume", "audit_resume", "sync_resume"):
+            job.pop(key, None)
+        job.update(status="queued", phase="waiting", lease_until=time.time() + 600, **fields)
+        calls = self.start()
+        self.assertEqual(1, len(calls), job.get("reason"))
+        return calls[0][1][1]
+
+    def test_a_third_start_on_unmoved_source_keeps_the_rebuilt_build(self):
+        """The audit's second finding: an accepted page test, or a second question, threw the good rebuild away."""
+        for fields in ({"sync_resume": True}, {"rebuild_on_resume": "a second question"}):
+            with self.subTest(fields):
+                self.setUp()
+                job, blob, verified = self.rebuilt_once()
+                again = self.queue_again(job, **fields)
+                self.assertEqual(blob, again)
+                self.assertTrue(job["build_leftovers"])
+                self.built_again(job, again)
+                self.assertTrue(verified.exists())
+                self.assertNotIn("build_leftovers", job)
+
+    def test_a_third_start_on_source_that_moved_again_removes_the_build(self):
+        job, _blob, verified = self.rebuilt_once()
+        self.runner.blob = fixtures.context(extra={**CRATES, "v3/crates/c/src/lib.rs": "c2"})
+        newest = self.queue_again(job, rebuild_on_resume="a second question")
+        digest = host.context_digest(newest)[0]
+        self.assertEqual([("api", digest), ("loop", digest)], self.built_again(job, newest))
+        self.assertFalse(verified.exists())
+
+    def test_a_rebased_release_whose_images_name_older_source_removes_the_build(self):
+        job = self.asked_then_moved()
+        old = (self.state / job["job_id"] / "candidate.tar").read_bytes()
+        verified = self.receipts(job, old)
+        job["inputs_sha256"] = host.context_digest(self.runner.snapshot())[0]  # a rebase while parked moved only this
+        _name, (_job, blob) = self.start()[0]
+        self.built_again(job, blob)
+        self.assertFalse(verified.exists())
+
+    def test_the_real_executor_compiles_a_release_that_builds_again(self):
+        """The audit's finding: the second build stopped with "Artifact source changed" on the first one's folder."""
+        job = self.asked_then_moved()
+        self.first_build(job)
+        _name, (_job, blob) = self.start()[0]
+        runner = SimpleNamespace(execution_application_blob=host.Runner.execution_application_blob, job_context=SimpleNamespace())
+        worker = host.executor_module.Executor(runner, None, {"state_root": str(self.state)})
+        worker.validate_compiler_recipe = worker.compiler_recipe = lambda *args: None
+        compiled = []
+        def compiling(*_args):  # the step after the source is laid out: whether a finished compile of it is kept
+            source = self.state / "execution" / job["job_id"] / "source/v3/crates"
+            compiled.append(tuple((source / name / "src/lib.rs").read_text() for name in "ac"))
+            raise RuntimeError("compiling")
+        worker.cached_engine = compiling
+        fake = self.runner.build
+        def build(source, job_id, role):
+            if role == "api":
+                with self.assertRaisesRegex(RuntimeError, "^compiling$"):
+                    worker.engine(job, source, lambda root, data: host.release.extract(root, data, host.context_digest),
+                                  lambda data: host.context_digest(data)[0])
+            return fake(source, job_id, role)
+        self.runner.build = build
+        self.built_again(job, blob)
+        self.assertEqual([("a1", "c1")], compiled)
+
+    def test_a_release_that_builds_again_on_unmoved_source_keeps_its_build(self):
+        job = self.asked_then_moved()
+        self.runner.blob = self.base
+        verified = self.first_build(job)
+        _name, (_job, blob) = self.start()[0]
+        self.built_again(job, blob)
+        self.assertTrue(verified.exists())
+
+    def test_an_earlier_build_that_cannot_be_removed_ends_the_release_with_the_reason(self):
+        job = self.asked_then_moved()
+        _name, (_job, blob) = self.start()[0]
+        with patch.object(host.Broker, "_clear_check_scratch", lambda *args: False), \
+                patch.object(host.Broker, "_start_next", lambda *args: None):
+            self.broker._run(job, blob)
+        self.assertEqual("failed", job["status"])
+        self.assertIn("earlier build could not be removed", job["reason"])
+
+    def test_a_changed_release_folder_is_still_refused(self):
+        job = self.asked_then_moved()
+        self.start()
+        root = fixtures.Path(job["release_root"])
+        for change in ("marked", "unmarked"):
+            self.pool.calls.clear()
+            self.broker.active_jobs.clear()
+            job.update(status="queued", phase="waiting", lease_until=time.time() + 600)
+            if change == "unmarked":  # never went back to the queue for an answer: its first folder must match
+                job.pop("rebuild_on_resume")
+            else:
+                (root / "v3/crates/a/src/lib.rs").chmod(0o600)
+                (root / "v3/crates/a/src/lib.rs").write_text("other")
+            self.assertEqual([], self.start())
+            self.assertEqual(("failed", "admission_failed"), (job["status"], job["phase"]))
+            self.assertIn("no longer matches", job["reason"])
 
     def test_a_scope_wait_names_the_running_holder(self):
         first = self.queued({"v3/crates/a/src/lib.rs": "a1"})

@@ -70,7 +70,8 @@ MERGE_PER_SESSION=2
 MERGE_GROUP_OWNER="broker-merge"
 # A release carrying any of these builds alone: its own parked, retry, rebuild or decision path stays as it is.
 MERGE_BLOCKERS=("audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
-    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked","build_alone")
+    "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked","build_alone",
+    "rebuild_on_resume")
 # How the refusal of an idle task's heartbeat begins; buildctl beat() ends its loop on it.
 HEARTBEAT_ENDED="This task is no longer kept alive"
 
