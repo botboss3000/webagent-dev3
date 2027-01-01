@@ -20,7 +20,7 @@ host, executor, config = lane.host, speed.executor, lane.config
 E = executor.Executor
 AHEAD = {"gate_seconds": 0.01, "always_tests": ["access", "csrf"]}
 RUN = speed.SuiteLaneTests.RUN
-SIDE = {"doctests", "tests/a-fedcba9876543210", "tests/b-1111111111111111"}
+SIDE = {"tests/a-fedcba9876543210", "tests/b-1111111111111111"}
 
 
 class WatchTests(unittest.TestCase):
@@ -112,7 +112,19 @@ class ScriptTests(unittest.TestCase):
 
     def test_a_failing_test_is_still_run_again_in_its_program(self):
         script = E.suite_script(RUN, [], "--test-threads=8", (), AHEAD["always_tests"])[2].split("\n")
-        self.assertEqual("cd /build && /output/artifacts/" + speed.ROOT_TEST, E.failed_step_command(script, list(SIDE)))
+        self.assertEqual("cd /build && /output/artifacts/" + speed.ROOT_TEST, E.failed_step_command(script, ["doctests", *SIDE]))
+
+    def test_the_doctests_come_after_the_other_programs_and_nothing_waits_for_them(self):
+        for retried in ((), ("api::x",)):
+            selection = {"argv": E.suite_script(RUN, [], "--test-threads=8", retried, AHEAD["always_tests"])}
+            steps = E.sidekick_suite_argv(selection, 3)[1]
+            self.assertEqual([*sorted(SIDE), "doctests", speed.ROOT_TEST], steps)
+            self.assertEqual(SIDE, E.gate_steps(steps))
+            # Without the top-level program they still run, last.
+            rest = E.suite_script([entry for entry in RUN if entry["file"] != speed.ROOT_TEST], [], "--test-threads=8", retried, AHEAD["always_tests"])
+            self.assertEqual([*sorted(SIDE), "doctests"], [step for step in map(E.suite_step, rest[2].split("\n")) if step])
+            full = E.suite_script(RUN, [], "--test-threads=8", retried)[2].split("\n")
+            self.assertEqual("doctests", next(step for step in map(E.suite_step, full) if step))
 
 
 class EngineTests(unittest.TestCase):

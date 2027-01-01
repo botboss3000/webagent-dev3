@@ -1630,6 +1630,10 @@ class Executor:
         """Whether a suite step is one that runs in its own lane (SUITE_LANE_STEMS)."""
         return bool(step)and step.startswith("tests/")and step.removeprefix("tests/").rsplit("-",1)[0]in SUITE_LANE_STEMS
     @staticmethod
+    def gate_steps(steps):
+        """What a fast release waits for besides the important tests: every program but the lane's, not the doctests."""
+        return {step for step in steps if step!="doctests"and not Executor.lane_step(step)}
+    @staticmethod
     def trace_env(step):
         """The environment line that traces one test executable into its own log (test-skip shadow)."""
         return "export WT_LOG=/output/test-trace/"+step.removeprefix("tests/")+".log LD_PRELOAD=$wt"
@@ -1830,7 +1834,7 @@ class Executor:
         # Step order for a re-run (failed_step_command) is the script's own, which the markers follow.
         state["script"]=early["argv"][2].split("\n")if early["argv"][:2]==["sh","-c"]else[]
         watch=state.get("watch")
-        if watch is not None:watch.needed={step for step in steps if not Executor.lane_step(step)}
+        if watch is not None:watch.needed=Executor.gate_steps(steps)
         def suite_run():
             try:return self.watched(watch,lambda:self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",sidekick=remote))
             except PermissionError:raise
@@ -5235,9 +5239,11 @@ class Executor:
         """The suite: doctests, then each test executable. first (a retry of a failed release, retry_first_tests):
         before anything else, run those tests alone in the executable that lists them, so a retry still broken
         fails within seconds; the full suite then runs exactly as without them. always (a fast release, always_tests):
-        the top-level program runs the tests with these parts in their names first, then all its others."""
+        the top-level program runs the tests with these parts in their names first, then all its others, and the doctests
+        follow the other programs: compiling them takes longer than those, and the release need not wait for them."""
         export='export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
-        script=["set -e","cargo test --workspace --locked --offline --doc -- "+threads,export]
+        doctests="cargo test --workspace --locked --offline --doc -- "+threads
+        script=["set -e",*([]if always else[doctests]),export]
         if first and run:
             entries=" ".join(shlex.quote(entry["directory"]+"|"+entry["file"])for entry in run)
             script=["set -e",export,
@@ -5247,9 +5253,12 @@ class Executor:
                 "{ echo \"Retry: $1 still fails (it failed in the previous release of this task)\"; exit 101; }; return 0; fi; done; "
                 "echo \"Retry: $1 is no longer a test; skipped\"; }",
                 *("retry_first "+shlex.quote(name)for name in first),
-                "cargo test --workspace --locked --offline --doc -- "+threads]
+                *([]if always else[doctests])]
         # Lane steps last: in lanes their markers print last (sidekick_suite_argv).
-        for entry in sorted(run,key=lambda entry:Executor.lane_step(entry["file"])):
+        order=sorted(run,key=lambda entry:Executor.lane_step(entry["file"]))
+        for entry in [*order,None]:
+            if always and(entry is None or Executor.lane_step(entry["file"]))and doctests not in script:script.append(doctests)
+            if entry is None:break
             program="/output/artifacts/"+entry["file"]+" "
             parts=[" ".join(always)+" "+threads," ".join("--skip "+name for name in always)+" "+threads]if always and Executor.lane_step(entry["file"])else[threads]
             script.append("cd "+shlex.quote(entry["directory"])+" && "+" && ".join(program+part for part in parts))
@@ -5993,7 +6002,7 @@ exit 0
             selection=self.test_selection(job,blob,application,output,state["manifest"])
             # Step markers show which executables passed, so a failure can be re-run alone (local_recheck).
             argv,steps=self.sidekick_suite_argv(selection,side_threads,self.shadow_on(job))
-            if watch is not None:watch.needed={step for step in steps if not Executor.lane_step(step)}
+            if watch is not None:watch.needed=Executor.gate_steps(steps)
             suite=self.background(lambda:self.watched(watch,lambda:self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test")),"phase-test")
             # A stable release ran the core-features check inside its test compile; a dev one runs it beside the suite.
             core=None if stable_release else self.background(lambda:self.watched_core(watch,job,application,output),"core-check")

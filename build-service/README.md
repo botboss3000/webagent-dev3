@@ -1520,14 +1520,16 @@ A fast release goes live while its tests are still running, and keeps its place 
 the suite, the one a full release has; nothing is tested less or a second time.
 
 1. The suite starts with the tests of the top-level program whose names contain a part in `always_tests` (sign-in, access,
-   data safety), beside all other test programs; that program's other tests follow. It reports results and failures while it
+   data safety), beside all other test programs; that program's other tests follow, and the doctests come after the other
+   programs (they took about 130 s of a 410 s wait when they came first). It reports results and failures while it
    runs (`LANE_MARK` lines), and `SuiteWatch` follows them.
 2. Images, page tests and the preparation of the deployment go on meanwhile (`Runner.build`, `tests_pending`), once the
    comparison with the linked program and the linker proof passed (`prove` in `_engine`).
 3. **The gate** (`_tests_gate`), before the publication lock and again just before the new containers are made: the
    `always_tests`, every other test program and the core-features check passed, the suite ran `gate_seconds`, and no test
-   failed. After a failure, or when the run cannot be followed (kept test programs, a sidekick that dropped out, one suite
-   lane) or the audit has not decided, the release waits for every test, as a full one does.
+   failed. It does not wait for the doctests and the rest of the top-level program. After a failure, or when the run
+   cannot be followed (kept test programs, a sidekick that dropped out, one suite lane) or the audit has not decided, the
+   release waits for every test, as a full one does.
 4. Live and healthy, it is `confirming_tests` with `unconfirmed` set. Its source is promoted, committed and the base of
    other releases only after every test passed (`_confirm_tests`).
 5. **A failure takes it back**: a failed test, any other failed step or a stop while `unconfirmed` lets agent runs finish and
