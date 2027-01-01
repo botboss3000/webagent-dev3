@@ -14,6 +14,7 @@ pub mod phase3_api;
 pub mod plans;
 pub mod registration;
 pub mod request_limits;
+pub mod unreadable_accounts;
 pub mod website_return;
 
 // Shared imports of the moved modules (each has `use crate::*` or `use super::*`).

@@ -219,6 +219,51 @@ impl<C: RecordCodec> Repository<'_, C> {
             .map(|(id, blob)| Ok((id, state(&self.unseal(&blob)?))))
             .collect()
     }
+    /// For a start, which one damaged record must not stop (#884): the accounts that can be read,
+    /// and the ids of those that cannot. The caller leaves the second ones as they are; to
+    /// everybody else they stay an error, never "no such account". When none can be read, that is
+    /// an error here too: then the key or the file is wrong, not one record. The app's own test
+    /// accounts do not count as read.
+    pub async fn readable_account_states_in(
+        &self,
+        tx: &mut AccountTransaction,
+    ) -> Result<(Vec<(String, Value)>, Vec<String>)> {
+        let rows: Vec<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT user_id,value FROM user_accounts ORDER BY user_id")
+                .fetch_all(&mut *tx.0)
+                .await?;
+        let (mut readable, mut unreadable, mut reason) = (Vec::new(), Vec::new(), None);
+        for (id, blob) in rows {
+            match self.unseal(&blob) {
+                Ok(account) => readable.push((id, state(&account))),
+                Err(error) => {
+                    unreadable.push(id);
+                    reason = Some(error);
+                }
+            }
+        }
+        let none_read = readable
+            .iter()
+            .all(|(_, account)| crate::is_test_account(account));
+        match reason {
+            Some(error) if none_read => {
+                Err(error.context("None of the account records can be read"))
+            }
+            _ => Ok((readable, unreadable)),
+        }
+    }
+    /// The id of every account whose record cannot be read.
+    pub async fn unreadable_accounts(&self) -> Result<Vec<String>> {
+        let rows: Vec<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT user_id,value FROM user_accounts ORDER BY user_id")
+                .fetch_all(self.accounts)
+                .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, blob)| self.unseal(blob).is_err())
+            .map(|(id, _)| id)
+            .collect())
+    }
     /// Caller retains its transaction until the Access audit/assignment work also succeeds.
     pub async fn apply_access_in(
         &self,
@@ -350,7 +395,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(())
     }
     /// Existing startup import only: Access owns which initial grant is supplied. Whether there is
-    /// an administrator; repeating it changes nothing.
+    /// an administrator; repeating it changes nothing. A record that cannot be read is left as it
+    /// is: the administrator exists, and stays closed.
     pub async fn initialize_admin_assignment(
         &self,
         status: AccountStatus,
@@ -365,7 +411,9 @@ impl<C: RecordCodec> Repository<'_, C> {
         let Some(blob) = blob else {
             return Ok(false);
         };
-        let mut account = self.unseal(&blob)?;
+        let Ok(mut account) = self.unseal(&blob) else {
+            return Ok(true);
+        };
         if ["status", "role", "tier_id", "access_revision"]
             .iter()
             .any(|key| account[*key].is_null())

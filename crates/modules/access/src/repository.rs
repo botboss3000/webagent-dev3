@@ -1197,11 +1197,19 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     /// One-time move to the administrator/free/anonymous tiers: renames the former
     /// `operator` and `basic` tier IDs, puts guests on anonymous and derives every role
-    /// from its tier. Idempotent; an account already consistent is left untouched.
+    /// from its tier. Idempotent; an account already consistent is left untouched, and so is one
+    /// whose record cannot be read: it stays closed and the start goes on.
     pub async fn migrate_tiers_v2(&self) -> Result<()> {
         // Immediate: it reads before it writes (see `migrate_access_v1`).
         let mut tx = self.accounts().begin_immediate().await?;
-        for (id, account) in self.accounts().all_account_states_in(&mut tx).await? {
+        let (readable, unreadable) = self.accounts().readable_account_states_in(&mut tx).await?;
+        if !unreadable.is_empty() {
+            tracing::error!(
+                accounts = %unreadable.join(", "),
+                "Account records that cannot be read: these accounts stay closed"
+            );
+        }
+        for (id, account) in readable {
             let Some(tier) = account["tier_id"].as_str() else {
                 continue;
             };

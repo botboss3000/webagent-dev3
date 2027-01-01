@@ -836,6 +836,12 @@ pub(crate) async fn run_process() -> Result<()> {
         if let Err(error) = crate::agents_api::report_stopped(store).await {
             tracing::warn!(%error, "A stopped agent was not filed as an issue");
         }
+        if !is_loop {
+            let report = webagent_app_access::unreadable_accounts::report(store, crate::now());
+            if let Err(error) = report.await {
+                tracing::warn!(%error, "Unreadable accounts were not reported");
+            }
+        }
         // Every process logs it; the loops leave the tracker entry to the API.
         if let Err(error) =
             crate::api::live_configuration::report_lowered_limits(&store.root, !is_loop).await

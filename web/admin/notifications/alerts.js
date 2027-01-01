@@ -16,6 +16,7 @@ const LABELS = {
   broker_queue_held: 'Build queue held by an uncertain release',
   audit_copy_failed: 'Protected copy of account events: problem',
   audit_copy_stale: 'Protected copy of account events: not up to date',
+  account_unreadable: 'Account records that cannot be read',
   provider_test_failed: 'Model provider: settings file does not work',
   billing_unreachable: 'Billing: no response',
   billing_protocol: 'Billing: other version',

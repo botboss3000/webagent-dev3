@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
+covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
 summary: Where the account records are stored: in a file of their own with its own key; the index, how a new installation makes it, and what every start checks
 ---
 
@@ -86,6 +86,8 @@ rewriting the whole file (`VACUUM`) would remove it.
 | Marker, but the file is missing, damaged or another one | Refuses and names the file; never makes an empty one |
 | No marker, but a file in use or with accounts (an older `app.db` was put back) | Refuses. Put back the `app.db` that belongs to the file |
 | No marker, or marked copied back, and accounts in `app.db` | Refuses ("Older accounts") |
+| The file is right, but some account records in it cannot be read | Starts; those accounts stay closed ("An account that cannot be read") |
+| The file is right, but none of its account records can be read (the app's own test accounts do not count) | Refuses |
 
 Not noticed: an older copy of the accounts file alone. It has the same ID, so blocked people and old
 passwords would count again. Always put back both files of one backup. Before
@@ -96,6 +98,20 @@ holds goes back with its file.
 
 `/health/ready` also reads the accounts' file. Afterwards an unreadable file is an error to every function that looks for an account, never "no such
 account": some callers delete a person's files when an account is gone.
+
+## An account that cannot be read
+
+While another account can be read, one damaged record stops no start (`readable_account_states_in` in
+`access_records.rs`), also the first administrator's.
+The start changes nothing in it. The account stays closed: signing in to it and every look at it is an error, its
+username stays taken, and no new administrator can be made in its place. The log names the account IDs at every start.
+Administrators get one alert on their Notifications page with its ID (`account_unreadable`,
+`crates/modules/access/app/src/unreadable_accounts.rs`); another follows for a newly damaged account, or at a start after
+the old alert was deleted for its age. The account's interrupted runs end as stopped.
+
+Work that goes through many accounts can still fail until the record is repaired. Known: the administrator's list of
+accounts, saving a level's settings, connecting to billing, notices about a model outage, notices about a widget's trial
+when one is due for that account, and the clean-up of ended outside connections.
 
 ## Events
 
