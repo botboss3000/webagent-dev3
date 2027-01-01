@@ -17,8 +17,46 @@ pub(crate) use webagent_native_catalog::test_support::{
 pub(crate) static COMPONENT_FAILURE_FENCE: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
 
-pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
-    let root = tempfile::tempdir().unwrap();
+/// Copies the files and folders of `from` into `to`.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        } else {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The data folder every fixture starts from, made once per test process: creating the databases
+/// takes about 0.2 s, opening a copy about 0.03 s. Each test works only on its own copy. The
+/// folder stays until the process's temporary files are cleaned up (a static is never dropped).
+async fn template() -> &'static TempDir {
+    static TEMPLATE: tokio::sync::OnceCell<TempDir> = tokio::sync::OnceCell::const_new();
+    TEMPLATE
+        .get_or_init(|| async {
+            let root = tempfile::tempdir().unwrap();
+            let store = new_data_folder(&root).await;
+            // Closed, so every file is complete before the first copy.
+            for pool in [
+                &store.app_pool,
+                &store.accounts_pool,
+                &store.models_pool,
+                &store.pool,
+                &store.agent_pool,
+                &store.review_pool,
+            ] {
+                webagent_storage::pool::close_pool(pool).await;
+            }
+            root
+        })
+        .await
+}
+
+async fn new_data_folder(root: &TempDir) -> Store {
     let control_dir = root.path().join("control");
     std::fs::create_dir(&control_dir).unwrap();
     std::fs::write(control_dir.join("dispatch.lock"), b"").unwrap();
@@ -49,6 +87,15 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
         )
         .await
         .unwrap();
+    store
+}
+
+pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
+    let template = template().await;
+    let root = tempfile::tempdir().unwrap();
+    copy_tree(template.path(), root.path()).unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let control_dir = root.path().join("control");
     // A per-test runtime file (absolute path) that handlers may save directly.
     let runtime_path = root.path().join("config/loop-runtime.json");
     std::fs::create_dir_all(runtime_path.parent().unwrap()).unwrap();
@@ -179,6 +226,8 @@ pub(crate) async fn fixture() -> (TempDir, App) {
     webagent_engine::runtime::critical_guard::GUARD_DEFAULT
         .store(false, std::sync::atomic::Ordering::Relaxed);
     crate::store::RECORD_MESSAGE_REQUESTS.store(false, std::sync::atomic::Ordering::Relaxed);
+    webagent_engine::tools::transport::WAIT_FOR_BROKER
+        .store(false, std::sync::atomic::Ordering::Relaxed);
     (root, app)
 }
 /// Switch the default agent's task gate (Task Progress setting `task_gate`).

@@ -30,6 +30,8 @@ pub trait TestHost: Host {
     fn native_fixture() -> Catalog<Self>;
 }
 #[cfg(feature = "test-support")]
+pub use catalog::kept_fixture;
+#[cfg(feature = "test-support")]
 pub use catalog::registered_tests as catalog_testing;
 #[cfg(feature = "test-support")]
 pub use package::registered_tests as plugins_testing;

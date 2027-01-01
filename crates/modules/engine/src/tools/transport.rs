@@ -541,6 +541,11 @@ const BROKER_RESTART_WAITS: [std::time::Duration; 7] = [
     std::time::Duration::from_secs(15),
 ];
 
+/// Whether a call waits out a broker restart ([`BROKER_RESTART_WAITS`]): on in the app. Test
+/// fixtures switch it off: they have no broker, so every such call would wait the whole minute.
+pub static WAIT_FOR_BROKER: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
 /// Broker actions that only read: a reply lost to a broker restart is asked again once
 /// (#360). A fixed list, so a call that can change anything is never repeated (`notes` is
 /// left out: it hands over one-time notices and deletes them).
@@ -574,6 +579,12 @@ async fn execute_rpc(
     host: bool,
 ) -> Result<Value> {
     if host {
+        let waits: &[std::time::Duration] =
+            if WAIT_FOR_BROKER.load(std::sync::atomic::Ordering::Relaxed) {
+                &BROKER_RESTART_WAITS
+            } else {
+                &[]
+            };
         return execute_on(
             name,
             args,
@@ -581,7 +592,7 @@ async fn execute_rpc(
             socket,
             trusted,
             cancel,
-            Peer::Host(&BROKER_RESTART_WAITS),
+            Peer::Host(waits),
         )
         .await;
     }
