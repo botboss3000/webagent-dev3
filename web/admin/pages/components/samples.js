@@ -372,6 +372,10 @@ const SPECIMENS = {
     rows.createNumberRow(list, { title: 'Length row', hint: 'createNumberRow with units: a size in px or %', value: { width: 640, unit: 'px' }, min: 0, max: 2000, units: ['px', '%'], onSave: saved });
     rows.createChoiceRow(list, { title: 'Choice row', hint: 'createChoiceRow: radio cards',
       options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask', onSave: saved });
+    const state = Object.assign(document.createElement('span'), { className: 'ac-input ac-input-sm ctl-state', textContent: 'On request' });
+    state.dataset.tone = 'request';
+    const brief = rows.createBriefRow(list, { title: 'Brief row', hint: 'createBriefRow: one line of its hint until it is pressed, for a list of things that open; its field here is a state field', field: state }).row;
+    brief.addEventListener('click', (event) => { if (!event.target.closest('button')) brief.classList.toggle('list-row-open'); });
     rows.createAddressRow(list, { title: 'Address row', hint: 'createAddressRow: a field per web address, completed when it is left', value: 'https://www.example.com', onSave: saved });
     rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: the rich-text editor', value: 'Be brief and **plain**.', minHeight: 80, onSave: saved });
     rows.createReadTextRow(list, { title: 'Read text row', hint: 'createReadTextRow: read-only text', value: 'Assembled by the server; not editable here.', minHeight: 40 });
@@ -443,13 +447,14 @@ const SPECIMENS = {
       <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
     </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
-  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
+  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createChoiceCards }) => {
     const row = document.createElement('div');
     row.className = 'g-row';
     row.append(
       createSwitch({ label: 'Switch', value: true }).element,
       createSelect({ label: 'Menu', options: [['a', 'First'], ['b', 'Second']], value: 'a' }).element,
       createTextField({ label: 'Text', placeholder: 'Type here' }).element,
+      ...[['Off', 'off'], ['On request', 'request'], ['Loaded', 'loaded']].map((shown) => { const state = createStateField(); state.show(...shown); return state.element; }),
       createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100 }).element,
     );
     body.append(row, createChoiceCards({ label: 'Choice', options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element);

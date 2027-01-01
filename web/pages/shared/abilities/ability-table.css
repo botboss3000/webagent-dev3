@@ -66,10 +66,6 @@
   line-height: inherit;
   letter-spacing: -0.01em;
 }
-.ab-rows.ab-rows > .list-row :is(.ac-tool-header, .ac-tool-description-line) {
-  display: block;
-  margin: 0;
-}
 .ab-rows.ab-rows > .list-row:not(.cfr-row) .list-hint {
   display: block;
   margin: 2px 0 0;
@@ -131,24 +127,12 @@
   width: 16px;
   height: 16px;
 }
-/* A skill or tool that is always sent has the others' flag, in grey and without a menu. */
-.ab-rows .agents-tool-always-on {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  box-sizing: border-box;
-  padding: 0 10px;
-  border: var(--border-width, 1px) solid var(--border);
-  border-radius: var(--r-pill);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-}
 .ab-rows.ab-rows > .cfr-row > .list-text {
   display: grid;
 }
-/* Settings: a title wraps, and a control with no room beside it goes to a line of its own (config-rows.css). */
-.ab-rows.ab-rows > .cfr-row:not(.cfr-stacked) > .list-text,
+/* Settings: a title wraps, and a control with no room beside it goes to a line of its own (config-rows.css).
+   Skills and tools are its brief rows, which do so a little sooner. */
+.ab-rows.ab-rows > .cfr-row:not(.cfr-stacked, .cfr-brief) > .list-text,
 .ab-rows.ab-rows > .ac-config-row:has(.btn, .ac-input) > .list-text {
   flex-basis: 104px;
   min-width: min(104px, 100%);
@@ -158,6 +142,13 @@
   > .list-control:has(> :is(.ctl-select, .ac-input)) {
   max-width: calc(100% - var(--tile));
   margin-left: auto;
+}
+.ab-rows.ab-rows > .cfr-brief > .list-text {
+  flex: 1 1 180px;
+  min-width: min(104px, 100%);
+}
+.ab-rows.ab-rows > .list-row.cfr-brief {
+  gap: 6px 14px;
 }
 .ab-rows.ab-rows > .cfr-row > .ac-draft-overlay {
   inset: 0;
@@ -223,64 +214,6 @@
   padding-inline: 0;
 }
 @container agent-look (max-width: 500px) {
-  .ab-rows.ab-rows
-    > .list-row:has(
-      > .list-control > :is(.ac-state-flag, .agents-tool-always-on)
-    ) {
-    display: grid;
-    grid-template-columns: 36px minmax(0, 1fr) auto auto;
-    gap: 2px 0;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    > .ab-row-icon {
-    grid-area: 1 / 1 / 3 / 2;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    > .list-text,
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    .ac-tool-header {
-    display: contents;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    .list-title {
-    grid-area: 1 / 2 / 2 / 4;
-    margin-left: 14px;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    > .spl-figure {
-    grid-area: 1 / 4 / 2 / 5;
-    margin-left: 8px;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    :is(.ac-tool-description-line, .list-text > .list-hint) {
-    grid-area: 2 / 2 / 3 / 3;
-    align-self: center;
-    min-width: 0;
-    margin: 0 0 0 14px;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    .ac-tool-description {
-    margin: 0;
-  }
-  .ab-rows.ab-rows
-    > .list-row:has(.ac-state-flag, .agents-tool-always-on)
-    > .list-control {
-    grid-area: 2 / 3 / 3 / 5;
-    margin-left: 8px;
-  }
-  .ab-rows.ab-rows
-    > .list-row.list-row-open:has(.ac-state-flag, .agents-tool-always-on)
-    :is(.ac-tool-description-line, .list-text > .list-hint) {
-    grid-area: 3 / 2 / 4 / 5;
-    margin-top: 4px;
-  }
   .ab-rows.ab-rows > .list-row > .list-control:has(> .cfr-actions) {
     flex: 1 1 calc(100% - var(--tile));
     justify-content: flex-end;
@@ -368,24 +301,6 @@
 /* No row here has an icon column (list-icon) to clear, so a hint starts under its title. */
 .list-row.list-row:not(.cfr-row) .list-hint {
   margin-left: 0;
-}
-/* App-admin tool descriptions have an optional edit control on the same
-   full-width line, below the tool name/state control. The text remains the only
-   clamped/expandable element; the button is a sibling, never part of its clamp. */
-.ac-tool-description-line {
-  order: 1;
-  flex: 0 1 100%;
-  min-width: 0;
-  margin-top: 1px;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.ac-tool-description-line .ac-tool-description {
-  order: unset;
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
 }
 /* ── Gate parameter rows (STACKED) ────────────────────────────────────────────
    Gate params are mostly multiline guidance boxes whose hint is the only
@@ -480,20 +395,6 @@
   opacity: 0.4;
   cursor: default;
 }
-/* ── Per-ability tool rows (SISTER-PANEL: AGENT-ABILITY-TABLE) ──────────────
-   Tool rows now render as the SAME stacked `.list-row` as a config-setting
-   row (built by `_buildToolRow` in shared/dom-utils.js): the tool NAME + its
-   controls share the title line, and the description drops to its own full-width
-   line below. Config knobs and tools sit in ONE unified list, so they read as one
-   continuous run of rows — there is no separate boxed/flat `.agents-tool-*`
-   styling any more. A tool name uses the same font as a skill's, so it truncates
-   no sooner; the
-   control is the shared `.ac-state-flag` (styled in the "State flag" block) and the
-   row / dividers come from the shared `.list` /
-   `.list-row` rules above — all theme-safe via design-system tokens. */
-.ac-tool-header {
-  display: contents;
-}
 /* ── Unified settings + tools list — INLINE in the expanded ability body ───────
    The config + tool + skill rows are NOT wrapped in their own bordered
    "sub-table" box. They flow directly inside the expanded ability body
@@ -520,57 +421,9 @@ body.light-mode .list.ac-config-settings {
   padding-left: 0;
   padding-right: 0;
 }
-/* ── State flag: a skill's or tool's setting as a coloured pill (grey Off, orange
-   On request, green Loaded). It is the row's control; pressing it opens the row menu. */
-.ac-state-flag {
-  --flag: var(--fg-3);
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 10px;
-  border: var(--border-width, 1px) solid
-    color-mix(in oklab, var(--flag) 35%, transparent);
-  border-radius: var(--r-pill);
-  background: color-mix(in oklab, var(--flag) 14%, transparent);
-  color: var(--flag);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    background-color 0.15s,
-    border-color 0.15s;
-}
-.ac-state-flag[data-tone="request"] {
-  --flag: #f97316;
-}
-.ac-state-flag[data-tone="loaded"] {
-  --flag: var(--success);
-}
-body.light-mode .ac-state-flag[data-tone="request"] {
-  --flag: #ea580c;
-}
-.ac-state-flag:hover:not(:disabled),
-.ac-state-flag[aria-expanded="true"] {
-  border-color: var(--flag);
-}
-.ac-state-flag:active:not(:disabled) {
-  background: color-mix(in oklab, var(--flag) 24%, transparent);
-}
-.ac-state-flag:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.ac-state-flag:disabled {
-  cursor: default;
-}
 /* ── TOOL-STATE-PANEL — the tool row's control + its panel sections ────────────
-   A tool row has NO interactive toggle: its control is a state flag naming its
-   availability and approval (styled above), and clicking it OPENS
+   A tool row has NO interactive toggle: its control is a state field (createStateField) naming its
+   availability and approval, and clicking it OPENS
    the row menu in the shared Popover (components/popover) where the whole
    state is chosen — Availability, Approval and the tool's other settings, one
    selection per section. A skill's switch opens the same menu with its

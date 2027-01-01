@@ -551,7 +551,7 @@ test("a tool row opens its skill, parameters and definition under it", async () 
         raw: band()?.querySelector('.ab-raw-definition')?.textContent || '',
         editable: band()?.querySelector('.rte-doc')?.isContentEditable,
         expanded: link.getAttribute('aria-expanded')};
-      link.querySelector('.ac-tool-description').click();
+      link.querySelector('.list-hint').click();
       return {...opened, shell, after: document.querySelectorAll('.ab-row-band:not([hidden]):not(.ab-prompt-form)').length};
     });
     assert.equal(result.shell, true, 'the ability page is pushed under the group page');

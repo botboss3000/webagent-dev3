@@ -39,12 +39,19 @@ body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
 .cfr-field > .cfr-actions { margin-top: 8px; }
 .cfr-error { flex-basis: 100%; order: 2; margin: 4px 0 0; font-size: 12px; color: var(--danger); }
 .cfr-error:empty { display: none; }
+/* A brief row (createBriefRow): its hint is one line until the row is open. */
+.cfr-row.cfr-brief { row-gap: 6px; }
+.cfr-row.cfr-brief > .list-text { grid-template-columns: minmax(0, 1fr); flex-basis: 12em; }
+.cfr-row.cfr-brief:not(.list-row-open) .list-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfr-row.cfr-brief.list-row-open .list-hint { white-space: pre-line; }
+.cfr-row.cfr-brief > .list-control { margin-left: auto; }
 /* In a narrow list a dropdown, field or stepper drops under its title, kept to the right. */
 :where(.cfr-list, .cfr-stage) { container: cfr-rows / inline-size; }
 @container cfr-rows (max-width: 500px) {
   .list-row:is(.cfr-row, .ac-config-row):not(.cfr-stacked) > .list-control:has(> :is(.ctl-select, .ac-input, .ac-num-stepper, .cfr-length)) {
     flex: 1 1 100%; order: 1; justify-content: flex-end; margin-top: 6px;
   }
+  .list-row.cfr-row.cfr-brief:not(.cfr-stacked) > .list-control.list-control { margin-top: 0; }
 }
 .cfr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* A row of web addresses: a field each with its remove button, which the empty field for the next has no use for. */

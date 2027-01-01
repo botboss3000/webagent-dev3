@@ -301,7 +301,7 @@ export const components = [
   {
     id: 'config-controls',
     title: 'Config controls',
-    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, number stepper and choice cards. Config rows wrap them.',
+    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper and choice cards. Config rows wrap them.',
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
     group: 'block',

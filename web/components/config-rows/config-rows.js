@@ -50,8 +50,19 @@ function shell(list, {title, hint, tip, stacked = false, hover = true}) {
   // Announced when it changes, without making every row a status region of the page.
   error.setAttribute('aria-live', 'polite');
   row.append(label, control, error);
-  list.append(row);
+  list?.append(row);
   return {row, control, error};
+}
+
+/** A brief row, for a list of things that open, such as an agent's skills and tools: its hint stays on one line
+ *  until the row has the class `list-row-open`. `field` is the control at its right; opening the row, and what
+ *  shows under it then, is the caller's. */
+export function createBriefRow(list, {title, hint, field = null, className = ''} = {}) {
+  const {row, control} = shell(list, {title, hint, hover: true});
+  row.querySelector('.cfr-error').remove();
+  row.classList.add('cfr-brief', ...className.split(' ').filter(Boolean));
+  if (field) control.append(field);
+  return {row, control, name: row.querySelector('.list-title'), hint: row.querySelector('.list-hint')};
 }
 
 /* One save path for every row. Returns commit(value, previous, revert). */

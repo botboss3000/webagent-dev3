@@ -107,6 +107,10 @@ green when on and flat grey when it cannot be changed; a button with `role="swit
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list
 are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.
 
+A row that opens, such as an agent's skill or tool, is `createBriefRow` (`config-rows.js`): a setting row whose
+hint stays on one line until it is pressed. A control that names a state and opens a menu, such as "On request", is
+`createStateField` (`config-controls.js`): a dropdown's box in the state's colour, placed as a dropdown is.
+
 A number field with arrows (`createStepper`, or a `createNumberRow`) shows commas, "4,000", also while typing, and
 reports the plain number (`config-controls/number-text.js`). Never draw arrows on a field of your own.
 

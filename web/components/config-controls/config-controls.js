@@ -87,6 +87,23 @@ export function createTextField({label = '', value = '', placeholder = '', maxLe
     setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; }};
 }
 
+/** A state field: a dropdown's box naming a state in its colour. `show(words, tone)`, with tone 'off' (grey),
+ *  'request' (orange) or 'loaded' (green). Pressing it is the caller's: it opens the menu that changes the state.
+ *  A `fixed` one can't be changed and is no button. */
+export function createStateField({disabled = false, fixed = false} = {}) {
+  const element = node(fixed ? 'span' : 'button', 'ac-input ac-input-sm ctl-state');
+  // The words have a span of their own: the save spinner and the draft's tint are drawn in the field too.
+  const words = node('span');
+  element.append(words);
+  if (!fixed) {
+    element.type = 'button';
+    element.disabled = disabled;
+    element.setAttribute('aria-haspopup', 'menu');
+    element.insertAdjacentHTML('beforeend', ARROW('m6 9 6 6 6-6'));
+  }
+  return {element, input: element, show: (text, tone = 'off') => { words.textContent = text; element.dataset.tone = tone; }};
+}
+
 /** A number field drawn as a stepper: arrows inside the field, clamped to min/max. unit (or a
  *  currency symbol) is drawn inside the field after the number, prefix before it.
  *  onChange(number) after an arrow press or when a typed value is settled; onInput(number) while typing. */
