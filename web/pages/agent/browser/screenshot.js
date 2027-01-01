@@ -31,7 +31,11 @@ export const WATCH_SECRETS = `(() => {
   Object.defineProperty(I, 'type', { ...type, set(to) { around(this, () => type.set.call(this, to)); } });
   for (const name of ['setAttribute', 'removeAttribute']) {
     const real = E[name];
-    E[name] = { [name](...given) { return around(this, () => real.apply(this, given)); } }[name];
+    // Only \`type\` matters; pages set others all the time. What is no string is looked at closely, as it can turn into any.
+    E[name] = { [name](...given) {
+      if (typeof given[0] === 'string' && (given[0].length !== 4 || given[0].toLowerCase() !== 'type')) return real.apply(this, given);
+      return around(this, () => real.apply(this, given));
+    } }[name];
   }
 })()`;
 

@@ -4,7 +4,7 @@ A private Chromium browser on the server for looking at web pages: read rendered
 wait for conditions, scroll, and screenshot into the reply.
 It drives the person's own browser instead only when the agent's Browser setting chooses it:
 then only tabs, open, navigate, read, scroll and close work (screenshot there only in a draft check), with `tab` (see `browser_status`).
-The same goes for the browser inside the app (setting Browser page), where screenshot always works: a read gives numbered
+The same goes for the browser inside the app (setting Browser page), where screenshot works too: a read gives numbered
 controls, 12,000 characters at a time (`next_offset`). `screenshot` there shows the
 visible part of the page to you and to everybody in the chat. It is refused while a password, code or card field is
 filled in; grey areas are parts from websites that are not allowed. There every call but read, scroll and close also returns

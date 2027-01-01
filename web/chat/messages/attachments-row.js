@@ -8,7 +8,8 @@ export function appendAttachments(bubble, files, sessionId, resolveAsset = null)
   const row = document.createElement('div');
   row.className = 'chat-attachments';
   for (const file of files) {
-    if (typeof file?.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(file.id)) continue;
+    // A file the agent made has an id without dashes (uploads.rs `publish_reply_file`).
+    if (typeof file?.id !== 'string' || !/^[0-9a-f-]{32,36}$/i.test(file.id)) continue;
     const link = document.createElement('a');
     link.href = `/api/v3/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(file.id)}/content`;
     link.target = '_blank';

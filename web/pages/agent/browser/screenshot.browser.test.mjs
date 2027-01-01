@@ -54,6 +54,22 @@ try {
     assert.deepEqual(made.real, [made.width, made.height]);
     assert.ok(made.width <= 1280 && made.height <= 4096);
   }
+
+  // The script that says when a page shows a password in plain letters.
+  const told = await page.evaluate(async (module) => {
+    const { REVEALED, WATCH_SECRETS } = await import(module);
+    let count = 0;
+    globalThis[REVEALED] = () => { count++; };
+    (0, eval)(WATCH_SECRETS);
+    const after = (change, type = 'password') => { const field = document.createElement('input'); field.type = type; count = 0; change(field); return count > 0; };
+    return {
+      hidden: !(REVEALED in globalThis),
+      shown: [(f) => { f.type = 'text'; }, (f) => f.setAttribute('type', 'text'), (f) => f.setAttribute('TYPE', 'text'), (f) => f.setAttribute({ toString: () => 'type' }, 'text'), (f) => f.removeAttribute('type')].map((change) => after(change)),
+      other: [after((f) => f.setAttribute('name', 'x')), after((f) => f.setAttribute('type', 'password')), after((f) => { f.type = 'text'; }, 'email')],
+      works: (() => { const box = document.createElement('div'); box.setAttribute('class', 'a'); box.setAttribute('type', 'b'); return box.outerHTML; })(),
+    };
+  }, '/web/pages/agent/browser/screenshot.js');
+  assert.deepEqual(told, { hidden: true, shown: [true, true, true, true, true], other: [false, false, false], works: '<div class="a" type="b"></div>' });
   console.log('ok: the picture for the agent');
 } finally {
   await browser.close();

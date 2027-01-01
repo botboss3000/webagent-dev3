@@ -140,7 +140,7 @@
       "wait_for": "Poll until condition holds or timeout_ms; returns met, elapsed_ms and since_last_action_ms.",
       "delay": "Wait ms before the next step; use when the DOM is still but a transition is running.",
       "scroll": "Bring selector into view or scroll by dx/dy; apps that scroll inside panels need a selector inside the panel.",
-      "screenshot": "Attach a picture of the current viewport to the reply, where you and the user see it; secrets never show. Browser inside the app: refused while a password, code or card field is filled in, and parts from websites that are not allowed are grey.",
+      "screenshot": "Attach a picture of the current viewport to the reply, where you and the user see it; recognised secret fields never show. Browser inside the app: refused while a password, code or card field is filled in, and parts from websites that are not allowed are grey.",
       "your_turn": "Browser inside the app only: give the person control of the tab, with text, for what only they can do (a password, a code, a robot check, a payment) or want to do themselves. They see text at the website and in the chat. Then end your turn; their next message gives the tab back, and you read the page first.",
       "close": "End the browser session.",
       "script": "Run up to 20 read steps in one call and one result; add screenshot true to a step; input steps belong in browser_input."
