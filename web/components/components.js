@@ -300,7 +300,7 @@ export const components = [
   {
     id: 'config-rows',
     title: 'Config rows',
-    summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Also the All Settings page builder.',
+    summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Rows can open in a group, hold a value per layout, or stand in an order. Also the All Settings page builder.',
     css: 'config-rows/config-rows.css',
     js: 'config-rows/config-rows.js',
     group: 'block',
@@ -324,7 +324,7 @@ export const components = [
   {
     id: 'config-controls',
     title: 'Config controls',
-    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper and choice cards. Config rows wrap them.',
+    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper, slider, segments, chips, ticks and choice cards. Config rows wrap them.',
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
     group: 'block',

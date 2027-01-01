@@ -40,6 +40,20 @@ try{
    return {rows:list.children.length};
   });
   assert.equal(saved.rows,7);
+  // The parts of bigger panels: a group that opens, a value per layout with its ticks and way back, a slider, an order.
+  const parts=await page.evaluate(async()=>{
+   const rows=window.rowsModule,c=await import('/web/components/config-controls/config-controls.js');const host=document.createElement('div');document.getElementById('host').after(host);
+   const said=[];let slider;
+   const {group,stage}=rows.createConfigGroup(host,{title:'Group',count:2,fill:at=>{
+    slider=c.createSlider({label:'Corner',value:4,min:0,max:40,unit:'px',onChange:v=>said.push(v)});
+    rows.createValuesRow(at,{title:'Corner'}).addValue({ticks:c.createTicks({label:'Layouts',options:[{value:'phone',label:'Phone'}],onChange:(id,on)=>said.push(id+on)}).element,controls:[slider.element],onReset:()=>said.push('reset')});
+    rows.createOrderRow(at,{title:'Attach',earlier:{words:'Earlier',onPress(){},disabled:true},later:{words:'Later',onPress:()=>said.push('later')},actions:[{label:'Remove',onPress:()=>said.push('remove')}]});}});
+   const closed=stage.children.length;group.open=true;await new Promise(r=>setTimeout(r,50));
+   slider.input.value='99';slider.input.dispatchEvent(new Event('change'));stage.querySelector('.ctl-tick input').click();
+   for(const b of stage.querySelectorAll('button:not(:disabled)'))b.click();
+   const wide=host.scrollWidth<=host.clientWidth;host.remove();return {closed,rows:2,said,wide};
+  });
+  assert.deepEqual(parts,{closed:0,rows:2,said:[40,'phonetrue','reset','later','remove'],wide:true});
   // The rows' fields: a filled box, no line around it, small corners; a dropdown's words, and its open list's, end at the right.
   const drawn=await page.evaluate(()=>['Mode','Name','Limit'].map(name=>{const s=getComputedStyle(document.querySelector('[aria-label="'+name+'"]'));return [s.borderTopColor,s.borderTopLeftRadius,s.backgroundColor!=='rgba(0, 0, 0, 0)'];}));
   assert.deepEqual(drawn,Array(3).fill(['rgba(0, 0, 0, 0)','6px',true]));

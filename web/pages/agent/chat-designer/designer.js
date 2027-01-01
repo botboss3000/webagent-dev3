@@ -33,7 +33,8 @@ import {ART_FIELDS, PARTS, PROFILES, PROFILE_TITLES, parseList, partOf, partOpti
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, HEADER_KEPT, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
-import {createConfigList, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createChip, createSegments, createTickHead, createTicks} from '../../../components/config-controls/config-controls.js';
+import {createActionRow, createConfigGroup, createConfigList, createControlRow, createOrderRow, createRowHeading, createSelectRow, createToggleRow, createValuesRow} from '../../../components/config-rows/config-rows.js';
 import {settingInput} from './setting-input.js';
 import {drawScreen} from './designer-screens.js';
 import {createAsk} from './designer-ask.js';
@@ -291,67 +292,44 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   };
 
   // ---- one option: its rows, each with a control and the layout ticks
-  function optionBlock(option, {compact = false} = {}) {
-    const element = node('div', 'cd-option');
-    element.dataset.option = option.id;
-    if (['slots', 'image', 'art'].includes(option.spec.kind)) element.classList.add('is-wide');
-    const rerender = () => element.replaceWith(optionBlock(option, {compact}));
+  function optionBlock(option) {
     const rows = rowsOf(option, draft, effective, memory);
-    const head = node('div', 'cd-option-head');
-    const title = node('span', 'cd-option-title', option.title);
-    head.append(title);
-    if (rows.some(row => row.own)) head.append(Object.assign(node('span', 'cd-dot'), {title: 'Changed for this agent'}));
-    if (option.commonOnly) head.append(node('span', 'cd-same', 'Same on every layout'));
-    element.append(head);
+    const {row: element, addValue} = createValuesRow(null, {title: option.title, changed: rows.some(row => row.own),
+      note: option.commonOnly ? 'Same on every layout' : ''});
+    element.classList.add('cd-option');
+    element.dataset.option = option.id;
+    const rerender = () => element.replaceWith(optionBlock(option));
     rows.forEach((row, index) => {
-      const line = node('div', 'cd-row');
-      line.dataset.rowKind = row.kind;
-      const valueBox = node('div', 'cd-row-value');
-      if (rows.length > 1) {
-        valueBox.append(node('span', 'cd-row-label', row.kind === 'common'
-          ? 'Common' + (row.layers.length ? ' · ' + row.layers.map(layer => PROFILE_TITLES[layer]).join(', ') : ' · no layout uses it now')
-          : row.layers.map(layer => PROFILE_TITLES[layer]).join(', ')));
-      }
+      const names = row.layers.map(layer => PROFILE_TITLES[layer]).join(', ');
       const commit = value => { setRowValue(option, row, value, draft); changed({redraw: false}); rerender(); };
       const live = value => { setRowValue(option, row, value, draft); changed({redraw: false}); };
-      const control = node('div', 'cd-control');
-      control.append(...controlFor(option, row, commit, live));
-      if (row.own) {
-        const reset = button('↺', () => { resetRow(option, row, draft); changed({redraw: false}); rerender(); }, 'cd-reset');
-        reset.title = 'Use the app’s value';
-        reset.setAttribute('aria-label', 'Use the app’s value for ' + option.title);
-        control.append(reset);
-      } else control.append(Object.assign(node('span', 'cd-app', 'App'), {title: 'The app’s value: ' + describe(row.value)}));
-      valueBox.append(control);
-      line.append(valueBox);
-      if (!option.commonOnly) line.append(ticksFor(option, rows, index, rerender));
-      element.append(line);
+      const line = addValue({
+        label: rows.length < 2 ? '' : row.kind !== 'common' ? names : 'Common · ' + (names || 'no layout uses it now'),
+        ticks: option.commonOnly ? null : ticksFor(option, rows, index, rerender),
+        controls: controlFor(option, row, commit, live),
+        wide: ['slots', 'image', 'art'].includes(option.spec.kind),
+        app: 'The app’s value: ' + describe(row.value),
+        onReset: row.own ? () => { resetRow(option, row, draft); changed({redraw: false}); rerender(); } : null});
+      line.classList.add('cd-row');
+      line.dataset.rowKind = row.kind;
     });
     return element;
   }
   function ticksFor(option, rows, index, rerender) {
     const row = rows[index];
-    const box = node('div', 'cd-ticks');
-    for (const layer of ['common', ...PROFILES]) {
-      const label = node('label', 'cd-tick');
-      const input = node('input');
-      input.type = 'checkbox';
-      input.checked = layer === 'common' ? row.kind === 'common' : row.kind === 'split' && row.layers.includes(layer);
-      input.disabled = layer === 'common' && row.kind === 'common';
-      input.dataset.layer = layer;
-      input.setAttribute('aria-label', PROFILE_TITLES[layer] + (layer === 'common' ? '' : ' only') + ': ' + option.title);
-      input.title = layer === 'common' ? (row.kind === 'common' ? 'This row is the Common value' : 'Use this value on every layout')
-        : PROFILE_TITLES[layer] + ' only';
-      input.addEventListener('click', event => requestTouchVibration(event));
-      input.addEventListener('change', () => {
-        memory.set(option.id, tick(option, rows, index, layer, input.checked, draft, effective));
+    const {element, inputs} = createTicks({label: 'Layouts for ' + option.title,
+      options: ['common', ...PROFILES].map(layer => ({value: layer,
+        label: PROFILE_TITLES[layer] + (layer === 'common' ? '' : ' only') + ': ' + option.title,
+        hint: layer !== 'common' ? PROFILE_TITLES[layer] + ' only' : row.kind === 'common' ? 'This row is the Common value' : 'Use this value on every layout',
+        checked: layer === 'common' ? row.kind === 'common' : row.kind === 'split' && row.layers.includes(layer),
+        disabled: layer === 'common' && row.kind === 'common'})),
+      onChange: (layer, checked) => {
+        memory.set(option.id, tick(option, rows, index, layer, checked, draft, effective));
         changed({redraw: false});
         rerender();
-      });
-      label.append(input, node('span', 'cd-tick-mark'));
-      box.append(label);
-    }
-    return box;
+      }});
+    for (const [layer, input] of inputs) input.dataset.layer = layer;
+    return element;
   }
 
   // ---- the control for one value: the shared input, and the kinds that need this agent's layout or pictures
@@ -392,23 +370,15 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       return item;
     };
     layers.forEach((shown, index) => {
-      const box = node('details', 'cd-art-layer');
-      box.dataset.layer = index;
-      box.open = artOpen === index;
       const called = 'Picture ' + (index + 1);
       const src = isPair(shown.src) ? shown.src[document.body.classList.contains('light-mode') ? 'light' : 'dark'] : shown.src;
-      const summary = node('summary', 'cd-art-head');
-      summary.append(imageThumb(src), node('span', 'cd-art-name', called + (index === 0 && layers.length > 1 ? ' (back)' : index && index === layers.length - 1 ? ' (front)' : '')));
-      box.append(summary);
       const swapped = to => { const next = [...layers]; [next[index], next[to]] = [next[to], next[index]]; return next; };
       const tools = node('div', 'cd-art-tools');
       tools.append(small('‹ Back', 'Move ' + called + ' further back', () => put(swapped(index - 1), index - 1), index === 0),
         small('Front ›', 'Move ' + called + ' further to the front', () => put(swapped(index + 1), index + 1), index === layers.length - 1),
         small('Copy', 'Copy ' + called, () => put(layers.toSpliced(index + 1, 0, structuredClone(layers[index])), index + 1), layers.length >= MAX_LAYERS),
         small('Remove', 'Remove ' + called, () => put(layers.toSpliced(index, 1), -1)));
-      const draw = () => {
-        if (box.dataset.drawn) return;
-        box.dataset.drawn = '1';
+      const draw = stage => {
         for (const field of ART_FIELDS) {
           const edited = value => {
             const next = structuredClone(layers[index]);
@@ -416,22 +386,26 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
             if (next.near && !Object.keys(next.near).length) delete next.near;
             return next.src ? layers.with(index, next) : layers.toSpliced(index, 1);
           };
-          const line = node('div', 'cd-art-field' + (field.spec.kind === 'image' ? ' is-picture' : ''));
+          const picture = field.spec.kind === 'image';
+          const {row: line, slot} = createControlRow(stage, {title: field.title, hover: false});
+          if (picture) line.querySelector('.list-text').hidden = true;
+          line.classList.add('cd-art-field');
+          line.classList.toggle('is-picture', picture);
+          slot.classList.add('cfr-fields');
           line.dataset.field = field.path.join('.');
-          const control = node('div', 'cd-control');
           const keep = value => { layers = edited(value); live(layers); };
-          const fill = () => control.replaceChildren(...controlFor({title: name + ', ' + called.toLowerCase() + ': ' + field.title, spec: field.spec},
+          const fill = () => slot.replaceChildren(...controlFor({title: name + ', ' + called.toLowerCase() + ': ' + field.title, spec: field.spec},
             {kind: 'common', layers: [], value: getAt(layers[index], field.path) ?? field.app},
-            field.spec.kind === 'image' ? value => put(edited(value)) : value => { keep(value); fill(); }, keep));
+            picture ? value => put(edited(value)) : value => { keep(value); fill(); }, keep));
           fill();
-          line.append(node('span', 'cd-art-label', field.title), control);
-          box.append(line);
         }
-        box.append(tools);
+        stage.append(tools);
       };
-      if (box.open) draw();
-      box.addEventListener('toggle', () => { if (box.open) { artOpen = index; draw(); } else if (artOpen === index && box.isConnected) artOpen = -1; });
-      wrap.append(box);
+      const {group: box} = createConfigGroup(wrap, {lead: imageThumb(src), open: artOpen === index, fill: draw,
+        title: called + (index === 0 && layers.length > 1 ? ' (back)' : index && index === layers.length - 1 ? ' (front)' : '')});
+      box.classList.add('cd-art-layer');
+      box.dataset.layer = index;
+      box.addEventListener('toggle', () => { if (box.open) artOpen = index; else if (artOpen === index && box.isConnected) artOpen = -1; });
     });
     const actions = node('div', 'cd-art-tools');
     if (layers.length < MAX_LAYERS) {
@@ -498,7 +472,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     for (const option of group.options) {
       const inner = option.group.slice((group.prefix || []).length).filter(key => !/^(user|agent|appearance)$/.test(key));
       const heading = inner.map(titleOf).join(' › ');
-      if (heading && heading !== last) host.append(node('div', 'cd-subhead', heading));
+      if (heading && heading !== last) createRowHeading(host, heading);
       last = heading;
       host.append(optionBlock(option));
     }
@@ -1563,20 +1537,18 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     const current = templateOf(withWidgetLayout(draft), part, templates, sub);
     const choices = [{id: 'default', label: 'App look', description: 'Build it from scratch: none of this agent’s own values for this part.'}, ...templates];
     for (const template of choices) {
-      const chip = button(template.label, () => {
+      const {element: chip} = createChip({label: template.label, hint: template.description, picked: current === template.id, onPress: () => {
         const before = structuredClone(draft);
         if (template.id === 'default') clearPart(draft, part, sub); else applyTemplate(draft, part, template, sub);
         draft = withWidgetLayout(draft, before);
         memory.clear();
         changed();
-      }, 'cd-template');
-      chip.setAttribute('role', 'radio');
-      chip.setAttribute('aria-checked', String(current === template.id));
+      }});
+      chip.classList.add('cd-template');
       chip.dataset.template = template.id;
-      chip.title = template.description;
       chips.append(chip);
     }
-    if (current === 'custom') chips.append(node('span', 'cd-template cd-template-custom', 'Custom'));
+    if (current === 'custom') chips.append(node('span', 'ctl-chip cd-template-custom', 'Custom'));
     strip.append(chips);
     makeCarousel(chips);
     if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No template changes this part yet; the whole chat’s options still apply.'));
@@ -1725,9 +1697,10 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         const modes = hasContent(api.current?.part) && part !== 'sessions' && !control ? modeSwitch(MODE_NAMES[api.current.part]) : null;
         const grip = node('button', 'shelf-grip cd-grip');
         grip.type = 'button';
-        grip.setAttribute('aria-label', 'Make the options taller or shorter');
+        grip.setAttribute('aria-label', 'Change how tall the options are');
         grip.append(node('span'));
-        grip.addEventListener('click', () => { if (dragMoved) return; snap(folded || panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
+        // Each press takes the next height: closed, half, full, and closed again.
+        grip.addEventListener('click', () => { if (!dragMoved) snap(folded ? lowHeight() : sheetHeight || highHeight() <= lowHeight() + 20 ? 0 : highHeight()); });
         api.showButtons();
         const listing = !layingOut && api.current && api.mode === 'content';
         if (listing || (layingOut && !control)) {
@@ -1757,20 +1730,15 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
           .filter(group => group.options.length);
         const columns = node('div', 'cd-columns');
         columns.append(node('span', 'cd-columns-label', 'Value'));
-        const marks = node('div', 'cd-ticks cd-ticks-head');
-        for (const layer of ['common', ...PROFILES]) marks.append(Object.assign(node('span', '', PROFILE_TITLES[layer].charAt(0)), {title: PROFILE_TITLES[layer]}));
-        columns.append(marks);
+        columns.append(createTickHead(['common', ...PROFILES].map(layer => ({label: PROFILE_TITLES[layer], short: PROFILE_TITLES[layer].charAt(0)}))));
         const scroll = node('div', 'cd-pop-body');
         if (control) scroll.append(controlActions(control));
         if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the whole chat’s options set its look.'));
         const addGroup = (group, index) => {
-          const section = node('details', 'cd-group');
+          const {group: section} = createConfigGroup(scroll, {title: group.title, count: group.options.length,
+            open: fresh && !again ? index === 0 : open.has(group.title), fill: stage => groupBody(group, stage)});
+          section.classList.add('cd-group');
           section.dataset.group = group.title;
-          section.open = fresh && !again ? index === 0 : open.has(group.title);
-          section.append(node('summary', 'cd-group-title', group.title + ' (' + group.options.length + ')'));
-          section.addEventListener('toggle', () => { if (section.open && !section.dataset.drawn) { section.dataset.drawn = '1'; groupBody(group, section); } });
-          if (section.open) { section.dataset.drawn = '1'; groupBody(group, section); }
-          scroll.append(section);
         };
         const strip = templateStrip(part, sub, name);
         let cardHeading = null;
@@ -2064,7 +2032,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const name = (group, id) => catalogue.controls[group]?.[id]?.title || controlName(id);
       if (area === 'launcher' && isTop()) {
         scroll.append(node('h4', 'cd-scope-title', 'Corner Buttons'));
-        const list = createConfigList(scroll, {label: 'Corner Buttons'});
+        const list = createConfigList(scroll, {label: 'Corner Buttons', plain: true});
         const at = {view, stage: 'idle'};
         for (const place of shown) {
           const [id = ''] = place.ids;
@@ -2090,7 +2058,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         if (!isTop() && !place.ids.length) continue;
         scroll.append(node('h4', 'cd-scope-title', place.title));
         if (!isTop()) {
-          const list = createConfigList(scroll, {label: place.title});
+          const list = createConfigList(scroll, {label: place.title, plain: true});
           const above = ladder[ladder.indexOf(level) - 1];
           for (const id of place.ids) {
             const key = place.group + '.' + id;
@@ -2104,25 +2072,18 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
           continue;
         }
         const at = {view, stage: 'idle'};
-        const placed = node('ul', 'cd-placed');
+        const placed = createConfigList(scroll, {label: place.title, plain: true});
         place.ids.forEach((id, index) => {
-          const line = node('li', 'cd-placed-row');
-          line.dataset.control = id;
-          line.classList.toggle('is-lit', api.current?.sub === place.key + '.' + id);
-          const shift = (label, text, delta, off) => {
-            const item = button(label, () => editControls(state => step(draft, state, at, id, place.group, delta)), 'btn btn-sm cd-shift');
-            item.setAttribute('aria-label', 'Move ' + name(place.group, id) + ' ' + text);
-            item.disabled = off;
-            return item;
-          };
-          const remove = button('Remove', () => editControls(state => move(draft, state, at, id, place.group, null)));
-          remove.setAttribute('aria-label', 'Remove ' + name(place.group, id));
-          line.append(node('span', 'cd-placed-name', name(place.group, id)), shift('‹', 'earlier', -1, index === 0),
-            shift('›', 'later', 1, index === place.ids.length - 1), remove);
-          placed.append(line);
+          const called = name(place.group, id);
+          const shift = (words, delta, disabled) => ({words: 'Move ' + called + ' ' + words, disabled,
+            onPress: () => editControls(state => step(draft, state, at, id, place.group, delta))});
+          const {row} = createOrderRow(placed, {title: called, earlier: shift('earlier', -1, index === 0), later: shift('later', 1, index === place.ids.length - 1),
+            actions: [{label: 'Remove', words: 'Remove ' + called, onPress: () => editControls(state => move(draft, state, at, id, place.group, null))}]});
+          row.classList.add('cd-placed-row');
+          row.classList.toggle('is-lit', api.current?.sub === place.key + '.' + id);
+          row.dataset.control = id;
         });
-        if (!place.ids.length) placed.append(node('li', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
-        scroll.append(placed);
+        if (!place.ids.length) placed.append(node('p', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
         // Chat options also takes a control over from the header or the message box.
         const free = (place.key === 'options' ? Object.keys(catalogue.controls.chat).filter(id => id !== 'progress' && !ids.includes(id))
           : warehouse(all, catalogue, place.group)).filter(id => accepts(place, id));
@@ -2130,43 +2091,33 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         const adds = node('div', 'cd-addlist');
         adds.setAttribute('aria-label', 'Add to ' + place.title.toLowerCase());
         for (const id of free) {
-          const chip = button('+ ' + name(place.group, id), () => editControls(state => move(draft, state, at, id, place.group, place.key)), 'cd-template cd-add-control');
-          chip.dataset.control = id;
           const from = all.find(item => item.group === place.group && item.ids.includes(id));
-          if (from) { chip.classList.add('is-placed'); chip.title = 'Moves here from ' + PLACE_NAMES[from.area]; }
+          const {element: chip} = createChip({label: '+ ' + name(place.group, id), hint: from ? 'Moves here from ' + PLACE_NAMES[from.area] : '',
+            onPress: () => editControls(state => move(draft, state, at, id, place.group, place.key))});
+          chip.classList.add('cd-add-control');
+          chip.classList.toggle('is-placed', !!from);
+          chip.dataset.control = id;
           adds.append(chip);
         }
-        scroll.append(node('div', 'cd-subhead', 'Add a button'), adds);
+        createRowHeading(scroll, 'Add a button');
+        scroll.append(adds);
         makeCarousel(adds);
       }
       return scroll;
     }
     function modeSwitch(bar) {
-      const box = node('div', 'cd-modes');
-      box.setAttribute('role', 'radiogroup');
-      box.setAttribute('aria-label', 'Change the ' + bar + '’s design or content');
-      for (const [id, label] of [['design', 'Design'], ['content', 'Content']]) {
-        const item = button(label, () => {
-          if (api.mode === id) return;
+      const {element, buttons} = createSegments({label: 'Change the ' + bar + '’s design or content', value: api.mode,
+        options: [{value: 'design', label: 'Design'}, {value: 'content', label: 'Content'}],
+        onChange: id => {
           api.mode = id;
           api.layout = {...api.layout, cell: '', control: ''};
           api.refresh(true);
           place();
           keepInView();
-        }, 'cd-mode');
-        item.dataset.mode = id;
-        item.setAttribute('role', 'radio');
-        item.setAttribute('aria-checked', String(api.mode === id));
-        box.append(item);
-      }
-      return box;
-    }
-    function goBack() {
-      if (api.layout.control) api.layout = {...api.layout, control: ''};
-      else { api.mode = 'design'; api.layout = {...api.layout, cell: '', control: ''}; }
-      api.refresh(true);
-      place();
-      keepInView();
+        }});
+      element.classList.add('cd-modes');
+      for (const [id, item] of buttons) { item.classList.add('cd-mode'); item.dataset.mode = id; }
+      return element;
     }
     // The layout the sample shows now: the viewed layout's stage of the footer, or its header.
     function layoutNow() {
@@ -2352,26 +2303,15 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const scroll = node('div', 'cd-pop-body cd-layout-body');
       const {component, stage, tree, cells} = layoutNow();
       if (component === 'composer') {
-        const stages = node('div', 'cd-modes cd-stages');
-        stages.setAttribute('role', 'radiogroup');
-        stages.setAttribute('aria-label', 'Stage');
-        for (const [id, label] of STAGES) {
-          const item = button(label, () => { api.layout = {...api.layout, stage: id, control: ''}; api.refresh(); }, 'cd-mode');
-          item.dataset.stage = id;
-          item.title = STAGE_HINTS[id];
-          item.setAttribute('role', 'radio');
-          item.setAttribute('aria-checked', String(stage === id));
-          stages.append(item);
-        }
-        scroll.append(node('div', 'cd-subhead', 'Stage'), stages);
+        const {element: stages, buttons} = createSegments({label: 'Stage', value: stage,
+          options: STAGES.map(([id, label]) => ({value: id, label, hint: STAGE_HINTS[id]})),
+          onChange: id => { api.layout = {...api.layout, stage: id, control: ''}; api.refresh(); }});
+        for (const [id, item] of buttons) item.dataset.stage = id;
+        createRowHeading(scroll, 'Stage');
+        scroll.append(stages);
       }
-      const scope = node('label', 'cd-scope');
-      const only = node('input');
-      only.type = 'checkbox';
-      only.checked = api.layout.only;
-      only.addEventListener('change', () => { api.layout = {...api.layout, only: only.checked}; api.refresh(); });
-      scope.append(only, node('span', '', 'Only on ' + PROFILE_TITLES[view] + ' (else every layout that has no layout of its own here)'));
-      scroll.append(scope);
+      createToggleRow(createConfigList(scroll, {plain: true}), {title: 'Only on ' + PROFILE_TITLES[view], hint: 'Else every layout that has no layout of its own here.',
+        value: api.layout.only, draft: true, hover: false, onSave: only => { api.layout = {...api.layout, only}; api.refresh(); }});
       const cell = cells.find(item => item.key === api.layout.cell);
       if (!cell) {
         scroll.append(node('p', 'ac-hint', 'Pick a cell in the sample: the bands above and below, the side columns, or one of the composer’s nine cells.'));
@@ -2384,26 +2324,18 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       box.append(node('h4', 'cd-cell-title', name), node('p', 'ac-hint', layer === 'common'
         ? 'Changes here go to every layout that has no layout of its own here.'
         : 'Changes here go to the ' + PROFILE_TITLES[layer] + ' layout only.'));
-      const placed = node('ul', 'cd-placed');
+      const placed = createConfigList(box, {label: name, plain: true});
       cell.ids.forEach((id, index) => {
-        const line = node('li', 'cd-placed-row');
-        line.dataset.control = id;
-        const earlier = button('‹', () => editLayout(shiftControl(cells, cell.key, id, -1)), 'btn btn-sm cd-shift');
-        earlier.setAttribute('aria-label', 'Move ' + controlName(id) + ' earlier');
-        earlier.disabled = index === 0;
-        const later = button('›', () => editLayout(shiftControl(cells, cell.key, id, 1)), 'btn btn-sm cd-shift');
-        later.setAttribute('aria-label', 'Move ' + controlName(id) + ' later');
-        later.disabled = index === cell.ids.length - 1;
-        const change = button('Change', () => pickControl(cell.key, id));
-        change.setAttribute('aria-label', 'Change ' + controlName(id));
-        const remove = button('Remove', () => editLayout(removeControl(cells, id)));
-        remove.setAttribute('aria-label', 'Remove ' + controlName(id));
+        const called = controlName(id);
+        const shift = (words, delta, disabled) => ({words: 'Move ' + called + ' ' + words, disabled, onPress: () => editLayout(shiftControl(cells, cell.key, id, delta))});
+        const {row, buttons: [, remove]} = createOrderRow(placed, {title: called, earlier: shift('earlier', -1, index === 0), later: shift('later', 1, index === cell.ids.length - 1),
+          actions: [{label: 'Change', words: 'Change ' + called, onPress: () => pickControl(cell.key, id)},
+            {label: 'Remove', words: 'Remove ' + called, onPress: () => editLayout(removeControl(cells, id))}]});
+        row.classList.add('cd-placed-row');
+        row.dataset.control = id;
         lockRemove(remove, component, id);
-        line.append(node('span', 'cd-placed-name', controlName(id)), earlier, later, change, remove);
-        placed.append(line);
       });
-      if (!cell.ids.length) placed.append(node('li', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
-      box.append(placed);
+      if (!cell.ids.length) placed.append(node('p', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
       const adds = node('div', 'cd-addlist');
       adds.setAttribute('aria-label', 'Add to ' + name.toLowerCase());
       const at = {view, stage, only: api.layout.only};
@@ -2416,14 +2348,16 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         const from = cells.find(item => item.ids.includes(id));
         // A control sits once in the header, the message box or Chat options, so one from another of them leaves it.
         const other = !from && here && accepts(here, id) && all.find(place => place.group === 'chat' && place.area !== component && place.ids.includes(id));
-        const chip = button('+ ' + controlName(id), () => (other ? editControls(state => move(draft, state, at, id, 'chat', here.key))
-          : editLayout(placeControl(cells, id, cell.key))), 'cd-template cd-add-control');
+        const {element: chip} = createChip({label: '+ ' + controlName(id), onPress: () => (other ? editControls(state => move(draft, state, at, id, 'chat', here.key))
+          : editLayout(placeControl(cells, id, cell.key)))});
+        chip.classList.add('cd-add-control');
         chip.dataset.control = id;
         chip.title = from ? 'Moves here from ' + cellName(component, from).toLowerCase() : other ? 'Moves here from ' + PLACE_NAMES[other.area] : 'Adds it here';
         if (from || other) chip.classList.add('is-placed');
         adds.append(chip);
       }
-      box.append(node('div', 'cd-subhead', 'Add a control'), adds);
+      createRowHeading(box, 'Add a control');
+      box.append(adds);
       makeCarousel(adds);
       if (cell.zone !== 'bar') box.append(zoneSettings(component, stage, tree, cell));
       scroll.append(box);
@@ -2439,45 +2373,32 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         changed();
       };
       const current = key => getAt(tree, zoneSettingPath(stage, cell, key).slice(1));
-      const choice = (key, label, options, fallback) => {
-        const field = node('label', 'cd-zone-setting');
-        const select = node('select', 'ac-input ac-input-sm cd-select');
-        select.setAttribute('aria-label', label);
-        for (const [value, text] of options) select.append(Object.assign(node('option', '', text), {value}));
-        select.value = current(key) ?? fallback;
-        select.addEventListener('change', () => write(key, select.value));
-        field.append(node('span', '', label), select);
-        return field;
-      };
-      box.append(node('div', 'cd-subhead', band ? 'This row' : 'This column'));
+      createRowHeading(box, band ? 'This row' : 'This column');
+      const list = createConfigList(box, {plain: true});
+      const choice = (key, title, options, fallback) => createSelectRow(list, {title, options, value: current(key) ?? fallback, draft: true, hover: false,
+        onSave: value => write(key, value)});
       if (band) {
-        box.append(choice('align', 'Align', [['start', 'Start'], ['center', 'Centre'], ['end', 'End']], 'start'),
-          choice('wrap', 'When it is full', [['wrap', 'Wrap to a new line'], ['scroll', 'Scroll sideways']], 'wrap'));
+        choice('align', 'Align', [['start', 'Start'], ['center', 'Centre'], ['end', 'End']], 'start');
+        choice('wrap', 'When it is full', [['wrap', 'Wrap to a new line'], ['scroll', 'Scroll sideways']], 'wrap');
       } else {
-        box.append(choice('align', 'Align', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], 'bottom'));
-        const fold = node('label', 'cd-scope');
-        const input = node('input');
-        input.type = 'checkbox';
-        input.checked = current('fold') !== false;
-        input.addEventListener('change', () => write('fold', input.checked));
-        fold.append(input, node('span', '', 'On screens under 600 px wide, fold into the composer’s last row'));
-        box.append(fold);
+        choice('align', 'Align', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], 'bottom');
+        createToggleRow(list, {title: 'Fold when narrow', hint: 'Under 600 px wide, into the composer’s last row.', value: current('fold') !== false, draft: true, hover: false,
+          onSave: on => write('fold', on)});
       }
       return box;
     }
     // A control picked on the grid: where it sits, and taking it out.
     function controlActions(id) {
-      const box = node('div', 'cd-control-actions');
+      const box = node('div', 'cfr-stage cd-control-actions');
       const {component, cells} = layoutNow();
       const at = cells.find(cell => cell.key === api.layout.cell) || cells.find(cell => cell.ids.includes(id));
-      if (at) box.append(node('span', 'ac-hint', 'In ' + cellName(component, at).toLowerCase() + '.'));
-      const remove = button('Remove from the ' + BAR_NAMES[component], () => {
-        api.layout = {...api.layout, control: ''};
-        editLayout(removeControl(cells, id));
-      });
+      const {buttons: [remove]} = createActionRow(box, {title: at ? 'In ' + cellName(component, at).toLowerCase() : 'Not placed', hover: false,
+        actions: [{label: 'Remove from the ' + BAR_NAMES[component], onClick: () => {
+          api.layout = {...api.layout, control: ''};
+          editLayout(removeControl(cells, id));
+        }}]});
       remove.dataset.action = 'remove-control';
       lockRemove(remove, component, id);
-      box.append(remove);
       return box;
     }
     // Escape lets the picked part go; only with nothing picked does it leave the page, as on every settings page.

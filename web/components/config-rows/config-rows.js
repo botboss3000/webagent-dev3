@@ -65,6 +65,94 @@ export function createBriefRow(list, {title, hint, field = null, className = ''}
   return {row, control, name: row.querySelector('.list-title'), hint: row.querySelector('.list-hint')};
 }
 
+/** A group of rows that opens in place: its title, `count` after it and an arrow. `lead` is an element before the title,
+ *  such as a picture. `fill(stage)` draws the rows when it first opens. Returns the <details> and its stage. */
+export function createConfigGroup(host, {title, count, lead = null, open = false, fill} = {}) {
+  const group = node('details', 'cfr-group'), head = node('summary', 'cfr-group-head'), stage = node('div', 'cfr-stage');
+  if (lead) head.append(lead);
+  head.append(node('span', 'cfr-group-title', title));
+  if (count !== undefined) head.append(node('span', 'cfr-group-count', String(count)));
+  head.insertAdjacentHTML('beforeend', icon('chevron', 16));
+  group.append(head, stage);
+  let drawn = false;
+  const draw = () => { if (group.open && !drawn) { drawn = true; fill?.(stage); } };
+  group.open = open;
+  draw();
+  group.addEventListener('toggle', draw);
+  host?.append(group);
+  return {group, head, stage};
+}
+
+/** A small heading between the rows of one list. */
+export function createRowHeading(list, title) {
+  const heading = node('div', 'cfr-heading', title);
+  list?.append(heading);
+  return heading;
+}
+
+/** A setting that can have a value of its own for some of several layouts (or levels, or themes): its title, then a line
+ *  for each value. `changed` marks the title; `note` stands at its right where nothing can be ticked.
+ *  addValue({label, ticks, controls, wide, app, onReset}) adds one: `label` says whose value it is, where there are
+ *  several; `ticks` (createTicks) choose where it counts; `controls` are its fields, `wide` ones the whole width.
+ *  A value of this agent's own gets a button back to the app's (`onReset`); another shows "App" (`app`, its hover text). */
+export function createValuesRow(list, {title, changed = false, note = ''} = {}) {
+  const row = node('div', 'list-row cfr-row cfr-no-hover cfr-values');
+  const head = node('div', 'cfr-values-head'), name = node('div', 'list-title', title);
+  if (changed) name.append(Object.assign(node('span', 'cfr-changed'), {title: 'Changed for this agent'}));
+  head.append(name);
+  if (note) head.append(node('span', 'cfr-note', note));
+  row.append(head);
+  list?.append(row);
+  return {row, addValue({label = '', ticks = null, controls = [], wide = false, app = '', onReset = null}) {
+    const value = node('div', 'cfr-value' + (wide ? ' is-wide' : ''));
+    if (label) {
+      const line = node('div', 'cfr-values-head');
+      line.append(node('span', 'cfr-value-label', label));
+      if (ticks) line.append(ticks);
+      value.append(line);
+    } else if (ticks) head.append(ticks);
+    const line = node('div', 'cfr-value-line'), fields = node('div', 'cfr-fields');
+    if (onReset) {
+      const reset = node('button', 'btn btn-icon btn-quiet cfr-reset');
+      reset.type = 'button';
+      reset.innerHTML = icon('undo', 15);
+      reset.title = 'Use the app’s value';
+      reset.setAttribute('aria-label', 'Use the app’s value for ' + title);
+      reset.addEventListener('click', event => { requestTouchVibration(event); onReset(); });
+      line.append(reset);
+    } else if (app) line.append(Object.assign(node('span', 'cfr-app', 'App'), {title: app}));
+    fields.append(...controls);
+    line.append(fields);
+    value.append(line);
+    row.append(value);
+    return value;
+  }};
+}
+
+/** A thing in an order, such as a button in a bar: its name, arrows to move it (`earlier` and `later` are {label,
+ *  onPress, disabled}; a list that can't be reordered leaves them out) and its actions ({label, words, onPress,
+ *  disabled, hint}; `label` is the button's, `words` what it is called aloud). `buttons` are the actions' own. */
+export function createOrderRow(list, {title, earlier = null, later = null, actions = []} = {}) {
+  const row = node('div', 'list-row cfr-row cfr-no-hover cfr-order'), bar = node('div', 'cfr-order-actions');
+  const make = ({label, words = label, onPress, disabled = false, hint = ''}, className, glyph = '') => {
+    const button = node('button', 'btn btn-quiet ' + className, glyph ? '' : label);
+    button.type = 'button';
+    if (glyph) button.innerHTML = icon(glyph, 16);
+    button.disabled = disabled;
+    button.setAttribute('aria-label', words);
+    if (hint) button.title = hint;
+    button.addEventListener('click', event => { requestTouchVibration(event); onPress(event); });
+    bar.append(button);
+    return button;
+  };
+  row.append(node('div', 'list-title', title), bar);
+  if (earlier) make(earlier, 'btn-icon', 'chevron-left');
+  if (later) make(later, 'btn-icon', 'chevron');
+  const buttons = actions.map(action => make(action, 'btn-sm'));
+  list?.append(row);
+  return {row, buttons};
+}
+
 /* One save path for every row. Returns commit(value, previous, revert). */
 function saver({key, form, onSave, control, error, draft}) {
   if (form && key) form.register(key);

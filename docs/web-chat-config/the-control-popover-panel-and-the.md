@@ -107,7 +107,7 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   every `surface` expanded to the full surface schema and every `appearance` block to the
   validator's schema. Every key any template or look sets is an option too, so a part can be
   built from nothing to the level of any template. The input for one option (slider, dropdown,
-  colour and so on) is `settingInput` in `setting-input.js`; the Components page (`docs/ui-components.md`) draws
+  colour and so on) is `settingInput` in `setting-input.js`, made of the app's shared controls and setting rows; the Components page (`docs/ui-components.md`) draws
   the same lists with it, over sample parts and without saving. Every bubble, chip, header band and divider,
   and every message-box and header control, takes a surface even where the app sets none.
   Surface padding takes one number or two (top and bottom, sides); margin one or four. The first
@@ -159,8 +159,8 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   swipe up on either opens it low, with a picked action's row in view. Closed it is one line tall (68 px), with the save pill
   at the heading's right. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
-  or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
-  switches between the two heights. In a narrow page column on a wider screen the sheet keeps to that column, starts
+  or title makes it tall or low again, and a swipe down from low closes it; each tap on the handle
+  takes the next height: closed, low, tall, and closed again. In a narrow page column on a wider screen the sheet keeps to that column, starts
   low instead of closed and stays as the person left it. With room for both the options stand beside the sample, clear of the save pill.
 - **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
   colours. It follows the part through the resize and any scroll; over a message it is cut at the

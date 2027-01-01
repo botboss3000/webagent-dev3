@@ -132,6 +132,16 @@ anything. Test: `chart-touch.test.mjs` beside it.
 A number field with arrows (`createStepper`, or a `createNumberRow`) shows commas, "4,000", also while typing, and
 reports the plain number (`config-controls/number-text.js`). Never draw arrows on a field of your own.
 
+The setting rows' other parts, all with the fields' soft fill, 6px corners and no border (`config-controls.js`,
+`config-rows.js`); the Chat Designer's panel is made of them:
+- `createSlider`: a slider with its number and unit in a small field, for a value that is easier to slide.
+- `createSegments`: one of two or three choices side by side. `createChip`: a word to press in a row of them.
+- `createTicks` and `createTickHead`: small boxes in columns, with letters over them.
+- `createColourField` (`colour-picker.js`): a field that shows a colour and opens the picker.
+- `createConfigGroup`: rows that open in place. `createRowHeading`: a small heading between rows.
+- `createValuesRow`: a setting that can have a value per layout, with its ticks, a way back to the app's value and its fields.
+- `createOrderRow`: a thing in an order, with arrows to move it and its actions.
+
 A list of web addresses is `createAddressRow` (`config-rows.js`): a field for each, an empty one for the next, and
 `google.com` completed to `https://www.google.com` when its field is left (`web-address.js`). Never ask for addresses in
 one text box.

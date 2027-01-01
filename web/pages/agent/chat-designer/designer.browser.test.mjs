@@ -122,7 +122,7 @@ try{
   // Every option starts as one Common row; ticking Mobile splits it into two rows.
   const fill=block('bubble.user:user.surface.fill');
   assert.equal(await fill.locator('.cd-row').count(),1);
-  await fill.locator('.cd-row').first().locator('input[data-layer="mobile"]').check();
+  await fill.locator('input[data-layer="mobile"]').first().check();
   await until(async()=>await fill.locator('.cd-row').count()===2);
   assert.equal(await fill.locator('.cd-row').count(),2,'Mobile gets its own row');
   await fill.locator('.cd-row').first().locator('select').first().selectOption('accent');

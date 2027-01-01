@@ -3,9 +3,11 @@
 // The input for one chat setting (an option of designer-model.js): a slider with its number, a dropdown,
 // a switch, a colour with its light and dark side, a corner or spacing list, or a text. The Chat designer
 // and the Components page both draw their settings with it, so a new kind of setting shows in both.
-// Styles: the `.cd-` input rules in designer.css.
+// Every input is one of the shared controls (config-controls.js, colour-picker.js), for a setting row.
 
 import {boxText, isNone, pickerHex} from '../../../components/appearance/appearance-model.js';
+import {createColourField} from '../../../components/colour-picker/colour-picker.js';
+import {createSelect, createSlider, createSwitch} from '../../../components/config-controls/config-controls.js';
 import {COLOUR_TONES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, titleOf} from './designer-model.js';
 
 const node = (tag, className = '', text = '') => {
@@ -32,14 +34,8 @@ export function settingInput({option, value, name, styles = [], commit, live = c
     problem.textContent = '';
     try { commit(parse(text)); } catch (failure) { problem.textContent = failure.message; }
   };
-  const select = (options, current, onChange) => {
-    const element = named(node('select', 'ac-input ac-input-sm cd-select'));
-    for (const [key, label] of options) element.append(Object.assign(node('option', '', label), {value: key}));
-    if (![...element.options].some(item => item.value === current)) element.append(Object.assign(node('option', '', current), {value: current}));
-    element.value = current;
-    element.addEventListener('change', () => onChange(element.value));
-    return element;
-  };
+  const select = (options, current, onChange) => createSelect({label: name, value: current, onChange,
+    options: options.some(([key]) => key === current) ? options : [...options, [current, current]]}).element;
   const unset = [['', 'Not set']];
   const noneOption = option.noneAllowed ? [['$none', 'None']] : [];
   const fromWord = word => (word === '' ? undefined : word === '$none' ? {$none: true} : word);
@@ -47,34 +43,16 @@ export function settingInput({option, value, name, styles = [], commit, live = c
   switch (spec.kind) {
     case 'number': {
       if (isNone(value)) return [select([...unset, ['$none', 'None'], ['set', 'Set a value']], '$none', next => commit(next === 'set' ? spec.min : fromWord(next)))];
-      const range = named(node('input', 'cd-range'));
-      Object.assign(range, {type: 'range', min: spec.min, max: spec.max, step: spec.step});
-      range.value = typeof value === 'number' ? value : spec.min;
-      if (typeof value !== 'number') range.classList.add('is-unset');
-      const field = node('input', 'ac-input ac-input-sm cd-number');
-      Object.assign(field, {type: 'number', min: spec.min, max: spec.max, step: spec.step, value: typeof value === 'number' ? value : '', placeholder: '–'});
-      field.setAttribute('aria-label', name + ' value');
-      range.addEventListener('input', () => { field.value = range.value; range.classList.remove('is-unset'); live(Number(range.value)); });
-      range.addEventListener('change', () => commit(Number(range.value)));
-      field.addEventListener('change', () => commit(field.value === '' ? undefined : Math.min(spec.max, Math.max(spec.min, Number(field.value)))));
-      const out = [range, field];
-      if (spec.unit) out.push(node('span', 'cd-unit', spec.unit));
-      return out;
+      const slider = createSlider({label: name, value, min: spec.min, max: spec.max, step: spec.step, unit: spec.unit, onInput: live, onChange: commit});
+      slider.input.classList.add('cd-number');
+      return [slider.element];
     }
     case 'select': return [select([...unset, ...noneOption, ...spec.options], wordOf(value), next => commit(fromWord(next)))];
     case 'style': {
       const names = [...styles].sort();
       return [select([...unset, ...noneOption, ...names.map(item => [item, titleOf(item)])], wordOf(value), next => commit(fromWord(next)))];
     }
-    case 'toggle': {
-      const label = node('label', 'conn-toggle-wrap');
-      const input = named(node('input', 'conn-toggle'));
-      input.type = 'checkbox';
-      input.checked = value === true;
-      input.addEventListener('change', () => commit(input.checked));
-      label.append(input, Object.assign(node('span', 'conn-toggle-track'), {ariaHidden: 'true'}));
-      return [label];
-    }
+    case 'toggle': return [createSwitch({label: name, value: value === true, onChange: commit}).element];
     case 'colour': {
       const choice = colourChoice(value);
       const words = [...COLOUR_TONES.map(tone => [tone, titleOf(tone)]), ...(spec.words || []).map(word => [word, titleOf(word)])];
@@ -85,26 +63,22 @@ export function settingInput({option, value, name, styles = [], commit, live = c
       })];
       if (choice.mode === 'pair') {
         for (const side of ['light', 'dark']) {
-          const swatch = node('input', 'cd-swatch');
-          swatch.type = 'color';
-          swatch.value = pickerHex(choice[side]) || (side === 'light' ? '#ffffff' : '#1f1f1f');
-          swatch.title = (side === 'light' ? 'Light' : 'Dark') + ' theme colour';
-          swatch.setAttribute('aria-label', name + ': ' + side + ' theme colour');
-          swatch.addEventListener('input', () => live({...{light: choice.light, dark: choice.dark}, [side]: swatch.value}));
-          swatch.addEventListener('change', () => commit({light: choice.light, dark: choice.dark, [side]: swatch.value}));
-          out.push(swatch);
+          const pair = hex => ({light: choice.light, dark: choice.dark, [side]: hex});
+          const swatch = createColourField({label: name + ': ' + side + ' theme colour', value: pickerHex(choice[side]) || (side === 'light' ? '#ffffff' : '#1f1f1f'),
+            onInput: hex => live(pair(hex)), onChange: hex => commit(pair(hex))});
+          out.push(swatch.element);
         }
       }
       return out;
     }
     case 'radius': {
-      const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+      const field = named(node('input', 'ac-input ac-input-sm'));
       Object.assign(field, {value: Array.isArray(value) ? value.join(' ') : value ?? '', placeholder: '12, pill or 4 corners'});
       field.addEventListener('change', () => (field.value.trim() === '' ? commit(undefined) : guarded(parseRadius)(field.value)));
       return [field, problem];
     }
     case 'box': {
-      const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+      const field = named(node('input', 'ac-input ac-input-sm'));
       Object.assign(field, {value: boxText(value), placeholder: spec.placeholder || '8 or 0 8 8 8'});
       field.addEventListener('change', () => (field.value.trim() === '' ? commit(undefined)
         : guarded(text => parseSpaces(text, spec))(field.value)));
@@ -112,7 +86,7 @@ export function settingInput({option, value, name, styles = [], commit, live = c
     }
     case 'json': case 'readonly': {
       if (Array.isArray(value) && value.every(item => typeof item === 'string') && spec.kind === 'readonly') {
-        const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+        const field = named(node('input', 'ac-input ac-input-sm'));
         Object.assign(field, {value: value.join(', '), placeholder: 'a, b, c'});
         field.addEventListener('change', () => commit(parseList(field.value)));
         return [field];
@@ -125,7 +99,7 @@ export function settingInput({option, value, name, styles = [], commit, live = c
       return [area, problem];
     }
     default: {
-      const field = named(node('input', 'ac-input ac-input-sm cd-text'));
+      const field = named(node('input', 'ac-input ac-input-sm'));
       field.value = value === undefined || value === null || isNone(value) ? '' : String(value);
       field.placeholder = isNone(value) ? 'none' : 'Not set';
       field.addEventListener('change', () => commit(field.value.trim() === '' ? undefined : spec.free ? freeValue(field.value) : field.value));

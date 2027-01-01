@@ -1,7 +1,7 @@
 'use strict';
 
-// Shared form controls: the switch, dropdown, text field, number stepper and choice
-// cards every page uses. One file so they share one look and one behaviour; their
+// Shared form controls: the switch, dropdown, text field, number stepper, slider, segments, chips,
+// ticks and choice cards every page uses. One file so they share one look and one behaviour; their
 // styles are in controls.css beside this file (loaded by index.html for every page).
 //
 // A control only draws itself and reports changes through onChange. Saving, rows,
@@ -227,4 +227,121 @@ export function createChoiceCards({label = '', options = [], value = '', disable
   const setValue = next => { for (const input of inputs) input.checked = input.value === next; current = next; };
   return {element, input: inputs[0] || null, getValue: () => current, setValue,
     setDisabled: off => { for (const input of inputs) input.disabled = !!off; }};
+}
+
+/** A slider with its number in a small field beside it; `unit` is drawn in the field. A value that is not a
+ *  number shows as "not set" (a faint slider, an empty field). onInput(number) at each step while it slides;
+ *  onChange(number) when it is let go or the field is left, with undefined for an emptied field. */
+export function createSlider({label = '', value, min = 0, max = 100, step = 1, unit = '', disabled = false, onInput, onChange} = {}) {
+  const element = node('span', 'ctl-slider'), range = node('input', 'ctl-range'), box = node('span', 'ctl-slider-value');
+  const input = node('input', 'ac-input ac-input-sm');
+  Object.assign(range, {type: 'range', min, max, step, disabled});
+  Object.assign(input, {type: 'number', min, max, step, placeholder: '–', disabled});
+  if (label) { range.setAttribute('aria-label', label); input.setAttribute('aria-label', label + ' value'); }
+  box.append(input);
+  if (unit) {
+    box.append(node('span', 'ctl-slider-unit', unit));
+    box.style.setProperty('--ctl-unit-ch', String([...unit].length));
+  }
+  element.append(range, box);
+  const is = next => typeof next === 'number' && Number.isFinite(next);
+  let current;
+  const paint = () => {
+    element.classList.toggle('is-unset', !is(current));
+    range.style.setProperty('--ctl-filled', (is(current) && max > min ? Math.min(1, Math.max(0, (current - min) / (max - min))) : 0) * 100 + '%');
+  };
+  const setValue = next => {
+    current = is(next) ? next : undefined;
+    range.value = current ?? min;
+    input.value = current ?? '';
+    paint();
+  };
+  range.addEventListener('input', () => { current = Number(range.value); input.value = range.value; paint(); onInput?.(current); });
+  range.addEventListener('change', () => { setValue(Number(range.value)); onChange?.(current); });
+  input.addEventListener('change', () => {
+    setValue(input.value === '' ? undefined : Math.min(max, Math.max(min, Number(input.value))));
+    onChange?.(current);
+  });
+  setValue(value);
+  return {element, input, range, getValue: () => current, setValue,
+    setDisabled: off => { range.disabled = input.disabled = !!off; }};
+}
+
+/** One choice of a few, side by side in one box: options are {value, label, hint}. onChange(value).
+ *  `buttons` maps each value to its button. */
+export function createSegments({label = '', options = [], value = '', disabled = false, onChange} = {}) {
+  const element = node('div', 'ctl-segments'), buttons = new Map();
+  element.setAttribute('role', 'radiogroup');
+  if (label) element.setAttribute('aria-label', label);
+  let current = value;
+  const setValue = next => {
+    current = next;
+    for (const [id, item] of buttons) {
+      item.setAttribute('aria-checked', String(id === next));
+      // One stop for Tab; the arrows go between them.
+      item.tabIndex = id === next || (!buttons.has(next) && id === options[0].value) ? 0 : -1;
+    }
+  };
+  const pick = next => { if (next === current) return; setValue(next); onChange?.(next); };
+  for (const option of options) {
+    const item = node('button', 'ctl-segment', option.label);
+    item.type = 'button';
+    item.disabled = disabled;
+    item.setAttribute('role', 'radio');
+    if (option.hint) item.title = option.hint;
+    item.addEventListener('click', event => { requestTouchVibration(event); pick(option.value); });
+    buttons.set(option.value, item);
+    element.append(item);
+  }
+  element.addEventListener('keydown', event => {
+    const move = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+    if (!move) return;
+    event.preventDefault();
+    const ids = [...buttons.keys()], next = ids[(ids.indexOf(current) + move + ids.length) % ids.length];
+    buttons.get(next).focus();
+    pick(next);
+  });
+  setValue(value);
+  return {element, input: element, buttons, getValue: () => current, setValue,
+    setDisabled: off => { for (const item of buttons.values()) item.disabled = !!off; }};
+}
+
+/** A chip: one of a row of words to press. With `picked` true or false it is one choice of several (put the row in
+ *  a role="radiogroup"); without, it does something, such as adding what it names. */
+export function createChip({label = '', hint = '', picked, disabled = false, onPress} = {}) {
+  const element = node('button', 'ctl-chip', label);
+  element.type = 'button';
+  element.disabled = disabled;
+  if (hint) element.title = hint;
+  const setPicked = next => { element.setAttribute('role', 'radio'); element.setAttribute('aria-checked', String(!!next)); };
+  if (picked !== undefined) setPicked(picked);
+  element.addEventListener('click', event => { requestTouchVibration(event); onPress?.(event); });
+  return {element, input: element, setPicked, setDisabled: off => { element.disabled = !!off; }};
+}
+
+/** A few small boxes to tick, in columns of one width so that rows of them line up under a heading (createTickHead).
+ *  options are {value, label, hint, checked, disabled}; onChange(value, checked). `inputs` maps each value to its box. */
+export function createTicks({label = '', options = [], onChange} = {}) {
+  const element = node('span', 'ctl-ticks'), inputs = new Map();
+  element.setAttribute('role', 'group');
+  if (label) element.setAttribute('aria-label', label);
+  for (const option of options) {
+    const box = node('label', 'ctl-tick'), input = node('input');
+    Object.assign(input, {type: 'checkbox', checked: !!option.checked, disabled: !!option.disabled});
+    input.setAttribute('aria-label', option.label);
+    if (option.hint) box.title = option.hint;
+    input.addEventListener('click', event => requestTouchVibration(event));
+    input.addEventListener('change', () => onChange?.(option.value, input.checked));
+    box.append(input);
+    inputs.set(option.value, input);
+    element.append(box);
+  }
+  return {element, inputs};
+}
+
+/** The heading over columns of ticks: options are {label, short}. */
+export function createTickHead(options = []) {
+  const element = node('span', 'ctl-ticks ctl-ticks-head');
+  for (const {label, short} of options) element.append(Object.assign(node('span', '', short), {title: label}));
+  return element;
 }

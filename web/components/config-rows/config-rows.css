@@ -21,7 +21,7 @@ div:is(.cfr-row, .ac-config-row) select { text-align: right; text-align-last: ri
 /* Controls keep one width so a column of rows lines up: 260px for a dropdown or text field,
    120px for a number or a short text (createTextRow short). */
 .list-row:is(.cfr-row, .ac-config-row) > .list-control { flex: 0 1 auto; min-width: 0; }
-.list-row:is(.cfr-row, .ac-config-row) > .list-control > :is(.ctl-select, .ac-input) { box-sizing: border-box; width: 260px; max-width: 100%; text-overflow: ellipsis; }
+.list-row:is(.cfr-row, .ac-config-row) > .list-control > :is(.ctl-select, .ac-input:not(.colour-field)) { box-sizing: border-box; width: 260px; max-width: 100%; text-overflow: ellipsis; }
 .list-row:is(.cfr-row, .ac-config-row) > .list-control > :is(.ac-input[type="number"], .cfr-short, .ac-num-stepper:not(.has-unit, .has-prefix)) { width: 120px; }
 /* A row with hover turned off keeps its background unchanged in either theme. */
 .cfr-row.cfr-no-hover:hover,
@@ -45,10 +45,43 @@ body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
 .cfr-row.cfr-brief:not(.list-row-open) .list-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cfr-row.cfr-brief.list-row-open .list-hint { white-space: pre-line; }
 .cfr-row.cfr-brief > .list-control { margin-left: auto; }
+/* A group of rows that opens in place (createConfigGroup). */
+.cfr-group + .cfr-group { border-top: var(--border-width) solid var(--border); }
+.cfr-group-head { display: flex; align-items: center; gap: 8px; min-height: 44px; list-style: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cfr-group-head::-webkit-details-marker { display: none; }
+.cfr-group-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.cfr-group-title { min-width: 0; color: var(--fg-1); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.cfr-group-count { color: var(--fg-3); font-size: 12px; }
+.cfr-group-head > svg { flex: none; margin-left: auto; color: var(--fg-3); transition: transform 0.15s; }
+.cfr-group[open] > .cfr-group-head > svg { transform: rotate(90deg); }
+.cfr-group[open] > .cfr-stage { padding-bottom: 8px; }
+.cfr-heading { padding: 12px 0 2px; color: var(--fg-3); font-size: 12px; font-weight: 600; }
+/* A setting with a value per layout (createValuesRow): the title and its ticks, then each value's fields at the right. */
+.cfr-row.cfr-values { flex-flow: column nowrap; align-items: stretch; gap: 2px; padding-block: 8px; }
+.cfr-values-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; }
+.cfr-values-head > :first-child { flex: 1 1 auto; min-width: 0; }
+.cfr-changed { display: inline-block; width: 6px; height: 6px; margin: 0 0 2px 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.cfr-note, .cfr-app { flex: none; color: var(--fg-3); font-size: 12px; }
+.cfr-value-label { color: var(--fg-2); font-size: 12px; }
+.cfr-value-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cfr-value-line > .cfr-reset { --control-size: 30px; margin-left: -8px; }
+.cfr-fields { display: flex; flex: 0 1 260px; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 6px; min-width: 0; margin-left: auto; }
+.cfr-fields > :is(.ctl-select, input.ac-input) { flex: 1 1 120px; width: auto; min-width: 0; text-overflow: ellipsis; }
+.cfr-fields > textarea.ac-input, .cfr-fields > .ctl-slider { flex: 1 1 100%; width: 100%; }
+/* In an ordinary row's place for its control, which can be the whole width, they keep the fields' own. */
+.list-control.cfr-fields > :is(.ctl-select, .ac-input, .ctl-slider) { max-width: 260px; }
+.cfr-value.is-wide > .cfr-value-line { flex-wrap: wrap; }
+.cfr-value.is-wide .cfr-fields { flex: 1 1 100%; justify-content: flex-start; }
+/* A thing in an order (createOrderRow). */
+.cfr-row.cfr-order { flex-wrap: nowrap; gap: 8px; padding-block: 6px; }
+.cfr-order > .list-title { flex: 1 1 auto; min-width: 0; }
+.cfr-order-actions { display: flex; flex: none; align-items: center; gap: 2px; margin-right: -8px; }
+.cfr-order-actions > .btn { min-height: 36px; padding-inline: 8px; }
+.cfr-order-actions > .btn-icon { --control-size: 36px; padding: 0; }
 /* In a narrow list a dropdown, field or stepper drops under its title, kept to the right. */
 :where(.cfr-list, .cfr-stage) { container: cfr-rows / inline-size; }
 @container cfr-rows (max-width: 500px) {
-  .list-row:is(.cfr-row, .ac-config-row):not(.cfr-stacked) > .list-control:has(> :is(.ctl-select, .ac-input, .ac-num-stepper, .cfr-length)) {
+  .list-row:is(.cfr-row, .ac-config-row):not(.cfr-stacked) > .list-control:has(> :is(.ctl-select, .ac-input, .ac-num-stepper, .ctl-slider, .cfr-length)) {
     flex: 1 1 100%; order: 1; justify-content: flex-end; margin-top: 6px;
   }
   .list-row.cfr-row.cfr-brief:not(.cfr-stacked) > .list-control.list-control { margin-top: 0; }
