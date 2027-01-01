@@ -130,8 +130,8 @@ Routes, administrators only: `GET /api/v3/admin/live-preview` (switch, tasks, gr
 Only `ui-assets/live-preview/` (in the app: `/opt/v3/assets/live-preview/`):
 
 - `state.json`: `admins` (account to view), `sessions` (hash of a browser's sign-in to its
-  task view and end), `views` (the current copy's folder and
-  its groups), `behind_since` (the copy misses an edit since then) and `checked_at`, at most about 15 seconds old while
+  task view and end), `views` (the current copy's folder,
+  its groups and, as `misfits`, the files per task that show the release because the draft no longer fits it), `behind_since` (the copy misses an edit since then) and `checked_at`, at most about 15 seconds old while
   the broker runs.
 - `views/<view>/<copy>/web/`: all pages. Cache stamps are set from the content as in a release, so a changed page file has
   another address than the release's cached one. `config/web/` holds only the page settings a task changed.

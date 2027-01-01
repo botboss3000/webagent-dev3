@@ -521,6 +521,13 @@ class LivePreview:
                              for key in group["members"] if key in by_key]}
                 for group in (view or {}).get("groups", ())]
 
+    @staticmethod
+    def unfit(view, rows):
+        """The files of a view that show the release because their draft no longer fits it, per task."""
+        by_key = {row["key"]: row["task_id"] for row in rows}
+        return [{"task_id": by_key[key], "files": [path.removeprefix("v3/") for path in paths]}
+                for key, paths in view["misfits"].items() if key in by_key]
+
     # ---- the work ----
     def active(self, now):
         return any(row["on"] for row in self.admins.values()) or any(row["until"] > now for row in self.views.values())
@@ -650,7 +657,8 @@ class LivePreview:
         """Write state.json, the one file the app reads to know who sees which copy."""
         with self.lock:
             shown = {} if not self.active(now) else self.carried if self.result is None else {
-                name: {"build": view["build"], "groups": self.named(view, self.latest)} for name, view in self.result["views"].items()}
+                name: {"build": view["build"], "groups": self.named(view, self.latest),
+                       "misfits": self.unfit(view, self.latest)} for name, view in self.result["views"].items()}
             value = {"schema": 1, "built_at": self.built_at, "behind_since": self.behind(), "views": shown,
                      "admins": {user: view_of(user) for user, row in self.admins.items() if row["on"]},
                      "sessions": {session: {"view": task_view(row["key"]), "until": round(row["until"])}

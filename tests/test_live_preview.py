@@ -239,6 +239,17 @@ class PreviewTests(BrokerCase):
         after = json.loads((self.assets / "live-preview/state.json").read_text())
         self.assertEqual((after["sessions"], after["views"]), ({}, {}))
 
+    def test_a_tasks_own_view_names_the_files_that_no_longer_fit_the_release(self):
+        preview = self.quiet()
+        (self.assets / "releases/r1/v3/web/a.js").write_bytes(edit(3, b"released"))
+        mine = self.draft("stale-view", {"web/a.js": edit(3, b"mine"), "web/new.js": b"new\n"})
+        session = live.hashed("a browser sign-in")
+        view = preview.open_view(mine["key"], session)["view"]
+        state = self.settle(preview)
+        self.assertEqual(state["views"][view]["misfits"], [{"task_id": "stale-view", "files": ["web/a.js"]}])
+        self.assertEqual(self.page(state, view, "web/a.js"), edit(3, b"released"))
+        self.assertEqual(self.page(state, view, "web/new.js"), b"new\n")
+
     def test_only_administrators_and_a_failed_copy_keeps_the_last_good_one(self):
         with self.assertRaises(PermissionError):
             self.call("v3_build_preview", {"action": "view"})
