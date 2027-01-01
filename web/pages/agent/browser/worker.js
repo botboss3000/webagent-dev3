@@ -503,8 +503,11 @@ function input({ tag, val }) {
   if (tag === 'wheel') control.stepIn(entry, 'scroll');
   if (tag === 'pointer-down') entry.lastPress = { x: val.x, y: val.y, hit: entry.tab.hitTest(val.x, val.y), at };
   if (tag === 'key-down') entry.lastPress = { key: val, at };
+  const typed = ['key-down', 'insert-text'].includes(tag);
+  // Also before it: some pages move on to the next box of a code at once.
+  if (typed) agent.keepSecret(entry, true);
   send(entry, tag, val);
-  if (['pointer-down', 'key-down', 'insert-text'].includes(tag)) agent.keepSecret(entry, tag !== 'pointer-down');
+  if (typed || tag === 'pointer-down') agent.keepSecret(entry, typed);
 }
 
 /** Repeats the press a website asked about, now with Yes ready; only on the very same thing. */

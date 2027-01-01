@@ -157,8 +157,8 @@ the top when it would cover what the agent works on. Without a run there is no b
 - **Stepping in** pauses that tab only. A click, a tap, a key, Back, Forward, Reload, an address or **Take over** gives the person control until they hand it back. Only scrolling
   holds the agent until 5 seconds after the last scroll. Looking at a tab, switching, opening and closing are not stepping in.
 - **When it counts**: control is kept with the tab in the worker and asked right before each thing the agent sends to the website, also between two pieces of text and after the pointer has moved. A press that began ends. A text under way waits up to 20 seconds for somebody who only scrolls and then goes on.
-- **Waiting**: a call of the agent waits up to 60 seconds, and the run can be stopped meanwhile. Then it fails with nothing done; the agent ends its turn and says so in the chat. Later calls
-  of that run on the tab are refused at once until the tab is given back. `tabs` and `open` go on working.
+- **Waiting**: a call of the agent waits up to 60 seconds, and the run can be stopped meanwhile. Then it fails with nothing done; the agent ends its turn and says so in the chat. Calls that
+  already waited behind it are refused at once; one made afterwards waits up to 60 seconds of its own. `tabs` and `open` go on working.
 - **Hand back**: the button on the bar or under the card in the chat, or the person's next message in that chat, from any window or device. An automation's or another person's message does not count. From
   elsewhere it arrives with the agent's next call. After it the agent must read the page again; only the number of an element the person pointed at still works.
 - **Your turn**: with `browser_read` `your_turn` the agent gives the tab to the person for what only they can do, such as a password or a robot check. Its line (at most 200 characters, shown as

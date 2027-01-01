@@ -517,6 +517,10 @@ export function createAgent(host) {
         free(entry);
         here(entry);
         keepsKeyboard(entry, handle);
+        // The keyboard may have gone on to another field while the text came: Enter there can send something else.
+        const now = (handle.frame === entry.main && focused(entry)) || handle;
+        const agreed = yes !== undefined && sameNode(now, handle);
+        if (!agreed && reasonToAsk(describe(entry, now), true)) throw refuse('The text was typed, but Enter was not pressed: the keyboard is in a field where it may send something the person was not asked about. Read the page again.');
         key(entry, 'Enter');
       }
       await settle(entry);

@@ -309,3 +309,15 @@ test('Yes to a website never repeats a press of the person', async () => {
   assert.equal(got.started, false);
   assert.equal(control.holds(entry), false);
 });
+
+test('Enter goes to no field the person was not asked about', async () => {
+  for (const [attributes, sends] of [[{}, false], [{ type: 'search' }, true]]) {
+    const { act, page, entry } = made([{ role: 'searchbox', name: 'Find', tag: 'input', attributes: { type: 'search' } }, { role: attributes.type ? 'searchbox' : 'textbox', name: 'Comment', tag: 'input', attributes, form: !attributes.type }]);
+    await act({ action: 'read' });
+    page.onPace = () => { if (page.sent.some(([tag]) => tag === 'insert-text')) entry.tab.focusNode(handle(11)); };
+    const got = await act({ action: 'type', ref: 1, text: 'a long text', submit: true });
+    assert.equal(page.sent.some(([tag, val]) => tag === 'key-down' && val.key === 'Enter'), sends);
+    if (sends) assert.equal(got.output.submitted, true);
+    else { assert.match(got.error, /Enter was not pressed/); assert.equal(got.started, true); }
+  }
+});
