@@ -536,7 +536,10 @@ class FeatureProfileTests(unittest.TestCase):
         # light builds the deployed dev features (live_recipe), unoptimised; it is no combined part.
         light=module.check_argv("check","light")
         self.assertEqual(light[:2],["cargo","build"]);self.assertNotIn("--release",light)
-        self.assertIn(shlex.join(light[light.index("--no-default-features"):]),module.Executor.live_recipe(False,True,boundaries=True)[2])
+        # The same profile and features as a fast release's own compile.
+        recipe=module.Executor.live_recipe(False,True,boundaries=True,light=True)[2]
+        self.assertIn(shlex.join(light[light.index("--no-default-features"):]),recipe);self.assertIn(shlex.join(module.LIGHT_PROFILE_ARGS),recipe)
+        self.assertNotIn("--release",recipe)
         self.assertNotIn("compile:light",module.COMPILE_PARTS)
     def test_executor_passes_fixed_profile_to_admitted_compiler_phase(self):
         from unittest.mock import patch
@@ -549,7 +552,7 @@ class FeatureProfileTests(unittest.TestCase):
                     worker.check(job,b"snapshot","check",30,extract)
                 compile_call=phase.call_args_list[0].args
                 self.assertEqual(compile_call[5],module.check_argv("check",profile))
-                self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else":light-v1"if profile=="light"else""))
+                self.assertEqual(compile_call[6],"engine:rust1.90:check"+(":live-context-v1"if profile=="live"else":core-v1"if profile=="core"else":light-v2"if profile=="light"else""))
                 self.assertEqual(compile_call[1:3],("compile_test","engine"))
                 self.assertEqual(profile not in("core","light"),job.get("tests_compiled",False))
 
@@ -1240,6 +1243,17 @@ class PublishedBaseTestVerdictTests(unittest.TestCase):
         self.assertEqual({call[1]for call in self.calls},{"engine:rust1.90:base-compare"});self.assertEqual(len(self.calls),2)
         self.assertIn("--exact",self.calls[0][2][2]);self.assertIn("mod::test",self.calls[0][2]);self.assertLessEqual(self.calls[0][3],module.BASE_TEST_COMPARE_SECONDS)
         self.assertRegex(self.calls[0][2][2],r"^DEADLINE=\d+\n")
+    def test_a_fast_and_a_full_build_answer_for_each_other_and_a_stable_one_for_neither(self):
+        root=self.state/"execution"/self.job_id
+        for mode,kept,answers in(("light","dev",True),("dev","light",True),("light","stable",False),("stable","dev",False),("stable","light",False)):
+            self.job["release_mode"]=mode
+            with unittest.mock.patch.object(self.worker,"cached_engine",side_effect=lambda blob,output,wanted,deadline:(root/"kept",{"job_id":kept})if wanted==kept else None), \
+                 unittest.mock.patch.object(self.worker,"compiler_recipe",return_value="recipe"), \
+                 unittest.mock.patch.object(self.worker,"test_manifest",return_value=self.manifest), \
+                 unittest.mock.patch.object(self.worker,"restore_test_support"), \
+                 unittest.mock.patch.object(self.worker,"phase",return_value="BASE_TEST_FAILED mod::test\n"):
+                result=self.worker.compare_failed_tests_to_base(self.job,["mod::test"],root,self.extract)
+            self.assertEqual("compared"if answers else"unavailable",result["status"],(mode,kept))
     def test_a_live_edit_is_part_of_the_comparison(self):
         self.save({},{"v3/src/main.rs":"mine","v3/src/added.rs":"mine","v3/config/read.json":"edited live"})
         result=self.run_compare("BASE_TEST_FAILED mod::test\n")

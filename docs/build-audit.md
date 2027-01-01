@@ -119,6 +119,8 @@ fixed release compiles from the warm folder a finished compile left.
   known: a local operator stored it, or the app sent it with the check, which today it does only for a check with
   `then_release`; any other in-app check leaves the audit to the finish. The finish keeps the auditor and its
   verdict while the change is the same; an edit ends an auditor that has not decided.
+- **A fast release** (`scheduler.fast_lane`, off by default) is audited before it builds: it waits in the queue without a
+  build slot while other releases pass it (`build-service/README.md` "Fast releases").
 - **Releases waiting together** in the queue may share one merged build, which takes only passed ones, so theirs
   start there (`_audit_start_for_merge`).
 - **Page and ability releases** start theirs at finish: their tests run under the publication lock, where waiting for an

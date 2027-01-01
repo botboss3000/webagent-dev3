@@ -513,6 +513,7 @@ compare stage times. The build-speed keys:
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
+| `fast_lane` | see right | | Releases that build the app's own code without optimisation ("Fast releases"): `mode` (`off`, `auto` or `always`; off), `audit_first` (true: such a release waits for its audit before it takes a build slot), `route_additions` (true: one that only adds lines to the central route table may be fast). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `auditor_restarts` (2, 0–20: how often an auditor that gave no verdict may be started again), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 | `lesson_hints` | see right | | Build lessons in one reply ("Build lessons"): `edit` (10) at an edit, `failure` (5) after a failure, each 0–60, together under `reply_bytes` (4000, 500–20000). Live. |
 | `lesson_pruning` | see right | | When a build lesson is retired by itself ([docs/build-lessons.md](../docs/build-lessons.md) "Pruning"): `enabled` (true), `min_answers` (10, 3–200), `not_needed_percent` (80, 50–100), `wrong_sessions` (2, 1–20). Live. |
@@ -1450,6 +1451,35 @@ chooses what happens: `"report"` (default) only lists them, `"enforce"` refuses 
 naming the paths, `"off"` skips the check. Plan: report for a week, then enforce.
 What the reports showed: `docs/switched-off-build-features.md`, "Refusing unrecorded checkout edits".
 
+## Fast releases (off by default)
+
+`scheduler.fast_lane` (live; `buildctl settings --set fast_lane.mode=always`, `=off` to stop) lets an ordinary app release
+build its own code without optimisation. `auto` does so only while the broker is backed up (the rule of
+`audit_timing` "auto"), `always` for every release that may. `finish` decides once (`_fast_lane_mark`): the job gets
+`release_mode` `light` and `fast_lane` (`why`, `audit_first`); a later change of the setting leaves it as it is.
+
+- **Full route all the same**, with the reason in `fast_lane_reason` (`fast_lane_paths` and `fast_lane_change` in
+  `scheduler.py`): shared build files (every `Cargo.toml`, `Cargo.lock`, `build.rs`, the Dockerfile, `deploy.sh`), the
+  broker, high-risk files (`HIGH_RULES` in `audit.py`), changed lines of a `.rs` or `.sql` file that create, alter or drop
+  a table, index, trigger or view or name `user_version`, and a checkout rebuild. `src/api/credential_routes.rs` is the one
+  high-risk file that may go along, while every old line stays in its order and `route_additions` is on.
+- **Audit first** (`audit_first`): the release stays queued without a build slot until its auditor decided, and the next
+  ready release starts meanwhile (`_audit_queue_wait`). Its auditor starts without waiting for a compile: with the
+  full check when that check's files would allow a fast release, at the latest when the release is ordered
+  (`_audit_start_proven`). Past `audit_minutes` it builds and parks like any other release; it never goes live unjudged.
+- **The build** (`live_recipe(light=True)`, `LIGHT_PROFILE_ARGS`): Cargo profile `light`, set on the command line: the dev
+  profile without debug assertions and overflow checks, in its own folder `target/light`. Its warm folder and kept
+  results are apart from full releases' (`release_mode`). `check --feature-profile light` times the same build.
+- **Images** start when that compile ends; they do not wait for the linked program of the test build. The comparison with
+  it and the linker proof follow once the tests ended, before anything is kept or deployed (`late` in `_engine`).
+- **Every test of a full release still has to pass** before a fast one goes live. Running only some of them first is not built.
+- **Thread stacks**: unoptimised code needs the 32 MB stacks the tests have, so its images set `RUST_MIN_STACK`
+  (`light_stacks`); the next full release's images do not have it.
+- Fast and full releases never share a merged build. Nothing builds the optimised app by itself afterwards (not built yet):
+  the next full release does, or `buildctl rebuild --mode stable --request-id ID`.
+
+Tests: `tests/test_fast_lane.py`.
+
 ## Rebuild current checkout and stable releases
 
 `v3_build_rebuild_checkout {mode, request_id}` (app build socket as the signed-in
@@ -2285,6 +2315,7 @@ fail, but no build time; late is the other way round.
   core-features check and the optimized compile may still be running then. A queued release starts its auditor while it
   waits when its change already compiled: a compile or test check is its evidence, or an earlier job of the task
   compiled the same inputs (`_audit_start_proven`). A failed test build never starts one.
+- **A fast release** that waits for its audit before it builds ("Fast releases") always starts it early.
 - **`mode`** `auto` picks early while the broker is backed up: `busy_waiting_jobs` queued jobs need the build slot or a
   Rust check place, or one of them has waited `busy_wait_minutes` (`audit_load`, `audit_busy` in `scheduler.py`; a job
   that waits only for its audit does not count). It goes back to late once neither was true for `calm_minutes`. `early`

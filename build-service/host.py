@@ -2539,6 +2539,8 @@ def worker_container_body(api, image):
     # The same environment the API's launcher gives its own worker, and nothing else.
     env = ["PATH=/usr/bin:/bin", "LANG=C.UTF-8", "V3_TOOL_SOCKET=/runtime/worker/tools.sock",
            "V3_TOOL_CLIENT_UID=" + str(CONFIG["app_uid"])]
+    # A fast release's image sets deeper thread stacks (Executor.light_stacks); the worker runs the same program.
+    env += [value for value in api.get("Config", {}).get("Env") or [] if value.startswith("RUST_MIN_STACK=")]
     if Path(runtime, "browser").is_dir():
         mounts.append({"Type": "bind", "Source": runtime + "/browser", "Target": "/runtime/browser", "ReadOnly": False})
         env.append("V3_BROWSER_HOST=/runtime/browser/host.sock")
@@ -5069,7 +5071,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if path.exists():raise ValueError("Packaging context requires reconciliation")
                 contexts[role]=path
                 with host_phase(job,"packaging_"+role):
-                    self.executor.package(blob,artifacts,lambda data:release.entries(data,context_digest),role=role,destination=path,recipe_transform=transform)
+                    self.executor.package(blob,artifacts,lambda data:release.entries(data,context_digest),role=role,destination=path,recipe_transform=transform,**({"deep_stacks":True}if job.get("release_mode")=="light"else{}))
             images=self._build_packaged(contexts,job_id)
             digests={}
             for role,path in contexts.items():
@@ -11204,6 +11206,7 @@ class Broker:
                     view["phase_history"] = job.get("phase_history", [])[-32:]
                     if job.get("audit_timing"):
                         view["audit_timing"] = dict(job["audit_timing"])
+                    view.update({key: job[key] for key in ("fast_lane", "fast_lane_reason") if job.get(key)})
                     view.update({key: dict(job[key]) for key in self.BUILD_VIEW if job.get(key)})
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
@@ -12604,7 +12607,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -13471,6 +13474,7 @@ class Broker:
                  "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
+                 **({key: head[key] for key in ("release_mode", "fast_lane")} if head.get("fast_lane") else {}),
                  **({"merge_precheck": precheck} if precheck else {}),
                  "merge_route": next((route for route in ("unchecked", "compile")
                                       if any(scheduler_module.merge_route(m) == route for m in members)), "test")}
@@ -14238,7 +14242,7 @@ class Broker:
             pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
             head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
                          and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
-            if head is None or head.get("release_mode") == "stable":
+            if head is None or head.get("release_mode", "dev") != "dev":
                 return None
             signature = (build["job_id"], build.get("inputs_sha256"),
                          tuple((job["job_id"], job.get("inputs_sha256"), job.get("status")) for job in pending
@@ -14696,7 +14700,7 @@ class Broker:
             reason = None
             if head is None:
                 reason = "nothing is queued behind it"
-            elif head.get("operation") != "build_deploy" or head.get("release_mode") == "stable" or not head.get("isolated"):
+            elif head.get("operation") != "build_deploy" or head.get("release_mode", "dev") != "dev" or not head.get("isolated"):
                 reason = "another kind of release starts first"
             elif self._maintenance().get("drained") or self._install_hold() is not None or self._install_owner():
                 reason = "a broker install is waiting or not released yet"
@@ -18421,6 +18425,7 @@ class Broker:
                  "user_id":trusted["user_id"],"workspace":workspace,"task_id":item["task_id"],"operation":"build_deploy",
                  "isolated":True,"status":"preparing_retry","phase":"retry_prepared","created_at":time.time(),
                  "retry_of":prior["job_id"],"retry_preparation":preparation,
+                 **({key:prior[key]for key in("release_mode","fast_lane")}if prior.get("fast_lane")else{}),
                  "inputs_sha256":prior["inputs_sha256"],"base_inputs_sha256":prior["base_inputs_sha256"],
                  "changed_paths":prior["changed_paths"],"release_root":prior["release_root"],
                  "publication_policy_version":prior.get("publication_policy_version",0),
@@ -21173,8 +21178,8 @@ class Broker:
 
     def _audit_queue_wait(self, job):
         """Why a release stays queued for its audit, or None: it waits in the queue, not in a build slot or under the
-        publication lock, while others pass it. One that cannot park waits until the audit decides or its waiting limit
-        passes; any release waits for as long as the audit waits for the user's answer."""
+        publication lock, while others pass it. One that cannot park, and a fast release, waits until the audit decides or
+        its waiting limit passes (a fast release then builds and parks like any other); any release waits for as long as the audit waits for the user's answer."""
         if not job.get("audit_id") or not audit_known(self, audit_task(self, job["audit_id"])):
             return None
         try:
@@ -21182,7 +21187,8 @@ class Broker:
             gate = self.audit.deploy_gate(job["audit_id"])
             if gate.get("decision") != "hold":
                 return None
-            if (job.get("operation") not in HOT_OPERATIONS or time.time() >= job.get("audit_wait_until", 0)) and (
+            first = job.get("operation") in HOT_OPERATIONS or (job.get("fast_lane") or {}).get("audit_first") is True
+            if (not first or time.time() >= job.get("audit_wait_until", 0)) and (
                     self.audit.snapshot(job["audit_id"])["state"] not in ("awaiting_user", "prebuild_hold")):
                 return None
         except Exception as error:  # noqa: BLE001 - one unreadable audit must not stop the queue; its own gate reports it
@@ -21577,9 +21583,55 @@ class Broker:
                         when, why = "late", "checks start no audit (audit_checks is off)"
                     elif not self._audit_check_requests(job):
                         when, why = "late", "the task has no user request stored yet, so its audit waits for the finish"
+                    elif self._fast_lane_expected(job):
+                        when, why = "early", "it may become a fast release, which waits for its audit before it builds"
+                elif (job.get("fast_lane") or {}).get("audit_first"):
+                    when, why = "early", "a fast release waits for its audit before it builds"
                 job["audit_timing"] = {"when": when, "why": why, "at": time.time()}
                 self._save(job)
             return job["audit_timing"]["when"]
+
+    def _fast_lane_on(self, settings):
+        """Why releases go fast now (scheduler.fast_lane.mode), or None: always, or auto while the broker is backed up."""
+        if settings["mode"] != "auto":
+            return "fast releases are always on" if settings["mode"] == "always" else None
+        when, why = scheduler_module.audit_timing(
+            {**self._audit_timing_settings(), "mode": "auto"},
+            *scheduler_module.audit_load(self.jobs.values(), self.active_jobs, time.time()),
+            self.__dict__.get("_audit_busy_at"), time.time())
+        return why if when == "early" else None
+
+    def _fast_lane_expected(self, job):
+        """Whether a check's task would release fast by the files it changes; the finish decides (_fast_lane_mark)."""
+        settings = policy_group("fast_lane")
+        paths = list(job.get("changed_paths") or [])
+        return bool(paths and settings["audit_first"] and self._fast_lane_on(settings)
+                    and any(scheduler_module.rust_path(path) for path in paths)
+                    and scheduler_module.fast_lane_paths(paths, self._fast_lane_risky(paths), settings["route_additions"]) is None)
+
+    @staticmethod
+    def _fast_lane_risky(paths):
+        tier, _reasons, files = audit_sibling().starting_tier(paths)
+        return files if tier == "high" else []
+
+    def _fast_lane_mark(self, job, paths, base_blob, task_blob):
+        """Decide once, when a release is ordered, whether it is fast (README "Fast releases"): job["fast_lane"] says so
+        and release_mode light builds it. A release that stays full keeps the reason in fast_lane_reason."""
+        settings = policy_group("fast_lane")
+        if job.get("operation") != "build_deploy" or job.get("release_mode", "dev") != "dev" or job.get("rebuild"):
+            return
+        on = self._fast_lane_on(settings)
+        if on is None:
+            return
+        why = scheduler_module.fast_lane_paths(paths, self._fast_lane_risky(paths), settings["route_additions"])
+        if why is None:
+            before, after = release.entries(base_blob, context_digest), release.entries(task_blob, context_digest)
+            why = next((found for path in paths if (found := scheduler_module.fast_lane_change(
+                path, before.get(path, (0, None))[1], after.get(path, (0, None))[1]))), None)
+        if why is not None:
+            job["fast_lane_reason"] = "full release: " + why
+            return
+        job.update(release_mode="light", fast_lane={"why": on, "audit_first": settings["audit_first"], "at": time.time()})
 
     def _audit_check_requests(self, job):
         """Whether the user's own request is known before the finish: a local task's stored requests, or the app's
@@ -21680,7 +21732,8 @@ class Broker:
             for job in list(self.jobs.values()):
                 if (job.get("status") == "queued" and job.get("operation") == "build_deploy" and job.get("audit_id")
                         and "audit_timing" not in job and self.audit.waiting_for_build(job["audit_id"]) is not None
-                        and self._audit_proven(job) and self._audit_timing(job) == "early"):
+                        and ((job.get("fast_lane") or {}).get("audit_first") or self._audit_proven(job))
+                        and self._audit_timing(job) == "early"):
                     self._audit_start_waiting(job)
         except Exception as error:  # noqa: BLE001 - never stops the queue
             broker_log("queued audits not timed: " + type(error).__name__ + ": " + str(error)[:200])
@@ -24524,6 +24577,7 @@ class Broker:
                     job.update(ownership_id=item["key"],ownership_epoch=item.get("ownership_epoch"),source_generation=item.get("source_generation",0),
                                release_mode=item.get("release_mode","dev"))
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
+                    self._fast_lane_mark(job,current_changed,base_blob,task_blob)
                     self._apply_build_settings(item,job)
                     if check_evidence is not None:job["check_evidence"]=check_evidence
                     job["evidence_choice"]=evidence_choice

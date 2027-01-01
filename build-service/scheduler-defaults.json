@@ -171,6 +171,11 @@
     "early_audit": true,
     "build_alone": true
   },
+  "fast_lane": {
+    "mode": "off",
+    "audit_first": true,
+    "route_additions": true
+  },
   "audit_timing": {
     "mode": "auto",
     "busy_waiting_jobs": 3,

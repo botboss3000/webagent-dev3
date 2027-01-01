@@ -15,7 +15,7 @@ FAILED="test runtime_tests::b ... FAILED\ntest result: FAILED. 1 passed; 1 faile
 class EarlyPackagingTests(unittest.TestCase):
     """B4: a dev compile with deferred tests finishes its artifacts beside the suite; nothing is kept with a
     test proof, and verified.json is not written, until the tests pass."""
-    def engine(self,suite_error=None,stable=False,tamper=False,live_error=None,sidekick=False,side_error=None,seed_error=None,extra=None,prepare=None):
+    def engine(self,suite_error=None,stable=False,tamper=False,live_error=None,sidekick=False,side_error=None,seed_error=None,extra=None,prepare=None,package=None,mold_body=b"mold"):
         import test_admin_build as fixtures
         seen={"phases":[],"side_started":[]};suite_go=threading.Event();kept=[];side_both=threading.Event()
         runner=types.SimpleNamespace(execution_application_blob=fixtures.host.Runner.execution_application_blob,execution_entries=fixtures.host.Runner.execution_entries,
@@ -43,8 +43,12 @@ class EarlyPackagingTests(unittest.TestCase):
                 seen["side_started"].append(profile)
                 if len(seen["side_started"])==2:side_both.set()
                 if side_error and profile==side_error[0]:raise side_error[1]
-                (output/"linked-comment.txt").write_text("mold 1.10.1");(output/"live-comment.txt").write_text("mold 1.10.1")
-                (output/"compiler").mkdir(exist_ok=True);(output/"compiler/mold").write_bytes(b"mold")
+                # Only what the container's own commands write: a missing step must show as a missing file.
+                if "linked-comment.txt"in argv[2]:
+                    for mode in("linked","live"):(output/(mode+"-comment.txt")).write_text("mold 1.10.1")
+                if "/output/compiler/mold"in argv[2]:
+                    (output/"compiler").mkdir(exist_ok=True)
+                    for file,body in(("mold",mold_body),("copyright",b"c"),("LICENSE.gz",b"l")):(output/"compiler"/file).write_bytes(body)
             return PASSED
         worker.phase=phase
         worker.validate_compiler_recipe=Mock(return_value=False);worker.cached_engine=Mock(return_value=None)
@@ -94,6 +98,9 @@ class EarlyPackagingTests(unittest.TestCase):
         if prepare is not None:prepare(worker,job,seen)
         threading.Thread(target=run,daemon=True).start()
         seen["returned_before_tests"]=returned.wait(3)
+        if package is not None:
+            try:package(worker,result["value"][0])  # the images, while the suite still runs
+            except BaseException as error:seen["package_error"]=repr(error)
         seen["verified_before_tests"]=(root/"verified.json").exists();seen["kept_before_tests"]=list(kept)
         suite_go.set();returned.wait(10)
         if "error"in result:seen["error"]=str(result["error"])
@@ -122,12 +129,13 @@ class EarlyPackagingTests(unittest.TestCase):
         self.assertNotIn("error",seen);self.assertTrue(seen["verified"]);self.assertEqual(len(seen["kept"]),1);self.assertIsNotNone(seen["kept"][0])
         self.assertIn("1 passed",seen["log"])
     def test_deleting_old_targets_does_not_hold_the_release(self):
-        pruned,go=threading.Event(),threading.Event()
+        pruned,go,ended=threading.Event(),threading.Event(),[]
         def prepare(worker,job,seen):
-            def prune(job):pruned.set();go.wait(10)
+            def prune(job):pruned.set();ended.append(go.wait(10))
             worker.prune_execution_targets=prune
         try:
             seen=self.engine(prepare=prepare)
+            self.assertEqual([],ended)  # the release is done while the deletion still runs
             self.assertNotIn("error",seen);self.assertTrue(seen["verified"]);self.assertTrue(pruned.wait(5))
             self.assertIn("engine_seconds",seen["job"]["after_tests"])
         finally:go.set()

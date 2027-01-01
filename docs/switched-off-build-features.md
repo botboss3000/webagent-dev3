@@ -13,6 +13,7 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 
 | Feature | Setting | Default | Verdict |
 |---|---|---|---|
+| [Fast releases](#fast-releases) | `fast_lane.mode` | `off` | New, trial not started |
 | [Early release work beside a check](#early-release-work-beside-a-check) | `early_release_work: on` | `off` | Slower in its one trial |
 | [Early release work for the next release](#early-release-work-for-the-next-release) | `early_release_work: stacked` | `off` | Missed the pass bar twice |
 | [Merge wait](#merge-wait) | `merge_wait_seconds` | `0` | Never tried |
@@ -28,6 +29,18 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 | [Ahead-of-time check of merged releases](#ahead-of-time-check-of-merged-releases) | `merge_precheck` | `false` | Tried switched on, no benefit yet |
 
 All settings are under `scheduler` unless a file is named.
+
+## Fast releases
+
+`scheduler.fast_lane.mode` is `off`. Meant to bring a development release from order to live in under 5 minutes: the app's
+own code is built without optimisation, its images start before the tests end, and the release waits for its audit before it
+takes a build slot. Every test still has to pass first. How it works: `build-service/README.md` "Fast releases".
+
+- **Measured 2026-12-31** (server, warm folder, one changed line): such a build took 98 s, and 141 s when 49 packages also had to be
+  built. The optimised build of the 23 releases before had a median of 359 s, often with more changed packages.
+- **Audits, 4 days to 2027-01-01**: a median of 2.8 minutes from the auditor's start to its verdict, 7.7 minutes at the 90th percentile.
+- **Not measured**: a whole fast release, and how much slower the app runs until the next full build.
+- **Another trial needs**: those two numbers, and a few ordinary releases with `mode` set to `always`.
 
 ## Early release work beside a check
 
