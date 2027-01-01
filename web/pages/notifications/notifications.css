@@ -47,3 +47,6 @@
 #tab-notifications .alerts-volume{width:180px;height:36px;accent-color:var(--accent)}
 #tab-notifications .alerts-help a{color:var(--accent)}
 @media(max-width:700px){#tab-notifications .alerts-news .alert-message{flex-basis:100%}#tab-notifications .alerts-from{flex:1 1 100%}#tab-notifications .alerts-from .btn{flex:1}#tab-notifications .alerts-filters .ctl-select{flex:1 1 130px}}
+#tab-notifications .alerts-time{width:auto;min-width:120px;height:36px;font-size:16px}
+#tab-notifications .cfr-row[hidden]{display:none}
+#tab-notifications .alerts-quiet{margin:0;padding:10px 12px;border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-2);font-size:.85rem}

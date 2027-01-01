@@ -575,6 +575,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/notifications/counts").draft(),
     // What agents did and what the person wants to hear about: their own sign-in only.
     none("/api/v3/notifications/agents"),
+    none("/api/v3/notifications/agents/later"),
     none("/api/v3/notifications/agents/read"),
     none("/api/v3/notifications/choices"),
     none("/api/v3/notifications/fresh"),

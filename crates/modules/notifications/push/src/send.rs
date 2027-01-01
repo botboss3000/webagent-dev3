@@ -39,6 +39,10 @@ pub struct Message<'a> {
     pub ttl: u64,
     /// Places whose notifications the browser closes (handled approvals and questions).
     pub closed: &'a [String],
+    /// What its buttons offer, by the names `web/push/worker.js` knows; at most two are shown.
+    pub buttons: &'a [&'static str],
+    /// What the buttons answer: `{"approval": id}`, or `{"choice": {…}}` with the options.
+    pub asks: &'a Value,
 }
 
 /// The error of a post our own address check refused before connecting: dropped, never
@@ -86,6 +90,12 @@ pub fn payload(message: &Message<'_>) -> Value {
     }
     if let Some(page) = message.page {
         payload["page"] = json!(page);
+    }
+    if !message.buttons.is_empty() {
+        payload["buttons"] = json!(message.buttons);
+    }
+    for (name, asked) in message.asks.as_object().into_iter().flatten() {
+        payload[name] = asked.clone();
     }
     payload
 }

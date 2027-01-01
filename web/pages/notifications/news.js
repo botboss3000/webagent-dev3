@@ -14,6 +14,7 @@ export function createNews({ appRow, markRead }) {
   let app = { notices: [], unread: 0 };
   let news = { entries: [], next: null, unread: 0 };
   let failed = '';
+  let quiet = '';
   // Only the newest question counts: a slow older answer must not undo a changed filter.
   let turn = 0;
 
@@ -99,6 +100,7 @@ export function createNews({ appRow, markRead }) {
         if (filter.from !== 'agents' && app.unread) await markRead('/api/v3/notices/read', {}, all);
       }));
     }
+    if (quiet) head.append(el('p', 'alerts-quiet', 'Quiet hours until ' + quiet + '. New notifications wait here.'));
     for (const choice of from.children) choice.setAttribute('aria-pressed', String(choice.dataset.from === filter.from));
     fill(type, [['', 'Every type'], ...typesOf(filter.from).map((id) => [id, kindName(id)])], filter.type);
     const rows = [
@@ -126,8 +128,9 @@ export function createNews({ appRow, markRead }) {
   async function read(keep) {
     const mine = ++turn;
     try {
-      const page = await ask();
+      const [page, choices] = await Promise.all([ask(), api('/notifications/choices').catch(() => ({}))]);
       if (mine !== turn) return;
+      quiet = choices.quiet_now ? choices.quiet.to : '';
       const old = keep && page.next ? news.entries.filter((entry) => entry.id < page.next) : [];
       news = { ...page, entries: [...page.entries, ...old], next: old.length ? news.next : page.next };
       failed = '';

@@ -27,7 +27,7 @@ export function createChoices({ place, agents }) {
   /** Saves one change: `edit(choices)` makes it. Changed elsewhere meanwhile: made again on what is there now. */
   async function save(edit) {
     for (let tries = 0; ; tries += 1) {
-      const next = structuredClone({ revision: saved.revision, types: saved.types, agents: saved.agents, stay: saved.stay, sound: saved.sound });
+      const next = structuredClone({ revision: saved.revision, types: saved.types, agents: saved.agents, stay: saved.stay, sound: saved.sound, quiet: saved.quiet, lock_approve: saved.lock_approve });
       edit(next);
       try {
         saved = await api('/notifications/choices', 'PUT', next);
@@ -158,6 +158,47 @@ export function createChoices({ place, agents }) {
     slot.append(range);
   }
 
+  const quiet = () => saved.quiet || saved.defaults.quiet;
+  const setQuiet = (change) => save((choices) => { choices.quiet = { ...(choices.quiet || saved.defaults.quiet), ...change }; });
+
+  function timeRow(list, which, title) {
+    const { row, slot } = createControlRow(list, { title });
+    const status = statusLine();
+    const input = el('input', 'ac-input alerts-time');
+    input.type = 'time';
+    input.value = quiet()[which];
+    input.setAttribute('aria-label', 'Quiet hours: ' + title);
+    input.addEventListener('change', async () => {
+      status.textContent = '';
+      // Half a time is no time: the saved one stays until the field holds a whole one.
+      if (!input.value) return;
+      try { await setQuiet({ [which]: input.value }); } catch (error) { input.value = quiet()[which]; status.textContent = error.message; }
+    });
+    // In a frame, so that it stays beside its name on a phone.
+    const frame = el('span');
+    frame.append(input);
+    slot.append(frame);
+    row.append(status);
+    return row;
+  }
+
+  function quietHours() {
+    const list = group('Quiet Hours', saved.time_zone ? 'In the time of ' + saved.time_zone.replaceAll('_', ' ') + ', the time zone of your account.' : 'In universal time (UTC), because your account has no time zone yet.');
+    const rows = [];
+    const follow = () => { for (const row of rows) row.hidden = !quiet().on; };
+    createToggleRow(list, { title: 'Quiet hours', hint: 'No pop-ups, sounds or phone notifications. Everything waits on the Notifications page', value: quiet().on,
+      onSave: async (on) => { await setQuiet({ on }); follow(); } });
+    rows.push(timeRow(list, 'from', 'From'), timeRow(list, 'to', 'Until'),
+      createToggleRow(list, { title: 'Let through what waits for your answer', hint: 'Approvals, questions and people who ask for a person', value: quiet().urgent, onSave: (urgent) => setQuiet({ urgent }) }).row);
+    follow();
+  }
+
+  function onPhone() {
+    const list = group('On Your Phone');
+    createToggleRow(list, { title: 'Approve from the lock screen', hint: 'On: an approval that fits on the notification can be approved right there, also while the phone is locked. Off: it shows Review, which opens the app. Deny always works at once. iPhones show no buttons',
+      value: saved.lock_approve, onSave: (on) => save((choices) => { choices.lock_approve = on; }) });
+  }
+
   function soundRow(list, { title, hint, ...options }) {
     const { row, slot } = createControlRow(list, { title, hint });
     const status = statusLine();
@@ -194,6 +235,8 @@ export function createChoices({ place, agents }) {
     soundRow(corner, { title: 'App sound', hint: 'For every type and agent without a sound of its own', own: () => saved.sound || saved.defaults.sound, common: () => saved.defaults.sound,
       onSave: async (id) => { await save((choices) => { choices.sound = id; }); draw(); } });
     volumeRow(corner);
+    // A server of before these choices has neither.
+    if (saved.defaults.quiet) { quietHours(); onPhone(); }
     const agentTypes = group('From Your Agents');
     const appTypes = group('From The App');
     for (const known of saved.known) typeRow(known.agent ? agentTypes : appTypes, known);

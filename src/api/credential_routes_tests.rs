@@ -703,6 +703,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         "/api/v3/staff-requests",
         "/api/v3/notifications/counts",
         "/api/v3/notifications/agents",
+        "/api/v3/notifications/agents/later",
         "/api/v3/notifications/agents/read",
         "/api/v3/notifications/choices",
         "/api/v3/notifications/fresh",

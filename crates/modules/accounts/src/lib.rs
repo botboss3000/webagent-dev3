@@ -192,6 +192,19 @@ pub fn valid_id(value: &str) -> bool {
 pub fn valid_time_zone(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.parse::<chrono_tz::Tz>().is_ok()
 }
+/// The minute of the day (0 to 1439) at `now` in the time zone `name`; in UTC when that is none.
+#[must_use]
+pub fn minute_of_day(name: &str, now: i64) -> u16 {
+    use chrono::{DateTime, Timelike};
+    let zone = Some(name).filter(|name| valid_time_zone(name));
+    let zone = zone
+        .and_then(|name| name.parse().ok())
+        .unwrap_or(chrono_tz::Tz::UTC);
+    let time = DateTime::from_timestamp(now, 0)
+        .unwrap_or_default()
+        .with_timezone(&zone);
+    u16::try_from(time.hour() * 60 + time.minute()).unwrap_or(0)
+}
 /// Usernames of test accounts start with this; people cannot register or take one.
 pub const TEST_USERNAME_PREFIX: &str = "test-";
 /// Refusal when a change would alter a test account's role or tier.

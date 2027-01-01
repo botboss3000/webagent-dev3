@@ -306,6 +306,66 @@ pub fn tool_words(name: &str) -> String {
     }
 }
 
+/// What a waiting call carries beside its tool and input, and what therefore is read in the app
+/// before anybody approves it.
+const READ_FIRST: [&str; 6] = [
+    "repeat_of",
+    "guard",
+    "guard_hold",
+    "new_intent_confirmation",
+    "messaging_binding",
+    "automation_tools",
+];
+
+/// Most characters of an approval's text on a device: all of it must be seen there.
+const WHOLE: usize = 150;
+
+/// What a waiting call does, when a notification can say all of it: `Approve Send email? to: …`.
+/// `None` for one that is read in the app first.
+#[must_use]
+pub fn whole_approval(pending: &Value) -> Option<String> {
+    let tool = pending["name"].as_str()?;
+    let input = pending["arguments"].as_object()?;
+    let more = READ_FIRST
+        .iter()
+        .any(|field| !matches!(pending[*field], Value::Null | Value::Bool(false)));
+    if more || tool == "set_execution_mode" {
+        return None;
+    }
+    let parts: Vec<String> = input
+        .iter()
+        .map(|(name, value)| match value {
+            Value::Null => format!("{name}: (empty)"),
+            Value::String(text) if text.is_empty() => format!("{name}: (empty)"),
+            Value::String(text) => format!("{name}: {text}"),
+            other => format!("{name}: {other}"),
+        })
+        .collect();
+    let text = format!("Approve {}? {}", tool_words(tool), parts.join(", "));
+    let text = text.trim_end();
+    (text.chars().count() <= WHOLE && !text.chars().any(bidi_or_control)).then(|| text.to_owned())
+}
+
+/// The question of a card with option buttons as the text above them, when it fits whole. `None` for
+/// one that is read in the chat.
+#[must_use]
+pub fn whole_question(prompt: &str) -> Option<String> {
+    let prompt = prompt.trim();
+    let text = format!("Asks you: {prompt}");
+    (!prompt.is_empty() && text.chars().count() <= WHOLE && !text.chars().any(bidi_or_control))
+        .then_some(text)
+}
+
+/// The text of a notification that stands for `count` of one agent, the newest about `chat`.
+#[must_use]
+pub fn together(kind: &str, count: i64, chat: &str, newest: &str) -> String {
+    let all = match kind {
+        crate::choices::FINISHED => format!("Finished {count} tasks."),
+        _ => format!("{count} tasks stopped or paused."),
+    };
+    format!("{all} Newest: {chat}. {newest}")
+}
+
 /// "A", "A and B", "A, B and C", "A, B, C and 2 more".
 #[must_use]
 pub fn names(titles: &[String]) -> String {

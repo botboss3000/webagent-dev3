@@ -76,6 +76,10 @@ async fn a_person_lists_and_reads_only_their_own_entries() {
         panic!("refused")
     };
     assert_eq!(marked, json!({"marked": 1}));
+    let Ok(Json(none)) = read_in(&store, Some(&who), &json!({"event": "gone"})).await else {
+        panic!("refused")
+    };
+    assert_eq!(none, json!({"marked": 0}));
     assert_eq!(
         refused(read_in(&store, Some(&who), &json!({"id": "x"})).await),
         StatusCode::BAD_REQUEST
@@ -195,4 +199,61 @@ async fn an_open_app_gets_only_what_came_since_its_last_look() {
         refused(fresh_in(&store, Some(&widget), &HashMap::new()).await),
         StatusCode::FORBIDDEN
     );
+}
+
+fn clock(minute: i64) -> String {
+    let minute = minute.rem_euclid(1440);
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+#[tokio::test]
+async fn quiet_hours_keep_pop_ups_back_but_not_a_reminder() {
+    let (_root, store) = chat(json!({"id":"r","session_id":"talk","status":"completed"})).await;
+    let who = olga();
+    let since =
+        HashMap::from(["agents", "notices", "help"].map(|mark| (mark.to_owned(), "0".to_owned())));
+    let shown = async || {
+        let Ok(Json(answer)) = fresh_in(&store, Some(&who), &since).await else {
+            panic!("refused")
+        };
+        answer["entries"].as_array().unwrap().len()
+    };
+    entry(&store, "olga", "talk").await;
+    assert_eq!(shown().await, 1);
+    let minute = at() / 60;
+    let body = json!({"types": {}, "agents": {}, "revision": 0,
+        "quiet": {"on": true, "from": clock(minute - 60), "to": clock(minute + 60), "urgent": true}});
+    let Ok(Json(saved)) = save_in(&store, Some(&who), &body).await else {
+        panic!("refused")
+    };
+    assert_eq!(saved["quiet_now"], true);
+    assert_eq!(shown().await, 0);
+    let pool = &store.0.core.app_pool;
+    let id = agent_news::list(pool, "olga", Filter::default(), 1)
+        .await
+        .unwrap()[0]
+        .id;
+    for (body, status) in [
+        (json!({"id": id, "minutes": 0}), StatusCode::BAD_REQUEST),
+        (
+            json!({"id": id, "minutes": 10_081}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (json!({"minutes": 60}), StatusCode::BAD_REQUEST),
+        (json!({"id": id + 1, "minutes": 60}), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(refused(later_in(&store, Some(&who), &body).await), status);
+    }
+    let away = json!({"event": "olga:talk", "minutes": 60});
+    assert!(later_in(&store, Some(&who), &away).await.is_ok());
+    let widget = someone("olga", Role::User, CredentialKind::Widget);
+    assert_eq!(
+        refused(later_in(&store, Some(&widget), &away).await),
+        StatusCode::FORBIDDEN
+    );
+    let due = agent_news::due_reminders(pool, at() + 3600).await.unwrap();
+    agent_news::bring_back(pool, &due[0].1, at() + 3600)
+        .await
+        .unwrap();
+    assert_eq!(shown().await, 1);
 }

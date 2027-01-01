@@ -697,7 +697,7 @@ async fn opening_answers_on_resubscribe_stopped_or_other() {
     let body = json!({"id": id, "subscription": here, "key_id": key.id(), "proof": proof});
     assert_eq!(
         open(body).await,
-        Ok(json!({"state": "on", "id": id, "open": [], "newest": null}))
+        Ok(json!({"state": "on", "id": id, "open": [], "closed": [], "newest": null}))
     );
     // The same address without the proof (the browser's storage was cleared): a new proof.
     let body = json!({"id": id, "subscription": here, "key_id": key.id()});
@@ -721,7 +721,7 @@ async fn opening_answers_on_resubscribe_stopped_or_other() {
     let body = json!({"id": id, "subscription": moved, "key_id": key.id(), "proof": renewed});
     assert_eq!(
         open(body).await,
-        Ok(json!({"state": "on", "id": id, "open": [], "newest": null}))
+        Ok(json!({"state": "on", "id": id, "open": [], "closed": [], "newest": null}))
     );
     // Subscribed with an older key: resubscribe, with the current key.
     let body = json!({"id": id, "subscription": moved, "key_id": "older", "proof": renewed});
@@ -966,7 +966,7 @@ async fn turning_on_and_opening_wait_for_another_writer() {
     holder.await.unwrap();
     assert_eq!(
         opened,
-        Ok(json!({"state": "on", "id": id, "open": [], "newest": null}))
+        Ok(json!({"state": "on", "id": id, "open": [], "closed": [], "newest": null}))
     );
 }
 

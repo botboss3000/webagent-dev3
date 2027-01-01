@@ -22,7 +22,7 @@ async function setup(){
   if(url.includes('chat-shell.json'))return json(look);
   if(!url.startsWith('/api/'))return url.startsWith('/config/')?json({}, 404):real(input,options);
   const at=url.replace('/api/v3','');
-  if(method!=='GET'){fx.posts.push([at,JSON.parse(options.body||'{}')]);if(fx.refuse){const error=fx.refuse;fx.refuse='';return json({error},409);}return json({});}
+  if(method!=='GET'){fx.posts.push([at,JSON.parse(options.body||'{}')]);if(at==='/notifications/agents/later'&&fx.posts.at(-1)[1].id===fx.gone)return json({error:'No longer there'},404);if(at==='/notifications/agents/later')return json({remind_at:1766403600});if(fx.refuse){const error=fx.refuse;fx.refuse='';return json({error},409);}return json({});}
   if(at==='/auth/me')return json({csrf_token:'c'});
   if(at==='/notifications/counts')return json(fx.counts);
   if(at==='/notifications/choices'){if(fx.choicesFail){fx.choicesFail=false;return json({error:'Try later'},500);}return json(fx.choices);}
@@ -89,6 +89,19 @@ try{
   await cards.filter({hasText:'Chat 31'}).getByRole('button',{name:'Dismiss'}).click();
   await under.evaluate(b=>b.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})));await page.clock.runFor(100);assert.equal(await cards.count(),1);
   await page.clock.runFor(500);await under.click();await page.clock.runFor(400);assert.equal(await cards.count(),0);
+  // Remind me later: put away for an hour; pressed again the choices go and the card stands as before.
+  await arrive([entry(40,'finished')]);await posts();const clock=cards.getByRole('button',{name:'Remind me later'});
+  await clock.click();assert.equal(await cards.getByRole('button',{name:/Tomorrow/}).count(),1);await shot('later');
+  await clock.click();assert.equal(await cards.getByRole('button',{name:'In 1 hour'}).count(),0);
+  await clock.click();await cards.getByRole('button',{name:'In 1 hour'}).click();await cards.getByText('Comes back').waitFor();
+  assert.deepEqual((await posts())[0],['/notifications/agents/later',{id:40,minutes:60}]);await page.clock.runFor(2500);assert.equal(await cards.count(),0);
+  // One of several that share a card is gone: the others still come back.
+  await page.evaluate(()=>{fx.gone=41;fx.stay=fx.choices.stay;fx.choices.stay={rest:0};});await arrive([entry(41,'finished'),entry(42,'finished')]);await cards.getByText('Finished 2 tasks').waitFor();
+  await clock.click();await cards.getByRole('button',{name:'In 1 hour'}).click();await cards.getByText('Comes back').waitFor();await page.clock.runFor(2500);assert.equal(await cards.count(),0);
+  await page.evaluate(()=>{fx.choices.stay=fx.stay;});
+  // A message waits on the page in quiet hours.
+  assert.equal(await page.evaluate(async()=>{fx.choices.quiet_now=true;const said=await (await import('/web/shell/pops/pops.js')).popMessage({type:'message',title:'Hi',text:'x',href:'#/notifications/c'});fx.choices.quiet_now=false;return said;}),true);
+  assert.equal(await cards.count(),0);
   // A row's own sound, for the app's types too; then the agent's, the type's and the app's.
   assert.deepEqual(await page.evaluate(async()=>{const {soundFor}=await import('/web/shell/pops/sound.js');const c={types:{message:{sound:'bell'},needs:{sound:'rise'}},agents:{a:{sound:'drop',types:{needs:{sound:'none'}}},b:{}},sound:null,defaults:{sound:'chime'}};
    return [soundFor(c,'message'),soundFor(c,'model'),soundFor(c,'needs','a'),soundFor(c,'failed','a'),soundFor(c,'needs','b'),soundFor(c,'failed','b')];}),['bell','chime','none','drop','rise','chime']);

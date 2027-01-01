@@ -18,7 +18,7 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0},ne
  const list=notices.map(n=>({severity:'info',created_at:1766400000,read_at:null,...n}));
  window.fixture={reads:0,list,help,checks:[],refuseCheck:false,news,asked:[],marked:[],choices,saves:[],conflict:null};
  const known=[['needs',true,true,true,true],['resumed',true,true,false,false],['model',false,true,true,true],['security',false,'always',true,'never']].map(([id,agent,page,popup,phone])=>({id,agent,page,popup,phone}));
- const defaults={stay:{answer:0,rest:8},sound:'chime'};
+ const defaults={stay:{answer:0,rest:8},sound:'chime',quiet:{on:false,from:'22:00',to:'07:00',urgent:true}};
  window.fetch=async(url,options={})=>{
   if(url==='/api/v3/auth/me')return new Response(JSON.stringify({user_id:'u1',csrf_token:'c',is_admin:false,role:'user'}));
   if(url==='/api/v3/notices'){fixture.reads+=1;return new Response(JSON.stringify({notices:list,unread:list.filter(n=>n.read_at===null).length}));}
@@ -33,7 +33,7 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0},ne
    if(options.method==='PUT'){const b=JSON.parse(options.body);fixture.saves.push(b);
     if(fixture.conflict){fixture.choices=fixture.conflict;fixture.conflict=null;return new Response('{"error":"changed"}',{status:409});}
     fixture.choices={...b,revision:b.revision+1};}
-   return new Response(JSON.stringify({...fixture.choices,known,defaults}));}
+   return new Response(JSON.stringify({...fixture.choices,quiet_now:Boolean(fixture.choices.quiet?.on),time_zone:'America/New_York',known,defaults}));}
   if(url==='/api/v3/notices/read'){for(const n of list)n.read_at=1766400200;return new Response('{"marked":1}');}
   if(url==='/api/v3/notices/check'&&(options.method||'GET')==='POST'){
    if(fixture.refuseCheck)return new Response('{}',{status:500});
@@ -206,7 +206,7 @@ try{
   const saved=count=>page.waitForFunction(count=>fixture.saves.length===count,count).then(()=>page.evaluate(()=>{const {types,agents}=fixture.choices;return{types,agents};}));
   await go('#/notifications/settings');await settings.locator('[data-type="needs"]').waitFor();
   assert.equal(await page.locator('.alerts-lists').isVisible(),false);
-  assert.deepEqual(await settings.locator('h2').allTextContents(),['Pop-Ups In The Open App','From Your Agents','From The App','Agents']);
+  assert.deepEqual(await settings.locator('h2').allTextContents(),['Pop-Ups In The Open App','Quiet Hours','On Your Phone','From Your Agents','From The App','Agents']);
   assert.deepEqual(await settings.locator('[data-type="security"] .alerts-way-fixed').allTextContents(),['Always','Not sent']);
   assert.equal(await settings.getByRole('checkbox',{name:'Continued by itself: Phone'}).isChecked(),false);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'settings do not spill sideways');
@@ -235,8 +235,22 @@ try{
   if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/agent-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
   await settings.getByRole('button',{name:'Use the general choices'}).click();await saved(10);
   await page.waitForFunction(()=>document.querySelector('.alerts-settings [data-type="needs"] input[aria-label$="Phone"]').checked);
+  await go('#/notifications/settings');await settings.getByRole('heading',{name:'Quiet Hours'}).waitFor();
+  // Quiet hours: off until switched on, then from when until when; approving on the phone itself is off at first.
+  const last=()=>page.evaluate(()=>fixture.saves.at(-1));
+  const from=settings.getByLabel('Quiet hours: From');assert.equal(await from.isVisible(),false);
+  assert.match(await settings.textContent(),/America\/New York/);
+  await press('Quiet hours');await from.waitFor();
+  assert.deepEqual((await last()).quiet,{on:true,from:'22:00',to:'07:00',urgent:true});
+  await from.fill('21:15');await page.waitForFunction(()=>fixture.saves.at(-1).quiet.from==='21:15');
+  await press('Let through what waits for your answer');await page.waitForFunction(()=>fixture.saves.at(-1).quiet.urgent===false);
+  const lock=settings.getByRole('checkbox',{name:'Approve from the lock screen'});assert.equal(await lock.isChecked(),false);
+  await press('Approve from the lock screen');await page.waitForFunction(()=>fixture.saves.at(-1).lock_approve===true);
+  assert.equal((await last()).quiet.from,'21:15','one choice keeps the others');
+  if(process.env.SHOTS){await settings.getByRole('heading',{name:'Quiet Hours'}).scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.SHOTS}/quiet-${page.viewportSize().width}.png`});}
   await go('#/notifications/settings/gone');await settings.getByText('This agent is not in your list of agents.').waitFor();
   await go('#/notifications');await page.waitForFunction(()=>!document.querySelector('.alerts-lists').hidden&&document.querySelector('.alerts-settings').hidden);
+  await page.getByText('Quiet hours until 07:00. New notifications wait here.').waitFor();
   await page.close();
  }
  assert.deepEqual(errors,[]);

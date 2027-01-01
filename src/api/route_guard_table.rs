@@ -407,6 +407,7 @@ POST /api/v3/models/providers/test
 POST /api/v3/modules/{id}/call
 POST /api/v3/notices/check
 POST /api/v3/notices/read
+POST /api/v3/notifications/agents/later
 POST /api/v3/notifications/agents/read
 POST /api/v3/oauth/consent/approve
 POST /api/v3/outside-agents/chats/{sid}/continue

@@ -298,3 +298,37 @@ fn texts_name_the_event_and_never_arguments() {
     assert_eq!(names(&titles[..3]), "A, B and C");
     assert_eq!(names(&titles[..1]), "A");
 }
+
+#[test]
+fn a_notification_says_all_of_an_approval_or_leaves_it_to_the_app() {
+    let call = json!({"name":"send_email","arguments":{"to":"a@b.example","copy":"","count":2},
+        "guard":null,"guard_hold":false});
+    assert_eq!(
+        whole_approval(&call).unwrap(),
+        "Approve Send email? copy: (empty), count: 2, to: a@b.example"
+    );
+    for (field, value) in [
+        ("repeat_of", json!("c1")),
+        ("guard", json!({"passed": true})),
+        ("guard_hold", json!(true)),
+        ("automation_tools", json!([])),
+        ("arguments", Value::Null),
+        ("arguments", json!({"text": "x".repeat(150)})),
+        ("arguments", json!({"text": "two\nlines"})),
+        ("arguments", json!({"text": "turned\u{202e}round"})),
+        ("name", json!("set_execution_mode")),
+    ] {
+        let mut other = call.clone();
+        other[field] = value;
+        assert_eq!(whole_approval(&other), None, "{field}");
+    }
+}
+
+#[test]
+fn several_of_one_agent_are_counted() {
+    assert_eq!(
+        together("finished", 3, "Bank import", "Finished: 12 rows."),
+        "Finished 3 tasks. Newest: Bank import. Finished: 12 rows."
+    );
+    assert!(together("failed", 2, "a", "b").starts_with("2 tasks stopped or paused."));
+}

@@ -41,7 +41,8 @@ pub(crate) fn type_of(kind: Kind, outcome: Option<Outcome>) -> &'static str {
         (_, Some(Outcome::Scheduled { .. })) => SCHEDULED,
         (Kind::Completed, _) => FINISHED,
         (Kind::ModelProblem, _) => choices::MODEL,
-        (Kind::Message, _) => choices::MESSAGE,
+        // A reminder has the type of its entry; no event of a run is one.
+        (Kind::Message | Kind::Reminder, _) => choices::MESSAGE,
     }
 }
 
@@ -69,6 +70,9 @@ pub(crate) async fn serve(app: App) {
     while !app.stop.is_cancelled() {
         loop {
             let now = now();
+            if remind(&app.store, now).await.is_err() {
+                tracing::warn!("agent news: the due reminders could not be brought");
+            }
             match agent_news::take(pool, now).await {
                 Ok(Some(row)) => {
                     if settle(&app.store, &row, now).await.is_err() {
@@ -95,6 +99,50 @@ pub(crate) async fn serve(app: App) {
             () = tokio::time::sleep(Duration::from_secs(next)) => {},
         }
     }
+}
+
+/// The minute of `person`'s day at `now`, in the time zone of their account.
+pub(crate) async fn minute(
+    storage: &webagent_storage_host::StorageStore,
+    person: &str,
+    now: i64,
+) -> Result<u16> {
+    let profile = storage.user_profile(person).await?;
+    let zone = profile
+        .as_ref()
+        .and_then(|profile| profile["time_zone"].as_str());
+    Ok(webagent_accounts::minute_of_day(zone.unwrap_or(""), now))
+}
+
+/// Brings the reminders that are due. One about something that is answered meanwhile never comes.
+pub(crate) async fn remind(store: &Store, now: i64) -> Result<()> {
+    let pool = &store.0.core.app_pool;
+    for (kind, row) in agent_news::due_reminders(pool, now).await? {
+        match stands(store, &kind, &row).await {
+            Ok(true) => agent_news::bring_back(pool, &row, now).await?,
+            Ok(false) => agent_news::move_reminder(pool, row.id, None).await?,
+            // Busy is not decided.
+            Err(_) => agent_news::move_reminder(pool, row.id, Some(now + BUSY_AGAIN)).await?,
+        }
+    }
+    Ok(())
+}
+
+/// Whether the person can still see the chat of an entry and, when it waits for them, nobody
+/// answered since.
+async fn stands(store: &Store, kind: &str, row: &Waiting) -> Result<bool> {
+    let job = job(row);
+    let Some(facts) = chat_facts(store, &job, &row.session_id, &row.owner).await? else {
+        return Ok(false);
+    };
+    let Some(event) = Kind::parse(&row.kind).filter(|_| kind == NEEDS) else {
+        return Ok(true);
+    };
+    Ok(if event.needs_you() {
+        still_true(event, &facts.run, &row.owner, &row.event_id)
+    } else {
+        facts.own_messages.iter().all(|at| *at <= row.event_at)
+    })
 }
 
 fn now() -> i64 {

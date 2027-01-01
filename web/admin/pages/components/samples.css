@@ -383,3 +383,16 @@
 
 .g-notices { position: relative; height: 260px; }
 .g-notices .notice-stack { position: absolute; top: 20px; right: 10px; width: calc(100% - 20px); }
+
+/* Notifications: the card at the width it pops up with, and what a device draws in its own colours. */
+.g-notice-card { max-width: 380px; }
+.g-device-note { box-sizing: border-box; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 12px; max-width: 380px; padding: 12px 14px; border-radius: 22px; background: #fdfbff; color: #1b1b1f; font: 14px/1.35 system-ui, sans-serif; }
+.g-device-note[data-device="computer"] { border-radius: 10px; background: #2b2d31; color: #f2f3f5; }
+.g-device-note[data-device="iphone"] { border-radius: 20px; background: #e9ebee; }
+.g-device-note img { border-radius: 9px; }
+.g-device-note[data-device="android"] img { border-radius: 50%; }
+.g-device-words { display: grid; gap: 1px; overflow-wrap: anywhere; }
+.g-device-words small { opacity: 0.75; }
+.g-device-buttons { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; color: #30518c; font-weight: 600; }
+.g-device-note[data-device="computer"] .g-device-buttons { color: inherit; gap: 8px; }
+.g-device-note[data-device="computer"] .g-device-buttons span { padding: 5px 12px; border-radius: 6px; background: #43464d; }

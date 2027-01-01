@@ -1,14 +1,14 @@
 // Components: every shared component, shown live. samples.js draws the cards, component-usage.js finds
 // where each is used, and the tests open this same page (__fixtures__/page-fixture.mjs). A subpage list keeps the
-// inventory short: building blocks, full features, behaviours, then the chat's own parts and the
-// page that connects an outside agent. Which block to use when: docs/ui-components.md.
+// inventory short: building blocks, full features, behaviours, then the chat's own parts, notifications and
+// the page that connects an outside agent. Which block to use when: docs/ui-components.md.
 // Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpage, createSubpageList } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { components, chatComponents } from '../../../components/components.js';
-import { mountComponentCards, mountChatControlCards, mountChatPanelCards, mountConnectCard } from './samples.js';
+import { mountComponentCards, mountChatControlCards, mountChatPanelCards, mountConnectCard, mountNotificationCards } from './samples.js';
 import { surfaceStylesCard } from './surface-styles.js';
 
 export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory', wide: true };
@@ -46,6 +46,12 @@ const CATEGORIES = [
     title: 'Chat action panels',
     hint: 'Approval, credential, presented and activity panels',
     icon: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  },
+  {
+    id: 'notifications',
+    title: 'Notifications',
+    hint: 'Each kind as a pop-up in the app and on a phone or computer',
+    icon: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
   },
   {
     id: 'outside-agents',
@@ -88,6 +94,7 @@ export async function start(mount) {
   // The surface styles card comes first: it explains the styles every chat part below can name.
   pageFor(category('chat-controls'), mountChatControlCards).prepend(surfaceStylesCard());
   await mountChatPanelCards(pageFor(category('chat-panels'), () => {}));
+  await mountNotificationCards(pageFor(category('notifications'), () => {}));
   await mountConnectCard(pageFor(category('outside-agents'), () => {}));
   register.present();
   // A category row is the group; the cards inside it are what a search shows as results.

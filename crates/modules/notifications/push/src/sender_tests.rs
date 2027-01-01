@@ -730,3 +730,62 @@ async fn a_chat_named_before_is_not_named_again_once_its_agent_is_off() {
     let named = limit_notice(&store, &job).await;
     assert!(!named.contains("Second chat"), "{named}");
 }
+
+#[test]
+fn a_question_gets_buttons_only_when_it_is_the_one_open_choice_of_the_run() {
+    let card = json!({"run_id":"r","revision":3,"component":{"id":"p1","type":"choice",
+        "authority":"user_reply","lifecycle":{},
+        "data":{"prompt":"Who gets it?",
+            "options":[{"id":"o1","label":"Dana"},{"id":"o2","label":"Priya"}]}}});
+    let (text, found) = one_choice(std::slice::from_ref(&card), Some("r")).unwrap();
+    assert_eq!(text, "Asks you: Who gets it?");
+    assert_eq!(
+        found,
+        json!({"panel":"p1","revision":3,
+            "options":[{"id":"o1","label":"Dana"},{"id":"o2","label":"Priya"}]})
+    );
+    assert_eq!(one_choice(std::slice::from_ref(&card), Some("s")), None);
+    assert_eq!(one_choice(&[card.clone(), card.clone()], Some("r")), None);
+    let mut long = card.clone();
+    long["component"]["data"]["options"][0]["label"] = json!("x".repeat(31));
+    assert_eq!(one_choice(&[long], Some("r")), None);
+    // The buttons stand only under the whole question.
+    for prompt in [
+        json!(null),
+        json!(" "),
+        json!("y".repeat(141)),
+        json!("a\nb"),
+    ] {
+        let mut asked = card.clone();
+        asked["component"]["data"]["prompt"] = prompt;
+        assert_eq!(one_choice(&[asked], Some("r")), None);
+    }
+    let mut done = card;
+    done["component"]["lifecycle"]["user_state"] = json!("answered");
+    assert_eq!(one_choice(&[done], Some("r")), None);
+}
+
+#[test]
+fn only_what_the_page_keeps_shares_a_place() {
+    assert_eq!(
+        shared_place(false, FINISHED, Some("a")).as_deref(),
+        Some("agent:finished:a")
+    );
+    for (alone, news, agent) in [
+        (true, FINISHED, Some("a")),
+        (false, choices::NEEDS, Some("a")),
+        (false, FAILED, None),
+    ] {
+        assert_eq!(shared_place(alone, news, agent), None);
+    }
+}
+
+#[test]
+fn an_approval_somebody_else_asked_for_is_read_in_the_app() {
+    let mut run = json!({"pending":{"name":"send_email","arguments":{"to":"x"}}});
+    assert!(whole_approval(&run, "owner").is_some());
+    run["requester_user_id"] = json!("owner");
+    assert!(whole_approval(&run, "owner").is_some());
+    run["requester_user_id"] = json!("guest");
+    assert_eq!(whole_approval(&run, "owner"), None);
+}

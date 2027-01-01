@@ -10,6 +10,8 @@ webagent-platform = { path = "../../platform" }
 webagent-configuration = { path = "../configuration" }
 axum = "0.8"
 anyhow = "1"
+# The time of day in a person's time zone.
+chrono = "0.4"
 # Validates saved time zone names (the engine formats the local time line with the same crate).
 chrono-tz = "0.10"
 serde = { version = "1", features = ["derive"] }

@@ -482,3 +482,86 @@ async fn message_jobs_wait_a_little_and_follow_the_seventh_switch() {
     assert_eq!(message::number_of(&job.event_id), Some(7));
     assert_eq!(job.expires_at, 1_000 + 24 * 3600);
 }
+
+/// What stands at one place is counted while its entries are unread, and closed once all are read.
+#[tokio::test]
+async fn a_place_is_over_once_its_entries_are_read() {
+    let db = db().await;
+    crate::agent_news::schema(&db.pool).await.unwrap();
+    device(&db, "d", "p", "google", &[]).await;
+    for event in ["e1", "e2"] {
+        let one = Staged {
+            event_id: event,
+            ..staged(Kind::Stopped, 100)
+        };
+        enqueue_now(&db, one, 100).await;
+        let mut conn = db.pool.acquire().await.unwrap();
+        crate::agent_news::enqueue(&mut conn, one, "a")
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE push_job SET state='sent',place='agent:failed:a',done_at=110")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let count = || unread_at_place(&db.pool, "d", "agent:failed:a", 120);
+    assert_eq!(count().await.unwrap(), 2);
+    for (event, left, closed) in [("e1", 1, 0), ("e2", 0, 1)] {
+        sqlx::query("UPDATE agent_news SET read_at=115 WHERE event_id=?")
+            .bind(event)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(count().await.unwrap(), left);
+        assert_eq!(read_places(&db.pool, "d", 120).await.unwrap().len(), closed);
+    }
+}
+
+/// A question and a reminder are over once read; an approval waits until it is decided.
+#[tokio::test]
+async fn a_read_question_or_reminder_closes_and_a_read_approval_does_not() {
+    let db = db().await;
+    crate::agent_news::schema(&db.pool).await.unwrap();
+    device(&db, "d", "p", "google", &[]).await;
+    for (kind, event, place, urgent) in [
+        (Kind::Completed, "q1", "chat:q", 1),
+        (Kind::Approval, "a1", "needs:a", 1),
+        (Kind::Completed, "f1", "chat:f", 0),
+    ] {
+        let one = Staged {
+            event_id: event,
+            ..staged(kind, 100)
+        };
+        enqueue_now(&db, one, 100).await;
+        let mut conn = db.pool.acquire().await.unwrap();
+        crate::agent_news::enqueue(&mut conn, one, "a")
+            .await
+            .unwrap();
+        drop(conn);
+        sqlx::query(
+            "UPDATE push_job SET state='sent',done_at=110,place=?,urgent=? WHERE event_id=?",
+        )
+        .bind(place)
+        .bind(urgent)
+        .bind(event)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    // What was sent about `f1` is its reminder.
+    sqlx::query(
+        "UPDATE push_job SET kind='push.reminder',place='remind:f',event_id='remind:'|| \
+         (SELECT id FROM agent_news WHERE event_id='f1')||':105' WHERE event_id='f1'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert!(read_places(&db.pool, "d", 120).await.unwrap().is_empty());
+    sqlx::query("UPDATE agent_news SET read_at=115")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let mut closed = read_places(&db.pool, "d", 120).await.unwrap();
+    closed.sort();
+    assert_eq!(closed, ["chat:q", "remind:f"]);
+}

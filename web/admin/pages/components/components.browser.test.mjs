@@ -43,8 +43,8 @@ test('the Components page opens each category as its own subpage', async () => {
         title: node.querySelector('.spl-title')?.textContent,
         hint: node.querySelector('.spl-hint')?.textContent,
       })));
-      assert.deepEqual(rows.map((row) => row.id), ['blocks', 'features', 'behaviours', 'chat-controls', 'chat-panels', 'outside-agents'], `six categories at ${width}px`);
-      assert.deepEqual(rows.map((row) => row.title), ['Building blocks', 'Full features', 'Behaviours', 'Chat controls and elements', 'Chat action panels', 'Connecting outside agents'], 'the rows name the kinds of feature');
+      assert.deepEqual(rows.map((row) => row.id), ['blocks', 'features', 'behaviours', 'chat-controls', 'chat-panels', 'notifications', 'outside-agents'], `seven categories at ${width}px`);
+      assert.deepEqual(rows.map((row) => row.title), ['Building blocks', 'Full features', 'Behaviours', 'Chat controls and elements', 'Chat action panels', 'Notifications', 'Connecting outside agents'], 'the rows name the kinds of feature');
       assert.match(rows[0].hint, /^\d+ parts every page/, 'the building blocks row counts its cards');
       assert.match(rows[3].hint, /^\d+ composer, header and message parts/, 'the chat controls row counts its cards');
 
@@ -401,6 +401,29 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.ok(opened, 'the opened group shows its mini transcript rows');
       const mini = await page.$eval('.gallery-panel[data-panel="mini-transcript"] .v2-activity-body', (node) => !node.hidden && node.childElementCount > 0);
       assert.ok(mini, 'the mini transcript shows its rows');
+      await back();
+
+      // Every kind of notification, as the app's card and on each device.
+      await open('notifications', '.notice-pop');
+      const { KINDS } = await page.evaluate(async () => ({ KINDS: Object.entries((await import('/web/admin/pages/components/notifications-demo.js')).KINDS).map(([id, kind]) => ({ id, name: kind.name, title: kind.says[0], buttons: kind.buttons })) }));
+      const popUp = page.locator('.gallery-panel[data-panel="notification-card"]');
+      const device = page.locator('.gallery-panel[data-panel="notification-device"]');
+      const choose = (panel, key, option) => panel.locator(`[data-option="${key}"] select`).selectOption(option);
+      for (const { id, title, buttons } of KINDS) {
+        await choose(popUp, 'kind', id);
+        await popUp.locator('.g-stage:not(.is-drawing) .notice-pop').waitFor();
+        await choose(device, 'kind', id);
+        await device.locator('.g-stage:not(.is-drawing) strong', { hasText: title }).waitFor();
+        assert.deepEqual(await device.locator('.g-stage:not(.is-drawing) .g-device-buttons span').allInnerTexts(), buttons, `${id}: the buttons a device shows`);
+        await fits(`notification ${id}`);
+      }
+      await choose(popUp, 'kind', 'approval');
+      await popUp.getByRole('button', { name: 'Approve', exact: true }).waitFor();
+      if (process.env.SHOTS) { await choose(device, 'kind', 'approval'); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/notices-${width}-${light ? 'light' : 'dark'}.png` }); }
+      await popUp.getByRole('button', { name: 'Approve', exact: true }).click();
+      await popUp.getByText('Put away.').waitFor();
+      await choose(device, 'device', 'iphone');
+      await device.getByText('An iPhone shows no buttons here.').waitFor();
       await back();
 
       // The page where a person connects an outside agent: the whole way, asked of the samples only.

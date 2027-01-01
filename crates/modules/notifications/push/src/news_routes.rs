@@ -2,20 +2,24 @@
 //! and what the person wants to hear about. Only a person's own sign-in, and only their own rows.
 use crate::staff_requests::own_sign_in;
 use axum::extract::Query;
+use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use webagent_access::identity::Identity;
+use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_chat_host_storage::help_alerts::agent_name;
 use webagent_host_core::{bad, conflict, now, Api, ApiError};
-use webagent_notifications::agent_news::{self, Entry, Filter, Which};
+use webagent_notifications::agent_news::{self, Entry, Filter, Named, Which};
 use webagent_notifications::choices::{self, Choices};
 use webagent_notifications_host_storage::UserNotices;
 use webagent_store_host::Store;
 
 /// Entries one answer holds.
 const ROWS: i64 = 50;
+/// Minutes a notification can be put away for: up to seven days.
+const LATER: std::ops::RangeInclusive<i64> = 1..=7 * 24 * 60;
 /// Most of either kind one look for pop-ups gives.
 const FRESH: i64 = 20;
 
@@ -155,15 +159,25 @@ async fn fresh_in(
     let mut entries = Vec::new();
     if !arrived.is_empty() || notices_at > notices_since || !asked_for.is_empty() {
         let (wanted, _) = choices::read(pool, user).await?;
-        asked_for.retain(|request| wanted.popup(choices::HELP, request["agent"]["id"].as_str()));
+        // Quiet hours keep back all but what the person lets through, and their own reminders.
+        let minute = crate::news::minute(&store.0, user, at()).await?;
+        asked_for.retain(|request| {
+            wanted.popup(choices::HELP, request["agent"]["id"].as_str())
+                && !wanted.quiet(choices::HELP, minute)
+        });
         let wanted_entries = arrived
             .into_iter()
             .map(|(_, entry)| entry)
-            .filter(|entry| wanted.popup(&entry.kind, Some(&entry.agent_id)))
+            .filter(|entry| {
+                wanted.popup(&entry.kind, Some(&entry.agent_id))
+                    && (entry.reminded || !wanted.quiet(&entry.kind, minute))
+            })
             .collect();
         entries = readable(store, user, wanted_entries).await?;
-        let pops =
-            |kind: &str| choices::type_of_notice(kind).is_none_or(|kind| wanted.popup(kind, None));
+        let pops = |kind: &str| {
+            !wanted.quiet_at(minute)
+                && choices::type_of_notice(kind).is_none_or(|kind| wanted.popup(kind, None))
+        };
         let new = |id: i64, kind: &str| id > notices_since && pops(kind);
         if unread.iter().any(|(id, kind)| new(*id, kind)) {
             let page = store.0.notices().await?;
@@ -197,14 +211,44 @@ pub(crate) async fn read(Extension(app): Extension<App>, Json(body): Json<Value>
 
 async fn read_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Api {
     let user = own_sign_in(identity)?;
-    let which = match (&body["id"], &body["agent"]) {
-        (Value::Null, Value::Null) => Which::All,
-        (Value::Null, Value::String(agent)) => Which::Agent(agent),
-        (id, Value::Null) => Which::One(id.as_i64().ok_or_else(|| bad("Invalid notification"))?),
-        _ => return Err(bad("Name an id or an agent")),
+    let which = match (&body["id"], &body["agent"], &body["event"]) {
+        (Value::Null, Value::Null, Value::Null) => Which::All,
+        (Value::Null, Value::String(agent), Value::Null) => Which::Agent(agent),
+        (Value::Null, Value::Null, Value::String(event)) => Which::One(Named::of_event(event)),
+        (id, Value::Null, Value::Null) => Which::One(Named::Id(
+            id.as_i64().ok_or_else(|| bad("Invalid notification"))?,
+        )),
+        _ => return Err(bad("Name an id, an event or an agent")),
     };
     let marked = agent_news::mark_read(&store.0.core.app_pool, user, which, at()).await?;
     Ok(Json(json!({"marked": marked})))
+}
+
+/// Puts one entry away, `{"id": n}` or `{"event": id}` as a device knows it, for `minutes`.
+pub(crate) async fn later(Extension(app): Extension<App>, Json(body): Json<Value>) -> Api {
+    later_in(&app.store, app.identity.as_deref(), &body).await
+}
+
+async fn later_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Api {
+    let user = own_sign_in(identity)?;
+    let which = match (body["id"].as_i64(), body["event"].as_str()) {
+        (Some(id), None) => Named::Id(id),
+        (None, Some(event)) => Named::of_event(event),
+        _ => return Err(bad("Name an id or an event")),
+    };
+    let minutes = body["minutes"]
+        .as_i64()
+        .filter(|minutes| LATER.contains(minutes))
+        .ok_or_else(|| bad("minutes is between 1 and 10080"))?;
+    let now = at();
+    let until = now + minutes * 60;
+    if !agent_news::remind(&store.0.core.app_pool, user, which, until, now).await? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "This notification is no longer there".into(),
+        ));
+    }
+    Ok(Json(json!({"remind_at": until})))
 }
 
 pub(crate) async fn choices(Extension(app): Extension<App>) -> Api {
@@ -214,18 +258,28 @@ pub(crate) async fn choices(Extension(app): Extension<App>) -> Api {
 async fn choices_in(store: &Store, identity: Option<&Identity>) -> Api {
     let user = own_sign_in(identity)?;
     let (choices, revision) = choices::read(&store.0.core.app_pool, user).await?;
-    Ok(Json(answer(&choices, revision)))
+    answer(store, user, &choices, revision).await
 }
 
-fn answer(choices: &Choices, revision: i64) -> Value {
+/// The choices as the page reads them, with the time zone quiet hours count in and whether they
+/// hold now.
+async fn answer(store: &Store, user: &str, choices: &Choices, revision: i64) -> Api {
+    let profile = store.0.user_profile(user).await?;
+    let zone = profile
+        .as_ref()
+        .and_then(|profile| profile["time_zone"].as_str());
+    let minute = webagent_accounts::minute_of_day(zone.unwrap_or(""), at());
     let mut answer = choices.view();
+    answer["time_zone"] = json!(zone);
+    answer["quiet_now"] = json!(choices.quiet_at(minute));
     answer["revision"] = json!(revision);
     answer["known"] = choices::types_view();
     answer["defaults"] = choices::defaults_view();
-    answer
+    Ok(Json(answer))
 }
 
-/// Saves `{"revision", "types", "agents", "stay", "sound"}` over the revision it was read at.
+/// Saves `{"revision", "types", "agents", "stay", "sound", "quiet",
+/// "lock_approve"}` over the revision it was read at.
 pub(crate) async fn save(Extension(app): Extension<App>, Json(body): Json<Value>) -> Api {
     save_in(&app.store, app.identity.as_deref(), &body).await
 }
@@ -239,7 +293,7 @@ async fn save_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Ap
     let saved = choices::write(&store.0.core.app_pool, user, &choices, over).await?;
     let revision =
         saved.ok_or_else(|| conflict("These choices were changed elsewhere. Load them again."))?;
-    Ok(Json(answer(&choices, revision)))
+    answer(store, user, &choices, revision).await
 }
 
 #[cfg(test)]

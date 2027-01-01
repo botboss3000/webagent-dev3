@@ -229,3 +229,36 @@ async fn a_saved_approval_answers_nothing_in_a_shared_chat() {
         assert!(remember.is_null(), "{remember}");
     }
 }
+
+/// Approve on a notification works only once the person switched it on; Deny always does.
+#[tokio::test]
+async fn a_notification_approves_only_by_the_persons_own_choice() {
+    use webagent_notifications::choices::{self, Choices};
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let rid = queued(&app, &sid).await;
+    let cookie = sign_in(&app, "admin").await;
+    let phone = |decision: &str| json!({"decision": decision, "from": "phone"});
+    let run = waiting_run(&app, &rid, "admin").await;
+    let approval = approval_of(&app, &run).await;
+    let status = decide(&app, &cookie, &approval, phone("approve")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let on = json!({"types": {}, "agents": {}, "lock_approve": true});
+    let on = Choices::parse(&on).unwrap();
+    choices::write(&app.store.app_pool, "admin", &on, 0)
+        .await
+        .unwrap();
+    let mut stored = app.run(&run).await.unwrap();
+    stored["pending"]["guard"] = json!({"passed": false});
+    let key = format!("run:{run}");
+    app.store.put(&key, &stored).await.unwrap();
+    let status = decide(&app, &cookie, &approval, phone("approve")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the app shows the doubt");
+    assert_eq!(app.run(&run).await.unwrap()["status"], "waiting_approval");
+    let status = decide(&app, &cookie, &approval, phone("deny")).await;
+    assert_eq!(status, StatusCode::OK);
+    let run = waiting_run(&app, &rid, "admin").await;
+    let approval = approval_of(&app, &run).await;
+    let status = decide(&app, &cookie, &approval, phone("approve")).await;
+    assert_eq!(status, StatusCode::OK);
+}

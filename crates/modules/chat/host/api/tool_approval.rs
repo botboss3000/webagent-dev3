@@ -100,6 +100,20 @@ pub(crate) async fn approval(
             crate::shared_projection::OWNER_DECIDES.into(),
         ));
     }
+    // Approve on a notification, also on a locked phone: only by the person's own choice, and only
+    // what the notification could show whole (docs/agent-notifications.md).
+    if body["from"] == "phone" && decision == "approve" {
+        let actor = crate::shared_chat::actor(&app);
+        let (choices, _) =
+            webagent_notifications::choices::read(&app.store.app_pool, actor).await?;
+        let whole = webagent_notifications::push::decide::whole_approval(&run["pending"]);
+        if !choices.lock_approve() || whole.is_none() {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "Open the app to approve this".into(),
+            ));
+        }
+    }
     // Everything checked below is about the person who asked: their access, mode, ability
     // choices and saved credential, not the owner's.
     let requester = run["requester_user_id"]

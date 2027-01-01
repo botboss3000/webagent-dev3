@@ -70,7 +70,7 @@ export async function waysToAnswer(entry) {
   if (entry.type !== 'needs') return null;
   const data = await api(path(session));
   const waiting = (data.runs || []).find((run) => run.status === 'waiting_approval' && run.pending?.id);
-  if (waiting) return waiting.pending.can_decide === false ? null : approval(waiting.pending);
+  if (waiting) return (waiting.can_decide === false || waiting.pending.can_decide === false) ? null : approval(waiting.pending);
   const open = (data.components || []).filter((row) => row?.component?.authority === 'user_reply' && !row.component.lifecycle?.user_state && !row.component.lifecycle?.dismissed);
   if (open.length) return (open.length === 1 && open[0].component.type === 'choice' && open[0].can_answer !== false && choice(session, open[0])) || { buttons: [], inChat: true };
   // A run that stopped for another reason, or goes on, asks nothing that words alone answer.

@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { openInChat } from '../open-chat.js';
 import { causedHere } from '../../push/caused.js';
 import { createNoticeStack } from '../../components/notice-stack/notice-stack.js';
+import { when } from '../../pages/notifications/conversation.js';
 import { kindName, kindOfNotice } from '../../pages/notifications/kinds.js';
 import { waysToAnswer } from './answers.js';
 import { createCard, shares } from './card.js';
@@ -46,6 +47,15 @@ const read = (item) => {
     .then(() => window.dispatchEvent(new CustomEvent('v3-notices-read'))).catch(() => {});
 };
 
+/** Puts what a card stands for away for `minutes`; the server brings it back. */
+async function putAway(item, minutes) {
+  const tries = await Promise.allSettled(item.entries.map((id) => api('/notifications/agents/later', 'POST', { id, minutes })));
+  // One of several may be gone meanwhile: the others still come back.
+  const put = tries.find((one) => one.status === 'fulfilled');
+  if (!put) throw tries[0].reason;
+  return 'Comes back ' + when(put.value.remind_at);
+}
+
 /** Shows one item; `item.key` names what a newer one replaces. */
 function show(item) {
   const stack = corner(item.agent ? 'right' : 'left');
@@ -66,6 +76,7 @@ function show(item) {
       if (item.entries.length) void read(item);
     },
     close: () => stack.remove(id),
+    later: item.agent && item.entries.length ? (minutes) => putAway(item, minutes) : null,
     changed: stack.layout,
     answering: (on) => { const entry = shown.get(id); if (entry) entry.busy = on; stack.hold(id, on); },
     answered: () => void read(item),
@@ -144,7 +155,8 @@ export async function popMessage({ type, title, text, href }) {
     await readChoices();
     const known = type === 'team' ? 'message' : type;
     const shipped = choices.known.find((one) => one.id === known)?.popup;
-    if (!(choices.types[known]?.popup ?? shipped)) return true;
+    // In quiet hours it waits on the page.
+    if (choices.quiet_now || !(choices.types[known]?.popup ?? shipped)) return true;
     show({ key: href, type, severity: 'info', title, text, href, count: 1, entries: [] });
     ring(soundFor(choices, known));
     return true;

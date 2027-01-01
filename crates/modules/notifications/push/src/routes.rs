@@ -286,6 +286,8 @@ fn device_message<'a>(
         urgent,
         ttl: DEVICE_TTL,
         closed: &[],
+        buttons: &[],
+        asks: &Value::Null,
     }
 }
 
@@ -658,15 +660,17 @@ async fn opened_in<S: Sender>(
     };
     tx.commit().await.map_err(anyhow::Error::from)?;
     let mut state = state;
-    // The open places, so the browser closes handled approvals and questions, and the newest
+    // The open places, so the browser closes handled approvals and questions, the places whose
+    // news was read elsewhere, and the newest
     // notification sent here (an iPhone's tap may only bring the app forward).
     if state["state"] == "on" {
         if let Some(id) = state["id"].as_str().map(str::to_owned) {
             if !still_signed_in(core, &id, &identity.credential_key, written_at).await? {
                 return Err(refused(StatusCode::UNAUTHORIZED, SIGN_IN));
             }
-            let (open, _) = crate::sender::handled_places(push.store, &id, written_at).await?;
+            let (open, closed) = crate::sender::handled_places(push.store, &id, written_at).await?;
             state["open"] = json!(open);
+            state["closed"] = json!(closed);
             let newest =
                 webagent_notifications::push::jobs::newest_sent(&core.app_pool, &id).await?;
             state["newest"] =
@@ -843,6 +847,10 @@ pub fn router() -> Router<App> {
         .route("/notifications/agents", get(crate::news_routes::list))
         .route("/notifications/fresh", get(crate::news_routes::fresh))
         .route("/notifications/agents/read", post(crate::news_routes::read))
+        .route(
+            "/notifications/agents/later",
+            post(crate::news_routes::later),
+        )
         .route(
             "/notifications/choices",
             // Larger than the others: an entry for each agent the person decided about.

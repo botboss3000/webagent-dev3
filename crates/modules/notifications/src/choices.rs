@@ -42,6 +42,8 @@ const fn row(id: &'static str, agent: bool, page: Place, popup: Place, phone: Pl
 
 pub const NEEDS: &str = "needs";
 pub const HELP: &str = "help";
+/// What waits for an answer.
+const WAITS: [&str; 2] = [NEEDS, HELP];
 pub const FAILED: &str = "failed";
 pub const FINISHED: &str = "finished";
 pub const RESUMED: &str = "resumed";
@@ -110,6 +112,82 @@ pub struct Choices {
     stay: Map<String, Value>,
     /// The app's own sound.
     sound: Option<String>,
+    /// Hours without pop-ups, sounds and phone notifications; `None` until the person sets them.
+    quiet: Option<Quiet>,
+    /// Approve works on a phone notification itself, also on a locked phone.
+    lock_approve: bool,
+}
+
+/// Quiet hours, in minutes since midnight in the person's time zone. They may pass midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Quiet {
+    on: bool,
+    from: u16,
+    to: u16,
+    /// What waits for an answer comes through ([`NEEDS`] and [`HELP`]).
+    urgent: bool,
+}
+
+/// Quiet hours until the person sets their own: off, 22:00 to 07:00.
+const QUIET: Quiet = Quiet {
+    on: false,
+    from: 22 * 60,
+    to: 7 * 60,
+    urgent: true,
+};
+
+/// `HH:MM` as minutes since midnight.
+fn clock(value: &Value) -> Result<u16> {
+    let minutes = value.as_str().and_then(|text| {
+        let (hours, minutes) = text.split_once(':')?;
+        let two = |part: &str| {
+            (part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| part.parse::<u16>().ok())
+                .flatten()
+        };
+        let (hours, minutes) = (two(hours)?, two(minutes)?);
+        (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+    });
+    match minutes {
+        Some(minutes) => Ok(minutes),
+        None => bail!("A time is written as 22:00"),
+    }
+}
+
+impl Quiet {
+    fn parse(value: &Value) -> Result<Option<Self>> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        let (Some(on), Some(urgent)) = (value["on"].as_bool(), value["urgent"].as_bool()) else {
+            bail!("Quiet hours hold on, from, to and urgent");
+        };
+        let (from, to) = (clock(&value["from"])?, clock(&value["to"])?);
+        if from == to {
+            bail!("Quiet hours start and end at different times");
+        }
+        Ok(Some(Self {
+            on,
+            from,
+            to,
+            urgent,
+        }))
+    }
+
+    fn view(self) -> Value {
+        let text = |at: u16| format!("{:02}:{:02}", at / 60, at % 60);
+        json!({"on": self.on, "from": text(self.from), "to": text(self.to), "urgent": self.urgent})
+    }
+
+    /// Whether they hold at `minute` of the person's day.
+    fn holds(self, minute: u16) -> bool {
+        self.on
+            && if self.from < self.to {
+                (self.from..self.to).contains(&minute)
+            } else {
+                minute >= self.from || minute < self.to
+            }
+    }
 }
 
 fn sound(value: &Value) -> Result<&str> {
@@ -230,12 +308,38 @@ impl Choices {
             agents,
             stay: parse_stay(&value["stay"])?,
             sound: app.map(sound).transpose()?.map(str::to_owned),
+            quiet: Quiet::parse(&value["quiet"])?,
+            lock_approve: match &value["lock_approve"] {
+                Value::Null => false,
+                Value::Bool(on) => *on,
+                _ => bail!("lock_approve must be true or false"),
+            },
         })
     }
 
     #[must_use]
     pub fn view(&self) -> Value {
-        json!({"types": self.types, "agents": self.agents, "stay": self.stay, "sound": self.sound})
+        json!({"types": self.types, "agents": self.agents, "stay": self.stay, "sound": self.sound,
+            "quiet": self.quiet.map(Quiet::view), "lock_approve": self.lock_approve})
+    }
+
+    /// Whether a notification of type `kind` waits on the page only, at `minute` of the person's day.
+    #[must_use]
+    pub fn quiet(&self, kind: &str, minute: u16) -> bool {
+        self.quiet
+            .is_some_and(|quiet| quiet.holds(minute) && !(quiet.urgent && WAITS.contains(&kind)))
+    }
+
+    /// Whether quiet hours hold at `minute` of the person's day.
+    #[must_use]
+    pub fn quiet_at(&self, minute: u16) -> bool {
+        self.quiet.is_some_and(|quiet| quiet.holds(minute))
+    }
+
+    /// Whether Approve may be pressed on a phone notification itself.
+    #[must_use]
+    pub fn lock_approve(&self) -> bool {
+        self.lock_approve
     }
 
     /// Whether `agent` notifies at all. One the person never decided about does.
@@ -326,14 +430,15 @@ pub fn types_view() -> Value {
         .collect()
 }
 
-/// What holds where the person chose nothing: how long a pop-up stays and the app's sound.
+/// What holds where the person chose nothing: how long a pop-up stays, the app's sound and the
+/// quiet hours offered.
 #[must_use]
 pub fn defaults_view() -> Value {
     let stay: Map<String, Value> = STAY
         .iter()
         .map(|(which, seconds)| ((*which).to_owned(), json!(seconds)))
         .collect();
-    json!({"stay": stay, "sound": SOUND})
+    json!({"stay": stay, "sound": SOUND, "quiet": QUIET.view()})
 }
 
 pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {

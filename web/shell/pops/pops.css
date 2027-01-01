@@ -215,3 +215,13 @@
   max-height: min(440px, calc(100dvh - 210px));
   overflow-y: auto;
 }
+
+.notice-pop-tools {
+  display: grid;
+  grid-area: 1 / 3;
+  align-content: start;
+  margin: -4px -4px 0 0;
+}
+.notice-pop-tools .notice-pop-close { margin: 0; }
+
+.notice-pop-when { color: var(--fg-2); font-size: 12.5px; }

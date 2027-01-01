@@ -34,8 +34,10 @@ function worker({ windows = [], shown = [] } = {}) {
     registration, clients, location: { origin: ORIGIN },
     addEventListener: (name, handler) => { handlers[name] = handler; },
     skipWaiting() {},
+    crypto,
   };
-  vm.runInNewContext(SOURCE, { self, caches, Response, URL, Date, JSON, console });
+  world.scope = vm.createContext({ self, caches, Response, URL, Date, JSON, console });
+  vm.runInContext(SOURCE, world.scope);
   /** Fire `name` with `event`; resolves when the worker's waitUntil work is done. */
   world.fire = async (name, event) => {
     let work = Promise.resolve();
@@ -168,4 +170,73 @@ test('a message about a conversation opens its page, and no other page', async (
     await other.tap({ event: 'e1', page });
     assert.deepEqual(other.opened, ['/app?from=push']);
   }
+});
+
+/** A worker whose fetch answers from `replies` ({status, body}) and keeps what it was sent. */
+function pressing(replies) {
+  const w = worker();
+  w.sent = [];
+  w.scope.fetch = async (url, options) => {
+    w.sent.push({ url, ...options, body: options.body && JSON.parse(options.body) });
+    const { status = 200, body = {} } = replies.shift() || {};
+    return new Response(JSON.stringify(body), { status });
+  };
+  w.press = (action, notification) => w.fire('notificationclick', { action, notification: { title: 'Trip', tag: 't', close() {}, ...notification } });
+  return w;
+}
+const SIGNED_IN = { body: { csrf_token: 'c' } };
+
+test('buttons come by name, at most two, and carry what they answer', async () => {
+  const w = worker();
+  const show = async (message) => { await w.push({ notification: { title: 'Trip' }, event: 'e1', chat: 'c-1', ...message }); return w.shown.at(-1); };
+  const titles = (shown) => shown.actions.map((one) => one.title);
+  const approval = await show({ buttons: ['approve', 'deny', 'later'], approval: 'ap-1' });
+  assert.deepEqual([...titles(approval)], ['Approve', 'Deny']);
+  assert.equal(approval.data.approval, 'ap-1');
+  const choice = await show({ buttons: ['choice'], choice: { panel: 'p1', revision: 2, options: [{ id: 'o1', label: 'Dana' }, { id: 'o2', label: 'Priya' }] } });
+  assert.deepEqual([...titles(choice)], ['Dana', 'Priya']);
+  for (const buttons of ['approve', ['toString', 'delete', 7], ['choice']]) assert.equal((await show({ buttons })).actions, undefined, String(buttons));
+});
+
+test('Approve, a choice and the reminder are sent with the browser\'s own sign-in', async () => {
+  const w = pressing([SIGNED_IN, {}, {}, SIGNED_IN, {}, { status: 500 }, SIGNED_IN, {}]);
+  const data = { event: 'e1', chat: 'c-1', page: '', approval: 'ap-1', choice: { panel: 'p1', revision: 2, options: ['o1', 'o2'] } };
+  for (const action of ['approve', 'choice:1', 'later']) await w.press(action, { data });
+  const [approve, read, choose, readToo, later] = w.sent.filter((one) => one.method === 'POST');
+  assert.equal(approve.url, '/api/v3/approvals/ap-1/decision');
+  assert.equal(approve.headers['x-csrf-token'], 'c');
+  assert.deepEqual([approve.body.decision, approve.body.from, typeof approve.body.client_request_id], ['approve', 'phone', 'string']);
+  // Answered here, so its entry is read; whether that worked changes nothing for the person.
+  for (const one of [read, readToo]) assert.deepEqual([one.url, one.body], ['/api/v3/notifications/agents/read', { event: 'e1' }]);
+  assert.equal(choose.url, '/api/v3/sessions/c-1/components/p1/answer');
+  assert.deepEqual([choose.body.answer, choose.body.revision], [{ option_id: 'o2' }, 2]);
+  assert.deepEqual([later.url, later.body], ['/api/v3/notifications/agents/later', { event: 'e1', minutes: 60 }]);
+  assert.equal(w.shown.length + w.opened.length, 0);
+});
+
+test('a refused answer comes back saying why, and is not sent again', async () => {
+  const data = { event: 'e1', chat: 'c-1', page: '', approval: 'ap-1' };
+  const refused = pressing([SIGNED_IN, { status: 403, body: { error: 'Open the app to approve this' } }]);
+  await refused.press('approve', { data });
+  assert.match(refused.shown[0].body, /did not work: Open the app to approve this/);
+  assert.deepEqual([refused.shown[0].tag, refused.shown[0].data.chat, refused.shown[0].actions], ['t', 'c-1', undefined]);
+  const signedOut = pressing([{ body: {} }]);
+  await signedOut.press('deny', { data });
+  assert.equal(signedOut.sent.length, 1);
+  assert.match(signedOut.shown[0].body, /Sign in/);
+});
+
+test('the other buttons open the chat or their own page', async () => {
+  for (const [action, address] of [['review', '/app?session_id=c-1&from=push'], ['limits', '/app?session_id=c-1&from=push#/plans'], ['all', '/app?session_id=c-1&from=push#/notifications']]) {
+    const w = pressing([]);
+    await w.press(action, { data: { event: 'e1', chat: 'c-1', page: '' } });
+    assert.deepEqual([w.opened, w.sent.length], [[address], 0]);
+  }
+});
+
+test('the Components page shows the words of these buttons', () => {
+  const demo = fs.readFileSync(new URL('../admin/pages/components/notifications-demo.js', import.meta.url), 'utf8');
+  const named = [...demo.matchAll(/ buttons: \[('[^\]]*')\]/g)].flatMap(([, list]) => list.split(', ').map((word) => word.slice(1, -1)));
+  assert.ok(named.length > 10, 'the buttons of the samples are found');
+  assert.deepEqual(named.filter((word) => !SOURCE.includes(`'${word}'`)), []);
 });

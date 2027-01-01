@@ -129,3 +129,41 @@ fn a_pop_up_follows_the_page_and_sounds_and_times_are_checked() {
     let stay = shipped["stay"].clone();
     assert!(parse_stay(&stay).is_ok() && sound(&shipped["sound"]).is_ok());
 }
+
+#[test]
+fn quiet_hours_pass_midnight_and_let_through_what_waits() {
+    let at = |quiet: Value| parsed(json!({"types": {}, "agents": {}, "quiet": quiet}));
+    let night = at(json!({"on": true, "from": "22:00", "to": "07:00", "urgent": true}));
+    for (minute, holds) in [
+        (21 * 60 + 59, false),
+        (22 * 60, true),
+        (0, true),
+        (419, true),
+        (420, false),
+    ] {
+        assert_eq!(night.quiet(FINISHED, minute), holds, "{minute}");
+        assert!(!night.quiet(NEEDS, minute) && !night.quiet(HELP, minute));
+    }
+    let noon = at(json!({"on": true, "from": "12:00", "to": "13:30", "urgent": false}));
+    assert!(noon.quiet(NEEDS, 720) && !noon.quiet(NEEDS, 810) && !noon.quiet(NEEDS, 60));
+    let off = at(json!({"on": false, "from": "12:00", "to": "13:30", "urgent": false}));
+    assert!(!off.quiet(MESSAGE, 720) && !Choices::default().quiet(MESSAGE, 0));
+    assert_eq!(parsed(night.view()), night);
+    for wrong in [
+        json!({"on": true, "from": "22:00", "to": "22:00", "urgent": true}),
+        json!({"on": true, "from": "24:00", "to": "07:00", "urgent": true}),
+        json!({"on": true, "from": "+1:00", "to": "07:00", "urgent": true}),
+        json!({"on": true, "from": "22:00", "to": "07:00"}),
+        json!("night"),
+    ] {
+        assert!(Choices::parse(&json!({"types": {}, "agents": {}, "quiet": wrong})).is_err());
+    }
+}
+
+#[test]
+fn approving_on_the_phone_itself_is_off_until_chosen() {
+    assert!(!Choices::default().lock_approve());
+    let on = parsed(json!({"types": {}, "agents": {}, "lock_approve": true}));
+    assert!(on.lock_approve() && parsed(on.view()).lock_approve());
+    assert!(Choices::parse(&json!({"types": {}, "agents": {}, "lock_approve": "yes"})).is_err());
+}

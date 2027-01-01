@@ -13,7 +13,7 @@ use crate::device_name::device_name;
 use crate::keys::{self, ServerKey};
 use crate::send::{self, Message, Refused};
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::Row;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -28,7 +28,8 @@ use webagent_host_core::StoreCore;
 use webagent_models::catalog_switch::{
     self, payer_reader, stored_reason, CatalogReason, Reader, Stage,
 };
-use webagent_notifications::choices;
+use webagent_notifications::agent_news;
+use webagent_notifications::choices::{self, Choices, FAILED, FINISHED};
 use webagent_notifications::push::decide::{self, Completed, Outcome, Started, Switch, Text, Wait};
 use webagent_notifications::push::events::{limit_group, run_event, Kind};
 use webagent_notifications::push::help;
@@ -219,6 +220,9 @@ pub(crate) struct Outgoing {
     place: String,
     silent: bool,
     group: Vec<Job>,
+    /// The buttons and what they answer ([`Message::buttons`], [`Message::asks`]).
+    pub(crate) buttons: Vec<&'static str>,
+    pub(crate) asks: Value,
 }
 
 async fn handle(app: &App, mut job: Job, health: &Mutex<Health>) {
@@ -334,6 +338,9 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             .is_some_and(|principal| facts.audience.admits(principal.administrator()));
         return help_step(storage, job, &device, staff_only, now).await;
     }
+    if kind == Kind::Reminder {
+        return reminder_step(app, job, &device).await;
+    }
     if kind == Kind::ModelProblem {
         return model_step(app, storage, job, &device, now).await;
     }
@@ -413,7 +420,8 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             Kind::Resumed => Switch::Resumed,
             Kind::Completed => Switch::Finished,
             Kind::ModelProblem => Switch::ModelProblem,
-            Kind::Message => Switch::Messages,
+            // Decided above, by the type of its entry.
+            Kind::Message | Kind::Reminder => Switch::Messages,
         },
         Outcome::switch,
     );
@@ -428,16 +436,13 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         Switch::Messages => switches.messages,
     };
     let agent = facts.session["agent_id"].as_str();
-    if !on
-        || !wanted(
-            core,
-            &job.person,
-            crate::news::type_of(kind, outcome),
-            agent,
-        )
-        .await?
-    {
+    let news = crate::news::type_of(kind, outcome);
+    if !on {
         return Ok(Step::Drop("off"));
+    }
+    let (choices, _) = choices::read(&core.app_pool, &job.person).await?;
+    if let Some(word) = refused_by(&choices, storage, &job.person, news, agent, now).await? {
+        return Ok(Step::Drop(word));
     }
     // 13: the hourly limit.
     let (every, needs) = jobs::sent_last_hour(&core.app_pool, &job.device_id, now).await?;
@@ -464,16 +469,158 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             outgoing.place = place;
         }
     }
+    if kind == Kind::Approval && owner == job.person && choices.lock_approve() {
+        // Approved there only when the text says all of it, and only what they asked for themselves.
+        if let Some(body) = whole_approval(&facts.run, &owner) {
+            outgoing.body = body;
+            outgoing.buttons = vec!["approve", "deny"];
+        }
+    }
+    if outcome == Some(Outcome::Question) && owner == job.person {
+        if let Some(choice) = asked_choice(storage, &owner, &chat, job.run_id.as_deref()).await? {
+            outgoing.body = choice.0;
+            outgoing.buttons = vec!["choice"];
+            outgoing.asks = json!({"choice": choice.1});
+        }
+    }
+    let listed = choices.page(news, agent);
+    if !listed {
+        // Nothing on the Notifications page that a reminder could bring back.
+        outgoing.buttons.retain(|button| *button != "later");
+    }
+    let alone = !listed || background || kind == Kind::Limited;
+    if let (Some(place), Some(agent)) = (shared_place(alone, news, agent), agent) {
+        together(storage, job, news, agent, place, &mut outgoing, now).await?;
+    }
     if !kind.needs_you() && others == PER_HOUR - 1 {
         outgoing.body = format!("{} {MORE}", outgoing.body);
     }
     Ok(Step::Send(outgoing))
 }
 
-/// Whether the person wants type `kind`, from `agent` when it comes from one, on their phone.
-async fn wanted(core: &StoreCore, person: &str, kind: &str, agent: Option<&str>) -> Result<bool> {
-    let (choices, _) = choices::read(&core.app_pool, person).await?;
-    Ok(choices.phone(kind, agent))
+/// Why type `kind`, from `agent` when it comes from one, does not go to the person's phone now:
+/// `off`, or `quiet` in their quiet hours. `None` when it does.
+async fn unwanted(
+    storage: &StorageStore,
+    person: &str,
+    kind: &str,
+    agent: Option<&str>,
+    now: i64,
+) -> Result<Option<&'static str>> {
+    let (choices, _) = choices::read(&storage.core.app_pool, person).await?;
+    refused_by(&choices, storage, person, kind, agent, now).await
+}
+
+async fn refused_by(
+    choices: &Choices,
+    storage: &StorageStore,
+    person: &str,
+    kind: &str,
+    agent: Option<&str>,
+    now: i64,
+) -> Result<Option<&'static str>> {
+    if !choices.phone(kind, agent) {
+        return Ok(Some("off"));
+    }
+    let minute = crate::news::minute(storage, person, now).await?;
+    Ok(choices.quiet(kind, minute).then_some("quiet"))
+}
+
+/// The text of the waiting approval of `run` that `owner` asked for, when a notification can say
+/// all of it ([`decide::whole_approval`]).
+fn whole_approval(run: &Value, owner: &str) -> Option<String> {
+    let theirs = run["requester_user_id"]
+        .as_str()
+        .is_none_or(|by| by == owner);
+    decide::whole_approval(&run["pending"]).filter(|_| theirs)
+}
+
+/// Options a notification has buttons for, and the most characters one shows.
+const OPTIONS: usize = 2;
+const OPTION_MAX: usize = 30;
+
+/// The one open question with few options that run `run_id` put to the person, as the worker
+/// answers it, `{"panel", "revision", "options": [{"id", "label"}]}`, under the question itself: the
+/// reply beside it need not repeat it. `None` when the question does not fit whole.
+async fn asked_choice(
+    storage: &StorageStore,
+    owner: &str,
+    chat: &str,
+    run_id: Option<&str>,
+) -> Result<Option<(String, Value)>> {
+    let cards = storage
+        .for_user(owner)
+        .await?
+        .base_chat_components(chat)
+        .await?;
+    Ok(one_choice(&cards, run_id))
+}
+
+fn one_choice(cards: &[Value], run_id: Option<&str>) -> Option<(String, Value)> {
+    let mut open = cards.iter().filter(|row| {
+        let card = &row["component"];
+        card["authority"] == "user_reply"
+            && card["lifecycle"]["user_state"].is_null()
+            && card["lifecycle"]["dismissed"] != true
+    });
+    let (Some(row), None) = (open.next(), open.next()) else {
+        return None;
+    };
+    let card = &row["component"];
+    let options = card["data"]["options"].as_array()?;
+    let short = |text: &Value, most: usize| {
+        text.as_str()
+            .filter(|text| !text.is_empty() && text.chars().count() <= most)
+            .map(str::to_owned)
+    };
+    if card["type"] != "choice" || row["run_id"].as_str() != run_id || options.len() > OPTIONS {
+        return None;
+    }
+    let options: Vec<Value> = options
+        .iter()
+        .map(|one| {
+            Some(json!({"id": short(&one["id"], 64)?, "label": short(&one["label"], OPTION_MAX)?}))
+        })
+        .collect::<Option<_>>()?;
+    let question = decide::whole_question(card["data"]["prompt"].as_str()?)?;
+    (!options.is_empty()).then(|| {
+        let asked = json!({"panel": card["id"], "revision": row["revision"], "options": options});
+        (question, asked)
+    })
+}
+
+/// The one place for what `agent` finished, or what stopped; `None` for a notification that stands
+/// `alone`. Only entries on the Notifications page can be counted, so without them each chat keeps
+/// its own place.
+fn shared_place(alone: bool, news: &str, agent: Option<&str>) -> Option<String> {
+    (!alone && matches!(news, FINISHED | FAILED))
+        .then(|| agent.map(|agent| format!("agent:{news}:{agent}")))
+        .flatten()
+}
+
+/// Shows what `agent` finished, or what stopped, in its one place: while earlier ones there
+/// are unread, the new one says how many there are and opens the Notifications page.
+async fn together(
+    storage: &StorageStore,
+    job: &mut Job,
+    news: &str,
+    agent: &str,
+    place: String,
+    outgoing: &mut Outgoing,
+    now: i64,
+) -> Result<()> {
+    let pool = &storage.core.app_pool;
+    jobs::set_place(pool, job, &place).await?;
+    let before = jobs::unread_at_place(pool, &job.device_id, &place, now).await?;
+    outgoing.place = place;
+    if before > 0 {
+        outgoing.body = decide::together(news, before + 1, &outgoing.title, &outgoing.body);
+        outgoing.title = help_alerts::agent_name(storage, agent).await?;
+        outgoing.chat = None;
+        outgoing.page = Some("/notifications".to_owned());
+        outgoing.buttons = vec!["all"];
+    }
+    Ok(())
 }
 
 /// What checks 1 to 5 read about the device, the account, the sign-in and the server key.
@@ -580,10 +727,11 @@ async fn model_step(
     if active != 0 || outage_since != outage {
         return Ok(Step::Drop("handled"));
     }
-    if !device.switches.model_problem
-        || !wanted(&storage.core, &job.person, choices::MODEL, None).await?
-    {
+    if !device.switches.model_problem {
         return Ok(Step::Drop("off"));
+    }
+    if let Some(word) = unwanted(storage, &job.person, choices::MODEL, None, now).await? {
+        return Ok(Step::Drop(word));
     }
     let (every, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
     if every - needs >= PER_HOUR {
@@ -602,6 +750,8 @@ async fn model_step(
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
+        buttons: vec!["model"],
+        asks: Value::Null,
     }))
 }
 
@@ -632,10 +782,11 @@ async fn message_step(
     if !reaches {
         return Ok(Step::Drop("no_access"));
     }
-    if !device.switches.messages
-        || !wanted(&storage.core, &job.person, choices::MESSAGE, None).await?
-    {
+    if !device.switches.messages {
         return Ok(Step::Drop("off"));
+    }
+    if let Some(word) = unwanted(storage, &job.person, choices::MESSAGE, None, now).await? {
+        return Ok(Step::Drop(word));
     }
     let (every, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
     if every - needs >= PER_HOUR {
@@ -658,6 +809,60 @@ async fn message_step(
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
+        buttons: vec!["message"],
+        asks: Value::Null,
+    }))
+}
+
+/// The checks and the words of a reminder the person asked for, after checks 1 to 5: its entry on
+/// the Notifications page is still unread and they may still see the chat. Quiet hours let it
+/// through, because the person chose the time.
+async fn reminder_step(app: &App, job: &Job, device: &Device) -> Result<Step> {
+    let core: &StoreCore = &app.store.0.core;
+    let entry = match agent_news::reminder_of(&job.event_id) {
+        Some(id) => agent_news::one(&core.app_pool, &job.person, id).await?,
+        None => None,
+    };
+    let Some(entry) = entry.filter(|entry| entry.read_at.is_none()) else {
+        return Ok(Step::Drop("handled"));
+    };
+    let access =
+        webagent_app_chat_access::resolve_store(&app.store, &entry.session_id, &job.person).await;
+    let owner = job.owner_user.as_deref().unwrap_or_default();
+    match may_see(access.as_ref().map(|a| a.owner_id.as_str()), owner) {
+        Some(true) => {}
+        Some(false) => return Ok(Step::Drop("no_access")),
+        None => anyhow::bail!("Chat unavailable"),
+    }
+    let (choices, _) = choices::read(&core.app_pool, &job.person).await?;
+    let on = match entry.kind.as_str() {
+        choices::FAILED => device.switches.stopped,
+        choices::FINISHED => device.switches.finished,
+        choices::RESUMED => device.switches.resumed,
+        choices::SCHEDULED => device.switches.scheduled,
+        _ => device.switches.needs_you,
+    };
+    if !on || !choices.phone(&entry.kind, Some(&entry.agent_id)) {
+        return Ok(Step::Drop("off"));
+    }
+    let said = core.unseal(&entry.body)?;
+    Ok(Step::Send(Outgoing {
+        title: said["title"].as_str().unwrap_or("Chat").to_owned(),
+        body: format!(
+            "You asked to be reminded. {}",
+            said["text"].as_str().unwrap_or("")
+        ),
+        chat: Some(entry.session_id),
+        page: None,
+        place: job.place.clone(),
+        silent: false,
+        group: Vec::new(),
+        buttons: match entry.kind.as_str() {
+            choices::NEEDS => vec!["answer", "later"],
+            choices::FINISHED => vec!["result", "later"],
+            _ => vec!["open", "later"],
+        },
+        asks: Value::Null,
     }))
 }
 
@@ -705,16 +910,12 @@ async fn help_step(
     if let Wait::Until(at) = wait {
         return Ok(Step::Later(at));
     }
-    if (!staff_only && !device.switches.needs_you)
-        || !wanted(
-            &storage.core,
-            &job.person,
-            choices::HELP,
-            Some(&waiting.agent_id),
-        )
-        .await?
-    {
+    if !staff_only && !device.switches.needs_you {
         return Ok(Step::Drop("off"));
+    }
+    let agent = Some(waiting.agent_id.as_str());
+    if let Some(word) = unwanted(storage, &job.person, choices::HELP, agent, now).await? {
+        return Ok(Step::Drop(word));
     }
     let (_, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
     if needs >= NEEDS_PER_HOUR {
@@ -730,6 +931,8 @@ async fn help_step(
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
+        buttons: vec!["join"],
+        asks: Value::Null,
     }))
 }
 
@@ -773,6 +976,8 @@ fn device_step(job: &Job, device: &Device, now: i64) -> Step {
         place: job.place.clone(),
         silent: true,
         group: Vec::new(),
+        buttons: Vec::new(),
+        asks: Value::Null,
     })
 }
 
@@ -1021,6 +1226,18 @@ pub(crate) fn single(
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
+        buttons: match (kind, outcome) {
+            (Kind::Approval, _) => vec!["review", "deny"],
+            (_, Some(Outcome::Question)) => vec!["answer"],
+            (_, Some(Outcome::Finished { .. })) => vec!["result", "later"],
+            (Kind::Stopped, _) | (_, Some(Outcome::CouldNot { .. })) => vec!["error", "later"],
+            (_, Some(Outcome::Scheduled { .. })) => vec!["open", "later"],
+            _ => vec!["open"],
+        },
+        asks: match (kind, run["pending"]["id"].as_str()) {
+            (Kind::Approval, Some(id)) => json!({"approval": id}),
+            _ => Value::Null,
+        },
     }
 }
 
@@ -1156,6 +1373,11 @@ async fn group(
         place: job.place.clone(),
         silent: true,
         group: members,
+        buttons: match kind {
+            Kind::Limited if !balance => vec!["limits"],
+            _ => Vec::new(),
+        },
+        asks: Value::Null,
     })
 }
 
@@ -1206,7 +1428,8 @@ async fn tell(storage: &StorageStore, person: &str, name: &str) {
     }
 }
 
-/// Places whose Needs you notifications on `device` are no longer open: closed with the next
+/// Places whose Needs you notifications on `device` are still open, and those that are over or
+/// were read on the Notifications page since: closed with the next
 /// message, and by the page when it opens (`PUT /push/device`).
 pub(crate) async fn handled_places(
     storage: &StorageStore,
@@ -1252,6 +1475,10 @@ pub(crate) async fn handled_places(
             closed.push(sent.place);
         }
     }
+    let read = jobs::read_places(&storage.core.app_pool, device, now).await?;
+    // A question stays true after it was read, and is over all the same.
+    open.retain(|place| !read.contains(place));
+    closed.extend(read);
     Ok((open, closed))
 }
 
@@ -1325,6 +1552,8 @@ async fn post(app: &App, job: &mut Job, outgoing: Outgoing, health: &Mutex<Healt
         urgent,
         ttl,
         closed: &closed,
+        buttons: &outgoing.buttons,
+        asks: &outgoing.asks,
     };
     let outcome = send::post(
         &to,

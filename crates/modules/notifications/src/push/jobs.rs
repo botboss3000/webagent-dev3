@@ -100,6 +100,7 @@ pub fn place(kind: Kind, chat: &str, event_id: &str) -> String {
         Kind::Stopped | Kind::Completed => format!("chat:{chat}"),
         Kind::ModelProblem => "model".to_owned(),
         Kind::Message => "message".to_owned(),
+        Kind::Reminder => format!("remind:{chat}"),
     }
 }
 
@@ -109,7 +110,7 @@ fn switch(kind: Kind) -> &'static str {
     match kind {
         Kind::Approval | Kind::Decision => "needs_you=1",
         // Only the sender knows whether the person has switches at all.
-        Kind::Help => "1=1",
+        Kind::Help | Kind::Reminder => "1=1",
         Kind::Stopped | Kind::Limited => "stopped=1",
         Kind::Resumed => "resumed=1",
         Kind::Completed => "(needs_you=1 OR stopped=1 OR finished=1 OR scheduled=1)",
@@ -507,6 +508,45 @@ pub async fn later_in_series(pool: &SqlitePool, job: &Job) -> Result<bool> {
     .fetch_one(pool)
     .await?
         != 0)
+}
+
+/// How many notifications `device` was sent at `place` in the last day whose entries on the
+/// Notifications page are still unread.
+pub async fn unread_at_place(
+    pool: &SqlitePool,
+    device: &str,
+    place: &str,
+    now: i64,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM push_job j JOIN agent_news n ON n.person=j.person \
+         AND n.event_id=j.event_id WHERE j.device_id=? AND j.place=? AND j.state='sent' \
+         AND j.done_at>? AND n.read_at IS NULL",
+    )
+    .bind(device)
+    .bind(place)
+    .bind(now - RECENT)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// The places on `device` where everything sent in the last day has been read on the
+/// Notifications page since. A question counts as over once it was read, an approval or a request for
+/// a person does not ([`recent_needs`]). A reminder names its entry in its own event id.
+pub async fn read_places(pool: &SqlitePool, device: &str, now: i64) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT j.place FROM push_job j LEFT JOIN agent_news n ON n.person=j.person \
+         AND CASE j.kind WHEN 'push.reminder' THEN n.id=CAST(substr(j.event_id,8) AS INTEGER) \
+         ELSE n.event_id=j.event_id END WHERE j.device_id=? AND j.state='sent' AND j.done_at>? \
+         GROUP BY j.place HAVING SUM(j.urgent=1 AND j.kind<>'push.completed')=0 \
+         AND COUNT(*)=COUNT(n.read_at) \
+         ORDER BY MAX(j.done_at) DESC LIMIT ?",
+    )
+    .bind(device)
+    .bind(now - RECENT)
+    .bind(RECENT_PLACES)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// A Needs you notification sent to a device in the last day.

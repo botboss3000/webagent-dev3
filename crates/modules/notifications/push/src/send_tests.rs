@@ -18,6 +18,8 @@ fn message<'a>(title: &'a str, body: &'a str) -> Message<'a> {
         urgent: true,
         ttl: 600,
         closed: &[],
+        buttons: &[],
+        asks: &Value::Null,
     }
 }
 

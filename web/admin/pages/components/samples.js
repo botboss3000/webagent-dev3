@@ -939,6 +939,13 @@ export function mountChatPanelCards(host) {
   return mountActionPanels(host);
 }
 
+/* Draws each kind of notification, as the app's own card and as a device shows it. */
+export async function mountNotificationCards(host) {
+  linkCss(new URL('../../../shell/pops/pops.css', import.meta.url).href);
+  const { popUpDemo, deviceDemo } = await import(stampedModule(new URL('./notifications-demo.js', import.meta.url).href));
+  host.append(panelCard('notification-card', 'Pop-up in the open app', popUpDemo()), panelCard('notification-device', 'On a phone or computer', deviceDemo()));
+}
+
 /* Draws the two pages an outside agent sends a person to, with samples: the one that connects it, and
    the one behind its links. Their forms' own styles come with the component cards above. */
 export async function mountConnectCard(host) {

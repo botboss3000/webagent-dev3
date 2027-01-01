@@ -25,13 +25,15 @@ const OPENED_CACHE = 'webagent-push';
 const OPENED_KEY = '/web/push/opened';
 const REMEMBERED = 'webagent.push.';
 const CHAT_ID = /^[A-Za-z0-9-]{1,64}$/;
-const PAGE = /^\/(notifications|admin\/messages)\/[A-Za-z0-9-]{1,64}$/;
+const PAGE = /^\/(plans|notifications|(notifications|admin\/messages)\/[A-Za-z0-9-]{1,64})$/;
 // Seconds before each new try of a failed opening.
 const RETRIES = [5, 30, 120];
 // Seconds between openings counted when the page becomes visible.
 const VISIBLE_EVERY = 30;
 // Seconds the service worker may take to start.
 const ACTIVATE_WAIT = 10;
+// Seconds after something was read until its notification here is closed.
+const READ_WAIT = 2;
 // Seconds before an open permission question counts as unanswered.
 const ASK_WAIT = 5;
 // Seconds a tapped chat or page waits for the app.
@@ -206,10 +208,12 @@ async function openOnce() {
   if (answer.state === 'on' && entry) {
     keep(person, { device: answer.id, key: entry.key, key_id: entry.key_id, proof: proofOf(answer, entry) });
     for (const shown of await found.getNotifications({ tag: PAUSED_TAG }).catch(() => [])) shown.close();
-    // Approvals and questions handled since (the server names the places still open).
+    // Approvals and questions handled since (the server names the places still open),
+    // and what was read on the Notifications page (`closed`).
     if (Array.isArray(answer.open)) {
       for (const shown of await found.getNotifications().catch(() => [])) {
-        if (shown.tag?.startsWith('needs:') && !answer.open.includes(shown.tag)) shown.close();
+        const over = shown.tag?.startsWith('needs:') ? !answer.open.includes(shown.tag) : answer.closed?.includes(shown.tag);
+        if (over) shown.close();
       }
     }
   } else if (answer.state === 'stopped') {
@@ -280,6 +284,11 @@ export function start(me) {
       if (document.visibilityState !== 'visible') return;
       void openTapped();
       if (Date.now() - lastOpening >= VISIBLE_EVERY * 1000) void opening();
+    });
+    let reading = 0;
+    window.addEventListener('v3-notices-read', () => {
+      clearTimeout(reading);
+      reading = setTimeout(() => void opening(), READ_WAIT * 1000);
     });
     window.addEventListener('v3-csrf-changed', (event) => {
       token = event.detail?.token || token;

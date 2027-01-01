@@ -27,10 +27,12 @@ pub enum Kind {
     ModelProblem,
     /// A message between a user and the administrators.
     Message,
+    /// An entry of the Notifications page the person asked to be reminded of.
+    Reminder,
 }
 
 /// Every kind, in the order of [`Kind::as_str`].
-pub const KINDS: [Kind; 9] = [
+pub const KINDS: [Kind; 10] = [
     Kind::Approval,
     Kind::Decision,
     Kind::Stopped,
@@ -40,6 +42,7 @@ pub const KINDS: [Kind; 9] = [
     Kind::Help,
     Kind::ModelProblem,
     Kind::Message,
+    Kind::Reminder,
 ];
 
 impl Kind {
@@ -56,6 +59,7 @@ impl Kind {
             Self::Help => "push.help",
             Self::ModelProblem => "push.model",
             Self::Message => "push.message",
+            Self::Reminder => "push.reminder",
         }
     }
 
@@ -80,7 +84,11 @@ impl Kind {
             Self::Approval | Self::Decision | Self::Message => 24 * 3600,
             Self::Resumed => 30 * 60,
             Self::Help => 28 * 86_400,
-            Self::Stopped | Self::Limited | Self::Completed | Self::ModelProblem => 4 * 3600,
+            Self::Stopped
+            | Self::Limited
+            | Self::Completed
+            | Self::ModelProblem
+            | Self::Reminder => 4 * 3600,
         }
     }
 }

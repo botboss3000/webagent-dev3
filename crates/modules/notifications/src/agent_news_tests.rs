@@ -107,7 +107,9 @@ async fn entries_are_filtered_and_only_ones_own_are_read() {
     assert!(list(&pool, "p", finished, 10).await.unwrap().is_empty());
 
     assert_eq!(
-        mark_read(&pool, "q", Which::One(all[0]), 9).await.unwrap(),
+        mark_read(&pool, "q", Which::One(Named::Id(all[0])), 9)
+            .await
+            .unwrap(),
         0
     );
     assert_eq!(
@@ -177,4 +179,38 @@ async fn old_surplus_and_deleted_things_go() {
     assert_eq!(unread(&pool, "p").await.unwrap(), 1);
     lost_chat(&pool, "p", "c3").await.unwrap();
     assert_eq!(unread(&pool, "p").await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_reminder_makes_an_entry_new_again_at_its_time() {
+    let pool = pool().await;
+    crate::push::store::schema(&pool).await.unwrap();
+    shown(&pool, "p", "e1", "c", "a", 100).await;
+    let id = list(&pool, "p", Filter::default(), 1).await.unwrap()[0].id;
+    assert!(!remind(&pool, "q", Named::Id(id), 500, 200).await.unwrap());
+    assert!(remind(&pool, "p", Named::of_event("e1"), 500, 200)
+        .await
+        .unwrap());
+    assert_eq!(unread(&pool, "p").await.unwrap(), 0);
+    assert_eq!(next_due(&pool).await.unwrap(), Some(500));
+    assert!(due_reminders(&pool, 499).await.unwrap().is_empty());
+    let due = due_reminders(&pool, 500).await.unwrap();
+    assert_eq!((due[0].0.as_str(), due[0].1.id), ("failed", id));
+    bring_back(&pool, &due[0].1, 500).await.unwrap();
+    let entry = one(&pool, "p", id).await.unwrap().unwrap();
+    assert!(entry.reminded && entry.read_at.is_none());
+    assert!(one(&pool, "q", id).await.unwrap().is_none());
+    assert_eq!(next_due(&pool).await.unwrap(), None);
+    // The look before the reminder is not a look at the reminder.
+    presence::seen_at("p", "c", None, 300);
+    mark_looked(&pool, "p", 510).await.unwrap();
+    assert_eq!(unread(&pool, "p").await.unwrap(), 1);
+    // The reminder's own notification can be put away again.
+    let event = format!("remind:{id}:500");
+    assert_eq!(reminder_of(&event), Some(id));
+    assert!(remind(&pool, "p", Named::of_event(&event), 900, 600)
+        .await
+        .unwrap());
+    move_reminder(&pool, id, None).await.unwrap();
+    assert_eq!(next_due(&pool).await.unwrap(), None);
 }

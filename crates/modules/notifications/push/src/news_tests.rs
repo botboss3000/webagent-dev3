@@ -123,3 +123,19 @@ fn every_event_has_a_type_of_an_agent() {
     assert_eq!(of(Outcome::Finished { background: false }), FINISHED);
     assert_eq!(of(Outcome::Scheduled { reminder: true }), SCHEDULED);
 }
+
+/// A reminder of something that waits comes only while it still does; the run of this approval
+/// went on.
+#[tokio::test]
+async fn a_reminder_of_an_answered_question_never_comes() {
+    let (_root, store) = chat(failed()).await;
+    let waiting = row(Kind::Approval, "run:r:push:approval:a1");
+    assert!(!stands(&store, NEEDS, &waiting).await.unwrap());
+    let stopped = row(Kind::Stopped, "run:r:push:failed:2");
+    assert!(stands(&store, FAILED, &stopped).await.unwrap());
+    let stranger = Waiting {
+        person: "vera".into(),
+        ..stopped
+    };
+    assert!(!stands(&store, FAILED, &stranger).await.unwrap());
+}

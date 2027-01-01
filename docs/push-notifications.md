@@ -10,7 +10,7 @@ A person can turn on notifications from their chats on their own phones and comp
 browser's own push (Web Push), switched on per device, with no outside notification company.
 A notification shows the chat title, the event and the first line of the reply or question.
 A device gets only what the person's choices on the Notifications page send to their phone
-([agent-notifications.md](agent-notifications.md)). Seven switches per device: needs your approval or an answer; failed or stopped; continued by
+([agent-notifications.md](agent-notifications.md)), outside their quiet hours. Seven switches per device: needs your approval or an answer; failed or stopped; continued by
 itself after a limit or missing credit; finished, for runs over a set length; reminders and
 scheduled tasks; model not working; messages.
 
@@ -83,7 +83,7 @@ clean-up).
 
 `push_job` in `db/app.db`: one waiting notification for one device. Plain columns only: the
 device, its service, the event id, the kind (`push.approval`, `push.decision`, `push.stopped`,
-`push.limited`, `push.resumed`, `push.completed`, `push.help`, `push.model`, `push.message`, or
+`push.limited`, `push.resumed`, `push.completed`, `push.help`, `push.model`, `push.message`, `push.reminder`, or
 `ending` and `last_call` about the device itself), whether it is Needs you, the place, the person, the chat's
 owner, the chat and run ids, the model health target and outage time of a `push.model` job (a
 `push.message` job holds its conversation's id in the target's place), the event time, when it expires and is due, its attempts, its state (`waiting`, `sent`, `dropped`)
@@ -215,7 +215,8 @@ nothing newer; else the job ends as `handled`. The person must still be the conv
 an administrator (`no_access`). The title is the app's name and the text "New message from the team:
 <subject>", "The team needs your answer: <subject>" or "Message for the team: <subject>", never the
 message itself. A tap opens the conversation: `/app?from=push#/notifications/<id>` or
-`#/admin/messages/<id>`; the worker and the page open no other address from a message.
+`#/admin/messages/<id>`; the worker and the page open no other address from a message, apart from `#/notifications` and `#/plans`
+for a button or a notification about several chats.
 
 ## Rules for push addresses and requests
 
@@ -238,7 +239,8 @@ message itself. A tap opens the conversation: `/app?from=push#/notifications/<id
   message, one record of 4096 bytes, at most 3993 bytes of text.
 - The text is WebKit's declarative format: `{"web_push": 8030, "notification": {"title",
   "body", "navigate", "tag", "silent"}, "v": 1, "event", "chat" or "page", "closed"}`, title at most 80
-  characters, text at most 160.
+  characters, text at most 160, and, for its buttons ([agent-notifications.md](agent-notifications.md#buttons-on-a-device)),
+  `buttons` (names) with `approval` (its id) or `choice` (the question's id, revision and options).
 - Headers: `Content-Encoding: aes128gcm`, a fixed length, `TTL`, `Urgency`, `Topic` (the first
   32 characters of the base64url SHA-256 of the device id and the place) and
   `Authorization: vapid t=<token>, k=<public key>`. The token (RFC 8292, ES256) names the push

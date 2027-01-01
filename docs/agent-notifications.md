@@ -1,7 +1,7 @@
 ---
 status: current
-summary: The Notifications page - what agents did and the app's own entries together, filters, the person's choices for each type and agent, how an entry about an agent is made, kept and removed, its routes, the pop-ups and lists in the open app with their sounds and answers, and the unread numbers
-covers: crates/modules/notifications/src/agent_news.rs, crates/modules/notifications/src/choices.rs, crates/modules/notifications/push/src/news.rs, crates/modules/notifications/push/src/news_routes.rs, crates/modules/notifications/push/src/counts.rs, web/pages/notifications/notifications-page.js, web/pages/notifications/news.js, web/pages/notifications/choices.js, web/pages/notifications/kinds.js, web/shell/notification-count.js, web/shell/message-popup.js, web/shell/pops, web/components/notice-stack
+summary: The Notifications page - what agents did and the app's own entries together, filters, the person's choices for each type and agent, how an entry about an agent is made, kept and removed, its routes, quiet hours, reminders, the buttons of phone notifications and approving there, the pop-ups and lists in the open app with their sounds and answers, and the unread numbers
+covers: crates/modules/notifications/src/agent_news.rs, crates/modules/notifications/src/choices.rs, crates/modules/notifications/push/src/news.rs, crates/modules/notifications/push/src/news_routes.rs, crates/modules/notifications/push/src/counts.rs, web/pages/notifications/notifications-page.js, web/pages/notifications/news.js, web/pages/notifications/choices.js, web/pages/notifications/kinds.js, web/shell/notification-count.js, web/shell/message-popup.js, web/shell/pops, web/push/worker.js, web/components/notice-stack
 ---
 
 # Notifications about agents and the app
@@ -45,6 +45,63 @@ a type that is off are kept but not shown or counted, and are back when it is sw
 request for help of an agent that is off, or with that type off, is left out of "People Asking For Help"
 and of the number too; the chat itself still shows that it waits.
 
+## Quiet hours
+
+A person can set hours, off at first and 22:00 to 07:00 when switched on, in which nothing pops up, makes a
+sound or goes to a device. The entry waits on the page; nothing is sent afterwards. They count in the
+time zone of the account's profile, in UTC without one, and may pass midnight. What waits for an
+answer (`needs`, `help`) comes through unless the person switches that off too, and so does a reminder
+they asked for. Messages about the device itself are not held back. The sender drops a job with the word
+`quiet`, and `GET /notifications/fresh` leaves such entries out.
+
+## Remind me later
+
+An entry about an agent can be put away for 1 minute to 7 days: with the clock on its card (in 1 hour, or
+tomorrow at 8:00 by the browser's clock) or with a button on a device (1 hour). It counts as read until then
+(`agent_news.remind_at`). When it is due, `news::remind` makes it unread and new again, so that it pops
+up, and queues one `push.reminder` job for the person's devices. Nothing comes when the person can no
+longer see the chat, when an approval or question was answered meanwhile, or when they wrote in the chat
+after any other entry. Requests for help and the app's own entries have no reminder.
+
+## Buttons on a device
+
+A notification carries the names of at most two buttons; their words and what each does are fixed in
+`web/push/worker.js`. An iPhone or iPad shows none, and a tap on the notification itself always opens
+the chat or page.
+
+| About | Buttons |
+|---|---|
+| An approval | Review (opens the chat), Deny; or Approve, Deny (below) |
+| A question with one or two short options that fits whole (150 characters) | the options, under the question |
+| Another question | Answer (opens the chat) |
+| Finished | See the result, Remind me in 1 hour |
+| Failed, or could not do it | See what happened, Remind me in 1 hour |
+| A reminder or scheduled task | Open the chat, Remind me in 1 hour |
+| The usage limit | See my limits (`#/plans`) |
+| Somebody asks for a person | Join the chat |
+| A model problem | See the agents (`#/notifications`) |
+| A message | Read it |
+
+Deny, Approve, an option and the reminder are sent by the worker with the browser's own sign-in, through the
+routes the app uses. When that fails, the notification comes back and says why; nothing is sent twice.
+
+**Approve** is there only when the person switched on "Approve from the lock screen" (off at
+first), because whoever holds the unlocked or locked phone can then press it. It is offered only to the
+chat's owner for what they asked for themselves, and only when the text can show all that would be done:
+at most 150 characters, no hidden characters, and nothing a card in the app would have to explain first, such
+as a possible repeat or a guard's remark (`decide::whole_approval`). The approval route checks the setting
+and the text again for an approval that says it comes from a notification (`from: "phone"`) and answers
+403 "Open the app to approve this" otherwise. That protects against an old notification, not against
+the person's own signed-in browser, which may approve in the app anyway. Deny needs no setting.
+
+**Together.** What one agent finished shares one notification on a device, and so does what failed, as long
+as the person keeps that type on the page (otherwise each chat has its own, without a reminder button): while
+earlier ones of the last day are unread, the newest says how many there are and opens the page.
+
+**Read elsewhere.** When everything a notification stood for was read on the page or answered on a device,
+it closes; an approval or a request for a person stays until it is decided or over. That happens on this device
+about 2 seconds later, and on others with their next notification or when the app is opened there.
+
 ## An entry about an agent
 
 1. Saving a run stages at most one event for each person it concerns
@@ -73,10 +130,11 @@ Only a person's own sign-in, as for `GET /staff-requests`; each answers about th
 | Route | Does |
 |---|---|
 | `GET /notifications/agents` | `{"entries": [{"id", "type", "agent": {"id", "name"}, "session_id", "title", "text", "severity", "created_at", "read_at"}], "next", "unread"}`, newest first, 50 at a time. `before=<next>` gives older ones; `agent`, `type` and `unread=1` filter |
-| `POST /notifications/agents/read` | Marks `{"id"}`, `{"agent"}` or, with `{}`, all as read: `{"marked"}` |
-| `GET /notifications/fresh` | What came since the marks `agents`, `notices` and `help`, already without what the person does not want as a pop-up: `{"agents", "notices", "help", "entries", "app", "asked"}`, the first three being the next marks. Without marks it answers only the marks |
-| `GET /notifications/choices` | `{"revision", "types", "agents", "stay", "sound", "known", "defaults"}`: what the person changed, every type with what it starts as, and the shipped sound and times |
-| `PUT /notifications/choices` | Saves `{"revision", "types", "agents", "stay", "sound"}` as a whole; 409 when the revision is not the current one, 400 for anything unknown or not changeable. At most 500 agents |
+| `POST /notifications/agents/read` | Marks `{"id"}`, `{"event"}`, `{"agent"}` or, with `{}`, all as read: `{"marked"}` |
+| `POST /notifications/agents/later` | `{"id"}` or `{"event"}` (as a device knows it) with `"minutes"` from 1 to 10080: puts the entry away, `{"remind_at"}`; 404 when it is gone |
+| `GET /notifications/fresh` | What came since the marks `agents`, `notices` and `help`, already without what the person does not want as a pop-up or quiet hours keep back: `{"agents", "notices", "help", "entries", "app", "asked"}`, the first three being the next marks. Without marks it answers only the marks |
+| `GET /notifications/choices` | `{"revision", "types", "agents", "stay", "sound", "quiet", "lock_approve", "known", "defaults", "time_zone", "quiet_now"}`: what the person changed, every type with what it starts as, the shipped sound and times, the time zone quiet hours count in and whether they hold now |
+| `PUT /notifications/choices` | Saves `{"revision", "types", "agents", "stay", "sound", "quiet": {"on", "from": "22:00", "to", "urgent"} or null, "lock_approve"}` as a whole; 409 when the revision is not the current one, 400 for anything unknown or not changeable. At most 500 agents |
 
 `GET /notices` lists the app's own entries without the types kept off the page. An entry about a model
 names the agents it affects ([model-health.md](model-health.md)).
@@ -97,7 +155,7 @@ Administrators also have the security alerts and **Make a new notification key**
 get nothing until the app is opened on them again and that a stolen key stays usable until then.
 
 **Notification settings** (`#/notifications/settings`) has how long pop-ups stay, the app's
-sound and this device's volume, a switch for each type and place with its sound, and the agents with a
+sound and this device's volume, quiet hours, approving on a phone notification, a switch for each type and place with its sound, and the agents with a
 switch each. An agent's own page (`#/notifications/settings/<agent id>`) has what differs
 for it, and **Use the general choices** takes that back. **Notifications** in an agent's menu in the side
 menu (right-click or long press) opens it. A change is saved at once; when the choices were changed
@@ -123,6 +181,7 @@ stack at the top. Nothing pops up about a chat that is on screen. Messages and a
   read first has only Deny and a way to the chat. A question has up to four choices or a reply field, and
   a request for help a reply, which joins the chat and sends it. They use the chat's own routes and
   rights. An answer that fails says why and keeps its buttons.
+- **Later.** The clock on an agent's card puts it away ("Remind me later", above).
 - **Sound** (`sound.js`). Made in the browser: one sound for all that came together, in one tab, at this
   device's volume. A browser stays silent until the first tap or click in the app.
 
@@ -134,7 +193,6 @@ person. Both lists show 8 and have **Mark all read**, **See all** and **Settings
 (`web/shell/pops/corner.js`).
 
 ## The unread numbers
-
 
 `web/shell/notification-count.js` shows on every page, beside the Notifications link, how many entries
 are unread (the app's and the agents'), plus how many people ask for help, plus the conversations that

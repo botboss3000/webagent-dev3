@@ -169,6 +169,11 @@ async fn time_zone_rejects_unknown_and_long_names_and_guests() {
         assert!(r.set_time_zone(&a, zone, true).await.is_err());
     }
     assert!(crate::valid_time_zone("America/New_York"));
+    // 2026-07-01 12:05 UTC: summer time in Berlin; an unknown zone counts in UTC.
+    let noon = 1_782_907_500;
+    for (zone, minute) in [("", 725), ("Mars/Base", 725), ("Europe/Berlin", 845)] {
+        assert_eq!(crate::minute_of_day(zone, noon), minute, "{zone}");
+    }
     let guest = serde_json::json!({"_role":"guest","_user_id":a});
     let body = serde_json::json!({"time_zone":"Europe/Berlin","source":"browser"});
     assert!(crate::self_service::update_time_zone(&r, &guest, &body)

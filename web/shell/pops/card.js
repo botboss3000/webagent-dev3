@@ -44,15 +44,25 @@ export function face(item, size = 34) {
   return node;
 }
 
+/** When to be reminded: what it is called and the minutes until then. */
+function laterChoices() {
+  const morning = new Date();
+  morning.setDate(morning.getDate() + 1);
+  morning.setHours(8, 0, 0, 0);
+  const time = morning.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return [['In 1 hour', 60], ['Tomorrow, ' + time, Math.max(1, Math.round((morning - Date.now()) / 60000))]];
+}
+
 /**
  * `item`: {type, severity, agent?: {id, name, avatar_color, avatar_image}, title, text, count}.
  * `open()` goes to what it is about, `close()` puts it away, `changed()` says its height changed,
- * `answering(on)` that somebody is at it, `done()` that it was answered and may leave.
+ * `later(minutes)` puts it away for that long, when it can be; `answering(on)` that somebody is at it, `done()` that it was answered and may leave;
+ * `wear(card, agent id)` dresses a card about an agent.
  */
-export function createCard(item, { open, close = null, changed = () => {}, answering = () => {}, answered = () => {}, done = () => {} }) {
+export function createCard(item, { open, close = null, later = null, changed = () => {}, answering = () => {}, answered = () => {}, done = () => {}, wear = wearAgent }) {
   const card = el('article', 'notice-pop');
   card.dataset.severity = item.severity || 'info';
-  if (item.agent) void wearAgent(card, item.agent.id).then(changed);
+  if (item.agent) void wear(card, item.agent.id).then(changed);
   const many = item.count > 1;
   const who = el('span', 'notice-pop-face');
   who.append(face(item));
@@ -69,16 +79,36 @@ export function createCard(item, { open, close = null, changed = () => {}, answe
   words.setAttribute('role', 'status');
   words.append(go);
   card.append(who, words);
+  const tools = el('div', 'notice-pop-tools');
   if (close) {
     const shut = button('', 'btn btn-quiet btn-icon notice-pop-close', () => close());
     shut.setAttribute('aria-label', 'Dismiss');
     shut.innerHTML = icon('close', 16);
-    card.append(shut);
+    tools.append(shut);
   }
   const row = el('div', 'notice-pop-answer');
   card.append(row);
 
   const put = (...nodes) => { row.replaceChildren(...nodes); changed(); };
+  // What the card offered before "Remind me" took its place.
+  let offered = [];
+
+  if (later) {
+    const clock = button('', 'btn btn-quiet btn-icon notice-pop-close', () => {
+      const asking = clock.getAttribute('aria-expanded') === 'true';
+      clock.setAttribute('aria-expanded', String(!asking));
+      answering(!asking);
+      if (asking) { put(...offered); return; }
+      offered = [...row.childNodes];
+      put(el('span', 'notice-pop-when', 'Remind me'), ...laterChoices().map(([label, minutes]) => button(label, 'btn btn-sm', () => void run(() => later(minutes)))));
+    });
+    clock.setAttribute('aria-label', 'Remind me later');
+    clock.setAttribute('aria-expanded', 'false');
+    clock.title = 'Remind me later';
+    clock.innerHTML = icon('clock', 16);
+    tools.append(clock);
+  }
+  if (tools.childNodes.length) card.append(tools);
 
   /** Runs one answer: busy meanwhile, then what was done, or why not with the buttons back. */
   async function run(work) {
@@ -136,7 +166,9 @@ export function createCard(item, { open, close = null, changed = () => {}, answe
     const parts = ways.buttons.map((one) => button(one.label, 'btn btn-sm' + (one.main ? ' btn-primary' : ''), () => void run(one.run)));
     if (ways.reply) parts.push(button(ways.reply.label, 'btn btn-sm' + (parts.length ? '' : ' btn-primary'), () => field(ways)));
     if (ways.inChat) parts.push(button(ways.buttons.length ? 'See it in the chat' : 'Answer in the chat', 'btn btn-sm', () => open()));
-    put(...(ways.detail ? [el('p', 'notice-pop-detail', ways.detail)] : []), ...parts);
+    offered = [...(ways.detail ? [el('p', 'notice-pop-detail', ways.detail)] : []), ...parts];
+    // Found while somebody chooses when to be reminded: it waits behind that.
+    if (!row.querySelector('.notice-pop-when')) put(...offered);
   }
 
   return { element: card, offer };
