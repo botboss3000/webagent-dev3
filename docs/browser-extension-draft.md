@@ -21,8 +21,8 @@ That tab opens nothing but the app. Before the app is asked for anything, the ex
 - Anything but `GET` and `HEAD` is stopped in the browser, and so is every WebSocket. Chrome changes or stops a WebSocket only with the `wss`
   permission for the app's sites, which the Chrome manifest has for this reason.
 
-The rules stay until the tab is closed, also after the check ended or when the person takes the tab: it never falls back to the person's
-sign-in. The person's other tabs are not touched. The tab is closed when nobody used it for 5 minutes or its sign-in's time is up, unless the
+The rules stay until the tab is closed (or the extension is updated, switched off or removed: a draft tab still open then uses the person's own
+sign-in until it is closed), also after the check ended or when the person takes the tab. The person's other tabs are not touched. The tab is closed when nobody used it for 5 minutes or its sign-in's time is up, unless the
 person has taken over.
 
 **What it shares.** The tab is the app in the person's own browser, so it shares the browser's storage for the app (such as which page was open last)

@@ -487,7 +487,9 @@ export function createAgent(host) {
       const text = read(entry);
       entry.unread = false;
       const to = offset + PART;
-      return { output: report(entry, { text: text.slice(offset, to), next_offset: to < text.length ? to : null }) };
+      return { output: report(entry, { text: text.slice(offset, to), next_offset: to < text.length ? to : null,
+        ...(offset && offset >= text.length ? { changed: 'The page has changed and its text is shorter now; read it again without offset.' } : {}),
+        ...(host.inFlight(entry) ? { still_loading: 'The page is still loading something; if a part is missing, read it again in a moment.' } : {}) }) };
     },
     async scroll(entry, { dy = 600 }) {
       const { width, height } = host.view();

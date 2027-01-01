@@ -32,6 +32,22 @@ pub(crate) fn is_app(url: &reqwest::Url, own: &[String]) -> bool {
             .is_some_and(|host| own.iter().any(|name| name == host))
 }
 
+/// Whether a page of the app itself asks, or a tab opens the address by itself: what the browser's
+/// engine writes on every request, which a page cannot change. Another website's page gets no
+/// sign-in, so it can read nothing of the app during a check.
+pub(crate) fn from_app(ask: &Ask, own: &[String]) -> bool {
+    let said = |header: &'static str| {
+        ask.headers
+            .iter()
+            .filter(move |(name, _)| name.eq_ignore_ascii_case(header))
+            .map(|(_, value)| value.as_str())
+    };
+    said("sec-fetch-site").next().is_some()
+        && said("sec-fetch-site").all(|site| matches!(site, "same-origin" | "none"))
+        && said("origin")
+            .all(|origin| reqwest::Url::parse(origin).is_ok_and(|origin| is_app(&origin, own)))
+}
+
 /// The sign-in of the draft the agent checks in `asker`'s browser now; only for the person in the
 /// app themselves.
 pub(crate) async fn sign_in(
@@ -103,6 +119,33 @@ mod tests {
         );
         for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
             assert!(asked(ask(method), "draft").is_none(), "{method}");
+        }
+    }
+
+    #[test]
+    fn only_the_apps_own_pages_get_the_sign_in() {
+        let own = ["app.example".to_owned()];
+        let from = |headers: serde_json::Value| {
+            let ask = json!({"method":"GET","url":"","headers":headers});
+            from_app(&serde_json::from_value(ask).unwrap(), &own)
+        };
+        assert!(from(json!([["sec-fetch-site", "none"]])));
+        assert!(from(json!([
+            ["Sec-Fetch-Site", "same-origin"],
+            ["Origin", "https://app.example"]
+        ])));
+        for other in [
+            json!([]),
+            json!([["sec-fetch-site", "cross-site"]]),
+            json!([["sec-fetch-site", "same-site"]]),
+            json!([["sec-fetch-site", "none"], ["sec-fetch-site", "cross-site"]]),
+            json!([
+                ["sec-fetch-site", "same-origin"],
+                ["origin", "https://evil.example"]
+            ]),
+            json!([["sec-fetch-site", "same-origin"], ["origin", "null"]]),
+        ] {
+            assert!(!from(other.clone()), "{other}");
         }
     }
 

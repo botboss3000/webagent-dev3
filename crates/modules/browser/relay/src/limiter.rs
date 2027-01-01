@@ -204,6 +204,12 @@ impl Limiter {
         self.ask_at(counts, host, Instant::now())
     }
 
+    /// The same for the app's own pages in a draft check: asked on this computer, so no website turns
+    /// the server away and there is no pace; the day's data still counts.
+    pub(crate) fn ask_app(&self, counts: &Counts) -> Option<Duration> {
+        self.day_left(counts).then_some(Duration::ZERO)
+    }
+
     fn ask_at(&self, counts: &Counts, host: &str, now: Instant) -> Option<Duration> {
         let mut state = self.state();
         if state
@@ -487,6 +493,16 @@ mod tests {
         assert!(!limiter.day_left(&other("e")), "all visitors");
         // People with an account are not held back by visitors.
         assert!(limiter.day_left(&person("z")) && limiter.day_left(&person("owner")));
+    }
+
+    #[test]
+    fn the_apps_own_pages_have_no_pace_but_count_for_the_day() {
+        let (limiter, counts) = (Limiter::default(), person("a"));
+        for _ in 0..10_000 {
+            assert_eq!(limiter.ask_app(&counts), Some(Duration::ZERO));
+        }
+        limiter.spent(&counts, 101);
+        assert_eq!(limiter.ask_app(&counts), None);
     }
 
     #[test]

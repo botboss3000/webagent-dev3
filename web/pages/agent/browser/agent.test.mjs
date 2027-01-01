@@ -54,6 +54,14 @@ test('a read numbers the controls, keeps the numbers and leaves a password out',
   assert.match((await act({ action: 'type', ref: 2, text: 'x' })).error, /never typed/);
 });
 
+test('a read past the end of a page that got shorter says so', async () => {
+  const { act } = made([{ role: 'button', name: 'Next' }]);
+  const { output } = await act({ action: 'read', offset: 12_000 });
+  assert.equal(output.text, '');
+  assert.match(output.changed, /without offset/);
+  assert.equal((await act({ action: 'read' })).output.changed, undefined);
+});
+
 test('a risky button is pressed only with the yes for that very button', async () => {
   const { act, page, pressed } = made([{ role: 'button', name: 'Pay now' }]);
   await act({ action: 'read' });

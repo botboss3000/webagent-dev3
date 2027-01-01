@@ -190,7 +190,7 @@ pub(crate) async fn hop(
         return Ok(failed("blocked"));
     };
     let own = own_hosts();
-    let checking = if draft::is_app(&url, &own) {
+    let checking = if draft::is_app(&url, &own) && draft::from_app(&ask, &own) {
         draft::sign_in(&app, app.identity.as_deref(), &asker).await?
     } else {
         None
@@ -206,7 +206,12 @@ pub(crate) async fn hop(
         return Ok(failed("limit"));
     }
     // Before the lists are read, so that refused addresses have the same pace.
-    let Some(wait) = limiter.ask(&counts, url.host_str().unwrap_or("")) else {
+    let wait = if checking.is_some() {
+        limiter.ask_app(&counts)
+    } else {
+        limiter.ask(&counts, url.host_str().unwrap_or(""))
+    };
+    let Some(wait) = wait else {
         return Ok(failed("limit"));
     };
     if checking.is_none() && !sites::may_ask(&app, &asker, &ask).await? {

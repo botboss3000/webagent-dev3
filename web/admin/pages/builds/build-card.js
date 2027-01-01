@@ -18,7 +18,10 @@ const format = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-d
 // A clock time without AM or PM; the date when it is another day.
 export function clock(at) {
   const date = new Date(at * 1000);
-  const text = format.formatToParts(date).filter(part => part.type !== 'dayPeriod').map(part => part.value).join('').trim();
+  // The browser inside the app has no formatToParts.
+  const text = format.formatToParts
+    ? format.formatToParts(date).filter(part => part.type !== 'dayPeriod').map(part => part.value).join('').trim()
+    : format.format(date).replace(/\s*[ap]m$/i, '');
   return Math.abs(Date.now() / 1000 - at) < 64800 ? text : date.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ' ' + text;
 }
 

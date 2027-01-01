@@ -73,7 +73,7 @@ checked like a `hop`:
   never used instead. A taken call without a result after two minutes is reported as uncertain.
 - For whom: a signed-in person in their own chat. A visitor only with listed sites. Automations, webhooks, messages between agents and outside agents never use it.
 - Actions: `browser_read` tabs, open, navigate, read, scroll, close, your_turn and `browser_input` click, type, press. A read lists the page as text with
-  a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`.
+  a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`; it says `still_loading` while the page loads something and `changed` when the text became shorter than the offset.
 - Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
   typing, Off for the rest; there are no rows to set them yet. An approval for another browser does not count here.
 
@@ -216,7 +216,7 @@ With **Point** in the bar the person chooses something on the website and writes
 `page` in `config/browser/browser-limits.json` (read live) holds, for one person: requests at once and per second, the
 same for each website, live connections, and megabytes a day; `visitors` holds the tighter ones of visitors
 ([browser-visitors.md](browser-visitors.md)). A little over the pace waits up to 8 seconds, further over
-is refused, so a heavy page loads slower and no website sees a flood from the server's address. Fixed in the code: 48
+is refused, so a heavy page loads slower and no website sees a flood from the server's address. The app's own pages in a draft check have no pace. Fixed in the code: 48
 requests at once for one person and 384 for everybody, 256 live connections for everybody. The page itself sends at most
 24 at once and lets the rest wait their turn. The counts are kept in memory, so a restart starts them afresh.
 
