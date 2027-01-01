@@ -1108,6 +1108,8 @@ def main():
     settings_for.add_argument("--extra-tries", type=int, help="more failed releases that keep the queue place")
     settings_for.add_argument("--early-audit", choices=("yes", "no"), help="start its audit once the code compiled")
     settings_for.add_argument("--build-alone", choices=("yes", "no"), help="never merge its release with others")
+    begin.add_argument("--issues", help="issue tracker entries this task works on, comma separated (12,34): the app "
+                       "claims them while the task is open and marks them unverified by its release commit")
     begin.add_argument("--purpose-file", help="the user's request in their own words (a file, or - for standard input); other "
                        "tasks' overlap briefs show it while this task is open")
     audit = commands.add_parser("audit", help="this operator task's build audit: verdicts, questions and missing evidence")
@@ -1572,6 +1574,8 @@ def main():
                 arguments["on"] = args.on
             if args.alternative_of or args.version:
                 arguments.update(alternative_of=args.alternative_of, version=args.version)
+            if args.issues:
+                arguments["issues"] = [int(n) for n in args.issues.replace(" ", "").split(",") if n]
             if args.purpose_file:
                 purpose = (sys.stdin.read() if args.purpose_file == "-" else Path(args.purpose_file).read_text()).strip()[:4000]
                 if purpose:

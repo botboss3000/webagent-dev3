@@ -1084,6 +1084,57 @@ def session_name(trusted):
     name=" ".join(name.split())[:80]
     return name or None
 
+# Issue numbers a task names (docs/issue-reporting.md "Work attempts"): "issue #12", "issues #12, #13" or
+# "issues=12,13" in its summary or purpose, plus begin's explicit issues list. A bare number names nothing.
+ISSUE_REFERENCE = re.compile(r"\bissues?\s*(?:=\s*(\d{1,7}(?:\s*,\s*\d{1,7})*)|(#\d{1,7}(?:\s*(?:,|and|&)\s*#\d{1,7})*))",
+                             re.IGNORECASE)
+# Tasks begun before the broker sent issue events never send one (no burst of old claims at install).
+ISSUE_EVENTS_SINCE = 1798800000  # 2027-01-01
+ISSUE_EVENTS_PER_ANSWER = 50
+
+
+def task_issues(item):
+    """The tracker entries a task works on, at most 100, in order."""
+    found = [n for n in item.get("issues") or () if isinstance(n, int)]
+    for text in (item.get("summary") or "", item.get("purpose") or ""):
+        for match in ISSUE_REFERENCE.finditer(text):
+            found += [int(n) for n in re.findall(r"\d+", match.group(1) or match.group(2))]
+    return sorted({n for n in found if n > 0})[:100]
+
+
+def drop_purpose(item):
+    """End a task's purpose (it lives only while the task is open), keeping the issue numbers it named, which the
+    released or ended event still needs."""
+    issues = task_issues(item)
+    if issues:
+        item["issues"] = issues
+    item.pop("purpose", None)
+
+
+def issue_events(item, job):
+    """The work attempt events a task owes the app, oldest first: begin (claim its issues), then released (with the
+    commit) or ended (abandoned, with whether it changed anything). Each goes until the app acknowledges it."""
+    issues = task_issues(item)
+    if not issues or not isinstance(item.get("created_at"), (int, float)) or item["created_at"] < ISSUE_EVENTS_SINCE:
+        return []
+    done, task = set(item.get("issue_events") or ()), item["task_id"]
+    events = []
+    if "begin" not in done and item.get("status") != "abandoned":
+        events.append({"id": task + ":begin", "task": task, "event": "begin", "issues": issues,
+                       "worker": task_session(item) or "broker task"})
+    if "begin" in done or events:
+        if item.get("release_commit") and "released" not in done:
+            events.append({"id": task + ":released", "task": task, "event": "released", "commit": item["release_commit"]})
+        elif item.get("status") == "abandoned" and "ended" not in done:
+            events.append({"id": task + ":ended", "task": task, "event": "ended", "had_effect": task_had_effect(item, job)})
+    return events
+
+
+def task_had_effect(item, job):
+    """Whether a task applied, queued or released anything."""
+    return bool(item.get("applies") or item.get("release_commit") or (job or {}).get("status") in ("queued", "running", "completed"))
+
+
 def task_session(item):
     """A task's owning session name: the latest chat title, else session= in its summary, else its session ID."""
     item=item or {}
@@ -10984,7 +11035,7 @@ class Broker:
         """Mark a task abandoned and take it out of the broker install queue at once, so the next install's turn
         starts. Every abandon route (owner/administrator abandon, sync-decision cancel, ownership transfer) uses this."""
         item.update(status="abandoned", finished_at=time.time())
-        item.pop("purpose", None)  # the purpose lives only while the task is open
+        drop_purpose(item)
         self._save_work()
         try: self._lifecycle().leave_install_queue(self.state, item.get("key") or "")
         except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
@@ -18092,7 +18143,7 @@ class Broker:
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if action == "begin":
-            allowed |= {"purpose", "on", "alternative_of", "version"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
+            allowed |= {"purpose", "on", "alternative_of", "version", "issues"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
         if "paths" in args and action != "begin":
             raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
@@ -19394,8 +19445,8 @@ class Broker:
                 if not isinstance(args.get("summary"),str)or not args["summary"].strip():raise ValueError("begin requires summary: one plain sentence describing the outcome")
                 if any(item.get("task_id")==label for item in self.work.values()):raise ValueError("Label "+label+" is already used by another broker task; choose another")
                 # Refuse arguments begin does not take before the task exists, so a refused begin leaves no task (#203).
-                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths","purpose","on"})
-                if extra:raise ValueError("begin takes label and summary (optional mode, paths, purpose, on); unsupported: "+", ".join(extra))
+                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths","purpose","on","issues"})
+                if extra:raise ValueError("begin takes label and summary (optional mode, paths, purpose, on, issues); unsupported: "+", ".join(extra))
                 target=label;selection="created"
             else:selection="selected"if selected else"continued"
             if receipt_key:
@@ -22478,6 +22529,63 @@ class Broker:
             self._audit_answered = False
             broker_log("unanswered audit not run again: " + str(error)[:200])
 
+    def _issue_attempts(self, args):
+        """The app's work attempt exchange (docs/issue-reporting.md "Work attempts"): which of the tasks its attempts
+        name are open (they renew) and changed something, the tasks' begin/released/ended events, and delivery of
+        takeover notes to the tasks that lost an attempt."""
+        if set(args) - {"action", "tasks", "notes", "acked"}:
+            raise ValueError("issue_attempts takes tasks, notes and acked")
+        tasks, notes, acked = args.get("tasks") or [], args.get("notes") or [], args.get("acked") or []
+        if not all(isinstance(v, list) and len(v) <= 500 for v in (tasks, notes, acked)) \
+                or not all(isinstance(t, str) and 0 < len(t) <= 200 for t in tasks + acked):
+            raise ValueError("issue_attempts tasks and acked are lists of at most 500 names")
+        latest = {}
+        for item in self.work.values():
+            task = item.get("task_id")
+            if task and (task not in latest or item.get("created_at", 0) >= latest[task].get("created_at", 0)):
+                latest[task] = item
+        changed = False
+        for event_id in acked:
+            task, _, kind = event_id.rpartition(":")
+            item = latest.get(task)
+            if item is not None and kind in ("begin", "released", "ended") and kind not in (item.get("issue_events") or ()):
+                item["issue_events"] = [*(item.get("issue_events") or ()), kind]
+                changed = True
+        if changed:
+            self._save_work()
+        # noted: the attempts whose note was posted, or can never be (unknown task); the app sends the others again.
+        noted = []
+        for note in notes:
+            if not isinstance(note, dict) or not isinstance(note.get("text"), str):
+                continue
+            if not latest.get(note.get("task")):
+                noted.append(note.get("attempt"))
+                continue
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True,
+                                           "to_task": note["task"], "text": note["text"][:1000]})
+                noted.append(note.get("attempt"))
+            except Exception as error:  # noqa: BLE001 - the app sends it again next minute
+                broker_log("issue takeover note not posted: " + str(error)[:200])
+        answer = {}
+        for task in tasks:
+            item = latest.get(task)
+            if item is None:
+                continue
+            job = self.jobs.get(item.get("job_id") or "")
+            # A task whose session stopped renewing (its ownership row orphaned) or that was suspended is not alive:
+            # its attempts must lapse like any worker's that stopped.
+            try:
+                row = self.scheduler.store.get(item["key"]) if item.get("key") else None
+            except Exception:  # noqa: BLE001 - no row reads as before
+                row = None
+            alive = (item.get("status") == "open" and not self._suspended(item)
+                     and (row or {}).get("state") != "orphaned") or (job or {}).get("status") in ("queued", "running")
+            answer[task] = {"open": alive, "had_effect": task_had_effect(item, job)}
+        events = [event for item in latest.values()
+                  for event in issue_events(item, self.jobs.get(item.get("job_id") or ""))][:ISSUE_EVENTS_PER_ANSWER]
+        return {"tasks": answer, "events": events, "noted": [n for n in noted if isinstance(n, int)]}
+
     def audit_request(self, request, args, trusted, workspace):
         """Answer the app's audit watcher: pending launches, acknowledgements, verdicts and snapshots."""
         action = args.get("action")
@@ -22553,6 +22661,10 @@ class Broker:
                     "ended_chats": self.audit.ended_chats(),
                     "builder_notes": self._audit_builder_notes(owners),
                     "resolved_issues": self.audit.pending_resolutions()}
+        if action == "issue_attempts":
+            if not self.administrator(trusted):
+                raise PermissionError("Administrator build audit action required")
+            return self._issue_attempts(args)
         if action == "docs_issues":
             if set(args) != {"action", "issues"}:
                 raise ValueError("docs_issues takes issues")
@@ -24095,7 +24207,7 @@ class Broker:
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
                 if args.get("action") == "begin":
-                    extra -= {"purpose", "on", "alternative_of", "version"}  # purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
+                    extra -= {"purpose", "on", "alternative_of", "version", "issues"}  # issues: "Issue work attempts"; purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     # The Builds page sends a request_id with every control (#402), so a double press acts once.
                     extra -= {"task_key", "reason", "request_id"}
@@ -24367,7 +24479,11 @@ class Broker:
                         raise ValueError("begin on takes the task ID of an open task to stack on")
                     versions = (_live_preview_module().alternative(args.get("alternative_of"), args.get("version"))
                                 if args.get("alternative_of") is not None or args.get("version") is not None else None)
-                    if set(args) - {"purpose", "on", "alternative_of", "version"} not in (
+                    issues = args.get("issues")
+                    if issues is not None and (not isinstance(issues, list) or not 1 <= len(issues) <= 100 or any(
+                            not isinstance(n, int) or isinstance(n, bool) or n < 1 for n in issues)):
+                        raise ValueError("begin issues takes 1 to 100 issue tracker entry numbers")
+                    if set(args) - {"purpose", "on", "alternative_of", "version", "issues"} not in (
                             {"action", "task_id", "summary"},
                             {"action", "task_id", "summary", "mode"},
                             {"action", "task_id", "summary", "paths"},
@@ -24402,8 +24518,17 @@ class Broker:
                                   if item.get("workspace_path") and item["status"] == "open" else None)
                         holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=item["key"])
                                    if intended else {})
+                        named = task_issues(item)
                         if purpose and item["status"] == "open" and item.get("purpose") != purpose:
                             item["purpose"] = purpose
+                            self._save_work()
+                        if issues and item["status"] == "open" and item.get("issues") != issues:
+                            item["issues"] = sorted(set(item.get("issues") or ()) | set(issues))
+                            self._save_work()
+                        if set(task_issues(item)) - set(named) and "begin" in (item.get("issue_events") or ()):
+                            # New numbers: the begin event goes out again with all of them (a claim of one already held
+                            # by this task is skipped by the app).
+                            item["issue_events"] = [e for e in item["issue_events"] if e != "begin"]
                             self._save_work()
                         overlaps = self.overlap_brief(intended, item["key"], item) if intended else []
                         return {"task_id": task_id, "status": item["status"],
@@ -24419,6 +24544,7 @@ class Broker:
                     item = {"task_id": task_id, "user_id": trusted["user_id"],
                             "workspace": workspace, "summary": summary, "status": "open",
                             **({"purpose": purpose} if purpose else {}), **({"alternative": versions} if versions else {}),
+                            **({"issues": issues} if issues else {}),
                             "created_at": time.time(), "mode": mode, "key": key, "applies": {},
                             "provenance":{"origin":"operator"if trusted.get("local_caller")else"webagent",
                                 "session_id":None if trusted.get("local_caller")else workspace,
@@ -24914,7 +25040,7 @@ class Broker:
                                                         "job_id": job_id}
                     self._save(job)
                     self.jobs[job_id] = job
-                    item.pop("purpose", None)  # the purpose lives only while the task is open
+                    drop_purpose(item)
                     item.update(status="closed", inputs_sha256=current, job_id=job_id,
                                 finished_at=time.time())
                     self._save_work()
@@ -24939,7 +25065,7 @@ class Broker:
                 current, _ = context_digest(self.runner.snapshot())
                 if current != expected:
                     raise ValueError("stale work inputs")
-                item.pop("purpose", None)  # the purpose lives only while the task is open
+                drop_purpose(item)
                 item.update(status="closed", inputs_sha256=current, finished_at=time.time())
                 self._save_work()
                 job_id = self._auto_schedule(item, trusted, workspace)

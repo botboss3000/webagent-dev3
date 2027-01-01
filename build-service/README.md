@@ -5004,6 +5004,25 @@ change related code without knowing. The broker tells each side:
   task begun after the release is skipped (it started on the new source). Housekeeping's one `tasks_snapshot()` read
   serves every job of the pass. The wake has no 5-task limit: every overlapping open task gets its note.
 
+## Issue work attempts
+
+A task that names tracker entries claims them for as long as it is open and marks them fixed by its release
+(`docs/issue-reporting.md` "Work attempts"). It names them with `begin` `issues` (a list of entry numbers;
+`buildctl.py begin --issues 12,34`, `tools/broker-cycle.py begin --issues 12,34`, or the in-app `build_work` begin),
+or with "issue #12" / "issues #12, #13" / "issues=12,13" in its summary or purpose (request.txt). A bare number
+names nothing.
+
+The app's build audit poll asks `issue_attempts` (administrator only) once a minute with the tasks its attempts name,
+takeover notes for the tasks that lost one, and the events it applied (`acked`). The answer says per task whether it
+is alive (open, not suspended and its session still renewing its claims, or its release queued or running: the
+attempts renew) and whether it applied, queued or released
+anything (`had_effect`), and lists the events tasks begun since 2027-01-01 still owe (`task:begin` with the issues
+and session, `task:released` with the release commit, `task:ended` for an abandoned task), each until it is acked. A repeated begin that names new numbers sends `begin` again with all of them.
+Takeover notes go to the board like other broker notes; `noted` lists the attempts whose note was posted (or whose
+task is gone), and the app sends the others again. Issue numbers named only in the purpose are kept on the task
+when the purpose ends at finish or abandon. A failed release sends no event: its task is no longer
+open, so the attempts lapse by the lapse rules (to review, since it applied), and a reopen claims them again by hand.
+
 ## Open docs issues
 
 Advice only: it never holds, wakes or refuses anything (broker task `known-issues-broker`, 2026-12-31). When a docs page
