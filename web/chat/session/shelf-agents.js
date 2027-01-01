@@ -1,10 +1,13 @@
-// The session shelf's agent lists: the heading's list (choose whose sessions show, star, reorder) and
+// The session shelf's agent lists: the heading's list (tick whose sessions show, reorder) and
 // the + button's (start a session). Both follow the sidebar: starred agents in its order, the others
-// under Show more. A star or a new order made here is the sidebar's own (web/shell/agent-sidebar.js).
+// under Show hidden or Show more. A new order made here is the sidebar's own; the ticks are the shelf's
+// and change no star. Both are saved with the sidebar (web/shell/agent-sidebar.js).
 
 import { icon } from '../../components/icon/icon.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
-import { arrange, moveBy, moveTo, toggleStar } from '../../shell/agent-sidebar-state.js';
+import { arrange, isShown, moveBy, moveTo, toggleShown } from '../../shell/agent-sidebar-state.js';
+
+const ALL_VISIBLE = 'All Visible';
 
 /**
  * The agents a person can use, as the sidebar sorts them: `starred` and `rest`. `saved` is the
@@ -25,8 +28,17 @@ export function hiddenAgents(saved) {
   if (!saved) return [];
   const mine = saved.mine || [];
   const usable = saved.order.filter((id) => !mine.includes(id));
-  // With one agent there is nothing to choose: its sessions show, starred or not.
-  return usable.length <= 1 ? [...mine] : [...mine, ...usable.filter((id) => !saved.starred.includes(id))];
+  // With one agent there is nothing to choose: its sessions show, ticked or not.
+  return usable.length <= 1 ? [...mine] : [...mine, ...usable.filter((id) => !isShown(saved, id))];
+}
+
+/** What the heading's button says: the one agent whose sessions show, or how many of them do. */
+export function shownLabel({ usable, starred, rest }, saved, chosen) {
+  const shown = new Set(chosen === null ? usable.map((agent) => agent.id).filter((id) => !saved || isShown(saved, id)) : [chosen]);
+  if (!shown.size) return 'No Agents';
+  if (shown.size === 1) { const [id] = shown; return usable.find((agent) => agent.id === id)?.name || id; }
+  const ticked = rest.filter((agent) => shown.has(agent.id)).length;
+  return starred.every((agent) => shown.has(agent.id)) && (!ticked || ticked === rest.length) ? ALL_VISIBLE : 'Some Agents';
 }
 
 function control(className, label, glyph) {
@@ -50,7 +62,7 @@ function nameButton(agent, { role, hint, current, onPick }) {
   glyph.className = 'chat-shelf-agent-icon';
   glyph.setAttribute('aria-hidden', 'true');
   if (agent.id) glyph.append(agentAvatarElement(agent, 16));
-  else glyph.innerHTML = icon('star', 16);
+  else glyph.innerHTML = icon('list', 16);
   const text = document.createElement('span');
   text.className = 'chat-shelf-agent-text';
   text.append(Object.assign(document.createElement('span'), { className: 'chat-shelf-agent-name', textContent: agent.name || agent.id }));
@@ -60,15 +72,15 @@ function nameButton(agent, { role, hint, current, onPick }) {
   return button;
 }
 
-/** The Show more button and the agents behind it; `state.more` keeps it open across a redraw. */
-function showMore(rest, state, role, draw) {
+/** The button (`closed` is what it says while closed) and the agents behind it; `state.more` keeps it open across a redraw. */
+function showMore(rest, state, role, draw, closed = 'Show more') {
   if (!rest.length) return [];
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'chat-shelf-agent chat-shelf-agents-more';
   if (role) button.setAttribute('role', role);
   button.setAttribute('aria-expanded', String(state.more));
-  button.innerHTML = `<span class="chat-shelf-agent-icon" aria-hidden="true">${icon('chevron', 16)}</span><span class="chat-shelf-agent-name">${state.more ? 'Show less' : 'Show more'}</span>`;
+  button.innerHTML = `<span class="chat-shelf-agent-icon" aria-hidden="true">${icon('chevron', 16)}</span><span class="chat-shelf-agent-name">${state.more ? 'Show less' : closed}</span>`;
   button.addEventListener('click', () => { state.more = !state.more; draw(); });
   return [button];
 }
@@ -79,9 +91,9 @@ export function newSessionRows({ starred, rest }, { current, state, onPick, redr
   return [...starred.map(row), ...showMore(rest, state, 'menuitem', redraw), ...(state.more ? rest.map(row) : [])];
 }
 
-/** The heading's rows: Starred agents, then each agent with its handle and star. `stars` are the agents starred
-    now, which can differ from the rows they stand in until the list is opened again. */
-export function filterRows({ starred, rest }, { chosen, saved, stars, state, onPick, onChange, redraw }) {
+/** The heading's rows: All Visible, then each agent with its handle and its tick, the unstarred ones behind
+    Show hidden. `chosen` is the agent shown alone, `label` what the heading says. */
+export function filterRows({ starred, rest }, { chosen, label, saved, state, onPick, onChange, redraw }) {
   const shown = [...starred, ...(state.more ? rest : [])].map((agent) => agent.id);
   const row = (agent) => {
     const line = document.createElement('div');
@@ -100,17 +112,19 @@ export function filterRows({ starred, rest }, { chosen, saved, stars, state, onP
       const order = moveTo(saved().order, agent.id, target, after);
       if (order.join() !== saved().order.join()) onChange({ order });
     });
-    const starredNow = stars.has(agent.id);
-    const star = control('is-star', `${starredNow ? 'Unstar' : 'Star'} ${name}`, 'star');
-    star.setAttribute('aria-pressed', String(starredNow));
-    star.addEventListener('click', () => onChange({ starred: toggleStar(saved(), agent.id) }));
-    line.append(handle, nameButton(agent, { current: chosen === agent.id, onPick }), star);
+    const tick = control('is-tick', `Show ${name}'s sessions`, 'check');
+    tick.setAttribute('role', 'checkbox');
+    tick.setAttribute('aria-checked', String(isShown(saved(), agent.id)));
+    tick.addEventListener('click', () => onChange(toggleShown(saved(), agent.id)));
+    line.append(handle, nameButton(agent, { current: chosen === agent.id, onPick }));
+    // Nothing to tick where the sidebar was not read (the browser extension's panel): it could not be saved.
+    if (saved().loaded) line.append(tick);
     return line;
   };
   return [
-    nameButton({ id: null, name: 'Starred agents' }, { current: chosen === null, onPick }),
+    nameButton({ id: null, name: ALL_VISIBLE }, { current: label === ALL_VISIBLE, onPick }),
     ...starred.map(row),
-    ...showMore(rest, state, '', redraw),
+    ...showMore(rest, state, '', redraw, 'Show hidden'),
     ...(state.more ? rest.map(row) : []),
   ];
 }

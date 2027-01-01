@@ -37,7 +37,7 @@
   font-size: 16px;
 }
 
-/* The heading lists the starred agents, with a funnel, opening below. */
+/* The heading says whose sessions show, with a funnel, and opens the list of agents below. */
 .chat-shelf-filter {
   display: inline-flex;
   align-items: center;
@@ -76,14 +76,6 @@
   display: inline-flex;
   flex: none;
   color: var(--fg-3);
-}
-
-/* Two smaller lines while a changed star waits for the list to close. */
-.chat-shelf-filter.is-pending .chat-shelf-filter-label {
-  font-size: 12px;
-  line-height: 1.15;
-  text-align: left;
-  white-space: pre-line;
 }
 
 .chat-shelf-filter.is-filtered .chat-shelf-filter-icon {
@@ -167,6 +159,7 @@
   position: relative;
   overflow: hidden;
   border-radius: var(--ap-radius-inner, var(--r-md, 10px));
+  touch-action: pan-y;
 }
 
 .chat-shelf-swipe .chat-shelf-row {
@@ -174,7 +167,6 @@
   z-index: 1;
   transform: translateX(var(--swipe-x));
   transition: transform 0.22s ease-out;
-  touch-action: pan-y;
 }
 
 .chat-shelf-swipe-actions {
@@ -293,7 +285,7 @@
 .chat-shelf-agents-more .chat-shelf-agent-name { color: inherit; }
 .chat-shelf-agents-more[aria-expanded="true"] .chat-shelf-agent-icon { transform: rotate(90deg); }
 
-/* An agent in the heading's list: its handle, its name and its star. */
+/* An agent in the heading's list: its handle, its name and its tick. */
 .chat-shelf-agent-row {
   position: relative;
   display: flex;
@@ -319,8 +311,8 @@
 .chat-shelf-agent-control:hover,
 .chat-shelf-agent-control:focus-visible { background: var(--bg-tint); color: var(--fg-1); outline: none; }
 .chat-shelf-agent-control.is-handle { cursor: grab; touch-action: none; }
-.chat-shelf-agent-control.is-star[aria-pressed="true"] { color: var(--accent); }
-.chat-shelf-agent-control.is-star[aria-pressed="true"] svg { fill: currentColor; }
+.chat-shelf-agent-control.is-tick svg { box-sizing: border-box; width: 20px; height: 20px; padding: 2px; border: 2px solid currentColor; border-radius: 5px; color: inherit; stroke: transparent; stroke-width: 3; }
+.chat-shelf-agent-control.is-tick[aria-checked="true"] svg { border-color: var(--accent); background: var(--accent); stroke: var(--on-accent, #fff); }
 .chat-shelf-agent-row.is-dragging { z-index: 1; opacity: 0.8; background: var(--bg-tint); }
 .chat-shelf-agent-row.is-dragging .is-handle { cursor: grabbing; }
 .chat-shelf-agent-row.is-drop-before { box-shadow: 0 -2px 0 var(--accent); }

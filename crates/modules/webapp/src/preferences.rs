@@ -48,11 +48,11 @@ pub fn validate_pages(kind: Navigation, pages: &[String]) -> bool {
 fn default_preferences() -> Value {
     json!({"page_ids":["config"],"revision":0,"configured":false})
 }
-/// The caller's sidebar agent order, starred agents, starred-only filter and the agents they
-/// archived for themselves, in their own database.
+/// The caller's sidebar agent order, starred agents, starred-only filter, the agents they archived
+/// for themselves and the agents they ticked or unticked in the session shelf, in their own database.
 const SIDEBAR_KEY: &str = "user_agent_sidebar:v1";
 fn default_sidebar() -> Value {
-    json!({"order":[],"starred":[],"archived":[],"hide_unstarred":false,"revision":0,"configured":false})
+    json!({"order":[],"starred":[],"archived":[],"shelf_shown":[],"shelf_hidden":[],"hide_unstarred":false,"revision":0,"configured":false})
 }
 /// Agent id lists are bounded, unique and made of id characters only.
 pub fn validate_agent_ids(ids: &[String]) -> bool {
@@ -89,9 +89,12 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         pages: &[String],
         expected: u64,
     ) -> Result<Option<Value>> {
-        self.put_fenced(kind.key(), default_preferences(), expected, |revision| {
-            json!({"page_ids":pages,"revision":revision,"configured":true})
-        })
+        self.put_fenced(
+            kind.key(),
+            default_preferences(),
+            expected,
+            |_, revision| json!({"page_ids":pages,"revision":revision,"configured":true}),
+        )
         .await
     }
     pub async fn read_sidebar(&self) -> Result<Value> {
@@ -104,16 +107,23 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             .map(|v| v.unwrap_or_else(default_sidebar))
     }
     /// Saves the sidebar when `expected` is still the stored revision; `None` on a stale save.
+    /// `shelf` holds the agents ticked and unticked in the session shelf; `None` keeps the stored ones.
     pub async fn save_sidebar(
         &self,
         order: &[String],
         starred: &[String],
         archived: &[String],
+        shelf: (Option<&[String]>, Option<&[String]>),
         hide_unstarred: bool,
         expected: u64,
     ) -> Result<Option<Value>> {
-        self.put_fenced(SIDEBAR_KEY, default_sidebar(), expected, |revision| {
+        self.put_fenced(SIDEBAR_KEY, default_sidebar(), expected, |stored, revision| {
+            let ticks = |sent: Option<&[String]>, key: &str| match sent {
+                Some(ids) => json!(ids),
+                None => stored.get(key).cloned().unwrap_or_else(|| json!([])),
+            };
             json!({"order":order,"starred":starred,"archived":archived,"hide_unstarred":hide_unstarred,
+                "shelf_shown":ticks(shelf.0, "shelf_shown"),"shelf_hidden":ticks(shelf.1, "shelf_hidden"),
                 "revision":revision,"configured":true})
         })
         .await
@@ -123,7 +133,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         key: &str,
         default: Value,
         expected: u64,
-        next: impl FnOnce(u64) -> Value,
+        next: impl FnOnce(&Value, u64) -> Value,
     ) -> Result<Option<Value>> {
         let mut tx = self.pool.begin().await?;
         // Reserve the user-plane writer before reading the revision, including across processes.
@@ -144,7 +154,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         let revision = expected
             .checked_add(1)
             .ok_or_else(|| anyhow!("Preference revision exhausted"))?;
-        let saved = next(revision);
+        let saved = next(&current, revision);
         sqlx::query("UPDATE docs SET value=? WHERE key=?")
             .bind(self.codec.encode_user_record(&saved)?)
             .bind(key)

@@ -86,7 +86,7 @@ try {
       });
       window.openIt();
     }, light);
-    // The heading lists the agents: Starred agents first, then each starred agent.
+    // The heading lists the agents: All Visible first, then each starred agent.
     const filter = page.locator('.chat-shelf-filter');
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
     // The shelf is a shared slide-in shelf: it slides in from the right while its backdrop
@@ -205,8 +205,10 @@ try {
     }
     await filter.click();
     await page.waitForSelector('.popover .chat-shelf-agent');
-    assert.deepEqual(await page.locator('.popover .chat-shelf-agent-name').allInnerTexts(), ['Starred agents', 'WebAgent', 'Beta'], 'a new account has every agent starred');
-    assert.equal(await page.locator('.popover .chat-shelf-agent[aria-current="true"]').innerText(), 'Starred agents', 'Starred agents is the default');
+    assert.deepEqual(await page.locator('.popover .chat-shelf-agent-name').allInnerTexts(), ['All Visible', 'WebAgent', 'Beta'], 'without saved stars every agent shows');
+    assert.equal(await page.locator('.popover .chat-shelf-agent[aria-current="true"]').innerText(), 'All Visible', 'All Visible is the default');
+    assert.equal(await filter.innerText(), 'All Visible');
+    assert.equal(await page.locator('.popover [role="checkbox"]').count(), 0, 'no ticks where they could not be saved');
     // The filter's agent rows carry the same stored placeholder.
     assert.equal(await page.locator('.popover .chat-shelf-agent[data-agent="agent-b"] .agent-placeholder-avatar').innerText(), 'B');
     assert.equal(await page.locator('.popover .chat-shelf-agent[data-agent="agent-b"] .agent-placeholder-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
@@ -217,13 +219,13 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 1);
     assert.match(await page.locator('.chat-shelf-row').innerText(), /Beta session/);
     assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), true, 'the heading shows an applied filter');
-    // Returning to Starred agents restores their sessions.
+    // Returning to All Visible restores their sessions.
     await filter.click();
     await page.waitForSelector('.popover .chat-shelf-agent');
-    await page.locator('.popover .chat-shelf-agent', { hasText: 'Starred agents' }).click();
+    await page.locator('.popover .chat-shelf-agent', { hasText: 'All Visible' }).click();
     await page.waitForSelector('.popover', { state: 'detached' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
-    assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), false, 'Starred agents clears the filter mark');
+    assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), false, 'All Visible clears the filter mark');
     const newButton = () => page.getByRole('button', { name: 'New session', exact: true });
     await newButton().click();
     await page.waitForSelector('.popover .chat-shelf-agent');

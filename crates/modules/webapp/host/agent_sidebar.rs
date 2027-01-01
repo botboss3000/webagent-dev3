@@ -1,5 +1,5 @@
-//! The caller's sidebar agent order, starred agents, starred-only filter and personally archived
-//! agents, in their own database.
+//! The caller's sidebar agent order, starred agents, starred-only filter, personally archived
+//! agents and the session shelf's ticks, in their own database.
 use super::*;
 use axum::Extension;
 use webagent_webapp::preferences::validate_agent_ids;
@@ -10,6 +10,11 @@ pub struct Update {
     starred: Vec<String>,
     #[serde(default)]
     archived: Vec<String>,
+    /// Agents ticked and unticked in the session shelf; left out, the stored ones stay.
+    #[serde(default)]
+    shelf_shown: Option<Vec<String>>,
+    #[serde(default)]
+    shelf_hidden: Option<Vec<String>>,
     hide_unstarred: bool,
     expected_revision: u64,
 }
@@ -30,6 +35,10 @@ pub async fn save(
     if !validate_agent_ids(&input.order)
         || !validate_agent_ids(&input.starred)
         || !validate_agent_ids(&input.archived)
+        || ![&input.shelf_shown, &input.shelf_hidden]
+            .into_iter()
+            .flatten()
+            .all(|ids| validate_agent_ids(ids))
     {
         return Err(bad("Invalid agent sidebar order or stars"));
     }
@@ -41,6 +50,7 @@ pub async fn save(
             &input.order,
             &input.starred,
             &input.archived,
+            (input.shelf_shown.as_deref(), input.shelf_hidden.as_deref()),
             input.hide_unstarred,
             input.expected_revision,
         )
@@ -56,6 +66,8 @@ mod tests {
             order: order.iter().map(|s| s.to_string()).collect(),
             starred: starred.iter().map(|s| s.to_string()).collect(),
             archived: vec!["b".to_string()],
+            shelf_shown: None,
+            shelf_hidden: None,
             hide_unstarred: true,
             expected_revision: expected,
         })
@@ -88,6 +100,31 @@ mod tests {
         assert_eq!(again["hide_unstarred"], true);
         assert_eq!(again["archived"], json!(["b"]));
         assert_eq!(fresh["archived"], json!([]));
+        // The shelf's ticks are saved, and a save without them leaves them alone.
+        let mut ticks = update(&["b", "a"], &["a"], 1);
+        ticks.shelf_shown = Some(vec!["b".to_string()]);
+        ticks.shelf_hidden = Some(vec!["a".to_string()]);
+        assert_eq!(fresh["shelf_hidden"], json!([]));
+        save(State(app.clone()), Extension(admin.clone()), ticks)
+            .await
+            .unwrap();
+        let kept = save(
+            State(app.clone()),
+            Extension(admin.clone()),
+            update(&["b", "a"], &["a"], 2),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(kept["shelf_shown"], json!(["b"]));
+        assert_eq!(kept["shelf_hidden"], json!(["a"]));
+        let mut bad_ticks = update(&["a"], &[], 3);
+        bad_ticks.shelf_shown = Some(vec!["a/b".to_string()]);
+        assert!(
+            save(State(app.clone()), Extension(admin.clone()), bad_ticks)
+                .await
+                .is_err()
+        );
         // A stale revision, duplicate ids and bad characters are all refused.
         assert!(save(
             State(app.clone()),
@@ -99,14 +136,14 @@ mod tests {
         assert!(save(
             State(app.clone()),
             Extension(admin.clone()),
-            update(&["a", "a"], &[], 1)
+            update(&["a", "a"], &[], 3)
         )
         .await
         .is_err());
         assert!(save(
             State(app.clone()),
             Extension(admin.clone()),
-            update(&["a/b"], &[], 1)
+            update(&["a/b"], &[], 3)
         )
         .await
         .is_err());

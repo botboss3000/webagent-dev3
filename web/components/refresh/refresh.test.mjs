@@ -62,6 +62,20 @@ test('an armed pull owns the move: it is cancelled and hidden from page scripts'
   assert.equal(armed.stopped, true);
 });
 
+test('a swipe flatter than 45 degrees is left to the page; a steeper one is a pull to its end', () => {
+  const at = (x, y) => { const event = touch(y); event.touches[0].clientX = x; return event; };
+  const drag = (...points) => points.map(([x, y], index) => {
+    const event = at(x, y);
+    listeners[index ? 'window:touchmove' : 'touchstart'](event);
+    return !!event.stopped;
+  }).slice(1);
+  assert.deepEqual(drag([5, 10], [25, 20], [60, 90]), [false, false]);
+  assert.equal(indicator.hidden, true);
+  listeners.touchend();
+  assert.deepEqual(drag([5, 10], [15, 30], [90, 60]), [true, true]);
+  listeners.touchcancel();
+});
+
 test('the hint names the stage: pull, release to refresh, hard refresh', () => {
   assert.equal(pull(10, 200).hint, 'PULL TO REFRESH');
   assert.equal(pull(10, 500).hint, 'RELEASE TO REFRESH');

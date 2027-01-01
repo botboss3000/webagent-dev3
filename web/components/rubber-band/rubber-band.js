@@ -15,7 +15,7 @@ const DEFAULTS = {
   edge: { linear_px: 0, resistance_px: 60 },
   overswipe: { enabled: true, linear_px: 0, resistance_px: 40 },
   wheel_settle_ms: 100,
-  edge_swipe: { start_zone_px: 36, distance_px: 56, lock_px: 10, horizontal_ratio: 0.7, reverse_px: 8 },
+  edge_swipe: { start_zone_px: 36, distance_px: 56, lock_px: 10, horizontal_ratio: 1, reverse_px: 8 },
 };
 
 let settings = DEFAULTS;
@@ -195,6 +195,8 @@ export function overscroll(scroller, { axis = 'y', target = scroller, confine = 
   };
   const onTouchMove = (event) => {
     if (!touching || busy()) return;
+    // Claimed by someone else, as a swipe from the screen's edge is: not ours until the next touch.
+    if (event.defaultPrevented) { onTouchEnd(); return; }
     const touch = event.touches[0];
     if (!touch) return;
     const now = x ? touch.clientX : touch.clientY;

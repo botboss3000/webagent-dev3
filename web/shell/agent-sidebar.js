@@ -1,14 +1,14 @@
 // The sidebar's agent rows: the agent link and a new-chat button, plus a drag handle and star
 // while editing, and the archived agents. Order, stars and the agents the caller archived for
 // themselves (`mine`, saved as `archived`) are saved per user. The session shelf's agent list shows
-// and changes the same order and stars (agentSidebar, changeAgentSidebar); every change says
+// and changes the same order, and keeps its own ticks here (agentSidebar, changeAgentSidebar); every change says
 // `v3:agent-sidebar-changed` on window.
 import { api } from './api.js';
 import { icon } from '../components/icon/icon.js';
 import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
 import { wireAgentMenu } from './agent-menu.js';
 
-let sidebar = { order: [], starred: [], mine: [], hide_unstarred: false, revision: 0, loaded: false };
+let sidebar = { order: [], starred: [], mine: [], shelf_shown: [], shelf_hidden: [], hide_unstarred: false, revision: 0, loaded: false };
 let archived = [];
 // Agents the safety check stopped, for their owner and administrators; their names are closed too.
 let stopped = [];
@@ -22,10 +22,10 @@ let applyChange = null;
 
 const tellChanged = () => window.dispatchEvent(new Event('v3:agent-sidebar-changed'));
 
-/** The saved order and stars and the agents archived for the caller only (`mine`); `loaded` false while unread. */
+/** The saved order, stars and shelf ticks and the agents archived for the caller only (`mine`); `loaded` false while unread. */
 export const agentSidebar = () => sidebar;
 
-/** Applies and saves `{ order }` or `{ starred }`, as the sidebar's own handle and star do. */
+/** Applies and saves `{ order }`, as the sidebar's own handle does, or the shelf's ticks `{ shelf_shown, shelf_hidden }`. */
 export function changeAgentSidebar(change) {
   applyChange?.(change);
 }
@@ -39,7 +39,7 @@ export async function loadAgentSidebar(agents, colorOf) {
     api('/models/agents?archived=true').catch(() => null),
   ]);
   const mine = Array.isArray(saved?.archived) ? saved.archived.filter((id) => typeof id === 'string') : [];
-  sidebar = { ...arrange(agents, saved || {}), mine, revision: saved?.revision ?? 0, loaded: Boolean(saved) };
+  sidebar = { ...arrange(agents, saved || {}), mine, shelf_shown: saved?.shelf_shown || [], shelf_hidden: saved?.shelf_hidden || [], revision: saved?.revision ?? 0, loaded: Boolean(saved) };
   const active = new Set(agents.map((agent) => agent.id));
   const list = Array.isArray(rest) ? rest : rest?.agents || [];
   stopped = (rest?.stopped || []).map((agent) => ({ id: String(agent.id), name: `${agent.name || agent.id} (stopped)` }));
@@ -109,7 +109,7 @@ async function save() {
   if (!sidebar.loaded) return;
   try {
     const body = await api('/user/agent-sidebar', 'PUT', {
-      order: sidebar.order, starred: sidebar.starred, archived: sidebar.mine, hide_unstarred: sidebar.hide_unstarred, expected_revision: sidebar.revision,
+      order: sidebar.order, starred: sidebar.starred, archived: sidebar.mine, shelf_shown: sidebar.shelf_shown, shelf_hidden: sidebar.shelf_hidden, hide_unstarred: sidebar.hide_unstarred, expected_revision: sidebar.revision,
     });
     sidebar.revision = typeof body.revision === 'number' ? body.revision : sidebar.revision + 1;
   } catch (error) {

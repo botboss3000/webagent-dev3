@@ -1,7 +1,8 @@
 import { isBuiltIn } from './built-in-agents.js';
 
 // Sidebar agent order and stars: pure rules shared by the shell and its tests.
-// Saved per user at /api/v3/user/agent-sidebar as {order, starred, hide_unstarred}.
+// Saved per user at /api/v3/user/agent-sidebar as {order, starred, hide_unstarred} and, for the session
+// shelf, the agents ticked and unticked there {shelf_shown, shelf_hidden}.
 
 // Merge the caller's active agents with the saved order and stars. Agents the saved order does
 // not know (new ones, or every agent before the first save) go to the bottom, starred.
@@ -65,4 +66,18 @@ export function toggleStar({ order, starred }, id) {
   const set = new Set(starred);
   if (set.has(id)) set.delete(id); else set.add(id);
   return order.filter((item) => set.has(item));
+}
+
+/** Whether the session shelf shows an agent's sessions: as ticked there, and until then when it is starred
+ *  (an agent the saved order does not know counts as starred, as in arrange). */
+export function isShown({ order = [], starred = [], shelf_shown = [], shelf_hidden = [] }, id) {
+  return shelf_shown.includes(id) || ((starred.includes(id) || !order.includes(id)) && !shelf_hidden.includes(id));
+}
+
+/** The shelf's ticks with one agent's changed; the star stays as it is. Agents no longer listed are dropped. */
+export function toggleShown(saved, id) {
+  const others = (ids = []) => ids.filter((other) => other !== id && saved.order.includes(other));
+  const [shown, hidden] = [others(saved.shelf_shown), others(saved.shelf_hidden)];
+  (isShown(saved, id) ? hidden : shown).push(id);
+  return { shelf_shown: shown, shelf_hidden: hidden };
 }

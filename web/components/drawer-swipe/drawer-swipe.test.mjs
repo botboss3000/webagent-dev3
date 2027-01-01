@@ -78,6 +78,27 @@ test('bottom edge: a swipe up opens and follows the finger; turning back closes'
   assert.equal(sheet.state.opened, 2);
 });
 
+test('flatter than 45 degrees moves only the drawer, however the finger turns; steeper moves none', () => {
+  const left = drawerOn('left', 280);
+  const claimed = [];
+  const at = (x, y) => ({ ...touchAt(x, y), preventDefault() { claimed.push([x, y]); } });
+  listeners.touchstart(at(5, 300));
+  listeners.touchmove(at(45, 335));
+  assert.equal(left.state.opened, 1);
+  // Then straight down: still claimed, so the page does not scroll.
+  for (let y = 360; y < 600; y += 40) listeners.touchmove(at(60, y));
+  assert.equal(claimed.length, 7);
+  listeners.touchend({ touches: [] });
+  left.state.open = false;
+  claimed.length = 0;
+  listeners.touchstart(at(5, 300));
+  for (const [x, y] of [[40, 340], [120, 345], [200, 350]]) listeners.touchmove(at(x, y));
+  listeners.touchend({ touches: [] });
+  assert.equal(left.state.opened, 1);
+  assert.deepEqual(claimed, [], 'a steeper swipe is left to scroll to its end');
+  left.state.enabled = false;
+});
+
 test('left edge still opens sideways, and a corner start goes the way the finger travels', () => {
   const left = drawerOn('left', 280);
   const sheet = drawerOn('bottom', 400);

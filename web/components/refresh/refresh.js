@@ -7,6 +7,7 @@ import { purgeAllBrowserData } from './browser-data-reset.js';
 
 const PULL_NORMAL_AT = 0.5; // share of the viewport height that arms a refresh
 const PULL_HARD_AT = 0.85; // share that arms the hard refresh
+const LOCK_PX = 10; // travel after which a pull is told from a sideways swipe
 const DASH = 98; // arc length of the indicator path
 
 /* Hard refresh: wipe the origin's browser data, then reload past the cache. The
@@ -49,7 +50,9 @@ export function installPullToRefresh({ startZone = 40 } = {}) {
   if (!indicator || !soft || !hard || !hint) return () => {};
 
   let dragging = false;
+  let startX = 0;
   let startY = 0;
+  let pulling = false; // the first LOCK_PX went down, not sideways
   let stage = 0;
   // Scroll positions held still while the pull is armed: every scroller the touch
   // could move (the target's scrollable ancestors and the page itself).
@@ -93,7 +96,9 @@ export function installPullToRefresh({ startZone = 40 } = {}) {
     if (touch.clientY < 0 || touch.clientY > startZone || window.scrollY > 5) return;
     dragging = true;
     freezeScrollers(event.target);
+    startX = touch.clientX;
     startY = touch.clientY;
+    pulling = false;
     stage = 0;
     indicator.hidden = false;
     indicator.style.height = '0px';
@@ -118,6 +123,16 @@ export function installPullToRefresh({ startZone = 40 } = {}) {
       hide();
       dragging = false;
       return;
+    }
+    // Flatter than 45 degrees it is a swipe from the screen's edge (drawer-swipe), not a pull.
+    const across = Math.abs(event.touches[0].clientX - startX);
+    if (!pulling && Math.max(across, raw) >= LOCK_PX) {
+      if (across >= raw) {
+        hide();
+        dragging = false;
+        return;
+      }
+      pulling = true;
     }
     const height = window.innerHeight;
     const normal = height * PULL_NORMAL_AT;

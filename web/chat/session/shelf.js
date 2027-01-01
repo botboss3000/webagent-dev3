@@ -1,7 +1,8 @@
 // Session shelf: slides in from the right when the header's session title is pressed and lists
 // the sessions with the same two-line rows as the old session dropdown
-// (web/chat/controls/session-dropdown/row.js). It shows the sessions of the sidebar's starred
-// agents; its heading lists those agents to show one alone, star or reorder them (shelf-agents.js).
+// (web/chat/controls/session-dropdown/row.js). It shows the sessions of the agents ticked
+// in its heading's list, the sidebar's starred ones until a tick is changed; the list also shows one
+// agent alone and reorders them (shelf-agents.js).
 // Choosing a row, or New session, hands the session to `select` and closes the shelf. New session
 // first lists the agents this account can start a session with; the chosen agent starts the
 // session through `startAgent`. With one usable agent there is no heading list and New session
@@ -22,7 +23,7 @@
 
 import { api } from '../../shell/api.js';
 import { ALL_GROUPS, MOST_ROWS, PAGE_SIZE, keepGroups, keptGroups, readGroups } from './shelf-pages.js';
-import { filterRows, hiddenAgents, newSessionRows, sortAgents } from './shelf-agents.js';
+import { filterRows, hiddenAgents, newSessionRows, shownLabel, sortAgents } from './shelf-agents.js';
 import { watchPlaces } from './row-motion.js';
 import { createButton } from '../../components/button/button.js';
 import { createExpandingComposer } from '../../components/expanding-composer/expanding-composer.js';
@@ -57,7 +58,7 @@ let open = null;
 const disarmers = new WeakMap();
 // The agent roster the shelf last loaded, so rows drawn from a kept page get their avatars at once.
 let lastRoster = null;
-// The app's sidebar state (web/shell/agent-sidebar.js): the order and stars the shelf follows.
+// The app's sidebar state (web/shell/agent-sidebar.js): the order, stars and ticks the shelf follows.
 // Only loaded where the account's agents are listed, never in a website's chat.
 let sidebar = null;
 let sidebarLoad = null;
@@ -139,7 +140,7 @@ export function closeShelf() {
 /**
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
  * row; `trigger` is the header control, which gets focus back on close. With `agents`, the shelf
- * lists the starred agents' sessions, its heading narrows them to one agent, and New session lists
+ * lists the ticked agents' sessions, its heading chooses them, and New session lists
  * the account's agents; `startAgent(agentId, item)` opens the chosen one's session on that agent's
  * surface. Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts
  * for that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
@@ -150,7 +151,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   if (open) return;
   addShelfStyles();
   const supportsFilter = typeof agents === 'function';
-  // null lists the starred agents' sessions; an agent id shows that agent alone. A single-agent
+  // null lists the ticked agents' sessions; an agent id shows that agent alone. A single-agent
   // host keeps showing only its own sessions.
   let agentFilter = supportsFilter ? null : agentId;
   let agentChoices = null;
@@ -177,11 +178,9 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }
   // The agents as the sidebar sorts them, from the roster read last until this one's arrives.
   const sorted = () => sortAgents(agentChoices || lastRoster || [], savedAgents());
-  // The stars as they were when the heading's list opened: its rows keep their places until it closes.
-  let keptStars = null;
-  const starsChanged = () => keptStars !== null && [...keptStars].sort().join() !== sorted().starred.map((agent) => agent.id).sort().join();
+  const labelNow = () => shownLabel(sorted(), savedAgents(), agentFilter);
   const severalAgents = () => supportsFilter && sorted().usable.length > 1;
-  // Whose sessions are read: one agent's, or everybody's but the unstarred agents'.
+  // Whose sessions are read: one agent's, or everybody's but the unticked agents'.
   const scopeNow = () => (agentFilter === null ? { without: hiddenAgents(savedAgents()) } : { agent: agentFilter });
   const backdrop = document.createElement('div');
   backdrop.className = 'chat-shelf-backdrop';
@@ -205,12 +204,9 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   /** Names whose sessions show; one usable agent leaves nothing to choose, so the name is plain text. */
   function syncHead() {
     const several = severalAgents();
-    // A changed star moves nothing until the list closes, which the button says meanwhile.
-    const pending = starsChanged();
-    filterButton.classList.toggle('is-pending', pending);
-    filterButton.querySelector('.chat-shelf-filter-label').textContent = pending ? 'Reopen to\nupdate'
-      : agentFilter === null ? 'Agents' : sorted().usable.find((agent) => agent.id === agentFilter)?.name || agentFilter;
-    filterButton.classList.toggle('is-filtered', agentFilter !== null);
+    const label = labelNow();
+    filterButton.querySelector('.chat-shelf-filter-label').textContent = label;
+    filterButton.classList.toggle('is-filtered', label !== 'All Visible');
     if (several && !filterButton.isConnected) title.replaceChildren(filterButton);
     else if (!several) title.textContent = 'Sessions';
   }
@@ -424,10 +420,12 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     return done.catch((error) => { showError(error); throw error; });
   }
   list.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'touch') endSwipe();
+    // A new press is no longer the release of the last swipe.
+    swipeEndedAt = 0;
     if (event.pointerType !== 'touch') return;
-    endSwipe();
     const wrap = event.target.closest('.chat-shelf-swipe');
-    if (!wrap || !widthOf(wrap) || wrap.classList.contains('is-renaming') || event.target.closest('.chat-shelf-swipe-actions, .chat-shelf-marks')) return;
+    if (!wrap || !widthOf(wrap) || wrap.classList.contains('is-renaming') || event.target.closest('.chat-shelf-marks')) return;
     const base = wrap.dataset.swipeRow === 'open' ? -widthOf(wrap) : 0;
     swipe = { wrap, id: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, base, x: base, dir: 0, locked: false, section: wrap.dataset.sectionSwipe === '1', over: 0 };
   }, { passive: true });
@@ -437,8 +435,8 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const dy = event.clientY - swipe.startY;
     if (!swipe.locked) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_LOCK_PX) return;
-      // Up-down is a scroll; a rightward swipe on a closed row is left to close the shelf.
-      if (Math.abs(dx) < Math.abs(dy) * 1.2 || (dx > 0 && swipe.base === 0)) { swipe = null; return; }
+      // Steeper than 45 degrees is a scroll; a rightward swipe on a closed row is left to close the shelf.
+      if (Math.abs(dx) < Math.abs(dy) || (dx > 0 && swipe.base === 0)) { swipe = null; return; }
       swipe.locked = true;
       swipe.wrap.classList.add('is-dragging');
       try { swipe.wrap.setPointerCapture(event.pointerId); } catch { /* the drag still follows */ }
@@ -483,31 +481,46 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
         return;
       }
     }
-    // Settles the way the finger was last moving; holding still keeps the nearer end.
-    const opening = dir ? dir < 0 : x < -widthOf(wrap) / 2;
+    // Past the buttons it springs back to them. Short of them it settles the way the finger was last
+    // moving; holding still keeps the nearer end.
+    const opening = x <= -widthOf(wrap) || (dir ? dir < 0 : x < -widthOf(wrap) / 2);
     if (opening) openSwipe(wrap); else closeSwipe(wrap);
     drawPending();
   };
   list.addEventListener('pointerup', endSwipe, { passive: true });
   list.addEventListener('pointercancel', endSwipe, { passive: true });
   // The touchpad's sideways swipe: the row follows the fingers and settles once they rest. It keeps
-  // its row until then, whatever the pointer is over; an up-down move scrolls the list.
-  let sideways = 0;
+  // its row until then, whatever the pointer is over. The first SWIPE_LOCK_PX tell whether it is a
+  // swipe or, steeper than 45 degrees, a scroll; it stays that until the fingers rest.
+  let wheelAxis = '';
+  let wheelX = 0;
+  let wheelY = 0;
+  const endWheel = () => { wheelAxis = ''; wheelX = 0; wheelY = 0; endSwipe(); };
   list.addEventListener('wheel', (event) => {
     if (event.ctrlKey || (swipe && !swipe.wheel)) return;
-    const dx = -event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1);
-    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.2) { sideways = 0; endSwipe(); return; }
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1;
+    let dx = -event.deltaX * unit;
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(endWheel, WHEEL_END_MS);
+    // A whole notch of a mouse wheel is a scroll from its first step, left to the browser to animate.
+    if (!wheelAxis && !wheelX && !wheelY && Math.abs(event.deltaY * unit) >= SWIPE_LOCK_PX && Math.abs(event.deltaY) >= Math.abs(event.deltaX)) wheelAxis = 'y';
+    if (wheelAxis === 'y') return;
     // Also where no row moves: the browser would go back or forward a page.
     event.preventDefault();
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => { sideways = 0; endSwipe(); }, WHEEL_END_MS);
+    if (!wheelAxis) {
+      wheelX += dx;
+      wheelY += event.deltaY * unit;
+      if (Math.max(Math.abs(wheelX), Math.abs(wheelY)) < SWIPE_LOCK_PX) return;
+      wheelAxis = Math.abs(wheelX) > Math.abs(wheelY) ? 'x' : 'y';
+      if (wheelAxis === 'y') { list.scrollTop += wheelY; return; }
+      dx = wheelX;
+    }
     if (!swipe) {
       const wrap = event.target.closest('.chat-shelf-swipe');
       if (!wrap || !widthOf(wrap) || wrap.classList.contains('is-renaming')) return;
-      sideways += dx;
       const base = wrap.dataset.swipeRow === 'open' ? -widthOf(wrap) : 0;
-      if (Math.abs(sideways) < SWIPE_LOCK_PX || (sideways > 0 && base === 0)) return;
-      swipe = { wrap, x: base, dir: Math.sign(sideways), turned: 0, locked: true, wheel: true };
+      if (dx > 0 && base === 0) return;
+      swipe = { wrap, x: base, dir: Math.sign(dx), turned: 0, locked: true, wheel: true };
       wrap.classList.add('is-dragging');
     }
     // A small step back is the fingers' own wobble, not a change of mind.
@@ -518,11 +531,15 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   }, { passive: false });
 
   const choose = (item) => { done(); select(item); };
+  // The release that ends a swipe is not a tap on the row or on the button it began on.
   list.addEventListener('click', (event) => {
-    // The release that ends a swipe is not a tap on the row; the action buttons, the hover mark
-    // stack and the rename composer handle their own presses.
-    if (Date.now() - swipeEndedAt < 400) return;
-    if (event.target.closest('.chat-shelf-swipe-actions, .chat-shelf-marks, .chat-shelf-rename')) return;
+    if (!event.isTrusted || Date.now() - swipeEndedAt >= 400) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true });
+  list.addEventListener('click', (event) => {
+    // The action buttons, the hover mark stack, the rename composer and the headings handle their own presses.
+    if (event.target.closest('.chat-shelf-section-head, .chat-shelf-swipe-actions, .chat-shelf-marks, .chat-shelf-rename')) return;
     const row = event.target.closest('.chat-shelf-row');
     const wrap = row?.closest('.chat-shelf-swipe');
     // A tap on an open row closes just that row; any other tap while rows show their buttons
@@ -561,7 +578,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   function fill(menu, rows) {
     const focused = menu.contains(document.activeElement) ? document.activeElement : null;
     const line = focused?.closest('[data-agent-row]')?.dataset.agentRow;
-    const part = ['is-handle', 'is-star', 'chat-shelf-agent'].find((name) => focused?.classList.contains(name));
+    const part = ['is-handle', 'is-tick', 'chat-shelf-agent'].find((name) => focused?.classList.contains(name));
     const more = focused?.classList.contains('chat-shelf-agents-more');
     menu.replaceChildren(...rows);
     if (!focused) return;
@@ -581,15 +598,20 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   };
   const drawFilter = () => {
     if (!filterMenuBox) return;
-    const saved = savedAgents();
-    const now = sorted();
-    if (saved && (agentChoices || lastRoster)) keptStars ??= now.starred.map((agent) => agent.id);
-    const rows = keptStars ? sortAgents(agentChoices || lastRoster || [], { ...saved, starred: keptStars }) : now;
-    fill(filterMenuBox, filterRows(rows, {
-      chosen: agentFilter, stars: new Set(now.starred.map((agent) => agent.id)), saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
-      onChange: (change) => sidebar?.changeAgentSidebar(change),
+    const agents = sorted();
+    if (!agents.starred.length) filterState.more = true;
+    fill(filterMenuBox, filterRows(agents, {
+      chosen: agentFilter, label: labelNow(), saved: () => savedAgents() || { order: [], starred: [] }, state: filterState, redraw: drawFilter,
+      onChange: (change) => {
+        // A tick answers for all agents again, not for the one shown alone.
+        if (!change.order) agentFilter = null;
+        sidebar?.changeAgentSidebar(change);
+      },
       onPick: (id) => {
-        agentFilter = id;
+        // The name of the agent shown alone goes back to the ticked ones.
+        agentFilter = id === agentFilter ? null : id;
+        const saved = savedAgents();
+        if (id === null && (saved?.shelf_shown?.length || saved?.shelf_hidden?.length)) sidebar.changeAgentSidebar({ shelf_shown: [], shelf_hidden: [] });
         filterMenu?.close();
       },
     }));
@@ -643,21 +665,19 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     }, drawFilter);
   }
   let hidden = '';
-  /** The heading's list closed: the heading and the rows take the stars and the agent chosen in it. */
+  /** The heading's list closed: the heading and the rows take the agent chosen in it. */
   function showChoice() {
-    keptStars = null;
     if (open !== done) return;
     syncHead();
     if (hidden !== JSON.stringify(scopeNow())) void load();
   }
-  // A star or a new order, made here or in the sidebar, shows in both.
+  // A tick, or a star or new order made in the sidebar, shows at once.
   window.addEventListener('v3:agent-sidebar-changed', () => {
     if (!supportsFilter) return;
     syncHead();
     drawFilter();
     drawPicker();
-    // While the heading's list is open its choices wait for it to close.
-    if (!filterMenu && agentFilter === null && hidden !== JSON.stringify(scopeNow())) void load();
+    if (agentFilter === null && hidden !== JSON.stringify(scopeNow())) void load();
   }, { signal: rosterEvents.signal });
 
   // A new or changed agent joins an open shelf's filter and New session picker at once,
@@ -953,7 +973,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       syncOpenWraps();
       status.textContent = !Object.keys(groups).length ? 'Loading sessions…'
         : agentFilter !== null ? 'No sessions for this agent yet.'
-          : severalAgents() && !sorted().starred.length ? 'No agent is starred. Open the list above and choose Show more to star one.'
+          : severalAgents() && labelNow() === 'No Agents' ? 'No agent is ticked. Open the list above to choose whose sessions show.'
             : mode === 'list' && (groups.settled?.count || groups.archived?.count) ? 'No active sessions. Settled and archived ones are in the section view.'
               : 'No sessions yet.';
       return;
