@@ -538,6 +538,68 @@ class CarriedHolderTests(unittest.TestCase):
         # A carried holder whose own install has left the lineage counts for every file (unknown is kept).
         self.assertEqual(lifecycle.stale_tree(x, release, lineage=lineage[1:], tasks=tasks), ["host.py", "scheduler.py"])
 
+    def test_a_correction_never_waits_behind_its_own_earlier_install(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        old, new = b"one\ntwo\nthree\nfour\nfive\n", b"one\ntwo\nthree\nfour\nfive\nfrom B\n"
+        a = task_tree(root / ("a" * 64), {"host.py": old}, {"host.py": b"one\nfirst try\ntwo\nthree\nfour\nfive\n"})
+        b = task_tree(root / ("b" * 64), {"host.py": old}, {"host.py": new})
+        install_root, release = root / "install", root / "release"
+        (install_root / "releases").mkdir(parents=True)
+        lifecycle.record_lineage(install_root, a, "r1", previous="r0")
+        # B's install went over A's uncommitted one; B then committed and closed, A corrects the line it changed.
+        release.mkdir()
+        (release / "host.py").write_bytes(b"one\nfirst try\ntwo\nthree\nfour\nfive\nfrom B\n")
+        lifecycle.record_lineage(install_root, b, "r2", [{"file": "host.py", "tree": a.name, "merged": True}], release, [a.name], "r1")
+        lineage = lifecycle.read_lineage(install_root)
+        tasks = {a.name: ("task-a", "open"), b.name: ("task-b", "closed")}
+        history = lambda name: [lifecycle.git_blob(new), lifecycle.git_blob(old)]
+        def holders(tree, tasks=tasks, lineage=lineage):
+            report = {}
+            lifecycle.stale_tree(tree, release, history, lineage, tasks, report)
+            return [h["tree"] for h in report.get("holders", {}).values()]
+        # Still on the older commit: replacing would drop B's committed line, so it is refused, never waited for.
+        (a / "v3/build-service/host.py").write_bytes(b"one\nsecond try\ntwo\nthree\nfour\nfive\n")
+        self.assertEqual(holders(a), [a.name])
+        value = {"install_root": str(install_root), "state_root": str(root / "state")}
+        found = [{"file": "host.py", "tree": a.name, "task_id": "task-a", "status": "open"}]
+        with patch.object(lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True)), \
+                patch.object(lifecycle, "steward_spool") as told, self.assertRaisesRegex(lifecycle.StackBase, "apply again to rebase"):
+            lifecycle.stack(value, a, release, found)
+        told.assert_called_once()
+        # Rebased onto B's commit, the correction replaces its own first version.
+        shutil.rmtree(a)
+        task_tree(a, {"host.py": new}, {"host.py": b"one\nsecond try\ntwo\nthree\nfour\nfive\nfrom B\n"})
+        self.assertEqual(holders(a), [])
+        # Another live task whose change is only in the running bytes still holds the file, as does B while it is open.
+        c, r2 = "c" * 64, {**lineage[-1], "merged_trees": [a.name, "c" * 64]}
+        self.assertEqual(holders(a, {**tasks, c: ("task-c", "open")}, [*lineage[:-1], r2]), [c])
+        self.assertEqual(holders(a, {**tasks, b.name: ("task-b", "open")}), [b.name])
+
+    def test_a_committed_file_the_task_never_changed_still_merges_in(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        base = {"host.py": b"one\ntwo\n", "scheduler.py": b"s\n"}
+        a = task_tree(root / ("a" * 64), base, {**base, "host.py": b"one\ntwo\nfrom A\n"})
+        b = task_tree(root / ("b" * 64), base, {**base, "scheduler.py": b"s\nfrom B\n"})
+        install_root, release = root / "install", root / "release"
+        install_root.mkdir()
+        lifecycle.record_lineage(install_root, a, "r1", previous="r0")
+        release.mkdir()
+        (release / "host.py").write_bytes(b"one\ntwo\nfrom A\n")
+        (release / "scheduler.py").write_bytes(b"s\nfrom B\n")
+        lifecycle.record_lineage(install_root, b, "r2", [{"file": "host.py", "tree": a.name, "merged": True}], release, [a.name], "r1")
+        # B changed only scheduler.py, committed and closed; A adds a line to host.py and still has the older scheduler.py.
+        (a / "v3/build-service/host.py").write_bytes(b"one\ntwo\nfrom A\nmore from A\n")
+        history = lambda name: [lifecycle.git_blob(t) for t in ([b"s\nfrom B\n", b"s\n"] if name == "scheduler.py" else [base[name]])]
+        tasks, report = {a.name: ("task-a", "open"), b.name: ("task-b", "closed")}, {}
+        self.assertEqual(lifecycle.stale_tree(a, release, history, lifecycle.read_lineage(install_root), tasks, report), ["scheduler.py"])
+        holder = report["holders"]["scheduler.py"]
+        self.assertEqual((holder["tree"], holder["status"]), (b.name, "closed"))
+        self.assertEqual(lifecycle.merge_holders(a, release, [holder], root / "merged"), [])
+        self.assertEqual((root / "merged/scheduler.py").read_bytes(), b"s\nfrom B\n")
+        self.assertEqual((root / "merged/host.py").read_bytes(), b"one\ntwo\nfrom A\nmore from A\n")
+
 
 if __name__ == "__main__":
     unittest.main()

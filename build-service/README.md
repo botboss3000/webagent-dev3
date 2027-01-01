@@ -2577,7 +2577,10 @@ holder changed the same lines, a requested install waits behind it; a direct
 `lifecycle.py install` refuses.
 A reinstall of the same tree supersedes its own earlier bytes file by file, and only when no tree
 merged into that earlier install is still open or releasing; such a tree is named as the holder
-instead (`carried_holder`, Night S, 12-23).
+instead (`carried_holder`, Night S, 12-23). The same holds when another task's install went over that earlier
+install and has closed since, if the tree starts from the file's newest commit. An older tree is refused with "apply
+again to rebase" for a file whose running bytes are uncommitted; on a same-lines conflict it used to wait behind its own
+task, which never ended (2027-01-01). A file whose running bytes are a commit still merges in when that is clean.
 Committed bytes block too when the tree is older: when both the installed bytes and the
 tree's base bytes of a file are in the checkout's history and the base is the older
 commit, the file is stale, even if the installing task has since closed (12-19: a tree

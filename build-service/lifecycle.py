@@ -206,6 +206,14 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
    # A stacked install also carries the bytes of every tree merged into it: they stay alive while one of those tasks is.
    if owner and owner[1] in ("closed","abandoned"):
     alive=next((t for t in entry.get("merged_trees") or () if ((tasks or {}).get(t) or (None,None))[1] in ("open","releasing")),None)
+    if tree.name in (entry.get("merged_trees") or ()):
+     # Another task's install went over this tree's own earlier one and has closed since (2027-01-01: a corrected install
+     # waited behind its own task for good). Another live task's change to the file still holds it. Otherwise the
+     # uncommitted bytes are this tree's to replace, once it starts from the newest commit; before that it is its own
+     # holder, which the installers refuse: a merge could put lines back that the correction took out. Committed
+     # bytes are never its own: the closed task that committed them stays the holder, so they merge in when clean.
+     alive=carried_holder(entry,tree.name,name,list(lineage),tasks) or (tree.name if alive and not older_base else None)
+     if alive==tree.name and name in base and committed[:1]==[git_blob(base[name])]:continue
     if alive:owner,holder_tree=tasks[alive],alive
    holder={"file":name,"tree":holder_tree,"task_id":owner[0] if owner else None,"status":owner[1] if owner else None}
    # Bytes a closed or abandoned task installed and never committed are dead: replace them, never block on them.
@@ -663,6 +671,11 @@ def stack(value,tree_dir,installed,stale):
  copy stays root's (12-23, Night S)."""
  secure_dirs(Path(value["install_root"])/"merged");os.chmod(Path(value["install_root"])/"merged",0o755)
  merged=Path(value["install_root"])/"merged"/Path(tree_dir).name
+ own=[h for h in stale if h.get("tree")==Path(tree_dir).name]
+ if own:
+  steward_spool(value["state_root"],"install_refused",{"tree":Path(tree_dir).name,"reason":"older than the newest commit over its own earlier install","holders":own})
+  raise StackBase("Stacked install refused, nothing installed: this task's earlier version of "+", ".join(h["file"] for h in own)
+   +" is still installed and other changes were committed since; apply again to rebase, then install again")
  unlive=base_refusals(value,tree_dir,installed,stale)
  if unlive:
   steward_spool(value["state_root"],"install_refused",{"tree":Path(tree_dir).name,"reason":"merge base matches no installed release","holders":unlive})
