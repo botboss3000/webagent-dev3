@@ -78,7 +78,8 @@ class SchedulerBrokerTests(unittest.TestCase):
     def test_a_release_moving_a_draft_is_not_work_on_it(self):
         item=self.begin("moved-draft");self.broker._save_work()
         item["last_activity_at"]=worked=time.time()-5000
-        item.update(base_inputs_sha256="b"*64,broker_moves=[{"from":"a","to":"b"}],checks_carried={"inputs_sha256":"b"})
+        item.update(base_inputs_sha256="b"*64,broker_moves=[{"from":"a","to":"b"}],checks_carried={"inputs_sha256":"b"},
+            conflicts_told={"v3/README.md":{}})
         self.broker._save_work();self.assertEqual(item["last_activity_at"],worked)
         item["queued_patch"]={"patch":"p"};self.broker._save_work();self.assertGreater(item["last_activity_at"],worked)
         item["last_activity_at"]=worked;item["queued_patch"]["fit"]={"fits":True};item["orphan_notice"]={"at":1}

@@ -623,6 +623,9 @@ reserve, else once a minute; rotated at 8 MB). A pressure stop reads memory agai
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
 A check put back in the queue follows its draft when only the broker moved that onto a new release (a clean merge, `_move_queued_checks`,
 `broker_moves`): it runs on the new version and keeps its release-when-passed. An edit by its owner, or a release that changed the same lines, ends it.
+Same lines in `docs/*.md` pages alone end no check, queued or put back: the draft's bytes are unchanged, so the check's result still holds for them (#886). Only
+its release-when-passed ends, because that release could not merge. A conflict is told once, by the release that brought it, with its file and lines
+(`release.new_conflicts`, `conflicts_told`; #911); later releases that also touch the file are not named for it.
 `_execute_check` then removes its containers, fenced phase rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
 event; `_start_next` rebuilds it from its draft (`_restore_queued_check`, also used after a broker
 restart) and it starts when headroom allows, but not before the release that stopped it has begun its effects, waits for
@@ -1307,6 +1310,7 @@ step last reported, and a queued job lists `queued_behind`.
 Classes are the work actually done (operation, compiled or reused artifacts,
 tests run or reused), computed from completed receipts. The read follows the
 same ownership rule as `buildctl job` and never returns logs.
+The vulnerability scan's image saves (`supply_chain_scan.save_image`) always keep the same pace, because nothing waits for them: on 12-25 and 12-31 writes of the app's database failed as locked while such a scan saved the new images (#749).
 
 The same read carries a `detail` block (`progress_detail` in `host.py`) for the
 Builds page card and the `buildctl` status line and step table:

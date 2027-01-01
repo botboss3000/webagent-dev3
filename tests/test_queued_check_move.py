@@ -55,16 +55,16 @@ class RemergeMovesQueuedCheckTests(unittest.TestCase):
                    preemptions=[{"by": "release", "at": time.time()}])
         return job
 
-    def moved(self, name, status="queued", mine="A\nb\nc\nd\ne\n"):
+    def moved(self, name, status="queued", mine="A\nb\nc\nd\ne\n", file="docs/r.md"):
         """Another release lands beside this check's draft; returns the check and its task."""
         open_draft = self.begin(name + "-open")
         released = self.begin(name + "-rel")
-        self.write(open_draft, "docs/r.md", mine)
-        self.write(released, "docs/r.md", "a\nb\nc\nd\nE\n")
+        self.write(open_draft, file, mine)
+        self.write(released, file, "a\nb\nc\nd\nE\n")
         job = self.stopped_check(open_draft)
         job["status"] = status
         rel, _ = self.publish(released)
-        rel["changed_paths"] = ["v3/docs/r.md"]
+        rel["changed_paths"] = ["v3/" + file]
         self.broker._remerge_open_drafts(rel, released, self.runner.blob)
         return job, open_draft
 
@@ -107,7 +107,7 @@ class RemergeMovesQueuedCheckTests(unittest.TestCase):
         self.assertNotIn("then_release", open_draft)
 
     def test_the_same_lines_end_a_check_that_ran_then_and_is_put_back(self):
-        job, item = self.moved("running-conflict", status="running", mine="a\nb\nc\nd\nX\n")
+        job, item = self.moved("running-conflict", status="running", mine="a\nb\nc\nd\nX\n", file="README.md")
         self.assertEqual("running", job["status"])  # its result still counts for the bytes it ran on
         job["status"] = "queued"
         self.assertFalse(self.broker._restore_queued_check(job))
@@ -120,7 +120,7 @@ class RemergeMovesQueuedCheckTests(unittest.TestCase):
         self.edited("running")
 
     def test_the_same_lines_end_a_stopped_check_and_its_release(self):
-        job, item = self.moved("stopped-conflict", mine="a\nb\nc\nd\nX\n")
+        job, item = self.moved("stopped-conflict", mine="a\nb\nc\nd\nX\n", file="README.md")
         self.assertEqual("cancelled", job["status"])
         self.assertIn("changed the same lines", job["reason"])
         self.assertNotIn("then_release", item)
@@ -149,11 +149,11 @@ class RemergeMovesQueuedCheckTests(unittest.TestCase):
     def test_a_conflict_ends_the_check_now_with_the_reason(self):
         open_draft = self.begin("move-conflict-open")
         released = self.begin("move-conflict-rel")
-        self.write(open_draft, "docs/r.md", "X\nb\nc\nd\ne\n")
-        self.write(released, "docs/r.md", "Y\nb\nc\nd\ne\n")
+        self.write(open_draft, "README.md", "X\nb\nc\nd\ne\n")
+        self.write(released, "README.md", "Y\nb\nc\nd\ne\n")
         job = self.queued_check(open_draft)
         rel, _ = self.publish(released)
-        rel["changed_paths"] = ["v3/docs/r.md"]
+        rel["changed_paths"] = ["v3/README.md"]
         self.broker._remerge_open_drafts(rel, released, self.runner.blob)
         self.assertEqual("cancelled", job["status"])
         self.assertIn("changed the same lines", job["reason"])
@@ -175,6 +175,64 @@ class RemergeMovesQueuedCheckTests(unittest.TestCase):
         self.assertIn("the draft changed while", job["reason"])
         self.assertNotIn("then_release", open_draft)
 
+class ConflictTests(unittest.TestCase):
+    """#886: a conflict in docs pages alone ends no check. #911: a conflict is told once, for the release that brought it."""
+    _move = RemergeMovesQueuedCheckTests
+    from test_then_release import CombinedCarryTests as _carry
+    _base = _carry._base
+    setUp, tearDown, call, begin = _carry.setUp, _carry.tearDown, _carry.call, _carry.begin
+    write, publish, notes, stored, digest = _carry.write, _carry.publish, _carry.notes, _carry.stored, _carry.digest
+    queued_check = _move.queued_check
+
+    def land(self, name, path, text):
+        """Another task's release of one file lands; returns the notices it caused, as (task, text)."""
+        released = self.begin(name)
+        self.write(released, path, text)
+        self.write(released, "README.md", name + "\n")  # the fixture commits this file
+        rel, _ = self.publish(released)
+        rel["changed_paths"] = ["v3/" + path]
+        said = []
+        with patch.object(self.broker, "_draft_notice", lambda owner, text, **k: said.append((owner["task_id"], text))):
+            self.broker._remerge_open_drafts(rel, released, self.runner.blob)
+        return said
+
+    def test_a_docs_conflict_keeps_the_checks_and_ends_only_the_release_order(self):
+        draft = self.begin("docs-open")
+        self.write(draft, "docs/r.md", "X\nb\nc\nd\ne\n")
+        queued, running = self.queued_check(draft), self.queued_check(draft)
+        running["status"] = "running"
+        said = self.land("docs-rel", "docs/r.md", "Y\nb\nc\nd\ne\n")
+        self.assertEqual(("queued", "running"), (queued["status"], running["status"]))
+        self.assertNotIn("then_release", draft)
+        self.assertTrue(any("docs/r.md lines 1-1" in text for task, text in said if task == "docs-open"), said)
+        running["status"] = "queued"  # put back for a release: it starts over
+        self.assertTrue(self.broker._restore_queued_check(running), running.get("reason"))
+
+    def test_a_later_release_is_not_blamed_for_an_earlier_conflict(self):
+        draft = self.begin("blame-open")
+        self.write(draft, "docs/r.md", "X\nb\nc\nd\ne\n")
+        self.write(draft, "docs/other.md", "mine\n")
+        first = self.land("blame-first", "docs/r.md", "Y\nb\nc\nd\ne\n")
+        self.assertEqual(1, sum("blame-first changed the same lines" in text for _, text in first), first)
+        later = self.land("blame-later", "docs/r.md", "Y\nb\nc\nd\nE\n")
+        self.assertFalse([text for _, text in later if "changed the same lines" in text], later)
+
+    def test_every_conflict_names_its_place(self):
+        import importlib.util, pathlib
+        spec = importlib.util.spec_from_file_location("conflict_places_release", pathlib.Path(__file__).resolve().parents[1] / "build-service/release.py")
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        file = lambda text: (0o644, text)
+        row = lambda *sides: release.conflict_row("v3/a.rs", *sides)
+        places = lambda *sides: release.conflict_places([row(*sides)])
+        self.assertEqual("a.rs lines 2-2", places(file(b"a\nb\nc\n"), file(b"a\nX\nc\n"), file(b"a\nY\nc\n")))
+        self.assertEqual("a.rs (both added it)", places(None, file(b"a\n"), file(b"b\n")))
+        self.assertEqual("a.rs (one side deleted it)", places(file(b"a\n"), file(b"b\n"), None))
+        no_lines = "a.rs (no line numbers: not a text file, or only its last line ending differs)"
+        self.assertEqual(no_lines, places(file(b"\xff"), file(b"\xfe"), file(b"\xfd")))
+        self.assertEqual(no_lines, places(file(b"a\nb\n"), file(b"a\nb"), file(b"a\nX\n")))
+        # Edits that only lie near each other still name the closest pair, never "?".
+        self.assertEqual("a.rs lines 1-3", places(file(b"a\nb\nc\nd\n"), file(b"X\nb\nc\nd\n"), file(b"a\nb\nY\nd\n")))
 
 
 if __name__ == "__main__":

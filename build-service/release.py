@@ -603,7 +603,33 @@ def conflict_lines(base, task, live):
                 label = f"{start}-{max(a2, b2, start)}"
                 if label not in found:
                     found.append(label)
+    if not found and ours and others:
+        # git merge-file pairs repeated lines its own way, so it can refuse edits that only lie close together here (#911):
+        # name the closest pair.
+        (a1, a2), (b1, b2) = min(((a, b) for a in ours for b in others), key=lambda p: max(p[0][0] - p[1][1], p[1][0] - p[0][1]))
+        found.append(f"{min(a1, b1) + 1}-{max(a2, b2, min(a1, b1) + 1)}")
     return found[:10]
+
+
+def conflict_places(rows):
+    """The files of conflict rows with the lines both sides changed, or why there are none, for a message."""
+    def place(row):
+        if row.get("base_lines"):
+            return " lines " + ", ".join(row["base_lines"])
+        if row.get("base_sha256") is None:
+            return " (both added it)"
+        if row.get("task_sha256") is None or row.get("live_sha256") is None:
+            return " (one side deleted it)"
+        return " (no line numbers: not a text file, or only its last line ending differs)"
+    return "; ".join(row["path"] + place(row) for row in rows[:10])
+
+
+def new_conflicts(rows, released, told):
+    """The conflict rows the release that changed the paths `released` brought, and what to remember as told. A conflict
+    stays until its owner settles it, so a later release would otherwise be blamed for it again (#911)."""
+    new = [row for row in rows if "v3/" + row["path"] in released
+           and told.get(row["path"]) != [row.get("task_sha256"), row.get("base_lines")]]
+    return new, {**told, **{row["path"]: [row.get("task_sha256"), row.get("base_lines")] for row in new}}
 
 
 MAX_MERGE_BYTES = 4 * 1024 * 1024

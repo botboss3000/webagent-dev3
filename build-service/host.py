@@ -7531,7 +7531,7 @@ class Broker:
     # What the broker itself writes when a release moves an open draft onto the new source, when a task is suspended and when
     # its session is gone: nobody worked on the task then.
     BROKER_FIELDS = frozenset({"base_inputs_sha256", "broker_moves", "checks_carried", "ownership_epoch", "suspended_epoch",
-                               "suspended_by", "orphan_notice", "orphan_release", "builder_state"})
+                               "suspended_by", "orphan_notice", "orphan_release", "builder_state", "conflicts_told"})
 
     @classmethod
     def _work_content(cls, item):
@@ -15471,14 +15471,20 @@ class Broker:
                 try:
                     merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout)
                 except release.SourceConflict as conflict:
-                    lines = "; ".join(r["path"] + " lines " + ", ".join(r.get("base_lines") or ["?"]) for r in conflict.conflicts[:10])
+                    rows, told = release.new_conflicts(conflict.conflicts, released, other.get("conflicts_told") or {})
+                    with self.lock:
+                        other["conflicts_told"] = told
+                    if not rows:
+                        continue  # an earlier release's conflict, told and acted on then
+                    lines = release.conflict_places(rows)
                     self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
                                        + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.",
                                        # #385: a suspended task's chat is not woken for each overlapping release; it reads this on return.
                                        passive=self._suspended(other))
                     with self.lock:
                         self._move_queued_checks(other, tree, item, "the release of task " + item["task_id"]
-                                                 + " changed the same lines as the draft")
+                                                 + " changed the same lines as the draft: " + lines,
+                                                 docs_only=all(r["path"].startswith("docs/") and r["path"].endswith(".md") for r in rows))
                     continue
                 if not self._remerge_still_open(other, tree, fingerprint):
                     if other.get("status") == "open" and self._draft_fingerprint(tree) != fingerprint:
@@ -15534,7 +15540,7 @@ class Broker:
             broker_log("draft re-merge after %s: %d draft(s) re-checked under the broker lock, longest hold %.0f ms"
                        % (job["job_id"][:8], len(holds), 1000 * max(holds)))
         self._save_work()
-        self._check_queued_releases(item, live, checkout)
+        self._check_queued_releases(item, live, checkout, released)
         # Two open drafts that change the same file each hear about the other once.
         for name, paths in drafts.items():
             for peer, peer_paths in drafts.items():
@@ -15545,11 +15551,17 @@ class Broker:
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.",
                                        passive=True)
 
-    def _move_queued_checks(self, other, tree, item, why=None, new=None):
+    def _move_queued_checks(self, other, tree, item, why=None, new=None, docs_only=False):
         """#451, under the broker lock: a check of this draft that is queued (not started, or stopped and put back) follows a re-merge. After a
         clean merge with the owner's bytes unchanged (why None) it moves to the merged inputs, with its release-when-passed
         (_restore_queued_check rebuilds it from the draft at its turn; new is the merged digest, computed before the
-        lock); otherwise it ends now with one note saying why."""
+        lock); otherwise it ends now with one note saying why. A conflict in docs pages alone (docs_only) ends no check: the
+        draft's bytes are unchanged, so the check's result still holds for them (#886). Only its release-when-passed ends."""
+        if docs_only:
+            check = (other.get("then_release") or {}).get("check")
+            if (self.jobs.get(check) or {}).get("status") in ("queued", "running"):
+                self._then_release_end(other, "not released: " + why + ". The check goes on", note=True)
+            return
         queued = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("status") == "queued"
                   and j.get("ownership_id") == other.get("key")
                   and (scheduler_module.never_started(j) or j.get("phase") == "queued_check")]  # or put back: it starts over
@@ -15579,7 +15591,7 @@ class Broker:
                 self._draft_notice(other, "Automatic: queued check " + job["job_id"][:8] + " ended before it started: " + why
                                    + ". Nothing ran; run the check again on the draft.")
 
-    def _check_queued_releases(self, item, live, checkout):
+    def _check_queued_releases(self, item, live, checkout, released):
         """#523: after a release goes live, each other task's queued release is merged onto it the way its start
         will merge it; one that no longer merges tells its owner now instead of at its turn. The list is taken
         under the broker lock, the merges run outside it (#474) and the notice is re-checked under it. The queue
@@ -15595,9 +15607,11 @@ class Broker:
                                   context_digest, allow_empty=True, checkout=checkout)
                 continue
             except release.SourceConflict as conflict:
-                files = sorted({r["path"].removeprefix("v3/") for r in conflict.conflicts})
-                lines = "; ".join(r["path"].removeprefix("v3/") + " lines " + ", ".join(r.get("base_lines") or ["?"])
-                                  for r in conflict.conflicts[:10])
+                rows, told = release.new_conflicts(conflict.conflicts, released, (self.jobs.get(job_id) or {}).get("conflicts_told") or {})
+                if not rows:
+                    continue  # an earlier release's conflict, told then
+                files = sorted({r["path"] for r in conflict.conflicts})
+                lines = release.conflict_places(rows)
             except Exception as error:  # noqa: BLE001 - its own start merges it again and reports there
                 broker_log("queued release " + job_id[:8] + " merge test failed: " + type(error).__name__)
                 continue
@@ -15606,6 +15620,8 @@ class Broker:
                 owner = next((w for w in self.work.values() if w.get("task_id") == task_id), None)
                 if job.get("status") != "queued" or owner is None:
                     continue
+                job["conflicts_told"] = told
+                self._save(job)
             self._draft_notice(owner, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your "
                                "queued release " + job_id[:8] + ": " + lines + ". It stays in the queue but will not merge at its "
                                "turn. Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])

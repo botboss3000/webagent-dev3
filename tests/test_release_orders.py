@@ -758,11 +758,11 @@ class RemergeMovesQueuedCheckTests(unittest.TestCase):
     def test_a_conflict_ends_the_check_now_with_the_reason(self):
         open_draft = self.begin("move-conflict-open")
         released = self.begin("move-conflict-rel")
-        self.write(open_draft, "docs/r.md", "X\nb\nc\nd\ne\n")
-        self.write(released, "docs/r.md", "Y\nb\nc\nd\ne\n")
+        self.write(open_draft, "README.md", "X\nb\nc\nd\ne\n")
+        self.write(released, "README.md", "Y\nb\nc\nd\ne\n")
         job = self.queued_check(open_draft)
         rel, _ = self.publish(released)
-        rel["changed_paths"] = ["v3/docs/r.md"]
+        rel["changed_paths"] = ["v3/README.md"]
         self.broker._remerge_open_drafts(rel, released, self.runner.blob)
         self.assertEqual("cancelled", job["status"])
         self.assertIn("changed the same lines", job["reason"])
