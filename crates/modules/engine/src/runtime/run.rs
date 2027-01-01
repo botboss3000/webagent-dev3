@@ -1335,7 +1335,7 @@ impl<
     /// closed app the browser needs, is `needs_input`, unfinished background work is `waiting`, task steps left are
     /// `incomplete`; otherwise `None` and the Run status model's flag stands.
     async fn code_flag(app: &Self, run: &Value) -> Option<&'static str> {
-        if open_panel(run) || app_left(run) {
+        if open_panel(run) || app_left(run) || published(run)["flag"] == "needs_input" {
             return Some("needs_input");
         }
         let sid = run["session_id"].as_str().unwrap_or_default();
@@ -7270,7 +7270,7 @@ impl<
                             // flag (or none) is shown now and the note is marked pending.
                             if closing_enabled && run["closing"].is_null() {
                                 run["closing_pending"] =
-                                    json!({"flag": Self::code_flag(&app, &run).await});
+                                    settled(&run, Self::code_flag(&app, &run).await);
                             }
                             match publication::terminal(
                                 &app.store,
@@ -7911,10 +7911,27 @@ fn app_left(run: &Value) -> bool {
         .is_some_and(|result| result["app_closed"] == true)
 }
 
+/// What is kept as `closing_pending` when the reply is published: the flag code decided, and
+/// whether a closed app ended the run ([`published`]).
+fn settled(run: &Value, flag: Option<&str>) -> Value {
+    json!({"flag":flag,"app_left":app_left(run)})
+}
+
+/// What was settled right before the reply was published: a finished run keeps no input
+/// (`finished_record`), so what code reads from it is gone when the status call answers.
+fn published(run: &Value) -> &Value {
+    static NOTHING: Value = Value::Null;
+    if run["status"] == "completed" {
+        &run["closing_pending"]
+    } else {
+        &NOTHING
+    }
+}
+
 /// Puts the next prompt `Continue` first in the `status` of a run that [`app_left`] ended.
 fn offer_continue(run: &Value, status: &mut Value) {
     const CONTINUE: &str = "Continue";
-    if !app_left(run) {
+    if !app_left(run) && published(run)["app_left"] != true {
         return;
     }
     let mut prompts = vec![json!(CONTINUE)];
@@ -8099,7 +8116,7 @@ mod turn_end_tests {
 
     #[test]
     fn a_run_the_closed_app_stopped_waits_for_the_person() {
-        use super::{app_left, offer_continue};
+        use super::{app_left, offer_continue, published, settled};
         use serde_json::{json, Value};
         let user = json!({"role":"user","content":"go"});
         let out = |result: Value| json!({"type":"function_call_output","call_id":"c","output":result.to_string()});
@@ -8124,6 +8141,18 @@ mod turn_end_tests {
         let mut status = json!({"flag":"complete"});
         offer_continue(&run(vec![&user]), &mut status);
         assert!(status["suggestions"].is_null());
+        // The status is asked for after publication, when the run has no input any more.
+        let mut ended = run(vec![&user, &closed]);
+        ended["closing_pending"] = settled(&ended, Some("needs_input"));
+        ended["status"] = json!("completed");
+        let ended = crate::repository::finished_record(&ended);
+        assert!(!app_left(&ended) && published(&ended)["flag"] == "needs_input");
+        offer_continue(&ended, &mut status);
+        assert_eq!(status["suggestions"], json!(["Continue"]));
+        let mut goes_on = run(vec![&user]);
+        goes_on["closing_pending"] = ended["closing_pending"].clone();
+        goes_on["status"] = json!("running");
+        assert!(published(&goes_on).is_null(), "a new message came first");
     }
 
     #[test]

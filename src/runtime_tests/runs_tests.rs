@@ -220,6 +220,25 @@ async fn startup_finishes_a_run_status_cut_off_by_a_restart_once() {
     recover(&app, true).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(app.run(&id2).await.unwrap(), before);
+    // What code settled before publication still counts, though the finished run has no input.
+    let sid3 = conversation(&app).await;
+    let id3 = queued(&app, &sid3).await;
+    running(&app, &id3, "third").await;
+    let mut left = app.run(&id3).await.unwrap();
+    left["status"] = json!("completed");
+    left["closing_pending"] = json!({"flag":"needs_input","app_left":true});
+    app.save(&mut left).await.unwrap();
+    recover(&app, true).await.unwrap();
+    let mut closing = Value::Null;
+    for _ in 0..100 {
+        closing = app.run(&id3).await.unwrap()["closing"].clone();
+        if closing.is_object() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(closing["flag"], "needs_input", "{closing}");
+    assert_eq!(closing["suggestions"], json!(["Continue"]), "{closing}");
 }
 
 #[tokio::test]

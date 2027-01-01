@@ -117,7 +117,8 @@ it, so it shows in the activity group (`docs/context-assembly.md`).
 A reply **names a blocker**, and ends the turn without a reminder, in these cases, checked in
 this order:
 
-1. A choice or form panel the user has not answered.
+1. A choice or form panel the user has not answered, or the app closed while the agent needed the
+   browser inside it ([browser-page-away.md](browser-page-away.md)).
 2. Background work of the session still running.
 3. The flag check says the reply asks the user something (`needs_input`), or says the work could
    not be done (`failed`) and a tool call did fail in this run. A question in plain text is

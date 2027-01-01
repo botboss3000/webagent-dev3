@@ -97,7 +97,8 @@ pub fn completed(facts: &CompletedFacts<'_>) -> Completed {
         return Completed::Wait(5);
     }
     let flag = model_flag(facts.closing);
-    // An open form from this run: code sets `needs_input` only for an unanswered panel.
+    // An open form from this run, or the app closed while the agent needed it: code sets `needs_input`
+    // only for these.
     let form_open = facts.closing["code_flag"] == true && facts.closing["flag"] == "needs_input";
     if form_open || flag == Some("needs_input") || (flag.is_none() && facts.ends_in_question) {
         return Completed::Send(Outcome::Question);

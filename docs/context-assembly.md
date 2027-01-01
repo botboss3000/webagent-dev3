@@ -182,8 +182,8 @@ the status call runs, so an agent with both the status flag and the note off get
 The flag code can decide always wins (`code_flag`): an unanswered choice or form panel, or a
 closed app the browser needed ([browser-page-away.md](browser-page-away.md)), is `needs_input`, unfinished background work is `waiting`, task steps left are `incomplete`;
 the model's flag is then ignored (source `system`). Before publication the run saves
-`closing_pending` with that code flag (or none), so the session list shows it at once with
-`notification_pending: true`; the session list draws typing dots in place of the note and
+`closing_pending` with that code flag (or none) and whether a closed app ended the run, so the session list shows it at once with
+`notification_pending: true`. A finished run keeps no input, so `needs_input` and the prompt `Continue` of the late status come from there; the session list draws typing dots in place of the note and
 leaves the flag blank until one is set (`web/chat/controls/session-dropdown/row.js`).
 
 The status call runs once per run, after publication, for the reply that really ends it. A reply
