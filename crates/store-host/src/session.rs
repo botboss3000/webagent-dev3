@@ -222,7 +222,6 @@ pub trait ChatSessionStoreExt {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
     ) -> Result<()>;
-    async fn post_audit_pass(&self, sid: &str, notice_id: &str, text: &str) -> Result<bool>;
     fn summary_in(&self, session: &Value) -> Result<Value>;
     async fn ordered_sessions(&self) -> Result<Vec<Value>>;
     async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>>;
@@ -293,74 +292,6 @@ impl ChatSessionStoreExt for Store {
         sid: &str,
     ) -> Result<()> {
         webagent_chat::session::touch_session_activity(self, tx, sid).await
-    }
-
-    /// Post a build auditor's pass into a session as a user-facing notice the model never
-    /// reads (no run starts), and mark the session complete unless its flag asks for
-    /// something else (input, waiting, failure, error or stop). Returns false when the notice
-    /// was already posted or the session is gone.
-    async fn post_audit_pass(&self, sid: &str, notice_id: &str, text: &str) -> Result<bool> {
-        let session_key = format!("session:{sid}");
-        let _guard = self.context_gate.write().await;
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE docs SET key=key WHERE key=?")
-            .bind(&session_key)
-            .execute(&mut *tx)
-            .await?;
-        let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(&session_key)
-            .fetch_optional(&mut *tx)
-            .await?
-        else {
-            tx.rollback().await?;
-            return Ok(false);
-        };
-        let inserted = sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,'','notice',?,strftime('%s','now')) ON CONFLICT(id) DO NOTHING")
-            .bind(notice_id)
-            .bind(sid)
-            .bind(self.encode_user_record(&json!({"kind":"audit","text":text}))?)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        if inserted == 0 {
-            tx.rollback().await?;
-            return Ok(false);
-        }
-        self.touch_session_activity(&mut tx, sid).await?;
-        let mut session = self.unseal(&raw)?;
-        let settled = matches!(
-            session["flag"].as_str(),
-            None | Some("complete" | "unverified" | "incomplete" | "unflagged")
-        );
-        if settled && session["status"] == "active" {
-            let revision = session["metadata_revision"]
-                .as_u64()
-                .unwrap_or(0)
-                .saturating_add(1);
-            session["last_active_at"] = json!(webagent_host_core::now());
-            session["flag"] = json!("complete");
-            session["flag_source"] = json!("system");
-            session["notification"] = json!("Build audit passed");
-            session["notification_pending"] = json!(false);
-            session["flag_set_at"] = json!(webagent_host_core::now());
-            session["flag_dismissed"] = json!(false);
-            session["metadata_revision"] = json!(revision);
-            self.write_document(&mut tx, &session_key, &session).await?;
-            let result = json!({"session":self.summary_in(&session)?});
-            sqlx::query(
-                "INSERT INTO events(session_id,kind,payload) VALUES(?, 'session_updated', ?)",
-            )
-            .bind(sid)
-            .bind(self.encode_user_record(&result)?)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-        self.context_cache
-            .lock()
-            .unwrap()
-            .invalidate(&self.context_cache_key(sid));
-        Ok(true)
     }
 
     /// The public summary of one session document.

@@ -636,10 +636,12 @@ mod tests {
     async fn session_statistics_are_bounded_private_and_preserve_unknown_usage() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
+        // Far ahead, so "a" stays the newest when the clock ticks between the two messages.
         store
             .put(
                 "session:a",
-                &json!({"id":"a","title":"First","checkpoint_input":["private"]}),
+                &json!({"id":"a","title":"First","checkpoint_input":["private"],
+                "last_active_at":4_000_000_000_i64}),
             )
             .await
             .unwrap();
@@ -1604,51 +1606,6 @@ mod tests {
         assert_eq!(restored["session"]["status"], "active");
         assert_eq!(restored["session"]["settled"], true);
         assert_eq!(restored["session"]["metadata_revision"], 5);
-    }
-
-    #[tokio::test]
-    async fn an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        for (sid, flag) in [("done", "unverified"), ("ask", "needs_input")] {
-            store
-                .put(
-                    &format!("session:{sid}"),
-                    &json!({"id":sid,"title":"T","created_at":100,"status":"active",
-                    "flag":flag,"flag_source":"agent","flag_run_id":"r1"}),
-                )
-                .await
-                .unwrap();
-        }
-        assert!(store
-            .post_audit_pass("done", "audit-pass-v1", "Passed")
-            .await
-            .unwrap());
-        assert!(!store
-            .post_audit_pass("done", "audit-pass-v1", "Passed")
-            .await
-            .unwrap());
-        assert!(store
-            .post_audit_pass("ask", "audit-pass-v2", "Passed")
-            .await
-            .unwrap());
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT session_id, role FROM chat ORDER BY seq")
-                .fetch_all(&store.pool)
-                .await
-                .unwrap();
-        assert_eq!(
-            rows,
-            vec![
-                ("done".into(), "notice".into()),
-                ("ask".into(), "notice".into())
-            ]
-        );
-        let done = store.session_read_summary("done").await.unwrap();
-        assert_eq!(done["flag"], "complete");
-        assert_eq!(done["notification"], "Build audit passed");
-        let ask = store.session_read_summary("ask").await.unwrap();
-        assert_eq!(ask["flag"], "needs_input");
     }
 
     /// Verify metadata patch receipt replay and stale-checkpoint writes preserve newer user metadata.
