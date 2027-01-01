@@ -16,6 +16,7 @@ ignored with a one-line `warning` instead of refused.
 | `accept_ui_failure` | `job_id`, `paths` (the failing UI test files), `reason` |
 | `evidence` | `criterion`, `evidence`, optional `checks` (only when `next_step` asks) |
 | `dispute` | `findings`: `[{"number": 3, "reason": "why it is wrong, and the proof"}]` (a release the build audit sent back) |
+| `build_settings` | `audit_tries` (1 to 10; 0 takes it back), `reason` (3 to 300 characters): more auditor runs for your build when they keep ending without a verdict; also for an audit under way |
 | `reconcile`, `rebuild_checkout` | administrators; see their hints |
 | `prepare_dependency_cache`, `retry_verified_failed_release`, `retry_packaging_release` | for "Verified runtime dependency bases unavailable": cache refresh, then retry with `job_id`, `expected_revision`, `expected_epoch` |
 | `production_request` | optional `bump`, `notes`; an administrator approves it on the Builds page |
