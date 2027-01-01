@@ -327,9 +327,8 @@ async fn connect_pool_body(
             pool_connections()
         } else {
             SHARED_CONNECTIONS
-        })
-        .connect_with(options.clone())
-        .await?;
+        });
+    let pool = connect_when_free(pool, &options).await?;
     if agent {
         // A connection opened later never creates the file: it may have been set aside.
         pool.set_connect_options(options.create_if_missing(false));
@@ -339,6 +338,26 @@ async fn connect_pool_body(
         std::fs::Permissions::from_mode(if private_profile { 0o600 } else { 0o660 }),
     )?;
     Ok(pool)
+}
+
+/// Connects `pool`, again for up to 5 seconds while another first opening holds the file. SQLite
+/// refuses at once, without its busy timeout, when two connections turn a new file to WAL together
+/// (#765: two starts that both made the same agent).
+async fn connect_when_free(
+    pool: sqlx::sqlite::SqlitePoolOptions,
+    options: &SqliteConnectOptions,
+) -> Result<SqlitePool> {
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match pool.clone().connect_with(options.clone()).await {
+            Err(sqlx::Error::Database(error))
+                if error.code().as_deref() == Some("5") && tokio::time::Instant::now() < until =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            connected => return Ok(connected?),
+        }
+    }
 }
 
 /// Closes every connection of `pool`. `Pool::close` alone can leave one open: one that is just
@@ -1225,6 +1244,21 @@ mod registry_tests {
         assert_ne!(replaced, key);
         assert!(!is_set_up(&replaced));
         fresh.close().await;
+    }
+
+    /// #765: both first openings of a new database succeed, whichever turns it to WAL.
+    #[tokio::test]
+    async fn two_first_openings_of_one_file_both_succeed() {
+        let root = tempfile::tempdir().unwrap();
+        for n in 0..100 {
+            let path = root.path().join(format!("new-{n}/new.db"));
+            let (one, two) = tokio::join!(
+                connect_pool_body(&path, false, false, None),
+                connect_pool_body(&path, false, false, None)
+            );
+            close_pool(&one.unwrap()).await;
+            close_pool(&two.unwrap()).await;
+        }
     }
 
     #[tokio::test]

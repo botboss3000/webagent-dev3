@@ -126,3 +126,18 @@ for (const [name, width] of [['desktop', 1280], ['phone', 390]]) {
     assert.equal(await page.evaluate(() => window.__webagentChatAgent), undefined);
   });
 }
+
+// #935: the chat column takes the address's conversation once; the phone's own chat page then opened the newest one.
+test('a window narrowed to a phone keeps the conversation that was open', async (t) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 844 }, reducedMotion: 'reduce' });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(origin + '/app?session_id=chat-2');
+  await page.waitForFunction(() => document.querySelector('#chat-panel[data-session="chat-2"]'));
+  await page.waitForFunction(() => location.pathname === '/agent/webagent/chat/chat-2');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { if (document.body.dataset.route !== '/chat') location.hash = '#/chat'; });
+  await page.waitForFunction(() => document.querySelector('.chat-page[data-session]'));
+  assert.equal(await page.evaluate(() => document.querySelector('.chat-page').dataset.session), 'chat-2');
+});

@@ -9,6 +9,7 @@ pub use super::naming::SessionNamingStoreExt;
 pub use super::session_messaging::SessionMessagingStoreExt;
 use super::*;
 use std::collections::HashSet;
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_files_host_storage::AttachmentStoreExt;
 
@@ -162,6 +163,55 @@ pub const SPARED_UNUSED: usize = 5;
 /// The hidden session field that orders sessions made in the same second: milliseconds, strictly increasing for
 /// each one made (see the Designer's `next_order`). A record without it counts as made at the start of its second.
 pub const DESIGNER_ORDER: &str = "designer_order";
+
+/// How many counting sessions each agent has.
+pub(crate) type SessionsPerAgent = std::collections::BTreeMap<String, usize>;
+
+/// Adds the sessions of the plain facts that count: not the deleted and the hidden Designer ones.
+pub(crate) fn count_facts(
+    agents: &mut SessionsPerAgent,
+    facts: &[webagent_storage::revisions::SessionFacts],
+) {
+    for session in facts {
+        if session.status.as_deref() != Some("deleted")
+            && !session.has(webagent_storage::revisions::FLAG_HIDDEN)
+        {
+            let agent = session.agent_id.as_deref().unwrap_or("shared_default");
+            *agents.entry(agent.to_owned()).or_default() += 1;
+        }
+    }
+}
+
+/// [`count_facts`] for one decrypted record.
+pub(crate) fn count_record(agents: &mut SessionsPerAgent, session: &Value) {
+    if session["status"] != "deleted" && session["designer_hidden"] != true {
+        let agent = session["agent_id"].as_str().unwrap_or("shared_default");
+        *agents.entry(agent.to_owned()).or_default() += 1;
+    }
+}
+
+/// The sessions of agents the person can still open. The session list leaves out those of an agent
+/// that was removed or no longer admits them, so they could not delete one to make room (#918).
+/// Such sessions are kept, and count again once the agent is back. An access check that fails for
+/// another reason keeps them counted.
+pub(crate) async fn within_reach(store: &Store, agents: SessionsPerAgent) -> Result<usize> {
+    let mut count = 0;
+    for (agent, sessions) in agents {
+        let open = match store.live_access(store.current_user_id(), &agent).await {
+            Ok(access) => access.admitted(),
+            Err(_) => {
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_directory WHERE id=?)")
+                    .bind(&agent)
+                    .fetch_one(&store.app_pool)
+                    .await?
+            }
+        };
+        if open {
+            count += sessions;
+        }
+    }
+    Ok(count)
+}
 
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
@@ -424,23 +474,18 @@ impl ChatSessionStoreExt for Store {
         .await
     }
 
-    /// Session records that count against `max_sessions`: every record not deleted.
+    /// Session records that count against `max_sessions`: every record not deleted, of an agent
+    /// the person can still open ([`within_reach`]).
     async fn live_session_count(&self) -> Result<usize> {
+        let mut agents = SessionsPerAgent::new();
         if let Some(facts) = self.session_facts().await {
-            return Ok(facts
-                .iter()
-                .filter(|s| {
-                    s.status.as_deref() != Some("deleted")
-                        && !s.has(webagent_storage::revisions::FLAG_HIDDEN)
-                })
-                .count());
+            count_facts(&mut agents, &facts);
+        } else {
+            for session in self.list("session:").await? {
+                count_record(&mut agents, &session);
+            }
         }
-        Ok(self
-            .list("session:")
-            .await?
-            .iter()
-            .filter(|s| s["status"] != "deleted" && s["designer_hidden"] != true)
-            .count())
+        within_reach(self, agents).await
     }
 
     /// Newest active anonymous conversation for one agent that no message has used yet.

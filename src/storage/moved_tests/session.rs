@@ -56,7 +56,8 @@ mod tests {
             .await
             .unwrap()
             .iter()
-            .filter(|s| s["status"] != "deleted")
+            // No agent "agent-b" is registered: its chats cannot be opened, so they don't count (#918).
+            .filter(|s| s["status"] != "deleted" && s["agent_id"] != "agent-b")
             .count()
     }
 
@@ -142,7 +143,8 @@ mod tests {
             }
         };
         check("first read").await;
-        assert_eq!(store.live_session_count().await.unwrap(), 11);
+        // Not counted: the deleted chat, and the chat of agent-b, which doesn't exist here.
+        assert_eq!(store.live_session_count().await.unwrap(), 10);
         assert_eq!(
             store
                 .reusable_draft_session("shared_default")
@@ -166,7 +168,7 @@ mod tests {
             .unwrap();
         delete_through_lifecycle(&other, "l-bare").await;
         check("after another process wrote").await;
-        assert_eq!(store.live_session_count().await.unwrap(), 10);
+        assert_eq!(store.live_session_count().await.unwrap(), 9);
         assert_eq!(
             store
                 .reusable_draft_session("shared_default")

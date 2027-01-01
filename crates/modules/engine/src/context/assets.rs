@@ -369,9 +369,12 @@ impl<
                     "The user changed the execution mode; you did not call this.",
                 ),
                 None if revision == 0 => {
-                    ("session_start", "The session's starting execution mode.")
+                    ("session_start", "The app recorded the session's starting execution mode; you did not call this and nothing changed.")
                 }
-                None => ("session", "The session's current execution mode."),
+                None => (
+                    "session",
+                    "The app recorded the session's current execution mode; you did not call this.",
+                ),
             };
             let mut output =
                 json!({"status":"success","mode":id,"revision":revision,"reason":reason});

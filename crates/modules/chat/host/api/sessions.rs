@@ -2590,6 +2590,20 @@ mod session_creation_recovery_tests {
             json!(sid)
         );
         assert_eq!(app.store.live_session_count().await.unwrap(), count);
+        // #918: chats of an agent that is off or removed cannot be listed or deleted, so they don't
+        // count until it is back. The count inside a transaction says the same.
+        use webagent_store_host::session_messaging::SessionMessagingStoreExt;
+        for (status, counted) in [("disabled", 0), ("active", count)] {
+            sqlx::query("UPDATE agents SET status=?,revision=revision+1 WHERE id='shared_default'")
+                .bind(status)
+                .execute(&app.store.agent_pool)
+                .await
+                .unwrap();
+            assert_eq!(app.store.live_session_count().await.unwrap(), counted);
+            let mut connection = app.store.pool.acquire().await.unwrap();
+            let inside = app.store.live_session_count_on(&mut connection).await;
+            assert_eq!(inside.unwrap(), counted);
+        }
         // An untouched conversation stays out of the session list.
         let listed = sessions(State(app.clone()), Query(SessionListArgs::default()))
             .await

@@ -278,7 +278,8 @@ pub async fn in_scope(host: &dyn NativeHost, sid: &str, target: &str) -> Result<
     }
     if relation(sid, &session).is_none() && !owned_scope(host, sid).await? {
         return Err(anyhow!(
-            "Session is outside this agent's scope: it reaches only sessions this conversation started"
+            "invalid_arguments: This agent's Agent Management setting lets it reach only chats this \
+             conversation started, and this is another one. The agent's owner can change that setting"
         ));
     }
     Ok(session)
