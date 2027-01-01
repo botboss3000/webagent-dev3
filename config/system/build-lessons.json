@@ -1210,7 +1210,7 @@
     },
     {
       "id": "plugin-tests-in-plugin-check",
-      "hint": "Tests inside an ability's own Cargo workspace (abilities/*/*/plugin) run only in check=plugin. A test:<name> part of a combined check on the main workspace finds 0 tests and fails.",
+      "hint": "An ability plugin's tests run only in check=plugin; a test:<name> part finds 0 tests and fails. A refusal before any change must start with \"invalid_arguments: \", or the engine drops its reason and reports an unknown outcome: assert that.",
       "moments": [
         "edit"
       ],
@@ -1220,7 +1220,9 @@
       "tests": [],
       "errors": [],
       "evidence": [
-        "job:41c96625"
+        "job:41c96625",
+        "job:bbf24770",
+        "audit:aud-4a27403473f54839"
       ],
       "state": "active",
       "approved_by": "Widget plan R2 widget control+journeys",
