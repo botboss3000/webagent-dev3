@@ -40,22 +40,11 @@ test('reload restores the partial reply, replay is deduplicated, and final text 
       runs: [], last_seq: 10, partial: { run_id: 'r', text: 'Saved prefix' },
     },
   };
-  const context = {
-    document: { getElementById: get, createElement: () => new Element(), body: new Element() },
-    location: { href: 'http://v3/app?session_id=s' },
-    history: { replaceState() {} },
-    localStorage: { getItem() { return 'dark'; }, setItem() {} },
-    URL, crypto: require('node:crypto').webcrypto, EventSource,
-    setInterval() { return 1; }, clearInterval() {},
-    fetch: async url => ({ ok: true, status: 200, json: async () => responses[url.replace('/api/v3', '')] }),
-    createAdministratorNotices: () => ({ start() {}, stop() {} }),
-  };
-  const clientSource = fs.readFileSync(path.join(__dirname, '../web/chat/core/client.js'), 'utf8')
-    .replace(/^import .*;\n/gm, '').replace(/^export function /gm, 'function ');
-  vm.runInNewContext(clientSource + '\nglobalThis.createChatClient = createChatClient;', context);
+  globalThis.document = { getElementById: get, createElement: () => new Element(), body: new Element() };
+  const { createChatClient } = await import('../web/chat/core/client.js');
   const published = [];
-  const client = context.createChatClient({
-    request: async url => responses[url], note: () => {}, EventSourceClass: EventSource,
+  const client = createChatClient({
+    request: async url => responses[url.split('?')[0]], note: () => {}, EventSourceClass: EventSource,
   });
   await client.open('s', data => {
     assert.equal(data.messages.find(row=>row.id==='working').content, 'Saved prefix');

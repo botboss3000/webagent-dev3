@@ -5,11 +5,13 @@ use serde_json::Value;
 
 pub const LIVE: &str = "config/system/build-limits.json";
 
-/// Each limit with its lowest and highest number of minutes.
-const LIMITS: [(&str, u64, u64); 3] = [
+/// Each limit with its lowest and highest value: minutes, or a number of runs or audits for the last two.
+const LIMITS: [(&str, u64, u64); 5] = [
     ("check_compile_minutes", 10, 60),
     ("audit_minutes", 5, 60),
     ("audit_extra_minutes", 0, 30),
+    ("audit_tries", 1, 10),
+    ("audit_pause_failures", 2, 100),
 ];
 
 /// Reject unknown keys and anything but whole minutes within the bounds. A missing limit is the broker's default.
@@ -42,6 +44,7 @@ mod tests {
             json!({}),
             json!({"_instructions": "x", "check_compile_minutes": 10, "audit_minutes": 60}),
             json!({"audit_extra_minutes": 0}),
+            json!({"audit_tries": 1, "audit_pause_failures": 100}),
         ] {
             validate(&good).unwrap();
         }
@@ -50,6 +53,8 @@ mod tests {
             json!({"audit_minutes": 500}),
             json!({"audit_minutes": 4}),
             json!({"audit_extra_minutes": 31}),
+            json!({"audit_tries": 0}),
+            json!({"audit_pause_failures": 1}),
             json!({"check_compile_minutes": 9}),
             json!({"check_compile_minutes": 20.5}),
             json!({"check_compile_minutes": "20"}),

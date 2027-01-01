@@ -60,6 +60,7 @@
           "check_release_cancel",
           "stack_alone",
           "withdraw",
+          "build_settings",
           "receipt",
           "create",
           "reservations",
@@ -289,7 +290,7 @@
       },
       "summary": {
         "type": "string",
-        "maxLength": 200
+        "maxLength": 2000
       },
       "sync_decision": {
         "type": "string",
@@ -475,6 +476,7 @@
       "lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80},
       "answers": {"type": "array", "minItems": 1, "maxItems": 60, "items": {"type": "object", "properties": {"lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80}, "answer": {"type": "string", "enum": ["helped", "not_needed", "wrong"]}, "reason": {"type": "string", "maxLength": 500}}, "required": ["lesson_id", "answer"], "additionalProperties": false}},
       "missing": {"type": "string", "maxLength": 500},
+      "audit_tries": {"type": "integer", "minimum": 0, "maximum": 20},
       "proof": {"type": "string", "minLength": 4, "maxLength": 500},
       "error": {"type": "string", "minLength": 1, "maxLength": 1000},
       "tests": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 300}},
@@ -496,7 +498,7 @@
       "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned in this chat. Never invent one. Another chat's task is not yours to select: read it with status task_id, or take_over it.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
       "label": "label is a lowercase hyphenated slug naming the outcome, 8 to 60 characters of letters, digits and hyphens, no leading or trailing hyphen (for example abilities-chart-refresh). It must be unique; pick another if it is taken.",
-      "summary": "summary is one plain sentence (up to 200 characters) describing the outcome. Leave out chat and session IDs; the runtime attaches them.",
+      "summary": "summary is one plain sentence (up to 200 characters; a longer one is shortened) describing the outcome. Leave out chat and session IDs; the runtime attaches them.",
       "job_id": "job_id is the Broker Job ID a finish, check or status result returned.",
       "check": "check is one of check, test, fmt, clippy, crate, ui_test or python_test. crate compiles only the packages your changed Rust files belong to, with their tests (about 1 minute against 4 to 6 for check): run it after each round of Rust edits.",
       "feature_profile": "feature_profile applies only to check=check: default compiles the linked build and its test code; live compiles the live host without the linked implementation crates, with its test code; core is the release core-features compile without the administrator feature (no test code). A passed default or live check gives finish with if_checked the lighter merge route; core never does.",

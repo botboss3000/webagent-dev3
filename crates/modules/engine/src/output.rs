@@ -55,6 +55,7 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
             "lesson_answer",
             "stack_alone",
             "withdraw",
+            "build_settings",
         ],
     ),
     (

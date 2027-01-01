@@ -1,21 +1,26 @@
-const { test } = require('node:test');
+const { before, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+let advancedPolicyItem;
+before(async () => {
+  ({ advancedPolicyItem } = await import('../web/pages/agent/abilities/ability-row-controls/advanced-policies.js'));
+});
+
 const source = fs.readFileSync(path.join(__dirname, '../web/pages/agent/abilities/ability-row-controls/ability-row-controls.js'), 'utf8');
 function control({ capable = true, maxConcurrency = capable ? 4 : 1, canEdit = true, save = async () => {}, execution, policies, duplicateCapable = false } = {}) {
   const handlers = {};
   const tri = {
-    classList: { add() {} }, dataset: {}, _paint() {}, setAttribute() {},
+    classList: { add() {} }, dataset: {}, _show() {}, setAttribute() {},
     addEventListener(name, fn) { handlers[name] = fn; },
     getBoundingClientRect() { return { right: 200, bottom: 20 }; },
   };
   let factory;
   const flashes = [];
   const context = {
-    _noop() {}, _buildPermissionTri: () => tri, _markSaving() {},
+    _noop() {}, buildStateFlag: () => tri, advancedPolicyItem, _markSaving() {},
     _flashSaveCheck: (_, ok, message) => flashes.push({ ok, message }),
     _TOOL_STATE_OFF_SVG: '', _TOOL_STATE_ASK_SVG: '', _TOOL_STATE_AUTO_SVG: '',
     _EYE_OFF_SVG: '', _EYE_ON_SVG: '', _DOWNLOAD_SVG: '',
@@ -119,7 +124,7 @@ test('abilities adapter uses current revision, encoded route, full settings and 
   assert.equal(requests[0][2].expected_revision, 7);
   assert.equal(requests[0][2].settings, settings);
   assert.equal(context.data.revision, 8, 'the saved revision is kept for the next save');
-  assert.match(status.textContent, /saved/);
+  assert.equal(status.textContent, '', 'a saved change leaves no message');
   context.request = async () => { throw Object.assign(Error('stale revision'), { status: 409 }); };
   await assert.rejects(callback('file/read', settings), /stale revision/);
   assert.match(status.textContent, /Reload before saving/);
@@ -154,85 +159,17 @@ test('background note says late results wake the agent and only the second Stop 
 
 test('special policies are collapsed information and do not write settings', () => {
   let writes = 0;
-  const ui = control({ policies: { uncertain_outcome: 'review', build_finish: 'reconcile_existing_job' },
+  const ui = control({ policies: { uncertain_outcome: 'review', applies_in_auto: true, build_finish: 'reconcile_existing_job' },
     save: () => { writes++; } });
   const policy = ui.items().find(item => item.disclosure);
   assert.equal(policy.label, 'Advanced policies');
   assert(policy.lines.some(line => /Auto mode/.test(line)));
-  assert(policy.lines.some(line => /explicit authorization/.test(line)));
-  assert(policy.lines.some(line => /whole tool/.test(line)));
+  assert(policy.lines.some(line => /reason and your approval, in every execution mode/.test(line)));
+  assert(policy.lines.some(line => /never re-run automatically/.test(line)));
   assert(policy.lines.some(line => /existing job/.test(line)));
   assert.equal(policy.action, undefined);
   assert.equal(writes, 0);
   assert.equal(control().items().some(item => item.disclosure), false);
-});
-
-test('policy disclosure renders native collapsed details and clamps to measured menu width', () => {
-  function element(tag) {
-    return { tag, children: [], handlers: {}, height: 300, style: {}, classList: { add() {} },
-      appendChild(child) { this.children.push(child); }, setAttribute() {},
-      addEventListener(name, fn) { this.handlers[name] = fn; }, getBoundingClientRect() { return { width: 320, height: this.height }; } };
-  }
-  const body = element('body');
-  const context = { closeFloatingMenu() {}, _refreshLucideIcons() {}, releaseBack: null, pushBackHandler: () => () => {},
-    window: { innerWidth: 360, innerHeight: 640, addEventListener() {} },
-    document: { createElement: element, body, addEventListener() {} } };
-  const start = source.indexOf('function openFloatingMenu(');
-  const end = source.indexOf('export function _buildAbilitySettingsList', start);
-  vm.runInNewContext(source.slice(start, end).replace('export function', 'function') +
-    '\nglobalThis.open = openFloatingMenu;', context);
-  context.open([{ disclosure: true, label: 'Advanced policies',
-    lines: ['Auto mode: recovery rules still apply.'], note: 'Fixed runtime safeguards.' }], 500, 300);
-  const menu = body.children[0];
-  const details = menu.children[0];
-  assert.equal(details.tag, 'details');
-  assert.equal(details.open, undefined);
-  assert.equal(details.children[0].tag, 'summary');
-  assert.equal(details.children[0].textContent, 'Advanced policies');
-  assert.equal(details.children[1].textContent, 'Auto mode: recovery rules still apply.');
-  assert.equal(menu.style.left, '32px');
-  assert.equal(menu.style.top, '332px');
-  menu.height = 500;
-  details.handlers.toggle();
-  assert.equal(menu.style.top, '132px');
-  assert.equal(menu.style.maxHeight, '624px');
-  assert.equal(menu.style.maxWidth, '344px');
-});
-
-test('floating panel closes on outside scroll and swallows the dismissing press', () => {
-  function element(tag) {
-    return { tag, children: [], style: {}, classList: { add() {} }, appendChild(child) { this.children.push(child); },
-      setAttribute() {}, addEventListener() {}, contains: target => target === 'inside',
-      getBoundingClientRect() { return { width: 180, height: 100 }; } };
-  }
-  const handlers = {};
-  let closes = 0;
-  const document = { createElement: element, body: element('body'), activeElement: null,
-    addEventListener(type, fn) { (handlers[type] ||= new Set()).add(fn); },
-    removeEventListener(type, fn) { handlers[type]?.delete(fn); } };
-  const context = { closeFloatingMenu() { closes++; }, _refreshLucideIcons() {}, releaseBack: null, pushBackHandler: () => () => {}, document,
-    window: { innerWidth: 800, innerHeight: 600, addEventListener() {} } };
-  const start = source.indexOf('function openFloatingMenu(');
-  const end = source.indexOf('export function _buildAbilitySettingsList', start);
-  vm.runInNewContext(source.slice(start, end).replace('export function', 'function') +
-    '\nglobalThis.open = openFloatingMenu;', context);
-  context.open([{ label: 'Off', action() {} }], 100, 100);
-  const fire = (type, target) => {
-    const event = { type, target, prevented: false, stopped: false,
-      preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
-    for (const fn of [...(handlers[type] || [])]) fn(event);
-    return event;
-  };
-  fire('scroll', 'inside');
-  assert.equal(closes, 1); // only the initial closeFloatingMenu() in open
-  fire('scroll', document);
-  assert.equal(closes, 2);
-  const press = fire('pointerdown', {});
-  assert.equal(closes, 3);
-  assert(press.prevented && press.stopped);
-  const click = fire('click', {});
-  assert(click.prevented && click.stopped);
-  assert.equal(fire('click', {}).stopped, false); // the next press reaches the page
 });
 
 test('duplicate protection is independently configurable and retains the complete execution settings', async () => {

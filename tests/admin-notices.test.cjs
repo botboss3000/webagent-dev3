@@ -1,8 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../web/chat/core/administrator-notices.js'),'utf8');
-function load(){const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/chat/core/chat-action-panel.js'),'utf8').replaceAll('export function','function')+'\n'+source.replace(/^import .*;\n/m,'').replaceAll('export function','function'),ctx);return ctx;}
+const load=()=>import('../web/chat/core/administrator-notices.js');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const flush=async()=>{for(let i=0;i<4;i++)await new Promise(setImmediate);};
 const notice=(sha='a')=>({notice:{snapshot_sha256:sha.repeat(64),dirty:true,ahead:0,observed_at:123,notification:'Repository changed. Review before editing.'}});
@@ -12,7 +10,7 @@ function timers(){const pending=new Map();let serial=0;return {
  tick(){for(const fn of pending.values())fn();},size(){return pending.size;}};}
 test('current-session poll is single-flight, deduplicated, revocation clears only its region',async()=>{
  const events=[],requests=[],timer=timers();let response=notice(),hold=null;
- const helper=load().createAdministratorNotices({...timer,render:text=>events.push(text),
+ const helper=(await load()).createAdministratorNotices({...timer,render:text=>events.push(text),
  request:async url=>{requests.push(url);return hold?hold.promise:response;}});
  helper.start('own session');await flush();assert.equal(requests[0],'/sessions/own%20session/administrator/notices');
  assert.equal(events.at(-1),response.notice.notification);const count=events.length;
@@ -24,7 +22,7 @@ test('current-session poll is single-flight, deduplicated, revocation clears onl
 });
 test('delayed switched/disconnected replies cannot publish and replacement polling waits',async()=>{
  const timer=timers(),events=[],calls=[],old=deferred(),fresh=deferred();
- const helper=load().createAdministratorNotices({...timer,render:text=>events.push(text),
+ const helper=(await load()).createAdministratorNotices({...timer,render:text=>events.push(text),
  request:url=>{calls.push(url);return calls.length===1?old.promise:fresh.promise;}});
  helper.start('old');helper.start('new');timer.tick();assert.equal(calls.length,1);
  old.resolve(notice('a'));await flush();assert.equal(calls.length,2);assert(calls[1].includes('/new/'));
@@ -33,7 +31,7 @@ test('delayed switched/disconnected replies cannot publish and replacement polli
 });
 test('invalid/failed live notice withdraws prior FYI without unsafe text',async()=>{
  const timer=timers(),events=[];let response=notice();
- const helper=load().createAdministratorNotices({...timer,render:text=>events.push(text),
+ const helper=(await load()).createAdministratorNotices({...timer,render:text=>events.push(text),
  request:async()=>{if(response instanceof Error)throw response;return response;}});
  helper.start('s');await flush();response={notice:{...notice().notice,notification:'x'.repeat(151)}};
  timer.tick();await flush();assert.equal(events.at(-1),'');
@@ -48,23 +46,20 @@ class Element {
  querySelector(s){return this.children.find(c=>s==='button'?c.tag==='button':(c.className||'').split(' ').includes(s.slice(1)))||this.children.map(c=>c.querySelector(s)).find(Boolean)||null;}
 }
 const flatten=node=>[node.textContent,...node.children.map(flatten)].join(' ');
-test('shared repository card never overwrites chat connection errors or uses HTML',()=>{
+test('shared repository card never overwrites chat connection errors or uses HTML',async()=>{
  const error={textContent:'Connection interrupted'},parent=new Element();
- const document={getElementById:id=>id==='notification-panel'?parent:error,createElement:tag=>new Element(tag)};
- const render=load().repositoryNoticeRenderer(document);render('<script>literal</script>');
- assert.match(flatten(parent),/<script>literal<\/script>/);assert.match(parent.children[0].className,/chat-notification/);
+ const document={querySelector:selector=>selector==='#chat-action-panel'?parent:null,createElement:tag=>new Element(tag)};
+ const render=(await load()).repositoryNoticeRenderer(document);render('<script>literal</script>');
+ assert.match(flatten(parent),/<script>literal<\/script>/);assert.match(parent.children[0].className,/v3-repository-notice/);
  assert.equal(error.textContent,'Connection interrupted');render('');assert(parent.children[0].hidden);assert.equal(error.textContent,'Connection interrupted');assert.equal(parent.children.length,1);
 });
-test('chat client clears timer and stale EventSource epoch while preserving note callbacks',async()=>{
- const ctx=load(),notes=[],timer=timers(),sources=[];class Events{constructor(){sources.push(this);}addEventListener(){}close(){this.closed=true;}}
+test('chat client clears timer and stale EventSource epoch while preserving note callbacks',async t=>{
+ const notes=[],timer=timers(),sources=[];class Events{constructor(){sources.push(this);}addEventListener(){}close(){this.closed=true;}}
  const classes=new Set(),button={title:'Toggle chat panel',classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)}};
- ctx.document={getElementById:id=>id==='chat-toggle-btn'?button:null};
- ctx.EventSource=Events;
- ctx.createAdministratorNotices=args=>load().createAdministratorNotices({...args,...timer,render:()=>{}});
- const clientSource=fs.readFileSync(path.join(__dirname,'../web/chat/core/client.js'),'utf8')
- .replace(/^import .*;\n/m,'').replace('export function','function');
- vm.runInContext(clientSource,ctx);
- const client=ctx.createChatClient({request:async url=>url.endsWith('/administrator/notices')?{notice:null}:{last_seq:0,messages:[],runs:[]},
+ globalThis.document={getElementById:id=>id==='chat-toggle-btn'?button:null};
+ t.mock.method(globalThis,'setInterval',timer.setIntervalFn);t.mock.method(globalThis,'clearInterval',timer.clearIntervalFn);
+ const {createChatClient}=await import('../web/chat/core/client.js');
+ const client=createChatClient({request:async url=>url.endsWith('/administrator/notices')?{notice:null}:{last_seq:0,messages:[],runs:[]},
  note:text=>notes.push(text),EventSourceClass:Events});
  await client.open('first',()=>{},()=>{});assert(classes.has('connection-connecting'));sources[0].onopen();assert(!classes.has('connection-connecting'));
  sources[0].onerror();assert(classes.has('connection-connecting'));assert.equal(notes.length,0);

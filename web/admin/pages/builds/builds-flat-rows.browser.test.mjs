@@ -84,7 +84,7 @@ try{
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},isMobile:mobile,hasTouch:mobile,colorScheme:light?'light':'dark'});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
    await page.goto(base+'/fixture');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===1&&document.querySelectorAll('#tab-builds .build-limits .cfr-row').length===3);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===1&&document.querySelectorAll('#tab-builds .build-limits .cfr-row').length===5);
    if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
    await page.evaluate(()=>document.querySelectorAll('#tab-builds .bq-more>details').forEach(d=>{d.open=true;}));
    await new Promise(resolve=>setTimeout(resolve,300));

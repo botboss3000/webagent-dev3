@@ -63,6 +63,48 @@
       "min": 0,
       "max": 30,
       "notes": "0 gives no extra time. The release waits as long. Used at once."
+    },
+    {
+      "id": "system.build_limits.audit_tries",
+      "description": "How many auditor runs in a row may end without an answer before one build goes on without its audit.",
+      "type": "integer",
+      "pointer": "/audit_tries",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give every build 5 audit attempts",
+        "stop trying the audit after 2 failures"
+      ],
+      "areas": [
+        "builds",
+        "limits"
+      ],
+      "unit": "runs",
+      "min": 1,
+      "max": 10,
+      "notes": "One build can set its own number for itself. Changes to access, payment and deletion ask the user instead of going on. Used at once."
+    },
+    {
+      "id": "system.build_limits.audit_pause_failures",
+      "description": "How many build audits in a row may be given up without an answer before releases stop waiting for audits for an hour.",
+      "type": "integer",
+      "pointer": "/audit_pause_failures",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "pause the build audits only after 5 failures in a row",
+        "the build audits are paused too soon"
+      ],
+      "areas": [
+        "builds",
+        "limits"
+      ],
+      "unit": "audits",
+      "min": 2,
+      "max": 100,
+      "notes": "The same number of releases kept waiting past their auditor's time while no auditor answers also pauses them. Used at once."
     }
   ],
   "excluded": {}
