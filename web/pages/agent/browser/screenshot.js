@@ -37,6 +37,20 @@ export const WATCH_SECRETS = `(() => {
       return around(this, () => real.apply(this, given));
     } }[name];
   }
+  // The rarer ways (setAttributeNS, toggleAttribute, the attribute's own value and so on), also in closed parts.
+  const seen = new MutationObserver((changes) => {
+    for (const { target, oldValue } of changes) {
+      if (oldValue?.toLowerCase() === 'password' && target instanceof HTMLInputElement && type.get.call(target) !== 'password') tell('1');
+    }
+  });
+  const look = { attributes: true, attributeFilter: ['type'], attributeOldValue: true, subtree: true };
+  seen.observe(document, look);
+  const attach = E.attachShadow;
+  E.attachShadow = { attachShadow(...given) {
+    const part = attach.apply(this, given);
+    seen.observe(part, look);
+    return part;
+  } }.attachShadow;
 })()`;
 
 /**

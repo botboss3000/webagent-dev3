@@ -19,5 +19,5 @@ gets it in the chat as a file of the reply (`attach_taken_picture` in `crates/mo
 Three limits to know:
 
 - In a chat with several people, everybody in it sees the picture.
-- After a page turns a password field into readable text ("show password"), there are no more pictures until another page opens, even when the field was empty.
+- After a page turns a password field into readable text ("show password"), there are no more pictures until another page opens, even when the field was empty. This isn't noticed when the page copies the password to another place, or changes the field's type in a rare way (such as `setAttributeNS`) after replacing the whole document or inside a part that came with the page's own HTML (`shadowrootmode`).
 - A secret field is known by its type, name and label, as for a read. One that says what it is only in another way or language can be in a picture.

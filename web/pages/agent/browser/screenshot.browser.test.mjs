@@ -62,14 +62,30 @@ try {
     globalThis[REVEALED] = () => { count++; };
     (0, eval)(WATCH_SECRETS);
     const after = (change, type = 'password') => { const field = document.createElement('input'); field.type = type; count = 0; change(field); return count > 0; };
+    // The rarer ways are told a moment later, for a field on the page or in a closed part of it.
+    const later = async (change, type = 'password', closed = false) => {
+      const home = document.body.appendChild(document.createElement('div'));
+      const field = (closed ? home.attachShadow({ mode: 'closed' }) : home).appendChild(document.createElement('input'));
+      field.setAttribute('type', type);
+      await 0;
+      count = 0;
+      change(field);
+      await 0;
+      home.remove();
+      return count > 0;
+    };
+    const byNamespace = (f) => f.setAttributeNS(null, 'type', 'text');
+    const rare = [byNamespace, (f) => f.toggleAttribute('type'), (f) => f.removeAttributeNS(null, 'type'), (f) => { f.getAttributeNode('type').value = 'text'; }, (f) => { f.attributes.type.textContent = 'text'; }, (f) => f.attributes.removeNamedItem('type')];
     return {
+      rare: [...await rare.reduce(async (done, change) => [...await done, await later(change)], []), await later(byNamespace, 'password', true)],
+      rareOther: [await later(byNamespace, 'email'), await later((f) => f.setAttributeNS(null, 'type', 'password'))],
       hidden: !(REVEALED in globalThis),
       shown: [(f) => { f.type = 'text'; }, (f) => f.setAttribute('type', 'text'), (f) => f.setAttribute('TYPE', 'text'), (f) => f.setAttribute({ toString: () => 'type' }, 'text'), (f) => f.removeAttribute('type')].map((change) => after(change)),
       other: [after((f) => f.setAttribute('name', 'x')), after((f) => f.setAttribute('type', 'password')), after((f) => { f.type = 'text'; }, 'email')],
       works: (() => { const box = document.createElement('div'); box.setAttribute('class', 'a'); box.setAttribute('type', 'b'); return box.outerHTML; })(),
     };
   }, '/web/pages/agent/browser/screenshot.js');
-  assert.deepEqual(told, { hidden: true, shown: [true, true, true, true, true], other: [false, false, false], works: '<div class="a" type="b"></div>' });
+  assert.deepEqual(told, { rare: Array(7).fill(true), rareOther: [false, false], hidden: true, shown: [true, true, true, true, true], other: [false, false, false], works: '<div class="a" type="b"></div>' });
   console.log('ok: the picture for the agent');
 } finally {
   await browser.close();
