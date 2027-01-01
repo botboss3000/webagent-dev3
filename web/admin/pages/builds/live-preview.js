@@ -25,13 +25,13 @@ export function taskTag(task) {
   return ['editing', ''];
 }
 
-/** Why the copy shows what it shows: `{text, tone}`. */
-export function copyLine(view) {
+/** Why the copy shows what it shows: `{text, tone}`. `own`: this browser shows one task's own view, whatever the switch says. */
+export function copyLine(view, own = false) {
   const shown = view.tasks.filter(task => task.shown).length, all = view.tasks.length;
   const included = all ? shown + ' of ' + plural(all, 'task') + ' included' : 'No open task changes pages';
-  if (!view.on) return {text: 'Off. You see the release, as everyone else does.', tone: ''};
+  if (!view.on) return {text: own ? 'Off.' : 'Off. You see the release, as everyone else does.', tone: ''};
   const made = view.built_at ? 'Updated ' + ago(view.now - view.built_at) + ' · ' : '';
-  if (view.error) return {text: 'The preview could not be made' + (made ? ' again' : '') + ': ' + view.error + (made ? ' You see the last good copy. ' : ' You see the release. ') + made + included, tone: 'danger'};
+  if (view.error) return {text: 'The preview could not be made' + (made ? ' again' : '') + ': ' + view.error + (made ? ' You see the last good copy. ' : ' You see the last good copy, or the release if there is none yet. ') + made + included, tone: 'danger'};
   if (view.behind_since) return {text: 'Behind since ' + ago(view.now - view.behind_since) + ': the newest edits are not in it yet. ' + made + included, tone: 'warning'};
   return {text: (made || 'Being made… ') + included, tone: ''};
 }
@@ -158,7 +158,7 @@ export function livePreview({redraw, open, named = () => false}) {
     return row;
   }
   function draw() {
-    const line = copyLine(view), key = JSON.stringify([view.on, view.tasks, view.groups, view.error, busy, failed, unread, own, view.tasks.map(task => named(task.task_id))]);
+    const line = copyLine(view, own), key = JSON.stringify([view.on, view.tasks, view.groups, view.error, busy, failed, unread, own, view.tasks.map(task => named(task.task_id))]);
     // Only the time moves between most reads: the controls stay, with the keyboard's place.
     if (key === drawn) { const at = root.querySelector('.lp-line'); at.textContent = line.text; at.dataset.tone = line.tone; return; }
     drawn = key;
@@ -229,11 +229,16 @@ export function livePreview({redraw, open, named = () => false}) {
     count: () => view.tasks.filter(task => task.shown).length,
     chips: at => laneChips(view).map(item => chip(item, at)),
     panel: () => { draw(); return root; },
-    /** Gives the keyboard back its place, once the panel is on the page. */
+    /** Gives the keyboard back its place, once the panel and its links are on the page. */
     refocus: before => {
-      // A link has no name of its own; it is still there when only the time moved.
+      // A link has no name of its own; it is still there when only the time moved, else the same row has one to the same address.
       if (!held && before && root.contains(before)) { before.focus({preventScroll: true}); return; }
-      if (!held || document.activeElement !== document.body) return;
+      if (document.activeElement !== document.body) return;
+      if (!held) {
+        const href = before?.getAttribute('href'), row = href && before.closest('.lp-row[data-at], .lp-group[data-at]');
+        if (row) root.querySelector('[data-at="' + CSS.escape(row.dataset.at) + '"] a[href="' + CSS.escape(href) + '"]')?.focus({preventScroll: true});
+        return;
+      }
       const at = root.querySelector('[data-choice="' + CSS.escape(held) + '"]');
       if (at && !at.disabled) at.focus({preventScroll: true});
     },

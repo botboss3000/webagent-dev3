@@ -1816,10 +1816,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
         chips: [...recent.map(item => (item.row ? idleChip(item.row) : recentChip(item))), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length));
     }
     list.append(lanes);
-    if (all === PREVIEW && preview.ready()) {
-      list.append(preview.panel());
-      preview.refocus(held);
-    }
+    if (all === PREVIEW && preview.ready()) list.append(preview.panel());
     for (const item of cards) list.append(taskPanel(item.group, openKeys, linkedId));
     if (openRelease) list.append(productionCard(openRelease, openKeys));
     else if (openRequest) list.append(hostCard(openRequest));
@@ -1838,6 +1835,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       list.append(note);
     }
     links.flush();
+    if (all === PREVIEW && preview.ready()) preview.refocus(held);
     // At once, not in the next frame: a second redraw before that frame would keep the start of the lane as its place.
     // After the cards: setting it lays the page out, and without them a reader far down the page would be moved up.
     for (const strip of lanes.querySelectorAll('.qstrip')) strip.scrollLeft = laneScroll.get(strip.dataset.lane) || 0;

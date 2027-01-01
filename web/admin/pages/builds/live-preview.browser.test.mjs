@@ -109,6 +109,14 @@ try{
   await until(kept,'the focus back on the unchecked task');
   // A failed read says so, and the next good one takes it back. The reads are 10 s apart: one width shows it.
   if(!mobile){
+   // A link keeps it too when a read draws the row again: the session's own and one the page made of the task ID.
+   for(const[key,link]of[['k5','a[href="https://example.test/k5"]'],['k3','a.task-link']]){
+    const at='.lp-tasks [data-at="task:'+key+'"] '+link;
+    await page.evaluate(sel=>{window.before=document.querySelector(sel);window.before.focus();},at);
+    down=!down;await until(()=>page.evaluate(()=>!window.before.isConnected),'the row drawn again',15000);
+    assert.equal(await page.evaluate(sel=>document.activeElement===document.querySelector(sel),at),true,'the focus on the same link of '+key);
+   }
+   await page.evaluate(()=>document.querySelector('[data-choice="lp-taskk3"]').focus());
    down=true;await until(async()=>await page.locator('.lp-panel [role=alert]').count()===1,'the failed read',15000);
    down=false;own=true;
    await until(()=>page.getByText('shows one task on its own').isVisible(),'the task view named',15000);
