@@ -169,8 +169,21 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
                 }
                 Some("save") => {
                     if !body.get("expected_revision").is_some_and(Value::is_u64) {
-                        return Err("Trigger rules revision required: read first".into());
+                        return Err(
+                            "invalid_arguments: Trigger rules revision required: read first".into(),
+                        );
                     }
+                    let named = body.remove("remove_rules");
+                    let stored = host
+                        .request("agents.widget_triggers.read", params.clone(), json!({}))
+                        .await?;
+                    if stored["revision"] != body["expected_revision"] {
+                        return Err("invalid_arguments: Nothing was saved: the trigger rules \
+                            changed, read again"
+                            .into());
+                    }
+                    let rules = body.get("rules").unwrap_or(&Value::Null);
+                    removals_named(&stored["rules"], rules, named.as_ref())?;
                     host.request("agents.widget_triggers.write", params, Value::Object(body))
                         .await
                 }
@@ -289,6 +302,47 @@ async fn chat_images<H: Host + Sync>(
             host.request("agents.chat_images.remove", params, json!({}))
                 .await
         }
+    }
+}
+
+/// The ids of a list of trigger rules.
+fn rule_ids(rules: &Value) -> Vec<&str> {
+    rules
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect()
+}
+
+/// A save replaces every rule, so a stored rule it leaves out must be named in `remove_rules`,
+/// and a named one must not be in the new list. Like every refusal before a write it starts with
+/// `invalid_arguments:`; without that the engine reports an unknown outcome and drops the reason.
+fn removals_named(stored: &Value, rules: &Value, named: Option<&Value>) -> Result<(), String> {
+    let kept = rule_ids(rules);
+    let named: Vec<&str> = named
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(both) = named.iter().find(|id| kept.contains(*id)) {
+        return Err(format!(
+            "invalid_arguments: Nothing was saved: rule {both} is in both rules and remove_rules"
+        ));
+    }
+    let dropped: Vec<&str> = rule_ids(stored)
+        .into_iter()
+        .filter(|id| !kept.contains(id) && !named.contains(id))
+        .collect();
+    if dropped.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid_arguments: Nothing was saved: rules leaves out stored rules {}. Add them as \
+             read returned them, or name the ones to delete in request.remove_rules",
+            dropped.join(", ")
+        ))
     }
 }
 
@@ -540,6 +594,7 @@ mod tests {
     struct Fake {
         seen: Mutex<Vec<(String, Value, Value)>>,
         settings: Value,
+        triggers: Value,
     }
 
     impl Fake {
@@ -547,6 +602,7 @@ mod tests {
             Self {
                 seen: Mutex::new(Vec::new()),
                 settings: json!({}),
+                triggers: json!({"revision": 1, "rules": []}),
             }
         }
         fn seen(&self) -> Vec<(String, Value, Value)> {
@@ -569,6 +625,8 @@ mod tests {
             }
             let reply = if name == "ability.settings" {
                 self.settings.clone()
+            } else if name == "agents.widget_triggers.read" {
+                self.triggers.clone()
             } else {
                 json!({"ok": name})
             };
@@ -646,6 +704,56 @@ mod tests {
             seen[3].2,
             json!({"expected_revision":3,"client_request_id":"req-1"})
         );
+    }
+
+    #[test]
+    fn a_triggers_save_names_every_rule_it_removes() {
+        let mut host = Fake::new();
+        host.triggers = json!({"revision": 1, "rules": [{"id": "cart"}, {"id": "exit"}]});
+        // The answer, and the body of the write when there was one.
+        let save = |request: Value| {
+            let before = host.seen().len();
+            let answer = run(
+                &host,
+                "manage_widget_triggers",
+                json!({"agent_id": "a", "action": "save", "request": request}),
+            );
+            let written = host
+                .seen()
+                .into_iter()
+                .skip(before)
+                .find(|(name, _, _)| name == "agents.widget_triggers.write")
+                .map(|(_, _, body)| body);
+            assert_eq!(written.is_some(), answer.is_ok());
+            if let Err(refusal) = &answer {
+                assert!(refusal.starts_with("invalid_arguments: "), "{refusal}");
+            }
+            answer.map(|_| written.unwrap_or_default())
+        };
+        let one = json!([{"id": "cart"}]);
+        let both = json!([{"id": "cart"}, {"id": "exit"}]);
+        let refused = save(json!({"expected_revision": 1, "rules": one})).unwrap_err();
+        assert!(
+            refused.contains("exit") && !refused.contains("cart"),
+            "{refused}"
+        );
+        // A renamed rule is a new one: the old id still has to be named.
+        let renamed = json!([{"id": "cart"}, {"id": "leave"}]);
+        assert!(save(json!({"expected_revision": 1, "rules": renamed})).is_err());
+        assert!(save(json!({"expected_revision": 1})).is_err());
+        assert!(save(json!({"rules": both})).is_err());
+        assert!(
+            save(json!({"expected_revision": 1, "rules": both, "remove_rules": ["exit"]})).is_err()
+        );
+        assert!(
+            save(json!({"expected_revision": 9, "rules": one, "remove_rules": ["exit"]})).is_err()
+        );
+        assert_eq!(
+            save(json!({"expected_revision": 1, "rules": one, "remove_rules": ["exit"]})).unwrap(),
+            json!({"expected_revision": 1, "rules": one})
+        );
+        let more = json!([{"id": "cart"}, {"id": "exit"}, {"id": "new"}]);
+        assert!(save(json!({"expected_revision": 1, "rules": more})).is_ok());
     }
 
     #[test]
