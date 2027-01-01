@@ -95,7 +95,7 @@ def lessons_sibling():
 
 # Time limits an administrator edits on the Builds page (config/system/build-limits.json, README "Time limits"): the
 # allowed minutes of each. Read at each use, so a change needs no broker restart.
-BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60)}
+BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60), "audit_extra_minutes": (0, 30)}
 
 
 def build_limit_seconds(name):
@@ -106,7 +106,9 @@ def build_limit_seconds(name):
     except (OSError, ValueError, AttributeError):
         value = None
     if type(value) is not int or not low <= value <= high:
-        value = 20 if name == "check_compile_minutes" else CONFIG.get("scheduler", {}).get("park_after_minutes", 15)
+        value = {"check_compile_minutes": 20, "audit_extra_minutes": 10}.get(name)
+        if value is None:
+            value = CONFIG.get("scheduler", {}).get("park_after_minutes", 15)
     return value * 60
 
 
@@ -21194,7 +21196,8 @@ class Broker:
             if gate.get("decision") != "hold":
                 return None
             first = job.get("operation") in HOT_OPERATIONS or (job.get("fast_lane") or {}).get("audit_first") is True
-            if (not first or time.time() >= job.get("audit_wait_until", 0)) and (
+            extra = self.audit.extra_time(job["audit_id"])
+            if (not first or time.time() >= max(job.get("audit_wait_until", 0), extra[0] if extra else 0)) and (
                     self.audit.snapshot(job["audit_id"])["state"] not in ("awaiting_user", "prebuild_hold")):
                 return None
         except Exception as error:  # noqa: BLE001 - one unreadable audit must not stop the queue; its own gate reports it
@@ -21827,10 +21830,12 @@ class Broker:
             # A built release parks instead of holding its build slot while the auditor works.
             self._park_job(job, gate)
             return False
-        # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit.
+        # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit, and as long as an
+        # auditor works in its extra time.
         # The limit counts from the finish, so time spent queued for the audit is not waited again.
         deadline = job.get("audit_wait_until") or time.time() + build_limit_seconds("audit_minutes")
-        while gate.get("decision") == "hold" and time.time() < deadline and not job.get("cancel_request"):
+        while (gate.get("decision") == "hold" and not job.get("cancel_request")
+               and time.time() < max(deadline, (self.audit.extra_time(audit_id) or (0,))[0])):
             with self.lock:
                 job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
                 self._save(job)
@@ -21914,6 +21919,12 @@ class Broker:
                                rebuild_on_resume=audit_sibling().TEXT_REBUILD)
                     self._save(job)
                     continue
+                extra = self.audit.extra_time(job["audit_id"])
+                if extra and (job.get("audit_gate") or {}).get("reason") != gate["reason"]:
+                    # Its auditor got extra time: the release stays parked as long, and says why.
+                    job.update(park_expires_at=max(job.get("park_expires_at", 0), extra[0]), audit_gate=gate,
+                               progress_note="Parked until the build audit decides: " + str(gate["reason"])[:200])
+                    self._save(job)
                 if time.time() < job.get("park_expires_at", 0):
                     continue
                 minutes = round((job.get("park_expires_at", now) - job.get("parked_at", now)) / 60)
@@ -22267,7 +22278,7 @@ class Broker:
             report_launches, report_running = self._report_pending()
             return {"launches": launches + report_launches, "expired": expired, "cards": cards, "feedback": feedback,
                     "verdicts": verdicts, "open_audits": open_audits, "closed_cards": closed_cards,
-                    "running": self.audit.running_launches() + report_running,
+                    "running": self.audit.running_launches(ask=True) + report_running,
                     "ended_chats": self.audit.ended_chats(),
                     "builder_notes": self._audit_builder_notes(owners),
                     "resolved_issues": self.audit.pending_resolutions()}
@@ -22401,6 +22412,12 @@ class Broker:
             failed = self.audit.fail_launch(args.get("launch_id"), args.get("reason"))
             self._audit_wake_queue()
             return {"launch": failed}
+        if action == "launch_working":
+            # Asked of the app by ask_working in `pending`, in the last minutes before an auditor's limit.
+            if set(args) != {"action", "launch_id", "working"}:
+                raise ValueError("launch_working takes launch_id and working")
+            return {"launch": self.audit.report_working(args["launch_id"], args["working"],
+                                                        build_limit_seconds("audit_extra_minutes"))}
         if action == "later_messages":
             if set(args) - {"action", "audit_id", "messages"}:
                 raise ValueError("later_messages takes audit_id and messages")

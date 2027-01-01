@@ -29,6 +29,9 @@ AUDITOR_ABILITIES = {
 # Every tier gives an auditor the same time: audit_minutes on the Builds page (default 15). The host
 # sets these before each launch (Broker._audit_enqueue_launch); this is the default until then.
 AUDITOR_TIMEOUT_SECONDS = dict.fromkeys(TIERS, 900)
+# In the last seconds before an auditor's limit the app says whether its chat still works (`launch_working`). One that
+# does gets audit_extra_minutes more, once (sweep_timeouts).
+EXTRA_ASK_SECONDS = 300
 FEEDBACK_CAUSES = (
     "unclear intent", "missing guidance", "missing or weak tool",
     "model limitation", "auditor false positive",
@@ -649,6 +652,10 @@ class AuditStore:
         # Added 12-29: 1 while the auditor waits for its release to compile and pass its tests (start_waiting).
         if "waits_build" not in launch_columns:
             self.db.execute("ALTER TABLE auditor_launches ADD COLUMN waits_build INTEGER")
+        # Extra time: when the app last said the auditor works, the seconds it would get, and its new limit once given.
+        for column in ("working_at", "extra_seconds", "extra_until"):
+            if column not in launch_columns:
+                self.db.execute(f"ALTER TABLE auditor_launches ADD COLUMN {column} REAL")
         self.db.commit()
         self._close_retired()
 
@@ -2157,7 +2164,7 @@ class AuditStore:
             "stage": row["stage"], "agent_id": row["agent_id"], "user_id": row["user_id"],
             "kind": row["kind"], "message": row["message"], "status": row["status"],
             "session_id": row["session_id"], "model": row["model"], "family": row["family"],
-            "created_at": row["created_at"], "deadline_at": row["deadline_at"],
+            "created_at": row["created_at"], "deadline_at": row["deadline_at"], "extra_until": row["extra_until"],
             "acknowledged_at": row["acknowledged_at"], "finished_at": row["finished_at"],
             "builder_session_id": row["builder_session_id"],
             "mode": LAUNCH_MODES.get(row["role"]) if row["kind"] == "launch" else None,
@@ -2319,18 +2326,59 @@ class AuditStore:
             for launch_id in held:
                 self.db.execute("UPDATE auditor_launches SET held_at=? WHERE id=?", (now, launch_id))
 
-    def running_launches(self):
-        """Started auditor chats that still owe a verdict, oldest first, for the app to check their runs."""
-        rows = self.db.execute(
-            "SELECT id,session_id FROM auditor_launches WHERE status='launched' AND kind='launch' ORDER BY created_at,id")
-        return [{"id": row["id"], "session_id": row["session_id"]} for row in rows]
+    def running_launches(self, ask=False, now=None):
+        """Started auditor chats that still owe a verdict, oldest first, for the app to check their runs. With ask, a
+        pre-build auditor close to its limit carries ask_working: the app answers with launch_working."""
+        now = _now() if now is None else now
+        rows = self.db.execute("SELECT id,session_id,role,deadline_at,extra_until FROM auditor_launches "
+                               "WHERE status='launched' AND kind='launch' ORDER BY created_at,id")
+        return [{"id": row["id"], "session_id": row["session_id"], **({"ask_working": True} if (
+            ask and row["role"] == "prebuild" and row["extra_until"] is None and row["deadline_at"] is not None
+            and row["deadline_at"] - EXTRA_ASK_SECONDS <= now) else {})} for row in rows]
+
+    def report_working(self, launch_id, working, extra_seconds, now=None):
+        """The app's word whether a started auditor's chat still works, and the extra time it would get at its limit."""
+        if self._row("auditor_launches", "id", launch_id) is None:
+            raise AuditError("unknown auditor launch")
+        if not isinstance(working, bool):
+            raise AuditError("working is true or false")
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET working_at=?,extra_seconds=? WHERE id=? AND role='prebuild' "
+                            "AND status='launched' AND extra_until IS NULL",
+                            ((_now() if now is None else now) if working else None, extra_seconds, launch_id))
+        return self.launch_view(launch_id)
+
+    def _extend(self, row, now):
+        """Give a started auditor at its limit its extra time, once, when the app last said it still works. A broker that
+        was down at the limit decides the same afterwards, unless the extra time is over too."""
+        if (row["role"] != "prebuild" or row["status"] != "launched" or row["extra_until"] is not None
+                or not row["extra_seconds"] or row["working_at"] is None
+                or row["working_at"] < row["deadline_at"] - EXTRA_ASK_SECONDS
+                or row["deadline_at"] + row["extra_seconds"] <= now):
+            return False
+        until = row["deadline_at"] + row["extra_seconds"]
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET deadline_at=?,extra_until=? WHERE id=?", (until, until, row["id"]))
+        return True
+
+    def extra_time(self, audit_id):
+        """(until, seconds) of this audit's auditor that works in its extra time, or None."""
+        row = self.db.execute("SELECT extra_until,extra_seconds FROM auditor_launches WHERE audit_id=? AND role='prebuild' "
+                              "AND status='launched' AND extra_until IS NOT NULL LIMIT 1", (audit_id,)).fetchone()
+        return (row["extra_until"], row["extra_seconds"]) if row is not None else None
+
+    def _extra_text(self, audit_id):
+        """What a waiting session reads about the extra time, after the gate's reason; empty without it."""
+        extra = self.extra_time(audit_id)
+        return "" if extra is None else ". The auditor was still working at its limit, so it got %d extra minutes, until %s" % (
+            round(extra[1] / 60), time.strftime("%H:%M", time.localtime(extra[0])))
 
     def fail_launch(self, launch_id, reason, one_clock=True):
         """An auditor's run ended without a verdict, or its launch could not start: start it again up to
         AUDITOR_RETRIES times in a row, then settle it under the timeout policy with the reason, which asks the user on
         the high tier only. A launch that could not start (still pending) settles at once. With one_clock the retries
-        wait AUDITOR_RETRY_DELAYS and share the first run's deadline; one that would start at or after it settles at
-        once. Without it (report-only audits) each retry starts at once with a time limit of its own."""
+        wait AUDITOR_RETRY_DELAYS and share the first run's deadline; one that would start at or after it, or whose run
+        failed in its extra time, settles at once. Without it (report-only audits) each retry starts at once with a time limit of its own."""
         row = self._row("auditor_launches", "id", launch_id)
         if row is None:
             raise AuditError("unknown auditor launch")
@@ -2352,7 +2400,7 @@ class AuditStore:
             "created_at DESC,rowid DESC LIMIT ?",
             (row["audit_id"], row["role"]) + ((row["deadline_at"],) if one_clock else ()) + (AUDITOR_RETRIES + 1,))]
         failures = max(1, next((i for i, status in enumerate(ended) if status != "failed"), len(ended)))
-        retry = row["status"] == "launched" and failures <= AUDITOR_RETRIES
+        retry = row["status"] == "launched" and failures <= AUDITOR_RETRIES and row["extra_until"] is None
         if retry and not one_clock:
             self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"], user_id=row["user_id"],
                                 timeout_seconds=row["deadline_at"] - row["created_at"] if row["deadline_at"] else None)
@@ -2531,7 +2579,8 @@ class AuditStore:
         return recovered
 
     def sweep_timeouts(self, now=None):
-        """Apply the timeout policy to auditor launches past their deadline."""
+        """Apply the timeout policy to auditor launches past their deadline; a pre-build one that still works first gets
+        its extra time."""
         now = _now() if now is None else now
         rows = self.db.execute(
             "SELECT * FROM auditor_launches WHERE kind='launch' "
@@ -2540,6 +2589,8 @@ class AuditStore:
         ).fetchall()
         expired = []
         for row in rows:
+            if self._extend(row, now):
+                continue
             if row["role"] == "dispute":
                 # A dispute check without an answer in time: the findings stand. Never the timeout policy.
                 result = self.settle_dispute(row["id"], "timed_out", "the dispute check gave no answer in time")
@@ -3044,7 +3095,7 @@ class AuditStore:
             # instead of failing the job as if the auditor had already asked for changes.
             return {
                 "decision": "hold", "deploy": False, "cancel_job": False,
-                "reason": "pre-build auditor is reviewing the latest inputs; deployment held",
+                "reason": "pre-build auditor is reviewing the latest inputs; deployment held" + self._extra_text(audit_id),
             }
         if state == "revising" and self.open_launch(audit_id, "dispute") is not None:
             return {"decision": "hold", "deploy": False, "cancel_job": False, "reason": DISPUTE_HOLD}
@@ -3061,7 +3112,7 @@ class AuditStore:
             }
         return {
             "decision": "hold", "deploy": False, "cancel_job": False,
-            "reason": "pre-build audit has not passed (state " + state + "); deployment held",
+            "reason": "pre-build audit has not passed (state " + state + "); deployment held" + self._extra_text(audit_id),
         }
 
     def restart_deadline(self, launch_id, seconds):
@@ -3155,7 +3206,9 @@ class AuditStore:
 
     def overdue(self, audit_id, now=None):
         """Whether an undecided pre-build audit is past the deadline its first auditor had: that run failed or was never
-        picked up, and a later one is still owed. An audit that is only slow is not."""
+        picked up, and a later one is still owed. An audit that is only slow, or in its extra time, is not."""
+        if self.extra_time(audit_id) is not None:
+            return False
         last = self.db.execute("SELECT MAX(created_at) FROM verdicts WHERE audit_id=? AND stage='pre'", (audit_id,)).fetchone()[0]
         return self.db.execute(
             "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' AND deadline_at<? "
@@ -3566,9 +3619,10 @@ class AuditStore:
             "shadow_controls": self.shadow_controls(audit_id),
             "gaps": self.gaps(audit_id),
             "launch_sessions": [
-                {"role": row["role"], "session_id": row["session_id"], "status": row["status"]}
+                {"role": row["role"], "session_id": row["session_id"], "status": row["status"],
+                 **({"extra_until": row["extra_until"]} if row["extra_until"] else {})}
                 for row in self.db.execute(
-                    "SELECT role,session_id,status FROM auditor_launches "
+                    "SELECT role,session_id,status,extra_until FROM auditor_launches "
                     "WHERE audit_id=? AND kind='launch' ORDER BY created_at,id", (audit_id,),
                 ).fetchall()
             ],
@@ -3776,14 +3830,14 @@ class AuditStore:
         waits = [row["wait_seconds"] for row in audits if row["wait_seconds"] is not None]
         slot = [row["acknowledged_at"] - max(row["created_at"], row["not_before"] or 0) for row in launches
                 if row["role"] in ("prebuild", "dispute") and row["acknowledged_at"] is not None]
-        finish = []
+        finish, limit = [], lambda row: (row["deadline_at"] or 0) - (row["extra_seconds"] if row["extra_until"] else 0)
         for verdict in verdicts:
             if verdict["stage"] == "pre" and verdict["launch_id"] and not verdict["timed_out"]:
                 launch = next((row for row in launches if row["id"] == verdict["launch_id"]), None)
                 if launch is None:
                     continue
                 first = min(row["created_at"] for row in launches if row["audit_id"] == launch["audit_id"]
-                            and row["role"] == "prebuild" and row["deadline_at"] == launch["deadline_at"])
+                            and row["role"] == "prebuild" and limit(row) == limit(launch))
                 finish.append(verdict["created_at"] - first)
         newest_pre = {}
         for verdict in verdicts:

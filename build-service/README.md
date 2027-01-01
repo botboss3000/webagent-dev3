@@ -2418,7 +2418,8 @@ the same (`_audit_rebuilt`); a changed one is audited again. Parked releases sur
 install drains none of them resumes, whatever its audit decided, until the drain ends.
 
 `audit_minutes` ("Time limits") is how long a release may stay parked, how long a release that cannot park
-waits, and every tier's auditor timeout (set by `_audit_enqueue_launch`). `scheduler.park_after_minutes`
+waits, and every tier's auditor timeout (set by `_audit_enqueue_launch`). A pre-build auditor that still works at that
+limit gets `audit_extra_minutes` more, once, and its release waits as long (`docs/build-audit/send-backs.md` "Extra time"). `scheduler.park_after_minutes`
 (5–60, default 15) is how long an ordinary failed release keeps its claims, and the install queue's limit. It
 replaced `failure_grace_seconds` (still accepted in config, ignored; the broker logs one startup
 warning per accepted-but-unread key: `config.ignored_keys` lists `gate_container`,
@@ -4295,6 +4296,7 @@ its range means the default.
 | --- | --- | --- | --- |
 | `check_compile_minutes` | 20 | 10-60 | A check that compiles Rust, when its caller asked for no shorter limit |
 | `audit_minutes` | `scheduler.park_after_minutes` (15) | 5-60 | One auditor or dispute check, and how long a built release waits for the verdict |
+| `audit_extra_minutes` | 10 | 0-30 | More time, once, for a pre-build auditor that still works at its limit; 0 gives none ("Parked releases") |
 
 `scheduler.park_after_minutes` still limits the install queue's front, and how long a failed release keeps its claims.
 
