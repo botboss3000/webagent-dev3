@@ -77,7 +77,7 @@ class BeginStagingTests(unittest.TestCase):
         self.assertEqual(self.staging(), [])
 
     def test_a_refused_begin_and_a_failed_staging_leave_nothing_behind(self):
-        with self.assertRaisesRegex(ValueError, "bounded summary"):
+        with self.assertRaisesRegex(ValueError, "requires summary"):
             self.call("v3_build_work", {"action": "begin", "task_id": "stage-refused", "summary": "", "mode": "isolated"})
         self.assertEqual(self.staging(), [])
         real, calls = self.broker._begin_unpack, []

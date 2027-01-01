@@ -169,6 +169,7 @@
     "more_time_percent": 100,
     "more_time_times": 3,
     "extra_tries": 2,
+    "audit_tries": 10,
     "early_audit": true,
     "build_alone": true
   },

@@ -66,22 +66,15 @@ PERMISSION_PATTERNS = (
 )
 
 
-# How often in a row an auditor whose run failed starts again before the user is asked (12-23: the app briefly had no
-# free database connection, and three audits became questions although the model was fine).
-AUDITOR_RETRIES = 2
-# Seconds before each of those retries. They share the first run's deadline: one clock per finish.
+# How many runs in a row one build's audit may lose (a crash, or no verdict in time) before it is given up: the default of
+# build_limit "audit_tries" (Builds page); one build may set its own (build_settings). AuditStore.tries_for asks the host.
+AUDIT_TRIES = 3
+# Seconds before the run that follows the first, second, ... one that crashed; the last value repeats. One that ran out
+# of time is followed at once. Each run has its own time.
 AUDITOR_RETRY_DELAYS = (60, 300)
 # How long the app is told to stop the chat of an auditor whose verdict no longer counts.
 STOP_CHAT_SECONDS = 900
 WAITS_BUILD = "the pre-build audit starts once this release has compiled, or after its tests while the broker is not backed up"
-# How many blocking auditors run at once (the host's `pending` action); report-only ones have a limit of their own.
-BLOCKING_AUDITORS = 3
-# Recorded as the auditor when a launch still waited for a free place at its deadline.
-NO_FREE_AUDITOR = "broker (no free auditor)"
-# The roles the limit counts and holds back (12-24): report-only, late and register launches never take a place.
-BLOCKING_ROLES = ("prebuild", "dispute")
-# A launch first handed out this close to its deadline, after polls had held it back, was still kept back by the limit.
-HELD_GRACE_SECONDS = 120
 # Why a launch that was handed out, or could have been, gave no verdict: an ordinary no-verdict that counts for the pause.
 NOT_STARTED_REASON = "the auditor could not be started"
 # The mode the app switches an auditor's chat to. A role without one keeps the chat's mode.
@@ -123,11 +116,11 @@ NO_VERDICT_QUESTIONS = ("The auditor could not run (", "The auditor did not repl
 # What a required change is about. Only a finding that names real harm (or, from an older auditor, names nothing) sends
 # a release back; "none" makes it a follow-up (12-23: a third of the change requests were wording or tests only).
 HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
-# The off switch: this many audits without a verdict, or releases kept waiting, stop the pre-build audits from holding
-# releases for AUDIT_PAUSE_SECONDS; then they are tried again. High-tier changes still wait for the user.
+# The off switch: this many audits in a row given up without a verdict, or releases kept waiting while no auditor answers,
+# stop the pre-build audits from holding releases for AUDIT_PAUSE_SECONDS; then they are tried again. High-tier changes
+# still wait for the user. The default; the Builds page sets it (host.build_limit "audit_pause_failures").
 AUDIT_PAUSE_SECONDS = 3600
 AUDIT_PAUSE_FAILURES = 3
-AUDIT_PAUSE_WAITING = 3
 PAUSED_AUDITOR = "broker (audits paused)"
 # The third send-back of one audit asks the user, whatever the finding.
 SEND_BACKS_BEFORE_USER = 3
@@ -596,6 +589,7 @@ class AuditStore:
 
     def __init__(self, path):
         self.path = str(path)
+        self.tries_for = lambda audit_id: AUDIT_TRIES  # the host sets its own (Broker._audit_tries)
         # The broker opens the store on first use in one request thread and serves later
         # requests from others, always under its own lock, so the connection is shared.
         self.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
@@ -645,10 +639,6 @@ class AuditStore:
         # Added for retry delays: the earliest time a retry may start.
         if "not_before" not in launch_columns:
             self.db.execute("ALTER TABLE auditor_launches ADD COLUMN not_before REAL")
-        # Added 12-24: when `pending` first handed the launch out, and when it last held it back for want of a place.
-        for column in ("offered_at", "held_at"):
-            if column not in launch_columns:
-                self.db.execute(f"ALTER TABLE auditor_launches ADD COLUMN {column} REAL")
         # Added 12-29: 1 while the auditor waits for its release to compile and pass its tests (start_waiting).
         if "waits_build" not in launch_columns:
             self.db.execute("ALTER TABLE auditor_launches ADD COLUMN waits_build INTEGER")
@@ -1837,9 +1827,6 @@ class AuditStore:
         audit_id = row["audit_id"]
         sent = self.send_back(audit_id) or {"verdict_id": "", "findings": []}
         numbers = [item["number"] for item in sent["findings"] if item["status"] == "disputed"]
-        started = self.db.execute(
-            "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='dispute' AND deadline_at IS ? AND "
-            "acknowledged_at IS NOT NULL LIMIT 1", (audit_id, row["deadline_at"])).fetchone()
         now = _now()
         with self.db:
             self.db.execute("UPDATE audit_findings SET status='stands',decided_at=? WHERE audit_id=? AND verdict_id=? "
@@ -1847,7 +1834,7 @@ class AuditStore:
             self.db.execute("UPDATE auditor_launches SET status=?,finished_at=? WHERE id=?", (status, now, launch_id))
             self.db.execute("INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at,"
                             "launch_id) VALUES(?,?,'dispute',?,'revise',?,1,?,?)",
-                            ("ver-" + uuid.uuid4().hex[:12], audit_id, row["agent_id"] if started else NO_FREE_AUDITOR,
+                            ("ver-" + uuid.uuid4().hex[:12], audit_id, row["agent_id"],
                              _canonical([{"number": n, "result": "stands", "evidence": reason} for n in numbers]), now,
                              launch_id))
             self._settle_send_back(audit_id, now)
@@ -2303,29 +2290,6 @@ class AuditStore:
             (_now() if now is None else now,))
         return [{**view, **self.resume_chat(view)} for view in map(self._launch_view, rows.fetchall())]
 
-    def open_launch_count(self):
-        """Blocking auditor runs (BLOCKING_ROLES) still owed: pending (including retries not due yet) or launched."""
-        marks = ",".join("?" * len(BLOCKING_ROLES))
-        return self.db.execute(f"SELECT COUNT(*) FROM auditor_launches WHERE kind='launch' AND status IN "
-                               f"('pending','launched') AND role IN ({marks})", BLOCKING_ROLES).fetchone()[0]
-
-    def blocking_running_count(self):
-        """Started blocking auditors (BLOCKING_ROLES) that still owe a verdict: the places taken."""
-        marks = ",".join("?" * len(BLOCKING_ROLES))
-        return self.db.execute(f"SELECT COUNT(*) FROM auditor_launches WHERE status='launched' AND kind='launch' AND "
-                               f"role IN ({marks})", BLOCKING_ROLES).fetchone()[0]
-
-    def mark_handout(self, offered, held, now=None):
-        """Remember what one `pending` poll did: launches handed out (the first time stays) and blocking launches held
-        back because every place was taken. sweep_timeouts reads both."""
-        now = _now() if now is None else now
-        with self.db:
-            for launch_id in offered:
-                self.db.execute("UPDATE auditor_launches SET offered_at=COALESCE(offered_at,?) WHERE id=?",
-                                (now, launch_id))
-            for launch_id in held:
-                self.db.execute("UPDATE auditor_launches SET held_at=? WHERE id=?", (now, launch_id))
-
     def running_launches(self, ask=False, now=None):
         """Started auditor chats that still owe a verdict, oldest first, for the app to check their runs. With ask, a
         pre-build auditor close to its limit carries ask_working: the app answers with launch_working."""
@@ -2373,12 +2337,47 @@ class AuditStore:
         return "" if extra is None else ". The auditor was still working at its limit, so it got %d extra minutes, until %s" % (
             round(extra[1] / 60), time.strftime("%H:%M", time.localtime(extra[0])))
 
-    def fail_launch(self, launch_id, reason, one_clock=True):
-        """An auditor's run ended without a verdict, or its launch could not start: start it again up to
-        AUDITOR_RETRIES times in a row, then settle it under the timeout policy with the reason, which asks the user on
-        the high tier only. A launch that could not start (still pending) settles at once. With one_clock the retries
-        wait AUDITOR_RETRY_DELAYS and share the first run's deadline; one that would start at or after it, or whose run
-        failed in its extra time, settles at once. Without it (report-only audits) each retry starts at once with a time limit of its own."""
+    def waits_until(self, audit_id):
+        """When the auditor this audit waits for reaches its limit, when that may be later than its first one's: it is in
+        its extra time, or follows one that gave no verdict. Else None."""
+        row = self.db.execute("SELECT * FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' AND "
+                              "status IN ('pending','launched') AND deadline_at IS NOT NULL ORDER BY created_at DESC,rowid "
+                              "DESC LIMIT 1", (audit_id,)).fetchone()
+        if row is None or (row["extra_until"] is None and not self._lost_runs(row)):
+            return None
+        return row["deadline_at"]
+
+    def _lost_runs(self, row):
+        """How many runs in a row ended without a verdict, up to and with this launch when it has ended too. A verdict, or
+        a launch ended for another reason (a new finish, a repeat somebody asked for), starts the count again."""
+        last = self.db.execute("SELECT MAX(created_at) FROM verdicts WHERE audit_id=? AND stage=?",
+                               (row["audit_id"], row["stage"])).fetchone()[0]
+        lost = 0
+        for run in self.db.execute("SELECT id,status FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' AND "
+                                   "created_at>=? ORDER BY created_at DESC,rowid DESC",
+                                   (row["audit_id"], row["role"], last or 0)).fetchall():
+            if run["status"] in ("failed", "timed_out"):
+                lost += 1
+            elif run["id"] != row["id"]:
+                break
+        return lost
+
+    def _try_again(self, row, now, wait=True):
+        """Start the auditor of an ended run again with a time limit of its own; False once the build's tries are used up."""
+        lost = max(1, self._lost_runs(row))
+        if lost >= self.tries_for(row["audit_id"]):
+            return False
+        start = now + (AUDITOR_RETRY_DELAYS[min(lost, len(AUDITOR_RETRY_DELAYS)) - 1] if wait else 0)
+        self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"], user_id=row["user_id"],
+                            deadline_at=start + AUDITOR_TIMEOUT_SECONDS[self._audit(row["audit_id"])["tier"]],
+                            not_before=start if wait else None)
+        return True
+
+    def fail_launch(self, launch_id, reason, wait=True):
+        """An auditor's run ended without a verdict, or its launch could not start: start it again until `tries_for` runs
+        in a row gave none, then settle it under the timeout policy with the reason, which asks the user on the high tier
+        only. A launch that could not start (still pending) settles at once. The next run waits AUDITOR_RETRY_DELAYS,
+        without wait (report-only audits) it starts at once."""
         row = self._row("auditor_launches", "id", launch_id)
         if row is None:
             raise AuditError("unknown auditor launch")
@@ -2393,24 +2392,8 @@ class AuditStore:
             return self._launch_view(self._row("auditor_launches", "id", launch_id))
         with self.db:
             self.db.execute("UPDATE auditor_launches SET status='failed',finished_at=? WHERE id=?", (now, launch_id))
-        # Runs of one finish share its deadline, so failed runs of an earlier finish do not use up these retries.
-        clock = " AND deadline_at IS ?" if one_clock else ""
-        ended = [r["status"] for r in self.db.execute(
-            "SELECT status FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch'" + clock + " ORDER BY "
-            "created_at DESC,rowid DESC LIMIT ?",
-            (row["audit_id"], row["role"]) + ((row["deadline_at"],) if one_clock else ()) + (AUDITOR_RETRIES + 1,))]
-        failures = max(1, next((i for i, status in enumerate(ended) if status != "failed"), len(ended)))
-        retry = row["status"] == "launched" and failures <= AUDITOR_RETRIES and row["extra_until"] is None
-        if retry and not one_clock:
-            self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"], user_id=row["user_id"],
-                                timeout_seconds=row["deadline_at"] - row["created_at"] if row["deadline_at"] else None)
+        if row["status"] == "launched" and self._try_again(row, now, wait):
             return self.launch_view(launch_id)
-        if retry:
-            start = now + AUDITOR_RETRY_DELAYS[failures - 1]
-            if row["deadline_at"] is None or start < row["deadline_at"]:
-                self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"],
-                                    user_id=row["user_id"], deadline_at=row["deadline_at"], not_before=start)
-                return self.launch_view(launch_id)
         if row["role"] == "dispute":
             self.settle_dispute(launch_id, "failed", "the dispute check could not run (" + _clip(reason, 300) + ")")
             return self.launch_view(launch_id)
@@ -2432,7 +2415,7 @@ class AuditStore:
                             (_canonical({"choice": None, "text": "closed: the auditor runs again", "user_id": None,
                                          "automatic": True}), now, audit_id))
             self.db.execute("UPDATE audits SET state=?,updated_at=? WHERE id=?", (state, now, audit_id))
-            # The runs before this one no longer count, so the new one has its own AUDITOR_RETRIES.
+            # The runs before this one no longer count, so the new one has all its tries.
             self.db.execute("UPDATE auditor_launches SET status='superseded' WHERE audit_id=? AND role=? AND status IN "
                             "('failed','timed_out')", (audit_id, role))
         return role
@@ -2579,8 +2562,8 @@ class AuditStore:
         return recovered
 
     def sweep_timeouts(self, now=None):
-        """Apply the timeout policy to auditor launches past their deadline; a pre-build one that still works first gets
-        its extra time."""
+        """Deal with auditor launches past their deadline: a pre-build one that still works gets its extra time; one that
+        ran out of time starts again while its build has tries left; else the timeout policy applies."""
         now = _now() if now is None else now
         rows = self.db.execute(
             "SELECT * FROM auditor_launches WHERE kind='launch' "
@@ -2608,24 +2591,15 @@ class AuditStore:
                 expired.append({"id": row["id"], "audit_id": row["audit_id"],
                                 "late_audit": self._audit(row["audit_id"])["late_audit"]})
                 continue
+            if row["status"] == "launched":
+                with self.db:
+                    self.db.execute("UPDATE auditor_launches SET status='timed_out',finished_at=? WHERE id=?", (now, row["id"]))
+                if self._try_again(row, now, wait=False):
+                    expired.append({"id": row["id"], "audit_id": row["audit_id"], "again": True})
+                    continue
             try:
-                crashed = self.db.execute(
-                    "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' AND status='failed' "
-                    "AND deadline_at IS ? LIMIT 1", (row["audit_id"], row["role"], row["deadline_at"])).fetchone()
-                # Every poll offers or holds each due launch, so held and never offered means the last poll there was
-                # held it back (a gap in polls after it, such as a broker restart, changes nothing). One first offered
-                # only in the last moments before its deadline, after being held, was kept back too. A retry is a new
-                # row whose failed one makes it an ordinary no-verdict (crashed).
-                kept_back = row["held_at"] is not None and (
-                    row["offered_at"] is None or row["offered_at"] >= row["deadline_at"] - HELD_GRACE_SECONDS)
-                if row["role"] == "prebuild" and row["status"] == "pending" and crashed is None and kept_back:
-                    # Every place was taken at each poll until its deadline: the limit kept it back, which never
-                    # counts for the pause.
-                    result = self.record_timeout(row["audit_id"], row["stage"], NO_FREE_AUDITOR,
-                                                 reason="no auditor was free in time", unstarted=row["id"])
-                elif row["status"] == "pending" and crashed is None:
-                    # Handed out and never acknowledged, or never handed out while places were free or the app did not
-                    # poll: an ordinary no-verdict of its agent, which counts for the pause.
+                if row["status"] == "pending" and not self._lost_runs(row):
+                    # Handed out and never acknowledged, or the app did not poll: an ordinary no-verdict of its agent.
                     result = self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=NOT_STARTED_REASON,
                                                  unstarted=row["id"])
                 else:
@@ -3188,20 +3162,26 @@ class AuditStore:
             return None
         return {"at": row["at"], "reason": row["reason"], "until": row["at"] + AUDIT_PAUSE_SECONDS}
 
-    def check_pause(self, waiting, now=None):
-        """Start a pause when auditors keep giving no verdict or keep several releases waiting; the active one or None."""
+    def check_pause(self, waiting, limit=None, now=None):
+        """Start a pause when the last `limit` audits were given up without a verdict, or that many releases are kept waiting
+        and no auditor has answered for one auditor's time; the active one or None. Any verdict starts the count again."""
+        limit = limit or AUDIT_PAUSE_FAILURES
         now = _now() if now is None else now
         active = self.pause(now)
         if active:
             return active
         # Failures from before or during the last pause were already answered by it.
         last = self.db.execute("SELECT MAX(at) FROM audit_pauses").fetchone()[0]
-        since = max(now - AUDIT_PAUSE_SECONDS, (last or 0) + AUDIT_PAUSE_SECONDS)
+        answered = self.db.execute("SELECT MAX(created_at) FROM verdicts WHERE timed_out=0 AND stage IN ('pre','dispute')"
+                                   ).fetchone()[0] or 0
+        since = max(now - AUDIT_PAUSE_SECONDS, (last or 0) + AUDIT_PAUSE_SECONDS, answered)
+        if answered > now - AUDITOR_TIMEOUT_SECONDS["normal"]:
+            waiting = 0
         failed = self.db.execute("SELECT COUNT(DISTINCT audit_id) FROM verdicts WHERE timed_out=1 AND stage='pre' "
-                                 "AND auditor NOT IN (?,?) AND created_at>?", (PAUSED_AUDITOR, NO_FREE_AUDITOR, since)).fetchone()[0]
-        if failed < AUDIT_PAUSE_FAILURES and waiting < AUDIT_PAUSE_WAITING:
+                                 "AND auditor<>? AND created_at>?", (PAUSED_AUDITOR, since)).fetchone()[0]
+        if failed < limit and waiting < limit:
             return None
-        reason = (str(failed) + " audits ended without a verdict within an hour" if failed >= AUDIT_PAUSE_FAILURES
+        reason = (str(failed) + " audits in a row ended without a verdict" if failed >= limit
                   else str(waiting) + " releases were kept waiting past their audits' deadlines")
         with self.db:
             self.db.execute("INSERT INTO audit_pauses(at,reason) VALUES(?,?)", (now, reason))
@@ -3209,14 +3189,16 @@ class AuditStore:
 
     def overdue(self, audit_id, now=None):
         """Whether an undecided pre-build audit is past the deadline its first auditor had: that run failed or was never
-        picked up, and a later one is still owed. An audit that is only slow, or in its extra time, is not."""
+        picked up or ran out of time, and a later one is still owed. An audit that is only slow, in its extra time, or whose
+        next auditor works after a crash, is not."""
         if self.extra_time(audit_id) is not None:
             return False
         last = self.db.execute("SELECT MAX(created_at) FROM verdicts WHERE audit_id=? AND stage='pre'", (audit_id,)).fetchone()[0]
         return self.db.execute(
             "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' AND deadline_at<? "
-            "AND created_at>? AND status IN ('pending','launched','failed') LIMIT 1",
-            (audit_id, _now() if now is None else now, last or 0)).fetchone() is not None
+            "AND created_at>? AND (status IN ('pending','launched','timed_out') OR status='failed' AND NOT EXISTS (SELECT 1 "
+            "FROM auditor_launches l WHERE l.audit_id=? AND l.role='prebuild' AND l.status='launched')) LIMIT 1",
+            (audit_id, _now() if now is None else now, last or 0, audit_id)).fetchone() is not None
 
     def settle_paused(self, audit_id, reason):
         """Let one release go on unjudged during a pause. Its newest auditor may still send a verdict until it is live."""
@@ -3833,14 +3815,19 @@ class AuditStore:
         waits = [row["wait_seconds"] for row in audits if row["wait_seconds"] is not None]
         slot = [row["acknowledged_at"] - max(row["created_at"], row["not_before"] or 0) for row in launches
                 if row["role"] in ("prebuild", "dispute") and row["acknowledged_at"] is not None]
-        finish, limit = [], lambda row: (row["deadline_at"] or 0) - (row["extra_seconds"] if row["extra_until"] else 0)
+        finish = []
         for verdict in verdicts:
             if verdict["stage"] == "pre" and verdict["launch_id"] and not verdict["timed_out"]:
                 launch = next((row for row in launches if row["id"] == verdict["launch_id"]), None)
                 if launch is None:
                     continue
-                first = min(row["created_at"] for row in launches if row["audit_id"] == launch["audit_id"]
-                            and row["role"] == "prebuild" and limit(row) == limit(launch))
+                # Runs that gave no verdict right before this one belong to the same wait.
+                first = launch["created_at"]
+                for row in sorted((row for row in launches if row["audit_id"] == launch["audit_id"] and row["role"] == "prebuild"
+                                   and row["created_at"] < first), key=lambda row: row["created_at"], reverse=True):
+                    if row["status"] not in ("failed", "timed_out"):
+                        break
+                    first = row["created_at"]
                 finish.append(verdict["created_at"] - first)
         newest_pre = {}
         for verdict in verdicts:

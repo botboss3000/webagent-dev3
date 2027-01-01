@@ -60,9 +60,9 @@ the live checkout or containers by hand. All commands below run **on the server*
 
 **One release, step by step** (remote operator):
 1. `begin TASK "what changes [origin=<tool>; session=<chat name>; session_id=<id>]"`
-   (at most 200 characters; the Builds page and blocker messages name the session).
-   A Claude Code session adds `; chat=<claude.ai session>` before the closing bracket when
-   it fits in the 200 characters: `session_` then letters, digits or underscores, as in the
+   (the sentence up to 200 characters, the bracket not counted, itself up to 400; the Builds page and blocker messages name
+   the session). A longer sentence is shortened at a word and the reply says so (`summary_shortened`); nothing is refused for it.
+   A Claude Code session adds `; chat=<claude.ai session>` before the closing bracket: `session_` then letters, digits or underscores, as in the
    session's claude.ai/code address. Pressing the session's name on the Builds page shows
    where it runs and its session ID, both links when its address is known. What does not fit in the summary goes in
    `session-details` ("Who made a build").
@@ -526,7 +526,7 @@ compare stage times. The build-speed keys:
 | `lesson_hints` | see right | | Build lessons in one reply ("Build lessons"): `edit` (10) at an edit, `failure` (5) after a failure, each 0–60, together under `reply_bytes` (4000, 500–20000). Live. |
 | `lesson_pruning` | see right | | When a build lesson is retired by itself ([docs/build-lessons.md](../docs/build-lessons.md) "Pruning"): `enabled` (true), `min_answers` (10, 3–200), `not_needed_percent` (80, 50–100), `wrong_sessions` (2, 1–20). Live. |
 | `failed_release_hold` | see right | | The queue place a failed or sent-back release keeps for its fix ("A failed release keeps its place"): `hold_minutes` (30), `audit_hold_minutes` (240; also after a withdraw), `reminder_minutes` (5), each 0–480, `tries` (3, 0–20). Live. |
-| `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `check_minutes` (60, 0–180), `page_test_minutes` (60, 0–120), `page_test_file_seconds` (600, 0–1800), `step_minutes` (120, 0–240), `quiet_seconds` (600, 0–1800), `more_time_percent` (100, 0–100), `more_time_times` (3, 0–5), `extra_tries` (2, 0–10), `early_audit` (true), `build_alone` (true). Live. |
+| `build_settings_max` | see right | | The most a session may set for its own build ("Settings for one build"): `more_minutes` (30, 0–120), `check_minutes` (60, 0–180), `page_test_minutes` (60, 0–120), `page_test_file_seconds` (600, 0–1800), `step_minutes` (120, 0–240), `quiet_seconds` (600, 0–1800), `more_time_percent` (100, 0–100), `more_time_times` (3, 0–5), `extra_tries` (2, 0–10), `audit_tries` (10, 0–20), `early_audit` (true), `build_alone` (true). Live. |
 | `time_limits` | see right | | How long runs may take, for every build ("Time limits"): `page_test_minutes` (30, 5–120), `page_test_file_seconds` (240, 60–1800), `step_minutes` (60, 10–240), `quiet_seconds` (180, 30–1800), `more_time_times` (1, 1–5). Live. |
 
 How the split works: each running step gets its floor, and the rest of the budget
@@ -2415,17 +2415,15 @@ too, and a busy broker is asked again. Only a broker that is down (no connection
 line on the board, or no install could repair that broker. Reverts and `MANUAL_INSTALL=1` ask nothing. The
 `host_service_deploy` afterwards is never held, because its broker is already live. One that changes only tests or this README
 has no install, so it is audited like a page release and waits for the verdict in the queue (`installs_broker`, #995). An auditor chat whose run ended without a verdict is reported
-by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`), within the 15 minutes that started with the auditor; after
-two retries, when the next would start too late, or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
+by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`); one that ran out of time without working any more starts again at once. Each run has its own
+time, and its release waits for it (`AuditStore.waits_until`). After `audit_tries` runs in a row without a verdict (3; "Time limits"; one build's own number: "Settings for one build"), or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
 with its own retries, without answering that question; once the release has ended it only closes that question, and the next finish starts the auditor; it no longer runs once that stage went without a verdict more than
 `scheduler.audit_timing.auditor_restarts` (2, live: `buildctl settings --set audit_timing.auditor_restarts=3`) times. An auditor that never started is not counted there. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
 task only); the chat's Broker card has the button "Run the auditor again" for it. A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. The third send-back of one release asks the user ("Proceed anyway", "Fix it first",
-"Stop this change"); a question about a finding never answers itself. At most `BLOCKING_AUDITORS` (3)
-blocking auditors run at once, counting only pre-build and dispute auditors (`BLOCKING_ROLES`); a launch that the limit
-really kept back until its deadline (held back, and never handed out after that or only in its last 120 s) counts as no verdict
-(`NO_FREE_AUDITOR`), but not towards the off switch. A launch handed out and never acknowledged, or never handed out while
-places were free or the app did not poll, is an ordinary no-verdict ("the auditor could not be started") and counts. Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
+"Stop this change"); a question about a finding never answers itself. Any number of auditors work at once: every release gets its own as
+soon as it is due (user, 2027-01-01). Only late audits, of releases that are already live, go one at a time, and report-only ones
+have `REPORT_AUDITORS`. A launch the app never acknowledged is an ordinary no-verdict ("the auditor could not be started"). Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
 poll. Each launch names its `mode`.
 An auditor's first `pass` is not recorded: the broker names cited files that are not in the task's source and asks
 it to check its evidence, then takes the second one (`_audit_confirm_pass`; a pass once came in the same step as
@@ -2448,7 +2446,8 @@ What a verdict does to the queue:
   that was judged (`audit_judged` on the task), and asks for nothing new about unchanged parts unless it is harm.
 - **A question for the user holds only its own release.** It waits in the queue without a time limit, not in a build
   slot; a parked release goes back to its place and builds again after the answer.
-- **The off switch.** When `AUDIT_PAUSE_FAILURES` (3) audits end without a verdict within an hour, or `AUDIT_PAUSE_WAITING` (3)
+- **The off switch.** When the last `audit_pause_failures` audits (3; "Time limits") were all given up without a verdict within an hour (any verdict
+  starts the count again), or, while no auditor has answered for `audit_minutes`, that many
   releases still wait past the deadline of their first auditor (`AuditStore.overdue`; slow is not overdue), pre-build audits stop holding releases for
   `AUDIT_PAUSE_SECONDS` (one hour; `AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions
   and recorded revise verdicts still hold: a sent-back change is never released by a pause, disputed or not. The Builds page's Steward card shows it (`audit_paused`).
@@ -3301,6 +3300,8 @@ for each build in it.
   value of the setting of that name ("Time limits"), longer or shorter, with an option of the same name (`--step-minutes N`).
   `page_test_minutes` is then the limit itself, not only the most a run may get.
 - `extra_tries`: more failures that keep the queue place, also after the tries ran out while the hold lasts.
+- `audit_tries`: how many auditor runs in a row without a verdict its audit takes before it is given up, instead of everyone's
+  `audit_tries` ("Time limits"). It also counts for an audit that is under way.
 - `early_audit`: its audit starts once the code compiled, whatever `audit_timing` would say. A check whose audit cannot
   start yet (no user request stored, or `audit_checks` off) still waits.
 - `build_alone`: its release never joins a merged build. A merged build uses the normal limits.
@@ -4355,7 +4356,7 @@ sidekick's own setting) can lose its place there to another job ("Broker sidekic
 | `more_time_times` | 1 | How many times one job may get more time |
 
 `config/system/build-limits.json` in the checkout holds the limits an administrator edits on the Builds page. The
-broker reads it at each use (`build_limit_seconds`), so a change needs no install; a missing file or a value outside
+broker reads it at each use (`build_limit`), so a change needs no install; a missing file or a value outside
 its range means the default.
 
 | Key | Default | Range | What it limits |
@@ -4363,6 +4364,10 @@ its range means the default.
 | `check_compile_minutes` | 20 | 10-60 | A check that compiles Rust, when its caller asked for no shorter limit |
 | `audit_minutes` | `scheduler.park_after_minutes` (15) | 5-60 | One auditor or dispute check, and how long a built release waits for the verdict |
 | `audit_extra_minutes` | 10 | 0-30 | More time, once, for a pre-build auditor that still works at its limit; 0 gives none ("Parked releases") |
+| `audit_tries` | 3 | 1-10 | How many auditor runs in a row may end without a verdict before one build's audit is given up ("When the audit runs"); a number, not minutes. A build may set its own |
+| `audit_pause_failures` | 3 | 2-100 | How many audits in a row may be given up without a verdict, or releases wait past their auditor's deadline, before the audits stop holding releases for an hour ("The off switch"); a number, not minutes |
+
+`audit_tries` and `audit_pause_failures` get their fields on the Builds page with the next app release (planned); until then the defaults hold.
 
 `scheduler.park_after_minutes` still limits the install queue's front, and how long a failed release keeps its claims.
 

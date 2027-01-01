@@ -1106,6 +1106,7 @@ def main():
     settings_for.add_argument("--more-time-percent", type=int, help="extra time a run that still works gets, as a share of its limit")
     settings_for.add_argument("--more-time-times", type=int, help="how many times one job may get that extra time")
     settings_for.add_argument("--extra-tries", type=int, help="more failed releases that keep the queue place")
+    settings_for.add_argument("--audit-tries", type=int, help="auditor runs in a row without a verdict before its audit is given up; also for an audit under way")
     settings_for.add_argument("--early-audit", choices=("yes", "no"), help="start its audit once the code compiled")
     settings_for.add_argument("--build-alone", choices=("yes", "no"), help="never merge its release with others")
     begin.add_argument("--issues", help="issue tracker entries this task works on, comma separated (12,34): the app "
@@ -1404,7 +1405,7 @@ def main():
         print(json.dumps(call("build_work",{"action":"session_details","task_id":args.task_id,**given}),sort_keys=True));return 0
     if args.command=="build-settings":
         chosen={k:v for k,v in((k,getattr(args,k))for k in("more_minutes","extra_tries","check_minutes","page_test_minutes","page_test_file_seconds",
-            "step_minutes","quiet_seconds","more_time_percent","more_time_times"))if v is not None}
+            "step_minutes","quiet_seconds","more_time_percent","more_time_times","audit_tries"))if v is not None}
         chosen.update({k:v=="yes"for k,v in(("early_audit",args.early_audit),("build_alone",args.build_alone))if v is not None})
         print(json.dumps(call("build_work",{"action":"build_settings","task_id":args.task_id,"reason":args.reason,**chosen}),sort_keys=True));return 0
     if args.command=="check-release-cancel":

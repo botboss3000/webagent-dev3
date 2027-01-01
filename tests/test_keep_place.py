@@ -225,9 +225,10 @@ class OwnSettingsTests(Base):
 
     def test_a_task_may_set_its_own_times_up_to_the_administrators_maximum(self):
         self.begin("own-times")
-        said = self.set("own-times", page_test_file_seconds=500, more_time_times=2, step_minutes=90)
-        self.assertEqual((500, 2, 90), tuple(said["build_settings"][k] for k in ("page_test_file_seconds", "more_time_times", "step_minutes")))
-        for bad, why in (({"step_minutes": 500}, "limited to 120"), ({"page_test_file_seconds": 5}, "at least 60")):
+        said = self.set("own-times", page_test_file_seconds=500, more_time_times=2, step_minutes=90, audit_tries=6)
+        self.assertEqual((500, 2, 90, 6), tuple(said["build_settings"][k] for k in (
+            "page_test_file_seconds", "more_time_times", "step_minutes", "audit_tries")))
+        for bad, why in (({"step_minutes": 500}, "limited to 120"), ({"audit_tries": 11}, "limited to 10"), ({"page_test_file_seconds": 5}, "at least 60")):
             with self.assertRaisesRegex(ValueError, why):
                 self.set("own-times", **bad)
         job = {"build_settings": said["build_settings"]}

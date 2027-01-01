@@ -291,6 +291,30 @@ class BuildTests(unittest.TestCase):
         (self.state / first["job_id"] / "base.tar").write_bytes(b"invalid archive")
         self.assertEqual(self.broker._queue_preflight(first)["status"], "unavailable")
 
+    def test_a_long_summary_is_shortened_at_a_word_and_keeps_who_made_it(self):
+        maker = "[origin=claude-code; session=" + "Long session name " * 4 + "; session_id=" + "a" * 36 + "]"
+        sentence = "Rename the delivery page and " + "correct every link to it " * 10
+        sentence += "for issue #12 "  # in the part that is cut off: the task still works on it
+        begin = {"action": "begin", "task_id": "long-summary", "summary": sentence + maker, "mode": "isolated"}
+        reply = self.call("v3_build_work", begin)
+        kept = next(item["summary"] for item in self.broker.work.values() if item["task_id"] == "long-summary")
+        words, said = kept.split("… ")
+        self.assertEqual(maker, said)
+        self.assertLessEqual(len(words) + 1, 200)
+        self.assertTrue(sentence.startswith(words + " "), words)  # cut between two words
+        self.assertIn(kept, reply["summary_shortened"])
+        self.assertEqual([12], next(host.task_issues(i) for i in self.broker.work.values() if i["task_id"] == "long-summary"))
+        self.assertEqual("open", self.call("v3_build_work", begin)["status"])  # the same begin again is no change
+        fit = "x" * 200 + " " + maker
+        self.assertEqual((fit, False), host.fit_summary(fit))
+        self.assertEqual(200, len(host.fit_summary("y" * 900)[0]))
+        self.assertEqual(("one two", False), host.fit_summary("one\ntwo"))
+        named = "[origin=claude-code; session=Fix [urgent] menu; session_id=abc]"  # a chat name with brackets is kept whole
+        self.assertTrue(host.fit_summary("word " * 50 + named)[0].endswith("… " + named))
+        for bad in ("", "  ", None, 7):
+            with self.assertRaisesRegex(ValueError, "requires summary"):
+                host.fit_summary(bad)
+
     def plan_fixture(self):
         task = self.call("v3_build_work", {"action":"begin", "task_id":"plan-task", "summary":"plan", "mode":"isolated"})
         Path(task["workspace_path"], "README.md").write_text("planned edit")

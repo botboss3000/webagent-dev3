@@ -1663,7 +1663,7 @@ class DisputeTests(unittest.TestCase):
         self.store.sweep_timeouts(now=launch["deadline_at"] + 1)
         self.assertEqual((self.status(1), self.state()), ("stands", "revising"))
         row = self.store.dispute_row(launch["id"])
-        self.assertEqual((row["verdict"], row["timed_out"], row["auditor"]), ("revise", True, audit.NO_FREE_AUDITOR))
+        self.assertEqual((row["verdict"], row["timed_out"], row["auditor"]), ("revise", True, "agent-pre"))
         self.assertEqual(self.store.builder_text(self.aid), "The dispute check gave no answer in time, so finding 1 "
                          "stands. Fix it, then finish again: build_release action=reopen, then action=finish. "
                          "Contesting it again asks the user.")
@@ -1674,13 +1674,12 @@ class DisputeTests(unittest.TestCase):
         self.assertEqual(self.store.cards(self.aid, "open"), [])
         self.assertEqual(self.status(2), "stands")
 
-    def test_a_failed_check_retries_on_the_same_clock_then_stands(self):
-        first = self.dispute(1)
+    def test_a_failed_check_is_tried_again_then_stands(self):
+        self.dispute(1)
         timeouts = []
         self.store.record_timeout = lambda *a, **k: timeouts.append(a)
-        for attempt in range(audit.AUDITOR_RETRIES + 1):
+        for attempt in range(audit.AUDIT_TRIES):
             launch = self.store.open_launch(self.aid, "dispute")
-            self.assertEqual(launch["deadline_at"], first["deadline_at"])
             self.store.db.execute("UPDATE auditor_launches SET status='launched',acknowledged_at=1,not_before=NULL "
                                   "WHERE id=?", (launch["id"],))
             self.store.fail_launch(launch["id"], "the chat crashed")

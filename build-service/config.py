@@ -165,7 +165,7 @@ LESSON_HINT_LIMITS={"edit":(0,60),"failure":(0,60),"reply_bytes":(500,20000)}
 # When the broker retires a build lesson by itself (docs/build-lessons.md "Pruning").
 LESSON_PRUNING_LIMITS={"min_answers":(3,200),"not_needed_percent":(50,100),"wrong_sessions":(1,20)}
 BUILD_SETTINGS_LIMITS={"more_minutes":(0,120),"extra_tries":(0,10),"check_minutes":(0,180),"page_test_minutes":(0,120),
- "page_test_file_seconds":(0,1800),"step_minutes":(0,240),"quiet_seconds":(0,1800),"more_time_percent":(0,100),"more_time_times":(0,5)}
+ "page_test_file_seconds":(0,1800),"step_minutes":(0,240),"quiet_seconds":(0,1800),"more_time_percent":(0,100),"more_time_times":(0,5),"audit_tries":(0,20)}
 # How long runs may take, for everyone (README "Time limits"); one build's own value replaces it (time_limit).
 TIME_LIMITS={"page_test_minutes":(5,120),"page_test_file_seconds":(60,1800),"step_minutes":(10,240),"quiet_seconds":(30,1800),"more_time_times":(1,5)}
 def time_limit(scheduler,job,name):

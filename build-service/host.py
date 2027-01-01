@@ -93,23 +93,30 @@ def lessons_sibling():
             raise RuntimeError("build-lessons module is not installed yet") from None
     return _lessons_module
 
-# Time limits an administrator edits on the Builds page (config/system/build-limits.json, README "Time limits"): the
-# allowed minutes of each. Read at each use, so a change needs no broker restart.
-BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60), "audit_extra_minutes": (0, 30)}
+# Limits an administrator edits on the Builds page (config/system/build-limits.json, README "Time limits"): the allowed
+# values of each, minutes unless the name says otherwise. Read at each use, so a change needs no broker restart.
+BUILD_LIMITS = {"check_compile_minutes": (10, 60), "audit_minutes": (5, 60), "audit_extra_minutes": (0, 30),
+                "audit_pause_failures": (2, 100), "audit_tries": (1, 10)}
 
 
-def build_limit_seconds(name):
-    """One limit in seconds; a missing file or a value outside its range means the default."""
+def build_limit(name):
+    """One limit as it is now; a missing file or a value outside its range means the default."""
     low, high = BUILD_LIMITS[name]
     try:
         value = json.loads((SOURCE / "config/system/build-limits.json").read_text(encoding="utf-8")).get(name)
     except (OSError, ValueError, AttributeError):
         value = None
     if type(value) is not int or not low <= value <= high:
-        value = {"check_compile_minutes": 20, "audit_extra_minutes": 10}.get(name)
+        value = {"check_compile_minutes": 20, "audit_extra_minutes": 10,
+                 "audit_pause_failures": audit_sibling().AUDIT_PAUSE_FAILURES, "audit_tries": audit_sibling().AUDIT_TRIES}.get(name)
         if value is None:
             value = CONFIG.get("scheduler", {}).get("park_after_minutes", 15)
-    return value * 60
+    return value
+
+
+def build_limit_seconds(name):
+    """One limit that is a number of minutes, in seconds."""
+    return build_limit(name) * 60
 
 
 def lessons_for_auditor(paths):
@@ -1084,6 +1091,29 @@ def session_name(trusted):
     name=" ".join(name.split())[:80]
     return name or None
 
+# A task's summary: one sentence of at most SUMMARY_SENTENCE characters, then for an operator task who made it
+# ("[origin=...; session=...]"), which the broker reads and which does not count. SUMMARY_KEEP holds both.
+SUMMARY_SENTENCE=200
+SUMMARY_MAKER=400
+SUMMARY_KEEP=SUMMARY_SENTENCE+1+SUMMARY_MAKER
+def fit_summary(summary):
+    """(the summary to keep, whether its sentence was shortened): a long sentence is cut at a word and ends with "…", so a
+    begin is never refused for its length. Only who made the task is never cut."""
+    if not isinstance(summary,str)or not summary.strip():raise ValueError("begin requires summary: one plain sentence describing the outcome")
+    if any(ord(c)<32 for c in summary):summary=" ".join(summary.split())
+    if any(ord(c)<32 for c in summary):raise ValueError("summary holds control characters; send plain text")
+    found=re.search(r"\s*(\[[^\[\]]*\borigin=.*\])\s*$",summary)  # a chat name may hold brackets
+    sentence,maker=(summary[:found.start()],found.group(1))if found else(summary,"")
+    if len(maker)>SUMMARY_MAKER:raise ValueError("the summary's [origin=...] part is longer than "+str(SUMMARY_MAKER)+" characters; give its details with buildctl session-details")
+    if len(sentence)<=SUMMARY_SENTENCE:return summary,False
+    cut=sentence[:SUMMARY_SENTENCE-1]
+    if not sentence[SUMMARY_SENTENCE-1].isspace()and re.search(r"\s",cut[SUMMARY_SENTENCE//2:]):cut=re.sub(r"\s+\S*$","",cut)
+    return cut.rstrip(" ,;:-")+"…"+(" "+maker if maker else""),True
+def summary_notice(shortened,item):
+    """What a begin says about a shortened summary; nothing to do, it only tells."""
+    return {"summary_shortened":"The summary is longer than "+str(SUMMARY_SENTENCE)+" characters, so it was shortened to: "
+            +item["summary"]+" Nothing else changed; go on."}if shortened else{}
+
 # Issue numbers a task names (docs/issue-reporting.md "Work attempts"): "issue #12", "issues #12, #13" or
 # "issues=12,13" in its summary or purpose, plus begin's explicit issues list. A bare number names nothing.
 ISSUE_REFERENCE = re.compile(r"\bissues?\s*(?:=\s*(\d{1,7}(?:\s*,\s*\d{1,7})*)|(#\d{1,7}(?:\s*(?:,|and|&)\s*#\d{1,7})*))",
@@ -1142,7 +1172,7 @@ def task_session(item):
     name=provenance.get("session_name")
     if name:return name
     if(item.get("session_details")or{}).get("name"):return item["session_details"]["name"]
-    found=re.search(r"session=([^;\]]{1,80})",(item.get("summary")or"")[:200])
+    found=re.search(r"session=([^;\]]{1,80})",(item.get("summary")or"")[:SUMMARY_KEEP])
     if found:return found.group(1).strip()
     session_id=provenance.get("session_id")
     return "session "+str(session_id)[:8] if session_id else None
@@ -6907,7 +6937,9 @@ class Broker:
         if self._audit is None:
             with self._audit_lock:
                 if self._audit is None:
-                    self._audit = LockedAudit(audit_sibling().AuditStore(self.work_dir / "audit.sqlite"), self._audit_lock)
+                    store = audit_sibling().AuditStore(self.work_dir / "audit.sqlite")
+                    store.tries_for = self._audit_tries
+                    self._audit = LockedAudit(store, self._audit_lock)
         return self._audit
 
     @property
@@ -6917,8 +6949,9 @@ class Broker:
         if self.__dict__.get("_report_audit") is None:
             with self._audit_lock:
                 if self.__dict__.get("_report_audit") is None:
-                    self._report_audit = LockedAudit(
-                        audit_sibling().AuditStore(self.work_dir / "audit-report.sqlite"), self._audit_lock)
+                    store = audit_sibling().AuditStore(self.work_dir / "audit-report.sqlite")
+                    store.tries_for = self._audit_tries
+                    self._report_audit = LockedAudit(store, self._audit_lock)
         return self._report_audit
 
     def __init__(self, state=STATE, runner=None, recover=True):
@@ -7821,7 +7854,7 @@ class Broker:
             if not administrator and not self._owned(item, trusted, workspace):
                 continue
             row = dict(notice)
-            row["summary"] = item.get("summary", "")[:200]
+            row["summary"] = item.get("summary", "")[:SUMMARY_KEEP]
             row["origin"] = scheduler_module.operator_origin(item["user_id"], item.get("summary"))
             if administrator:
                 row["user_id"] = item["user_id"]
@@ -8365,7 +8398,7 @@ class Broker:
         task_id = next(stem + "-r" + str(n) for n in itertools.count(1) if stem + "-r" + str(n) not in existing)
         begun = self.handle({"id": str(uuid.uuid4()), "name": "v3_build_work", "workspace": workspace, "trusted": trusted,
                              "arguments": {"action": "begin", "task_id": task_id, "mode": "isolated",
-                                           "summary": ("Restored " + meta["task"] + ": " + meta.get("summary", ""))[:200]}})
+                                           "summary": "Restored " + meta["task"] + ": " + meta.get("summary", "")}})
         tree = Path(begun["workspace_path"]).parent
         result = subprocess.run(["git", "apply", "--binary", str(folder / "patch.diff")], cwd=tree, capture_output=True, timeout=120)
         meta["restored_as"], meta["restored_ok"] = task_id, result.returncode == 0
@@ -11622,7 +11655,7 @@ class Broker:
             item = by_task.get(row.get("label"), {})
             row["last_activity_at"] = item.get("last_activity_at")
             row["suspended"] = self._suspended(item)
-            row["summary"] = str(item.get("summary") or "")[:200]
+            row["summary"] = str(item.get("summary") or "")[:SUMMARY_KEEP]
             if session_details(item):
                 row["session_details"] = session_details(item)
             row["audit"] = audits.get(row.get("label"))
@@ -19561,7 +19594,7 @@ class Broker:
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
         # A closed task's preserved draft stays readable; only writes and begin need open work.
         if (name in {"file_edit","file_write"} or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
-        if args.get("action")=="begin"and item.get("summary")!=(args.get("summary")or"Isolated source work"):
+        if args.get("action")=="begin"and item.get("summary")not in(args.get("summary"),fit_summary(args.get("summary")or"Isolated source work")[0]):
             raise ValueError("Broker work summary changed: other work is selected. To start separate work, send the same "
                              "begin with broker_id \"new\"; to continue the selected work, omit begin and edit it")
         state["current"]=target;self.scheduler.write_record(path,state)
@@ -20503,7 +20536,7 @@ class Broker:
                 launch = store.restart_deadline(launch["id"], build_limit_seconds("audit_minutes"))
             return {"launch": launch, "audit": store.snapshot(audit_id)}
         if action == "launch_failed":
-            return {"launch": store.fail_launch(launch["id"], args.get("reason"), one_clock=False)}
+            return {"launch": store.fail_launch(launch["id"], args.get("reason"), wait=False)}
         if action == "task_view":
             task = store.snapshot(audit_id)["task_id"]
             item = next((i for i in self.work.values() if i.get("task_id") == task), None)
@@ -20720,7 +20753,7 @@ class Broker:
     # What an owner may set for its own build, and nothing else (README "Settings for one build").
     BUILD_VIEW = ("build_settings", "place_hold", "kept_place")  # what a job's reader sees of both
     BUILD_SETTINGS = ("more_minutes", "extra_tries", "early_audit", "build_alone", "check_minutes", "page_test_minutes",
-                      "page_test_file_seconds", "step_minutes", "quiet_seconds", "more_time_percent", "more_time_times")
+                      "page_test_file_seconds", "step_minutes", "quiet_seconds", "more_time_percent", "more_time_times", "audit_tries")
 
     def _apply_build_settings(self, item, job):
         """Put the task's own settings on one of its jobs, never above what the installation allows now."""
@@ -20823,7 +20856,7 @@ class Broker:
                     running.append(job["job_id"])
         return {"task_id": task_id, "build_settings": item.get("build_settings"), "most": most, "applied_to": applied,
                 **({"unchanged_running": running} if running else {}),
-                "note": "They hold for this task's queued and next checks and release, not for one that already runs."}
+                "note": "They hold for this task's queued and next checks and release, not for one that already runs; audit_tries also counts for an audit under way."}
 
     def _audit_install_gate(self, args, trusted):
         """Whether a broker install may go live (lifecycle.py trial asks before anything stops or drains): starts the
@@ -21525,7 +21558,8 @@ class Broker:
             except Exception:  # noqa: BLE001 - unreadable audits never count as passed
                 job["audit_passed"] = False
         try:
-            started = bool(audited) and not self.audit.pause() and self.audit.check_pause(waiting)
+            started = bool(audited) and not self.audit.pause() and self.audit.check_pause(
+                waiting, build_limit("audit_pause_failures"))
         except Exception as error:  # noqa: BLE001 - the off switch never stops the queue itself
             broker_log("audit pause not checked: " + type(error).__name__)
             return
@@ -21545,8 +21579,7 @@ class Broker:
             if gate.get("decision") != "hold":
                 return None
             first = job.get("operation") in (*HOT_OPERATIONS, "host_service_deploy") or (job.get("fast_lane") or {}).get("audit_first") is True
-            extra = self.audit.extra_time(job["audit_id"])
-            if (not first or time.time() >= max(job.get("audit_wait_until", 0), extra[0] if extra else 0)) and (
+            if (not first or time.time() >= max(job.get("audit_wait_until", 0), self.audit.waits_until(job["audit_id"]) or 0)) and (
                     self.audit.snapshot(job["audit_id"])["state"] not in ("awaiting_user", "prebuild_hold")):
                 return None
         except Exception as error:  # noqa: BLE001 - one unreadable audit must not stop the queue; its own gate reports it
@@ -21662,6 +21695,13 @@ class Broker:
             broker_log("late audit brief not written: " + type(error).__name__)
             message = ""
         return {"message": message}
+
+    def _audit_tries(self, audit_id):
+        """How many runs in a row this audit may lose before it is given up: what its build set for itself, else
+        build_limit "audit_tries". Read at each lost run, so both also count for an audit that is under way."""
+        own = ((audit_task(self, audit_id) or {}).get("build_settings") or {}).get("audit_tries")
+        own = min(own, policy_group("build_settings_max")["audit_tries"]) if own else 0
+        return own or build_limit("audit_tries")
 
     def _audit_timeout(self):
         """Every tier's auditor gets audit_minutes (build_limit_seconds); card timeouts follow it."""
@@ -22256,11 +22296,11 @@ class Broker:
             self._park_job(job, gate)
             return False
         # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit, and as long as an
-        # auditor works in its extra time.
+        # auditor works in its extra time or one that gave no verdict is followed by another.
         # The limit counts from the finish, so time spent queued for the audit is not waited again.
         deadline = job.get("audit_wait_until") or time.time() + build_limit_seconds("audit_minutes")
         while (gate.get("decision") == "hold" and not job.get("cancel_request")
-               and time.time() < max(deadline, (self.audit.extra_time(audit_id) or (0,))[0])):
+               and time.time() < max(deadline, self.audit.waits_until(audit_id) or 0)):
             with self.lock:
                 job["progress_note"] = "Waiting for the build audit: " + str(gate.get("reason", ""))[:200]
                 self._save(job)
@@ -22344,11 +22384,11 @@ class Broker:
                                rebuild_on_resume=audit_sibling().TEXT_REBUILD)
                     self._save(job)
                     continue
-                extra = self.audit.extra_time(job["audit_id"])
-                if extra and (job.get("park_expires_at", 0) < extra[0]
+                until = self.audit.waits_until(job["audit_id"])
+                if until and (job.get("park_expires_at", 0) < until
                               or (job.get("audit_gate") or {}).get("reason") != gate["reason"]):
-                    # Its auditor got extra time: the release stays parked as long, and says why.
-                    job.update(park_expires_at=max(job.get("park_expires_at", 0), extra[0]), audit_gate=gate,
+                    # Its auditor got extra time or another try: the release stays parked as long, and says why.
+                    job.update(park_expires_at=max(job.get("park_expires_at", 0), until), audit_gate=gate,
                                progress_note="Parked until the build audit decides: " + str(gate["reason"])[:200])
                     self._save(job)
                 if time.time() < job.get("park_expires_at", 0):
@@ -22617,7 +22657,7 @@ class Broker:
 
     def _audit_run_unanswered(self):
         """Once an auditor has answered again, run the high-tier audits again that only wait because theirs gave no
-        verdict: one per poll and only into a free place, so a long line never uses up an audit's repeats."""
+        verdict: one per poll."""
         if not self.__dict__.get("_audit_answered"):
             return
         try:
@@ -22627,7 +22667,7 @@ class Broker:
                          and (i.get("audit_for") not in ("release", "check") or self._audit_live_job(audit_id))), None)
             if item is None:
                 self._audit_answered = False
-            elif self.audit.open_launch_count() < audit_sibling().BLOCKING_AUDITORS:
+            else:
                 self._audit_rerun(item)
         except Exception as error:  # noqa: BLE001 - a stuck flag would fail every pending poll
             self._audit_answered = False
@@ -22699,18 +22739,12 @@ class Broker:
             try:
                 self._audit_settle_choices()
                 self._audit_end_stopped()
+                self._audit_timeout()  # a run that starts again gets the time set now
                 expired = self.audit.sweep_timeouts()
                 self._audit_run_unanswered()
-                # At most BLOCKING_AUDITORS blocking auditors run at once; register lookups ignore the limit.
-                # Only pre-build and dispute auditors take a place (BLOCKING_ROLES); the others are never held back.
-                # The one late audit runs beside them and takes none of their places.
-                blocking = audit_sibling().BLOCKING_ROLES
-                room = max(0, audit_sibling().BLOCKING_AUDITORS - self.audit.blocking_running_count())
-                due = self._late_audit_handout(self.audit.pending_launches())
-                held = [row["id"] for row in due if row["kind"] == "launch" and row["role"] in blocking]
-                starting, held = held[:room], held[room:]
-                launches = [row for row in due if row["id"] not in held]
-                self.audit.mark_handout([row["id"] for row in launches if row["kind"] == "launch"], held)
+                # Every due auditor starts: there is no limit on how many work at once (user, 2027-01-01). Only late audits,
+                # of releases that are already live, go one at a time.
+                launches = self._late_audit_handout(self.audit.pending_launches())
                 self._late_audit_sync()
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
@@ -22896,6 +22930,7 @@ class Broker:
             if set(args) - {"action", "launch_id", "reason"}:
                 raise ValueError("launch_failed takes launch_id and reason")
             self._audit_end_stopped()  # no retry for a release that has ended
+            self._audit_timeout()
             failed = self.audit.fail_launch(args.get("launch_id"), args.get("reason"))
             self._audit_wake_queue()
             return {"launch": failed}
@@ -24605,9 +24640,9 @@ class Broker:
                         raise ValueError("shared and isolated work modes cannot overlap")
                     if mode == "shared" and any(job.get("isolated") and job["status"] in ("queued", "running") for job in self.jobs.values()):
                         raise ValueError("isolated release queue active")
-                    summary = args["summary"]
-                    if not isinstance(summary, str) or not 1 <= len(summary) <= 200 or any(ord(c) < 32 for c in summary):
-                        raise ValueError("bounded summary required")
+                    summary, shortened = fit_summary(args["summary"])
+                    if shortened:  # an issue number in the part cut off still counts
+                        issues = sorted({*(issues or ()), *task_issues({"summary": args["summary"]})})[:100] or None
                     if item:
                         if item["summary"] != summary or item.get("mode", "shared") != mode:
                             raise ValueError("task_id reused with changed summary or mode")
@@ -24637,7 +24672,7 @@ class Broker:
                         overlaps = self.overlap_brief(intended, item["key"], item) if intended else []
                         return {"task_id": task_id, "status": item["status"],
                                 **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
-                                "open_count": len(self._open_work()),
+                                "open_count": len(self._open_work()), **summary_notice(shortened, item),
                                 "workspace_path": item.get("workspace_path"),
                                 "workspace_inputs_sha256": digest, **session_notice(item),
                                 **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
@@ -24688,7 +24723,7 @@ class Broker:
                         audit_view = {"id": snap["id"], "state": snap["state"], "tier": snap["tier"]}
                     overlaps = self.overlap_brief(intended, key, item) if intended else []
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
-                            **({"stacked_on": on} if on is not None else {}),
+                            **({"stacked_on": on} if on is not None else {}), **summary_notice(shortened, item),
                             **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                             "workspace_path": item.get("workspace_path"),
                             "workspace_inputs_sha256": item.get("base_inputs_sha256"), **session_notice(item),

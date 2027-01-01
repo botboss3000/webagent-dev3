@@ -842,7 +842,7 @@ class Scheduler:
         name=provenance.get("session_name")
         if name:return name
         if(item.get("session_details")or{}).get("name"):return item["session_details"]["name"]
-        match=re.search(r"session=([^;\]]{1,80})",item.get("summary","")[:200])
+        match=re.search(r"session=([^;\]]{1,80})",item.get("summary","")[:601])
         if match:return match.group(1).strip()
         return "session "+str(provenance["session_id"])[:8] if provenance.get("session_id") else None
     def retention_allowed(self,key):

@@ -470,6 +470,11 @@ class CombinedRequestTests(unittest.TestCase):
                 self.assertEqual((1200, 900), both())
             path.write_text('{"check_compile_minutes": 30, "audit_minutes": 25}')
             self.assertEqual((1800, 1500), both())
+            for name, good, low, high in (("audit_pause_failures", 25, 1, 101), ("audit_tries", 1, 0, 11)):
+                self.assertEqual(3, host.build_limit(name))
+                for value, used in ((good, good), (low, 3), (high, 3), (str(good), 3)):
+                    path.write_text(json.dumps({name: value}))
+                    self.assertEqual(used, host.build_limit(name))
         _, args = self.request("compile-limit-retry")
         with patch.object(self.broker.resources, "enabled", True), patch.object(self.broker, "_start_next"):
             first = self.call("v3_cargo_task", {**args, "task": "clippy"})

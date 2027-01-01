@@ -23,6 +23,7 @@ class ExtraTimeTests(unittest.TestCase):
         self.holder.setUp()
         self.addCleanup(self.holder.tearDown)
         self.store, self.aid, self.broker = self.holder.store, self.holder.aid, self.holder.broker
+        self.store.tries_for = lambda audit_id: 1  # what follows the last try; more tries: test_build_audit_wiring
         self.launch = self.start(self.aid)
 
     def start(self, aid, acknowledge=True, session="sess-pre"):
@@ -184,6 +185,7 @@ class ExtraTimeTests(unittest.TestCase):
                 self.assertEqual(self.status(), expected)
 
     def test_extra_time_after_a_failed_first_run_does_not_pause_the_audits(self):
+        self.store.tries_for = lambda audit_id: 2
         self.ask(action="launch_failed", launch_id=self.launch["id"], reason="no connection")
         retry = self.store.pending_launches(time.time() + 600)[0]
         self.store.acknowledge_launch(retry["id"], "sess-two", "model-a", "claude")
