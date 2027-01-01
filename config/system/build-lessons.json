@@ -576,10 +576,10 @@
         "job:9297af22"
       ],
       "state": "retired",
+      "retired_reason": "The compiler already names each place that misses the new field.",
       "approved_by": "Shelf repairs",
       "approved_at": "2026-12-31",
-      "review_after": "2027-01-30",
-      "retired_reason": "The compiler already names each place that misses the new field."
+      "review_after": "2027-01-30"
     },
     {
       "id": "guest-access-own-agent",
@@ -687,6 +687,7 @@
     },
     {
       "id": "app-file-test-skip-class",
+      "hint": "A Python test that reads abilities/ or other app files and imports a broker module fails the broker's first, small test run. Skip the class when the folder is absent (see test_build_audit_dispute_app.py), then run check=python_test gate.",
       "moments": [
         "edit",
         "failure"
@@ -694,36 +695,38 @@
       "paths": [
         "tests/test_build_audit*.py"
       ],
+      "tests": [],
       "errors": [
         "belongs in GATE_WHOLE_TREE"
       ],
-      "hint": "A Python test that reads abilities/ or other app files and imports a broker module fails the broker's first, small test run. Skip the class when the folder is absent (see test_build_audit_dispute_app.py), then run check=python_test gate.",
       "evidence": [
         "job:bd5f9848",
         "task:known-issues-rules"
       ],
+      "state": "active",
       "approved_by": "Rust build performance optimization",
       "approved_at": "2026-12-31",
-      "review_after": "2027-01-30",
-      "state": "active"
+      "review_after": "2027-01-30"
     },
     {
       "id": "root-readme-full-build",
+      "hint": "Changing the root README.md makes the release a full app build. Leave it out of a docs, ability or broker release, and correct it in the next app release that builds anyway.",
       "moments": [
         "edit"
       ],
       "paths": [
         "README.md"
       ],
-      "hint": "Changing the root README.md makes the release a full app build. Leave it out of a docs, ability or broker release, and correct it in the next app release that builds anyway.",
+      "tests": [],
+      "errors": [],
       "evidence": [
         "job:6f32fbad",
         "task:broker-docs-current"
       ],
+      "state": "active",
       "approved_by": "Rust build performance optimization",
       "approved_at": "2026-12-31",
-      "review_after": "2027-01-30",
-      "state": "active"
+      "review_after": "2027-01-30"
     },
     {
       "id": "app-link-own-address",
@@ -741,7 +744,8 @@
       "evidence": [
         "job:d0260bc6"
       ],
-      "state": "active",
+      "state": "retired",
+      "retired_reason": "Automatic: 10 of 10 answers said it did not apply, none that it helped",
       "approved_by": "webagent-server-94",
       "approved_at": "2026-12-31",
       "review_after": "2027-01-30"
@@ -791,6 +795,9 @@
     {
       "id": "site-list-spellings",
       "hint": "Changing how allowed or blocked sites are matched? Test each spelling on the page, the server and the worker: other letters (xn--), capitals, a dot at the end, wide dots, underscores, subdomains, and a list of over 200 entries.",
+      "moments": [
+        "edit"
+      ],
       "paths": [
         "crates/modules/browser/src/lib.rs",
         "crates/modules/browser/src/page.rs",
@@ -799,16 +806,13 @@
         "web/pages/agent/browser/sites.js",
         "web/browser-extension/guard.js"
       ],
+      "tests": [],
+      "errors": [],
       "evidence": [
         "job:c6ad9efd",
         "job:0a75bdee",
         "issue:842"
       ],
-      "moments": [
-        "edit"
-      ],
-      "tests": [],
-      "errors": [],
       "state": "active",
       "approved_by": "Browser settings build",
       "approved_at": "2026-12-31",
@@ -817,18 +821,18 @@
     {
       "id": "action-panel-node-sandbox",
       "hint": "Changing chat-action-panel.js? Run node web/chat/core/chat-action-panel.test.cjs: its sandbox has only the browser globals it lists, so a new one such as CustomEvent must be added there. 72 page test files rerun too, so change it once.",
+      "moments": [
+        "edit"
+      ],
       "paths": [
         "web/chat/core/chat-action-panel.js"
       ],
+      "tests": [],
+      "errors": [],
       "evidence": [
         "job:c6a8e918",
         "job:4ddfa103"
       ],
-      "moments": [
-        "edit"
-      ],
-      "tests": [],
-      "errors": [],
       "state": "active",
       "approved_by": "Browser settings build",
       "approved_at": "2026-12-31",
@@ -896,20 +900,20 @@
     {
       "id": "hidden-transcript-errors",
       "hint": "Showing a chat with its messages hidden? showStatus and showNotice then show nowhere. Say each failure elsewhere and keep the words: refused before the new chat exists, made but not opened, existing chat not opened, connection lost on Send.",
+      "moments": [
+        "edit"
+      ],
       "paths": [
         "web/pages/agent/browser/point.js",
         "web/chat/browser/*",
         "web/chat/session/new-session.js"
       ],
+      "tests": [],
+      "errors": [],
       "evidence": [
         "job:4f95e385",
         "job:39a5af22"
       ],
-      "moments": [
-        "edit"
-      ],
-      "tests": [],
-      "errors": [],
       "state": "active",
       "approved_by": "Browser point and comment build",
       "approved_at": "2026-12-31",
@@ -939,17 +943,17 @@
     {
       "id": "removed-bridge-saved-routes",
       "hint": "Removed or renamed a bridge provider? Paired computers still have it in routes.json: both parse_routes on the server and validate_routes in the bridge program must ignore that route, or every other bridge there stops.",
-      "paths": [
-        "crates/modules/models/src/provider.rs"
-      ],
-      "evidence": [
-        "job:855e92d0"
-      ],
       "moments": [
         "edit"
       ],
+      "paths": [
+        "crates/modules/models/src/provider.rs"
+      ],
       "tests": [],
       "errors": [],
+      "evidence": [
+        "job:855e92d0"
+      ],
       "state": "active",
       "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
       "approved_at": "2026-12-31",
@@ -958,17 +962,17 @@
     {
       "id": "bridge-process-start-thread",
       "hint": "Keeping a bridge harness process running between calls? Start it from a thread that lives as long as it does: each call has its own thread, and bubblewrap's --die-with-parent kills the process when the starting thread ends.",
-      "paths": [
-        "tools/harness-bridge/harness-bridge.py"
-      ],
-      "evidence": [
-        "job:bc87a41c"
-      ],
       "moments": [
         "edit"
       ],
+      "paths": [
+        "tools/harness-bridge/harness-bridge.py"
+      ],
       "tests": [],
       "errors": [],
+      "evidence": [
+        "job:bc87a41c"
+      ],
       "state": "active",
       "approved_by": "Bridge Kilo Freebuff ACP Muse removal",
       "approved_at": "2026-12-31",
@@ -1302,6 +1306,8 @@
         "web/pages/agent/browser/agent-link.js",
         "web/pages/agent/browser/control.js"
       ],
+      "tests": [],
+      "errors": [],
       "evidence": [
         "job:645aa959",
         "job:2b4bcddf"
@@ -1309,9 +1315,7 @@
       "state": "active",
       "approved_by": "Browser controls build",
       "approved_at": "2026-12-31",
-      "review_after": "2027-01-30",
-      "tests": [],
-      "errors": []
+      "review_after": "2027-01-30"
     },
     {
       "id": "broker-test-no-temp-program",
