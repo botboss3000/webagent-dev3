@@ -100,15 +100,15 @@ try{
   await page.locator('.save-pill.has-changes').waitFor({state:'detached'});
   // A guest limit saved on Members meanwhile: the conflict, then a second Save keeps it beside the edited websites.
   await page.evaluate(()=>{stub.embed={...stub.embed,revision:stub.embed.revision+1,config:{...stub.embed.config,new_guests_per_day:5}};});
-  // One field for each address; + makes the next, and a typed address is completed when its field is left.
-  const group=name=>card('Your Website').getByRole('group',{name}),plus=name=>card('Your Website').getByRole('button',{name:'Add an address: '+name});
-  const fill=async(name,...texts)=>{for(const [i,text] of texts.entries()){if(await group(name).getByRole('textbox').count()<=i)await plus(name).click();await group(name).getByRole('textbox').nth(i).fill(text);}
-   while(await group(name).getByRole('textbox').count()>texts.length)await group(name).getByRole('button',{name:'Remove this address'}).last().click();
+  // One field for each address; filling the last makes the next, and a typed address is completed when its field is left.
+  const group=name=>card('Your Website').getByRole('group',{name});
+  const fill=async(name,...texts)=>{for(const [i,text] of texts.entries())await group(name).getByRole('textbox').nth(i).fill(text);
+   while(await group(name).getByRole('textbox').count()>texts.length+1)await group(name).getByRole('button',{name:'Remove this address'}).last().click();
    await page.evaluate(()=>document.activeElement.blur());};
   await fill('Allowed websites','https://example.com','google.com','dev.webagent.live','nonsense');
-  assert.deepEqual(await group('Allowed websites').getByRole('textbox').evaluateAll(all=>all.map(one=>one.value)),['https://example.com','https://www.google.com','https://dev.webagent.live','nonsense']);
-  const right=button=>button.evaluate(one=>Math.round(one.getBoundingClientRect().right)),away=group('Allowed websites').getByRole('button',{name:'Remove this address'}).last();
-  assert.equal(await right(plus('Allowed websites')),await right(away),'the + stands under the remove buttons');
+  assert.deepEqual(await group('Allowed websites').getByRole('textbox').evaluateAll(all=>all.map(one=>one.value)),['https://example.com','https://www.google.com','https://dev.webagent.live','nonsense','']);
+  assert.equal(await group('Allowed websites').getByRole('textbox').last().getAttribute('placeholder'),'Enter url');
+  assert.equal(await group('Allowed websites').getByRole('button',{name:'Remove this address'}).count(),4,'the empty field has no remove button');
   await page.getByText('“nonsense” is not a web address, so it isn’t saved.').waitFor();
   await fill('Allowed websites','https://example.com','https://shop.example');
   for(const [text,why] of [['https://shop.example.evil.test/','The return page https://shop.example.evil.test/ is not on an allowed website.'],['https://shop.example/#a','The return page https://shop.example/#a can’t contain #.'],['https://shop.example/a https://shop.example/b','https://shop.example has more than one return page.']]){

@@ -249,12 +249,13 @@ export function createLongTextRow(list, {title, hint, tip, hover = true, value =
     setValue: next => { editor.setValue(next); saved = next; }, setDisabled: editor.setDisabled};
 }
 
-/** A row of web addresses: a field for each, a button that takes it away, and a + under them for the next.
+/** A row of web addresses: a field for each with a button that takes it away, and one empty field for the
+ *  next, which appears as soon as the last one is filled.
  *  A typed address is completed when its field is left (web-address.js): "google.com" becomes
  *  "https://www.google.com". `kind` is 'website', 'page' or 'site' (ADDRESSES). The value is one text, as
  *  saved: an address per line, without the fields that hold none; those say so and keep their text.
  *  `control` is aria-invalid while there is such a field; onInvalid() runs when that changes. */
-export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'example.com', disabled = false,
+export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'Enter url', disabled = false,
   onInvalid, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   const commit = saver({key, form, onSave, control, error, draft});
@@ -300,7 +301,7 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
       value: text && as.show(text)});
     Object.assign(input.dataset, {saved: text, shown: input.value});
     input.setAttribute('aria-label', title + ' address');
-    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(send, 700); });
+    input.addEventListener('input', () => { room(input); clearTimeout(timer); timer = setTimeout(send, 700); });
     input.addEventListener('blur', () => leave(input));
     input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); next(); } });
     // Several pasted at once each get a field.
@@ -311,6 +312,7 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
       input.value = first;
       let last = item;
       for (const one of rest) { last = add('', last); last.firstChild.value = one; leave(last.firstChild); }
+      room(input);
       leave(input);
     });
     away.type = 'button';
@@ -322,7 +324,8 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
       requestTouchVibration(event);
       const near = item.nextElementSibling || item.previousElementSibling;
       item.remove();
-      (near || add()).firstChild.focus();
+      room();
+      (near || group.lastChild).firstChild.focus();
       send();
       check();
     });
@@ -330,23 +333,22 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
     if (after) after.after(item); else group.append(item);
     return item;
   }
-  // The next address: the empty field there is, or a new one.
-  const next = () => (fields().find(input => !input.value.trim()) || add().firstChild).focus();
-  const more = node('button', 'btn btn-icon btn-quiet cfr-address-add');
-  more.type = 'button';
-  more.innerHTML = icon('plus', 15);
-  more.title = 'Add an address';
-  more.setAttribute('aria-label', 'Add an address: ' + title);
-  more.disabled = off;
-  more.addEventListener('click', event => { requestTouchVibration(event); next(); });
+  const empty = () => fields().filter(input => !input.value.trim());
+  // Always one empty field: a new one under the last when all are filled, and no second one when `here` is emptied.
+  function room(here = null) {
+    const free = empty();
+    if (!free.length) add();
+    else for (const input of free) if (free.includes(here) ? input !== here : input !== free.at(-1)) input.parentElement.remove();
+  }
+  const next = () => empty()[0]?.focus();
   function setValue(text) {
     saved = given = text ?? '';
     group.replaceChildren();
     for (const one of split(saved)) add(one);
-    if (!group.childElementCount) add();
+    room();
     check();
   }
-  control.append(group, more);
+  control.append(group);
   setValue(value);
   if (form && key) form.set(key, value, true);
   return {row, control: group, getValue, setValue,
