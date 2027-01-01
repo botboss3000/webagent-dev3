@@ -365,6 +365,8 @@ class UIPublication:
             except RuntimeError as again:
                 failed=failing_fixtures(str(again),files)
                 if failed is None or job.get("operation")not in {"build_deploy","ui_deploy"}:raise
+                # A release beside its tests pauses only once they have passed: resuming needs what they prove.
+                getattr(self.broker,"_tests_settled",lambda job:None)(job)
                 with self.broker.lock:
                     job.pop("ui_test_override",None)
                     job["ui_test_failure"]={"files":failed,"attempts":2,"output_tail":self.scrub(str(again))[-4000:],"at":time.time(),"inputs_sha256":job["inputs_sha256"],"history":self.history(failed)}
@@ -591,7 +593,9 @@ class UIPublication:
             # its owner cannot (recovery needs a local caller) and an unresolved uncertain release
             # stops every later deployment. _reconcile still proves the predecessor is active and
             # the runtime and checkout are unchanged before anything is recorded.
-            operator=(args["action"]=="discard_prepared_release"and trusted.get("user_id")in("codex-local","t480")
+            # The same holds for a release that went live before its last tests and was stopped: it is only taken back.
+            unconfirmed=(args["action"]=="restore_captured_backend"and bool((self.broker.jobs.get(args["job_id"])or{}).get("unconfirmed")))
+            operator=((args["action"]=="discard_prepared_release"or unconfirmed)and trusted.get("user_id")in("codex-local","t480")
                       and workspace==self.broker.local_workspace)
             item=self.broker.scheduler.item(args,trusted,workspace,administrator=operator)
             job=self.broker.jobs.get(args["job_id"])
@@ -608,7 +612,7 @@ class UIPublication:
             # A cancellation after durable intent but before activation must remain
             # discardable after restart. Other revoked candidates stay fenced.
             if (job["status"]!="uncertain" or not job.get("effects_started")
-                    or (job.get("revoked") and not discard)
+                    or (job.get("revoked") and not discard and not unconfirmed)
                     or job["job_id"] in self.broker.active_jobs):
                 raise ValueError("Inactive uncertain publication intent required")
             if not operator:
@@ -628,7 +632,8 @@ class UIPublication:
         args=self.auto_restore_args(job)
         digest=hashlib.sha256(json.dumps(args,sort_keys=True,separators=(",",":")).encode()).hexdigest()
         with self.broker.deploy_lock,self.broker.lock:
-            if not job.get("effects_started")or job.get("revoked")or job.get("publication_recovery"):
+            # One live ahead of its last tests is taken back also after its authority ended (a stop, a cancel).
+            if not job.get("effects_started")or(job.get("revoked")and not job.get("unconfirmed"))or job.get("publication_recovery"):
                 raise ValueError("Unrecovered uncertain publication intent required")
             return self._reconcile(job,args,digest)
 
@@ -824,6 +829,7 @@ class UIPublication:
         if unhealthy:
             # The predecessor is in place but unhealthy, so the next release can repair it.
             result["predecessor_unhealthy"]=True;reason+="; restored predecessor is unhealthy and needs a repairing release"
+        job.pop("unconfirmed",None)
         job.update(status="failed",phase="publication_reconciled",effects_started=False,effects_reconciled_at=time.time(),reason=reason)
         job["publication_recovery"].update(done=True,result=result);self.broker._save(job)
         return result

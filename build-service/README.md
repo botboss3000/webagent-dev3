@@ -513,7 +513,7 @@ compare stage times. The build-speed keys:
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
-| `fast_lane` | see right | | Releases that build the app's own code without optimisation ("Fast releases"): `mode` (`off`, `auto` or `always`; off), `audit_first` (true: such a release waits for its audit before it takes a build slot), `route_additions` (true: one that only adds lines to the central route table may be fast). Live. |
+| `fast_lane` | see right | | Releases that build the app's own code without optimisation ("Fast releases"): `mode` (`off`, `auto` or `always`; off), `audit_first` (true: such a release waits for its audit before it takes a build slot), `route_additions` (true: one that only adds lines to the central route table may be fast), `gate_seconds` (180, 0–3600: how long its tests run at least before it may go live; 0 waits for all of them) and `always_tests` (1 to 40 parts of test names that always pass first) ("Live before the last tests"). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `auditor_restarts` (2, 0–20: how often an auditor that gave no verdict may be started again), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 | `lesson_hints` | see right | | Build lessons in one reply ("Build lessons"): `edit` (10) at an edit, `failure` (5) after a failure, each 0–60, together under `reply_bytes` (4000, 500–20000). Live. |
 | `lesson_pruning` | see right | | When a build lesson is retired by itself ([docs/build-lessons.md](../docs/build-lessons.md) "Pruning"): `enabled` (true), `min_answers` (10, 3–200), `not_needed_percent` (80, 50–100), `wrong_sessions` (2, 1–20). Live. |
@@ -1476,13 +1476,42 @@ build its own code without optimisation. `auto` does so only while the broker is
   results are apart from full releases' (`release_mode`). `check --feature-profile light` times the same build.
 - **Images** start when that compile ends; they do not wait for the linked program of the test build. The comparison with
   it and the linker proof follow once the tests ended, before anything is kept or deployed (`late` in `_engine`).
-- **Every test of a full release still has to pass** before a fast one goes live. Running only some of them first is not built.
+- **Tests**: every test of a full release runs, but the last ones may still run when it goes live ("Live before the last tests").
 - **Thread stacks**: unoptimised code needs the 32 MB stacks the tests have, so its images set `RUST_MIN_STACK`
   (`light_stacks`); the next full release's images do not have it.
-- Fast and full releases never share a merged build. Nothing builds the optimised app by itself afterwards (not built yet):
+- Fast and full releases never share a merged build. Nothing builds the optimised app by itself afterwards (planned,
+  `docs/roadmap/full-release-when-quiet.md`):
   the next full release does, or `buildctl rebuild --mode stable --request-id ID`.
 
 Tests: `tests/test_fast_lane.py`.
+
+### Live before the last tests
+
+A fast release goes live while its tests are still running, and keeps its place only if all of them pass. It is one run of
+the suite, the one a full release has; nothing is tested less or a second time.
+
+1. The suite starts with the tests of the top-level program whose names contain a part in `always_tests` (sign-in, access,
+   data safety), beside all other test programs; that program's other tests follow. It reports results and failures while it
+   runs (`LANE_MARK` lines), and `SuiteWatch` follows them.
+2. Images, page tests and the preparation of the deployment go on meanwhile (`Runner.build`, `tests_pending`), once the
+   comparison with the linked program and the linker proof passed (`prove` in `_engine`).
+3. **The gate** (`_tests_gate`), before the publication lock and again just before the new containers are made: the
+   `always_tests`, every other test program and the core-features check passed, the suite ran `gate_seconds`, and no test
+   failed. After a failure, or when the run cannot be followed (kept test programs, a sidekick that dropped out, one suite
+   lane) or the audit has not decided, the release waits for every test, as a full one does.
+4. Live and healthy, it is `confirming_tests` with `unconfirmed` set. Its source is promoted, committed and the base of
+   other releases only after every test passed (`_confirm_tests`).
+5. **A failure takes it back**: a failed test, any other failed step or a stop while `unconfirmed` lets agent runs finish and
+   brings the version before back (`_auto_restore`); the release ends failed and its source was never promoted. After a broker
+   that stopped meanwhile, `uncertain_watch` does the same, whatever `uncertain_auto_resolve` says; adopting such a release
+   is refused. When the restore is refused before it changed anything (a file of the release was edited in the checkout
+   meanwhile), the live version's agent loop starts again and the operator settles it once with the named `recover` request.
+6. An audit switched on after the gate parks the release only once every test has passed (`_audit_deploy_allowed`).
+
+A merged build always waits for every test, as one failure would take all its members back. `fast_lane` on the job keeps
+`live_at` and `confirmed_at`.
+
+Tests: `tests/test_fast_lane_ahead.py`.
 
 ## Rebuild current checkout and stable releases
 
@@ -3395,7 +3424,8 @@ reconcile actions already run and decides from what they prove:
   host-only broker release also needs the running broker to have started before the job was
   created, as `not-installed` does. A build release (`build_deploy`) never gets this
   decision: there is no not-installed path for it (container replacement failures are
-  restored automatically by `_auto_restore`).
+  restored automatically by `_auto_restore`, and so is one cut off before its last tests
+  passed, "Live before the last tests").
 - **hold** — anything else: neither matches, both match, the app is unhealthy, the
   predecessor's record is missing, a probe raises, the promotion would conflict, a newer
   uncertain release exists, or it ended inside a merged build. Nothing is guessed. A release that

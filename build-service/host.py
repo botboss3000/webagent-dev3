@@ -658,6 +658,8 @@ RESTART_CAUSE = Path(CONFIG["runtime_root"]).parent / "control" / "restart-cause
 def boot_read_seconds():
     """How long a release repeats its own boot host read when the socket does not answer (scheduler.boot_read_seconds)."""
     return CONFIG["scheduler"].get("boot_read_seconds", 30)
+UNCONFIRMED = ("this release went live before its last tests and was cut off before they passed, so it cannot be accepted; the "
+               "broker restores the version before it by itself (README \"Live before the last tests\")")
 ADOPTABLE_PHASES = ("promoting_checkout", "checking_api", "checking_loop")
 # Automatic uncertain-check records kept on one job receipt (oldest dropped first).
 UNCERTAIN_RECORDS = 20
@@ -665,6 +667,7 @@ UNCERTAIN_RECORDS = 20
 UNCERTAIN_ACT_ATTEMPTS = 3
 # At most one owner note per job for a changed decision in this many seconds (an act's outcome is always noted).
 UNCERTAIN_NOTE_SECONDS = 600
+# A fast release that went live before its last tests (job["unconfirmed"]) is restored from any phase after these too.
 AUTO_RESTORE_PHASES = {"stopping_loop", "stopping_api", "switching_ui", "promoting_settings", "renaming_api", "activating_api", "starting_api",
                        "renaming_loop", "activating_loop", "starting_loop", "checking_api"}
 LOCAL_WORKSPACE = "71440aad-a6ba-4ba8-adc8-1fcf66250be6"
@@ -1491,7 +1494,7 @@ PHASE_PROGRESS_NOTES = {
     "testing": "Testing...", "frontend_tests": "Testing UI...", "ui_test": "Testing UI...",
     "compiling": "Building...", "running_tests": "Testing...", "packaging": "Publishing...",
     "publishing": "Publishing...", "deploying": "Deploying...", "deploy": "Deploying...",
-    "checking_ui": "Checking UI...", "promoting_checkout": "Promoting source...",
+    "checking_ui": "Checking UI...", "confirming_tests": "Live; its last tests are still running", "promoting_checkout": "Promoting source...",
     "finished": "Finished", "checking_checkout": "Checking checkout drift...",
 }
 
@@ -3510,6 +3513,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         if not data:
                             break
                         last_output = time.monotonic()
+                        watch = getattr(self.job_context, "output_watch", None)
+                        if watch is not None and not private_raw and output_file is None:
+                            watch.feed(data)
                         if output_file is not None:
                             output_file.write(data)
                         else:
@@ -4961,6 +4967,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if hasattr(self,"resources")and self.resources.enabled:
             job=getattr(self.job_context,"job",None)
             if not job or job["job_id"]!=job_id:raise PermissionError("Bound compiler job required")
+            ahead=self.__dict__.get("_tests_pending",{}).get(job_id)
+            if ahead is not None and role in ahead.built:return ahead.built[role][0],""
             # Source merged while the job waited: drop images built from the older source and rebuild from this one.
             receipts=job.get("image_receipts")or{}
             if any(row.get("source_sha256")!=image_reuse_module.digest(blob)for row in receipts.values()):
@@ -4995,16 +5003,29 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             failure=None
             try:built=self._package_roles(job,blob,artifacts,roles)
             except BaseException as error:failure=error
-            compiler_log=tests.result();settled=time.monotonic()
-            # Tests passed: a packaging failure still leaves a resumable compiler checkpoint.
-            job["compiler_checkpoint"]={"source_sha256":image_reuse_module.digest(blob),"compiler_receipt_sha256":image_reuse_module.source_receipt(self,job,blob),"recipe":image_reuse_module.recipe_receipt(self)}
-            if failure is not None:raise failure
-            for name,(image,package_log,context_sha256) in built.items():
-                self.retain_image(image,job_id)
-                job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256,job["compiler_checkpoint"]["compiler_receipt_sha256"])
-                job.setdefault("images",{})[name]=image
-            # Time from the last test to the next release step, beside the executor's own part of it.
-            job.setdefault("after_tests",{})["receipts_seconds"]=round(time.monotonic()-settled,3)
+            def settle():
+                """Wait for the tests, then record what they prove about these images; returns their log."""
+                compiler_log=tests.result();settled=time.monotonic()
+                # Tests passed: a packaging failure still leaves a resumable compiler checkpoint.
+                job["compiler_checkpoint"]={"source_sha256":image_reuse_module.digest(blob),"compiler_receipt_sha256":image_reuse_module.source_receipt(self,job,blob),"recipe":image_reuse_module.recipe_receipt(self)}
+                if failure is not None:raise failure
+                for name,(image,package_log,context_sha256) in built.items():
+                    self.retain_image(image,job_id)
+                    job.setdefault("image_receipts",{})[name]=image_reuse_module.record(self,job,blob,name,image,context_sha256,job["compiler_checkpoint"]["compiler_receipt_sha256"])
+                    job.setdefault("images",{})[name]=image
+                # Time from the last test to the next release step, beside the executor's own part of it.
+                job.setdefault("after_tests",{})["receipts_seconds"]=round(time.monotonic()-settled,3)
+                return compiler_log
+            watch=getattr(tests,"watch",None);ahead=False
+            if failure is None and role=="api"and watch is not None and not tests.done():
+                # A fast release: the next steps go on beside the tests still running (README "Live before the last tests").
+                try:ahead=tests.prove()
+                except BaseException as error:failure=error
+            if ahead:
+                for image,_,_ in built.values():self.retain_image(image,job_id)
+                self.tests_pending()[job_id]=types.SimpleNamespace(settle=settle,done=tests.done,watch=watch,built=built)
+                compiler_log=""
+            else:compiler_log=settle()
             if role=="api":
                 # RELEASE CRITICAL PATH item 4 (12-20): the browser follower image builds beside the next steps (loop
                 # image reuse, plugin stage, UI) instead of before them (52-65 s on the critical path in 7d7b1e05 and
@@ -5022,6 +5043,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             raise ValueError("invalid image identity")
         self.retain_image(image,job_id)
         return image, log
+
+    def tests_pending(self):
+        """Fast releases whose images exist while their tests still run, by job id: settle, done, watch and built."""
+        return self.__dict__.setdefault("_tests_pending",{})
 
     def browser_pending(self):
         """Browser follower image builds still running, by job id (RELEASE CRITICAL PATH item 4)."""
@@ -6227,7 +6252,7 @@ def idle_seconds(job, now):
 # changes (beside stage_baselines), so a progress read never scans other receipts.
 DEPLOY_STEP_PHASES = ("capturing_rollback", "stopping_loop", "stopping_api", "renaming_api", "creating_api", "starting_api",
                       "renaming_loop", "creating_loop", "starting_loop", "checking_api", "checking_loop", "indexing_source",
-                      "switching_ui", "checking_ui", "promoting_checkout", "installing_broker", "deploying_host_service")
+                      "switching_ui", "checking_ui", "confirming_tests", "promoting_checkout", "installing_broker", "deploying_host_service")
 STEP_PLAN_JOBS = 30  # completed jobs per class that set a class's step order and ranges
 # History phases that are not steps: whole-job containers, queue states and the container swap that the
 # timed recreate_* step already covers.
@@ -12615,7 +12640,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "unconfirmed", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -13482,7 +13507,9 @@ class Broker:
                  "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
-                 **({key: head[key] for key in ("release_mode", "fast_lane")} if head.get("fast_lane") else {}),
+                 # A merged build waits for every test: a failure after it went live would take all its members back.
+                 **({"release_mode": head["release_mode"], "fast_lane": {k: v for k, v in head["fast_lane"].items() if k != "ahead"}}
+                    if head.get("fast_lane") else {}),
                  **({"merge_precheck": precheck} if precheck else {}),
                  "merge_route": next((route for route in ("unchecked", "compile")
                                       if any(scheduler_module.merge_route(m) == route for m in members)), "test")}
@@ -15228,7 +15255,7 @@ class Broker:
     def _reconcile(self, job):
         try:
             images = job.get("images", {})
-            if set(images) != {"api", "loop"}:
+            if set(images) != {"api", "loop"} or job.get("unconfirmed"):
                 return False
             if job.get("isolated"):
                 candidate = (self.state / job["job_id"] / "candidate.tar").read_bytes()
@@ -16368,6 +16395,8 @@ class Broker:
         if (job.get("status")!="uncertain" or not job.get("isolated") or not job.get("effects_started")
                 or job.get("batch_members") or "asset_previous" not in job):
             raise ValueError("Only an interrupted isolated build UI check can continue")
+        if job.get("unconfirmed"):
+            raise ValueError(UNCONFIRMED)
         # trusted is None only from build_work reconcile adopt, which already authorized the owning administrator session.
         if trusted is None:
             deadline=time.time()+180
@@ -16421,6 +16450,8 @@ class Broker:
         # changes nothing and keeps the previous adopt outcome. A revoked job only lost its
         # session's lease (often to its own API replacement); the local operator's fresh
         # lease may still adopt it, but a session cannot.
+        if job.get("unconfirmed"):
+            raise ValueError(UNCONFIRMED)
         if trusted is None and job.get("revoked"):
             raise ValueError("revoked release needs the local operator to reconcile")
         if job.get("batch_members") or not self._runtime_release_matches(job):
@@ -16716,7 +16747,7 @@ class Broker:
             # the asset-snapshot, health and served-bytes checks below still decide.
             # A build release interrupted there is compared with the proof its own adopt asks for
             # (_reconcile_build_ui_check).
-            if (not job.get("isolated") or job["status"] != "uncertain" or not self._comparable_phase(job)
+            if (not job.get("isolated") or job["status"] != "uncertain" or job.get("unconfirmed") or not self._comparable_phase(job)
                     or job.get("phase") == "promoting_checkout" and not job.get("effects_started")):
                 return False
             candidate = (self.state / job["job_id"] / "candidate.tar").read_bytes()
@@ -16956,11 +16987,47 @@ class Broker:
             busy = any(job.get("status") == "running" and job.get("operation") in RELEASE_OPERATIONS
                        for job in self.jobs.values())
         decided = []
+        if not busy and not self._uncertain_blocked():
+            holding = [job_id for job_id in holding if not self._restore_unconfirmed(job_id)]
         if policy["mode"] != "off" and not busy and not self._uncertain_blocked():
             for job_id in holding:
                 decided.append(self._uncertain_settle(job_id, policy, now))
         self._uncertain_alert(policy, now)
         return decided
+
+    def _restore_unconfirmed(self, job_id):
+        """Bring the version before back after a release that was live ahead of its last tests was cut off (a broker that
+        stopped): nothing proves it any more. True when that settled it; a failed try stays with the operator."""
+        if not (self.jobs.get(job_id) or {}).get("unconfirmed"):
+            return False
+        with self.deploy_lock, self.boot_effect_lease():
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if (job is None or job.get("status") != "uncertain" or not job.get("unconfirmed") or job.get("publication_recovery")
+                        or (job.get("automatic_rollback") or {}).get("status") == "failed"
+                        or self._uncertain_blocked() or self._release_in_flight()):
+                    return False
+            self._drain_unconfirmed(job)
+            self._auto_restore(job)
+        if job["status"] != "failed":
+            return False
+        with self.lock:
+            job.setdefault("finished_at", time.time())
+            self._save(job)
+            self._notify_hold_cleared(job, "the version before it was restored")
+            self._start_next()
+        return True
+
+    def _drain_unconfirmed(self, job):
+        """Let the agent runs of a release that is live already finish, as any release does, before it is taken back.
+        loop_drained says that _auto_restore starts the loop again should the restore be refused before it began."""
+        try:
+            if ((self.runner.inspect(TARGETS[1]) or {}).get("State") or {}).get("Status") == "running":
+                job["loop_drained"] = True
+            self._record_restart_cause(job)
+            self.runner.stop(TARGETS[1], LOOP_DRAIN_STOP_SECONDS)
+        except Exception as error:  # noqa: BLE001 - the restore stops it either way
+            broker_log("drain before a restore: " + type(error).__name__)
 
     def uncertain_watch_start(self):
         """Start one uncertain_watch pass on its own thread unless the last is still running: its health probes can
@@ -18433,7 +18500,7 @@ class Broker:
                  "user_id":trusted["user_id"],"workspace":workspace,"task_id":item["task_id"],"operation":"build_deploy",
                  "isolated":True,"status":"preparing_retry","phase":"retry_prepared","created_at":time.time(),
                  "retry_of":prior["job_id"],"retry_preparation":preparation,
-                 **({key:prior[key]for key in("release_mode","fast_lane")}if prior.get("fast_lane")else{}),
+                 **({"release_mode":prior["release_mode"],"fast_lane":{k:v for k,v in prior["fast_lane"].items()if k in("why","audit_first","at","ahead")}}if prior.get("fast_lane")else{}),
                  "inputs_sha256":prior["inputs_sha256"],"base_inputs_sha256":prior["base_inputs_sha256"],
                  "changed_paths":prior["changed_paths"],"release_root":prior["release_root"],
                  "publication_policy_version":prior.get("publication_policy_version",0),
@@ -21640,7 +21707,81 @@ class Broker:
         if why is not None:
             job["fast_lane_reason"] = "full release: " + why
             return
-        job.update(release_mode="light", fast_lane={"why": on, "audit_first": settings["audit_first"], "at": time.time()})
+        ahead = {"ahead": {key: settings[key] for key in ("gate_seconds", "always_tests")}} if settings["gate_seconds"] else {}
+        job.update(release_mode="light", fast_lane={"why": on, "audit_first": settings["audit_first"], "at": time.time(), **ahead})
+
+    # ---- Live before the last tests (README) ----
+    def _tests_pending(self, job):
+        pending = getattr(self.runner, "tests_pending", None)
+        return pending().get(job["job_id"]) if pending is not None else None
+
+    def _tests_gate(self, job):
+        """Before a fast release goes further ahead of its tests: wait until they have shown enough, or, when they no
+        longer can (a failure, a run nobody can follow, an undecided audit), until all of them passed."""
+        pending = self._tests_pending(job)
+        if pending is None:
+            return
+        seconds, event = job["fast_lane"]["ahead"]["gate_seconds"], self.job_cancellations.get(job["job_id"]) or threading.Event()
+        decided = lambda: not job.get("audit_id") or self._audit_gate(job["audit_id"]).get("decision") != "hold"
+        if decided() and not pending.done() and not pending.watch.ready(seconds):
+            self._phase(job, "waiting_for_tests")
+            while pending.watch.possible() and not pending.done() and not pending.watch.ready(seconds):
+                with self.lock:
+                    self._batch_lease(job)
+                if event.wait(0.5):
+                    break
+        if not decided() or pending.done() or not pending.watch.ready(seconds):
+            self._tests_settled(job)
+
+    def _tests_settled(self, job):
+        """Wait for every test of a release that went on beside them; raises their failure."""
+        pending = self._tests_pending(job)
+        if pending is None:
+            return
+        log = pending.settle()
+        self.runner.tests_pending().pop(job["job_id"], None)
+        with self.lock:
+            job.pop("unconfirmed", None)
+            job["rust_tests"] = {"status": "passed", "summary": "Locked Rust tests passed in the tested image build"}
+            job["log"] = scrub(job.get("log", "") + log, self.runner.secrets)
+            self._save(job)
+
+    def _confirm_tests(self, job):
+        """The release is live and healthy: its source is promoted only after the tests still running have passed."""
+        pending = self._tests_pending(job)
+        if pending is None:
+            return
+        with self.lock:
+            job["fast_lane"].update(live_at=time.time(), tests_passed_at_live=len(pending.watch.passed))
+        self._phase(job, "confirming_tests")
+        while not pending.done():
+            if job.get("cancel_request"):
+                raise RuntimeError("stopped while its last tests were still running")
+            with self.lock:
+                job["lease_until"] = max(job["lease_until"], time.time() + 180)
+            time.sleep(0.5)
+        self._tests_settled(job)
+        with self.lock:
+            job["fast_lane"]["confirmed_at"] = time.time()
+            job["phase"] = "checking_ui"  # proven now: a fault from here on is settled as for any other release
+            self._save(job)
+
+    def _tests_dropped(self, job):
+        """A release that ended for another reason still waits for its tests: they use its build folder, and a compile
+        they prove is kept for its retry."""
+        pending = self._tests_pending(job)
+        if pending is None:
+            return
+        try:
+            pending.settle()
+        except BaseException as error:  # noqa: BLE001 - the release has its outcome already
+            broker_log("tests of ended release " + job["job_id"][:8] + ": " + type(error).__name__)
+            with self.lock:
+                if not job.get("effects_started"):
+                    job["images"] = {}  # nothing proves them, so a retry builds again instead of reusing them
+                    self._save(job)
+        finally:
+            self.runner.tests_pending().pop(job["job_id"], None)
 
     def _audit_check_requests(self, job):
         """Whether the user's own request is known before the finish: a local task's stored requests, or the app's
@@ -21827,7 +21968,9 @@ class Broker:
         # A hold waits for the auditor's verdict (or its timeout policy) instead of failing the
         # release; the auditor runs alongside the build and usually answers after it compiles.
         if park and gate.get("decision") == "hold" and not job.get("cancel_request"):
-            # A built release parks instead of holding its build slot while the auditor works.
+            # A built release parks instead of holding its build slot while the auditor works. One whose tests still run
+            # (its audit was switched on meanwhile) waits for them first: after parking nothing would ask for them.
+            self._tests_settled(job)
             self._park_job(job, gate)
             return False
         # Releases that cannot park (merged batches, hot UI) wait at most audit_minutes, the same limit, and as long as an
@@ -25671,7 +25814,7 @@ class Broker:
                                   if role == "loop" else self.runner.build(blob, job["job_id"], role))
                     with self.lock:
                         job["images"][role] = image
-                        if role == "api":
+                        if role == "api" and self._tests_pending(job) is None:
                             job["rust_tests"] = {"status": "passed",
                                 "summary": "Locked Rust tests passed in the tested image build"}
                         job["log"] = scrub(job["log"] + log, self.runner.secrets)
@@ -25695,13 +25838,16 @@ class Broker:
             if broker_change(job) and "python_gate" not in job:
                 self._python_gate(job)
                 self._save(job)
+            self._tests_gate(job)  # before the publication lock, so a wait holds nobody else up
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):
                     return
                 if self.ui_publication.enabled(job):
                     admitted=self.ui_publication.admit(job,blob,tested_runtime=job["operation"]=="build_deploy")
-                    if admitted is None:return
+                    if admitted is None:
+                        self._tests_settled(job)
+                        return
                     blob,boot_guard=admitted;deploy_locked=True;publication_started=time.monotonic()
                 else:
                     self.deploy_lock.acquire();deploy_locked = True
@@ -25770,6 +25916,7 @@ class Broker:
                 if hasattr(self.runner,"preflight_runtime_mounts"):
                     with host_phase(job,"checking_runtime_mounts"):
                         self._repeat_step(job,"checking_runtime_mounts",lambda:self.runner.preflight_runtime_mounts(job,previous))
+                self._tests_gate(job)  # the last moment before anything live changes
                 # Create both replacements stopped beside the running consumers, so a
                 # rejected configuration fails before anything they serve changes.
                 self._phase(job, "creating_candidates")
@@ -25805,6 +25952,8 @@ class Broker:
                         member["lease_until"] = max(member["lease_until"], job["lease_until"])
                         self._save(member)
                     job["effects_started"] = True
+                    if self._tests_pending(job) is not None:
+                        job.update(unconfirmed=True, rust_tests={"status": "running"})
                     self._save(job)
                 mutated = True
                 with host_phase(job,"stopping_loop"):
@@ -25846,6 +25995,7 @@ class Broker:
                     self._phase(job, "checking_ui")
                     with host_phase(job,"checking_ui"):
                         self.runner.verify_ui(job.get("changed_paths", ()))
+                self._confirm_tests(job)
             if hasattr(self.runner,"engine_execution_modes"):
                 job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=boot_read_seconds())
             if job.get("isolated"):
@@ -25887,8 +26037,9 @@ class Broker:
         except Exception as error:
             # A replacement that failed before any new consumer was healthy restores its
             # captured predecessor at once; the job stays running until that settles.
-            restore = (job.get("effects_started") and job.get("phase") in AUTO_RESTORE_PHASES and job["operation"] == "build_deploy"
-                       and job.get("publication_policy_version") == 1 and not isinstance(error, PermissionError) and not self.stopping)
+            restore = (job.get("effects_started") and job["operation"] == "build_deploy"
+                       and job.get("publication_policy_version") == 1 and not self.stopping
+                       and (job.get("unconfirmed") or job.get("phase") in AUTO_RESTORE_PHASES and not isinstance(error, PermissionError)))
             with self.lock:
                 # A check the shutdown stopped stays running, so the restarted broker requeues it instead of cancelling it.
                 requeue = job.get("shutdown_requeue") and isinstance(error, PermissionError) and not job.get("effects_started")
@@ -25929,6 +26080,8 @@ class Broker:
                     job["merge_settled"] = True
                     self._save(job)
             if restore:
+                if (job.get("fast_lane") or {}).get("live_at"):
+                    self._drain_unconfirmed(job)
                 self._auto_restore(job)
             if job.get("merge_members") and job.get("effects_started") and job["status"] not in ("queued", "running"):
                 with self.lock:
@@ -25953,6 +26106,9 @@ class Broker:
                 finally:
                     if deploy_locked:self.ui_publication.release_locks(None)
             mark = self._finish_step(job, "publication_release", mark)
+            if self._tests_pending(job) is not None:
+                self._tests_dropped(job)
+                mark = self._finish_step(job, "tests_join", mark)
             try:
                 if job["status"] in ("cancelled", "failed") and hasattr(self, "resources"):
                     # A cancel during container creation leaves a recovery_required phase that blocks all admission.
@@ -26209,6 +26365,14 @@ class Broker:
                 outcome = {"status": "failed", "reason": scrub(str(restore_error), self.runner.secrets)[:300]}
                 note = ("; automatic restoration did not complete (" + outcome["reason"] + "); reconcile with recover "
                         "restore_captured_backend request_id " + args["request_id"])
+                if job.get("loop_drained") and not job.get("publication_recovery"):
+                    # Refused before anything was changed: this version stays live, so its agents run again.
+                    try:
+                        self.runner.start(TARGETS[1])
+                        note += "; this version stays live and its agent loop was started again"
+                    except Exception as start_error:  # noqa: BLE001 - the operator reads it
+                        note += "; starting its agent loop again failed: " + type(start_error).__name__
+            job.pop("loop_drained", None)
             if job["status"] == "running":
                 job["status"] = "uncertain"
             job["automatic_rollback"] = {**outcome, "request_id": args["request_id"], "at": time.time()}

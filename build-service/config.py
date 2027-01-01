@@ -146,6 +146,7 @@ AUDIT_TIMING_SWITCHES=frozenset({"audit_checks","stop_on_send_back"})
 # Fast releases (README "Fast releases"). Config: build-service/scheduler-defaults.json -> fast_lane.
 FAST_LANE_MODES=("off","auto","always")
 FAST_LANE_SWITCHES=frozenset({"audit_first","route_additions"})
+FAST_LANE_LIMITS={"gate_seconds":(0,3600)}
 # The queue place a failed release keeps for its fix (README "A failed release keeps its place") and the most one build's
 # owner may set for it (README "Settings for one build"). Config: build-service/scheduler-defaults.json.
 FAILED_HOLD_LIMITS={"hold_minutes":(0,480),"audit_hold_minutes":(0,480),"reminder_minutes":(0,480),"tries":(0,20)}
@@ -363,11 +364,16 @@ def validate(value,newer_keys=()):
   if type(timing.get(key,True))is not bool:raise ValueError("Invalid audit_timing policy: "+key)
  policy["audit_timing"]=timing
  lane=policy.get("fast_lane",{})
- if not isinstance(lane,dict)or set(lane)-FAST_LANE_SWITCHES-{"mode"}:raise ValueError("Invalid fast_lane policy")
+ if not isinstance(lane,dict)or set(lane)-FAST_LANE_SWITCHES-set(FAST_LANE_LIMITS)-{"mode","always_tests"}:raise ValueError("Invalid fast_lane policy")
  lane={**scheduler_defaults()["fast_lane"],**lane}
  if lane["mode"]not in FAST_LANE_MODES:raise ValueError("Invalid fast_lane policy: mode is off, auto or always")
  for key in FAST_LANE_SWITCHES:
   if type(lane[key])is not bool:raise ValueError("Invalid fast_lane policy: "+key)
+ for key,(low,high) in FAST_LANE_LIMITS.items():
+  if type(lane[key])is not int or not low<=lane[key]<=high:raise ValueError("Invalid fast_lane policy: "+key)
+ names=lane["always_tests"]
+ if not isinstance(names,list)or not 1<=len(names)<=40 or any(not isinstance(n,str)or not re.fullmatch(r"[A-Za-z0-9_:]{3,80}",n)for n in names):
+  raise ValueError("Invalid fast_lane policy: always_tests is 1 to 40 parts of test names")
  policy["fast_lane"]=lane
  for name,limits,switches in(("failed_release_hold",FAILED_HOLD_LIMITS,()),("time_limits",TIME_LIMITS,()),("lesson_hints",LESSON_HINT_LIMITS,()),("lesson_pruning",LESSON_PRUNING_LIMITS,("enabled",)),("build_settings_max",BUILD_SETTINGS_LIMITS,BUILD_SETTINGS_SWITCHES)):
   group=policy.get(name,{})

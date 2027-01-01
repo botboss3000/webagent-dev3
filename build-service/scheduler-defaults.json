@@ -174,7 +174,20 @@
   "fast_lane": {
     "mode": "off",
     "audit_first": true,
-    "route_additions": true
+    "route_additions": true,
+    "gate_seconds": 180,
+    "always_tests": [
+      "access",
+      "sign_in",
+      "auth",
+      "isolat",
+      "permission",
+      "guest",
+      "owner",
+      "csrf",
+      "credential",
+      "encrypt"
+    ]
   },
   "audit_timing": {
     "mode": "auto",

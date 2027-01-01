@@ -296,7 +296,8 @@ class StaleTaskTests(unittest.TestCase):
         folder = self.broker.state / job_id
         folder.mkdir()
         (folder / "candidate.tar").write_bytes(fixtures.context(extra={k: v for k, v in files.items() if v is not None}))
-        self.broker.jobs[job_id] = {"job_id": job_id, "status": "completed", "created_at": 1, "finished_at": 2,
+        # A real time: git reads a tiny one (--since=@1) as the 1st of this month, so the test failed on that day.
+        self.broker.jobs[job_id] = {"job_id": job_id, "status": "completed", "created_at": time.time() - 3600, "finished_at": time.time(),
                                     "changed_paths": sorted(files), "rebuild_closeout": {"status": "failed"}}
         item.update(status="closed", job_id=job_id)
         if scopes:

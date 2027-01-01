@@ -59,7 +59,8 @@ class RuleTests(unittest.TestCase):
 
 class SettingTests(unittest.TestCase):
     def test_every_setting_is_live_checked_and_off_by_default(self):
-        self.assertEqual({"mode": "off", "audit_first": True, "route_additions": True}, config.scheduler_defaults()["fast_lane"])
+        reviewed = config.scheduler_defaults()["fast_lane"]
+        self.assertEqual(("off", True, True, 180), tuple(reviewed[key] for key in ("mode", "audit_first", "route_additions", "gate_seconds")))
         self.assertEqual("live", config.how_applied("fast_lane"))
         uids = {}
         account = lambda name: types.SimpleNamespace(pw_name=name, pw_uid=uids.setdefault(name, 2300 + len(uids)), pw_gid=2300,
@@ -69,8 +70,9 @@ class SettingTests(unittest.TestCase):
             value["scheduler"] = {**value["scheduler"], "fast_lane": changes}
             return config.validate(value)["scheduler"]["fast_lane"]
         with patch.object(config.pwd, "getpwnam", side_effect=account):
-            self.assertEqual({"mode": "auto", "audit_first": True, "route_additions": True}, validated(mode="auto"))
-            for bad in ({"mode": "yes"}, {"audit_first": 1}, {"other": True}):
+            self.assertEqual({**reviewed, "mode": "auto", "gate_seconds": 0}, validated(mode="auto", gate_seconds=0))
+            for bad in ({"mode": "yes"}, {"audit_first": 1}, {"other": True}, {"gate_seconds": True}, {"gate_seconds": 3601},
+                        {"always_tests": []}, {"always_tests": "access"}, {"always_tests": ["a b; rm"]}):
                 with self.subTest(bad), self.assertRaisesRegex(ValueError, "fast_lane"):
                     validated(**bad)
 

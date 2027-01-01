@@ -34,13 +34,18 @@ All settings are under `scheduler` unless a file is named.
 
 `scheduler.fast_lane.mode` is `off`. Meant to bring a development release from order to live in under 5 minutes: the app's
 own code is built without optimisation, its images start before the tests end, and the release waits for its audit before it
-takes a build slot. Every test still has to pass first. How it works: `build-service/README.md` "Fast releases".
+takes a build slot. It goes live once the most important tests and most others passed; the rest finish while it is live, and
+a failure brings the version before back. How it works: `build-service/README.md` "Fast releases".
 
 - **Measured 2026-12-31** (server, warm folder, one changed line): such a build took 98 s, and 141 s when 49 packages also had to be
   built. The optimised build of the 23 releases before had a median of 359 s, often with more changed packages.
 - **Audits, 4 days to 2027-01-01**: a median of 2.8 minutes from the auditor's start to its verdict, 7.7 minutes at the 90th percentile.
-- **Not measured**: a whole fast release, and how much slower the app runs until the next full build.
-- **Another trial needs**: those two numbers, and a few ordinary releases with `mode` set to `always`.
+- **One whole fast release**, 2027-01-01 (job `9622d3bc`, cold folder, every test before going live): 554 s from start to live.
+  The compile took 251 s, the images 85 s and the tests 313 s.
+- **The app until the next full build**, same day: the conversation list answered in 543-607 ms against 322-349 ms, a single
+  conversation in 65-103 ms against 43-61 ms; other pages changed less.
+- **Not measured**: a release that goes live before its last tests (`gate_seconds`), and how often such a one is taken back.
+- **Another trial needs**: those, from a few ordinary releases with `mode` set to `always`.
 
 ## Early release work beside a check
 

@@ -453,6 +453,9 @@ class FakeBroker:
     def _audit_confirm_pass(self, *args):
         return host.Broker._audit_confirm_pass(self, *args)
 
+    def _tests_settled(self, job):
+        """No release here goes on beside its tests."""
+
     def _audit_deploy_allowed(self, *args):
         return host.Broker._audit_deploy_allowed(self, *args)
 

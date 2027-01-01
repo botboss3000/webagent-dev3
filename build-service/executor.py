@@ -143,6 +143,33 @@ def retry_first_tests(job):
     as cargo test paths, bounded: a retry runs them first (suite_script)."""
     names=(job.get("retry_failed_first")or{}).get("rust")or[]
     return [name for name in names if isinstance(name,str)and re.fullmatch(r"[A-Za-z0-9_:]{1,200}",name)][:20]
+def always_tests(job):
+    """Parts of the test names a fast release runs first and never goes live without (job["fast_lane"]["ahead"], set by
+    the broker); none for any release that waits for the whole suite."""
+    return list(((job.get("fast_lane")or{}).get("ahead")or{}).get("always_tests")or[])
+class SuiteWatch:
+    """What a running suite has shown so far, read from its output (README "Live before the last tests"). Anything not
+    seen counts as not passed, so a run nobody could follow never lets a release go ahead of it."""
+    def __init__(self):
+        self.started=None;self.needed=None;self.passed=set();self.failed=[];self.important=0;self.core=False;self.ended=False;self.pending=b""
+    def feed(self,data):
+        if self.started is None:self.started=time.monotonic()
+        *lines,self.pending=(self.pending+data).split(b"\n")
+        self.pending=self.pending[-65536:]
+        for line in lines:self.line(line.decode("utf-8","replace").rstrip("\r"))
+    def line(self,text):
+        if text.startswith(SUITE_MARK):self.passed.add(text[len(SUITE_MARK):]);return
+        first=re.match(re.escape(LANE_MARK)+r"result: ok\. (\d+) passed",text)
+        if first:self.important=self.important or int(first[1]);return
+        failed=re.match(re.escape(LANE_MARK)+r"failed (.+)$|test (.+) \.\.\. FAILED$",text)
+        if failed:self.failed.append(failed[1]or failed[2])
+    def possible(self):
+        """Whether waiting longer may still let the release go ahead."""
+        return not self.failed and not self.ended
+    def ready(self,seconds):
+        """No failure, the important tests and every other test program passed, and the suite ran this long."""
+        return bool(self.possible()and self.important and self.core and self.needed and self.needed<=self.passed
+            and self.started is not None and time.monotonic()-self.started>=seconds)
 def fetch_allowed(job):
     """A check whose caller may run the locked download step (the local operator, enforced resources: the broker sets
     dependency_fetch_allowed) runs it on a cache miss and continues; any other check stops with DEPENDENCY_MISS."""
@@ -156,6 +183,8 @@ TEST_THREADS=8
 CARGO_BUILD_JOBS="10"
 SIDEKICK_PROTOCOL=8  # sidekick.py VERSION this broker requires
 SUITE_MARK="@@sidekick-step-passed "
+# What the suite's lane reports before its output is printed whole at the end (sidekick_suite_argv, SuiteWatch).
+LANE_MARK="@@suite-lane "
 # Suite lanes (B2): the top-level package's test executable alone takes about 145 s of a 222 s suite and is not
 # CPU-bound (147 s on the server beside a full release compile). It runs in its own lane from the start with the
 # usual test_threads, while the doctests and every other executable (about 31 s of tests plus 46 s of doctest
@@ -891,7 +920,19 @@ class Executor:
             worker.join()
             if "error"in outcome:raise outcome["error"]
             return outcome["value"]
-        return types.SimpleNamespace(result=result)
+        return types.SimpleNamespace(result=result,done=lambda:not worker.is_alive())
+    def watched(self,watch,work):
+        """Run a suite whose output watch follows (Runner.command); one that ends without passing ends the watch."""
+        if watch is None:return work()
+        context=self.runner.job_context;context.output_watch=watch
+        try:return work()
+        except BaseException:
+            watch.ended=True;raise
+        finally:context.output_watch=None
+    def watched_core(self,watch,*args):
+        result=self.core_check(*args)
+        if watch is not None and result[1]is None:watch.core=True
+        return result
     def concurrent_phase(self,job,*args,**kwargs):
         """Start one phase on a thread carrying this job's context; join with result()."""
         return self.background(lambda:self.phase(job,*args,**kwargs),"phase-"+args[0])
@@ -1615,7 +1656,10 @@ class Executor:
         script order.
 
         With trace (test-skip shadow), each test executable runs with the file-access shim and its own log; the
-        steps, markers and exit status are unchanged, and a shim that does not compile leaves the run untraced."""
+        steps, markers and exit status are unchanged, and a shim that does not compile leaves the run untraced.
+
+        A lane step in two parts (suite_script always) reports its failures and the result of each part while it runs
+        (LANE_MARK lines, worded so that nothing counts them as test results), for SuiteWatch."""
         if selection["argv"][:2]!=["sh","-c"]:return selection["argv"],[]
         script=selection["argv"][2].split("\n")
         export=next((line for line in script if line.startswith("export LD_LIBRARY_PATH=")),None)
@@ -1628,7 +1672,12 @@ class Executor:
             if line in lanes:
                 n=len(joins);log="/tmp/suite-lane-%d.log"%n
                 cd,command=line.split(" && ",1)
-                starts+=["("+export+"; "+(Executor.trace_env(step)+"; "if trace else"")+cd+" && exec "+command+") >"+log+" 2>&1 &","lane_%d=$!"%n]
+                two=" && "in command
+                starts+=["("+export+"; "+(Executor.trace_env(step)+"; "if trace else"")+cd+" && "+(""if two else"exec ")+command+") >"+log+" 2>&1 &","lane_%d=$!"%n]
+                if two:
+                    starts+=["tail --pid=$lane_%d -s 1 -n +1 -F %s 2>/dev/null | sed -un 's/^test result: /%sresult: /p; s/^test \\(.*\\) \\.\\.\\. FAILED$/%sfailed \\1/p' &"%(n,log,LANE_MARK,LANE_MARK),"relay_%d=$!"%n]
+                    # The reporter ends first: a line of its own in the middle of the printed output would break that up.
+                    joins.append(("lane_status=0; wait $lane_%d || lane_status=$?; kill $relay_%d 2>/dev/null || :; wait $relay_%d 2>/dev/null || :; cat %s; [ $lane_status = 0 ] || exit $lane_status"%(n,n,n,log),step));continue
                 joins.append(("if wait $lane_%d; then cat %s; else lane_status=$?; cat %s; exit $lane_status; fi"%(n,log,log),step))
                 continue
             if lanes and step:line=re.sub(r"--test-threads=\d+$","--test-threads=%d"%side_threads,line)
@@ -1780,8 +1829,10 @@ class Executor:
         argv,steps=self.sidekick_suite_argv(early,self.tuning("suite_side_threads",SUITE_SIDE_THREADS),self.shadow_on(job))
         # Step order for a re-run (failed_step_command) is the script's own, which the markers follow.
         state["script"]=early["argv"][2].split("\n")if early["argv"][:2]==["sh","-c"]else[]
+        watch=state.get("watch")
+        if watch is not None:watch.needed={step for step in steps if not Executor.lane_step(step)}
         def suite_run():
-            try:return self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",sidekick=remote)
+            try:return self.watched(watch,lambda:self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test",sidekick=remote))
             except PermissionError:raise
             except Exception as error:
                 state["partial"],state["done"]=self.sidekick_partial(getattr(error,"log",None)or str(error),steps)
@@ -1790,7 +1841,7 @@ class Executor:
                 raise
         running=self.background(suite_run,"sidekick-suite")
         # The core-features check runs on the sidekick beside its suite, on the target its test compile warmed.
-        core=self.background(lambda:self.core_check(job,application,output,remote),"sidekick-core-check")
+        core=self.background(lambda:self.watched_core(watch,job,application,output,remote),"sidekick-core-check")
         # An evidence check also compiles the linked live build there (a release compiles it on this server).
         live=self.background(lambda:self.live_check(job,application,output,remote),"sidekick-live-check")if job.get("operation")=="check"else None
         try:
@@ -5178,12 +5229,13 @@ class Executor:
             entry={"file":row["file"],"directory":directory,"key":key}
             (skipped if not run_all and (ledger/(key+".json")).is_file()else run).append(entry)
         job["test_selection"]={"run":len(run),"skipped":len(skipped),"runtime_inputs_sha256":runtime}
-        return {"argv":self.suite_script(run,skipped,threads,retry_first_tests(job)),"skipped":skipped,"run":run}
+        return {"argv":self.suite_script(run,skipped,threads,retry_first_tests(job),always_tests(job)),"skipped":skipped,"run":run}
     @staticmethod
-    def suite_script(run,skipped,threads,first=()):
+    def suite_script(run,skipped,threads,first=(),always=()):
         """The suite: doctests, then each test executable. first (a retry of a failed release, retry_first_tests):
         before anything else, run those tests alone in the executable that lists them, so a retry still broken
-        fails within seconds; the full suite then runs exactly as without them."""
+        fails within seconds; the full suite then runs exactly as without them. always (a fast release, always_tests):
+        the top-level program runs the tests with these parts in their names first, then all its others."""
         export='export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
         script=["set -e","cargo test --workspace --locked --offline --doc -- "+threads,export]
         if first and run:
@@ -5198,7 +5250,9 @@ class Executor:
                 "cargo test --workspace --locked --offline --doc -- "+threads]
         # Lane steps last: in lanes their markers print last (sidekick_suite_argv).
         for entry in sorted(run,key=lambda entry:Executor.lane_step(entry["file"])):
-            script.append("cd "+shlex.quote(entry["directory"])+" && /output/artifacts/"+entry["file"]+" "+threads)
+            program="/output/artifacts/"+entry["file"]+" "
+            parts=[" ".join(always)+" "+threads," ".join("--skip "+name for name in always)+" "+threads]if always and Executor.lane_step(entry["file"])else[threads]
+            script.append("cd "+shlex.quote(entry["directory"])+" && "+" && ".join(program+part for part in parts))
         for entry in skipped:
             script.append("echo "+shlex.quote("skipped "+entry["file"].removeprefix("tests/")+": identical executable and inputs already passed"))
         return ["sh","-c","\n".join(script)]
@@ -5216,7 +5270,7 @@ class Executor:
             directory=directories.get(row.get("package_id"),"")
             if not directory.startswith("/build")or ".."in directory.split("/")or not re.fullmatch(r"tests/[a-z0-9_]+-[a-f0-9]{16}",row["file"]):return full
             run.append({"file":row["file"],"directory":directory})
-        return self.suite_script(run,[],threads,retry_first_tests(job or{}))
+        return self.suite_script(run,[],threads,retry_first_tests(job or{}),always_tests(job or{}))
     @staticmethod
     def sidekick_test_rows(metadata):
         """The test executables (profile.test) of the test compile, as manifest rows: file, package and target path."""
@@ -5847,7 +5901,8 @@ exit 0
                 if not(compiled and early_wanted):
                     shutil.rmtree(linked_source,ignore_errors=True)
                     shutil.rmtree(release_cargo,ignore_errors=True)
-        state={"target_ready":target_ready};test_failure=None;core_log,core_error="",None;suite_output="";selection=None
+        watch=SuiteWatch()if light_release and defer_tests and always_tests(job)else None
+        state={"target_ready":target_ready,**({"watch":watch}if watch is not None else{})};test_failure=None;core_log,core_error="",None;suite_output="";selection=None
         side_threads=self.tuning("suite_side_threads",SUITE_SIDE_THREADS)
         def note_fallback(error):
             step="claim"if not state.get("held")else"suite"if state.get("selection")else"compile"
@@ -5938,9 +5993,10 @@ exit 0
             selection=self.test_selection(job,blob,application,output,state["manifest"])
             # Step markers show which executables passed, so a failure can be re-run alone (local_recheck).
             argv,steps=self.sidekick_suite_argv(selection,side_threads,self.shadow_on(job))
-            suite=self.concurrent_phase(job,"test","test",application,output,argv,"engine:rust1.90:test")
+            if watch is not None:watch.needed={step for step in steps if not Executor.lane_step(step)}
+            suite=self.background(lambda:self.watched(watch,lambda:self.phase(job,"test","test",application,output,argv,"engine:rust1.90:test")),"phase-test")
             # A stable release ran the core-features check inside its test compile; a dev one runs it beside the suite.
-            core=None if stable_release else self.background(lambda:self.core_check(job,application,output),"core-check")
+            core=None if stable_release else self.background(lambda:self.watched_core(watch,job,application,output),"core-check")
             def join_suite():
                 nonlocal suite_output,test_failure,core_log,core_error
                 try:
@@ -5995,8 +6051,9 @@ exit 0
                 "live_sha256":hashlib.sha256((artifacts/"webagent-v3").read_bytes()).hexdigest(),"mold_sha256":MOLD_SHA256}
             (artifacts/"stable/linker-proof.json").write_text(json.dumps(job["linker_proof"],sort_keys=True)+"\n")
         # A fast release's images do not wait for the linked program, which the test build makes: late holds the proofs
-        # that need it until the tests have ended. They come before the artifacts are attested, kept or deployed.
-        late=None
+        # that need it until the tests have ended, or until just before it goes live ahead of them (prove). They come
+        # before the artifacts are attested, kept or deployed.
+        late=None;proving=threading.Lock()
         def finish_compile(base,cargo_home,registry):
             """The steps after the compile that complete and attest its artifacts, reading the source tree at base
             (the captured source, or the compile's private copy); returns (artifacts, dependencies, log)."""
@@ -6057,7 +6114,7 @@ exit 0
                 if light_release or linked_ready():
                     started=time.time()
                     artifacts,dependencies,text=finish_compile(linked_source,release_cargo,release_cargo/"registry")
-                    early=(artifacts,dependencies,text,self.artifact_hashes(artifacts)if late is None else self.artifact_hashes(artifacts,tests=False))
+                    early=(artifacts,dependencies,text,self.artifact_hashes(artifacts,tests=not light_release))
                     job["early_packaging"]={"decision":"beside_tests","finished_at":round(time.time(),3),"seconds":round(time.time()-started,3)}
                 else:job["early_packaging"]={"decision":"after_tests","reason":"the test half ended without the linked proof"}
             except PermissionError:
@@ -6067,6 +6124,19 @@ exit 0
                 early_error=error;job["early_packaging"]={"decision":"failed","reason":str(error)[:200]}
             finally:
                 shutil.rmtree(linked_source,ignore_errors=True);shutil.rmtree(release_cargo,ignore_errors=True)
+        def late_proofs():
+            """The proofs a fast release's early finish left out, once; its artifacts are bound again with them."""
+            nonlocal late,early
+            with proving:
+                if late is None:return
+                artifacts,dependencies,text,hashes=early
+                if self.artifact_hashes(artifacts,tests=False)!=hashes:raise ValueError("Compiled artifacts changed while the tests ran")
+                text+=mold_proof(application,files=False);compare_modes();linked_proofs(artifacts,late);late=None
+                early=(artifacts,dependencies,text,self.artifact_hashes(artifacts,tests=False))
+        def prove():
+            """Whether the release may go live ahead of its last tests: everything but them is proven."""
+            if not linked_ready():return False
+            late_proofs();return True
         def finish():
             """(artifacts, dependencies, hashes) once the suite ended: the early finish checked again, or the usual order."""
             nonlocal logs
@@ -6075,10 +6145,10 @@ exit 0
             if early is None:
                 artifacts,dependencies,text=finish_compile(root/"source",None,cargo/"registry");hashes=self.artifact_hashes(artifacts)
             else:
+                if light_release:late_proofs()
                 artifacts,dependencies,text,hashes=early
-                if(self.artifact_hashes(artifacts)if late is None else self.artifact_hashes(artifacts,tests=False))!=hashes:raise ValueError("Compiled artifacts changed while the tests ran")
-                if late is not None:
-                    text+=mold_proof(application,files=False);compare_modes();linked_proofs(artifacts,late)
+                if self.artifact_hashes(artifacts,tests=not light_release)!=hashes:raise ValueError("Compiled artifacts changed while the tests ran")
+                if light_release:
                     # The test build ended after the compile, so the units it read are inputs of this release too.
                     dependencies=set(dependencies)|set(self.compiler_dependencies(output/"target",self.warm_units(job,output)))
                     hashes=self.artifact_hashes(artifacts)
@@ -6138,7 +6208,10 @@ exit 0
             temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
             job["after_tests"]={"engine_seconds":round(time.monotonic()-joined,3)}
             return logs
-        if early is not None:return early[0],self.background(settle,"engine-tests")
+        if early is not None:
+            tests=self.background(settle,"engine-tests")
+            if watch is not None:tests.watch,tests.prove=watch,prove
+            return early[0],tests
         logs=settle()
         return output/"artifacts",(Executor.finished(logs)if defer_tests else logs)
     @staticmethod
