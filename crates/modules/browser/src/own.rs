@@ -44,8 +44,9 @@ pub fn names_vault(args: &Value) -> bool {
 }
 
 /// The extension action for a call of shared tool `tool` with `args` in the own browser, or the
-/// reason it cannot run there. `draft`: while the agent checks its own draft, a picture too.
-pub fn extension_call(tool: &str, args: &Value, draft: bool) -> Result<Value, String> {
+/// reason it cannot run there. `picture`: whether a picture may be taken there, in the person's own
+/// browser only while the agent checks its own draft.
+pub fn extension_call(tool: &str, args: &Value, picture: bool) -> Result<Value, String> {
     let action = args["action"].as_str().unwrap_or("");
     if names_vault(args) {
         return Err("Vault entries are not typed in the person's own browser yet; the person can sign in there themselves.".into());
@@ -59,7 +60,7 @@ pub fn extension_call(tool: &str, args: &Value, draft: bool) -> Result<Value, St
         ("browser_read", "read") => &["offset"],
         ("browser_read", "scroll") => &["dy"],
         ("browser_read", "close") => &[],
-        ("browser_read", "screenshot") if draft => &[],
+        ("browser_read", "screenshot") if picture => &[],
         ("browser_input", "click") => &["ref"],
         ("browser_input", "type") => &["ref", "text", "clear", "submit"],
         ("browser_input", "press") => &["key", "ref"],

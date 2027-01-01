@@ -10,6 +10,7 @@
 use crate::store::StoreRootExt;
 use crate::*;
 use axum::{http::HeaderMap, Extension};
+use base64::Engine as _;
 use tokio_util::sync::CancellationToken;
 use webagent_access::personal_reach::PersonalReach;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -2623,16 +2624,18 @@ async fn extension_action(
     if let Some(task) = draft {
         result["previewing"] = json!(task);
     }
-    attach_own_picture(app, call, &id, &mut result).await;
+    attach_taken_picture(app, call, &id, None, &mut result).await;
     Ok(result)
 }
 
-/// The picture in an extension's `result`, if it took one, as an attachment of this run's reply
-/// instead: the model gets it from there. `id` is the action's.
-async fn attach_own_picture(
+/// The picture in the `result` of an action done on the person's device (`extension_action`,
+/// `page_action`), if one was taken, as an attachment of this run's reply instead: the model gets
+/// it from there. `id` is the action's, `label` the agent's name for it. Its bytes say what it is.
+async fn attach_taken_picture(
     app: &App,
     call: tools::native::Call<'_>,
     id: &str,
+    label: Option<&str>,
     result: &mut Value,
 ) {
     let Some(mut output) = result["output"].as_object().cloned() else {
@@ -2641,15 +2644,24 @@ async fn attach_own_picture(
     let Some(Value::String(image)) = output.remove("image") else {
         return;
     };
-    let media = output.remove("mime");
+    let claimed = output.remove("mime");
     result["output"] = Value::Object(output);
-    let (media, ending) = match media.as_ref().and_then(Value::as_str) {
-        Some("image/jpeg") => ("image/jpeg", "jpg"),
-        _ => ("image/png", "png"),
+    let taken = base64::engine::general_purpose::STANDARD
+        .decode(&image)
+        .ok()
+        .and_then(|bytes| rules::picture::kind(&bytes))
+        .filter(|(media, _)| claimed.is_none_or(|claimed| claimed == *media));
+    let Some((media, ending)) = taken else {
+        result["attachment_error"] =
+            json!("The picture was not kept: it is not a PNG or JPEG of a usual size.");
+        return;
     };
     // The same id for a retried call, which finds the saved file.
     let file = id.get(..32).unwrap_or(id);
-    let name = format!("screenshot-{}.{ending}", id.get(..8).unwrap_or(id));
+    let name = label.map_or_else(
+        || format!("screenshot-{}.{ending}", id.get(..8).unwrap_or(id)),
+        |label| format!("{label}.{ending}"),
+    );
     match crate::api::uploads::publish_reply_file(
         app,
         call.sid,
@@ -2866,6 +2878,9 @@ async fn page_action(
             .as_str()
             .map_or_else(webagent_webapp::pages::public_origin, str::to_owned);
         rules::page::add_link(&mut result["output"], action, &origin, &agent, call.sid);
+    }
+    if args["action"] == "screenshot" {
+        attach_taken_picture(app, call, &id, args["label"].as_str(), &mut result).await;
     }
     Ok(result)
 }
@@ -3707,6 +3722,41 @@ mod tests {
         assert_eq!(result["source_kind"], "untrusted_browser_observation");
         // The same call again, after a restart of the loop, finds what was done.
         assert_eq!(act("p1", open).await["output"], result["output"]);
+
+        // A picture becomes a file of the reply, and only when it is one.
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        for (pending, image, mime, kept) in [
+            ("s1", png, "image/png", true),
+            ("s2", png, "image/jpeg", false),
+            ("s3", "PHN2Zz4=", "image/png", false),
+        ] {
+            let person = async {
+                let call = ask("", page.clone()).await.1["call"].clone();
+                let mut mine = json!({"page":"page-1","id":call["id"]});
+                assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
+                mine["output"] =
+                    json!({"tab":1,"url":"https://shop.example/","image":image,"mime":mime});
+                assert_eq!(ask("/result", mine).await.0, StatusCode::OK);
+            };
+            let look = json!({"action":"screenshot","label":"Home"});
+            let (result, ()) = tokio::join!(act(pending, look.clone()), person);
+            assert!(result["output"]["image"].is_null(), "{pending}");
+            assert_eq!(result["attachment_error"].is_null(), kept, "{pending}");
+            if kept {
+                // With these the run hands the picture to the model (engine `runtime/images.rs`).
+                let file = &result["attachment"];
+                assert_eq!(file["name"], "Home.png");
+                assert_eq!(file["media_type"], "image/png");
+                assert!(file["id"].is_string() && file["sha256"].is_string());
+                let files = app.store.get("reply_attachments:run").await.unwrap();
+                let again = act(pending, look).await;
+                assert_eq!(again["attachment"], result["attachment"], "done once");
+                let now = app.store.get("reply_attachments:run").await.unwrap();
+                assert_eq!(files, now);
+            } else {
+                assert!(result["attachment"].is_null(), "{pending}");
+            }
+        }
 
         // A page that failed after touching the website leaves the outcome open.
         let person = async {

@@ -18,6 +18,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   const tree = (control) => ({ handle: control.handle, role: control.role, name: control.name ?? '', value: control.value, properties: [], children: [] });
   const tab = {
     url: () => page.url, title: () => page.title, isDisposed: () => false, frames: () => [{ id: 1n, url: page.url }],
+    evaluate: () => JSON.stringify(all.filter(({ value, attributes }) => value && attributes.type === 'password').map(() => ({ type: 'password', autocomplete: '', hint: '' }))),
     getFullAXTree: ({ root }) => {
       if (root) return { nodes: at(root).shown ? [{ role: 'StaticText', name: at(root).shown }] : [] };
       const top = { handle: handle(1), role: 'RootWebArea', name: '', properties: [], children: all.map((control) => control.handle) };
@@ -38,6 +39,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   const agent = createAgent({
     control, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
     tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
+    photograph: async (_, covers) => { page.photos = (page.photos ?? 0) + 1; covers(); await page.onPhoto?.(entry); return { image: 'aW1n', mime: 'image/png', width: 8, height: 6, covers: covers() }; },
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
     robotCheck: () => false, asksSecret: () => Boolean(page.secret), view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
   });
@@ -378,4 +380,44 @@ test('a page with a field for a secret says that the person gets the tab', async
   assert.match((await act({ action: 'read' })).output.only_the_person, /your_turn/);
   const framed = made([{ role: 'textbox', name: 'Card number', tag: 'input', value: '', frame: 2n }]);
   assert.match((await framed.act({ action: 'read' })).output.only_the_person, /your_turn/, 'one only the read finds');
+});
+
+test('the agent takes a picture of its tab, and none where it may not look', async () => {
+  const { act, page } = made([{ role: 'textbox', name: 'Password', tag: 'input', attributes: { type: 'password' } }]);
+  const { output } = await act({ action: 'screenshot' });
+  assert.deepEqual([output.image, output.mime, output.url, output.tab], ['aW1n', 'image/png', 'https://shop.example/', 1]);
+  page.fill(10, 'hunter2');
+  const refused = await act({ action: 'screenshot' });
+  assert.match(refused.error, /No picture was taken/);
+  assert.equal(refused.started, false);
+  page.url = 'https://other.example/';
+  assert.match((await act({ action: 'screenshot' })).error, /may not use/);
+});
+
+test('a page that changes while its picture is taken is checked again', async () => {
+  const { act, page } = made([{ role: 'textbox', name: 'Password', tag: 'input', attributes: { type: 'password' } }]);
+  page.onPhoto = () => { page.url = 'https://other.example/'; };
+  assert.match((await act({ action: 'screenshot' })).error, /may not use/);
+  page.url = 'https://shop.example/';
+  page.onPhoto = () => page.fill(10, 'hunter2');
+  assert.match((await act({ action: 'screenshot' })).error, /No picture was taken/);
+});
+
+test('a tab the person has is not pictured, also when they step in meanwhile', async () => {
+  const { act, page, entry, control } = made([{ role: 'button', name: 'Next' }]);
+  page.onPhoto = () => control.stepIn(entry, 'act');
+  assert.deepEqual((await act({ action: 'screenshot' })).held, { tab: 1, by: 'person' });
+  page.onPhoto = null;
+  assert.deepEqual((await act({ action: 'screenshot' })).held, { tab: 1, by: 'person' });
+  assert.equal(page.photos, 1);
+  control.back(entry);
+  assert.equal((await act({ action: 'screenshot' })).output.image, 'aW1n');
+  assert.ok(page.shown.some(({ caption }) => caption === 'Taking a picture of the page'));
+});
+
+test('what a read keeps from the agent is in no picture either, also without a read first', async () => {
+  for (const control of [{ role: 'textbox', name: 'Password', tag: 'textarea', value: 'words' }, { role: 'textbox', name: 'Verification code', tag: 'div', value: '1234' }]) {
+    assert.match((await made([control]).act({ action: 'screenshot' })).error, /filled in/);
+  }
+  assert.equal((await made([{ role: 'textbox', name: 'City', tag: 'textarea', value: 'Paris' }]).act({ action: 'screenshot' })).output.image, 'aW1n');
 });

@@ -8,6 +8,7 @@ import { createControl } from './control.js';
 import { addressOf, blank, handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
 import { asksSecret, holdsSecret, shrink } from './picture.js';
 import { createPointing } from './pointing.js';
+import { photographed, REVEALED, WATCH_SECRETS } from './screenshot.js';
 import { NOWHERE, personProblem } from './sites.js';
 import { fileName, handOver, HAND_OVER, KEEP_DOWNLOADS } from './files.js';
 
@@ -141,15 +142,18 @@ function addTab(tab = ASLEEP, show = true) {
 
 function attach(entry, tab) {
   const main = tab.frames().find((frame) => frame.parent === undefined)?.id ?? 0n;
-  Object.assign(entry, { tab, main, asleep: tab === ASLEEP, refs: new Map(), frames: new Map(), secrets: new Set(), host: '', chrome: false, loaded: '', arrived: false });
+  Object.assign(entry, { tab, main, asleep: tab === ASLEEP, refs: new Map(), frames: new Map(), secrets: new Set(), host: '', revealed: false, chrome: false, loaded: '', arrived: false });
   if (entry.asleep) return;
   tab.addBinding(HAND_OVER);
+  tab.addBinding(REVEALED);
   tab.addPreloadScript(KEEP_DOWNLOADS);
+  tab.addPreloadScript(WATCH_SECRETS);
   tab.setEventListener(({ frame, event }) => {
     if (event.tag === 'binding' && event.val[0] === HAND_OVER) {
       const file = handOver(event.val[1]);
       if (file) keepFile(file.name, file.bytes, tab.url(), entry);
     }
+    if (event.tag === 'binding' && event.val[0] === REVEALED) entry.revealed = true;
     if (event.tag === 'navigation-began') agent.began(entry, frame, event.val);
     if (event.tag === 'navigated' && frame === main) {
       entry.arrived = true;
@@ -157,6 +161,7 @@ function attach(entry, tab) {
       entry.secrets.clear();
       entry.before = null;
       entry.filled = false;
+      entry.revealed = false;
     }
   });
   tab.setPromptHandler((prompt) => answerPrompt(entry, prompt));
@@ -324,8 +329,9 @@ async function loop() {
 
 /** The engine paints one picture at a time. */
 let painting = Promise.resolve();
-function render(entry) {
-  const turn = painting.then(() => entry.tab.render(view.width, view.height));
+/** `before` runs right before the picture is made; when it throws there is none. */
+function render(entry, before) {
+  const turn = painting.then(() => { before?.(); return entry.tab.render(view.width, view.height); });
   painting = turn.catch(() => {});
   return turn.then(({ width, height, rgba }) => new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height));
 }
@@ -550,6 +556,12 @@ const agent = createAgent({
   open: openPage,
   send,
   answerYes,
+  /** A picture of the tab for the agent, on screen or not. `covers()` says what to cover, or throws. */
+  photograph: (entry, covers) => photographed(async (before) => {
+    let wide;
+    const image = await render(entry, () => { before(); wide = view.width; });
+    return { image, scale: image.width / wide };
+  }, covers),
   inFlight: (entry) => browser.bridge.inFlightFor(entry.tab.owner()),
   robotCheck,
   asksSecret,

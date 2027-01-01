@@ -131,7 +131,7 @@
       "steps": "script: up to 20 read steps run in order in one call, each an object of this tool's fields. Add \"screenshot\": true to a step for an image. browser_test steps run here when browser_test would run without asking, or when it asks and the person approved this script call (never when it is off); input steps use browser_input, sign-in steps browser_sign_in.",
       "label": "screenshot or a screenshot step: short name shown under the image; always label screenshots the user will compare.",
       "tab": "Own browser and the one inside the app only: the tab id from tabs or open; without it the agent's current tab.",
-      "action": "In the person's own browser and the one inside the app only tabs, open, navigate, read, scroll and close work; tabs and open work only there. your_turn works only in the one inside the app."
+      "action": "In the person's own browser and the one inside the app only tabs, open, navigate, read, scroll and close work; tabs and open work only there. screenshot and your_turn also work in the one inside the app."
     },
     "actions": {
       "allowed_sites": "List the sites this browser may open (saved and approved for this chat; unrestricted: true means any public website but the blocked ones) or, signed in, the app pages; starts no browser. Check before the first navigate. Server browser only: in the others browser_status lists the sites.",
@@ -140,7 +140,7 @@
       "wait_for": "Poll until condition holds or timeout_ms; returns met, elapsed_ms and since_last_action_ms.",
       "delay": "Wait ms before the next step; use when the DOM is still but a transition is running.",
       "scroll": "Bring selector into view or scroll by dx/dy; apps that scroll inside panels need a selector inside the panel.",
-      "screenshot": "Attach the current viewport as a PNG to the reply; inputs and secrets are masked.",
+      "screenshot": "Attach a picture of the current viewport to the reply, where you and the user see it; secrets never show. Browser inside the app: refused while a password, code or card field is filled in, and parts from websites that are not allowed are grey.",
       "your_turn": "Browser inside the app only: give the person control of the tab, with text, for what only they can do (a password, a code, a robot check, a payment) or want to do themselves. They see text at the website and in the chat. Then end your turn; their next message gives the tab back, and you read the page first.",
       "close": "End the browser session.",
       "script": "Run up to 20 read steps in one call and one result; add screenshot true to a step; input steps belong in browser_input."

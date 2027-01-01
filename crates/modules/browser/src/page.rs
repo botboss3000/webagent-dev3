@@ -192,10 +192,17 @@ pub fn action(tool: &str, args: &Value) -> Result<Value, String> {
         }
         return Ok(call);
     }
-    own::extension_call(tool, args, false).map_err(|why| {
+    let mut call = own::extension_call(tool, args, true).map_err(|why| {
         why.replace("the person's own browser", "the browser inside the app")
             .replace("your own browser", "the browser inside the app")
-    })
+            .replace("scroll, close;", "scroll, screenshot, close;")
+    })?;
+    if call["action"] == "screenshot" {
+        if let Some(name) = args["label"].as_str().and_then(crate::picture::name) {
+            call["label"] = json!(name);
+        }
+    }
+    Ok(call)
 }
 
 /// The websites an agent with Browser Control's `settings` may use there: its saved lists, and
@@ -240,7 +247,7 @@ mod tests {
     #[test]
     fn refusals_name_the_browser_that_is_used() {
         for (tool, args) in [
-            ("browser_read", json!({"action":"screenshot"})),
+            ("browser_read", json!({"action":"script"})),
             ("browser_read", json!({"action":"allowed_sites"})),
             (
                 "browser_read",
@@ -267,6 +274,21 @@ mod tests {
         );
         let click = action("browser_input", &json!({"action":"click","ref":"[24]"})).unwrap();
         assert_eq!(click, json!({"action":"click","ref":24}));
+    }
+
+    #[test]
+    fn a_picture_is_taken_here_with_the_agents_name_for_it() {
+        let args = json!({"action":"screenshot","tab":2,"label":"Home / phone","offset":3});
+        assert_eq!(
+            action("browser_read", &args),
+            Ok(json!({"action":"screenshot","tab":2,"label":"Home  phone"}))
+        );
+        assert_eq!(
+            action("browser_read", &json!({"action":"screenshot","label":""})),
+            Ok(json!({"action":"screenshot"}))
+        );
+        let why = action("browser_read", &json!({"action":"script"})).unwrap_err();
+        assert!(why.contains("screenshot"), "{why}");
     }
 
     #[test]

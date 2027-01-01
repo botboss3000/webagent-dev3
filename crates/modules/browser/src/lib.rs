@@ -12,6 +12,7 @@ pub mod limits;
 pub mod own;
 pub mod page;
 pub mod pages;
+pub mod picture;
 pub mod queue;
 pub mod split;
 pub mod visitors;

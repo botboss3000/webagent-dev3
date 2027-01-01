@@ -16,6 +16,11 @@ export function holdsSecret(tab) {
   try { return JSON.parse(tab.evaluate(fields('e.value'), { timeoutMs: 300 })).some(isSecret); } catch { return true; }
 }
 
+/** The same for one frame of it without those inside; null when it cannot be asked. */
+export function secretIn(tab, frame) {
+  try { return JSON.parse(tab.evaluate(fields('e.value', 'false'), { timeoutMs: 1000, frame })).some(isSecret); } catch { return null; }
+}
+
 /** `source`, a canvas, as a small JPEG in a data address. What it shows is copied before this returns. */
 export async function shrink(source) {
   const small = new OffscreenCanvas(WIDTH, Math.max(1, Math.min(WIDTH * 2, Math.round((WIDTH * source.height) / source.width))));

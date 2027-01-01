@@ -26,6 +26,7 @@ or the person's own Chrome or Firefox ([roadmap/browser-control-merge.md](roadma
 | Who has control of a tab | `control.js` in the worker; `overlay.js` shows it over the website, with the agent's pointer, in the colours of `look.js` |
 | Pointing at something: the button, the outline and the message box | `point.js` on the page, `pointing.js` in the worker |
 | Reading, pressing and typing for the agent, and its website rules | `agent.js` in the worker, with `agent-rules.js` |
+| A picture of the page for the agent | `screenshot.js` in the worker |
 | Where the person may go, and the address bar of an agent kept to its sites | `sites.js` |
 | Which tab a link means, which one closes to make room, what is kept of them | `tabs.js` in the worker |
 | The browser inside a chat: its card, the pictures of its tabs, the browser over the conversation | `web/chat/browser/`: `card.js`, `pictures.js`, `stage.js`; `picture.js` makes the pictures in the worker |
@@ -72,10 +73,14 @@ checked like a `hop`:
 - Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
   never used instead. A taken call without a result after two minutes is reported as uncertain.
 - For whom: a signed-in person in their own chat. A visitor only with listed sites. Automations, webhooks, messages between agents and outside agents never use it.
-- Actions: `browser_read` tabs, open, navigate, read, scroll, close, your_turn and `browser_input` click, type, press. A read lists the page as text with
+- Actions: `browser_read` tabs, open, navigate, read, scroll, screenshot, close, your_turn and `browser_input` click, type, press. A read lists the page as text with
   a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`; it says `still_loading` while the page loads something and `changed` when the text became shorter than the offset.
 - Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
   typing, Off for the rest; there are no rows to set them yet. An approval for another browser does not count here.
+
+### A picture of the page
+
+With `browser_read` `screenshot` the agent takes a picture of its tab; what is never shown in one: [browser-page-pictures.md](browser-page-pictures.md).
 
 ### A link to it
 
@@ -179,7 +184,7 @@ the top when it would cover what the agent works on. Without a run there is no b
 - Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read.
 - A robot check is not worked around: the agent is told to give the person the tab (`your_turn`). After "too many requests" it waits 30 seconds.
 
-Not available here: signing in from the vault, screenshots, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
+Not available here: signing in from the vault, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
 
 ## Pointing at something
 

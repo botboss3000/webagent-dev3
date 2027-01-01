@@ -155,8 +155,8 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   there; Chrome comes first.
 
 - **A third browser, in the app itself.** The Browser page ([browser-page.md](../browser-page.md)) runs in the person's
-  own tab. The agent's tools drive it when the Browser setting is `page`. Not built yet: `page` as a choice under Both, its own permission rows, vault sign-ins
-  and screenshots there.
+  own tab. The agent's tools drive it when the Browser setting is `page`. Not built yet: `page` as a choice under Both, its own permission rows and vault sign-ins
+  there.
 
 ## Order
 

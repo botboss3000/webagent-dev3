@@ -3,6 +3,7 @@
 // website rules hold here, at every action and before a page is left; agent-link.js brings the
 // calls and asks the person.
 import { POINTED } from './control.js';
+import { toCover } from './screenshot.js';
 import { isSecret, reasonToAsk, said, siteName, siteProblem } from './agent-rules.js';
 
 const MAX_NODES = 6000;
@@ -43,7 +44,7 @@ const ASKED_MS = 120_000;
 /**
  * The agent in the browser of worker.js, which hands over: `tabs()`, `newTab()`, `closeTab(entry)`,
  * `show(entry)`, `open(entry, url)`, `send(entry, tag, val)`, `answerYes(question)`,
- * `inFlight(entry)`, `robotCheck(tab)`, `view()`, `personAt()`, when the person last pressed or
+ * `photograph(entry, covers)`, `inFlight(entry)`, `robotCheck(tab)`, `view()`, `personAt()`, when the person last pressed or
  * typed, `personProblem(url, entry)`, why they may not open an address in a tab, and `stopped(problem, entry)`, which tells them so.
  * `control` is control.js; `shows(entry, what)`, `pace(entry, ms)` and `watched(entry)` let the person follow what is done (overlay.js).
  */
@@ -490,6 +491,19 @@ export function createAgent(host) {
       return { output: report(entry, { text: text.slice(offset, to), next_offset: to < text.length ? to : null,
         ...(offset && offset >= text.length ? { changed: 'The page has changed and its text is shorter now; read it again without offset.' } : {}),
         ...(host.inFlight(entry) ? { still_loading: 'The page is still loading something; if a part is missing, read it again in a moment.' } : {}) }) };
+    },
+    async screenshot(entry) {
+      free(entry);
+      host.shows(entry, { caption: 'Taking a picture of the page' });
+      const shot = await host.photograph(entry, () => {
+        free(entry);
+        here(entry);
+        return toCover(entry, {
+          allowed: (frame) => frameAllowed(entry, frame),
+          isSecret: ({ role, handle, name }) => entry.secrets.has(idOf(handle)) || (EDITORS.has(role) && secret(entry, handle, name)),
+        });
+      });
+      return { output: report(entry, { ...shot, ...(host.inFlight(entry) ? { still_loading: 'The page was still loading something; if a part is missing, take another picture in a moment.' } : {}) }) };
     },
     async scroll(entry, { dy = 600 }) {
       const { width, height } = host.view();
