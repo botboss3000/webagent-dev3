@@ -35,7 +35,7 @@ killed, nothing is reused and the release compiles and tests itself.
 Early release work (trial; `scheduler.early_release_work`, `off` by default, `on` or `stacked`, read live). `on`: when a check sent with
 `then_release` starts, the broker also runs that release's own compile-and-test step as a separate job, the optimized
 compile on the server and the full suite on the sidekick. The release then finds the finished record through its usual
-evidence checks. Nothing goes live unless the full suite passed and the binaries were compiled on exactly the released
+evidence checks. It counts only when the full suite passed and the binaries were compiled on exactly the released
 inputs; any mismatch means the release compiles and tests itself. A release waits for a running early job on its own
 inputs at most `scheduler.early_release_wait_seconds` (default 300). The job holds no build slot, is cancelled for any
 other release or a broker install, and works on the backup copy of the warm release folder. The release's

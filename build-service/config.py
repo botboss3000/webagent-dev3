@@ -155,7 +155,7 @@ AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"c
 AUDIT_TIMING_SWITCHES=frozenset({"audit_checks","stop_on_send_back"})
 # Fast releases (README "Fast releases"). Config: build-service/scheduler-defaults.json -> fast_lane.
 FAST_LANE_MODES=("off","auto","always")
-FAST_LANE_SWITCHES=frozenset({"audit_first","route_additions"})
+FAST_LANE_SWITCHES=frozenset({"audit_first","route_additions","full_ahead"})
 FAST_LANE_LIMITS={"gate_seconds":(0,3600)}
 # The queue place a failed release keeps for its fix (README "A failed release keeps its place") and the most one build's
 # owner may set for it (README "Settings for one build"). Config: build-service/scheduler-defaults.json.
@@ -336,14 +336,14 @@ def validate(value,newer_keys=()):
  # "remote_tests" is its name before the rename, still accepted so existing installation files load.
  for name in ("sidekick","remote_tests"):
   remote=policy.get(name,{"enabled":False})
-  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts","compile_ahead","page_tests_max","page_test_files","page_tests_wait_seconds"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
+  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts","return_probe_seconds","compile_ahead","page_tests_max","page_test_files","page_tests_wait_seconds"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
   # Compile ahead of the next release on the sidekick (executor.compile_ahead, host._ahead_tick): "off" (default),
   # "observe" (compile ahead and compare, never adopt) or "on" (adopt an identical-key result).
   if remote.get("compile_ahead","off")not in("off","observe","on"):raise ValueError("Invalid broker sidekick policy: compile_ahead")
   if remote["enabled"]and(not re.fullmatch(r"[A-Za-z0-9.-]{1,253}",str(remote.get("host","")))or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}",str(remote.get("user","")))
       or not all(isinstance(remote.get(k),str)and re.fullmatch(r"/etc/webagent/[A-Za-z0-9_./-]+",remote[k])and".."not in remote[k]for k in ("key","known_hosts"))):
    raise ValueError("Broker sidekick policy requires a host, a user and protected key paths under /etc/webagent")
-  for key,low,high in (("pause_seconds",60,86400),("max_failures",1,20),("release_retry_seconds",10,3600),("release_retry_attempts",1,1000),
+  for key,low,high in (("pause_seconds",60,86400),("max_failures",1,20),("release_retry_seconds",10,3600),("release_retry_attempts",1,1000),("return_probe_seconds",0,3600),
       # Page tests there: runs at once, files at once in each (absent: as on this server), wait for a slot while this server is busy.
       ("page_tests_max",1,3),("page_test_files",1,8),("page_tests_wait_seconds",0,900)):
    if key in remote and(type(remote[key])is not int or not low<=remote[key]<=high):raise ValueError("Invalid broker sidekick policy: "+key)

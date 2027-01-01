@@ -554,6 +554,16 @@ class ExecutorTests(unittest.TestCase):
                                        {"host": "nuc"}, {"held": True})
         self.assertEqual(("release", "cancelled"), self.calls[-1])
 
+    def test_another_job_taking_the_sidekick_is_no_fault_of_it(self):
+        def taken(*args):
+            self.worker.preempted["p1"] = "other"
+            raise ValueError("job does not hold the sidekick")
+        self.worker.sidekick_test_half = taken
+        with self.assertRaisesRegex(PermissionError, "pre-empted by job other"):
+            self.run_check()
+        self.assertEqual([("release", "cancelled")], self.calls)  # nothing counted against the sidekick
+        self.assertEqual({}, self.worker.preempted)
+
     def test_only_confirmed_failures_count(self):
         w = self.worker
         w.sidekick_note = lambda job, settings, error, state, step, **extra: step == "suite"

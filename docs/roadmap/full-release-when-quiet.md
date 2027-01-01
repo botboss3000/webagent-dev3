@@ -13,5 +13,6 @@ nothing is queued.
 - It gives way to any release that arrives.
 - It reuses the tests that passed: only the build differs.
 
-Not built: it comes after the trial of the fast releases, which shows whether they stay. Until then the next full release, or
-switching `fast_lane.mode` off, brings the optimised build back.
+Not built, and not needed while fast releases are off: the trials of 2027-01-01 showed too little gain
+(`docs/fast-builds.md`). Build it first if they are ever switched on for good. Until then the next full release brings the
+optimised build back.

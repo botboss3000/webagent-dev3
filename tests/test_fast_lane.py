@@ -60,7 +60,7 @@ class RuleTests(unittest.TestCase):
 class SettingTests(unittest.TestCase):
     def test_every_setting_is_live_checked_and_off_by_default(self):
         reviewed = config.scheduler_defaults()["fast_lane"]
-        self.assertEqual(("off", True, True, 180), tuple(reviewed[key] for key in ("mode", "audit_first", "route_additions", "gate_seconds")))
+        self.assertEqual(("off", True, True, True, 180), tuple(reviewed[key] for key in ("mode", "audit_first", "route_additions", "full_ahead", "gate_seconds")))
         self.assertEqual("live", config.how_applied("fast_lane"))
         uids = {}
         account = lambda name: types.SimpleNamespace(pw_name=name, pw_uid=uids.setdefault(name, 2300 + len(uids)), pw_gid=2300,
@@ -71,7 +71,7 @@ class SettingTests(unittest.TestCase):
             return config.validate(value)["scheduler"]["fast_lane"]
         with patch.object(config.pwd, "getpwnam", side_effect=account):
             self.assertEqual({**reviewed, "mode": "auto", "gate_seconds": 0}, validated(mode="auto", gate_seconds=0))
-            for bad in ({"mode": "yes"}, {"audit_first": 1}, {"other": True}, {"gate_seconds": True}, {"gate_seconds": 3601},
+            for bad in ({"mode": "yes"}, {"audit_first": 1}, {"full_ahead": "yes"}, {"other": True}, {"gate_seconds": True}, {"gate_seconds": 3601},
                         {"always_tests": []}, {"always_tests": "access"}, {"always_tests": ["a b; rm"]}):
                 with self.subTest(bad), self.assertRaisesRegex(ValueError, "fast_lane"):
                     validated(**bad)
@@ -94,8 +94,35 @@ class BrokerTests(unittest.TestCase):
         self.write(item, path, text)
         return item, self.finish(item)
 
+    @patch.dict(host.CONFIG["scheduler"], {"concurrent_ui_preparation": True})
+    def test_a_full_release_may_go_live_before_its_last_tests(self):
+        item, job = self.release("ahead-full")
+        self.assertEqual(("dev", 180), (job["release_mode"], job["tests_ahead"]["gate_seconds"]))
+        self.assertIsNone(self.broker._audit_queue_wait(job))  # its audit runs beside the build, never before it
+        self.settings(mode="late")
+        self.assertEqual("early", self.broker._audit_timing(job))
+        self.assertIn("before its last tests", job["audit_timing"]["why"])
+        job.pop("audit_timing")
+        with patch.dict(job, {"build_settings": {"early_audit": True, "reason": "a slow suite"}}):
+            self.broker._audit_timing(job)
+            self.assertIn("a slow suite", job["audit_timing"]["why"])  # the owner's own reason stays
+        _, kept = self.release("ahead-not", text='fn main(){let _="CREATE TABLE a(b)";}\n')
+        self.assertNotIn("tests_ahead", kept)
+        self.assertIn("database layout", kept["tests_ahead_reason"])
+        for release, key in ((job, "tests_ahead"), (kept, "tests_ahead_reason")):
+            self.assertIn(key, self.broker._view(release))
+
+    def test_one_that_could_not_be_taken_back_waits_for_every_test(self):
+        with patch.dict(host.CONFIG["scheduler"], {"concurrent_ui_preparation": False}):
+            _, job = self.release("ahead-no-return")
+        self.assertNotIn("tests_ahead", job)
+        self.assertIn("taken back", job["tests_ahead_reason"])
+
     def test_off_changes_nothing(self):
+        self.lane(full_ahead=False)
         _, job = self.release("lane-off")
+        self.assertNotIn("tests_ahead", job)
+        self.assertNotIn("tests_ahead_reason", job)
         self.assertEqual(("build_deploy", "dev"), (job["operation"], job["release_mode"]))
         self.assertNotIn("fast_lane", job)
         self.assertNotIn("fast_lane_reason", job)

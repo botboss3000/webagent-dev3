@@ -177,6 +177,7 @@
     "mode": "off",
     "audit_first": true,
     "route_additions": true,
+    "full_ahead": true,
     "gate_seconds": 180,
     "always_tests": [
       "access",

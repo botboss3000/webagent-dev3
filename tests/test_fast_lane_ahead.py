@@ -1,4 +1,4 @@
-"""Fast releases that go live before their last tests (build-service/README.md "Live before the last tests"): what the gate
+"""Releases that go live before their last tests (build-service/README.md "Live before the last tests"): what the gate
 waits for, and that a later failure or a cut-off brings the version before back without its source ever being promoted."""
 import contextlib
 import re
@@ -37,6 +37,9 @@ class WatchTests(unittest.TestCase):
 
     def test_it_is_ready_only_when_everything_it_waits_for_was_seen(self):
         self.assertTrue(self.watch(self.IMPORTANT, *self.PASSED).ready(0))
+        alone = self.watch(self.IMPORTANT)
+        alone.needed = set()  # the other programs' earlier passes still hold: nothing else runs
+        self.assertTrue(alone.ready(0))
         for name, watch in (("time", None), ("core", self.watch(self.IMPORTANT, *self.PASSED, core=False)),
                             ("important", self.watch(*self.PASSED)), ("a program", self.watch(self.IMPORTANT, *self.PASSED[1:])),
                             ("no test ran", self.watch(executor.LANE_MARK + "result: ok. 0 passed; 0 failed", *self.PASSED)),
@@ -130,10 +133,11 @@ class ScriptTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     engine, late_half = speed.EarlyPackagingTests.engine, lane.BuildTests.late_half
 
-    def light(self, package, **options):
+    def ahead(self, package, mode="light", **options):
         returned = threading.Event()
         def prepare(worker, job, seen):
-            worker.sidekick_test_half = self.late_half(worker, seen, returned)
+            if mode == "light":  # a full release's images wait for the linked program, so its test half is the usual one
+                worker.sidekick_test_half = self.late_half(worker, seen, returned)
             inner = worker.engine
             def engine(*args, **kwargs):
                 seen["handle"] = inner(*args, **kwargs)
@@ -141,7 +145,7 @@ class EngineTests(unittest.TestCase):
                 return seen["handle"]
             worker.engine = engine
             seen["worker"], self.seen = worker, seen
-        return self.engine(sidekick=True, extra={"release_mode": "light", "fast_lane": {"ahead": AHEAD}}, prepare=prepare, package=package, **options)
+        return self.engine(sidekick=True, extra={"release_mode": mode, "tests_ahead": AHEAD}, prepare=prepare, package=package, **options)
 
     def test_everything_but_the_tests_is_proven_before_it_goes_ahead(self):
         def ahead(worker, artifacts):
@@ -151,19 +155,22 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(handle.prove())  # once is enough
             self.assertTrue((artifacts / "stable/linker-proof.json").is_file())
             self.assertFalse((self.seen["handle"][0].parent.parent / "verified.json").exists())
-        seen = self.light(ahead)
-        self.assertNotIn("package_error", seen)
-        self.assertNotIn("error", seen)
-        self.assertEqual("passed", seen["job"]["optimized_mode_equivalence"]["status"])
-        self.assertIn("v3/src/main.rs", seen["job"]["linked_stable"]["compiled_inputs"])
-        self.assertEqual(1, [step[0] for step in seen["phases"]].count("compile_release"))
-        self.assertTrue(seen["verified"])
+        for mode in ("light", "dev"):
+            with self.subTest(mode):
+                seen = self.ahead(ahead, mode)
+                self.assertNotIn("package_error", seen)
+                self.assertNotIn("error", seen)
+                self.assertEqual("passed", seen["job"]["optimized_mode_equivalence"]["status"])
+                self.assertIn("v3/src/main.rs", seen["job"]["linked_stable"]["compiled_inputs"])
+                self.assertEqual(1, [step[0] for step in seen["phases"]].count("compile_release"))
+                self.assertTrue(seen["verified"])
 
     def test_a_program_changed_since_stops_it(self):
         def ahead(worker, artifacts):
             (artifacts / "webagent-v3").write_bytes(b"other")
             self.seen["handle"][1].prove()
-        self.assertIn("Compiled artifacts changed", self.light(ahead)["package_error"])
+        for mode in ("light", "dev"):
+            self.assertIn("Compiled artifacts changed", self.ahead(ahead, mode)["package_error"], mode)
 
 
 class ImageTests(unittest.TestCase):
@@ -211,13 +218,15 @@ class ImageTests(unittest.TestCase):
 
 class ReleaseTests(publication.CapturedBackendRestorationTests):
     """Whole releases through the broker: nothing of the base class's own tests runs here."""
+    MODE = "always"
+
     def setUp(self):
         name, self._testMethodName = self._testMethodName, "test_automatic"
         try:
             super().setUp()
         finally:
             self._testMethodName = name
-        fast = patch.dict(host.CONFIG["scheduler"], {"fast_lane": {"mode": "always"}})
+        fast = patch.dict(host.CONFIG["scheduler"], {"fast_lane": {"mode": self.MODE}})
         fast.start()
         self.addCleanup(fast.stop)
         self.ended, self.error, self.watch = threading.Event(), None, executor.SuiteWatch()
@@ -261,7 +270,7 @@ class ReleaseTests(publication.CapturedBackendRestorationTests):
         self.assertEqual(1, len(self.promoted()))
         row = self.broker.jobs[job]
         self.assertNotIn("unconfirmed", row)
-        self.assertLessEqual(row["fast_lane"]["live_at"], row["fast_lane"]["confirmed_at"])
+        self.assertLessEqual(row["tests_ahead"]["live_at"], row["tests_ahead"]["confirmed_at"])
         self.assertEqual("passed", row["rust_tests"]["status"])
         self.assertEqual({}, self.pending)
 
@@ -319,7 +328,7 @@ class ReleaseTests(publication.CapturedBackendRestorationTests):
         job = self.order()
         self.ended.set()
         self.assertEqual("completed", self.wait([job])[0]["status"])
-        self.assertNotIn("live_at", self.broker.jobs[job]["fast_lane"])
+        self.assertNotIn("live_at", self.broker.jobs[job]["tests_ahead"])
 
     def test_one_cut_off_by_a_stopping_broker_is_never_accepted_and_is_taken_back(self):
         job = self.order()
@@ -358,7 +367,7 @@ class ReleaseTests(publication.CapturedBackendRestorationTests):
     def test_an_audit_switched_on_while_it_waits_never_hides_a_later_failure(self):
         for when in ("while it waits", "after the gate"):
             with self.subTest(when):
-                job = {"job_id": "x", "audit_id": "aud-late", "fast_lane": {"ahead": {"gate_seconds": 1}}, "images": {"api": "i"}}
+                job = {"job_id": "x", "audit_id": "aud-late", "tests_ahead": {"gate_seconds": 1}, "images": {"api": "i"}}
                 broker = self.broker
                 done = threading.Event()
                 def settle():
@@ -366,7 +375,7 @@ class ReleaseTests(publication.CapturedBackendRestorationTests):
                     raise RuntimeError("test later::x ... FAILED")
                 self.pending["x"] = types.SimpleNamespace(settle=settle, done=lambda: False, watch=self.watch)
                 self.switch_audit_on(self.order_row(job), {"decision": "hold", "reason": "waiting"})
-                with patch.object(broker, "_save"), patch.object(broker, "_park_job") as park, self.assertRaisesRegex(RuntimeError, "later::x"):
+                with patch.object(broker, "_save"), patch.object(broker, "_batch_lease"), patch.object(broker, "_park_job") as park, self.assertRaisesRegex(RuntimeError, "later::x"):
                     if when == "while it waits":
                         job.pop("audit_id")
                         def turned_on(seconds):
@@ -434,14 +443,40 @@ class ReleaseTests(publication.CapturedBackendRestorationTests):
         self.ended.set()
         job = self.order()
         self.wait([job])
-        ahead = self.broker.jobs[job]["fast_lane"]["ahead"]
+        ahead = self.broker.jobs[job]["tests_ahead"]
         self.assertEqual(180, ahead["gate_seconds"])
         self.assertIn("sign_in", ahead["always_tests"])
+
+    def test_the_gate_waits_for_an_audit_still_running_without_waiting_for_every_test(self):
+        job = {"job_id": "x", "audit_id": "aud-late", "tests_ahead": {"gate_seconds": 1}, "log": ""}
+        self.pending["x"] = types.SimpleNamespace(settle=Mock(side_effect=AssertionError("waited for every test")), done=lambda: False, watch=self.watch)
+        answers = iter(["hold", "hold"])
+        self.switch_audit_on(self.order_row(job), {"decision": "hold", "reason": "waiting"})
+        with patch.object(self.broker, "_save"), patch.object(self.broker, "_batch_lease"), patch.object(
+                self.broker, "_audit_gate", lambda identity: {"decision": next(answers, "pass")}):
+            self.broker._tests_gate(job)
+        self.assertIn("x", self.pending)
+        self.pending.clear()
+        self.broker.jobs.pop("x")
 
 
 for _name in dir(publication.CapturedBackendRestorationTests):
     if _name.startswith("test_") and _name not in vars(ReleaseTests):
         setattr(ReleaseTests, _name, None)
+
+
+class FullReleaseTests(ReleaseTests):
+    """The same for a release built optimised, with the fast releases off."""
+    MODE = "off"
+
+    def test_it_is_an_ordinary_build(self):
+        self.ended.set()
+        job = self.order()
+        self.wait([job])
+        row = self.broker.jobs[job]
+        self.assertEqual("dev", row["release_mode"])
+        self.assertNotIn("fast_lane", row)
+        self.assertEqual(180, row["tests_ahead"]["gate_seconds"])
 
 
 if __name__ == "__main__":

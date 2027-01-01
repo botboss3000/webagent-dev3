@@ -144,9 +144,9 @@ def retry_first_tests(job):
     names=(job.get("retry_failed_first")or{}).get("rust")or[]
     return [name for name in names if isinstance(name,str)and re.fullmatch(r"[A-Za-z0-9_:]{1,200}",name)][:20]
 def always_tests(job):
-    """Parts of the test names a fast release runs first and never goes live without (job["fast_lane"]["ahead"], set by
-    the broker); none for any release that waits for the whole suite."""
-    return list(((job.get("fast_lane")or{}).get("ahead")or{}).get("always_tests")or[])
+    """Parts of the test names a release that goes live before its last tests runs first and never goes live without
+    (job["tests_ahead"], set by the broker); none for any release that waits for the whole suite."""
+    return list((job.get("tests_ahead")or{}).get("always_tests")or[])
 class SuiteWatch:
     """What a running suite has shown so far, read from its output (README "Live before the last tests"). Anything not
     seen counts as not passed, so a run nobody could follow never lets a release go ahead of it."""
@@ -168,7 +168,7 @@ class SuiteWatch:
         return not self.failed and not self.ended
     def ready(self,seconds):
         """No failure, the important tests and every other test program passed, and the suite ran this long."""
-        return bool(self.possible()and self.important and self.core and self.needed and self.needed<=self.passed
+        return bool(self.possible()and self.important and self.core and self.needed is not None and self.needed<=self.passed
             and self.started is not None and time.monotonic()-self.started>=seconds)
 def fetch_allowed(job):
     """A check whose caller may run the locked download step (the local operator, enforced resources: the broker sets
@@ -687,6 +687,10 @@ def create_reason(error):
     if "already in use" in text or "conflict" in text:return "name in use"
     return "docker create failed"
 
+# After a lost connection: seconds between two questions whether the sidekick answers again (scheduler.sidekick
+# return_probe_seconds), and how long after its return another job may still report that same loss.
+SIDEKICK_RETURN_PROBE_SECONDS=15
+SIDEKICK_SAME_LOSS_SECONDS=120
 class SidekickDeclined(ValueError):
     """The sidekick is busy or switched off; the job tests here without counting a failure."""
 
@@ -716,6 +720,7 @@ class Executor:
     def __init__(self,runner,resources,config):
         """Bind fixed build recipes to the broker resource controller and reviewed installation."""
         self.runner=runner;self.resources=resources;self.config=config
+        self.sidekick_returning,self.sidekick_return_lock=None,threading.Lock()  # sidekick_watch_return
         self.preempted={}  # check job id -> the release that pre-empted its sidekick hold
     def compiler_recipe(self):
         """Bind every object/output certificate to the actual immutable linker image."""
@@ -1298,6 +1303,7 @@ class Executor:
         if state.get("enabled")is False:
             job["sidekick"]={"decision":"switched_off","reason":state.get("reason","")[:300]};return None
         if state.get("paused_until",0)>time.time():
+            self.sidekick_watch_return(value,state)
             job["sidekick"]={"decision":"paused","until":state["paused_until"],"reason":state.get("last_error","")[:300]};return None
         return value
     def sidekick_ui(self,job,arguments,timeout):
@@ -1360,8 +1366,9 @@ class Executor:
             # A silent run says nothing about either: it runs here, as before.
             if isinstance(error,TimeoutError)and getattr(error,"progressing",False):raise
             if self.sidekick_infrastructure(error):
-                until=time.time()+int(settings.get("pause_seconds",1800))
-                try:self.sidekick_update_state(lambda live:live.update(ui_paused_until=until,ui_last_error=str(error)[-300:]))
+                until=time.time()+int(settings.get("pause_seconds",1800));lost=self.sidekick_lost(error)
+                try:self.sidekick_watch_return(settings,self.sidekick_update_state(lambda live:live.update(ui_paused_until=until,ui_last_error=str(error)[-300:],
+                    ui_lost=lost and not self.sidekick_lost_again(live,settings))))
                 except OSError:pass
             return None
         finally:
@@ -1494,17 +1501,59 @@ class Executor:
         return isinstance(error,RuntimeError)and getattr(error,"exit_code",None)in {2,3,124,255}
     def sidekick_outcome(self,settings,error=None):
         """Infrastructure failures pause the sidekick for pause_seconds, then switch it off after max_failures in a
-        row; a job it completed clears the count. Declines and real compile or test failures change nothing."""
+        row; a job it completed clears the count. Declines and real compile or test failures change nothing. After a lost
+        connection the pause ends as soon as the sidekick answers again (sidekick_watch_return), once per pause_seconds;
+        a further loss within that time counts as the same one, so a shaky link is not switched off sooner than before."""
         if error is not None and not self.sidekick_infrastructure(error):return
         pause=int(settings.get("pause_seconds",1800));limit=int(settings.get("max_failures",3))
         def change(value):
-            if error is None:value.update(failures=0,paused_until=0);return
-            now=time.time();value.update(failures=value.get("failures",0)+1,last_error=str(error)[:300],last_failure_at=now,paused_until=now+pause)
+            if error is None:value.update(failures=0,paused_until=0,lost=False);return
+            now=time.time();again=self.sidekick_lost_again(value,settings);lost=self.sidekick_lost(error)
+            same=lost and now-value.get("returned_at",0)<pause and now-value.get("counted_at",0)<pause
+            value.update(failures=value.get("failures",0)+(not same),last_error=str(error)[:300],last_failure_at=now,paused_until=now+pause,lost=lost and not again)
+            if not same:value["counted_at"]=now
             if value["failures"]>=limit:
                 value.update(enabled=False,changed_by="broker",changed_at=now,
                     reason="switched off automatically after %d failures in a row: %s"%(value["failures"],str(error)[:200]))
-        try:self.sidekick_update_state(change)
+        try:self.sidekick_watch_return(settings,self.sidekick_update_state(change))
         except OSError:pass
+    @staticmethod
+    def sidekick_lost(error):
+        """Whether the connection itself failed, so an answer shows the sidekick is well again: ssh's own exit code, or a
+        control call that got no reply in its time. Running out of time in a build or test step is not one."""
+        return getattr(error,"exit_code",None)==255 or isinstance(error,ConnectionError)or getattr(error,"sidekick_silent",False)is True
+    @staticmethod
+    def sidekick_lost_again(state,settings):
+        """Whether a pause already ended early within pause_seconds: then the next one runs its full time. Jobs that
+        report the same loss a little later (SIDEKICK_SAME_LOSS_SECONDS) do not make it a second one."""
+        return SIDEKICK_SAME_LOSS_SECONDS<time.time()-state.get("returned_at",0)<int(settings.get("pause_seconds",1800))
+    def sidekick_watch_return(self,settings,state):
+        """After a lost connection, ask the sidekick every return_probe_seconds (0: never) until it answers, and end the pause
+        then instead of after pause_seconds. One background thread; a job that finds the pause starts it again after a
+        broker restart."""
+        every=settings.get("return_probe_seconds",SIDEKICK_RETURN_PROBE_SECONDS)
+        waiting=lambda value:value.get("enabled")is not False and(value.get("lost")is True and value.get("paused_until",0)>time.time()
+            or value.get("ui_lost")is True and value.get("ui_paused_until",0)>time.time())
+        if not every or not waiting(state):return
+        with self.sidekick_return_lock:
+            if self.sidekick_returning is not None and self.sidekick_returning.is_alive():return
+            self.sidekick_returning=threading.Thread(target=self._sidekick_await_return,args=(settings,every,waiting),name="sidekick-return",daemon=True)
+            self.sidekick_returning.start()
+    def _sidekick_await_return(self,settings,every,waiting):
+        argv=self.sidekick_argv(settings,"status")
+        while True:
+            time.sleep(every)
+            if not waiting(self.sidekick_state()):return
+            try:reply=subprocess.run(argv,capture_output=True,timeout=20);answered=reply.returncode==0 and isinstance(json.loads(reply.stdout),dict)
+            except (OSError,ValueError,subprocess.SubprocessError):answered=False
+            if not answered:continue
+            def change(value):
+                if value.get("lost")is True:value.update(paused_until=0)
+                if value.get("ui_lost")is True:value.update(ui_paused_until=0)
+                value.update(lost=False,ui_lost=False,returned_at=time.time())
+            try:self.sidekick_update_state(change)
+            except OSError:continue
+            return
     @staticmethod
     def sidekick_argv(settings,*words):
         """SSH to the sidekick's forced command with the broker's own key and pinned host key; no shell is reachable."""
@@ -1516,6 +1565,7 @@ class Executor:
         names the verb, the exit code and the end of the error output (ssh's or the sidekick's own message)."""
         with tempfile.TemporaryFile()as errors:
             try:return self.runner.command(self.sidekick_argv(settings,*words),stdin=stdin,timeout=timeout,output_file=output_file,private_raw=output_file is None,errors_file=errors)
+            except TimeoutError as error:error.sidekick_silent=True;raise
             except RuntimeError as error:
                 errors.seek(0,os.SEEK_END);errors.seek(max(0,errors.tell()-4000))
                 detail=" ".join(_masking.mask_credentials(errors.read().decode("utf-8","replace")).split())[-300:]
@@ -1631,7 +1681,7 @@ class Executor:
         return bool(step)and step.startswith("tests/")and step.removeprefix("tests/").rsplit("-",1)[0]in SUITE_LANE_STEMS
     @staticmethod
     def gate_steps(steps):
-        """What a fast release waits for besides the important tests: every program but the lane's, not the doctests."""
+        """What a release ahead of its tests waits for besides the important tests: every program but the lane's, not the doctests."""
         return {step for step in steps if step!="doctests"and not Executor.lane_step(step)}
     @staticmethod
     def trace_env(step):
@@ -3304,6 +3354,8 @@ class Executor:
                                 "engine:rust1.90:check:live-context-v1",sidekick=remote)
             except (PermissionError,SidekickDeclined,PrecheckInconclusive):raise
             except Exception as error:
+                # Another job took the sidekick: no fault of the sidekick, and no verdict on the source.
+                if self.preempted.get(job["job_id"]):raise PermissionError("pre-empted by job "+self.preempted[job["job_id"]])from error
                 step="suite"if state.get("selection")else"compile"
                 final=self.sidekick_note(job,settings,error,state,step,failed_step=step)
                 if final:
@@ -3316,6 +3368,7 @@ class Executor:
             self.sidekick_outcome(settings);result="passed"
             return log
         finally:
+            self.preempted.pop(job["job_id"],None)
             self.sidekick_release(settings,job,result)
 
     def merge_precheck_here(self,job,blob,extract):
@@ -5209,8 +5262,8 @@ class Executor:
         return digest.hexdigest()
 
     def test_selection(self,job,blob,application,output,manifest,run_all=False):
-        """The suite command: doctests, then each package's test executables from its directory as
-        `cargo test` runs them, skipping any whose pass key already passed (run_all: none are skipped).
+        """The suite command (order: suite_script): the doctests and each package's test executables from its directory
+        as `cargo test` runs them, skipping any whose pass key already passed (run_all: none are skipped).
         Without the Cargo metadata to place an executable, the whole workspace suite runs as before."""
         threads="--test-threads="+str(self.tuning("test_threads",TEST_THREADS))
         full={"argv":["cargo","test","--workspace","--locked","--offline","--",threads],"skipped":[],"run":[]}
@@ -5238,7 +5291,7 @@ class Executor:
     def suite_script(run,skipped,threads,first=(),always=()):
         """The suite: doctests, then each test executable. first (a retry of a failed release, retry_first_tests):
         before anything else, run those tests alone in the executable that lists them, so a retry still broken
-        fails within seconds; the full suite then runs exactly as without them. always (a fast release, always_tests):
+        fails within seconds; the full suite then runs exactly as without them. always (a release ahead of its tests, always_tests):
         the top-level program runs the tests with these parts in their names first, then all its others, and the doctests
         follow the other programs: compiling them takes longer than those, and the release need not wait for them."""
         export='export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
@@ -5910,7 +5963,7 @@ exit 0
                 if not(compiled and early_wanted):
                     shutil.rmtree(linked_source,ignore_errors=True)
                     shutil.rmtree(release_cargo,ignore_errors=True)
-        watch=SuiteWatch()if light_release and defer_tests and always_tests(job)else None
+        watch=SuiteWatch()if defer_tests and always_tests(job)else None
         state={"target_ready":target_ready,**({"watch":watch}if watch is not None else{})};test_failure=None;core_log,core_error="",None;suite_output="";selection=None
         side_threads=self.tuning("suite_side_threads",SUITE_SIDE_THREADS)
         def note_fallback(error):
@@ -6144,7 +6197,8 @@ exit 0
                 early=(artifacts,dependencies,text,self.artifact_hashes(artifacts,tests=False))
         def prove():
             """Whether the release may go live ahead of its last tests: everything but them is proven."""
-            if not linked_ready():return False
+            if early is None or not linked_ready():return False
+            if late is None and self.artifact_hashes(early[0],tests=not light_release)!=early[3]:raise ValueError("Compiled artifacts changed while the tests ran")
             late_proofs();return True
         def finish():
             """(artifacts, dependencies, hashes) once the suite ended: the early finish checked again, or the usual order."""

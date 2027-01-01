@@ -521,7 +521,7 @@ compare stage times. The build-speed keys:
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. A change keeps every recorded pass (until 12-30 it voided them all); memory above 1 is measured as its own profile. |
 | `queue_pause_minutes` | 60 | 1–1440 | How long `buildctl maintenance pause` lasts without `--minutes` ("Pausing the queue"). Live. |
-| `fast_lane` | see right | | Releases that build the app's own code without optimisation ("Fast releases"): `mode` (`off`, `auto` or `always`; off), `audit_first` (true: such a release waits for its audit before it takes a build slot), `route_additions` (true: one that only adds lines to the central route table may be fast), `gate_seconds` (180, 0–3600: how long its tests run at least before it may go live; 0 waits for all of them) and `always_tests` (1 to 40 parts of test names that always pass first) ("Live before the last tests"). Live. |
+| `fast_lane` | see right | | When a release may go live before its last tests ("Live before the last tests"), and releases that build the app's own code without optimisation ("Fast releases"): `full_ahead` (true: an ordinary optimised release may go live before its last tests; false: only a fast one), `mode` (`off`, `auto` or `always`; off), `audit_first` (true: such a release waits for its audit before it takes a build slot), `route_additions` (true: one that only adds lines to the central route table may be fast), `gate_seconds` (180, 0–3600: how long the tests run at least before a release may go live; 0: every release waits for all of them) and `always_tests` (1 to 40 parts of test names that always pass first). Live. |
 | `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `auditor_restarts` (2, 0–20: how often an auditor that gave no verdict may be started again), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 | `lesson_hints` | see right | | Build lessons in one reply ("Build lessons"): `edit` (10) at an edit, `failure` (5) after a failure, each 0–60, together under `reply_bytes` (4000, 500–20000). Live. |
 | `lesson_pruning` | see right | | When a build lesson is retired by itself ([docs/build-lessons.md](../docs/build-lessons.md) "Pruning"): `enabled` (true), `min_answers` (10, 3–200), `not_needed_percent` (80, 50–100), `wrong_sessions` (2, 1–20). Live. |
@@ -1512,24 +1512,32 @@ build its own code without optimisation. `auto` does so only while the broker is
   `docs/roadmap/full-release-when-quiet.md`):
   the next full release does, or `buildctl rebuild --mode stable --request-id ID`.
 
+What it was built for, its trials and why it is off: `docs/fast-builds.md`.
+
 Tests: `tests/test_fast_lane.py`.
 
 ### Live before the last tests
 
-A fast release goes live while its tests are still running, and keeps its place only if all of them pass. It is one run of
-the suite, the one a full release has; nothing is tested less or a second time.
+A release may go live while its last tests are still running, and keeps its place only if all of them pass. It is one run
+of the suite, the usual one; nothing is tested less or a second time. `fast_lane.full_ahead` (on) allows it for ordinary
+optimised releases, `gate_seconds` 0 stops it for every release, and a fast release always may.
+
+Which ones: `finish` decides once (`_fast_lane_mark`) with the rules of "Full route all the same" above, and the job gets
+`tests_ahead` or, when it has to wait for every test, `tests_ahead_reason`. A checkout rebuild, a stable release and a merged
+build always wait, and so does every release while `concurrent_ui_preparation` is off, as it could not be taken back. Its audit starts
+early, beside the tests ("When the audit runs"); only a fast release waits for it before it builds.
 
 1. The suite starts with the tests of the top-level program whose names contain a part in `always_tests` (sign-in, access,
    data safety), beside all other test programs; that program's other tests follow, and the doctests come after the other
    programs (they took about 130 s of a 410 s wait when they came first). It reports results and failures while it
    runs (`LANE_MARK` lines), and `SuiteWatch` follows them.
 2. Images, page tests and the preparation of the deployment go on meanwhile (`Runner.build`, `tests_pending`), once the
-   comparison with the linked program and the linker proof passed (`prove` in `_engine`).
+   comparison with the linked program and the linker proof passed and the built files are unchanged (`prove` in `_engine`).
 3. **The gate** (`_tests_gate`), before the publication lock and again just before the new containers are made: the
    `always_tests`, every other test program and the core-features check passed, the suite ran `gate_seconds`, and no test
    failed. It does not wait for the doctests and the rest of the top-level program. After a failure, or when the run
-   cannot be followed (kept test programs, a sidekick that dropped out, one suite lane) or the audit has not decided, the
-   release waits for every test, as a full one does.
+   cannot be followed (kept test programs, a sidekick that dropped out, one suite lane), the release waits for every test.
+   An audit that has not decided is waited for at the same gate, until every test has passed; then the release parks as usual.
 4. Live and healthy, it is `confirming_tests` with `unconfirmed` set. Its source is promoted, committed and the base of
    other releases only after every test passed (`_confirm_tests`).
 5. **A failure takes it back**: a failed test, any other failed step or a stop while `unconfirmed` lets agent runs finish and
@@ -1539,8 +1547,8 @@ the suite, the one a full release has; nothing is tested less or a second time.
    meanwhile), the live version's agent loop starts again and the operator settles it once with the named `recover` request.
 6. An audit switched on after the gate parks the release only once every test has passed (`_audit_deploy_allowed`).
 
-A merged build always waits for every test, as one failure would take all its members back. `fast_lane` on the job keeps
-`live_at` and `confirmed_at`.
+A merged build always waits for every test, as one failure would take all its members back. `tests_ahead` on the job keeps
+`live_at`, `tests_passed_at_live` and `confirmed_at`.
 
 Tests: `tests/test_fast_lane_ahead.py`.
 
@@ -2127,8 +2135,12 @@ A release already running keeps its choice; switching off cancels nothing.
 
 **Failures.** A connection, timeout, transfer, disk or integrity problem pauses the sidekick
 for `pause_seconds`; after `max_failures` in a row it switches itself off with the reason
-(`status` shows it; `on` clears it). Busy or switched-off declines and real compile or
-test failures change nothing. The job's `sidekick` record has the decision and reason (for a test
+(`status` shows it; `on` clears it). Busy or switched-off declines, real compile or
+test failures and another job taking the sidekick change nothing. **After a lost connection** (ssh's exit code 255, or a control
+call without an answer) the broker asks every `return_probe_seconds` (15, 0-3600; 0 never) whether the sidekick answers again and
+ends the pause as soon as it does (`sidekick_watch_return`; page tests' own pause too). That happens once per `pause_seconds`: a
+further loss within that time counts as the same failure, and its pause runs in full, so a shaky connection does
+not cost every job its test run and is not switched off sooner. The job's `sidekick` record has the decision and reason (for a test
 failure, the failing test names and first panic line, and `failing_tests`, plus `panic_excerpt`: up to 2 KB from each panic line on, 8 KB in all, from the already
 scrubbed log; and `container_pids`: the test container's cgroup `pids.events` max count (forks refused at
 `--pids-limit`) and `pids.peak`, read while it ran, when the sidekick could read them).
@@ -2230,7 +2242,7 @@ at once, 1–3, default 1), `page_test_files` (files at once in each, 1–8, def
 (0–900, default 120: how long a run waits for a taken slot, only while this server works on another job; else it runs
 here at once). A clean pass counts. After failing tests the files that passed there count too (each with its own trace)
 and only the rest run here, so the sidekick never fails a page test. After a taken slot, low disk or any fault the whole run is
-done here, except when the tests were still making progress at their time limit: that is a time-out and isn't run again. A fault pauses only its page tests, for `pause_seconds` (`ui_paused_until` and `ui_last_error` in `buildctl
+done here, except when the tests were still making progress at their time limit: that is a time-out and isn't run again. A fault pauses only its page tests, for `pause_seconds` or until it answers again ("After a lost connection"; `ui_paused_until` and `ui_last_error` in `buildctl
 sidekick status`; `ui-on` clears the pause). The job's `ui_test_usage` says where each run went and why one came back,
 with the files whose tests failed there (`failed_files`).
 
@@ -2379,7 +2391,8 @@ fail, but no build time; late is the other way round.
   core-features check and the optimized compile may still be running then. A queued release starts its auditor while it
   waits when its change already compiled: a compile or test check is its evidence, or an earlier job of the task
   compiled the same inputs (`_audit_start_proven`). A failed test build never starts one.
-- **A fast release** that waits for its audit before it builds ("Fast releases") always starts it early.
+- **A fast release** that waits for its audit before it builds ("Fast releases") always starts it early, and so does any
+  release that may go live before its last tests: late would make it wait for them.
 - **`mode`** `auto` picks early while the broker is backed up: `busy_waiting_jobs` queued jobs need the build slot or a
   Rust check place, or one of them has waited `busy_wait_minutes` (`audit_load`, `audit_busy` in `scheduler.py`; a job
   that waits only for its audit does not count). It goes back to late once neither was true for `calm_minutes`. `early`
@@ -3981,7 +3994,7 @@ of the same inputs reports those as `reused`. A cancelled or revoked check keeps
 
 An unfiltered `check=test` runs only the test programs its change can affect (`scheduler.check_reactions.affected_tests`,
 default `true`, live; `false` runs the full suite). A release, a merged build and the ahead-of-time checks always run
-the full suite, so nothing goes live untested. The whole workspace's test build, the documentation tests and the
+the full suite, so nothing is released for good untested. The whole workspace's test build, the documentation tests and the
 core-features and live compile checks still run in the check. How the packages are found (`Executor.affected_packages`, from Cargo's
 own metadata and the captured source):
 
@@ -4797,7 +4810,7 @@ no health test and refuse `--release-when-live`.
 
 Why it is off and what was measured: `docs/switched-off-build-features.md`, "Early release work beside a check".
 
-**Safety rule.** Nothing goes live unless the full Rust suite passed, and the binaries were compiled, on exactly the
+**Safety rule.** Early work counts only when the full Rust suite passed, and the binaries were compiled, on exactly the
 inputs being released: same source digest, dependencies, compiler recipe, feature set and sidekick program. Any
 mismatch or doubt means the release compiles and tests itself as it always does. Early work never changes what a
 release requires, only where the evidence comes from.

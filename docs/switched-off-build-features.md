@@ -13,7 +13,7 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 
 | Feature | Setting | Default | Verdict |
 |---|---|---|---|
-| [Fast releases](#fast-releases) | `fast_lane.mode` | `off` | New, trial not started |
+| [Fast releases](#fast-releases) | `fast_lane.mode` | `off` | Three trials: little faster, slower pages |
 | [Early release work beside a check](#early-release-work-beside-a-check) | `early_release_work: on` | `off` | Slower in its one trial |
 | [Early release work for the next release](#early-release-work-for-the-next-release) | `early_release_work: stacked` | `off` | Missed the pass bar twice |
 | [Merge wait](#merge-wait) | `merge_wait_seconds` | `0` | Never tried |
@@ -32,20 +32,17 @@ All settings are under `scheduler` unless a file is named.
 
 ## Fast releases
 
-`scheduler.fast_lane.mode` is `off`. Meant to bring a development release from order to live in under 5 minutes: the app's
-own code is built without optimisation, its images start before the tests end, and the release waits for its audit before it
-takes a build slot. It goes live once the most important tests and most others passed; the rest finish while it is live, and
-a failure brings the version before back. How it works: `build-service/README.md` "Fast releases".
+| | |
+|---|---|
+| Setting | `scheduler.fast_lane.mode`, default `off`; `auto` and `always` switch it on |
+| Intent | A development release live in under 5 minutes, by building the app's own code without optimisation |
+| Measured | Four releases on 2027-01-01, start to live: 554 s, about 21 min, 707 s and 19.7 min. Optimised releases the same day with the sidekick: median 829 s |
+| Why it fell short | The top-level program compiles on one thread for most of its time, whatever the optimisation: 165-230 s quick, 181-289 s optimised |
+| Cost when on | Pages answer up to twice as slowly until the next full release |
+| Worth another trial if | The top-level program is much smaller |
+| Waits for a user decision | No. The user decided on 2027-01-01: stays installed, switched off |
 
-- **Measured 2026-12-31** (server, warm folder, one changed line): such a build took 98 s, and 141 s when 49 packages also had to be
-  built. The optimised build of the 23 releases before had a median of 359 s, often with more changed packages.
-- **Audits, 4 days to 2027-01-01**: a median of 2.8 minutes from the auditor's start to its verdict, 7.7 minutes at the 90th percentile.
-- **One whole fast release**, 2027-01-01 (job `9622d3bc`, cold folder, every test before going live): 554 s from start to live.
-  The compile took 251 s, the images 85 s and the tests 313 s.
-- **The app until the next full build**, same day: the conversation list answered in 543-607 ms against 322-349 ms, a single
-  conversation in 65-103 ms against 43-61 ms; other pages changed less.
-- **Not measured**: a release that goes live before its last tests (`gate_seconds`), and how often such a one is taken back.
-- **Another trial needs**: those, from a few ordinary releases with `mode` set to `always`.
+All numbers, the gaps and what was built instead: `docs/fast-builds.md`.
 
 ## Early release work beside a check
 

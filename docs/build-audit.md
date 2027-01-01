@@ -123,6 +123,8 @@ fixed release compiles from the warm folder a finished compile left.
   verdict while the change is the same; an edit ends an auditor that has not decided.
 - **A fast release** (`scheduler.fast_lane`, off by default) is audited before it builds: it waits in the queue without a
   build slot while other releases pass it (`build-service/README.md` "Fast releases").
+- **A release that may go live before its last tests** (`build-service/README.md` "Live before the last tests") starts its
+  auditor early whatever the mode says, so the verdict comes while the tests run. It never goes live without one.
 - **Releases waiting together** in the queue may share one merged build, which takes only passed ones, so theirs
   start there (`_audit_start_for_merge`).
 - **Page and ability releases** start theirs at finish: their tests run under the publication lock, where waiting for an

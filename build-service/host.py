@@ -5178,7 +5178,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         return image, log
 
     def tests_pending(self):
-        """Fast releases whose images exist while their tests still run, by job id: settle, done, watch and built."""
+        """Releases whose images exist while their tests still run, by job id: settle, done, watch and built."""
         return self.__dict__.setdefault("_tests_pending",{})
 
     def browser_pending(self):
@@ -11471,7 +11471,7 @@ class Broker:
                     view["phase_history"] = job.get("phase_history", [])[-32:]
                     if job.get("audit_timing"):
                         view["audit_timing"] = dict(job["audit_timing"])
-                    view.update({key: job[key] for key in ("fast_lane", "fast_lane_reason") if job.get(key)})
+                    view.update({key: job[key] for key in ("fast_lane", "fast_lane_reason", "tests_ahead", "tests_ahead_reason") if job.get(key)})
                     view.update({key: dict(job[key]) for key in self.BUILD_VIEW if job.get(key)})
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
@@ -12888,7 +12888,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "unconfirmed", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "outside_names", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "more_time", "affected_tests", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "release_mode", "fast_lane", "fast_lane_reason", "tests_ahead", "tests_ahead_reason", "unconfirmed", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "ui_test_usage", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "outside_names", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit", "late_audit_asked", "check_group", "check_group_history", "check_group_members") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -13759,8 +13759,7 @@ class Broker:
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
                  # A merged build waits for every test: a failure after it went live would take all its members back.
-                 **({"release_mode": head["release_mode"], "fast_lane": {k: v for k, v in head["fast_lane"].items() if k != "ahead"}}
-                    if head.get("fast_lane") else {}),
+                 **({"release_mode": head["release_mode"], "fast_lane": dict(head["fast_lane"])} if head.get("fast_lane") else {}),
                  **({"merge_precheck": precheck} if precheck else {}),
                  "merge_route": next((route for route in ("unchecked", "compile")
                                       if any(scheduler_module.merge_route(m) == route for m in members)), "test")}
@@ -15485,7 +15484,7 @@ class Broker:
             except Exception as error:live={"reachable":False,"error":str(error)[:200]}
         return {"configured":settings.get("enabled")is True,"host":settings.get("host"),"enabled":state.get("enabled")is not False,"checks":state.get("checks")is True,"checks_tasks":state.get("checks_tasks")or[],
             "ui":state.get("ui")is True,"ui_paused_until":state.get("ui_paused_until",0)if state.get("ui_paused_until",0)>time.time()else 0,"ui_last_error":state.get("ui_last_error",""),
-            "paused_until":state.get("paused_until",0)if state.get("paused_until",0)>time.time()else 0,"failures":state.get("failures",0),
+            "paused_until":state.get("paused_until",0)if state.get("paused_until",0)>time.time()else 0,"failures":state.get("failures",0),"returned_at":state.get("returned_at"),
             "reason":state.get("reason",""),"last_error":state.get("last_error",""),"changed_by":state.get("changed_by"),"changed_at":state.get("changed_at"),"sidekick":live}
 
     @staticmethod
@@ -18799,7 +18798,8 @@ class Broker:
                  "user_id":trusted["user_id"],"workspace":workspace,"task_id":item["task_id"],"operation":"build_deploy",
                  "isolated":True,"status":"preparing_retry","phase":"retry_prepared","created_at":time.time(),
                  "retry_of":prior["job_id"],"retry_preparation":preparation,
-                 **({"release_mode":prior["release_mode"],"fast_lane":{k:v for k,v in prior["fast_lane"].items()if k in("why","audit_first","at","ahead")}}if prior.get("fast_lane")else{}),
+                 **({"release_mode":prior["release_mode"],"fast_lane":{k:v for k,v in prior["fast_lane"].items()if k in("why","audit_first","at")}}if prior.get("fast_lane")else{}),
+                 **({"tests_ahead":{k:v for k,v in prior["tests_ahead"].items()if k in("gate_seconds","always_tests")}}if prior.get("tests_ahead")else{}),
                  "inputs_sha256":prior["inputs_sha256"],"base_inputs_sha256":prior["base_inputs_sha256"],
                  "changed_paths":prior["changed_paths"],"release_root":prior["release_root"],
                  "publication_policy_version":prior.get("publication_policy_version",0),
@@ -21985,6 +21985,8 @@ class Broker:
                         when, why = "early", "it may become a fast release, which waits for its audit before it builds"
                 elif (job.get("fast_lane") or {}).get("audit_first"):
                     when, why = "early", "a fast release waits for its audit before it builds"
+                elif job.get("tests_ahead") and when != "early":
+                    when, why = "early", "it may go live before its last tests, so its audit runs beside them"
                 job["audit_timing"] = {"when": when, "why": why, "at": time.time()}
                 self._save(job)
             return job["audit_timing"]["when"]
@@ -22013,13 +22015,15 @@ class Broker:
         return files if tier == "high" else []
 
     def _fast_lane_mark(self, job, paths, base_blob, task_blob):
-        """Decide once, when a release is ordered, whether it is fast (README "Fast releases"): job["fast_lane"] says so
-        and release_mode light builds it. A release that stays full keeps the reason in fast_lane_reason."""
+        """Decide once, when a release is ordered, whether it is fast (README "Fast releases": job["fast_lane"], and
+        release_mode light builds it) and whether it may go live before its last tests (job["tests_ahead"]). One that may
+        not keeps the reason in fast_lane_reason or tests_ahead_reason."""
         settings = policy_group("fast_lane")
         if job.get("operation") != "build_deploy" or job.get("release_mode", "dev") != "dev" or job.get("rebuild"):
             return
         on = self._fast_lane_on(settings)
-        if on is None:
+        ahead = bool(settings["gate_seconds"] and (on or settings["full_ahead"]))
+        if on is None and not ahead:
             return
         why = scheduler_module.fast_lane_paths(paths, self._fast_lane_risky(paths), settings["route_additions"])
         if why is None:
@@ -22027,10 +22031,15 @@ class Broker:
             why = next((found for path in paths if (found := scheduler_module.fast_lane_change(
                 path, before.get(path, (0, None))[1], after.get(path, (0, None))[1]))), None)
         if why is not None:
-            job["fast_lane_reason"] = "full release: " + why
+            job.update({"fast_lane_reason": "full release: " + why} if on else {"tests_ahead_reason": "waits for every test: " + why})
             return
-        ahead = {"ahead": {key: settings[key] for key in ("gate_seconds", "always_tests")}} if settings["gate_seconds"] else {}
-        job.update(release_mode="light", fast_lane={"why": on, "audit_first": settings["audit_first"], "at": time.time(), **ahead})
+        if on:
+            job.update(release_mode="light", fast_lane={"why": on, "audit_first": settings["audit_first"], "at": time.time()})
+        if ahead and job.get("publication_policy_version") != 1:
+            # Only such a release can be taken back by itself (_run, restore_captured_backend).
+            job["tests_ahead_reason"] = "waits for every test: this broker prepares pages one at a time (concurrent_ui_preparation), so it could not be taken back"
+        elif ahead:
+            job["tests_ahead"] = {key: settings[key] for key in ("gate_seconds", "always_tests")}
 
     # ---- Live before the last tests (README) ----
     def _tests_pending(self, job):
@@ -22038,21 +22047,22 @@ class Broker:
         return pending().get(job["job_id"]) if pending is not None else None
 
     def _tests_gate(self, job):
-        """Before a fast release goes further ahead of its tests: wait until they have shown enough, or, when they no
-        longer can (a failure, a run nobody can follow, an undecided audit), until all of them passed."""
+        """Before a release goes further ahead of its tests: wait until they have shown enough and its audit has decided,
+        or, when that no longer can be (a failure, a run nobody can follow), until all of them passed."""
         pending = self._tests_pending(job)
         if pending is None:
             return
-        seconds, event = job["fast_lane"]["ahead"]["gate_seconds"], self.job_cancellations.get(job["job_id"]) or threading.Event()
+        seconds, event = job["tests_ahead"]["gate_seconds"], self.job_cancellations.get(job["job_id"]) or threading.Event()
         decided = lambda: not job.get("audit_id") or self._audit_gate(job["audit_id"]).get("decision") != "hold"
-        if decided() and not pending.done() and not pending.watch.ready(seconds):
+        go = lambda: pending.watch.ready(seconds) and decided()
+        if not pending.done() and not go():
             self._phase(job, "waiting_for_tests")
-            while pending.watch.possible() and not pending.done() and not pending.watch.ready(seconds):
+            while pending.watch.possible() and not pending.done() and not go():
                 with self.lock:
                     self._batch_lease(job)
                 if event.wait(0.5):
                     break
-        if not decided() or pending.done() or not pending.watch.ready(seconds):
+        if pending.done() or not go():
             self._tests_settled(job)
 
     def _tests_settled(self, job):
@@ -22074,7 +22084,7 @@ class Broker:
         if pending is None:
             return
         with self.lock:
-            job["fast_lane"].update(live_at=time.time(), tests_passed_at_live=len(pending.watch.passed))
+            job["tests_ahead"].update(live_at=time.time(), tests_passed_at_live=len(pending.watch.passed))
         self._phase(job, "confirming_tests")
         while not pending.done():
             if job.get("cancel_request"):
@@ -22084,7 +22094,7 @@ class Broker:
             time.sleep(0.5)
         self._tests_settled(job)
         with self.lock:
-            job["fast_lane"]["confirmed_at"] = time.time()
+            job["tests_ahead"]["confirmed_at"] = time.time()
             job["phase"] = "checking_ui"  # proven now: a fault from here on is settled as for any other release
             self._save(job)
 
@@ -26487,7 +26497,7 @@ class Broker:
                     job["merge_settled"] = True
                     self._save(job)
             if restore:
-                if (job.get("fast_lane") or {}).get("live_at"):
+                if (job.get("tests_ahead") or {}).get("live_at"):
                     self._drain_unconfirmed(job)
                 self._auto_restore(job)
             if job.get("merge_members") and job.get("effects_started") and job["status"] not in ("queued", "running"):

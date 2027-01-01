@@ -343,7 +343,9 @@ class BrokerTests(unittest.TestCase):
         self.broker._audit_compiled(job)
         self.assertEqual(1, len(self.launches(item)))
         self.settings()
-        late, other = self.release("release-late", status="running")
+        # One that may go live before its last tests is always early (test_fast_lane): this one waits for them all.
+        with patch.dict(host.CONFIG["scheduler"], {"fast_lane": {"full_ahead": False}}):
+            late, other = self.release("release-late", status="running")
         self.broker._audit_compiled(other)
         self.assertEqual("late", other["audit_timing"]["when"])
         self.assertIsNotNone(self.broker.audit.waiting_for_build(late["audit_id"]))
