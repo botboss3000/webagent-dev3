@@ -25972,7 +25972,7 @@ class Broker:
             return
         job_id = job["job_id"]
         backup, candidate = BROWSER + "-pre-build-" + job_id, BROWSER + "-candidate-build-" + job_id
-        moved = started = False
+        stopped = moved = started = False
         try:
             previous = runner.inspect_recovery(BROWSER)
             if previous is None:
@@ -25983,6 +25983,7 @@ class Broker:
                 return
             with host_phase(job, "syncing_browser"):
                 runner.create(BROWSER, image, previous, None, as_name=candidate)
+                stopped = True
                 runner.stop(BROWSER)
                 runner.rename(BROWSER, backup)
                 moved = True
@@ -26003,6 +26004,7 @@ class Broker:
                     runner.rename(candidate, BROWSER + "-failed-build-" + job_id)
                 if moved:
                     runner.rename(backup, BROWSER)
+                if stopped:
                     runner.start(BROWSER)
                     restored = True
             except Exception as restore_error:
@@ -26010,6 +26012,48 @@ class Broker:
             job["browser_sync"] = {"status": "failed", "reason": reason, "restored": restored}
         finally:
             self._save(job)
+
+    def _restore_browser(self, job):
+        """Undo this release's `_sync_browser`: the browser container it moved aside comes back and
+        runs, and the release's own one is kept under its failed name. Never raises; the outcome
+        replaces `job["browser_sync"]`."""
+        runner = self.runner
+        if not hasattr(runner, "inspect_recovery"):
+            return
+        backup, failed = BROWSER + "-pre-build-" + job["job_id"], BROWSER + "-failed-build-" + job["job_id"]
+        try:
+            if runner.inspect_recovery(backup) is not None:
+                if runner.inspect_recovery(BROWSER) is not None:
+                    runner.stop(BROWSER)
+                    runner.rename(BROWSER, failed)
+                runner.rename(backup, BROWSER)
+            browser = runner.inspect_recovery(BROWSER)
+            if browser is None:
+                return
+            if browser["State"]["Status"] != "running":
+                runner.start(BROWSER)
+            if not runner.healthy(BROWSER, browser["Image"]):
+                raise RuntimeError("browser container not healthy after the restore")
+            job["browser_sync"] = {"status": "restored", "image": browser["Image"]}
+        except Exception as error:  # noqa: BLE001 - recorded; the app itself is already back
+            job["browser_sync"] = {"status": "failed", "reason": scrub(str(error), runner.secrets)[:300], "restored": False}
+
+    def _stopped_containers(self, job):
+        """The app's containers that should run and don't, or can't be read. One that does not exist is not
+        counted, nor the worker while the API runs its own."""
+        if not hasattr(self.runner, "inspect_recovery"):
+            return []
+        stopped = []
+        for name in (*TARGETS, BROWSER, WORKER):
+            if name == WORKER and (job.get("worker_sync") or {}).get("status") in ("off", "stopped"):
+                continue
+            try:
+                found = self.runner.inspect_recovery(name)
+                if found is not None and found["State"]["Status"] != "running":
+                    stopped.append(name)
+            except Exception:  # noqa: BLE001 - not known to run
+                stopped.append(name)
+        return stopped
 
     def _auto_restore(self, job):
         """Bring the exact captured predecessor back after a failed replacement; record either outcome."""
@@ -26021,9 +26065,13 @@ class Broker:
                 # auto_restore_backend puts promoted settings back first (ui_publication._reconcile).
                 result = self.ui_publication.auto_restore_backend(job)
                 outcome = {"status": "restored", "restored_release_id": result.get("restored_release_id")}
-                self._sync_browser(job)
+                self._restore_browser(job)
                 self._sync_worker(job)
                 note = "; the captured predecessor containers were restored automatically and the candidates quarantined"
+                stopped = self._stopped_containers(job)
+                if stopped:
+                    outcome.update(status="incomplete", not_running=stopped)
+                    note += ", but not running: " + ", ".join(stopped) + " (see browser_sync and worker_sync)"
             except Exception as restore_error:
                 outcome = {"status": "failed", "reason": scrub(str(restore_error), self.runner.secrets)[:300]}
                 note = ("; automatic restoration did not complete (" + outcome["reason"] + "); reconcile with recover "

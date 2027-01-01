@@ -2778,6 +2778,16 @@ class BrowserSyncTests(unittest.TestCase):
   self.assertEqual(job["browser_sync"]["status"],"failed");self.assertTrue(job["browser_sync"]["restored"])
   self.assertEqual(containers[host.BROWSER]["Image"],"sha256:old")
   self.assertEqual(containers[host.BROWSER+"-failed-build-"+job["job_id"]]["Image"],"sha256:new")
+ def test_a_failed_rename_starts_the_stopped_browser_again(self):
+  host=fixtures.host;job={"job_id":str(uuid.uuid4())}
+  containers={host.TARGETS[0]:{"Image":"sha256:new"},host.BROWSER:{"Image":"sha256:old"}}
+  broker,calls=self.broker(containers);rename=broker.runner.rename
+  def taken(name,target):
+   if "-pre-build-" in target:raise RuntimeError("name already in use")
+   return rename(name,target)
+  broker.runner.rename=taken;broker._sync_browser(job)
+  self.assertEqual(job["browser_sync"]["status"],"failed");self.assertTrue(job["browser_sync"]["restored"])
+  self.assertEqual(calls[-1],("start",host.BROWSER));self.assertEqual(containers[host.BROWSER]["Image"],"sha256:old")
  def test_browser_names_pass_the_recovery_boundary(self):
   from unittest.mock import Mock
   runner=fixtures.host.Runner();runner.command=Mock(return_value="")
