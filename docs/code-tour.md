@@ -63,7 +63,7 @@ shared state and starts it.
 
 The file layout follows those responsibilities. [api/](../src/api/mod.rs) owns
 HTTP handlers; the Engine crate's [runtime/](../crates/modules/engine/src/runtime/mod.rs) owns scheduling,
-recovery, model turns, and publication. Single and parallel tool calls share
+recovery, model turns, and publication. The calls of one step run at the same time, except when a later one builds on an earlier one (`in_order` in `crates/modules/engine/src/runtime/batch.rs`: skill discovery, and two or more browser calls). Single and parallel tool calls share
 [tools/dispatch.rs](../crates/modules/engine/src/tools/dispatch.rs), while
 [runtime/batch.rs](../crates/modules/engine/src/runtime/batch.rs) decides which calls may
 overlap. Restart recovery lives in the Engine crate's `runtime/recovery.rs`: work

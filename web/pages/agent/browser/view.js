@@ -116,7 +116,8 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   });
   watcher.observe(stage);
 
-  const run = (name, args) => client.call(name, args).catch((error) => say(error.message, true));
+  // Why the browser was ended is said once it can be used again (`ready`).
+  const run = (name, args) => client.call(name, args).catch((error) => { if (!error.restarted) say(error.message, true); });
   async function go(name, args) {
     say('Loading…');
     const result = await run(name, args);
@@ -230,7 +231,8 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   }
 
   // ── What the browser reports ──
-  let restarted = false;
+  /** Why the browser had to start again, until it is there. */
+  let restarted = '';
   function start() {
     again.hidden = true;
     say('Starting the browser. The first time it downloads 7 MB…');
@@ -254,9 +256,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     // The page may have got its final size while the browser was still starting.
     measure();
     void run('size', size);
-    if (restarted) say('The website stopped responding, so the browser was restarted.', true);
+    if (restarted) say(restarted, true);
     else say('');
-    restarted = false;
+    restarted = '';
     tellRuns();
     overlay.ready();
     point.ready();
@@ -264,7 +266,7 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
     showDue();
   });
   client.addEventListener('failed', ({ detail }) => { say(detail.text, true); again.hidden = false; });
-  client.addEventListener('crashed', () => { restarted = true; say('Starting the browser again…'); });
+  client.addEventListener('crashed', ({ detail }) => { restarted = detail.text; say('Starting the browser again…'); });
   client.addEventListener('tabs', () => document.dispatchEvent(new CustomEvent('agent-browser:tabs', { detail: { agentId: agent } })));
   client.addEventListener('stopped', ({ detail }) => say(problemText(detail.problem), true));
   client.addEventListener('outdated', readAgain);
@@ -486,9 +488,14 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
       say(asks);
       if (asks) tell(asks);
       return got;
-    } catch {
-      // The worker ended under it, so nobody knows how far the website got.
-      throw Object.assign(new Error('The website stopped responding, so the browser was restarted. Open the page again.'), { started: true });
+    } catch (error) {
+      // The worker ended under it. Opening or reading a page can be done again; of a press or text nobody knows how far it got.
+      const acted = ['click', 'type', 'press'].includes(call.args.action);
+      // The browser still runs: only this call went wrong.
+      if (error.restarted === undefined) throw Object.assign(new Error(`The browser could not do this: ${error.message}`), { started: acted });
+      const next = acted ? 'Nobody knows whether the website took it: open the page again and read it before you repeat anything.'
+        : 'No page is open now: open the address again.';
+      throw Object.assign(new Error(`${error.restarted ? error.message : 'The browser was closed or cleared meanwhile.'} ${next}`), { started: acted });
     } finally {
       if (!--working) delete element.dataset.agent;
       if (!asking) overlay.done();

@@ -119,19 +119,19 @@
       "url": "navigate: full http(s) URL on port 80 or 443; a URL of this app needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
       "signed_in": "navigate: false opens this app signed out (default true).",
       "preview_task": "navigate to a page of this app, administrators only: the Broker ID of this chat's own open task with web/ or config/web/ edits. The app then shows the release plus that task's unreleased page edits, for the rest of the run; an empty text goes back to the release.",
-      "selector": "CSS selector; read and wait_for use every match; scroll uses its scroll container.",
+      "selector": "Server browser only: CSS selector; read and wait_for use every match; scroll uses its scroll container.",
       "offset": "Paging for read: pass next_offset from the previous result (0-1000000).",
       "condition": "wait_for: visible or hidden need selector; text needs text; quiet and network_idle use quiet_ms; animations_done ignores endless animations.",
       "text": "wait_for condition text: the text to wait for. your_turn: one short line (at most 200 characters) that tells the person what to do in the tab.",
       "timeout_ms": "wait_for: give up after this long, 100-10000 ms (default 5000).",
       "quiet_ms": "wait_for quiet or network_idle: how long it must stay still, 100-10000 ms (default 500).",
-      "ms": "delay: wait before the next step, 1-10000 ms (default 300).",
+      "ms": "delay: wait before the next step, 1-10000 ms (default 300); needs no open page.",
       "dx": "scroll: horizontal pixels.",
       "dy": "scroll: vertical pixels.",
       "steps": "script: up to 20 read steps run in order in one call, each an object of this tool's fields. Add \"screenshot\": true to a step for an image. browser_test steps run here when browser_test would run without asking, or when it asks and the person approved this script call (never when it is off); input steps use browser_input, sign-in steps browser_sign_in.",
       "label": "screenshot or a screenshot step: short name shown under the image; always label screenshots the user will compare.",
       "tab": "Own browser and the one inside the app only: the tab id from tabs or open; without it the agent's current tab.",
-      "action": "In the person's own browser and the one inside the app only tabs, open, navigate, read, scroll and close work; tabs and open work only there. screenshot and your_turn also work in the one inside the app."
+      "action": "In the person's own browser and the one inside the app only tabs, open, navigate, read, scroll and close work; tabs and open work only there. screenshot, delay and your_turn also work in the one inside the app."
     },
     "actions": {
       "allowed_sites": "List the sites this browser may open (saved and approved for this chat; unrestricted: true means any public website but the blocked ones) or, signed in, the app pages; starts no browser. Check before the first navigate. Server browser only: in the others browser_status lists the sites.",

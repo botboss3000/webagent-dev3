@@ -1114,6 +1114,20 @@ async fn measure_wait_animations_scroll_press_pixels_and_emulate() {
         defaulted["waited_ms"].as_i64().is_some_and(|ms| ms >= 250),
         "{defaulted}"
     );
+    // A wait needs no page: before the first navigate it only waits, and a read is still refused.
+    let fresh = fixture();
+    let public = fresh.signed_out(json!({}));
+    let first = fresh
+        .call_with(json!({"action":"delay","ms":40}), &public)
+        .await;
+    assert_eq!(first["status"], json!("success"), "{first}");
+    fresh.last().page().current_url = "data:,".into();
+    let unread = fresh.call_with(json!({"action":"read"}), &public).await;
+    assert!(output(&unread).contains("No page is open"), "{unread}");
+    let again = fresh
+        .call_with(json!({"action":"delay","ms":40}), &public)
+        .await;
+    assert_eq!(again["status"], json!("success"), "{again}");
     let too_long = f.call(json!({"action":"delay","ms":10001})).await;
     assert!(output(&too_long).contains("ms"), "{too_long}");
     let counted = f

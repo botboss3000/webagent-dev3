@@ -73,7 +73,7 @@ checked like a `hop`:
 - Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
   never used instead. A taken call without a result after two minutes is reported as uncertain.
 - For whom: a signed-in person in their own chat. A visitor only with listed sites. Automations, webhooks, messages between agents and outside agents never use it.
-- Actions: `browser_read` tabs, open, navigate, read, scroll, screenshot, close, your_turn and `browser_input` click, type, press. A read lists the page as text with
+- Actions: `browser_read` tabs, open, navigate, read, scroll, screenshot, delay (needs no page), close, your_turn and `browser_input` click, type, press. A read lists the page as text with
   a number for each control, and a press names that number. Something hidden or covered is not pressed. A read gives 12,000 characters, then `next_offset`; it says `still_loading` while the page loads something and `changed` when the text became shorter than the offset.
 - Permission: named `page_<tool>`. Until such a level is stored it is the stricter of the server browser's level and Allow for reading, Ask for clicking and
   typing, Off for the rest; there are no rows to set them yet. An approval for another browser does not count here.
@@ -242,7 +242,10 @@ ask for a robot check first.
 The browser goes on while the person is in the chat or on another page of the app, and is there again on return. One
 runs at a time: opening the page of another agent closes the first and keeps its cookies. An agent's call never closes a browser of another agent that is on screen; it is refused. When the tab is hidden or the
 phone is locked, the device may slow it down or stop it; it goes on, or starts again, when the person returns.
-A website that blocks the worker for 20 seconds is ended and the browser starts again, as it does when the engine breaks.
+A website that blocks the worker for 20 seconds is ended and the browser starts again, as it does when the engine breaks. The person and the agent are told which of
+the two it was, and for a blocked one what the worker was doing and for how long (`ended.js`): the worker says what it begins (`at`), since it can't afterwards. Only a press or
+text under way then ends as uncertain; opening and reading can simply be done again. In this engine reading a computed style costs far more than in Chrome, so a page script
+that does it for every element at each change can block it that long; the app's own did (`web/components/scrollbars/scrollbars.js`).
 
 ## What is kept, and where
 
@@ -272,7 +275,7 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `page-link.test.mjs` (the link to the page), `control.test.mjs` and `control.browser.test.mjs` (who has control, the bar and the waiting call, desktop and phone), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `web/embed/embed-browser.browser.test.mjs` (the same in a website's chat; its refusals are in
+`web/pages/agent/browser/relay.test.mjs` (the way out), `ended.test.mjs` (why it was restarted), `page-link.test.mjs` (the link to the page), `control.test.mjs` and `control.browser.test.mjs` (who has control, the bar and the waiting call, desktop and phone), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `web/embed/embed-browser.browser.test.mjs` (the same in a website's chat; its refusals are in
 `the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent` in `src/api/embed.rs`), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
 and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
 `the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.

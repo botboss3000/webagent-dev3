@@ -1,5 +1,6 @@
 // Starts, watches and stops the browser's worker (worker.js) and keeps its cookies on this device.
 import { door } from './door.js';
+import { endedText } from './ended.js';
 import { forget, forgetAll, keep, readKept } from './store.js';
 
 const HANG_MS = 20_000;
@@ -44,7 +45,7 @@ export async function readTabs(id) {
 /**
  * One running browser. `id` names the person and the agent, `agent` the agent, `view()` gives the
  * size of the picture and `rules()` reads where the person may go (sites.js), before anything opens. The open tabs are kept too, with a small picture of each, encrypted like the cookies, for each app window. Events: `canvas`, then `ready` or `failed`; `state`, `tabs`, `file`, `dialog`,
- * `refused`, `stopped`, `outdated` and `log` from the worker; `crashed` when a website blocked it and it starts again.
+ * `refused`, `stopped`, `outdated` and `log` from the worker; `crashed` when it had to be ended and starts again, with `text` that says why (ended.js).
  */
 export class BrowserClient extends EventTarget {
   #options;
@@ -61,6 +62,8 @@ export class BrowserClient extends EventTarget {
   #writing = Promise.resolve();
   #ready = false;
   #closing = false;
+  /** What the worker last said it began, and when: a blocked worker can not say it afterwards. */
+  #at = { doing: '', from: 0 };
 
   constructor(options) {
     super();
@@ -92,13 +95,14 @@ export class BrowserClient extends EventTarget {
     this.#tabs = tabs.map(({ picture, ...tab }) => tab);
     worker.onmessage = ({ data }) => {
       if (worker !== this.#worker) return;
+      if (data.type === 'at') { this.#at = { doing: data.doing, from: Date.now() }; return; }
       if (data.type === 'done') return this.#answered(data);
       if (data.type === 'token') { void this.#renew(worker, data.used); return; }
       if (data.type === 'ready') { this.#ready = true; this.#guard(); }
       if (data.type === 'state' && !data.state.loading) this.#keepSoon();
       if (data.type === 'tabs') { this.#tabs = data.tabs; void this.#keepTabs(); this.#say('tabs'); return; }
       if (data.type === 'picture') { this.#pictured(data); return; }
-      if (data.type === 'broken') return this.#crashed();
+      if (data.type === 'broken') return this.#crashed({ how: 'engine', text: data.text });
       if (data.type === 'failed') this.#end('failed');
       this.#say(data.type, data);
     };
@@ -106,7 +110,7 @@ export class BrowserClient extends EventTarget {
       event.preventDefault?.();
       if (worker !== this.#worker) return;
       // One that never got ready would only fail the same way again.
-      if (this.#ready) this.#crashed();
+      if (this.#ready) this.#crashed({ how: 'worker', text: event.message });
       else { this.#end('failed'); this.#say('failed', { text: 'The browser could not start on this device.' }); }
     };
     const screen = canvas.transferControlToOffscreen();
@@ -203,7 +207,7 @@ export class BrowserClient extends EventTarget {
       last = now;
       if (asked) {
         if (document.hidden || slept) asked = now;
-        else if (now - asked > HANG_MS) this.#crashed();
+        else if (now - asked > HANG_MS) this.#crashed({ how: 'stuck', ms: now - asked, doing: this.#at.doing, since: now - this.#at.from });
         return;
       }
       asked = now;
@@ -212,19 +216,23 @@ export class BrowserClient extends EventTarget {
     }, CHECK_MS);
   }
 
-  #crashed() {
-    this.#say('crashed');
+  #crashed(why) {
+    const text = endedText(why);
+    console.warn('[browser] restarted', why);
+    this.#end(text, true);
+    this.#say('crashed', { text });
     void this.start({ reopen: false });
   }
 
-  #end(reason) {
+  #end(reason, restarted = false) {
     clearInterval(this.#watch);
     clearTimeout(this.#keeping);
     this.#keeping = 0;
     this.#ready = false;
+    this.#at = { doing: '', from: 0 };
     this.#worker?.terminate();
     this.#worker = null;
-    for (const call of this.#calls.values()) call.fail(new Error(reason));
+    for (const call of this.#calls.values()) call.fail(Object.assign(new Error(reason), { restarted }));
     this.#calls.clear();
   }
 

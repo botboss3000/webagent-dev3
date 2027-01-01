@@ -28,6 +28,16 @@ try {
     assert.deepEqual(await first('table', rows), ['32px', '0px']);
     await page.waitForTimeout(300);
     assert.deepEqual(await first('table', rows + '<tr><th>Heading</th></tr>'), ['32px', '30px'], 'the fade ends at the pinned heading');
+    // Blocks added one into the other in one frame: each element is looked at once, before the paint and
+    // in the pass after it. A heavy page took 20 seconds this way in the browser inside the app.
+    const looks = await page.evaluate(() => new Promise((resolve) => {
+      const seen = new Map(), real = window.getComputedStyle;
+      window.getComputedStyle = (el, ...rest) => { if (el.classList.contains('deep')) seen.set(el, (seen.get(el) || 0) + 1); return real(el, ...rest); };
+      let into = document.body.appendChild(document.createElement('div'));
+      for (let i = 0; i < 20; i++) { into = into.appendChild(document.createElement('div')); into.className = 'deep'; into.innerHTML = '<svg><g><circle class="deep" r="1"/></g></svg>'; }
+      setTimeout(() => { window.getComputedStyle = real; resolve([seen.size, Math.max(...seen.values())]); }, 400);
+    }));
+    assert.deepEqual([looks[0], looks[1] <= 2], [20, true], `each added element once a pass, no drawing inside a picture: ${looks}`);
     await page.close();
   }
   console.log('PASS the faded edge is whole in the first frame of new content');

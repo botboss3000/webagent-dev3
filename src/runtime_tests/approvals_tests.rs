@@ -2015,6 +2015,160 @@ async fn parallel_batch_read_completes_before_independent_write_approval() {
     );
 }
 
+/// Browser calls of one step run in order. A step that had already begun as a batch when the
+/// loop was replaced still ends as one: its approved click runs once and the run goes on.
+#[tokio::test]
+async fn a_browser_step_begun_as_a_batch_ends_as_one() {
+    use axum::routing::post;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixListener;
+    let (_root, mut app) = fixture().await;
+    let _ = settings(State(app.clone()), Json(json!({"model":"pinned-model"})))
+        .await
+        .unwrap();
+    fixture_model(&app, "pinned-model").await;
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let asked = requests.clone();
+    let mock = Router::new().route(
+        "/responses",
+        post(move |Json(body): Json<Value>| async move {
+            asked.lock().await.push(body);
+            let event = json!({"type":"response.completed","response":{"status":"completed",
+                "output":[{"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"Clicked."}]}]}});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {event}\n\n"),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    enable_ability(&app, "browser_control").await;
+    set_tool_permission(&app, "browser_read", access::Permission::Auto).await;
+    set_tool_permission(&app, "browser_input", access::Permission::Ask).await;
+    let sid = conversation(&app).await;
+    let _ = session_mode_set(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(SessionModeBody {
+            mode: "ask".into(),
+            expected_revision: Some(0),
+            confirm_write: true,
+        }),
+    )
+    .await
+    .unwrap();
+    let id = queued(&app, &sid).await;
+    let mut run = app.run(&id).await.unwrap();
+    run["phase"] = json!("tools");
+    run["loaded_abilities"] = json!(["browser_control"]);
+    run["calls"] = json!([
+        {"type":"function_call","call_id":"look","name":"browser_read",
+            "arguments":json!({"action":"read"}).to_string()},
+        {"type":"function_call","call_id":"press","name":"browser_input",
+            "arguments":json!({"action":"click","selector":"#go"}).to_string()}
+    ]);
+    for call in run["calls"].as_array().unwrap().clone() {
+        run["input"].as_array_mut().unwrap().push(call);
+    }
+    app.save(&mut run).await.unwrap();
+    let worker_listener = UnixListener::bind(&app.tool_socket).unwrap();
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = sent.clone();
+    let worker = tokio::spawn(async move {
+        loop {
+            let (stream, _) = worker_listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let name = request["name"].as_str().unwrap_or("").to_owned();
+            if name.starts_with("browser_") {
+                seen.lock().await.push(name);
+            }
+            let reply = json!({"id":request["id"],"status":"success","output":{}});
+            let reply = test_rpc_reply(&request, reply);
+            // A control request may hang up without reading its answer.
+            let _ = reader
+                .get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await;
+        }
+    });
+    let policy = current_workflow_policy(&app).await.unwrap();
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), "shared_default")
+        .await
+        .unwrap();
+    // The loop before the release ran the step as a batch.
+    running(&app, &id, "before").await;
+    let guard = app.gate.lock().await;
+    tokio::time::timeout(
+        TEST_TIMEOUT,
+        parallel_batch::execute_parallel_batch(
+            &app,
+            &id,
+            "before",
+            &CancellationToken::new(),
+            &policy,
+            &access,
+            app.run(&id).await.unwrap(),
+            guard,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let waiting = app.run(&id).await.unwrap();
+    assert_eq!(waiting["status"], "waiting_approval");
+    assert_eq!(waiting["batch"][0]["state"], "done");
+    assert_eq!(waiting["pending"]["call_id"], "press");
+    let approval_id = waiting["pending"]["id"].as_str().unwrap().to_owned();
+    let _ = approval(
+        State(app.clone()),
+        Path(approval_id),
+        Json(json!({"client_request_id":"approve-press","decision":"approve"})),
+    )
+    .await
+    .unwrap();
+    // The new loop takes it up.
+    running(&app, &id, "after").await;
+    tokio::time::timeout(
+        TEST_TIMEOUT,
+        execute_run(
+            app.clone(),
+            id.clone(),
+            "after".into(),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let done = app.run(&id).await.unwrap();
+    assert_eq!(done["status"], "completed");
+    assert!(done["batch"].is_null());
+    assert_eq!(*sent.lock().await, ["browser_read", "browser_input"]);
+    let requests = requests.lock().await;
+    assert_eq!(requests.len(), 1);
+    let outputs = requests[0]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["type"] == "function_call_output" && !mode_entry(item))
+        .map(|item| item["call_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(outputs, ["look", "press"]);
+    worker.abort();
+    server.abort();
+}
+
 #[tokio::test]
 async fn ability_revocation_keeps_parallel_write_outcomes_uncertain() {
     let (_root, app) = fixture().await;

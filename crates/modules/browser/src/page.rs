@@ -192,10 +192,22 @@ pub fn action(tool: &str, args: &Value) -> Result<Value, String> {
         }
         return Ok(call);
     }
+    // A wait touches no page: it needs none open, here or in the app.
+    if tool == "browser_read" && args["action"] == "delay" {
+        let ms = if args["ms"].is_null() {
+            Some(300)
+        } else {
+            args["ms"].as_u64()
+        };
+        return ms
+            .filter(|ms| (1..=10_000).contains(ms))
+            .map(|ms| json!({"action":"delay","ms":ms}))
+            .ok_or_else(|| "ms must be a whole number from 1 to 10000".into());
+    }
     let mut call = own::extension_call(tool, args, true).map_err(|why| {
         why.replace("the person's own browser", "the browser inside the app")
             .replace("your own browser", "the browser inside the app")
-            .replace("scroll, close;", "scroll, screenshot, close;")
+            .replace("scroll, close;", "scroll, screenshot, delay, close;")
     })?;
     if call["action"] == "screenshot" {
         if let Some(name) = args["label"].as_str().and_then(crate::picture::name) {
@@ -249,6 +261,7 @@ mod tests {
         for (tool, args) in [
             ("browser_read", json!({"action":"script"})),
             ("browser_read", json!({"action":"allowed_sites"})),
+            ("browser_read", json!({"action":"read","selector":"h1"})),
             (
                 "browser_read",
                 json!({"action":"navigate","url":"https://a.test","selector":"p"}),
@@ -272,6 +285,10 @@ mod tests {
             action("browser_read", &turn),
             Ok(json!({"action":"your_turn","text":"é".repeat(TURN_CHARS),"tab":2}))
         );
+        let wait = |ms: Value| action("browser_read", &json!({"action":"delay","ms":ms}));
+        assert_eq!(wait(json!(5000)), Ok(json!({"action":"delay","ms":5000})));
+        assert_eq!(wait(Value::Null), Ok(json!({"action":"delay","ms":300})));
+        assert!(wait(json!(10_001)).is_err() && wait(json!("soon")).is_err());
         let click = action("browser_input", &json!({"action":"click","ref":"[24]"})).unwrap();
         assert_eq!(click, json!({"action":"click","ref":24}));
     }

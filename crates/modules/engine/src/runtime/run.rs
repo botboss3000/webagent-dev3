@@ -2530,15 +2530,14 @@ impl<
                         )
                     )
                 })
-                && !calls
-                    .iter()
-                    .any(|call| super::batch::serial_discovery(call["name"].as_str().unwrap_or("")))
+                // A step that began as a batch before a restart also ends as one.
+                && (run["batch"].is_array() || !super::batch::in_order(calls))
         }) {
             // NATIVE-GATE-SERIAL: private controls keep provider order and
             // never enter a parallel batch or the Python tool worker.
             // Discovery changes what later calls may use, and a mode change how
-            // they are authorized (entering Auto needs its human checkpoint), so
-            // a batch that contains either runs serially.
+            // they are authorized (entering Auto needs its human checkpoint), and
+            // browser calls share one page, so such a batch runs serially.
             Self::execute_parallel_batch(
                 &app,
                 &id,

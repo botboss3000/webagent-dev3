@@ -297,6 +297,10 @@ function step(entry) {
   }
 }
 
+let doing = '';
+/** Tells the page what begins, before it can block the worker: what stopped it is known then (ended.js). */
+function at(what) { if (what !== doing) post('at', { doing: doing = what }); }
+
 async function loop() {
   for (;;) {
     let wait = 1000;
@@ -304,6 +308,7 @@ async function loop() {
     for (const entry of [...tabs]) {
       if (entry.asleep || entry.tab.isDisposed()) continue;
       if (entry.tab.isClosed()) { closeTab(entry); continue; }
+      at('page');
       const did = step(entry);
       busy ||= did.busy;
       wait = Math.min(wait, did.wait);
@@ -320,7 +325,8 @@ async function loop() {
     const rest = Math.max(40, paintCost * 2);
     const recent = now - changedAt < 700;
     const late = active?.unpictured && now - active.picturedAt > PICTURE_MS; // the last change came too soon after a picture
-    if (((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) || late) await paint();
+    if (((busy || recent) && now - paintedAt >= (recent ? rest : Math.max(rest, 250))) || late) { at('draw'); await paint(); }
+    at('');
     if (recent) wait = Math.min(wait, rest);
     tell();
     await sleep(wait);

@@ -2827,6 +2827,13 @@ async fn page_action(
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
+    if args["action"] == "delay" {
+        let ms = args["ms"].as_u64().unwrap_or(0);
+        return Ok(tokio::select! {
+            () = cancel.cancelled() => json!({"status":"failed","output":"Browser action cancelled"}),
+            () = tokio::time::sleep(Duration::from_millis(ms)) => json!({"status":"success","output":{"waited_ms":ms}}),
+        });
+    }
     let host = tools::native_host::Host(app);
     let user = host.actor().to_owned();
     let agent = host.session_agent_id(call.sid).await?;
@@ -2992,7 +2999,11 @@ async fn outcome(
                         "source_kind":"untrusted_browser_observation"})
             }
             Some("claimed") if rules::stale(&doc, at) => {
-                json!({"status":"uncertain","output":"The browser took the action but sent no result; read the page before acting again",
+                let why = match doc["args"]["action"].as_str() {
+                    Some("open" | "navigate") => "The browser took the call but did not say in time how it ended: the page may be open, still loading or not opened. See what is open with browser_read tabs, then read it or open the address again.",
+                    _ => "The browser took the action but sent no result; read the page before acting again",
+                };
+                json!({"status":"uncertain","output":why,
                         "source_kind":"untrusted_browser_observation"})
             }
             _ => continue,
@@ -3650,6 +3661,9 @@ mod tests {
                 .unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
+        // A wait is done at once, with no page of the app to take it.
+        let waited = act("w", json!({"action":"delay","ms":20})).await;
+        assert_eq!(waited["output"], json!({"waited_ms":20}), "{waited}");
         let elsewhere = json!({"action":"open","url":"https://other.example/"});
         assert_eq!(act("p0", elsewhere).await["status"], "denied");
 

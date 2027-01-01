@@ -151,11 +151,11 @@
     ],
     "additionalProperties": false
   },
-  "usage_hint": "Act only on what your last browser_read covered: every click, type, press, touch, wheel, pinch or hover needs a read under 120 seconds old on the same URL. Sign-in fields use browser_sign_in. For a known sequence, one script call is approved once. Moved: vault, totp and save_login are browser_sign_in.",
+  "usage_hint": "Act only on what your last browser_read covered: every click, type, press, touch, wheel, pinch or hover needs a read under 120 seconds old on the same URL. Sign-in fields use browser_sign_in on the server browser, if you have it; inside the app browser_read your_turn. For a known sequence, one script call is approved once. Moved: vault, totp and save_login are browser_sign_in.",
   "hints": {
     "arguments": {
       "selector": "The target; it must lie inside the region your last browser_read read covered. press: optional, defaults to the focused element; touch, wheel, pinch and hover: required, the element whose centre is touched, scrolled over, pinched or hovered.",
-      "text": "type only: literal text to type; passwords and codes go through browser_sign_in.",
+      "text": "type only: literal text to type; never a password or code.",
       "key": "press only: sent to selector, or to the focused element.",
       "dx": "touch, wheel or pinch only: touch drags this many pixels horizontally after touching (negative is left); wheel scrolls this far horizontally (negative is left); pinch is how far each of the two fingers travels outward (positive spreads and zooms in). Omit dx and dy for a tap.",
       "dy": "touch, wheel or pinch only: vertical travel in pixels (negative is up or scroll up).",
@@ -167,7 +167,7 @@
     },
     "actions": {
       "click": "Click the selector's centre; needs a read under 120 seconds old on the same URL whose region contains it.",
-      "type": "Type text into the selector; passwords and codes use browser_sign_in. Needs a fresh read.",
+      "type": "Type text into the selector; never a password or code. Needs a fresh read.",
       "press": "Send one allow-listed key to selector or the focused element; needs a fresh read. Reports the element focused afterwards.",
       "touch": "Trusted finger touch on the selector's centre; needs a touch screen_size and a fresh read. Omit dx/dy for a tap; with them, drag that far.",
       "wheel": "Trusted mouse wheel at the selector's centre; needs a fresh read and a distance. Fires the page's wheel handlers instead of scrolling by script.",

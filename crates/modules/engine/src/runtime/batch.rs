@@ -72,6 +72,15 @@ pub(crate) fn serial_discovery(name: &str) -> bool {
     matches!(name, "list_skills" | "load_skill")
 }
 
+/// Whether a later call of this step builds on an earlier one, so they run one after the other, in
+/// the order the model gave: skill discovery changes what later calls may use, and the browser
+/// tools share one page (`navigate`, then `read` it).
+pub(crate) fn in_order(calls: &[Value]) -> bool {
+    let names = || calls.iter().filter_map(|call| call["name"].as_str());
+    let shares_page = |name: &&str| name.starts_with("browser_") || *name == "request_site";
+    names().any(serial_discovery) || names().filter(shares_page).count() > 1
+}
+
 /// Model-facing denial text naming the layer that refused the call.
 pub(crate) fn denial_message(reason: access::Reason, invalid_arguments: bool) -> String {
     use access::Reason;
@@ -1325,5 +1334,25 @@ mod denial_tests {
         let result = unparseable("Tool invocation denied: arguments must be a JSON object");
         assert_eq!(result["status"], "denied");
         assert_eq!(result["error_kind"], webagent_auto_plus::UNPARSEABLE);
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::in_order;
+    use serde_json::json;
+
+    #[test]
+    fn calls_that_build_on_each_other_run_in_the_order_given() {
+        let step = |names: &[&str]| {
+            let calls: Vec<_> = names.iter().map(|name| json!({"name":name})).collect();
+            in_order(&calls)
+        };
+        // A read sent with the navigate before it reads the page that one opens.
+        assert!(step(&["browser_read", "browser_read"]));
+        assert!(step(&["request_site", "file_read", "browser_read"]));
+        assert!(step(&["load_skill", "file_read"]));
+        assert!(!step(&["browser_read", "file_read", "web_search"]));
+        assert!(!step(&["file_read", "file_read"]));
     }
 }

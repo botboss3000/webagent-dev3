@@ -123,7 +123,7 @@ pub const UNKNOWN_REFUSAL: &str = "This chat has no browser chosen yet, so nothi
 pub const OWN_SIGN_IN_REFUSAL: &str = "browser_sign_in is not available in your own browser yet; the person can sign in there themselves.";
 
 /// What `browser_sign_in` gets in the browser inside the app.
-pub const PAGE_SIGN_IN_REFUSAL: &str = "browser_sign_in is not available in the browser inside the app; the person can sign in there themselves, on this agent's Browser page.";
+pub const PAGE_SIGN_IN_REFUSAL: &str = "browser_sign_in is not available in the browser inside the app; give the person the tab with browser_read your_turn, and they sign in there themselves.";
 
 /// The permission names of the own browser, one per shared tool.
 pub fn own_names() -> impl Iterator<Item = String> {

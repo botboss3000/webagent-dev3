@@ -1635,7 +1635,8 @@ impl Service {
         // Viewport and emulation only set how pages render, so they may come before the first
         // navigate.
         let sets_display = matches!(action, "screen_size" | "display_preferences");
-        if !sets_display && !matches!(action, "navigate" | "preview") {
+        // A wait touches no page, so it needs none open.
+        if !sets_display && !matches!(action, "navigate" | "preview" | "delay") {
             self.safe_url(state).await?;
         }
         let result = self.act(state, action, &args, &trusted).await?;

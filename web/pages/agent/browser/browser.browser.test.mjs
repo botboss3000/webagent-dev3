@@ -29,6 +29,9 @@ self.onmessage = ({ data }) => {
   if (data.type === 'input') return;
   if (data.name === 'newTab' && data.args?.url) { state = { ...state, url: data.args.url, title: 'A page' }; post('state', { state }); return post('done', { id: data.id, value: { ok: true } }); }
   const { id, name, args } = data;
+  if (self.stuck) return;
+  // A page that takes the worker for itself: it said what it began, and answers nothing any more.
+  if (name === 'agent' && args.call.args.url?.endsWith('/stuck')) { self.stuck = true; post('at', { doing: 'draw' }); return; }
   if (args?.url?.includes('/slow')) { state = { ...state, url: args.url, loading: true }; post('state', { state }); keep(false); state = { ...state, loading: false }; return post('done', { id, value: { ok: true } }); }
   if (name === 'visit' && args.url.includes('taken-away')) return post('done', { id, value: { ok: false, problem: { reason: 'not_allowed', site: 'taken-away.example' } } });
   if (name === 'open' || name === 'visit') {
@@ -190,8 +193,8 @@ try {
 
     // A browser that broke starts again by itself and says so.
     const before = await page.evaluate(() => window.told.filter((item) => item.type === 'start').length);
-    await visit(saying({ type: 'broken' }));
-    await says('the browser was restarted');
+    await visit(saying({ type: 'broken', text: 'unreachable' }));
+    await says('The browser itself failed (unreachable), so the browser was restarted.');
     assert.equal(await page.evaluate(() => window.told.filter((item) => item.type === 'start').length), before + 1);
 
     // Problems, tabs and files.
@@ -574,6 +577,26 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.evaluate(() => window.told.filter((item) => item.type === 'start' && item.agent === 'broken').length), 2, 'not started again');
     mended = false;
+    if (!phone) {
+      // A website that keeps the browser busy is ended after 20 seconds; the person and the agent hear what it was doing.
+      const busy = await context.newPage();
+      busy.on('pageerror', (error) => errors.push(error.message));
+      await busy.clock.install();
+      await busy.goto(base);
+      await busy.locator('.agent-browser[data-ready]').waitFor();
+      work.results.length = 0;
+      for (const [id, args] of [['opens', { action: 'open', url: 'https://site.example/stuck' }], ['presses', { action: 'click', ref: 2, url: 'https://site.example/stuck' }]]) {
+        work.waiting.push({ id, agent: 'one', session: 's', args, sites: ['site.example'], blocked: [], ask_sites: false });
+        await busy.waitForFunction(() => document.querySelector('.agent-browser')?.dataset.agent === 'working');
+        const got = () => work.results.find((item) => item.id === id);
+        for (let step = 0; step < 12 && !got(); step++) { await busy.clock.fastForward(4000); await new Promise((done) => { setTimeout(done, 150); }); }
+        assert.match(got()?.error || '', /gave no answer for \d+ seconds; it was drawing the page for \d+ seconds, so the browser was restarted\./);
+        assert.equal(Boolean(got().started), id === 'presses', 'only what was pressed or typed is uncertain');
+        await busy.getByRole('status').filter({ hasText: 'it was drawing the page' }).waitFor();
+      }
+      await busy.close();
+      work.results.length = 0;
+    }
     assert.deepEqual(errors, []);
     await context.close();
   }

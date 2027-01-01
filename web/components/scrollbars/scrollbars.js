@@ -110,8 +110,8 @@ function pastEdges(top, view, content) {
     }, {passive: true});
   }
 
-  const skipped = el => el.classList.contains('wa-scrollbar') || el.isContentEditable
-    || /^(TEXTAREA|INPUT|SELECT|IFRAME|svg|path)$/.test(el.tagName);
+  const skipped = el => el instanceof SVGElement || el.classList.contains('wa-scrollbar') || el.isContentEditable
+    || /^(TEXTAREA|INPUT|SELECT|IFRAME)$/.test(el.tagName);
   const styled = CSS.supports('selector(::-webkit-scrollbar)');
   // Firefox: a scroller whose native bar gave way to the drawn thumb still shows a bar.
   let drawn = () => false;
@@ -208,15 +208,22 @@ function pastEdges(top, view, content) {
   function mark(el) {
     if (skipped(el)) return;
     const cs = getComputedStyle(el);
-    const kind = cs.scrollbarWidth === 'none' && !drawn(el) ? '' : gutterClass(cs.overflowX, cs.overflowY);
+    // Each value read costs time on every element of the page: most are done after two.
+    let kind = cs.overflow === 'visible' ? '' : gutterClass(cs.overflowX, cs.overflowY);
+    if (kind && cs.scrollbarWidth === 'none' && !drawn(el)) kind = '';
     el.classList.toggle('wa-scroll-y', kind === 'wa-scroll-y');
     el.classList.toggle('wa-scroll-x', kind === 'wa-scroll-x');
     if (styled && kind && cs.scrollbarWidth === 'thin') el.style.scrollbarWidth = 'auto';
     if (styled && kind && cs.scrollbarColor !== 'auto') el.style.scrollbarColor = 'auto';
-    const sticks = cs.position === 'sticky' && {top: cs.top !== 'auto', bottom: cs.bottom !== 'auto'};
+    const {position} = cs;
+    const sticks = position === 'sticky' && {top: cs.top !== 'auto', bottom: cs.bottom !== 'auto'};
     if (sticks && (sticks.top || sticks.bottom)) pins.set(el, sticks); else pins.delete(el);
-    if (cs.position === 'fixed') layers.add(el); else layers.delete(el);
+    if (position === 'fixed') layers.add(el); else layers.delete(el);
     if (kind === 'wa-scroll-y' || faded.has(el)) fade(el, cs);
+  }
+  // Added elements often lie inside one another: each is looked at once in a pass.
+  function markAll(list, done) {
+    for (const el of list) if (!done.has(el)) { done.add(el); mark(el); }
   }
   const pending = new Set();
   let timer = 0;
@@ -224,11 +231,8 @@ function pastEdges(top, view, content) {
     timer = 0;
     const roots = [...pending];
     pending.clear();
-    for (const el of roots) {
-      if (!el.isConnected) continue;
-      mark(el);
-      for (const child of el.querySelectorAll('*')) mark(child);
-    }
+    const done = new Set();
+    for (const el of roots) if (el.isConnected && !done.has(el)) markAll([el, ...el.querySelectorAll('*')], done);
     for (const el of [...faded.keys()]) if (el.isConnected) measure(el); else { faded.get(el).disconnect(); faded.delete(el); }
     for (const el of layers) if (!el.isConnected) layers.delete(el);
   }
@@ -240,7 +244,7 @@ function pastEdges(top, view, content) {
   let earlyFrame = 0;
   function markEarly() {
     earlyFrame = 0;
-    const scrollers = new Set();
+    const scrollers = new Set(), done = new Set();
     for (const el of early) {
       if (!el.isConnected) continue;
       const scroller = el.parentElement?.closest('[data-wa-fading]');
@@ -248,8 +252,7 @@ function pastEdges(top, view, content) {
       const inside = deep ? el.children : el.getElementsByTagName('*');
       if (inside.length > MOST_EARLY) continue;
       const known = pins.size;
-      mark(el);
-      for (const child of inside) mark(child);
+      markAll([el, ...inside], done);
       if (faded.has(el.parentElement)) scrollers.add(el.parentElement);
       else if (deep && pins.size > known) scrollers.add(scroller);
     }

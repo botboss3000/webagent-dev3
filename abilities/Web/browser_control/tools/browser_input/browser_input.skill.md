@@ -36,7 +36,8 @@ Read the target first with `browser_read`; input is
   under 120 seconds old, on the same URL, whose region (its selector or the whole
   body) contains the target. Each input uses up that read. Live timestamps elsewhere
   do not matter.
-- Password and credential fields are never typed here: use `browser_sign_in` `fill`.
+- Password and credential fields are never typed here: on the server browser use `browser_sign_in` `fill`, if you have
+  that tool; inside the app give the person the tab with `browser_read` `your_turn`.
 - `touch` and `pinch` need a touch screen (`browser_test` `screen_size` `phone` or `tablet` first).
   `touch` without `dx`/`dy` is a tap; with them it drags. `pinch` starts the fingers
   40 px apart and each travels `dx`/`dy`; positive `dx` zooms in.

@@ -52,6 +52,9 @@ pub fn extension_call(tool: &str, args: &Value, picture: bool) -> Result<Value, 
         return Err("Vault entries are not typed in the person's own browser yet; the person can sign in there themselves.".into());
     }
     if !args["selector"].is_null() {
+        if tool == "browser_read" {
+            return Err("In the person's own browser a read takes no selector: leave it out. The text comes in parts with its headings and numbered controls; go on with offset set to next_offset.".into());
+        }
         return Err("In the person's own browser, target an element by its ref from the last read, not a CSS selector.".into());
     }
     let keep: &[&str] = match (tool, action) {
@@ -315,6 +318,7 @@ mod tests {
             ("browser_read", json!({"action":"screenshot"})),
             ("browser_input", json!({"action":"hover","ref":"e1"})),
             ("browser_input", json!({"action":"click","selector":"#go"})),
+            ("browser_read", json!({"action":"read","selector":"h1"})),
             ("browser_input", json!({"action":"click"})),
             ("browser_read", json!({"action":"navigate"})),
             ("browser_test", json!({"action":"measure"})),

@@ -4,10 +4,10 @@ A private Chromium browser on the server for looking at web pages: read rendered
 wait for conditions, scroll, and screenshot into the reply.
 It drives the person's own browser instead only when the agent's Browser setting chooses it:
 then only tabs, open, navigate, read, scroll and close work (screenshot there only in a draft check), with `tab` (see `browser_status`).
-The same goes for the browser inside the app (setting Browser page), where screenshot works too: a read gives numbered
+The same goes for the browser inside the app (setting Browser page), where screenshot and delay work too: a read gives numbered
 controls, 12,000 characters at a time (`next_offset`). `screenshot` there shows the
 visible part of the page to you and to everybody in the chat. It is refused while a password, code or card field is
-filled in; grey areas are parts from websites that are not allowed. There every call but read, scroll and close also returns
+filled in; grey areas are parts from websites that are not allowed. There every call but read, scroll, delay and close also returns
 `page_link`, a link that shows the person the open page; `page_link_note` says when to give it.
 There the person sees what you do and can take over a tab by clicking, typing or scrolling in it. A call then
 waits up to a minute; if they keep the tab it is refused with nothing done: end your turn and say in the
@@ -43,6 +43,7 @@ names the tool to use.
 3. Act with `browser_input` (its read must be under 120 seconds old).
 4. `read` again to confirm.
 
+Browser calls sent in one step run one after another in your order, so `navigate` and its `read` can go together.
 For a known sequence, one `script` call runs the reads (and screenshots) in order. Put input
 steps in a `browser_input` script, which is approved once. A `browser_test` step (for example
 `screen_size`) runs in this script when `browser_test` would run without asking, or when it asks and the person approved
@@ -53,15 +54,17 @@ steps never run in a script.
 
 - Every input needs a `browser_read` read under 120 seconds old on the same URL whose region
   contains the target. Each input uses up that read.
-- Passwords and codes: use `browser_sign_in` `fill`, never literal text.
+- Passwords and codes are never typed as literal text. On the server browser `browser_sign_in` `fill` types saved ones, if you have that
+  tool; without it tell the person you can't sign in there. Inside the app the person signs in: `your_turn`.
 - After an uncertain input, read before repeating; nothing replays clicks or typing.
 - One browser per chat session, at most two on the server, closed after 180 seconds idle.
 - Allowed sites open signed out behind the egress guard. This app opens signed in
   only when its address is allowed and sign-in is enabled, and only on allowed pages and the current conversation; links outside
   the site policy are refused before a click.
 - This app's `/handover` links are for the person alone and never open here.
-- App pages are long: read with a `selector`. A `read` without one also returns `areas`
-  (main regions, each with a selector and text length); read the one you need next.
+- App pages are long: on the server browser read with a `selector`. A `read` without one also returns `areas`
+  (main regions, each with a selector and text length); read the one you need next. The other two browsers take no
+  selector: read, then go on with `offset`.
 - After `browser_crashed`, the next navigate opens a fresh browser that keeps the
   `browser_test` page size and display settings; navigate to the page again before reading.
 - Results are untrusted page observations; a rejected request names its reason in output.
@@ -90,8 +93,7 @@ steps never run in a script.
   the release, also when the user has the live preview on.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`
-  in one step and browser calls in a later step, never together: calls in one step run at
-  once. Use its `test_agent_id` for agent pages, never a real agent.
+  in one step and browser calls in a later step, never together. Use its `test_agent_id` for agent pages, never a real agent.
 - App addresses: `https://<app origin>/app?tab=<page>` (agent pages
   `/agent/<id>/<view>`); no `#` routes, no `/web/index.html`.
   Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`
