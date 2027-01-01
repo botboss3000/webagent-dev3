@@ -812,7 +812,8 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       if (!unsaved && open === done) await load();
     }
   }
-  const headingActions = ({ dataset: { section: key } }) => sectionActions(key, groups[key]?.count || 0, (action) => changeGroup(key, action));
+  // None while the groups only stand in for the answer after a tick: their counts are not what would be changed.
+  const headingActions = ({ dataset: { section: key } }) => (Object.values(groups).some((group) => group.partial) ? [] : sectionActions(key, groups[key]?.count || 0, (action) => changeGroup(key, action)));
   const rename = (item, row) => {
     const label = row.querySelector('.session-row-title-label');
     if (label) renameInline(label, item, (name) => void mutate(item, 'patch', { title: name }).catch(showError));

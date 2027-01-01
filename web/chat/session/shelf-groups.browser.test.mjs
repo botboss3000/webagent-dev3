@@ -162,6 +162,9 @@ try {
     await rowsAre(['g1', 'b1']);
     assert.equal(await count('open'), '1', 'the unticked agent no longer counts');
     assert.equal(await heading.innerText(), 'Some Agents');
+    // No Settle all on counts that are not the server's yet.
+    const headingMenu = () => head('open').evaluate((el) => { el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })); return document.querySelectorAll('.session-menu').length; });
+    assert.equal(await headingMenu(), 0);
     // A failed reading is made again by itself.
     await page.evaluate(() => failRead());
     await page.waitForFunction(() => document.querySelector('.chat-shelf-status')?.textContent === 'No answer');

@@ -80,6 +80,8 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
         localStorage.setItem('webagent.widget.resume:a', 'returning');
         if (!keeps) Object.defineProperty(window, 'indexedDB', { get() { throw new DOMException('no', 'SecurityError'); } });
       }, storage);
+      // The browser drops what it is loading when the computer's network changes, as it does while other tests start or end.
+      page.on('requestfailed', (request) => { if (request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED') signs.cut = true; });
       page.on('request', (request) => loaded.push(new URL(request.url()).pathname));
       await context.route('**/web/pages/agent/browser/worker.js', (route) => route.fulfill({ contentType: 'text/javascript', body: FAKE }));
       if (miss) await context.route('**/' + miss + '*', (route) => { const gone = miss; miss = ''; return gone ? route.abort('connectionreset') : route.continue(); });
@@ -110,7 +112,12 @@ async function onWebsite({ width = 1280, size = {}, who = { user: 'gus', guest: 
     } }, async (tools) => {
     const { page, press } = tools;
     const frame = page.frameLocator('iframe');
-    await frame.locator('#chat-panel[data-session="s1"] .bubble-row').first().waitFor({ state: 'attached', timeout: 30000 }); // the whole framed chat loads first: slow on a busy computer
+    // The whole framed chat loads first: slow on a busy computer, and loaded again when its files were dropped.
+    const first = frame.locator('#chat-panel[data-session="s1"] .bubble-row').first();
+    for (const end = Date.now() + 60000; ;) {
+      try { await first.waitFor({ state: 'attached', timeout: 2000 }); break; } catch (error) { if (Date.now() > end) throw error; }
+      if (signs.cut) { signs.cut = false; asked.length = loaded.length = 0; await page.reload(); }
+    }
     const launch = async () => { await press(page.locator('.wa-launcher-main')); await frame.locator('.composer-input').waitFor(); };
     const options = () => press(frame.getByRole('button', { name: 'Chat options' }));
     const until = async (what, why) => { for (let i = 0; i < 160 && !what(); i++) await page.waitForTimeout(50); assert.ok(what(), why); };
