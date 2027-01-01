@@ -11,8 +11,8 @@ use std::collections::HashSet;
 /// The ID of the app's own accounts. Every account belongs to this group today.
 pub const APP_ACCOUNTS: &str = "app_accounts";
 
-const DOCS: &str = "docs";
-const EVENTS: &str = "events";
+pub(crate) const DOCS: &str = "docs";
+pub(crate) const EVENTS: &str = "events";
 /// Every kind of event about accounts; the writer refuses any other.
 pub const EVENT_KINDS: &[&str] = &[
     "account_created",
@@ -41,7 +41,7 @@ pub const EVENT_KINDS: &[&str] = &[
 ];
 
 /// Every table of the file.
-const TABLES: [&str; 15] = [
+pub(crate) const TABLES: [&str; 15] = [
     "user_accounts",
     "user_profiles",
     "account_instance",
@@ -136,30 +136,13 @@ pub async fn record_tables(app: &SqlitePool, file: &SqlitePool) -> Result<()> {
 
 /// Says in the application database that the new file `file_id` holds the accounts.
 pub async fn decide(app: &SqlitePool, file_id: &str) -> Result<()> {
-    let mut tx = app.begin_with("BEGIN IMMEDIATE").await?;
-    // Release 1d removes this: the version before this one reads and clears old rows here, and
-    // it has to start on this installation if a release is taken back.
-    sqlx::raw_sql(
-        "CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS account_tokens(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS account_factors(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS account_passkeys(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS auth_ceremonies(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS account_tiers(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS mail_stage(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS account_instance(user_id TEXT);
-        CREATE TABLE IF NOT EXISTS guest_details(at INTEGER);",
-    )
-    .execute(&mut *tx)
-    .await?;
     sqlx::query(
         "INSERT INTO accounts_place(id,state,file_id,rows,at) VALUES(1,'own_file',?,'{}',unixepoch())",
     )
     .bind(file_id)
-    .execute(&mut *tx)
+    .execute(app)
     .await?;
-    Ok(tx.commit().await?)
+    Ok(())
 }
 
 /// The description a file of accounts carries about itself.
@@ -270,7 +253,7 @@ pub async fn end_sign_ins(db: &mut SqliteConnection, app: bool) -> Result<u64> {
 }
 
 /// A backup from before `table` was made has nothing to end there.
-async fn is_there(db: &mut SqliteConnection, table: &str) -> Result<bool> {
+pub(crate) async fn is_there(db: &mut SqliteConnection, table: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
     )

@@ -16,10 +16,12 @@ async fn the_accounts_are_only_in_their_own_file_and_a_read_error_is_an_error() 
             .create_user_account("first-person", "long-fixture-password-hash")
             .await
             .unwrap();
-        let old: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_accounts")
-            .fetch_one(&store.app_pool)
-            .await
-            .unwrap();
+        let old: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('user_accounts','guest_details')",
+        )
+        .fetch_one(&store.app_pool)
+        .await
+        .unwrap();
         assert_eq!(old, 0);
         let changes = store.access_audit(50).await.unwrap();
         assert!(changes

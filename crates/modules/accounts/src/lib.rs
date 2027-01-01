@@ -224,6 +224,7 @@ mod bootstrap;
 mod access_records;
 pub mod account_database;
 mod mail_stage;
+pub mod old_rows;
 pub use access_records::{
     AccessMutation, AccountTransaction, InitialAccess, PaidGrant, StoredAccounts, TierSources,
 };

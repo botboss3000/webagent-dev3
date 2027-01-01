@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
+covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
 summary: Where the account records are stored: in a file of their own with its own key; the index, how a new installation makes it, and what every start checks
 ---
 
@@ -43,8 +43,7 @@ Every start holds `user_accounts/move.lock` from before it opens `app.db` until 
 programs starting together make one file. The second one waits up to 60 seconds, then ends and has to be started again.
 Every program holds its share of `user_accounts/use.lock` while it runs.
 
-A new installation also gets the account tables in `app.db`, empty: the version before this one looks into them. They go
-with the old rows (next section).
+`app.db` of a new installation has no account tables.
 
 ## Older accounts
 
@@ -54,10 +53,29 @@ copied back. Commit `91a861964` is the version that moves them: start it once on
 For a backup, docs/restore-development.md has the order.
 An old single database (`runtime.sqlite`) is no longer imported or looked for.
 
-An installation whose accounts moved still has their old rows in `app.db`, unread, with triggers that refuse new and
-changed ones. Nothing removes them yet: also those of a person who deletes their account, and old details of guest
-entries, stay until a later release removes all of them. The accounts' file holds the first administrator's
-old record too, no longer read or updated.
+### The old rows in `app.db`
+
+The move left the old rows in `app.db`, which nothing reads. A start deletes them for good (`old_rows.rs`), once the accounts'
+file is opened and checked and while the program still holds the start lock:
+
+- the account tables (`TABLES` without `docs` and `events`), dropped;
+- events of the kinds in `EVENT_KINDS` that belong to no chat;
+- the triggers `moved_…`, which refused changes to all these;
+- the first administrator's old record (`docs` key `admin`).
+
+`app.db` changes in one transaction: all or nothing. After it the same record in the accounts' file goes too; if that fails, a
+warning of its own says so and the next start repeats it. Nothing is deleted, a warning says why and the app starts normally when
+
+- a table, trigger or view that stays refers to one of the tables;
+- an old event is not in the accounts' file, or the first administrator's account is not there although it was here.
+
+Each start tries again. The log line of the deletion has the number of rows by table, and how many old accounts were of people
+who have deleted theirs. Deleted content is overwritten in the database, and the log is emptied unless another program is
+reading it just then. What earlier writes left in unused space, in free pages or inside pages in use, is not overwritten:
+sign-in records deleted by the move itself, older copies of events. It is sealed with the installation key; only
+rewriting the whole file (`VACUUM`) would remove it.
+
+**After that only a version that does not need the old tables can start:** commit `817c78e3a` or a newer one.
 
 ## Every later start
 

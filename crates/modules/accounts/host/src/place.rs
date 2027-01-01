@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use webagent_accounts::account_database::{self as database, Marker, APP_ACCOUNTS};
-use webagent_accounts::{RecordCodec, Repository};
+use webagent_accounts::{old_rows, RecordCodec, Repository};
 use webagent_host_core::AccountsPlace;
 use webagent_platform::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use webagent_storage::accounts_cipher::AccountsCipher;
@@ -214,9 +214,38 @@ pub async fn find(
         }
     };
     let accounts = own_file(root, app, codec, &id).await;
+    if let Ok(accounts) = &accounts {
+        delete_old_rows(app, &accounts.pool).await;
+    }
     // Held until this process has its share of the use lock.
     drop(lock);
     accounts
+}
+
+/// Nothing reads these rows, so a failure is no reason not to start. Each line says what is true
+/// at that moment: the rows in app.db can be gone while the record in the file is not.
+async fn delete_old_rows(app: &SqlitePool, accounts: &SqlitePool) {
+    match old_rows::delete(app, accounts).await {
+        Ok(None) => {}
+        Ok(Some(gone)) => tracing::info!(
+            %gone,
+            "The old account rows in the application database are deleted"
+        ),
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "The old account rows stay in the application database; the next start tries again"
+            );
+            return;
+        }
+    }
+    if let Err(error) = old_rows::delete_record(accounts).await {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "The application database has no old account rows; the first administrator's old \
+             record in the accounts' file stays until the next start"
+        );
+    }
 }
 const OLDER: &str = "This version does not read them there, and nothing was changed. Start the \
     version that moves them to their own file first: docs/account-databases.md, \"Older accounts\"";

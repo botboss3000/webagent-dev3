@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use webagent_accounts::account_database::{marker, Marker};
-use webagent_accounts::{RecordCodec, Repository};
+use webagent_accounts::{old_rows, RecordCodec, Repository};
 use webagent_storage::codec::Codec;
 use webagent_storage::pool::{close_pool, open_pool, APP_ACCOUNTS_DATABASE};
 
@@ -83,11 +83,14 @@ impl Fixture {
             .await
             .unwrap();
     }
+    async fn open_file(&self) -> SqlitePool {
+        SqlitePool::connect(&format!("sqlite://{}", self.path().display()))
+            .await
+            .unwrap()
+    }
     /// Changes the closed accounts' file and leaves it complete without a log.
     async fn change_file(&self, sql: &str) {
-        let file = SqlitePool::connect(&format!("sqlite://{}", self.path().display()))
-            .await
-            .unwrap();
+        let file = self.open_file().await;
         sqlx::raw_sql(sql).execute(&file).await.unwrap();
         close_pool(&file).await;
     }
@@ -121,7 +124,8 @@ async fn a_new_installation_keeps_its_accounts_in_their_own_file() {
         .account_state_by_username("first-person")
         .await;
     assert!(found.unwrap().is_some());
-    assert_eq!(count(&f.app, PEOPLE).await, 0, "none in app.db");
+    let old = "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('user_accounts','guest_details')";
+    assert_eq!(count(&f.app, old).await, 0, "no account table in app.db");
     assert_eq!(count(&f.app, "SELECT COUNT(*) FROM account_index").await, 2);
     assert!(!f.beside(".new").exists());
 }
@@ -305,39 +309,265 @@ async fn a_start_waits_for_a_program_that_has_the_accounts_for_itself() {
     assert!(found.is_ok());
 }
 
-/// The version before this one starts on an installation that this one made, if a release is
-/// taken back: what it reads and clears in app.db at a start and when an account goes. Release 1d
-/// removes these tables and this test.
-#[tokio::test]
-async fn the_version_before_can_start_on_a_new_installation() {
-    let f = Fixture::new().await;
-    closed(f.start().await.unwrap()).await;
-    for table in [
-        "user_accounts",
-        "user_profiles",
-        "account_tokens",
-        "account_factors",
-        "account_passkeys",
-        "auth_ceremonies",
-        "account_tiers",
-        "mail_stage",
-        "account_instance",
-    ] {
-        for sql in [
-            format!("SELECT COUNT(*) FROM {table} WHERE user_id NOT IN (SELECT user_id FROM account_index)"),
-            format!("DELETE FROM {table} WHERE user_id='someone'"),
-        ] {
-            sqlx::raw_sql(&sql).execute(&f.app).await.unwrap();
-        }
-        assert_eq!(
-            count(&f.app, &format!("SELECT COUNT(*) FROM {table}")).await,
-            0
-        );
+/// The account tables that older versions left in app.db; `user_profiles` refers to the first one.
+const OLD_TABLES: [&str; 13] = [
+    "user_accounts",
+    "user_profiles",
+    "account_instance",
+    "account_tokens",
+    "account_factors",
+    "account_passkeys",
+    "auth_ceremonies",
+    "password_reset_requests",
+    "guest_details",
+    "mail_stage",
+    "account_tiers",
+    "tier_changes",
+    "tier_change_counter",
+];
+/// Stands in every old row, to look for it in the bytes of the database.
+const OLD_VALUE: &str = "value-of-an-old-row";
+
+/// Puts into app.db what the move of the accounts left there, on an installation with two people
+/// and the first administrator; a third old account is of someone who deleted theirs since.
+async fn leave_old_rows(f: &Fixture) {
+    let accounts = f.start().await.unwrap();
+    for name in ["first-person", "second-person"] {
+        f.add_person(&accounts, name).await;
     }
-    sqlx::query("DELETE FROM guest_details WHERE at<1")
-        .execute(&f.app)
+    sqlx::raw_sql(
+        "INSERT INTO user_accounts(user_id,username,value) VALUES('admin','operator',x'00');
+        INSERT INTO docs(key,value) VALUES('admin',x'00');",
+    )
+    .execute(&accounts.pool)
+    .await
+    .unwrap();
+    let people: Vec<String> = sqlx::query_scalar("SELECT user_id FROM user_accounts")
+        .fetch_all(&accounts.pool)
         .await
         .unwrap();
+    let events: Vec<(i64, String)> = sqlx::query_as("SELECT seq,kind FROM events")
+        .fetch_all(&accounts.pool)
+        .await
+        .unwrap();
+    assert!(events.len() > 1);
+    f.repo(&accounts).repair_index().await.unwrap();
+    closed(accounts).await;
+
+    for table in OLD_TABLES {
+        let id = match table {
+            "user_profiles" => "user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id)",
+            "account_instance" => "instance INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT",
+            _ => "user_id TEXT PRIMARY KEY",
+        };
+        sqlx::raw_sql(&format!("CREATE TABLE {table}({id},value TEXT)"))
+            .execute(&f.app)
+            .await
+            .unwrap();
+        for person in people.iter().map(String::as_str).chain(["gone-since"]) {
+            sqlx::query(&format!("INSERT INTO {table}(user_id,value) VALUES(?,?)"))
+                .bind(person)
+                .bind(OLD_VALUE)
+                .execute(&f.app)
+                .await
+                .unwrap();
+        }
+    }
+    for (seq, kind) in events {
+        sqlx::query("INSERT INTO events(seq,session_id,kind,payload) VALUES(?,'',?,?)")
+            .bind(seq)
+            .bind(kind)
+            .bind(OLD_VALUE)
+            .execute(&f.app)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO docs(key,value) VALUES('admin','value-of-an-old-row'),
+            ('auth:registration_policy','stays'),('other:a','stays');
+        INSERT INTO events(session_id,kind,payload) VALUES('','agent_status_changed','stays'),
+            ('a-chat','account_created','stays');
+        CREATE TRIGGER moved_docs_insert BEFORE INSERT ON docs WHEN NEW.key='admin'
+            BEGIN SELECT RAISE(ABORT,'The accounts have a file of their own'); END;
+        CREATE TRIGGER moved_events_update BEFORE UPDATE ON events WHEN NEW.kind='account_created'
+            BEGIN SELECT RAISE(ABORT,'The accounts have a file of their own'); END;",
+    )
+    .execute(&f.app)
+    .await
+    .unwrap();
+}
+/// How many of the old tables and triggers app.db has.
+async fn old_parts(f: &Fixture) -> i64 {
+    let names = OLD_TABLES.map(|table| format!("'{table}'")).join(",");
+    count(
+        &f.app,
+        &format!(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table','trigger')
+            AND (name IN ({names}) OR name GLOB 'moved_*')"
+        ),
+    )
+    .await
+}
+/// Everything in app.db that is not about the old rows.
+async fn kept(f: &Fixture) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT 'doc',key||CAST(value AS TEXT) FROM docs WHERE key<>'admin'
+        UNION ALL SELECT 'event',seq||kind FROM events WHERE CAST(payload AS TEXT)='stays'
+        UNION ALL SELECT 'number',CAST(seq AS TEXT) FROM sqlite_sequence WHERE name='events'
+        UNION ALL SELECT 'person',user_id FROM account_index
+        UNION ALL SELECT 'place',state||file_id FROM accounts_place ORDER BY 1,2",
+    )
+    .fetch_all(&f.app)
+    .await
+    .unwrap()
+}
+const OLD_ROWS: &str = "SELECT (SELECT COUNT(*) FROM docs WHERE key='admin')
+    +(SELECT COUNT(*) FROM events WHERE CAST(payload AS TEXT)='value-of-an-old-row')";
+
+#[tokio::test]
+async fn the_old_rows_go_once_and_everything_else_stays() {
+    let f = Fixture::new().await;
+    leave_old_rows(&f).await;
+    let before = kept(&f).await;
+    assert_eq!(old_parts(&f).await, 15);
+
+    // Both programs start together.
+    let (one, two) = tokio::join!(f.start(), f.start());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(old_parts(&f).await, 0);
+    assert_eq!(count(&f.app, OLD_ROWS).await, 0);
+    assert_eq!(kept(&f).await, before);
+    assert_eq!(count(&one.pool, PEOPLE).await, 3);
+    let record = "SELECT COUNT(*) FROM docs WHERE key='admin'";
+    assert_eq!(count(&one.pool, record).await, 0);
+    closed(one).await;
+    closed(two).await;
+
+    // Also their bytes are gone, and later starts change nothing.
+    closed(f.start().await.unwrap()).await;
+    assert_eq!(kept(&f).await, before);
+    close_pool(&f.app).await;
+    for name in ["db/app.db", "db/app.db-wal"] {
+        let bytes = std::fs::read(f.root.path().join(name)).unwrap_or_default();
+        let found = bytes
+            .windows(OLD_VALUE.len())
+            .any(|part| part == OLD_VALUE.as_bytes());
+        assert!(!found, "{name}");
+    }
+}
+
+/// A stop after app.db was done: the accounts' file still has the administrator's old record.
+#[tokio::test]
+async fn the_next_start_finishes_what_a_stop_left() {
+    let f = Fixture::new().await;
+    leave_old_rows(&f).await;
+    closed(f.start().await.unwrap()).await;
+    f.change_file("INSERT INTO docs(key,value) VALUES('admin',x'00')")
+        .await;
+    let accounts = f.start().await.unwrap();
+    let record = "SELECT COUNT(*) FROM docs WHERE key='admin'";
+    assert_eq!(count(&accounts.pool, record).await, 0);
+}
+
+/// The rows of the application database and the record in the accounts' file go one after the other.
+#[tokio::test]
+async fn a_record_that_stays_does_not_hide_that_the_old_rows_are_gone() {
+    let f = Fixture::new().await;
+    leave_old_rows(&f).await;
+    for sql in [
+        "INSERT OR REPLACE INTO docs(key,value) VALUES('admin',x'00')",
+        "CREATE TRIGGER keep BEFORE DELETE ON docs WHEN OLD.key='admin'
+            BEGIN SELECT RAISE(ABORT,'kept'); END",
+    ] {
+        f.change_file(sql).await;
+    }
+    let record = "SELECT COUNT(*) FROM docs WHERE key='admin'";
+
+    // The two steps one by one: the first has its counts, the second its own error.
+    let file = f.open_file().await;
+    let gone = old_rows::delete(&f.app, &file).await.unwrap().unwrap();
+    assert!(gone["rows"]["user_accounts"].as_i64().unwrap() > 0);
+    let error = old_rows::delete_record(&file).await.unwrap_err();
+    assert!(error.to_string().contains("kept"), "{error}");
+    close_pool(&file).await;
+
+    // A start goes on without the second, and a later one makes up for it.
+    let accounts = f.start().await.unwrap();
+    assert_eq!(count(&accounts.pool, record).await, 1);
+    closed(accounts).await;
+    f.change_file("DROP TRIGGER keep").await;
+    let accounts = f.start().await.unwrap();
+    assert_eq!(count(&accounts.pool, record).await, 0);
+}
+
+/// Whatever speaks against it, all old rows stay and the app starts; without it they go.
+#[tokio::test]
+async fn old_rows_stay_when_something_needs_them_or_is_missing_in_the_new_file() {
+    let accounts_file = "the accounts' file";
+    for (place, spoil, mend) in [
+        (
+            "app.db",
+            "CREATE TABLE still_refers(user_id TEXT REFERENCES user_accounts(user_id));",
+            "DROP TABLE still_refers;",
+        ),
+        (
+            "app.db",
+            "CREATE TRIGGER still_writes AFTER INSERT ON docs
+                BEGIN DELETE FROM mail_stage WHERE user_id=NEW.key; END;",
+            "DROP TRIGGER still_writes;",
+        ),
+        (
+            "app.db",
+            "INSERT INTO events(seq,session_id,kind,payload)
+                VALUES(900,'','password_changed','value-of-an-old-row');",
+            "DELETE FROM events WHERE seq=900;",
+        ),
+        (
+            accounts_file,
+            "UPDATE user_accounts SET user_id='somebody' WHERE user_id='admin';",
+            "UPDATE user_accounts SET user_id='admin' WHERE user_id='somebody';",
+        ),
+    ] {
+        let f = Fixture::new().await;
+        leave_old_rows(&f).await;
+        let change = |sql: &'static str| {
+            let f = &f;
+            async move {
+                if place == accounts_file {
+                    f.change_file(sql).await;
+                } else {
+                    sqlx::raw_sql(sql).execute(&f.app).await.unwrap();
+                }
+            }
+        };
+        change(spoil).await;
+        let rows = count(&f.app, OLD_ROWS).await;
+        closed(f.find().await.unwrap()).await;
+        assert_eq!(old_parts(&f).await, 15, "{spoil}");
+        assert_eq!(count(&f.app, OLD_ROWS).await, rows, "{spoil}");
+        change(mend).await;
+        closed(f.find().await.unwrap()).await;
+        assert_eq!(old_parts(&f).await, 0, "{spoil}");
+        assert_eq!(count(&f.app, OLD_ROWS).await, 0, "{spoil}");
+    }
+}
+
+/// A start that refuses the accounts' file deletes nothing.
+#[tokio::test]
+async fn old_rows_stay_when_the_accounts_file_is_refused() {
+    let f = Fixture::new().await;
+    leave_old_rows(&f).await;
+    let rows = count(&f.app, OLD_ROWS).await;
+    let aside = f.root.path().join("kept.db");
+    std::fs::rename(f.path(), &aside).unwrap();
+    assert!(f.find().await.is_err());
+    std::fs::write(f.path(), vec![7_u8; 8192]).unwrap();
+    assert!(f.find().await.is_err());
+    assert_eq!(old_parts(&f).await, 15);
+    assert_eq!(count(&f.app, OLD_ROWS).await, rows);
+    std::fs::rename(&aside, f.path()).unwrap();
+    closed(f.find().await.unwrap()).await;
+    assert_eq!(old_parts(&f).await, 0);
 }
 
 #[tokio::test]
@@ -415,9 +645,9 @@ async fn all_sign_ins_end_in_both_databases() {
         "SELECT COUNT(*) FROM auth_ceremonies",
     ] {
         assert_eq!(count(&after.pool, left).await, 0, "{left}");
-        assert_eq!(count(&f.app, left).await, 0, "app.db: {left}");
     }
     for (rows, expected) in [
+        ("docs WHERE key GLOB 'auth:*' AND length(key)=69", 0),
         (
             "docs WHERE key GLOB 'embed:*' OR key GLOB 'notification_reader:*'",
             0,
