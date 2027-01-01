@@ -1,7 +1,7 @@
 ---
 status: living
 covers: build-service/audit.py, web/admin/pages/builds/auditor-setting.js, abilities/Administrator/prebuild_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
-summary: Broker-owned build audit pipeline — one Build Auditor (modes prebuild, dispute, postbuild) on a frontier model, versioned intent, test reviews, audit cards, tier rules, parked releases and the audit time limit, feedback, shadow controls, send-backs and dispute results delivered to the builder chat, the late audit of a release no pre-build verdict judged, the report-only auditor and the performance tracker; the audit judges the requests the task list cites, later chat messages re-judge ask cards, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
+summary: Broker-owned build audit pipeline — one Build Auditor (modes prebuild, dispute, postbuild) on a frontier model, versioned intent, test reviews, audit cards, tier rules, parked releases and the audit time limit, feedback, shadow controls, send-backs and dispute results delivered to the builder chat, the late audit of a release no pre-build verdict judged, the report-only auditor and the performance tracker
 ---
 
 # Build audit pipeline
