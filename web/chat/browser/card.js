@@ -88,6 +88,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     const run = liveRun(runs);
     if (!run || ended || !surface.chatClient?.controls) return;
     const { browser } = await surface.chatClient.controls(chat);
+    if (ended) return;
     moved = browser?.chosen_by === 'away' ? run : '';
     paint();
   }

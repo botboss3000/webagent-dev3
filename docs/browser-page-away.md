@@ -40,7 +40,7 @@ of the app itself does not ask.
   steps holds the turn open. A browser call that worked afterwards, or a new message, takes that status away.
 - **Continue** is the first suggestion above the message box. It sends the word as an ordinary message, and the new run uses the browser again. An agent whose run status is
   switched off shows no suggestions; then any message does it. Nothing starts again by itself.
-- A closed app is not counted as a tool fault for Issue Reporting (`user_side`).
+- A closed app and a move to the server browser are not counted as a tool fault for Issue Reporting (`user_side`).
 
 ## Going on in the server browser
 

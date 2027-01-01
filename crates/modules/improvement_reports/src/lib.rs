@@ -292,14 +292,15 @@ fn cut(text: &str, max: usize) -> String {
 
 /// Whether a tool result is the user's own choice or the repeat guard doing its job, not
 /// friction: a call skipped because the user wrote first, a possible duplicate held, a call
-/// the user denied, an approval left to expire, or a browser call while they had the app closed.
+/// the user denied, an approval left to expire, or a browser call while they had the app closed
+/// (also when the run then went on in the server browser).
 pub fn user_side(result: &Value) -> bool {
     let kind = result["error_kind"].as_str().unwrap_or("");
     match result["status"].as_str().unwrap_or("") {
         "not_run" => true,
         "held" => matches!(kind, "possible_duplicate" | "repeat_reason_required"),
         "denied" => matches!(kind, "user_denied" | "approval_expired" | "repeat_declined"),
-        "failed" => result["app_closed"] == true,
+        "failed" => result["app_closed"] == true || result["moved_to"] == "server",
         _ => false,
     }
 }
@@ -312,6 +313,8 @@ mod user_side_tests {
     #[test]
     fn user_choices_and_held_repeats_are_not_friction() {
         assert!(user_side(&json!({"status":"failed","app_closed":true})));
+        assert!(user_side(&json!({"status":"failed","moved_to":"server"})));
+        assert!(!user_side(&json!({"status":"failed"})));
         for (status, kind) in [
             ("not_run", ""),
             ("held", "possible_duplicate"),
