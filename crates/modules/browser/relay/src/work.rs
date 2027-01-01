@@ -18,9 +18,12 @@ use webagent_chat_host_storage::shared_chat::SharedChatStore;
 use webagent_host_core::{now, ApiError};
 use webagent_store_host::own_messages::newest_own_message;
 use webagent_store_host::store::StoreExt;
+use webagent_store_host::Store;
 
 /// The largest result, as for the browser extension.
 const MAX_RESULT: usize = 200_000;
+/// How long a call nobody waits for any more is kept before a page that asks for work removes it.
+const STALE_KEPT_SECS: u64 = 60;
 
 pub(crate) fn text<'a>(input: &'a Value, field: &str, most: usize) -> Result<&'a str, ApiError> {
     input[field]
@@ -61,6 +64,25 @@ async fn spoke(app: &App, user: &str, session: &str) -> Value {
     }
 }
 
+/// Changes the call `key` with `change` when it still is as `expected`, as one step in the store: the
+/// run that waits for it takes it away in another process. The changed call, or `None`.
+pub async fn change(
+    store: &Store,
+    key: &str,
+    expected: impl FnOnce(&Value) -> bool,
+    change: impl FnOnce(&mut Value),
+) -> anyhow::Result<Option<Value>> {
+    store
+        .update(key, |stored| match stored {
+            Some(mut call) if expected(&call) => {
+                change(&mut call);
+                (Some(call.clone()), Some(call))
+            }
+            other => (other, None),
+        })
+        .await
+}
+
 /// Gives the page that asks with `asks` the next call, if there is one for it ([`rules::offered_to`]).
 /// It is only offered: the page takes it with [`ack`] before it does anything.
 async fn next(app: &App, user: &str, agent: &str, asks: &Value) -> anyhow::Result<Option<Value>> {
@@ -72,15 +94,23 @@ async fn next(app: &App, user: &str, agent: &str, asks: &Value) -> anyhow::Resul
     let seen = app.store.get(&rules::seen(user, agent)).await?;
     let seen = seen.unwrap_or(Value::Null);
     let at = now();
-    for mut call in app.store.list(&prefix).await? {
+    for call in app.store.list(&prefix).await? {
         let key = format!("{prefix}{}", call["id"].as_str().unwrap_or(""));
         if stale(&call, at) {
-            app.store.delete(&key).await?;
+            // The tool that waits for it says how it ended, and reads it for that first.
+            if stale(&call, at.saturating_sub(STALE_KEPT_SECS)) {
+                app.store.delete(&key).await?;
+            }
         } else if open(&call, at) && rules::offered_to(&call, asks, &seen, at) {
-            call["state"] = json!("offered");
-            call["offered"] = json!(at);
-            call["page"] = asks["page"].clone();
-            app.store.put(&key, &call).await?;
+            let offer = |call: &mut Value| {
+                call["state"] = json!("offered");
+                call["offered"] = json!(at);
+                call["page"] = asks["page"].clone();
+            };
+            // The run may have ended its wait since the list was read.
+            let Some(call) = change(&app.store, &key, |call| open(call, at), offer).await? else {
+                continue;
+            };
             return Ok(Some(
                 json!({"id":call["id"],"session":call["session"],"args":call["args"],
                 "sites":call["sites"],"blocked":call["blocked"],"ask_sites":call["ask_sites"],"look":call["look"],
@@ -153,23 +183,22 @@ pub(crate) async fn ack(
     let key = format!("{}{id}", rules::calls(&user, agent));
     let guard = app.gate.lock().await;
     let at = now();
-    let mut call = app
-        .store
-        .get(&key)
+    let mine = |call: &Value| {
+        call["page"] == page
+            && call["cancelled"] != true
+            && match call["state"].as_str() {
+                Some("offered") => !open(call, at),
+                Some("claimed") => !stale(call, at),
+                _ => false,
+            }
+    };
+    let take = |call: &mut Value| {
+        call["state"] = json!("claimed");
+        call["claimed"] = json!(at);
+    };
+    let call = change(&app.store, &key, mine, take)
         .await?
-        .filter(|call| {
-            call["page"] == page
-                && call["cancelled"] != true
-                && match call["state"].as_str() {
-                    Some("offered") => !open(call, at),
-                    Some("claimed") => !stale(call, at),
-                    _ => false,
-                }
-        })
         .ok_or_else(gone)?;
-    call["state"] = json!("claimed");
-    call["claimed"] = json!(at);
-    app.store.put(&key, &call).await?;
     let key = rules::seen(&user, agent);
     let mut seen = app.store.get(&key).await?.unwrap_or(Value::Null);
     let session = call["session"].as_str().unwrap_or("");
@@ -209,22 +238,21 @@ pub(crate) async fn result(
     }
     let key = format!("{}{id}", rules::calls(&user, agent));
     let _guard = app.gate.lock().await;
-    let mut call = app
-        .store
-        .get(&key)
+    let mine = |call: &Value| call["state"] == "claimed" && call["page"] == page;
+    let end = |call: &mut Value| {
+        if let Some(error) = input["error"].as_str() {
+            call["state"] = json!("failed");
+            call["error"] = json!(error.chars().take(500).collect::<String>());
+            call["started"] = json!(input["started"] == true);
+        } else {
+            call["state"] = json!("replied");
+            call["output"] = input["output"].clone();
+            call["origin"] = json!(opened_at(&headers, app.secure));
+        }
+    };
+    change(&app.store, &key, mine, end)
         .await?
-        .filter(|call| call["state"] == "claimed" && call["page"] == page)
         .ok_or_else(gone)?;
-    if let Some(error) = input["error"].as_str() {
-        call["state"] = json!("failed");
-        call["error"] = json!(error.chars().take(500).collect::<String>());
-        call["started"] = json!(input["started"] == true);
-    } else {
-        call["state"] = json!("replied");
-        call["output"] = input["output"].clone();
-        call["origin"] = json!(opened_at(&headers, app.secure));
-    }
-    app.store.put(&key, &call).await?;
     Ok(Json(json!({"accepted":true})))
 }
 

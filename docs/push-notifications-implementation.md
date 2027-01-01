@@ -90,7 +90,7 @@ group being handled stays leased and is taken into that group.
 **A completed run** (`decide::completed`), in this order: a helper chat (sub-agent or one that
 reports to another) is dropped; so is a run started only by "a helper waits for your approval"
 notices; while the status is still being asked for, up to 75 seconds, it waits; a question
-(an open form from this run, the model's flag `needs_input`, or without a model answer a last
+(an open form from this run, the app closed while the agent needed its browser, the model's flag `needs_input`, or without a model answer a last
 line ending in "?") goes under Needs you; "could not do it" (flag `failed`) and "stopped with
 work left" (`incomplete`) under Failed or stopped; the model's own `waiting` drops it; another
 agent's run is dropped; a reminder or scheduled task (`module_binding.automation_id`, with

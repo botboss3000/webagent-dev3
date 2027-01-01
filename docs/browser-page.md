@@ -70,7 +70,7 @@ checked like a `hop`:
 - The app asks for work only while a chat on the page has a live run with that agent, or its Browser page is shown. The browser then starts
   by itself, also with the Browser page closed. With several app windows open, the one that worked
   for the chat in the last 2 minutes goes first, since it has its tabs; then the one with the chat on screen; the others after 2 to 5 seconds (`offered_to`).
-- Nobody takes the call within 30 seconds: it fails with nothing done, and the agent asks the person to open the app. The server browser is
+- Nobody takes the call: it waits 2 minutes, or as long as the agent's setting says, then fails with nothing done, and the agent ends its turn ([browser-page-away.md](browser-page-away.md)). The server browser is
   never used instead. A taken call without a result after two minutes is reported as uncertain.
 - For whom: a signed-in person in their own chat. A visitor only with listed sites. Automations, webhooks, messages between agents and outside agents never use it.
 - Actions: `browser_read` tabs, open, navigate, read, scroll, screenshot, delay (needs no page), close, your_turn and `browser_input` click, type, press. A read lists the page as text with

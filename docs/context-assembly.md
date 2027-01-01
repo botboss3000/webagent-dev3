@@ -179,8 +179,8 @@ one-click chips after a completed run. Failed or stopped runs show its fixed `fa
 (Retry, Continue) instead, with no model call. Suggestions exist only when
 the status call runs, so an agent with both the status flag and the note off gets none.
 
-The flag code can decide always wins (`code_flag`): an unanswered choice or form panel is
-`needs_input`, unfinished background work is `waiting`, task steps left are `incomplete`;
+The flag code can decide always wins (`code_flag`): an unanswered choice or form panel, or a
+closed app the browser needed ([browser-page-away.md](browser-page-away.md)), is `needs_input`, unfinished background work is `waiting`, task steps left are `incomplete`;
 the model's flag is then ignored (source `system`). Before publication the run saves
 `closing_pending` with that code flag (or none), so the session list shows it at once with
 `notification_pending: true`; the session list draws typing dots in place of the note and

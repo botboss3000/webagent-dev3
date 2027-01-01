@@ -1295,6 +1295,7 @@ impl<
             status["code_flag"] = json!(true);
         }
         task_left_flag(run, &mut status);
+        offer_continue(run, &mut status);
         Ok(Some((status, rows)))
     }
 
@@ -1326,14 +1327,15 @@ impl<
             status["fallback"] = json!(false);
             status["code_flag"] = json!(true);
         }
+        offer_continue(run, &mut status);
         status
     }
 
-    /// The flag code can decide from the run alone: an unanswered choice or form panel is
-    /// `needs_input`, unfinished background work is `waiting`, task steps left are
+    /// The flag code can decide from the run alone: an unanswered choice or form panel, or a
+    /// closed app the browser needs, is `needs_input`, unfinished background work is `waiting`, task steps left are
     /// `incomplete`; otherwise `None` and the Run status model's flag stands.
     async fn code_flag(app: &Self, run: &Value) -> Option<&'static str> {
-        if open_panel(run) {
+        if open_panel(run) || app_left(run) {
             return Some("needs_input");
         }
         let sid = run["session_id"].as_str().unwrap_or_default();
@@ -1441,6 +1443,7 @@ impl<
                 || status(&run) != "running"
                 || run["task_off"] == true
                 || open_panel(&run)
+                || app_left(&run)
                 || app.shutoff().await?
                 || !app.run_model_authorized(&run).await
             {
@@ -1613,8 +1616,8 @@ impl<
                     source.clone(),
                 );
             };
-            // A panel the user has not answered yet waits on them.
-            if open_panel(run) {
+            // A panel the user has not answered yet waits on them, and so does a closed app.
+            if open_panel(run) || app_left(run) {
                 needs_input();
                 return Ok(false);
             }
@@ -7868,15 +7871,7 @@ fn task_list_off(visibility: &Value, access: &access::authority::LiveAccess) -> 
 /// Whether this turn showed the user a choice or form panel still awaiting an answer: one
 /// drawn since the user's last message (an answer arrives as a new user message).
 fn open_panel(run: &Value) -> bool {
-    let input = run["input"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let start = input
-        .iter()
-        .rposition(|item| item["role"] == "user")
-        .map_or(0, |index| index + 1);
-    input[start..].iter().any(|item| {
+    since_message(run).iter().any(|item| {
         item["type"] == "function_call"
             && item["name"]
                 .as_str()
@@ -7889,6 +7884,50 @@ fn open_panel(run: &Value) -> bool {
                         && arguments["dismiss"] != true
                 })
     })
+}
+
+/// The run's input after the newest message.
+fn since_message(run: &Value) -> &[Value] {
+    let input = run["input"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let start = input
+        .iter()
+        .rposition(|item| item["role"] == "user")
+        .map_or(0, |index| index + 1);
+    &input[start..]
+}
+
+/// Whether the newest browser call since the last message found the person's app closed
+/// (`app_closed`, docs/browser-page-away.md): the work goes on when they are back.
+fn app_left(run: &Value) -> bool {
+    since_message(run)
+        .iter()
+        .rev()
+        .filter(|item| item["type"] == "function_call_output")
+        .filter_map(|item| serde_json::from_str::<Value>(item["output"].as_str()?).ok())
+        .find(|result| result["source_kind"] == "untrusted_browser_observation")
+        .is_some_and(|result| result["app_closed"] == true)
+}
+
+/// Puts the next prompt `Continue` first in the `status` of a run that [`app_left`] ended.
+fn offer_continue(run: &Value, status: &mut Value) {
+    const CONTINUE: &str = "Continue";
+    if !app_left(run) {
+        return;
+    }
+    let mut prompts = vec![json!(CONTINUE)];
+    if let Some(given) = status["suggestions"].as_array() {
+        prompts.extend(
+            given
+                .iter()
+                .filter(|text| **text != CONTINUE)
+                .take(2)
+                .cloned(),
+        );
+    }
+    status["suggestions"] = json!(prompts);
 }
 
 /// The text of the reply's message items.
@@ -8056,6 +8095,35 @@ mod turn_end_tests {
         // #323: presenting results is no form claim; saying a form shows is.
         assert!(form_hint("I presented the results above.", false).is_none());
         assert!(form_hint("The form should now show your options.", false).is_some());
+    }
+
+    #[test]
+    fn a_run_the_closed_app_stopped_waits_for_the_person() {
+        use super::{app_left, offer_continue};
+        use serde_json::{json, Value};
+        let user = json!({"role":"user","content":"go"});
+        let out = |result: Value| json!({"type":"function_call_output","call_id":"c","output":result.to_string()});
+        let seen = "untrusted_browser_observation";
+        let closed = out(json!({"status":"failed","app_closed":true,"source_kind":seen}));
+        let other = out(json!({"status":"success","output":"{\"app_closed\":true}"}));
+        let read = out(json!({"status":"success","output":{"app_closed":true},"source_kind":seen}));
+        let run = |items: Vec<&Value>| json!({"input":items});
+        assert!(app_left(&run(vec![&user, &closed, &other])));
+        assert!(
+            !app_left(&run(vec![&user, &closed, &read])),
+            "they came back"
+        );
+        assert!(!app_left(&run(vec![&closed, &user])), "and wrote");
+        assert!(!app_left(&run(vec![&user, &other])) && !app_left(&json!({})));
+        let mut status = json!({"suggestions":["Show it","Continue","Stop","More"]});
+        offer_continue(&run(vec![&user, &closed]), &mut status);
+        assert_eq!(
+            status["suggestions"],
+            json!(["Continue", "Show it", "Stop"])
+        );
+        let mut status = json!({"flag":"complete"});
+        offer_continue(&run(vec![&user]), &mut status);
+        assert!(status["suggestions"].is_null());
     }
 
     #[test]

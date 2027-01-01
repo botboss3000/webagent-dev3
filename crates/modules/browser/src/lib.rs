@@ -655,11 +655,14 @@ pub fn adopted_tabs(output: &Value) -> Vec<i64> {
 }
 
 /// A call the waiting tool has already given up on, or a finished one kept past the window
-/// in which a retried tool call could still pick up its result.
+/// in which a retried tool call could still pick up its result. A tool that waits longer for
+/// somebody to take its call says so in `waiting` again and again: once it is gone, by a
+/// restart for example, nobody may take the call any more.
 pub fn stale(call: &Value, at: u64) -> bool {
+    let waiting = since(call, "waiting");
     match call["state"].as_str() {
-        Some("pending") => at > since(call, "created") + OFFLINE_SECS,
-        Some("offered") => at > since(call, "offered") + LEASE_SECS + OFFLINE_SECS,
+        Some("pending") => at > waiting.max(since(call, "created")) + OFFLINE_SECS,
+        Some("offered") => at > waiting.max(since(call, "offered") + LEASE_SECS) + OFFLINE_SECS,
         Some("claimed") => at > since(call, "claimed") + ANSWER_SECS,
         _ => at > since(call, "created") + 10 * ANSWER_SECS,
     }
@@ -1255,6 +1258,11 @@ mod tests {
             &json!({"state":"pending","created":1000}),
             1001 + OFFLINE_SECS
         ));
+        // One whose tool still waits for the person to open the app again.
+        for state in ["pending", "offered"] {
+            let call = json!({"state":state,"created":1000,"offered":1000,"waiting":1120});
+            assert!(!stale(&call, 1150) && stale(&call, 1151), "{state}");
+        }
         assert!(!stale(
             &json!({"state":"replied","created":1000}),
             1000 + ANSWER_SECS

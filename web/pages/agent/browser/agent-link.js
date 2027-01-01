@@ -14,6 +14,12 @@ import { nowHere } from './visitor.js';
 /** How long a question to the person stays; the server waits two minutes for a result. */
 const ASK_MS = 90_000;
 const RETRY_MS = 5000;
+/** The server answers a question for work within 25 seconds. Without an answer by then, or after this page was hidden or
+ *  offline a while, the connection is gone although nothing says so, as when a phone wakes: it asks again. */
+const ASKED_MS = 40_000;
+const HIDDEN_MS = 20_000;
+/** How long a result is sent again when the connection is down; the server waits two minutes for it. */
+const RESULT_MS = 100_000;
 /** How long a taken call may wait for its chat's earlier one; the server waits two minutes in all. */
 const TURN_MS = 30_000;
 /** How long a call waits for the person to give the tab back, and how often the server is asked whether the run still does. */
@@ -33,11 +39,33 @@ const tellChat = (agentId, chat, text) => document.dispatchEvent(new CustomEvent
 const later = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
 /** `life` is that of the person's link (linkAgentBrowser): { signal, asks(chat) }. Nothing of it is sent once it ended. */
-async function send(agentId, path, body, { signal }) {
-  const answer = await askApp('work' + path, { agent: agentId, signal, body: { page: PAGE, ...body } });
+async function send(agentId, path, body, { signal }, cut = signal) {
+  const answer = await askApp('work' + path, { agent: agentId, signal: cut, body: { page: PAGE, ...body } });
   const got = await answer.json().catch(() => ({}));
   signal.throwIfAborted(); // an answer cut off by the end of the link is no answer
   return { status: answer.status, body: got };
+}
+
+/** Asks for the next call with what `here` says, and gives up on a connection that is gone. */
+async function next(agentId, here, life) {
+  const stop = new AbortController();
+  const end = () => stop.abort();
+  let hidden = document.hidden ? Date.now() : 0;
+  const seen = () => {
+    if (document.hidden) hidden = Date.now();
+    else if (hidden && Date.now() - hidden > HIDDEN_MS) end();
+  };
+  const timer = setTimeout(end, ASKED_MS);
+  life.signal.addEventListener('abort', end);
+  window.addEventListener('online', end);
+  document.addEventListener('visibilitychange', seen);
+  try { return await send(agentId, '', here, life, stop.signal); }
+  finally {
+    clearTimeout(timer);
+    life.signal.removeEventListener('abort', end);
+    window.removeEventListener('online', end);
+    document.removeEventListener('visibilitychange', seen);
+  }
 }
 
 /** Where the websites the person agreed to are kept, beside the browser's cookies (store.js). */
@@ -143,7 +171,15 @@ async function answer(agentId, userId, call, late, life) {
   catch (error) { result = { error: error?.message || String(error), started: error?.started === true }; }
   tellChat(agentId, call.session, '');
   if (!result || life.signal.aborted) return;
-  const { status } = await send(agentId, '/result', { id: call.id, ...result }, life);
+  // The app restarts or the connection is down: what was done on the website must not get lost.
+  let status = 0;
+  for (;;) {
+    status = await send(agentId, '/result', { id: call.id, ...result }, life).then((got) => got.status, () => 0);
+    if (life.signal.aborted) return;
+    if (status && status < 500) break;
+    if (Date.now() - call.taken > RESULT_MS) throw new Error('The result could not be sent.');
+    await later(RETRY_MS);
+  }
   if (status === 413) await send(agentId, '/result', { id: call.id, error: 'The page has too much to send at once.', started: true }, life);
 }
 
@@ -239,11 +275,12 @@ export function linkAgentBrowser({ userId, agents, website = null }) {
     try {
       while (wanted(agentId)) {
         let got;
-        try { got = await send(agentId, '', here(agentId), life); } catch { got = { status: 0 }; }
+        const asked = Date.now();
+        try { got = await next(agentId, here(agentId), life); } catch { got = { status: 0, again: Date.now() - asked > RETRY_MS }; }
         if (signal.aborted) break;
         // A website's chat renews its own sign-in; this ends when it cannot.
         if ((got.status === 401 && !website) || got.status === 403 || got.body?.off) { off.add(agentId); break; }
-        if (got.status !== 200) { await later(RETRY_MS); continue; }
+        if (got.status !== 200) { if (!got.again) await later(RETRY_MS); continue; }
         if (got.body.call) await work(agentId, userId, { ...got.body.call, run: runOf(got.body.call.session) }, life).catch((error) => console.warn('browser:', error?.message));
       }
     } finally { asking.delete(agentId); }

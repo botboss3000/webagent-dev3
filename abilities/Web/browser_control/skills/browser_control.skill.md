@@ -42,6 +42,8 @@ The agent's Browser Control settings hold an allow list and a block list of host
 
 One browser per chat session, at most two at once on the server; a session closes after 180 seconds idle. After an uncertain input or timeout, read the page before another action; nothing replays clicks, typing or navigation.
 
+In the browser inside the app: when the person closes the app, a call waits some minutes for them and then fails with nothing done (`app_closed`): finish what needs no browser, then end your turn with what is done, what is left and that you go on when they are back and press Continue or send a message. With `keep_open_note` in a result, tell them once to keep the app open.
+
 ## This app
 
 - Main pages: each has its own address, `/app#/<page>`, such as `/app#/sessions`, `/app#/account`, `/app#/wiki` or `/app#/admin/builds`; an agent's page is `/agent/<short name or agent id>/<page>`, such as `/agent/<name>/chat-designer`; opening the address is the surest way there. The buttons to the pages are in the sidebar, `#sidebar-nav`; picking an agent there swaps it to that agent's pages under a back row. On a phone the sidebar is closed: `#sidebar-button` opens it.

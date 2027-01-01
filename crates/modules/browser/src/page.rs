@@ -90,6 +90,46 @@ pub fn took(seen: &mut Value, page: &str, session: &str, at: u64) {
     }
 }
 
+/// How many minutes a call waits for the person to have the app open again: the agent's setting.
+pub fn away_minutes(settings: &Value) -> u64 {
+    let minutes = settings["app_wait_minutes"].as_f64().unwrap_or(2.0);
+    minutes.clamp(1.0, 10.0) as u64
+}
+
+/// Where a chat's record of the app's own page is kept: `told`, when its agent was asked to say that
+/// the app must stay open, and `missed`, the run that last waited for the app in vain and until when.
+pub fn chat(session: &str) -> String {
+    format!("browser_page_chat:{session}")
+}
+
+/// Whether `run` already waited in vain and no page asked for work since: another call of it
+/// need not wait again. `chat` is the chat's record, `seen` the one of the person's open pages.
+pub fn still_away(chat: &Value, seen: &Value, run: &str) -> bool {
+    chat["missed"]["run"] == run
+        && chat["missed"]["until"].as_u64() > Some(seen["seen"].as_u64().unwrap_or(0))
+}
+
+/// What the agent hears when the app stayed closed; `waited` minutes, or `None` when an earlier
+/// call of its run did the waiting.
+pub fn away(waited: Option<u64>) -> String {
+    let waited = match waited {
+        Some(1) => " for 1 minute".to_owned(),
+        Some(minutes) => format!(" for {minutes} minutes"),
+        None => String::new(),
+    };
+    format!("The browser runs inside the app on the person's device, and no open page of the app answered{waited}: they closed it, left this chat or lost the connection. Nothing was done. Do not call the browser again now. First finish what needs no browser. Then end your turn: say what is done, what is left, and that you go on when they are back in this chat and press Continue or send a message.")
+}
+
+/// What the agent is asked with the first result of a chat.
+pub fn keep_open(minutes: u64) -> String {
+    let wait = if minutes == 1 {
+        "a minute".to_owned()
+    } else {
+        format!("{minutes} minutes")
+    };
+    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: the browser works on their device, so they should keep the app, or the website this chat is on, open until you are done; if it is closed for more than {wait}, you stop there. Do not wait for an answer.")
+}
+
 fn lately(worked: &Value, at: u64) -> bool {
     worked["at"]
         .as_u64()
@@ -433,6 +473,25 @@ mod tests {
             assert_eq!(link(read.clone(), action), read);
         }
         assert_eq!(link(json!("text"), "open"), "text");
+    }
+
+    #[test]
+    fn a_run_waits_once_for_a_closed_app() {
+        for (set, minutes) in [
+            (Value::Null, 2),
+            (json!(0), 1),
+            (json!(5), 5),
+            (json!(99), 10),
+        ] {
+            assert_eq!(away_minutes(&json!({"app_wait_minutes":set})), minutes);
+        }
+        let chat = json!({"told":1,"missed":{"run":"r","until":220}});
+        let seen = |at: u64| json!({"seen":at});
+        assert!(still_away(&chat, &seen(100), "r") && still_away(&chat, &Value::Null, "r"));
+        assert!(!still_away(&chat, &seen(100), "next"));
+        assert!(!still_away(&chat, &seen(220), "r"), "the app is back");
+        assert!(!still_away(&Value::Null, &seen(100), "r"));
+        assert!(away(Some(2)).contains("for 2 minutes") && !away(None).contains("minute"));
     }
 
     #[test]

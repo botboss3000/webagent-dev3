@@ -17,6 +17,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_browser as rules;
+use webagent_browser_relay::change;
 use webagent_configuration::digest;
 use webagent_person_requests::{close_panel, ended_as, stage_notice, Notice, Outcome};
 
@@ -304,7 +305,7 @@ pub(crate) async fn next(
                     format!("This {app} browser extension is out of date; version {major}.{minor}.{patch} or newer is needed. Download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).", install_url()),
                 ));
             }
-            for mut call in app.store.list(&format!("{CALLS}{}:", device.user)).await? {
+            for call in app.store.list(&format!("{CALLS}{}:", device.user)).await? {
                 let key = format!(
                     "{CALLS}{}:{}",
                     device.user,
@@ -319,11 +320,18 @@ pub(crate) async fn next(
                 {
                     continue;
                 }
-                call["state"] = json!("offered");
-                call["offered"] = json!(now());
-                call["device"] = json!(device.id);
-                call["boot"] = json!(boot);
-                app.store.put(&key, &call).await?;
+                let give = |call: &mut Value| {
+                    call["state"] = json!("offered");
+                    call["offered"] = json!(now());
+                    call["device"] = json!(device.id);
+                    call["boot"] = json!(boot);
+                };
+                // The run may have taken it back since the list was read.
+                let Some(call) =
+                    change(&app.store, &key, |call| rules::open(call, now()), give).await?
+                else {
+                    continue;
+                };
                 let mut offered = offer(&call, version.as_deref());
                 if let Some(kept) = call["draft"].as_str() {
                     // Its sign-in is not kept with the call; an ended check leaves the app closed.
@@ -370,22 +378,19 @@ pub(crate) async fn ack(
     let device = admit(&app, &headers).await?;
     let key = format!("{CALLS}{}:{}", device.user, call_id(&input)?);
     let _guard = app.gate.lock().await;
-    let mut call = app
-        .store
-        .get(&key)
-        .await?
-        .filter(|c| {
-            c["state"] == "offered" && !rules::open(c, now()) && c["device"] == device.id.as_str()
-        })
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::CONFLICT,
-                "Action is no longer offered to this device".into(),
-            )
-        })?;
-    call["state"] = json!("claimed");
-    call["claimed"] = json!(now());
-    app.store.put(&key, &call).await?;
+    let mine = |c: &Value| {
+        c["state"] == "offered" && !rules::open(c, now()) && c["device"] == device.id.as_str()
+    };
+    let take = |c: &mut Value| {
+        c["state"] = json!("claimed");
+        c["claimed"] = json!(now());
+    };
+    change(&app.store, &key, mine, take).await?.ok_or_else(|| {
+        ApiError(
+            StatusCode::CONFLICT,
+            "Action is no longer offered to this device".into(),
+        )
+    })?;
     Ok(Json(json!({"acknowledged":true})))
 }
 
@@ -413,21 +418,18 @@ pub(crate) async fn result(
     };
     let key = format!("{CALLS}{}:{id}", device.user);
     let _guard = app.gate.lock().await;
-    let mut call = app
-        .store
-        .get(&key)
-        .await?
-        .filter(|c| c["state"] == "claimed" && c["device"] == device.id.as_str())
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "Action not waiting for a result".into(),
-            )
-        })?;
-    for (field, value) in outcome.as_object().into_iter().flatten() {
-        call[field] = value.clone();
-    }
-    app.store.put(&key, &call).await?;
+    let mine = |c: &Value| c["state"] == "claimed" && c["device"] == device.id.as_str();
+    let end = |c: &mut Value| {
+        for (field, value) in outcome.as_object().into_iter().flatten() {
+            c[field] = value.clone();
+        }
+    };
+    change(&app.store, &key, mine, end).await?.ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "Action not waiting for a result".into(),
+        )
+    })?;
     Ok(Json(json!({"accepted":true})))
 }
 
@@ -2323,7 +2325,7 @@ async fn browser_status(
         let mut output = json!({"setting":setting,"browser":"page","app_page_open":open,
             "sites":sites.view(&blocked_hosts(), true)});
         if !open {
-            output["next_step"] = json!("Ask the person to keep the app open in their web browser, at this chat or at this agent's Browser page: the browser runs there.");
+            output["next_step"] = json!("The browser runs in the app on the person's device, and it is not open there at this chat or at this agent's Browser page. Finish what needs no browser, then end your turn and ask them to open it and send a message.");
         }
         return Ok(json!({"status":"success","output":output}));
     }
@@ -2850,14 +2852,21 @@ async fn page_action(
     // again. On an agent of somebody else the person agrees to each website, on their page.
     let id = digest(&json!(["browser_page_action", call.sid, call.pending_id]));
     let key = format!("{}{id}", rules::page::calls(&user, &agent));
+    let minutes = rules::page::away_minutes(&visibility["settings"][rules::SERVER_ABILITY]);
+    let chat_key = rules::page::chat(call.sid);
     if app.store.get(&key).await?.is_none() {
+        let chat = app.store.get(&chat_key).await?.unwrap_or(Value::Null);
+        let seen = app.store.get(&rules::page::seen(&user, &agent)).await?;
+        if rules::page::still_away(&chat, &seen.unwrap_or(Value::Null), call.run_id) {
+            return Ok(app_closed(&rules::page::away(None)));
+        }
         let ask_sites = needs_consent(&app.store, &user, &agent).await?;
         let look = agent_look(app, &agent).await;
         app.store
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites.allow,"blocked":sites.block,
-                    "ask_sites":ask_sites,"look":look,"view_only":here,"state":"pending","created":now()}),
+                    "ask_sites":ask_sites,"look":look,"view_only":here,"state":"pending","created":now(),"until":now() + 60 * minutes}),
             )
             .await?;
     }
@@ -2867,11 +2876,22 @@ async fn page_action(
         &key,
         access::browser_choice::Browser::Page,
         &cancel,
-        PAGE_CLOSED,
+        &rules::page::away(Some(minutes)),
     )
     .await?;
     if matches!(doc["state"].as_str(), Some("pending" | "offered")) {
+        // Nobody took it, or the chat went to another browser meanwhile.
+        if result["status"] == "failed" && result["no_effect"] != true {
+            let missed = json!({"run":call.run_id,"until":doc["until"]});
+            note_page_chat(app, &chat_key, "missed", missed).await?;
+            return Ok(app_closed(result["output"].as_str().unwrap_or("")));
+        }
         result["no_effect"] = json!(true);
+    }
+    if result["status"] == "success" && draft.is_none() {
+        if note_page_chat(app, &chat_key, "told", json!(now())).await? {
+            result["keep_open_note"] = json!(rules::page::keep_open(minutes));
+        }
     }
     if let Some(task) = draft {
         result["previewing"] = json!(task);
@@ -2892,8 +2912,28 @@ async fn page_action(
     Ok(result)
 }
 
-/// What a call gets when no page of the person's app took it.
-const PAGE_CLOSED: &str = "The browser inside the app runs on the person's own device and no open page of the app answered, so nothing was done. Ask them to keep the app open in their web browser, at this chat or at this agent's Browser page, then try again.";
+/// Sets `field` in the chat's record `key` ([`rules::page::chat`]); true when it had none yet.
+async fn note_page_chat(app: &App, key: &str, field: &str, value: Value) -> Result<bool> {
+    let kept = app.store.get(key).await?;
+    if field == "told" && kept.is_some_and(|chat| !chat["told"].is_null()) {
+        return Ok(false);
+    }
+    app.store
+        .update(key, |chat| {
+            let mut chat = chat.filter(Value::is_object).unwrap_or_else(|| json!({}));
+            let first = chat[field].is_null();
+            chat[field] = value;
+            (Some(chat), first)
+        })
+        .await
+}
+
+/// The result of a call no open page of the person's app took. `app_closed` makes the run end as
+/// one that waits for the person (engine `app_left`).
+fn app_closed(why: &str) -> Value {
+    json!({"status":"failed","no_effect":true,"app_closed":true,"output":why,
+        "source_kind":"untrusted_browser_observation"})
+}
 
 /// Whether `user` browses inside the app as a visitor, who has the owner's lists and nothing else.
 async fn visits_by_list(
@@ -2947,13 +2987,14 @@ async fn outcome(
     unclaimed: &str,
 ) -> Result<(Value, Value)> {
     let mut ticks: u32 = 0;
+    let mut pause = TICK;
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
-                let _ = withdraw(&app.store, key).await;
-                return Ok((json!({"status":"failed","output":"Browser action cancelled"}), Value::Null));
+                let untaken = withdraw(&app.store, key).await.unwrap_or(false);
+                return Ok((json!({"status":"failed","no_effect":untaken,"output":"Browser action cancelled"}), Value::Null));
             }
-            _ = tokio::time::sleep(TICK) => {}
+            _ = tokio::time::sleep(pause) => {}
         }
         let Some(doc) = app.store.get(key).await? else {
             return Ok((
@@ -2968,7 +3009,7 @@ async fn outcome(
             && matches!(doc["state"].as_str(), Some("pending" | "offered"))
             // A failed read or withdraw is tried again next tick, the action still queued.
             && matches!(chat_browser(app, sid).await, Ok(now) if now != browser)
-            && withdraw_unclaimed(app, key).await.unwrap_or(false)
+            && withdraw_unclaimed(&app.store, key).await.unwrap_or(false)
         {
             return Ok((
                 json!({"status":"denied","no_effect":true,
@@ -2977,6 +3018,32 @@ async fn outcome(
             ));
         }
         let at = now();
+        let untaken = matches!(doc["state"].as_str(), Some("pending" | "offered"));
+        // A call with an end (`until`) waits for the person: it says that somebody still waits, and
+        // an app that is about to restart does not wait for it.
+        if let Some(until) = doc["until"].as_u64().filter(|_| untaken) {
+            let restarts = !app.ready.load(std::sync::atomic::Ordering::Acquire);
+            if (restarts || at > until) && withdraw_unclaimed(&app.store, key).await? {
+                let result = if restarts {
+                    json!({"status":"failed","no_effect":true,
+                        "output":"The app restarts, so the browser did not take this call yet. Nothing was done: call it again."})
+                } else {
+                    json!({"status":"failed","output":unclaimed})
+                };
+                return Ok((result, doc));
+            }
+            if at >= doc["waiting"].as_u64().unwrap_or(0) + WAITING_SECS {
+                // A busy database does not end the wait: the next look tries again.
+                let _ = still_waiting(&app.store, key, at).await;
+            }
+        }
+        // Nobody is there: look less often until somebody takes it.
+        let long = at > doc["created"].as_u64().unwrap_or(at) + rules::OFFLINE_SECS;
+        pause = if long && doc["state"] == "pending" {
+            4 * TICK
+        } else {
+            TICK
+        };
         let result = match doc["state"].as_str() {
             // Page text, titles and addresses come from outside: labelled like Browser
             // Control's results.
@@ -2993,8 +3060,11 @@ async fn outcome(
                 json!({"status":status,"output":format!("Browser: {error}"),
                     "source_kind":"untrusted_browser_observation"})
             }
-            Some("pending" | "offered") if rules::stale(&doc, at) => {
-                let _ = withdraw(&app.store, key).await;
+            Some("pending" | "offered") if doc["until"].is_null() && rules::stale(&doc, at) => {
+                // Taken at this very moment: its result counts.
+                if !withdraw_unclaimed(&app.store, key).await? {
+                    continue;
+                }
                 json!({"status":"failed","output":unclaimed,
                         "source_kind":"untrusted_browser_observation"})
             }
@@ -3061,35 +3131,51 @@ async fn remember_opened(app: &App, user: &str, key: &str, entry: Value) -> Resu
     Ok(())
 }
 
-/// [`withdraw`] under the gate the extension takes an action under (`ack`): true when the action
-/// was still unclaimed and is gone, false when a device took it first.
-async fn withdraw_unclaimed(app: &App, key: &str) -> Result<bool> {
-    let _guard = app.gate.lock().await;
-    let unclaimed = app
-        .store
-        .get(key)
-        .await?
-        .is_some_and(|c| matches!(c["state"].as_str(), Some("pending" | "offered")));
-    if unclaimed {
-        app.store.delete(key).await?;
-    }
-    Ok(unclaimed)
+/// Removes an action no browser has taken: true when it was still there and is gone, false when
+/// somebody took it first. One step in the store, since the app's page and the run are served by
+/// two processes.
+async fn withdraw_unclaimed(store: &Store, key: &str) -> Result<bool> {
+    store
+        .update(key, |call| match call {
+            Some(call) if matches!(call["state"].as_str(), Some("pending" | "offered")) => {
+                (None, true)
+            }
+            other => (other, false),
+        })
+        .await
 }
 
-/// Remove an action no device has taken yet; a taken one stays for its result, marked so that
-/// the app's page does not do it after the person took time to agree (`webagent_browser_relay`).
-async fn withdraw(store: &Store, key: &str) -> Result<()> {
-    let Some(mut call) = store.get(key).await? else {
-        return Ok(());
-    };
-    match call["state"].as_str() {
-        Some("pending" | "offered") => store.delete(key).await,
-        Some("claimed") => {
-            call["cancelled"] = json!(true);
-            store.put(key, &call).await
-        }
-        _ => Ok(()),
+/// [`withdraw_unclaimed`]; a taken action stays for its result, marked so that the app's page does
+/// not do it after the person took time to agree (`webagent_browser_relay`).
+async fn withdraw(store: &Store, key: &str) -> Result<bool> {
+    if withdraw_unclaimed(store, key).await? {
+        return Ok(true);
     }
+    store
+        .update(key, |mut call| {
+            if let Some(call) = call.as_mut().filter(|call| call["state"] == "claimed") {
+                call["cancelled"] = json!(true);
+            }
+            (call, false)
+        })
+        .await
+}
+
+/// How often a tool that waits for the person says so in its call ([`rules::stale`]).
+const WAITING_SECS: u64 = 10;
+
+/// Notes at `at` in the action `key`, while nobody has taken it, that its tool still waits.
+async fn still_waiting(store: &Store, key: &str, at: u64) -> Result<()> {
+    store
+        .update(key, |mut call| {
+            let untaken =
+                |call: &&mut Value| matches!(call["state"].as_str(), Some("pending" | "offered"));
+            if let Some(call) = call.as_mut().filter(untaken) {
+                call["waiting"] = json!(at);
+            }
+            (call, ())
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -3804,6 +3890,107 @@ mod tests {
         );
         assert_eq!(result.unwrap()["status"], "failed");
         assert_eq!(ask("/ack", mine).await.0, StatusCode::CONFLICT);
+    }
+
+    /// With the app closed a call waits as long as the agent's setting says, then ends with nothing
+    /// done; the run's next one does not wait again until the app is back.
+    #[tokio::test]
+    async fn a_call_ends_well_when_the_app_stays_closed() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::enable_ability(&app, "browser_control").await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let store = app.store.for_agent("shared_default").await.unwrap();
+        let mut settings = store.agent_abilities_for("shared_default").await.unwrap();
+        let revision = settings["revision"].as_u64().unwrap();
+        settings["settings"][rules::SERVER_ABILITY] =
+            json!({"browser":"page","allow_sites":"shop.example","app_wait_minutes":3});
+        store
+            .save_agent_abilities(&settings, revision)
+            .await
+            .unwrap();
+        let act = |run_id: &'static str, pending_id: &'static str| {
+            let (app, sid) = (app.clone(), sid.clone());
+            async move {
+                let call = tools::native::Call {
+                    sid: &sid,
+                    run_id,
+                    generation: "",
+                    pending_id,
+                };
+                let read = json!({"action":"read"});
+                page_action(&app, call, &read, None, CancellationToken::new())
+                    .await
+                    .unwrap()
+            }
+        };
+        let prefix = rules::page::calls("admin", "shared_default");
+        // Does `then` to the one call in line.
+        let waiting = |then: fn(&mut Value)| {
+            let (app, prefix) = (app.clone(), prefix.clone());
+            async move {
+                loop {
+                    let calls = app.store.list(&prefix).await.unwrap();
+                    let open = |call: &&Value| call["state"] == "pending";
+                    if let Some(mut call) = calls.iter().find(open).cloned() {
+                        let key = format!("{prefix}{}", call["id"].as_str().unwrap());
+                        let waits =
+                            call["until"].as_u64().unwrap() - call["created"].as_u64().unwrap();
+                        assert_eq!(waits, 180);
+                        then(&mut call);
+                        app.store.put(&key, &call).await.unwrap();
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        };
+        let over = |call: &mut Value| call["until"] = json!(1);
+        let (closed, ()) = tokio::join!(act("one", "a"), waiting(over));
+        assert_eq!(closed["status"], "failed");
+        assert!(closed["app_closed"] == true && closed["no_effect"] == true);
+        assert!(closed["output"].as_str().unwrap().contains("for 3 minutes"));
+        assert!(app.store.list(&prefix).await.unwrap().is_empty());
+        let again = tokio::time::timeout(Duration::from_secs(5), act("one", "b")).await;
+        assert_eq!(again.unwrap()["app_closed"], true, "the same run");
+        // The next run waits again, and the first result of the chat asks to keep the app open.
+        let done = |call: &mut Value| {
+            call["state"] = json!("replied");
+            call["output"] = json!({"tab":1,"text":"Hello"});
+        };
+        let (first, ()) = tokio::join!(act("two", "c"), waiting(done));
+        assert!(first["keep_open_note"]
+            .as_str()
+            .unwrap()
+            .contains("3 minutes"));
+        assert!(first["app_closed"].is_null());
+        let (second, ()) = tokio::join!(act("two", "d"), waiting(done));
+        assert_eq!(second["status"], "success");
+        assert!(second["keep_open_note"].is_null(), "asked once in a chat");
+        // A page that takes the call as the wait ends keeps it; one nobody took is gone for good.
+        for (state, gone) in [("claimed", false), ("offered", true), ("pending", true)] {
+            let key = format!("{prefix}{state}");
+            let call = json!({"id":state,"state":state});
+            app.store.put(&key, &call).await.unwrap();
+            assert_eq!(withdraw_unclaimed(&app.store, &key).await.unwrap(), gone);
+            assert_eq!(
+                app.store.get(&key).await.unwrap().is_none(),
+                gone,
+                "{state}"
+            );
+            still_waiting(&app.store, &key, 5).await.unwrap();
+            app.store.delete(&key).await.unwrap();
+        }
+        // An app about to restart does not wait for the person.
+        let stop = |_: &mut Value| {};
+        let restart = async {
+            waiting(stop).await;
+            app.ready.store(false, std::sync::atomic::Ordering::Release);
+        };
+        let (cut, ()) = tokio::join!(act("three", "e"), restart);
+        assert!(
+            cut["no_effect"] == true && cut["app_closed"].is_null(),
+            "{cut}"
+        );
     }
 
     /// The page hears where the person may go with the agent, a visit elsewhere is refused here too,

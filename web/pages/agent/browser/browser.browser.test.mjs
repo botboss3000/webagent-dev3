@@ -99,10 +99,12 @@ async function answerWork(step, req) {
   const agent = req.headers['x-browser-agent'];
   const body = JSON.parse(Buffer.concat(parts));
   if (step === 'ack') return work.stopped ? 409 : 200;
+  if (step === 'result' && work.down) { work.down--; return 502; }
   if (step === 'result') { work.results.push(body); return 200; }
   work.asked.push(agent);
   work.here = body;
   if (work.off) return { off: true };
+  if (work.silent) { work.silent--; await new Promise(() => {}); }
   await new Promise((done) => { setTimeout(done, 100); });
   const at = work.waiting.findIndex((call) => call.agent === agent);
   return { call: at < 0 ? null : work.waiting.splice(at, 1)[0] };
@@ -264,6 +266,16 @@ try {
     call({ action: 'read' });
     assert.deepEqual((await result()).output, { did: 'read' });
     assert.deepEqual([work.here.chats, work.here.visible], [['s'], true], 'says which chat is open here');
+    // The connection is lost without a word: the page asks again when it is back, and a result waits for the app.
+    work.silent = 1;
+    while (work.silent) await page.waitForTimeout(50);
+    work.down = 1;
+    call({ action: 'read' });
+    await page.waitForTimeout(300);
+    assert.equal(work.waiting.length, 1, 'nobody takes it');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    for (let i = 0; i < 160 && !work.results.length; i++) await page.waitForTimeout(100);
+    assert.deepEqual([(await result())?.output, work.down], [{ did: 'read' }, 0]);
     // An opened page comes with a link; pressed here it leads to the page in this window.
     call({ action: 'open', url: 'https://site.example/news' });
     assert.equal((await result()).output.page_link, undefined, 'the server adds it');

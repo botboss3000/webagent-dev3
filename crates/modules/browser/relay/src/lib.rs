@@ -32,6 +32,7 @@ mod work;
 
 use limiter::{Counts, Shared};
 pub use visitors::visitor_sites;
+pub use work::change;
 
 /// The ability whose people have the Browser page.
 pub const ABILITY: &str = webagent_browser::SERVER_ABILITY;

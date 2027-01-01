@@ -40,6 +40,23 @@
         "hint": "Which browser the agent works in."
       },
       {
+        "key": "app_wait_minutes",
+        "label": "Wait for the app",
+        "type": "number",
+        "default": 2,
+        "min": 1,
+        "max": 10,
+        "step": 1,
+        "hint": "Minutes the agent waits when the person closes the app. Then it stops and says what is left.",
+        "hidden_when": {
+          "browser": [
+            "server",
+            "own",
+            "both"
+          ]
+        }
+      },
+      {
         "key": "sign_in_app",
         "label": "Sign in to this app",
         "type": "boolean",
