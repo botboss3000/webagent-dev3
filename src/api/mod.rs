@@ -12,6 +12,8 @@ mod admin;
 mod auth;
 #[path = "../../crates/modules/chat/host/api/sessions.rs"]
 pub(crate) mod chat_sessions;
+#[cfg(test)]
+mod client_accounts_guard_tests;
 #[path = "../../crates/modules/chat/host/api/conversation_history.rs"]
 pub(crate) mod conversation_history;
 pub(crate) mod credential_routes;

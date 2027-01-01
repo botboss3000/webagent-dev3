@@ -12,7 +12,8 @@ pub struct StoredAccounts {
     pub owner: Option<Vec<u8>>,
 }
 
-/// One account in work over several, which one damaged record must not stop (#984). `Unreadable`
+/// One account in work over several, which one damaged record must not stop (#984), nor a
+/// client's file that cannot be opened. `Unreadable`
 /// is not `Gone`: skip it where nothing depends on it, and never delete, allow or count by it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListedAccount {
@@ -151,7 +152,12 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .bind(id)
                 .fetch_optional(self.accounts)
                 .await?;
-        Ok(match blob.map(|blob| self.unseal(&blob)) {
+        let account = blob.map(|blob| {
+            let account = self.unseal(&blob)?;
+            self.names(&account, id)?;
+            anyhow::Ok(account)
+        });
+        Ok(match account {
             None => ListedAccount::Gone,
             Some(Ok(account)) => ListedAccount::Whole(state(&account)),
             Some(Err(error)) => {

@@ -57,8 +57,9 @@ pub trait AccountsStore {
         &'a self,
         id: &'a str,
     ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
-    /// The account for work over several, where one unreadable record is skipped and logged. A
-    /// client group that cannot be opened is an error: nobody knows whether the account exists.
+    /// The account for work over several, where one unreadable record is skipped and logged. So
+    /// is everybody in a client group that cannot be opened: nobody knows whether they exist, and
+    /// `Unreadable` says just that. Only when too many groups are open is it an error.
     fn listed_account<'a>(
         &'a self,
         id: &'a str,
@@ -128,9 +129,20 @@ impl AccountsStore for StoreCore {
         if own != ListedAccount::Gone {
             return Ok(own);
         }
-        match groups::of_client(self, id).await? {
-            Some(group) => group.repository().listed_account(id).await,
-            None => Ok(ListedAccount::Gone),
+        let Some(entry) = groups::entry(self, id).await? else {
+            return Ok(ListedAccount::Gone);
+        };
+        match groups::open(self, entry.group).await {
+            Ok(group) => group.repository().listed_account(id).await,
+            Err(error) if error.is::<webagent_storage::pool::Busy>() => Err(error),
+            Err(error) => {
+                tracing::warn!(
+                    account = id,
+                    error = format!("{error:#}"),
+                    "Skipped an account whose group cannot be opened"
+                );
+                Ok(ListedAccount::Unreadable)
+            }
         }
     }
     async fn account_exists<'a>(&'a self, id: &'a str) -> Result<bool> {

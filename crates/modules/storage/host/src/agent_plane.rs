@@ -383,6 +383,29 @@ impl StorageStore {
             &self.user_id,
             &self.core,
         )
+        .with_groups(webagent_accounts_host::groups::open_for_access)
+    }
+
+    /// The group of accounts `agent` uses, from its own record now. `None` only when the
+    /// directory was read and has no such agent; anything that could not be read is an error.
+    pub async fn accounts_id_of_agent(
+        &self,
+        agent: &str,
+    ) -> Result<Option<webagent_accounts_host::groups::AccountsId>> {
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_directory WHERE id=?)")
+                .bind(agent)
+                .fetch_one(&self.app_pool)
+                .await?;
+        if !known {
+            return Ok(None);
+        }
+        let scoped = self.for_agent(agent).await?;
+        let accounts: String = sqlx::query_scalar("SELECT accounts_id FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_one(&scoped.agent_pool)
+            .await?;
+        webagent_accounts_host::groups::AccountsId::parse(&accounts).map(Some)
     }
 }
 

@@ -9,6 +9,7 @@ use crate::{
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use webagent_accounts::groups::AccountsId;
 
 /// The level a signed-out visitor stands on, below every other one.
 const VISITOR: &str = "visitor";
@@ -50,30 +51,37 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     /// The membership `user` has of `agent` now, given or automatic; none for a removed account.
     pub async fn resolved_membership(&self, user: &str, agent: &str) -> Result<Option<Value>> {
-        let owner = self.directory_owner(agent).await?;
-        let (_, raw) = self.agent_and_membership(user, agent, &owner).await?;
-        if user == owner || given_above_visitor(raw.as_ref())? {
+        let (owner, group) = self.owner_and_group(user, agent).await?;
+        let (_, raw, accounts) = self.agent_and_membership(user, agent, &owner).await?;
+        if group.is_app()
+            && accounts.is_app()
+            && (user == owner || given_above_visitor(raw.as_ref())?)
+        {
             return membership_from(user, agent, &owner, raw, || {
                 unreachable!("owners and people given a level need no account read")
             });
         }
         // The account decides too: it is read before and after the agent's records, as
         // `live_access` does, so the answer was true at one moment.
+        let from = self.caller_accounts(group.clone()).await?;
         let mut looks = crate::account_looks::Looks::default();
-        let (stored, metadata, raw) = loop {
-            let stored = self.look_at_accounts(user, None, &mut looks).await?;
-            let (metadata, raw) = self.agent_and_membership(user, agent, &owner).await?;
+        let (stored, metadata, raw, accounts) = loop {
+            let stored = self.look(&from, user, None, &mut looks).await?;
+            let (metadata, raw, accounts) = self.agent_and_membership(user, agent, &owner).await?;
             if self
-                .accounts_unchanged(&stored, user, None, &mut looks)
+                .unchanged(&from, &stored, user, None, &mut looks)
                 .await?
             {
-                break (stored, metadata, raw);
+                break (stored, metadata, raw, accounts);
             }
         };
-        let Some(account) = self.accounts().stored_state(stored.caller.as_deref())? else {
+        let Some(account) = self.caller_state(&from, &stored, user)? else {
             return Ok(None);
         };
         let principal = Principal::from_account(&account)?;
+        if !group_admits(&accounts, &group, user == owner, &principal, raw.as_ref())? {
+            return Ok(None);
+        }
         let policy = MemberAccess::from_metadata(agent, &metadata)?;
         membership_from(user, agent, &owner, raw, || Ok((principal, policy, true)))
     }
@@ -145,6 +153,60 @@ fn given_above_visitor(raw: Option<&Value>) -> Result<bool> {
     let relationship: Relationship = serde_json::from_value(raw["relationship"].clone())?;
     Ok(relationship == Relationship::Revoked
         || membership_level(Some(raw), relationship)? != VISITOR)
+}
+
+/// Whether somebody added this person by name and gave them a level above Visitor. The automatic
+/// access of a visit doesn't count, nor does a guest's own row.
+fn added_by_name(raw: Option<&Value>) -> Result<bool> {
+    let Some(raw) = raw.filter(|raw| decided(raw)) else {
+        return Ok(false);
+    };
+    let relationship: Relationship = serde_json::from_value(raw["relationship"].clone())?;
+    Ok(relationship != Relationship::Revoked
+        && membership_level(Some(raw), relationship)? != VISITOR)
+}
+
+/// The one rule for who may reach an agent at all, by whose accounts the agent uses and where the
+/// person's account is. Everything else (status, level, blocks) is asked afterwards.
+///
+/// An app account reaches an agent with accounts of its own as its owner, as an administrator or
+/// when added by name, never as a guest or because it once joined by itself. A client account
+/// reaches only the agents of exactly its own group, never as owner or Operator.
+pub(crate) fn group_admits(
+    agent: &AccountsId,
+    caller: &AccountsId,
+    owns: bool,
+    principal: &Principal,
+    raw: Option<&Value>,
+) -> Result<bool> {
+    if !caller.is_app() {
+        return Ok(agent == caller && !owns && !operator(raw));
+    }
+    Ok(agent.is_app()
+        || owns
+        || principal.administrator()
+        || (principal.role != Role::Guest && added_by_name(raw)?))
+}
+
+/// Whether the stored membership `raw` names an Operator or an owner.
+fn operator(raw: Option<&Value>) -> bool {
+    raw.is_some_and(|raw| raw["agent_administrator"] == true || raw["relationship"] == "owner")
+}
+
+/// Whether a person of `target`'s group may be given access to an agent that uses the accounts of
+/// `agent`: somebody of the same group, or an app account that is no guest. Operators are app
+/// accounts.
+pub(crate) fn may_be_given(
+    agent: &AccountsId,
+    target: &AccountsId,
+    role: Role,
+    operator: bool,
+) -> bool {
+    if target.is_app() {
+        agent.is_app() || role != Role::Guest
+    } else {
+        agent == target && !operator
+    }
 }
 
 /// `resolved_membership` from records already read: `raw` is the stored membership and

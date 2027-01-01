@@ -5,6 +5,7 @@ use crate::{self as access, AccountStatus, Principal, Relationship, Role, Tier};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
+use webagent_accounts::groups::AccountsId;
 pub use webagent_accounts::TierRow;
 
 fn account_view(value: &Value) -> Result<Value> {
@@ -215,15 +216,6 @@ pub(crate) const ACCOUNT_EVENTS: &str =
 pub(crate) const OTHER_EVENTS: &str = "'agent_membership_changed','agent_status_changed',\
     'agent_tool_permissions_changed','agent_tool_callers_changed',\
     'agent_ability_permissions_changed','outside_connection_created','outside_connection_ended'";
-
-/// An agent linked to a client's group of accounts is closed to everybody, its owner too, until
-/// the access rules ask whose account a person has.
-pub(crate) fn app_accounts_only(accounts: &str) -> Result<()> {
-    if !webagent_accounts::groups::AccountsId::parse(accounts)?.is_app() {
-        bail!("This agent has accounts of its own, which can't be used yet");
-    }
-    Ok(())
-}
 
 /// The agent's own record names the same owner as the directory.
 fn owner_agrees(agent: &str, owner: &str, metadata: &Value) -> Result<()> {
@@ -747,6 +739,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             )
             .await?;
         tx.commit().await?;
+        self.tier_clients(&tier.id, true).await?;
         Ok(tier)
     }
     pub async fn agent_membership(&self, user: &str, agent: &str) -> Result<Option<Value>> {
@@ -771,9 +764,29 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .bind(agent)
                 .fetch_one(self.agent_pool)
                 .await?;
-        app_accounts_only(&accounts)?;
+        AccountsId::parse(&accounts)?;
         owner_agrees(agent, &owner, &self.unseal_agent(&blob)?)?;
         Ok(owner)
+    }
+    /// The owner the directory names ([`Self::directory_owner`]) and the group of `user` by the
+    /// index, in one statement.
+    pub(crate) async fn owner_and_group(
+        &self,
+        user: &str,
+        agent: &str,
+    ) -> Result<(String, AccountsId)> {
+        let (owner, indexed): (String, Option<String>) = sqlx::query_as(
+            "SELECT owner_id,(SELECT accounts_id FROM account_index WHERE user_id=?)
+            FROM agent_directory WHERE id=?",
+        )
+        .bind(user)
+        .bind(agent)
+        .fetch_one(self.app_pool)
+        .await?;
+        #[cfg(test)]
+        crate::authority::between_reads::after(crate::authority::between_reads::Read::Application)
+            .await;
+        Ok((owner, Self::group_named(user, indexed.as_deref())?))
     }
     /// The owner the directory names. The agent's own record must name the same one
     /// ([`Self::agent_and_membership`], [`Self::agent_owner`]) before anything rests on it.
@@ -787,14 +800,14 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await;
         Ok(owner)
     }
-    /// The agent's metadata and `user`'s stored membership, read in one statement; refused when
-    /// the agent's record does not name `owner`.
+    /// The agent's metadata, `user`'s stored membership and whose accounts the agent uses, read in
+    /// one statement; refused when the agent's record does not name `owner`.
     pub(crate) async fn agent_and_membership(
         &self,
         user: &str,
         agent: &str,
         owner: &str,
-    ) -> Result<(Value, Option<Value>)> {
+    ) -> Result<(Value, Option<Value>, AccountsId)> {
         if !access::valid_id(user) {
             bail!("Invalid membership identity");
         }
@@ -809,38 +822,36 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(agent)
         .fetch_one(self.agent_pool)
         .await?;
-        app_accounts_only(&accounts)?;
+        let accounts = AccountsId::parse(&accounts)?;
         let metadata = self.unseal_agent(&metadata)?;
         owner_agrees(agent, owner, &metadata)?;
         let membership = membership
             .map(|membership| self.unseal_agent(&membership))
             .transpose()?;
-        Ok((metadata, membership))
+        Ok((metadata, membership, accounts))
     }
     pub async fn agent_authority(&self, user: &str, agent: &str) -> Result<Value> {
         if !access::valid_id(user) {
             bail!("Invalid membership identity");
         }
         self.for_agent(agent).await?;
-        let owner = self.directory_owner(agent).await?;
+        let (owner, group) = self.owner_and_group(user, agent).await?;
+        let from = self.caller_accounts(group.clone()).await?;
         // The accounts before and after the agent's records, as `live_access` reads them, so the
         // answer was true at one moment.
         let mut looks = crate::account_looks::Looks::default();
-        let (stored, membership) = loop {
-            let stored = self
-                .look_at_accounts(user, Some(&owner), &mut looks)
-                .await?;
-            let (_, membership) = self.agent_and_membership(user, agent, &owner).await?;
+        let (stored, membership, accounts) = loop {
+            let stored = self.look(&from, user, Some(&owner), &mut looks).await?;
+            let (_, membership, accounts) = self.agent_and_membership(user, agent, &owner).await?;
             if self
-                .accounts_unchanged(&stored, user, Some(&owner), &mut looks)
+                .unchanged(&from, &stored, user, Some(&owner), &mut looks)
                 .await?
             {
-                break (stored, membership);
+                break (stored, membership, accounts);
             }
         };
         let account = self
-            .accounts()
-            .stored_state(stored.caller.as_deref())?
+            .caller_state(&from, &stored, user)?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let principal = Principal::from_account(&account)?;
         if membership.as_ref().is_some_and(|v| {
@@ -862,7 +873,15 @@ impl<C: RecordCodec> Repository<'_, C> {
         // #432: a restricted or missing owner takes the agent from everybody else, appointed
         // agent administrators included (asked only for a caller who is not the owner; the
         // owner's own status already decides through `principal`).
-        let blocked = owner != user && self.stored_owner_block(stored.owner.as_deref())?.is_some();
+        let blocked = (owner != user
+            && self.stored_owner_block(stored.owner.as_deref())?.is_some())
+            || !crate::membership::group_admits(
+                &accounts,
+                &group,
+                owner == user,
+                &principal,
+                membership.as_ref(),
+            )?;
         Ok(
             json!({"agent_id":agent,"owner_id":owner,"relationship":relationship,
             "revision":membership.as_ref().and_then(|v|v["revision"].as_u64()).unwrap_or(0),
@@ -1014,6 +1033,26 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await
     }
+    /// Refuses to give the person `target` of `group` access to an agent that uses other accounts.
+    /// `tx` holds the agent's write lock, so the agent keeps its accounts until the write.
+    pub(crate) async fn check_may_be_given(
+        &self,
+        tx: &mut sqlx::SqliteConnection,
+        agent: &str,
+        group: &AccountsId,
+        target: &Value,
+        operator: bool,
+    ) -> Result<()> {
+        let accounts: String = sqlx::query_scalar("SELECT accounts_id FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_one(tx)
+            .await?;
+        let role = Principal::from_account(target)?.role;
+        if !crate::membership::may_be_given(&AccountsId::parse(&accounts)?, group, role, operator) {
+            bail!("This agent uses other accounts");
+        }
+        Ok(())
+    }
     async fn write_agent_membership(
         &self,
         user: &str,
@@ -1031,10 +1070,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         {
             bail!("Agent owner relationship cannot be changed");
         }
-        let target = self
-            .account_by_id(user)
-            .await?
-            .ok_or_else(|| anyhow!("Account not found"))?;
+        let (group, target) = self.account_in_its_group(user).await?;
+        let target = target.ok_or_else(|| anyhow!("Account not found"))?;
         if actor.is_some_and(|(_, operator)| operator) && target["role"] == "guest" {
             bail!("Anonymous identities cannot be Operators");
         }
@@ -1050,6 +1087,16 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(agent)
         .fetch_optional(&mut *tx)
         .await?;
+        if relationship != Relationship::Revoked && origin == "explicit" {
+            self.check_may_be_given(
+                &mut tx,
+                agent,
+                &group,
+                &target,
+                relationship == Relationship::Owner || actor.is_some_and(|(_, operator)| operator),
+            )
+            .await?;
+        }
         // A user who left is listed nowhere, so re-adding them starts a new membership.
         let previous = blob
             .as_ref()

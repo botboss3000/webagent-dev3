@@ -80,8 +80,12 @@ impl<C: RecordCodec> Repository<'_, C> {
             .bind(id)
             .fetch_optional(self.accounts)
             .await?;
-        row.map(|r| self.unseal(&r.get::<Vec<u8>, _>("value")))
-            .transpose()
+        row.map(|r| {
+            let account = self.unseal(&r.get::<Vec<u8>, _>("value"))?;
+            self.names(&account, id)?;
+            Ok(account)
+        })
+        .transpose()
     }
 
     pub(crate) async fn account_by_username(&self, username: &str) -> Result<Option<Value>> {

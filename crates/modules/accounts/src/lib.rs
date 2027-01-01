@@ -115,10 +115,13 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         self
     }
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
+        self.fits_group(value)?;
         self.codec.seal(value)
     }
     fn unseal(&self, value: &[u8]) -> Result<Value> {
-        self.codec.unseal(value)
+        let value = self.codec.unseal(value)?;
+        self.fits_group(&value)?;
+        Ok(value)
     }
     fn seal_app(&self, value: &Value) -> Result<Vec<u8>> {
         self.codec.seal_app(value)

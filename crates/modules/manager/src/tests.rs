@@ -443,6 +443,12 @@ mod independent_runtime_io {
         }
     }
     impl RuntimeStorage for Storage {
+        fn open_group(
+            &self,
+            _: webagent_access::client_accounts::AccountsId,
+        ) -> webagent_access::client_accounts::Opening<'_> {
+            Box::pin(async { Err(anyhow::anyhow!("No client groups in this fixture")) })
+        }
         fn models_pool(&self) -> &sqlx::SqlitePool {
             &self.app
         }
@@ -883,7 +889,7 @@ mod independent_runtime_io {
             let default_agent = pool(root.path().join("default-agent-trap.db")).await;
             sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY,username TEXT,value BLOB,auth_epoch INTEGER NOT NULL DEFAULT 0); CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);
-                CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
+                CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT); CREATE TABLE account_index(user_id TEXT PRIMARY KEY,accounts_id TEXT NOT NULL,pending INTEGER NOT NULL DEFAULT 0); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE entitlement_tiers(tier_id TEXT PRIMARY KEY,revision INTEGER,value BLOB);").execute(&app).await.unwrap();
             webagent_access::billing_link::schema(&app, &app)
                 .await

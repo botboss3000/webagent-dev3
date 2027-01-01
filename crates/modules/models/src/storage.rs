@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 use std::{future::Future, path::Path, sync::Arc};
 use webagent_access::{
     authority::LiveAccess,
+    client_accounts::{AccountsId, Opening},
     storage::{RecordCodec, Repository as AccessRepository},
 };
 /// One account's own model database (`user_data/<uid>/models.db`) with its own data key.
@@ -91,6 +92,8 @@ pub trait RuntimeStorage: RecordCodec + Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<SqlitePool>> + Send + 'a;
     /// The Model Catalog's own database (`db/models.db`).
     fn models_pool(&self) -> &SqlitePool;
+    /// A client group's accounts, for a caller who belongs to one.
+    fn open_group(&self, id: AccountsId) -> Opening<'_>;
     /// Seal and open records of the Model Catalog database with its own key.
     fn models_seal(&self, value: &Value) -> Result<Vec<u8>>;
     fn models_unseal(&self, data: &[u8]) -> Result<Value>;
@@ -159,6 +162,7 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
             self.actor,
             self.storage,
         )
+        .with_groups(C::open_group)
     }
     pub(crate) async fn live_access(&self, user: &str, agent: &str) -> Result<LiveAccess> {
         webagent_access::authority::validate_live_access(user, agent)?;
@@ -172,6 +176,7 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
             self.actor,
             self.storage,
         )
+        .with_groups(C::open_group)
         .live_access(user, agent)
         .await
     }
@@ -209,7 +214,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         self.storage.agent_pool(agent).await
     }
     pub(crate) async fn account_by_id(&self, user: &str) -> Result<Option<Value>> {
-        self.access().account_by_id(user).await
+        self.access().account_of(user).await
     }
     pub(crate) async fn entitlement_tier(&self, id: &str) -> Result<Option<webagent_access::Tier>> {
         self.access().entitlement_tier(id).await
@@ -225,6 +230,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             self.actor,
             self.storage,
         )
+        .with_groups(C::open_group)
         .agent_authority(user, agent)
         .await
     }

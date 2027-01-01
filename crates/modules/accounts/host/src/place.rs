@@ -420,10 +420,9 @@ pub(crate) fn open_group<'a>(
                 app: codec,
                 accounts: &cipher,
             };
-            Repository::new(&pool, app, keys)
-                .in_group(group.clone())
-                .initialize_file()
-                .await?;
+            let accounts = Repository::new(&pool, app, keys).in_group(group.clone());
+            accounts.initialize_file().await?;
+            accounts.repair_client_index().await?;
             webagent_storage::revisions::install_accounts(&pool).await?;
             webagent_accounts::ensure_tier_tables(&pool, 0, false).await?;
             anyhow::Ok((pool, cipher))

@@ -73,7 +73,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     async fn catalog_tier(&self, user: &str) -> Result<Tier> {
         let account = self
             .access()
-            .account_by_id(user)
+            .account_of(user)
             .await?
             .ok_or_else(|| anyhow::anyhow!("Account unavailable"))?;
         let principal = Principal::from_account(&account)?;

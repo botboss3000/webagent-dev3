@@ -941,6 +941,8 @@ impl<C: RecordCodec> Repository<'_, C> {
             bail!("Use explicit Operator appointment");
         }
         let owner = self.agent_owner(agent).await?;
+        let (group, target) = self.account_in_its_group(user).await?;
+        let target = target.ok_or_else(|| anyhow!("Account not found"))?;
         let mut tx = self.agent_pool.begin().await?;
         sqlx::query("UPDATE agents SET revision=revision WHERE id=?")
             .bind(agent)
@@ -983,6 +985,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(agent)
         .fetch_one(&mut *tx)
         .await?;
+        self.check_may_be_given(&mut tx, agent, &group, &target, false)
+            .await?;
         let mut membership = self.unseal_agent(&blob)?;
         if membership["revision"] != expected
             || membership["relationship"] == "revoked"

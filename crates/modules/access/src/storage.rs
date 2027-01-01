@@ -67,6 +67,8 @@ pub struct Repository<'a, C: RecordCodec> {
     actor_id: &'a str,
     pub(crate) codec: &'a C,
     accounts_codec: AccountsCodec<'a, C>,
+    /// How to read a caller who belongs to a client group (`client_accounts.rs`).
+    pub(crate) open_group: Option<crate::client_accounts::OpenGroup<C>>,
 }
 impl<'a, C: RecordCodec> Repository<'a, C> {
     /// Trusted root composition supplies existing pools with their bound agent identity.
@@ -88,6 +90,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             actor_id,
             codec,
             accounts_codec: AccountsCodec(codec),
+            open_group: None,
         }
     }
     pub(crate) async fn for_agent(&self, id: &str) -> Result<&Self> {
@@ -139,6 +142,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
                 ids.push(id);
             }
         }
+        ids.extend(self.tier_clients(tier, false).await?);
         Ok(ids)
     }
 }
@@ -157,12 +161,15 @@ pub(crate) mod integration_tests {
     pub(crate) struct Codec {
         cipher: Aes256Gcm,
         nonce: AtomicU64,
+        /// The files of client groups, by group ID.
+        pub(crate) groups: std::sync::Mutex<std::collections::HashMap<String, SqlitePool>>,
     }
     impl Codec {
         fn new() -> Self {
             Self {
                 cipher: Aes256Gcm::new_from_slice(&[19; 32]).unwrap(),
                 nonce: AtomicU64::new(1),
+                groups: std::sync::Mutex::default(),
             }
         }
     }
@@ -207,7 +214,7 @@ pub(crate) mod integration_tests {
     }
     impl Fixture {
         /// Adds the signed-out visitors' tier; an account on it is a guest.
-        fn add_guest_tier(&self) {
+        pub(crate) fn add_guest_tier(&self) {
             let repo = self.repo();
             let mut policy = repo.read_access_policy().unwrap();
             let mut guest = policy["tiers"]["free"].clone();
@@ -247,6 +254,8 @@ pub(crate) mod integration_tests {
                 CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&accounts).await.unwrap();
             sqlx::raw_sql("CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT);
+                CREATE TABLE account_index(user_id TEXT PRIMARY KEY,accounts_id TEXT NOT NULL,pending INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE account_groups(accounts_id TEXT PRIMARY KEY,owner_id TEXT,file_id TEXT,state TEXT);
                 CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&app).await.unwrap();
@@ -548,32 +557,6 @@ pub(crate) mod integration_tests {
 
     /// #432: an agent whose owner is suspended, disabled or gone serves nobody else; a pending
     /// owner and a reactivated one do. The refusal is an ordinary Ok access, blocked.
-    #[tokio::test]
-    async fn an_agent_with_accounts_of_its_own_is_closed_to_everybody() {
-        let f = Fixture::new().await;
-        let repo = f.repo();
-        for linked in ["acc_0123456789abcdef0123456789abcdef", "", "other"] {
-            sqlx::query("UPDATE agents SET accounts_id=?")
-                .bind(linked)
-                .execute(&f.agent)
-                .await
-                .unwrap();
-            for user in ["admin", "alice", "guest_test"] {
-                assert!(repo.live_access(user, "shared_default").await.is_err());
-                assert!(repo.agent_authority(user, "shared_default").await.is_err());
-                let membership = repo.resolved_membership(user, "shared_default").await;
-                assert!(membership.is_err(), "{user} {linked}");
-            }
-            assert!(repo.agent_owner("shared_default").await.is_err());
-        }
-        sqlx::query("UPDATE agents SET accounts_id='app_accounts'")
-            .execute(&f.agent)
-            .await
-            .unwrap();
-        let access = repo.live_access("alice", "shared_default").await.unwrap();
-        assert!(access.admitted());
-    }
-
     #[tokio::test]
     async fn a_restricted_owners_agent_serves_nobody_else() {
         let f = Fixture::new().await;

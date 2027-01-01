@@ -6,7 +6,9 @@
 use crate::place;
 use anyhow::Result;
 use serde_json::Value;
-use webagent_accounts::groups::{self, AccountsId};
+use webagent_access::client_accounts::{OpenAccounts, Opening};
+use webagent_accounts::groups;
+pub use webagent_accounts::groups::AccountsId;
 use webagent_accounts::{RecordCodec, Repository};
 use webagent_host_core::account_groups::GroupUse;
 use webagent_host_core::StoreCore;
@@ -18,32 +20,39 @@ pub struct ClientGroup<'a> {
     open: GroupUse,
 }
 
-/// A client group's key beside the installation key.
-pub struct GroupCodec<'a>(&'a ClientGroup<'a>);
-impl RecordCodec for GroupCodec<'_> {
+/// The group's key beside the installation key.
+impl RecordCodec for ClientGroup<'_> {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
-        self.0.open.cipher.seal(value)
+        self.open.cipher.seal(value)
     }
     fn unseal(&self, value: &[u8]) -> Result<Value> {
-        self.0.open.cipher.unseal(value)
+        self.open.cipher.unseal(value)
     }
     fn seal_app(&self, value: &Value) -> Result<Vec<u8>> {
-        self.0.store.seal(value)
+        self.store.seal(value)
     }
     fn unseal_app(&self, value: &[u8]) -> Result<Value> {
-        self.0.store.unseal(value)
+        self.store.unseal(value)
+    }
+}
+impl OpenAccounts for ClientGroup<'_> {
+    fn pool(&self) -> &sqlx::SqlitePool {
+        &self.open.pool
     }
 }
 
 impl ClientGroup<'_> {
-    #[cfg(test)]
-    pub(crate) fn pool(&self) -> &sqlx::SqlitePool {
-        &self.open.pool
+    pub fn repository(&self) -> Repository<'_, &Self> {
+        Repository::new(&self.open.pool, &self.store.app_pool, self).in_group(self.id.clone())
     }
-    pub fn repository(&self) -> Repository<'_, GroupCodec<'_>> {
-        Repository::new(&self.open.pool, &self.store.app_pool, GroupCodec(self))
-            .in_group(self.id.clone())
-    }
+}
+
+/// [`open`] for decisions about access (`webagent_access::client_accounts`).
+pub fn open_for_access(store: &StoreCore, id: AccountsId) -> Opening<'_> {
+    Box::pin(async move {
+        let group: Box<dyn OpenAccounts + '_> = Box::new(open(store, id).await?);
+        Ok(group)
+    })
 }
 
 /// Opens the client group `id` as the application database knows it now.
@@ -65,7 +74,7 @@ pub async fn open(store: &StoreCore, id: AccountsId) -> Result<ClientGroup<'_>> 
 
 /// The index entry of `user`, who is not among the app's own accounts. The built-in
 /// administrator is only ever there, whatever the index says.
-async fn entry(store: &StoreCore, user: &str) -> Result<Option<groups::ClientEntry>> {
+pub(crate) async fn entry(store: &StoreCore, user: &str) -> Result<Option<groups::ClientEntry>> {
     if user == "admin" {
         return Ok(None);
     }
@@ -116,4 +125,27 @@ pub async fn client_user_ids(store: &StoreCore) -> Result<Vec<String>> {
         users.push(user);
     }
     Ok(users)
+}
+
+/// For work over everybody: `opened` of `user`, or `None` for somebody in a client group who could
+/// not be opened. They are skipped and logged; one client's file is no reason to stop for all.
+/// With one of the app's own accounts the error stays.
+pub async fn unless_client<T>(
+    store: &StoreCore,
+    user: &str,
+    opened: Result<T>,
+) -> Result<Option<T>> {
+    let error = match opened {
+        Ok(opened) => return Ok(Some(opened)),
+        Err(error) => error,
+    };
+    if entry(store, user).await?.is_none() {
+        return Err(error);
+    }
+    tracing::error!(
+        error = format!("{error:#}"),
+        user,
+        "A person in a client group could not be opened; left as it is"
+    );
+    Ok(None)
 }

@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/groups.rs, crates/host-core/src/account_groups.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs
+covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/groups.rs, crates/host-core/src/account_groups.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs, crates/modules/access/src/client_accounts.rs, crates/modules/access/src/membership.rs
 summary: Where the account records are stored: in a file of their own with its own key; the index, groups of accounts for clients (none is made yet), how a new installation makes it, and what every start checks
 ---
 
@@ -65,11 +65,31 @@ another group instead. In a client group the index entry comes before the accoun
 certain. A stop between the two leaves `pending`, and then the file decides. A settled entry is enough to say that somebody exists, so
 going through everybody opens no group. An unreadable client group does not stop the start.
 
-**Open groups.** At most `account_database_pools.max_connected` (16) in each process, each with up to 4 connections. One in use is never
-closed; when all are, a request waits and is then told to try again (503).
+Each opening of a group puts its index right while nobody can be made or deleted in it (`repair_client_index`): people without an entry get
+one, `pending` is settled. An ID that the index gives to another group keeps the file closed. So `app.db` and all files in `user_accounts/` are one
+backup: never put back one of them alone.
 
-**Agents.** `accounts_id` in an agent's own record (`agents`) says whose accounts it uses, `app_accounts` for all. An agent with any other value
-is closed to everybody, its owner too, until the access rules know groups.
+**What a client account can never be.** An administrator, on a paid level, or a test account. A record in a client's file that says so is refused
+at every read and write (`fits_group` in `groups.rs`), so no check of rights ever meets one. Nor can a client account own an agent or be its Operator.
+
+**Open groups.** At most `account_database_pools.max_connected` (16) in each process, each with up to 4 connections. One in use is never
+closed; when all are, a request waits and is then told to try again (503). Many first requests at once open a group only once.
+
+**Who may use which agent.** `accounts_id` in an agent's own record (`agents`) says whose accounts it uses, `app_accounts` for all now. The one rule
+is `group_admits` in `crates/modules/access/src/membership.rs`; status, level and blocks are asked afterwards as always:
+
+| The person's account | Agent on the app's accounts | Agent with a client's accounts |
+| --- | --- | --- |
+| The app's own | As its members and visitors are | The owner, an administrator, or a person (never a guest) somebody added by name above Visitor |
+| In the same client group | Never | As its members and visitors are |
+| In another client group | Never | Never |
+
+Everybody else gets no access with the reason `OtherAccounts` (`AccessBlock`), which invitations, shared links and waiting runs all obey.
+A level can be given only to somebody the table lets in. The person's record and the owner's are each read before and after the agent's record, from
+their own files (`client_accounts.rs`). A group that cannot be opened is an error for its own people only. Work over everybody skips and logs them (`listed_account` answers
+`Unreadable`, `unless_client` in `groups.rs`), and nobody counts as gone for it. A change of a level reaches the clients' people on it too. Setting `accounts_id` has to raise the agent's
+`revision` in the same statement: kept answers about access are tied to it. Until guests of a group can be made, an agent with a client's accounts takes
+no new guests. A run's comparison counters (`revision_shadow.rs`) have no value for a client account, which counts as changed.
 
 ## Older accounts
 
@@ -148,7 +168,7 @@ that does not answer stays an error. Skipped accounts are named in the log. What
 - **Later:** a widget trial notice is tried again every hour and holds up nobody else's.
 - **Done all the same:** the work of its ended outside connections is stopped.
 
-**Refused while any record cannot be read:** saving a level's settings, before anything is written, because every account on
+**Refused while any record of the app's own accounts cannot be read:** saving a level's settings, before anything is written, because every account on
 the level must be found to end its old rights; and connecting to billing, where a missing account would count as Free.
 One automation on an agent whose owner cannot be read still stops the pass over that person's other automations.
 

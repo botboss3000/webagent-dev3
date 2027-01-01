@@ -857,7 +857,8 @@ async fn register_checked_impl(store: &Store, id: &str, owner: &str) -> Result<(
     .await;
     pool.close().await;
     let name = verified?;
-    if store.account_by_id(owner).await?.is_none() {
+    // Only the app's own accounts own agents.
+    if !store.accounts_repository().account_exists(owner).await? {
         bail!("Agent owner account not found");
     }
     let existing: Option<String> =

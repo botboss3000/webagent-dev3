@@ -393,17 +393,9 @@ impl StoreExt for Store {
         let mut users = store.all_user_ids().await?;
         webagent_engine::partition::retain_owned(&mut users);
         for user in users {
-            if let Err(error) = store.for_user(&user).await {
-                // One client's accounts are no reason to keep everybody out.
-                let client = webagent_accounts::groups::client_entry(&store.app_pool, &user);
-                if client.await?.is_none() {
-                    return Err(error);
-                }
-                tracing::error!(
-                    error = format!("{error:#}"),
-                    user,
-                    "A person in a client group could not be opened at start; left as it is"
-                );
+            let opened = store.for_user(&user).await;
+            let opened = webagent_accounts_host::groups::unless_client(&store, &user, opened);
+            if opened.await?.is_none() {
                 continue;
             }
             // Migrated; close the pool so start-up does not keep a connection per account.
@@ -1376,6 +1368,7 @@ impl StoreExt for Store {
             &self.user_id,
             self,
         )
+        .with_groups(<crate::Store as webagent_models::storage::RuntimeStorage>::open_group)
     }
     fn models_repository(&self) -> webagent_models::storage::Repository<'_, crate::Store> {
         webagent_models::storage::Repository::new(
@@ -1442,6 +1435,12 @@ impl webagent_access::storage::RecordCodec for Store {
 }
 
 impl webagent_models::storage::RuntimeStorage for Store {
+    fn open_group(
+        &self,
+        id: webagent_access::client_accounts::AccountsId,
+    ) -> webagent_access::client_accounts::Opening<'_> {
+        webagent_accounts_host::groups::open_for_access(self, id)
+    }
     fn models_pool(&self) -> &SqlitePool {
         &self.models_pool
     }

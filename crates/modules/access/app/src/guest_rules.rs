@@ -79,11 +79,15 @@ pub async fn guest_target_of(
     let Ok(scoped) = store.for_agent(agent).await else {
         return Ok(None);
     };
-    let status: Option<String> = sqlx::query_scalar("SELECT status FROM agents WHERE id=?")
-        .bind(agent)
-        .fetch_optional(&scoped.agent_pool)
-        .await?;
-    if status.as_deref() != Some("active") {
+    let found: Option<(String, String)> =
+        sqlx::query_as("SELECT status,accounts_id FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&scoped.agent_pool)
+            .await?;
+    // A guest of the app is nobody to an agent with accounts of its own.
+    if found.is_none_or(|(status, accounts)| {
+        status != "active" || accounts != webagent_accounts::account_database::APP_ACCOUNTS
+    }) {
         return Ok(None);
     }
     let Some(tier) = owner_tier_of(store, agent).await?.1 else {
@@ -160,7 +164,8 @@ async fn owner_tier_of(
         .bind(agent)
         .fetch_one(&store.app_pool)
         .await?;
-    let tier = match store.account_by_id(&owner).await? {
+    // An owner is always among the app's own accounts.
+    let tier = match store.accounts_repository().account_state(&owner).await? {
         Some(account) => {
             let tier_id = access::Principal::from_account(&account)?.tier_id;
             store.entitlement_tier(&tier_id).await.ok().flatten()

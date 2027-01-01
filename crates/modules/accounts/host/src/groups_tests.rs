@@ -4,6 +4,7 @@ use super::*;
 use crate::place;
 use std::path::PathBuf;
 use std::sync::Arc;
+use webagent_access::client_accounts::OpenAccounts as _;
 use webagent_accounts::groups::{client_entry, AccountsId};
 use webagent_host_core::account_groups::OpenGroups;
 use webagent_host_core::test_support::store_core;
@@ -143,7 +144,9 @@ async fn a_group_that_cannot_be_used_is_an_error_and_never_replaced() {
         let (store, user) = (f.store.clone(), of_a.clone());
         async move {
             assert!(store.account_by_id(&user).await.is_err(), "{what}");
-            assert!(store.listed_account(&user).await.is_err(), "{what}");
+            // Work over everybody goes on without that person.
+            let listed = store.listed_account(&user).await.unwrap();
+            assert_eq!(listed, ListedAccount::Unreadable, "{what}");
             assert!(store.user_profile(&user).await.is_err(), "{what}");
             assert!(store.verified_email(&user).await.is_err(), "{what}");
             // Nobody takes that person for gone.
@@ -298,4 +301,84 @@ async fn a_group_in_use_is_never_closed_for_another() {
     for found in [one, two, three] {
         assert!(found.unwrap().is_some());
     }
+}
+
+#[tokio::test]
+async fn opening_a_group_puts_its_index_right() {
+    let mut f = Fixture::new().await;
+    let (lost, kept) = (f.person(&f.a, "one").await, f.person(&f.a, "two").await);
+    let of_b = f.person(&f.b, "three").await;
+    f.restart().await;
+    f.app(&format!(
+        "DELETE FROM account_index WHERE user_id='{lost}';
+        UPDATE account_index SET pending=1 WHERE user_id='{kept}';
+        INSERT INTO account_index(user_id,accounts_id,pending) VALUES('never','{}',1)",
+        f.a.as_str()
+    ))
+    .await;
+    let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+    drop(open);
+    for user in [&lost, &kept] {
+        let entry = client_entry(&f.store.app_pool, user)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((entry.group, entry.pending), (f.a.clone(), false));
+    }
+    let pool = &f.store.app_pool;
+    assert!(client_entry(pool, "never").await.unwrap().is_none());
+    // An ID the index has under another group: this file stays closed, the index as it was.
+    f.restart().await;
+    f.app(&format!(
+        "UPDATE account_index SET accounts_id='{}' WHERE user_id='{lost}'",
+        f.b.as_str()
+    ))
+    .await;
+    assert!(groups::open(&f.store, f.a.clone()).await.is_err());
+    let entry = client_entry(&f.store.app_pool, &lost)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.group, f.b);
+    assert!(f.store.account_by_id(&of_b).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_clients_file_never_gives_the_rights_of_an_app_account() {
+    let f = Fixture::new().await;
+    let user = f.person(&f.a, "person").await;
+    let group = groups::open(&f.store, f.a.clone()).await.unwrap();
+    let account = f.store.account_by_id(&user).await.unwrap().unwrap();
+    for (field, value) in [
+        ("role", serde_json::json!("administrator")),
+        ("tier_id", serde_json::json!("administrator")),
+        ("tier_id", serde_json::json!("plus")),
+        ("paid", serde_json::json!({"tier":"plus"})),
+        ("is_test_account", serde_json::json!(true)),
+        ("role", serde_json::json!(1)),
+        ("user_id", serde_json::json!("admin")),
+        ("user_id", serde_json::json!("somebody-else")),
+    ] {
+        let mut forged = account.clone();
+        forged[field] = value;
+        sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
+            .bind(group.seal(&forged).unwrap())
+            .bind(&user)
+            .execute(group.pool())
+            .await
+            .unwrap();
+        assert!(f.store.account_by_id(&user).await.is_err(), "{field}");
+    }
+}
+
+#[tokio::test]
+async fn many_first_requests_open_a_group_once() {
+    let mut f = Fixture::new().await;
+    f.restart().await;
+    let first = || groups::open(&f.store, f.a.clone());
+    let all = tokio::join!(first(), first(), first(), first());
+    let used = [all.0, all.1, all.2, all.3].map(Result::unwrap);
+    // One set of connections: closing the first's closes everybody's.
+    webagent_storage::pool::close_pool(used[0].pool()).await;
+    assert!(used.iter().all(|group| group.pool().is_closed()));
 }

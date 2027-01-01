@@ -33,6 +33,15 @@ async fn principal(app: &App, identity: &Value) -> Result<Principal, ApiError> {
     }
     Ok(caller)
 }
+/// Only the app's own accounts own agents, never a guest or the account of a client's group.
+async fn may_own_agents(app: &App, caller: &Principal) -> Result<bool, ApiError> {
+    Ok(caller.role != crate::access::Role::Guest
+        && app
+            .store
+            .accounts_repository()
+            .account_exists(&caller.user_id)
+            .await?)
+}
 fn denied() -> ApiError {
     ApiError(
         StatusCode::FORBIDDEN,
@@ -260,7 +269,7 @@ async fn agents(
     }
     // Even a caller with no memberships can create their first owned agent.
     Ok(Json(
-        json!({"agents":values,"stopped":stopped,"caller_id":caller.user_id,"can_create_agent":caller.role != crate::access::Role::Guest}),
+        json!({"agents":values,"stopped":stopped,"caller_id":caller.user_id,"can_create_agent":may_own_agents(&app, &caller).await?}),
     ))
 }
 
@@ -1117,7 +1126,7 @@ pub(crate) async fn create_agent(
     Json(body): Json<NewAgent>,
 ) -> Api {
     let caller = principal(&app, &identity).await?;
-    if caller.role == crate::access::Role::Guest {
+    if !may_own_agents(&app, &caller).await? {
         return Err(denied());
     }
     let policy = webagent_files::storage_policy::StoragePolicy::live()

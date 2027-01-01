@@ -5,9 +5,11 @@
 //! describes the whole.
 use crate::account_database::APP_ACCOUNTS;
 use crate::{RecordCodec, Repository};
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::Value;
 use sqlx::{Row, SqlitePool};
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 /// The ID of a group, in the only two forms there are. It names a folder and a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -143,7 +145,8 @@ pub async fn client_users(app: &SqlitePool) -> Result<Vec<(String, bool)>> {
 }
 
 // A client group's index entry is there before its account and stays until after it, so "no
-// entry" always means "no such account" and nothing has to be repaired. The app's own accounts
+// entry" always means "no such account", unless one of the two files came from an older copy;
+// each opening of the group puts that right. The app's own accounts
 // keep the other order (`account_database.rs`): their file is always asked first.
 impl<C: RecordCodec> Repository<'_, C> {
     /// Just before the transaction commits that makes `user` in a client group. A failure has
@@ -168,6 +171,94 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .execute(self.app_pool)
                 .await?;
         }
+        Ok(())
+    }
+    /// At every opening of a client group: its people missing in the index get an entry, and what
+    /// a stop left unfinished is settled. An ID the index gives to another group is an error: one
+    /// of the two files is not what it should be, so this one stays closed.
+    pub async fn repair_client_index(&self) -> Result<()> {
+        ensure!(!self.group.is_app(), "Only for a client's group");
+        // The write lock of the group's file: nobody is being made or deleted in it meanwhile.
+        let mut accounts = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
+        let there: HashSet<String> = sqlx::query_scalar("SELECT user_id FROM user_accounts")
+            .fetch_all(&mut *accounts)
+            .await?
+            .into_iter()
+            .collect();
+        let entries: HashMap<String, bool> =
+            sqlx::query_as("SELECT user_id,pending FROM account_index WHERE accounts_id=?")
+                .bind(self.group.as_str())
+                .fetch_all(self.app_pool)
+                .await?
+                .into_iter()
+                .collect();
+        let missing: Vec<&String> = there
+            .iter()
+            .filter(|id| !entries.contains_key(*id))
+            .collect();
+        let unfinished: Vec<&String> = entries
+            .iter()
+            .filter_map(|(id, pending)| pending.then_some(id))
+            .collect();
+        if !missing.is_empty() || !unfinished.is_empty() {
+            let mut app = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+            for id in missing {
+                sqlx::query("INSERT INTO account_index(user_id,accounts_id) VALUES(?,?)")
+                    .bind(id)
+                    .bind(self.group.as_str())
+                    .execute(&mut *app)
+                    .await
+                    .context("An account is not in the index, or there under another group")?;
+            }
+            for id in unfinished {
+                sqlx::query(if there.contains(id) {
+                    "UPDATE account_index SET pending=0 WHERE user_id=? AND accounts_id=?"
+                } else {
+                    "DELETE FROM account_index WHERE user_id=? AND accounts_id=? AND pending=1"
+                })
+                .bind(id)
+                .bind(self.group.as_str())
+                .execute(&mut *app)
+                .await?;
+            }
+            app.commit().await?;
+        }
+        accounts.rollback().await?;
+        Ok(())
+    }
+    /// Whether `record` may be in this group's file. An administrator, a paid level and a test
+    /// account are the app's own accounts alone, so a client's file that names one is refused at
+    /// every read and write: nobody gets a right over the app from there.
+    pub(crate) fn fits_group(&self, record: &Value) -> Result<()> {
+        if self.group.is_app() {
+            return Ok(());
+        }
+        let one_of = |field: &str, allowed: [&str; 2]| match &record[field] {
+            Value::Null => true,
+            Value::String(value) => allowed.contains(&value.as_str()),
+            _ => false,
+        };
+        let not_set = |field: &str| matches!(record[field], Value::Null | Value::Bool(false));
+        ensure!(
+            record["user_id"] != "admin"
+                && one_of("role", ["user", "guest"])
+                && one_of("tier_id", ["free", "anonymous"])
+                && one_of("granted_tier", ["free", "anonymous"])
+                && record["paid"].is_null()
+                && not_set("is_admin")
+                && not_set("is_test_account"),
+            "A record of the group {} has rights only the app's own accounts can have",
+            self.group.as_str()
+        );
+        Ok(())
+    }
+    /// Whether the account record `record`, read from the row of `id`, is that person's own.
+    pub(crate) fn names(&self, record: &Value, id: &str) -> Result<()> {
+        ensure!(
+            self.group.is_app() || record["user_id"] == id,
+            "An account record of the group {} names somebody else",
+            self.group.as_str()
+        );
         Ok(())
     }
     /// Refuses what only the app's own accounts have: an administrator, test accounts.

@@ -225,7 +225,9 @@ pub(crate) async fn watch_administrator(app: &App) -> anyhow::Result<String> {
     static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     let remembered = CHOSEN.lock().ok().and_then(|chosen| chosen.clone());
     let administrator = |id: String| async move {
-        let account = app.store.listed_account(&id).await?;
+        // Only the app's own accounts have administrators.
+        let accounts = app.store.accounts_repository();
+        let account = accounts.listed_account(&id).await?;
         anyhow::Ok(account.whole().is_some_and(|account| {
             crate::access::Principal::from_account(&account).is_ok_and(|p| p.administrator())
         }))
@@ -233,7 +235,7 @@ pub(crate) async fn watch_administrator(app: &App) -> anyhow::Result<String> {
     let mut candidates: Vec<String> = remembered.into_iter().chain(["admin".to_owned()]).collect();
     for listed in [false, true] {
         if listed {
-            candidates = app.store.all_user_ids().await?;
+            candidates = app.store.accounts_repository().all_user_ids().await?;
         }
         for id in candidates.drain(..) {
             if administrator(id.clone()).await? {

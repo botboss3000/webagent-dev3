@@ -1066,6 +1066,7 @@ pub mod billing_store;
 pub mod browser_choice;
 pub mod capabilities;
 pub mod chat_people;
+pub mod client_accounts;
 pub mod credential_authorization;
 pub mod outside_access;
 pub mod personal_reach;
@@ -1100,6 +1101,8 @@ mod ladder_tests;
 #[cfg(test)]
 mod own_level_tests;
 
+#[cfg(test)]
+mod client_accounts_tests;
 pub mod membership;
 
 pub mod account_ladder;

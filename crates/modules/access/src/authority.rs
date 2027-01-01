@@ -4,6 +4,7 @@
 //! required at each checkpoint because an earlier approval can become stale.
 use crate::account_looks::{self, Looks};
 use crate::billing_link::{self, OwnerCatalog};
+use crate::client_accounts::CallerAccounts;
 use crate::storage::{RecordCodec, Repository};
 use crate::{
     self as access, AccountStatus, Permission, Principal, Relationship, Role, Tier, ToolDecision,
@@ -13,6 +14,7 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::Row;
+use webagent_accounts::groups::AccountsId;
 
 /// An own-browser permission may not go above its cap (`browser_choice::own_level_cap`):
 /// sign-in in the person's own browser stays off until it exists there.
@@ -134,6 +136,8 @@ pub enum AccessBlock {
     /// The agent's owner account is suspended, disabled or gone: its agents serve nobody else
     /// (#432). A pending owner does not block.
     OwnerNotActive,
+    /// The agent uses accounts the caller is not among (`membership::group_admits`).
+    OtherAccounts,
 }
 
 /// Every tool a hidden Chat designer session may have: the Designer's own, the skill readers and
@@ -386,6 +390,10 @@ impl LiveAccess {
         self.blocked = Some(block);
         // A blocked owner can become active again, so a waiting run keeps its place until the
         // refused-run expiry (#440) unless the caller's own refusal already lasts.
+        // An agent that uses other accounts stays closed to this person.
+        if block == AccessBlock::OtherAccounts {
+            self.refusal = Some(Refusal::AccessLost);
+        }
         self.refusal.get_or_insert(Refusal::Passing);
         self.relationship = Relationship::Revoked;
         self.agent_enabled = false;
@@ -999,9 +1007,20 @@ impl<C: RecordCodec> Repository<'_, C> {
         owner: Option<&str>,
         looks: &mut Looks,
     ) -> Result<webagent_accounts::StoredAccounts> {
-        let stored = match looks.start(self.accounts_pool, caller, owner) {
+        self.look(&CallerAccounts::App, caller, owner, looks).await
+    }
+
+    /// [`Self::look_at_accounts`] of a caller whose account is in `from`.
+    pub(crate) async fn look(
+        &self,
+        from: &CallerAccounts<'_>,
+        caller: &str,
+        owner: Option<&str>,
+        looks: &mut Looks,
+    ) -> Result<webagent_accounts::StoredAccounts> {
+        let stored = match looks.start(self.files(from), caller, owner) {
             Some(kept) => kept,
-            None => self.accounts().stored_accounts(caller, owner).await?,
+            None => self.read_accounts(from, caller, owner).await?,
         };
         #[cfg(test)]
         between_reads::after(between_reads::Read::Accounts).await;
@@ -1018,10 +1037,24 @@ impl<C: RecordCodec> Repository<'_, C> {
         owner: Option<&str>,
         looks: &mut Looks,
     ) -> Result<bool> {
+        self.unchanged(&CallerAccounts::App, stored, caller, owner, looks)
+            .await
+    }
+
+    /// [`Self::accounts_unchanged`] of a caller whose account is in `from`. With two files each
+    /// was read before and after the agent's records, so this holds for each by itself.
+    pub(crate) async fn unchanged(
+        &self,
+        from: &CallerAccounts<'_>,
+        stored: &webagent_accounts::StoredAccounts,
+        caller: &str,
+        owner: Option<&str>,
+        looks: &mut Looks,
+    ) -> Result<bool> {
         #[cfg(test)]
         between_reads::after(between_reads::Read::Agent).await;
-        let now = self.accounts().stored_accounts(caller, owner).await?;
-        looks.end(self.accounts_pool, caller, owner, &now);
+        let now = self.read_accounts(from, caller, owner).await?;
+        looks.end(self.files(from), caller, owner, &now);
         if now == *stored {
             return Ok(true);
         }
@@ -1056,7 +1089,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         // the account. The billing row and the payer's switch come with it; `payer` below names
         // the same payer. The owner read here is compared with the agent's own record below.
         let first = sqlx::query(&format!(
-            "SELECT (SELECT owner_id FROM agent_directory WHERE id=?2) AS owner,{}
+            "SELECT (SELECT owner_id FROM agent_directory WHERE id=?2) AS owner,
+                (SELECT accounts_id FROM account_index WHERE user_id=?1) AS caller_accounts,{}
             FROM billing_link l LEFT JOIN billing_catalog_access b ON b.user_id=
                 CASE WHEN ?2=?3 THEN ?1 ELSE (SELECT owner_id FROM agent_directory WHERE id=?2) END
             WHERE l.id=1",
@@ -1068,11 +1102,16 @@ impl<C: RecordCodec> Repository<'_, C> {
         .fetch_one(self.app_pool)
         .await?;
         let owner: Option<String> = first.try_get("owner")?;
+        let group = Self::group_named(
+            user_id,
+            first
+                .try_get::<Option<String>, _>("caller_accounts")?
+                .as_deref(),
+        )?;
         #[cfg(test)]
         between_reads::after(between_reads::Read::Application).await;
-        let stored = self
-            .look_at_accounts(user_id, owner.as_deref(), looks)
-            .await?;
+        let from = self.caller_accounts(group.clone()).await?;
+        let stored = self.look(&from, user_id, owner.as_deref(), looks).await?;
         // The agent row and the caller's membership (decrypted only where it was read before).
         let agent = sqlx::query(
             "SELECT status,metadata,revision,accounts_id,
@@ -1087,14 +1126,13 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Nothing about the accounts is judged above this line, a refusal included: `stored` may
         // be a look of an earlier check, and leaving here would keep that look for the next one.
         if !self
-            .accounts_unchanged(&stored, user_id, owner.as_deref(), looks)
+            .unchanged(&from, &stored, user_id, owner.as_deref(), looks)
             .await?
         {
             return Ok(None);
         }
         let account = self
-            .accounts()
-            .stored_state(stored.caller.as_deref())?
+            .caller_state(&from, &stored, user_id)?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let principal = Principal::from_account(&account)?;
         if principal.user_id != user_id {
@@ -1120,7 +1158,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         // A missing directory row, then a missing agent row, fails as its own `fetch_one` did.
         let owner: String = owner.ok_or(sqlx::Error::RowNotFound)?;
         let agent = agent.ok_or(sqlx::Error::RowNotFound)?;
-        crate::repository::app_accounts_only(agent.try_get("accounts_id")?)?;
+        let agent_accounts = AccountsId::parse(agent.try_get("accounts_id")?)?;
         let metadata = self.unseal_agent(&agent.get::<Vec<u8>, _>("metadata"))?;
         if metadata["owner_id"].as_str() != Some(owner.as_str())
             && !(agent_id == "shared_default" && owner == "admin" && metadata["owner_id"].is_null())
@@ -1168,7 +1206,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             )
         };
         let link = billing_link::Link::of(&first)?;
-        let requester = (principal.role != Role::Guest).then_some(user_id);
+        let requester = (principal.role != Role::Guest && group.is_app()).then_some(user_id);
         let payer_id = billing_link::payer(agent_id, &owner, requester)
             .unwrap_or_default()
             .to_owned();
@@ -1213,6 +1251,13 @@ impl<C: RecordCodec> Repository<'_, C> {
             .get::<Option<Vec<u8>>, _>("membership")
             .map(|blob| self.unseal_agent(&blob))
             .transpose()?;
+        let other_accounts = !crate::membership::group_admits(
+            &agent_accounts,
+            &group,
+            owner == user_id,
+            &principal,
+            raw.as_ref(),
+        )?;
         let membership =
             crate::membership::membership_from(user_id, agent_id, &owner, raw.clone(), || {
                 // Signed-out visitors without a widget only where the owner's tier allows.
@@ -1392,7 +1437,10 @@ impl<C: RecordCodec> Repository<'_, C> {
             ability_permissions,
             tool_callers,
         };
-        Ok(Some(match owner_block {
+        let block = other_accounts
+            .then_some(AccessBlock::OtherAccounts)
+            .or(owner_block);
+        Ok(Some(match block {
             Some(block) => access.refused(block),
             None => access,
         }))

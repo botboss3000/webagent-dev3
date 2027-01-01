@@ -364,9 +364,14 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
         .into_iter()
         .filter(|user| !tests.contains(user))
     {
+        let opened = app.store.for_user(&user).await;
+        let opened = webagent_accounts_host::groups::unless_client(&app.store, &user, opened);
+        let Some(theirs) = opened.await? else {
+            continue;
+        };
         let mut own = Vec::new();
         collect(
-            &app.store.for_user(&user).await?,
+            &theirs,
             None,
             args.agent_id.as_deref(),
             true,

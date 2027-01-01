@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
 use webagent_storage::accounts_cipher::AccountsCipher;
-use webagent_storage::pool::{close_pool, connect_wait_ms, max_open_groups, SlotQueue};
+use webagent_storage::pool::{close_pool, connect_wait_ms, max_open_groups, Busy, SlotQueue};
 
 /// A client group's open file with its key.
 pub struct OpenGroup {
@@ -42,6 +42,8 @@ impl Drop for Idle {
 pub struct OpenGroups {
     slots: Arc<SlotQueue>,
     open: Mutex<HashMap<String, Arc<OpenGroup>>>,
+    /// Held while one request opens a group, so that many at once open it only once.
+    opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 impl Default for OpenGroups {
     fn default() -> Self {
@@ -53,6 +55,7 @@ impl OpenGroups {
         Self {
             slots: SlotQueue::new(limit),
             open: Mutex::default(),
+            opening: Mutex::default(),
         }
     }
     fn open(&self) -> MutexGuard<'_, HashMap<String, Arc<OpenGroup>>> {
@@ -102,11 +105,21 @@ impl OpenGroups {
             return Ok(group);
         }
         let until = tokio::time::Instant::now() + Duration::from_millis(connect_wait_ms());
-        let slot = self.slots.take(until, || self.close_unused()).await?;
-        // Another call may have opened it meanwhile.
+        // One entry for each client group at most, so they may stay.
+        let opening = Arc::clone(
+            self.opening
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.to_owned())
+                .or_default(),
+        );
+        let _opening = tokio::time::timeout_at(until, opening.lock())
+            .await
+            .map_err(|_| Busy)?;
         if let Some(group) = self.get(id, file_id) {
             return Ok(group);
         }
+        let slot = self.slots.take(until, || self.close_unused()).await?;
         let (pool, cipher) = connect().await?;
         let mine = Arc::new(OpenGroup {
             pool,
@@ -114,23 +127,7 @@ impl OpenGroups {
             file_id: file_id.to_owned(),
             _slot: slot,
         });
-        let other = {
-            let mut open = self.open();
-            let other = open
-                .get(id)
-                .filter(|group| group.file_id == file_id)
-                .map(|group| self.used(group));
-            if other.is_none() {
-                open.insert(id.to_owned(), Arc::clone(&mine));
-            }
-            other
-        };
-        match other {
-            Some(group) => {
-                close_pool(&mine.pool).await;
-                Ok(group)
-            }
-            None => Ok(self.used(&mine)),
-        }
+        self.open().insert(id.to_owned(), Arc::clone(&mine));
+        Ok(self.used(&mine))
     }
 }

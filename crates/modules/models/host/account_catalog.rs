@@ -440,6 +440,86 @@ mod platform_pin_tests {
     use super::*;
     use crate::account_catalog::AccountModelsStoreExt;
     use crate::platform_catalog::PlatformModelsStoreExt;
+    /// Somebody of a client group uses a catalog model on an agent of that group, and only there.
+    #[tokio::test]
+    async fn a_client_person_uses_a_catalog_model_on_their_groups_agent() {
+        use crate::platform_catalog::{Entry, Mutation};
+        use webagent_accounts_host::{groups, place};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let store = &app.store;
+        // Guests are let in only then.
+        store
+            .access_repository()
+            .set_registration_policy("open")
+            .unwrap();
+        let (a, b) = (
+            place::make_group(&store.root, &store.app_pool, &store.codec, "client-a")
+                .await
+                .unwrap(),
+            place::make_group(&store.root, &store.app_pool, &store.codec, "client-b")
+                .await
+                .unwrap(),
+        );
+        let guest = groups::open(store, a.clone())
+            .await
+            .unwrap()
+            .repository()
+            .create_guest_account(crate::access::initial_guest_access())
+            .await
+            .unwrap();
+        let guest = guest["user_id"].as_str().unwrap();
+        let entry = Entry {
+            id: "model".into(),
+            display_name: "Pinned".into(),
+            upstream_model: "deepseek-chat".into(),
+            transport: crate::model_selection::Transport::DEEPSEEK,
+            capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: None,
+            bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
+            backups: Vec::new(),
+            auto_resume_on_usage_reset: false,
+            administrators_only: false,
+        };
+        let draft = Mutation::Draft {
+            entries: BTreeMap::from([("model".into(), entry)]),
+        };
+        store
+            .mutate_platform_roster(0, draft, "admin")
+            .await
+            .unwrap();
+        store
+            .platform_credential_set("model", 1, Some("fixture-first-key"), "admin")
+            .await
+            .unwrap();
+        store
+            .mutate_platform_roster(2, Mutation::Publish { rollback: None }, "admin")
+            .await
+            .unwrap();
+        let source = Source {
+            origin: Origin::Platform,
+            entry_id: platform_id("model"),
+        };
+        let pin = store.pin_platform_source(guest, &source).await.unwrap();
+        let agent = store.for_agent("shared_default").await.unwrap();
+        for (accounts, allowed) in [
+            (a.as_str(), true),
+            (b.as_str(), false),
+            ("app_accounts", false),
+        ] {
+            sqlx::query("UPDATE agents SET accounts_id=?,revision=revision+1")
+                .bind(accounts)
+                .execute(&agent.agent_pool)
+                .await
+                .unwrap();
+            let tokens = store
+                .platform_dispatch_tokens(guest, "shared_default", &pin)
+                .await;
+            assert_eq!(tokens.is_ok(), allowed, "{accounts}: {tokens:?}");
+        }
+    }
+
     #[tokio::test]
     async fn platform_pin_rechecks_entitlement_and_key_generation() {
         use crate::platform_catalog::{Entry, Mutation};

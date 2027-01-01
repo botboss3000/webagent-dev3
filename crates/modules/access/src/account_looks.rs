@@ -24,8 +24,30 @@ const KEPT_PAIRS: usize = 512;
 /// record need not be sealed; opening it, after the last look, refuses it then.
 const SEALED_LEAST: usize = 28;
 
-/// The account database, the caller, and the owner if one was asked for.
-type Pair = (PathBuf, String, Option<String>);
+/// The files a look reads: the caller's accounts and the owner's. They are the same unless the
+/// caller belongs to a client group (`client_accounts.rs`).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Files {
+    caller: PathBuf,
+    owner: PathBuf,
+}
+impl Files {
+    pub(crate) fn new(caller: &SqlitePool, owner: &SqlitePool) -> Self {
+        let file = |pool: &SqlitePool| pool.connect_options().get_filename().to_path_buf();
+        Self {
+            caller: file(caller),
+            owner: file(owner),
+        }
+    }
+}
+impl From<&SqlitePool> for Files {
+    fn from(accounts: &SqlitePool) -> Self {
+        Self::new(accounts, accounts)
+    }
+}
+
+/// The files, the caller, and the owner if one was asked for.
+type Pair = (Files, String, Option<String>);
 
 fn kept() -> MutexGuard<'static, HashMap<Pair, StoredAccounts>> {
     static KEPT: OnceLock<Mutex<HashMap<Pair, StoredAccounts>>> = OnceLock::new();
@@ -34,12 +56,8 @@ fn kept() -> MutexGuard<'static, HashMap<Pair, StoredAccounts>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-fn pair(accounts: &SqlitePool, caller: &str, owner: Option<&str>) -> Pair {
-    (
-        accounts.connect_options().get_filename().to_path_buf(),
-        caller.to_owned(),
-        owner.map(str::to_owned),
-    )
+fn pair(files: impl Into<Files>, caller: &str, owner: Option<&str>) -> Pair {
+    (files.into(), caller.to_owned(), owner.map(str::to_owned))
 }
 
 /// The rounds of one access check ([`crate::storage::Repository::look_at_accounts`]).
@@ -47,7 +65,7 @@ fn pair(accounts: &SqlitePool, caller: &str, owner: Option<&str>) -> Pair {
 pub struct Looks {
     begun: bool,
     /// What this check read last, and of whom: the first look of its next round.
-    own: Option<(String, Option<String>, StoredAccounts)>,
+    own: Option<(Pair, StoredAccounts)>,
     /// The first look of this round was kept from an earlier check.
     from_earlier: bool,
     disturbed: u8,
@@ -58,20 +76,21 @@ impl Looks {
     /// earlier check, later only this check's own last reading of the same accounts.
     pub(crate) fn start(
         &mut self,
-        accounts: &SqlitePool,
+        files: impl Into<Files>,
         caller: &str,
         owner: Option<&str>,
     ) -> Option<StoredAccounts> {
+        let pair = pair(files, caller, owner);
         if self.begun {
             self.from_earlier = false;
             return self
                 .own
                 .take()
-                .filter(|(of, by, _)| of == caller && by.as_deref() == owner)
-                .map(|(_, _, look)| look);
+                .filter(|(of, _)| *of == pair)
+                .map(|(_, look)| look);
         }
         self.begun = true;
-        let look = kept().get(&pair(accounts, caller, owner)).cloned();
+        let look = kept().get(&pair).cloned();
         self.from_earlier = look.is_some();
         look
     }
@@ -79,13 +98,14 @@ impl Looks {
     /// Takes the last look of this round, for the next round and for the next check.
     pub(crate) fn end(
         &mut self,
-        accounts: &SqlitePool,
+        files: impl Into<Files>,
         caller: &str,
         owner: Option<&str>,
         look: &StoredAccounts,
     ) {
-        self.own = keep(accounts, caller, owner, look)
-            .then(|| (caller.to_owned(), owner.map(str::to_owned), look.clone()));
+        let files = files.into();
+        self.own = keep(files.clone(), caller, owner, look)
+            .then(|| (pair(files, caller, owner), look.clone()));
     }
 
     /// Counts a round whose looks differ; false after the third. A difference to a look of an
@@ -102,7 +122,7 @@ impl Looks {
 /// Keeps a look just taken; or forgets the pair and answers false when an account is missing or
 /// not sealed.
 pub(crate) fn keep(
-    accounts: &SqlitePool,
+    files: impl Into<Files>,
     caller: &str,
     owner: Option<&str>,
     look: &StoredAccounts,
@@ -112,7 +132,7 @@ pub(crate) fn keep(
             .as_ref()
             .is_some_and(|bytes| bytes.len() >= SEALED_LEAST)
     };
-    let pair = pair(accounts, caller, owner);
+    let pair = pair(files, caller, owner);
     let mut kept = kept();
     if !sealed(&look.caller) || (owner.is_some() && !sealed(&look.owner)) {
         kept.remove(&pair);
@@ -129,7 +149,7 @@ pub(crate) fn keep(
 #[cfg(test)]
 pub(crate) fn forget(accounts: &SqlitePool) {
     let options = accounts.connect_options();
-    kept().retain(|(file, _, _), _| file.as_path() != options.get_filename());
+    kept().retain(|(files, _, _), _| files.owner.as_path() != options.get_filename());
 }
 
 /// Whether a look at this pair is kept.

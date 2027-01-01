@@ -85,6 +85,12 @@ impl RecordCodec for Storage {
     }
 }
 impl RuntimeStorage for Storage {
+    fn open_group(
+        &self,
+        _: webagent_access::client_accounts::AccountsId,
+    ) -> webagent_access::client_accounts::Opening<'_> {
+        Box::pin(async { Err(anyhow!("No client groups in this fixture")) })
+    }
     // The fixture keeps model records beside the application ones, under its one key.
     fn models_pool(&self) -> &SqlitePool {
         &self.app
@@ -232,7 +238,7 @@ impl Fixture {
             CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);").execute(&accounts).await.unwrap();
         sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);
             CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
-            CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT);
+            CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT); CREATE TABLE account_index(user_id TEXT PRIMARY KEY,accounts_id TEXT NOT NULL,pending INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
             CREATE TABLE entitlement_tiers(tier_id TEXT PRIMARY KEY,revision INTEGER,value BLOB);").execute(&app).await.unwrap();
         webagent_access::billing_link::schema(&app, &accounts)
