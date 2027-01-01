@@ -16,13 +16,16 @@ id, never an address. One JSON request per line, one JSON reply per line:
 KIND is unknown_model, unavailable, timeout, rejected (the model answered with an HTTP error, in status),
 too_large or invalid (a malformed request).
 """
+import errno
 import ipaddress
 import json
 import os
 import socket
+import stat
 import struct
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -209,16 +212,99 @@ class Relay:
             return reply
 
 
+# The same text stands in host_helper.py, host_files.py and board_host.py: each is installed as one file of its own
+# (tests/test_service_sockets.py compares them).
+def socket_folder(folder, name):
+    """A handle on the folder that holds a root service's socket `name`, safe to use although other accounts can change
+    the folder above it (#438). It is reached one name at a time, never through a link, and every step after this goes
+    through the handle. Trusted means: this account owns it, nobody else may write in it, everyone may pass through it.
+    One that is not trusted is put right, never a reason to stay down: with nothing in it but an old socket it is taken
+    over where it is, so containers that mount it keep it; anything else at that name is set aside, never opened up or
+    deleted, and a new folder is made."""
+    folder = Path(folder)
+    if not folder.is_absolute() or len(folder.parts) < 2 or ".." in folder.parts:
+        raise ValueError("an absolute folder is needed for the socket: " + str(folder))
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+    def step(parent, part):
+        try:
+            return os.open(part, flags, dir_fd=parent)
+        except FileNotFoundError:
+            os.mkdir(part, 0o755, dir_fd=parent)
+            made = os.open(part, flags, dir_fd=parent)
+            if not os.listdir(made):  # the one just made: undo what the service's umask took away
+                os.fchmod(made, 0o755)
+            return made
+
+    parent = os.open("/", flags)
+    try:
+        for part in folder.parts[1:-1]:
+            child = step(parent, part)
+            os.close(parent)
+            parent = child
+        for _ in range(3):
+            try:
+                child = step(parent, folder.name)
+            except OSError as error:
+                if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+                    raise
+                child = None  # a link or a file has the folder's name
+            if child is not None:
+                info = os.fstat(child)
+                if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) & 0o023 == 0o001:
+                    return child
+                if set(os.listdir(child)) <= {name}:
+                    os.fchown(child, os.geteuid(), os.getegid())
+                    os.fchmod(child, 0o755)
+                    print(f"WARNING: {folder} belonged to uid {info.st_uid} with mode {stat.S_IMODE(info.st_mode):o}; "
+                          "this service took it over", file=sys.stderr, flush=True)
+                    return child
+                os.close(child)
+            aside = folder.name + ".set-aside-" + os.urandom(4).hex()
+            os.rename(folder.name, aside, src_dir_fd=parent, dst_dir_fd=parent)
+            print(f"WARNING: {folder} was not this service's own folder; it is now {aside} beside it and a new folder "
+                  "was made. Containers that mount it reach this service again once they are created anew",
+                  file=sys.stderr, flush=True)
+        raise PermissionError(errno.EPERM, "another account keeps changing " + str(folder))
+    finally:
+        os.close(parent)
+
+
+def listen_at(path, wait=time.sleep):
+    """The listening socket at `path`. Anyone may connect: each server checks its caller's uid. When it cannot be made
+    the reason goes to the service log and it is tried again, so the service neither stops nor stays silently deaf."""
+    path = Path(path)
+    while True:
+        try:
+            folder = socket_folder(path.parent, path.name)
+            try:
+                try:
+                    os.unlink(path.name, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+                except IsADirectoryError:
+                    os.rename(path.name, path.name + ".set-aside-" + os.urandom(4).hex(), src_dir_fd=folder, dst_dir_fd=folder)
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    # Through the handle: a folder swapped in at the path meanwhile is never touched.
+                    inside = f"/proc/self/fd/{folder}/{path.name}"
+                    listener.bind(inside)
+                    os.chmod(inside, 0o666)
+                    listener.listen(16)
+                except BaseException:
+                    listener.close()
+                    raise
+                return listener
+            finally:
+                os.close(folder)
+        except OSError as error:
+            print(f"WARNING: no socket at {path}, so nobody can reach this service: {error}. Trying again in 30 s",
+                  file=sys.stderr, flush=True)
+            wait(30)
+
+
 def serve(relay, socket_path, allowed_uids):
-    socket_path = Path(socket_path)
-    socket_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    os.chmod(socket_path.parent, 0o755)
-    socket_path.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(str(socket_path))
-    # Anyone may connect; the peer's user decides whether anything is answered.
-    os.chmod(socket_path, 0o666)
-    listener.listen(16)
+    listener = listen_at(socket_path)  # the peer's user decides whether anything is answered
     relay.registry()
 
     def answer(connection):

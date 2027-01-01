@@ -24,9 +24,9 @@ def load(name):
     return module
 
 
-helper, files, board = load("host_helper"), load("host_files"), load("board_host")
+helper, files, board, relay = (load(name) for name in ("host_helper", "host_files", "board_host", "local_models_relay"))
 buildctl, lifecycle = load("buildctl"), load("lifecycle")
-SERVERS = (helper, files, board)
+SERVERS = (helper, files, board, relay)
 
 
 class SocketFolderTests(unittest.TestCase):
@@ -63,7 +63,7 @@ class SocketFolderTests(unittest.TestCase):
             peer.connect(str(self.path))
             listener.accept()[0].close()
 
-    def test_the_three_copies_are_the_same(self):
+    def test_the_copies_are_the_same(self):
         for name in ("socket_folder", "listen_at"):
             self.assertEqual(1, len({inspect.getsource(getattr(m, name)) for m in SERVERS}), name)
 

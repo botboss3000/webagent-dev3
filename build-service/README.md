@@ -941,7 +941,11 @@ list; it is installed by hand as root:
   `needs_instructions`, optional `health_path` (default `/health`);
 - keys: `/etc/webagent/development/local-models/<key_file>` (root, 0600);
 - socket: `<runtime>/local-models/relay.sock`, `/runtime/local-models/relay.sock` in the
-  containers, served only to the app's user (SO_PEERCRED).
+  containers, served only to the app's user (SO_PEERCRED). Its folder is checked at every start as
+  the other root services' folders are (`listen_at`, docs/host-administrator.md section 1).
+
+A change to the file goes live when it is copied to that path as root and the unit is restarted;
+a release alone doesn't do it.
 
 One JSON request per line: `{"op":"models"}` lists the registry with an `up` health flag, and
 `{"op":"decide","model":ID,"body":{state,questions}}` forwards to `/v1/systemone` with the

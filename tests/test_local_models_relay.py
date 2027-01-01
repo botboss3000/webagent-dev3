@@ -1,7 +1,10 @@
 """Tests for the local models relay: a fake model server on a local port stands in for the sidekick."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
+import shutil
 import socket
 import tempfile
 import threading
@@ -178,28 +181,54 @@ RealUrlAllowed = relay.url_allowed
 
 
 class SocketTest(unittest.TestCase):
-    def serve(self, uids):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        path = Path(folder.name) / "local-models" / "relay.sock"
-        empty = Path(folder.name) / "registry.json"
+    def serve(self, uids, folder=None, pause=0):
+        if folder is None:
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            folder = os.path.realpath(temporary.name)
+        path = Path(folder) / "local-models" / "relay.sock"
+        empty = Path(folder) / "registry.json"
         empty.write_text('{"schema_version":1,"models":[]}')
-        threading.Thread(target=relay.serve, args=(relay.Relay(empty, folder.name, log=lambda _: None), path, uids), daemon=True).start()
-        for _ in range(100):
-            if path.exists():
+        threading.Thread(target=relay.serve, args=(relay.Relay(empty, folder, log=lambda _: None), path, uids), daemon=True).start()
+        # The socket file is there a moment before the relay accepts: only a connection says that it is ready (#967).
+        deadline = time.monotonic() + 30
+        while True:
+            connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                connection.connect(str(path))
                 break
-            time.sleep(0.02)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.connect(str(path))
-            connection.sendall(b'{"op":"models"}\n')
+            except OSError:
+                connection.close()
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.02)
+        with connection:
+            time.sleep(pause)
+            # A refused user is answered unread, so the relay may have closed already; its answer is still there to read.
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                connection.sendall(b'{"op":"models"}\n')
             return json.loads(connection.makefile("rb").readline()), oct(path.stat().st_mode & 0o777)
 
     def test_only_allowed_user_is_served(self):
         reply, mode = self.serve({os.getuid()})
         self.assertEqual((reply, mode), ({"ok": True, "models": []}, "0o666"))
-        reply, _ = self.serve({os.getuid() + 1})
-        self.assertFalse(reply["ok"])
-        self.assertIn("may not use", reply["error"])
+        for pause in (0, 0.3):  # with the pause the relay has answered and closed before the request is sent (#967)
+            reply, _ = self.serve({os.getuid() + 1}, pause=pause)
+            self.assertFalse(reply["ok"])
+            self.assertIn("may not use", reply["error"])
+
+    def test_a_link_at_the_folders_name_is_never_followed(self):
+        # The app's account can put a link there; the relay runs as root and must not open up what it points to (#731).
+        root = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, root)
+        private = root / "root-only"
+        private.mkdir(mode=0o700)
+        (private / "relay.sock").write_text("keep")
+        (root / "local-models").symlink_to(private)
+        with contextlib.redirect_stderr(io.StringIO()):
+            reply, _ = self.serve({os.getuid()}, root)
+        self.assertTrue(reply["ok"])
+        self.assertEqual((0o700, "keep"), (private.stat().st_mode & 0o777, (private / "relay.sock").read_text()))
 
 
 if __name__ == "__main__":
