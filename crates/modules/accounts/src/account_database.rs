@@ -5,6 +5,7 @@
 //! describes the whole. Copying is the same both ways: every value is opened with the key of
 //! the one side and sealed with the key of the other, and the comparison is over the opened
 //! values, read back from what was written.
+use crate::account_tokens::WITHOUT_VALUE;
 use crate::{RecordCodec, Repository};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -43,6 +44,7 @@ const fn table(name: &'static str, sealed: Option<&'static str>) -> Table {
 const DOCS: &str = "docs";
 const EVENTS: &str = "events";
 const MAIL: &str = "mail_stage";
+const TOKENS: &str = "account_tokens";
 const ACCOUNT_DOCS: &str = "key='admin' OR (key GLOB 'auth:*' AND key<>'auth:registration_policy')";
 /// Makes the one list of account events, as names and as the condition for their rows.
 macro_rules! account_events {
@@ -85,7 +87,7 @@ const TABLES: [Table; 15] = [
     table("user_accounts", Some("value")),
     table("user_profiles", Some("value")),
     table("account_instance", None),
-    table("account_tokens", Some("value")),
+    table(TOKENS, Some("value")),
     table("account_factors", Some("value")),
     table("account_passkeys", Some("value")),
     table("auth_ceremonies", None),
@@ -310,6 +312,7 @@ async fn pass_table(
     let number = place("seq").filter(|_| table.name == EVENTS);
     // Nobody sends a failed mail any more, and it may be one that cannot be opened.
     let status = place("status").filter(|_| table.name == MAIL);
+    let purpose = place("purpose").filter(|_| table.name == TOKENS);
     let names = columns
         .iter()
         .map(|column| format!("\"{column}\""))
@@ -340,6 +343,10 @@ async fn pass_table(
                 .map(|at| Ok::<_, anyhow::Error>(row.try_get::<&str, _>(at)? == "failed"))
                 .transpose()?
                 .unwrap_or(false);
+            let may_be_empty = purpose
+                .map(|at| row.try_get::<&str, _>(at))
+                .transpose()?
+                .is_some_and(|purpose| WITHOUT_VALUE.contains(&purpose));
             let mut insert = sqlx::query(&write);
             for at in 0..columns.len() {
                 let mut cell = Cell::read(row, at)?;
@@ -347,7 +354,9 @@ async fn pass_table(
                 if sealed == Some(at) && failed {
                     cell = Cell::Null;
                 }
-                if let (true, Cell::Blob(bytes)) = (sealed == Some(at), &cell) {
+                // Such an empty value goes along as it is; any other one stops here.
+                let empty = may_be_empty && matches!(&cell, Cell::Blob(bytes) if bytes.is_empty());
+                if let (true, Cell::Blob(bytes)) = (sealed == Some(at) && !empty, &cell) {
                     let value = open(bytes)
                         .with_context(|| format!("A record in {} cannot be opened", table.name))?;
                     if let Some(target) = &target {

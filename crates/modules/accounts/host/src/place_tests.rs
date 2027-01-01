@@ -71,7 +71,10 @@ impl Fixture {
             INSERT INTO tier_changes VALUES(41,'someone','pro','admin',NULL,5,6);
             INSERT INTO account_tiers(user_id,tier_id,admin_tier) VALUES('someone','pro','pro');
             INSERT INTO auth_ceremonies VALUES(x'01','passkey_login',NULL,NULL,NULL,1,2,NULL);
-            INSERT INTO password_reset_requests(lookup,created_at) VALUES(x'02',3);",
+            INSERT INTO password_reset_requests(lookup,created_at) VALUES(x'02',3);
+            INSERT INTO account_tokens(token_hash,user_id,purpose,to_lookup,created_at,expires_at,value)
+                VALUES(x'07','someone','wrong_try',x'08',1,9999999999,x''),
+                    (x'09','someone','recheck_paused',x'08',1,9999999999,x'');",
         )
         .execute(&f.app)
         .await
@@ -185,6 +188,9 @@ async fn content(f: &Fixture, accounts: &Accounts) -> Vec<String> {
         .unwrap();
         assert!(!found.is_empty(), "{table}");
         for value in found {
+            if table == "account_tokens" && value.is_empty() {
+                continue;
+            }
             let opened = Keys(&f.codec, accounts).unseal(&value).unwrap();
             all.push(format!("{table} {opened}"));
         }
@@ -199,6 +205,16 @@ async fn content(f: &Fixture, accounts: &Accounts) -> Vec<String> {
         .await
         .unwrap();
     all.push(format!("{instances:?} {newest}"));
+    // Wrong tries at a re-check only count: their value is empty.
+    let tries: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT purpose,hex(token_hash)||hex(to_lookup),expires_at FROM account_tokens
+        WHERE typeof(value)='blob' AND length(value)=0 ORDER BY token_hash",
+    )
+    .fetch_all(&accounts.pool)
+    .await
+    .unwrap();
+    assert!(tries.len() >= 2, "{tries:?}");
+    all.push(format!("{tries:?}"));
     all
 }
 
@@ -839,6 +855,140 @@ async fn the_count_finds_what_would_stop_the_move() {
         .map(|table| (table.table, table.rows, table.unopened))
         .collect();
     assert_eq!(broken, [("account_factors", 1, 1)]);
+}
+
+#[tokio::test]
+async fn only_counted_tries_may_have_an_empty_value() {
+    for (table, empty) in [
+        (
+            "account_tokens",
+            "UPDATE account_tokens SET value=x'' WHERE purpose='reauth'",
+        ),
+        // Too short is not empty.
+        (
+            "account_tokens",
+            "UPDATE account_tokens SET value=x'00' WHERE purpose='wrong_try'",
+        ),
+        ("account_factors", "UPDATE account_factors SET value=x''"),
+        (
+            "user_profiles",
+            "UPDATE user_profiles SET value=x'' WHERE rowid=1",
+        ),
+    ] {
+        let f = Fixture::new().await;
+        let counts = |found: Option<Value>| {
+            let found = found.unwrap();
+            let unopened = found["rows_and_unopened"][table][1].clone();
+            (found["unopened"].clone(), unopened)
+        };
+        let before = place::unreadable_counts(&f.app, &f.codec).await.unwrap();
+        assert_eq!(counts(before), (json!(0), json!(0)));
+        let changed = sqlx::query(empty).execute(&f.app).await.unwrap();
+        assert_eq!(changed.rows_affected(), 1, "{empty}");
+        let after = place::unreadable_counts(&f.app, &f.codec).await.unwrap();
+        assert_eq!(counts(after), (json!(1), json!(1)), "{empty}");
+        let error = format!("{:#}", f.move_until(None).await.err().unwrap());
+        assert!(error.contains(table), "{error}");
+        assert_eq!(marker(&f.app).await.unwrap(), Marker::None);
+    }
+}
+
+/// Every file and folder below `path`.
+fn everything_in(path: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap().path();
+        if entry.is_dir() {
+            found.extend(everything_in(&entry));
+        }
+        found.push(entry);
+    }
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn the_trial_copy_changes_nothing_and_lets_others_write() {
+    let f = Fixture::new().await;
+    let files = everything_in(f.root.path());
+    let expected = content(&f, &f.find(false).await.unwrap()).await;
+    let mut watch = f.app.acquire().await.unwrap();
+    let version = "PRAGMA data_version";
+    let before: i64 = sqlx::query_scalar(version)
+        .fetch_one(&mut *watch)
+        .await
+        .unwrap();
+    let mut old = f.app.begin().await.unwrap();
+    place::trial_copy(&mut old, &f.codec).await.unwrap();
+    let after: i64 = sqlx::query_scalar(version)
+        .fetch_one(&mut *watch)
+        .await
+        .unwrap();
+    assert_eq!(after, before, "app.db was written");
+    // The trial's transaction is still open.
+    sqlx::query("INSERT INTO docs(key,value) VALUES('something_else',x'00')")
+        .execute(&mut *watch)
+        .await
+        .unwrap();
+    old.rollback().await.unwrap();
+    drop(watch);
+    assert_eq!(everything_in(f.root.path()), files);
+    assert_eq!(marker(&f.app).await.unwrap(), Marker::None);
+    let left = content(&f, &f.find(false).await.unwrap()).await;
+    assert_eq!(left, expected);
+}
+
+#[tokio::test]
+async fn the_trial_copy_finds_what_the_count_does_not() {
+    let f = Fixture::new().await;
+    let mut db = f.app.acquire().await.unwrap();
+    sqlx::raw_sql("PRAGMA foreign_keys=OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_profiles(user_id,value) VALUES('nobody',?)")
+        .bind(f.codec.seal(&json!({})).unwrap())
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::raw_sql("PRAGMA foreign_keys=ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    drop(db);
+    let counts = place::unreadable_counts(&f.app, &f.codec).await.unwrap();
+    assert_eq!(counts.unwrap()["unopened"], 0);
+    let mut old = f.app.begin().await.unwrap();
+    let tried = place::trial_copy(&mut old, &f.codec).await.unwrap_err();
+    old.rollback().await.unwrap();
+    let moved = f.move_until(None).await.err().unwrap();
+    assert_eq!(format!("{tried:#}"), format!("{moved:#}"));
+    assert!(!format!("{tried:#}").contains("nobody"), "{tried:#}");
+    assert_eq!(marker(&f.app).await.unwrap(), Marker::None);
+}
+
+#[tokio::test]
+async fn a_try_counted_after_the_move_comes_back() {
+    let f = Fixture::new().await;
+    let moved = f.move_until(None).await.unwrap();
+    assert!(
+        place::unreadable_counts(&f.app, &f.codec)
+            .await
+            .unwrap()
+            .is_none(),
+        "nothing is left to count"
+    );
+    sqlx::query(
+        "INSERT INTO account_tokens(token_hash,user_id,purpose,to_lookup,created_at,expires_at,value)
+        VALUES(x'0a','someone','wrong_try',x'08',2,9999999999,x'')",
+    )
+    .execute(&moved.pool)
+    .await
+    .unwrap();
+    let expected = content(&f, &moved).await;
+    closed(moved).await;
+    f.back(None).await.unwrap();
+    assert_eq!(content(&f, &f.find(false).await.unwrap()).await, expected);
 }
 
 #[tokio::test]

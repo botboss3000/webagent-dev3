@@ -275,6 +275,8 @@ pub(crate) async fn reauth_fresh(
 pub(crate) const WRONG_TRY: &str = "wrong_try";
 /// A sign-in whose re-checks are refused until the row's `expires_at`.
 pub(crate) const RECHECK_PAUSED: &str = "recheck_paused";
+/// The purposes whose rows hold an empty value: they only count, so nothing of them is sealed.
+pub(crate) const WITHOUT_VALUE: [&str; 2] = [WRONG_TRY, RECHECK_PAUSED];
 
 /// Store a row of `purpose` for the sign-in `auth_key` of `user_id`, ending at `expires_at`.
 pub(crate) async fn record_for_sign_in(

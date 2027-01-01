@@ -1073,6 +1073,10 @@ async fn serve_api(
     )
     .await?;
     tracing::info!("WebAgent v3 API ready");
+    webagent_accounts_host::place::look_before_move(
+        app.store.app_pool.clone(),
+        app.store.codec.clone(),
+    );
     let slots = app.store.clone();
     let runtime_path = app.runtime_path.clone();
     tokio::spawn(async move {

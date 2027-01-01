@@ -3594,6 +3594,17 @@ mod email_verification {
         let paused = reauth(json!({"password": words}), 3_400).await;
         assert!(refusal(paused).1.contains("24 hours"));
         assert_eq!(h.notices.lock().unwrap().len(), 1);
+        // The rows that count these tries have an empty value, and the accounts' move and its way
+        // back let exactly these go along unopened.
+        let empty: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT purpose,COUNT(*) FROM account_tokens WHERE value=x'' GROUP BY purpose
+            ORDER BY purpose DESC",
+        )
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+        let [tries, pause] = crate::account_tokens::WITHOUT_VALUE;
+        assert_eq!(empty, [(tries.to_owned(), 10), (pause.to_owned(), 1)]);
     }
 
     #[tokio::test]

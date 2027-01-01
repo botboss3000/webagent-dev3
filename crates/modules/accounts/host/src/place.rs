@@ -664,6 +664,89 @@ pub async fn run_copy_back(root: &Path) -> Result<Option<Value>> {
     done
 }
 
+/// Says in the log, once and while the web program already serves, whether the accounts in the
+/// application database could move: first how many records could not be read (numbers per table,
+/// nothing of a record), then, when every one can, how a trial copy went. It changes nothing, and
+/// an error only ends it.
+pub fn look_before_move(app: SqlitePool, codec: Codec) {
+    // Opening every record takes the processor, so not on the threads that answer requests.
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || runtime.block_on(look(&app, &codec)));
+}
+
+async fn look(app: &SqlitePool, codec: &Codec) {
+    let counts = match unreadable_counts(app, codec).await {
+        Ok(Some(counts)) => counts,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!("The account records could not be counted: {error:#}");
+            return;
+        }
+    };
+    tracing::info!(%counts, "Account records looked through for the move");
+    if counts["unopened"] != 0 || counts["unknown_sign_in_records"] != 0 {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let tried = async {
+        // It only reads, so others go on writing; what it sees is of one moment.
+        let mut old = app.begin().await?;
+        trial_copy(&mut old, codec).await?;
+        old.rollback().await?;
+        anyhow::Ok(())
+    };
+    match tried.await {
+        Ok(()) => tracing::info!(
+            seconds = started.elapsed().as_secs_f32(),
+            "Trial copy of the accounts for the move: ok"
+        ),
+        Err(error) => tracing::warn!("Trial copy of the accounts for the move failed: {error:#}"),
+    }
+}
+
+/// Copies and compares the accounts as [`move_out`] does, into a database in memory that is
+/// dropped, with a key that is kept nowhere. `app` is in a transaction that only reads.
+pub(crate) async fn trial_copy(app: &mut SqliteConnection, codec: &Codec) -> Result<()> {
+    let (cipher, _) = AccountsCipher::create(codec, APP_ACCOUNTS)?;
+    let mut file = "sqlite::memory:"
+        .parse::<SqliteConnectOptions>()?
+        .foreign_keys(true)
+        .connect()
+        .await?;
+    let mut new = file.begin().await?;
+    let copied = database::copy_out(app, &mut new, &|sealed| codec.unseal(sealed), &|value| {
+        cipher.seal(value)
+    })
+    .await?;
+    new.commit().await?;
+    database::compare(app, &mut file, &|sealed| cipher.unseal(sealed), &copied).await?;
+    file.close().await?;
+    Ok(())
+}
+
+/// `None`: the accounts have moved.
+pub(crate) async fn unreadable_counts(app: &SqlitePool, codec: &Codec) -> Result<Option<Value>> {
+    let mut app = app.acquire().await?;
+    if database::has_moved(&mut app).await? {
+        return Ok(None);
+    }
+    let found = database::unreadable(&mut app, &|sealed| codec.unseal(sealed)).await?;
+    let unknown = database::unknown_sign_in_keys(&mut app).await?;
+    let unopened: u64 = found.iter().map(|table| table.unopened).sum();
+    let tables: serde_json::Map<_, _> = found
+        .iter()
+        .map(|table| {
+            let numbers = json!([table.rows, table.unopened]);
+            (table.table.to_owned(), numbers)
+        })
+        .collect();
+    Ok(Some(json!({
+        "unopened": unopened,
+        "unknown_sign_in_records": unknown.rows,
+        "rows_and_unopened": tables,
+    })))
+}
+
 /// The operator command `--accounts-check`, for a copy of a backup: what would stop the move, as
 /// numbers per table, and which events without a chat would stay in `app.db`. After the move:
 /// records of the accounts' file that would stop the way back because they are unknown; it opens

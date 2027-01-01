@@ -49,6 +49,8 @@ for it up to 60 seconds, then ends and has to be started again. `--recover-admin
    their numbers, each value sealed with the new key.
 3. Reopen it; compare the row count of each table and a digest of the opened content; run SQLite's
    integrity check. The unfinished file never has a `-wal`, `-shm` or `-journal` beside it. A difference, or one record that cannot be opened, stops the start with nothing changed.
+   Only the rows of `account_tokens` that count wrong tries at a re-check (`wrong_try`,
+   `recheck_paused`) have an empty value, and it goes along as it is, here and on the way back.
 4. Write it to the disk, give it its name and write the folder, all before step 5.
 5. In `app.db`: fill the index, delete the old sign-in records, add triggers that refuse new and
    changed old rows and account events, write the marker (`accounts_place`) with the file's ID, and
@@ -56,7 +58,13 @@ for it up to 60 seconds, then ends and has to be started again. `--recover-admin
 
 An unknown `docs` key that starts with `auth:` but is no sign-in record (`auth:` and 64 hexadecimal
 digits) also stops the move, and its form is named, never the key. Every start before the move counts
-such keys in the log. `--accounts-check` lists, for the state folder it runs on, the rows
+such keys in the log. The web program also reads every account record once after it has started and
+logs, as numbers per table, how many there are and how many the move could not open (`Account records
+looked through for the move`). When that is none and no such key is there, it copies and compares the
+accounts as steps 2 and 3 do, but into a database in memory that is then dropped, and logs `Trial copy
+of the accounts for the move: ok`, or the reason why the move would stop. Both only read `app.db`, others write
+on meanwhile, and no file is made. The trial does not cover the disk space, whether other programs run, and
+steps 4 and 5. `--accounts-check` lists, for the state folder it runs on, the rows
 per table, how many cannot be opened, such keys, and the kinds of events without a chat that would stay
 in `app.db` (`events_that_stay`): none of them may be about an account. It changes no record, but SQLite may leave files
 beside `app.db`: run it on a copy of a backup. After the move those rows are old: it
