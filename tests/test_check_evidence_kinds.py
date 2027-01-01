@@ -103,6 +103,31 @@ class EvidencePerKindTests(unittest.TestCase):
                              (5, "wd-pass1", "test", self.GREEN))()
         self.assertEqual(["wd-red01"], self.broker.jobs[result["job_id"]]["evidence_choice"]["outweighed_failed"])
 
+    def test_a_newer_pass_clears_a_failed_check_that_is_no_evidence_itself(self):
+        """#1023: a lint or single-package failure blocked the release although the same check passed afterwards."""
+        red = {"status": "failed", "failure_kind": "contract", "failing_tests": []}
+        cases = (("crate", {}), ("fmt", {}), ("clippy", {}), ("check", {"feature_profile": "core"}),
+                 ("combined", {"check_parts": ["test:shop"]}), ("python_test", {"python_test_selection": ["test_a"]}))
+        for kind, ran in cases:
+            failed, passed = (40, "r-" + kind[:6], kind, {**ran, **red}), (20, "p-" + kind[:6], kind, ran)
+            full = (30, "f-" + kind[:6], "test", self.GREEN)
+            with self.subTest(kind=kind, case="cleared"):
+                choice = self.broker.jobs[self.finish("clear-" + kind, failed, full, passed)()["job_id"]]["evidence_choice"]
+                self.assertEqual((full[1], [failed[1]]), (choice["job_id"], choice["outweighed_failed"]))
+            with self.subTest(kind=kind, case="newer failure"), self.assertRaisesRegex(ValueError, failed[1] + " .*failed on these inputs"):
+                self.finish("again-" + kind, (10, *failed[1:]), full, passed)()
+            with self.subTest(kind=kind, case="no evidence by itself"), self.assertRaisesRegex(ValueError, "refused: "):
+                self.finish("alone-" + kind, failed, passed)()
+
+    def test_a_pass_of_another_lint_profile_or_selection_clears_nothing(self):
+        red, full = {"status": "failed", "failure_kind": "contract", "failing_tests": []}, (30, "fullpass", "test", self.GREEN)
+        for label, failed, passed in (("lint", ("clippy", {}), ("fmt", {})),
+                                      ("profile", ("check", {"feature_profile": "core"}), ("check", {"feature_profile": "stable"})),
+                                      ("parts", ("combined", {"check_parts": ["test:a", "test:b"]}), ("combined", {"check_parts": ["test:a"]})),
+                                      ("source", ("crate", {}), ("crate", {"check_source": "published"}))):
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "the-fail .*failed on these inputs"):
+                self.finish("other-" + label, (40, "the-fail", failed[0], {**failed[1], **red}), full, (5, "the-pass", *passed))()
+
     def test_an_affected_only_pass_is_compile_evidence_and_never_hides_a_wider_failure(self):
         part = {**self.GREEN, "affected_tests": {"scope": "affected", "packages": ["shop"], "left_for_release": ["chat"]}}
         result = self.finish("affected-pass", (5, "affected", "test", part))()

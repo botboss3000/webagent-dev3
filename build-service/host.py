@@ -25691,8 +25691,18 @@ class Broker:
                 try:
                     qualify(j)
                 except ValueError:
-                    return False
+                    return clears_only(j)
                 return True
+            def clears_only(j):
+                """A pass that is no release evidence because of what it ran, but clears an older failure of the same
+                check (#1023): a lint, single-package or broker test check, another compile profile, test parts alone."""
+                if (j.get("status") != "completed" or j.get("check_source") == "published" or j.get("probe")
+                        or not check_counts(j, item, current, task_blob)):
+                    return False
+                kind = j.get("check_task")
+                return (kind in ("crate", "fmt", "clippy", "python_test")
+                        or kind == "check" and j.get("feature_profile") not in (None, "default", "live")
+                        or kind == "combined" and not {"compile:default", "compile:live"} & set(j.get("check_parts") or ()))
             def wider(passed, failed):
                 """A pass's selection covers the failure's: a full run (none) covers any; lists by superset;
                 anything else only when equal. Unknown shapes do not cover."""

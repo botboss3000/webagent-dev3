@@ -4720,14 +4720,17 @@ It is a release request made early, so:
 #### Which check finish --if-checked relies on (#420)
 
 Per check kind (`check_task`): a red result on these inputs blocks the finish only when it is newer than that kind's
-newest pass (a red `crate`, `fmt` or `clippy` result always blocks, see "Docs pages" below); a newer red still wins. A `ui_test` pass counts only as a full selection; kinds never outweigh each other.
+newest pass; a newer red still wins. A `ui_test` pass counts only as a full selection; kinds never outweigh each other.
 A pass outweighs a red check only when it covers at least what the red one ran: same feature profile, the same or
 more `check_parts`, and for `test_filter`, `python_test_selection` and `ui_test_selection` a full run, a superset
 list or an equal value; a lighter pass never hides a failure. Cancelled, stale and interrupted checks count as
 neither, and so does a setup or infrastructure failure that named no failing test (`failure_kind` input-drift or
 authority with `failing_tests` empty), older or newer than the pass. `contract` (the catch-all, where a clippy or
 unmarked compile error lands) and `dependency` (a change's own new crate can cause it) stay red. `evidence_choice`
-names the check relied on (`job_id`) and any older red checks it outweighed (`outweighed_failed`).
+names the check relied on (`job_id`) and any older red checks a newer pass outweighed (`outweighed_failed`).
+A pass that is no release evidence because of what it ran still clears an older failure of the same check (#1023,
+`clears_only`): `crate`, `fmt`, `clippy`, `python_test`, a `check` of another profile (core, stable, light) and a `combined`
+check of test parts alone. The release then still needs a check that is evidence.
 A passed `python_test` check counts only when the release is nothing but installed broker files (`host_service_deploy`)
 and the check ran every file of the broker test gate on these exact inputs (#618), or no broker test reaches the changed
 files, on the check (`not_applicable`) and on the release alike (#813). A refusal for such a release names the gate check as the next step.
@@ -4735,9 +4738,7 @@ Docs pages (#1018, 2027-01-01): a `test`, `check`, `combined` or `ui_test` resul
 differ between the inputs it ran on and the draft now; those checks read no docs page. `check_counts` compares the check's
 `code_sha256` (`code_digest`: the inputs without those pages, recorded when it starts) with the draft's, and through
 `checks_carried` also after one re-merge that reaches no check of that kind. It works both ways: a check that failed, a
-`crate`, `fmt` or `clippy` one included, still refuses the release after a docs edit. A newer pass outweighs a failed `test`,
-`check`, `combined` or `ui_test` check. A failed `crate`, `fmt` or `clippy` check is never outweighed, because those kinds are
-not release evidence: it refuses `finish --if-checked` until a file other than a docs page changes. `evidence_choice.docs_changed_since` marks a pass kept
+`crate`, `fmt` or `clippy` one included, still refuses the release after a docs edit, until a newer pass outweighs it. `evidence_choice.docs_changed_since` marks a pass kept
 this way. Every other file needs a new check, ability skills and `README.md` included, and a `python_test` check always needs
 the exact inputs, because a broker test may read a page. A docs edit while the check still runs ends it as before. The
 release runs its own tests and docs checks in any case.
