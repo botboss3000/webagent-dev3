@@ -605,19 +605,21 @@
     },
     {
       "id": "shelf-runs-in-three-places",
-      "hint": "Adding a control, label or swipe to the chat shelf? The same file runs in the app's corner chat and in website widgets, where `request` is not the app's `api`: test each. Then run every test in web/chat/session/; several share its words.",
+      "hint": "Changing the chat shelf or its agent list? Try it in the corner chat, in a website widget (`request` is not the app's `api`) and beside an agent's own page, where the sidebar does not redraw its agents. Then run all of web/chat/session/.",
       "moments": [
         "edit"
       ],
       "paths": [
         "web/chat/session/shelf.js",
-        "web/chat/session/section-changes.js"
+        "web/chat/session/section-changes.js",
+        "web/shell/agent-sidebar.js"
       ],
       "tests": [],
       "errors": [],
       "evidence": [
         "job:20ff9678",
-        "job:12dd02d5-a3d7-46f4-833a-3e8d67eb438f"
+        "job:12dd02d5-a3d7-46f4-833a-3e8d67eb438f",
+        "job:4401f33f-7219-4cd6-ad18-2f23100c082d"
       ],
       "state": "active",
       "approved_by": "Shelf repairs",
