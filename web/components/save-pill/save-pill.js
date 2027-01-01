@@ -244,9 +244,12 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
     /** `{levels: [{id, name, refusal}], value, label, onChange}` shows the picker; null takes it away.
      *  `refusal()` answers `{text, link: {label, href}}` while that level cannot be edited, else null. */
     setLevel(next) { level = next || null; paint(); },
-    /** Lifts the pill over a sheet at the window's foot, or puts it back in the page. */
-    raise(on, right = 0) {
+    /** Lifts the pill over a sheet at the window's foot, or puts it back in the page. `beside` is the
+     *  width it may take on the line of a closed sheet's heading; 0 floats it over the sheet. */
+    raise(on, right = 0, beside = 0) {
       el.style.setProperty('--save-pill-right', right + 'px');
+      el.style.setProperty('--save-pill-max', beside + 'px');
+      el.classList.toggle('is-beside', on && beside > 0);
       if (gone || on === el.classList.contains('is-raised')) return;
       open?.popover.close();
       el.classList.toggle('is-raised', on);

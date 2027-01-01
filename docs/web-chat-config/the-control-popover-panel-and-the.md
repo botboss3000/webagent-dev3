@@ -87,8 +87,8 @@ the caller may use it (`available`; administrators only unless its `audience` is
 draft the same way, and otherwise shows that the AI designer is not available yet. A guest has the options alone.
 
 - **Options panel**: always there, beside the sample or, on a phone and in a page column too narrow for
-  both (the conversation open beside the page), as the sheet. With nothing picked it is **Whole
-  chat**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
+  both (the conversation open beside the page), as the sheet. With nothing picked it is the whole chat's, headed **Chat
+  configurations**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
   templates. With a part picked it is that part's.
 - **Start with template** (above the sample): the app's default (no template: an empty overlay)
   and every template in `web/pages/new-agent/templates/` (the same list as the Create agent page,
@@ -154,9 +154,9 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
 - **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`). It starts closed to
-  its handle and title, and closes to them with every pick, so the message box and the sample have the room; a tap or a
-  swipe up on the handle opens it low, with a picked action's row in view. The save pill floats over its foot (`raise` in
-  `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
+  its handle and heading, and closes to them with every pick, so the message box and the sample have the room; a tap or a
+  swipe up on either opens it low, with a picked action's row in view. Closed it is one line tall (68 px), with the save pill
+  at the heading's right. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
   switches between the two heights. In a narrow page column on a wider screen the sheet keeps to that column, starts

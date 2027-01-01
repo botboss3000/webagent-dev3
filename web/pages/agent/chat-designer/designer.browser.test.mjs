@@ -99,8 +99,18 @@ try{
   }
 
   // The whole chat's options show from the start: beside the sample, or a phone's closed sheet, with no message box.
-  await until(async()=>await pop.locator('.cd-pop-titles').textContent()==='Whole chat');
+  await until(async()=>await pop.locator('.cd-pop-titles').textContent()==='Chat configurations');
   if(touch)assert.equal(await pop.getAttribute('data-snap'),'folded','the phone starts with the sheet closed');
+  // Closed, it is its handle and its heading's line, with the pill on that line and clear of the heading.
+  if(touch){
+   await still(pop);const [sheetBox,title,pill]=[await pop.boundingBox(),await pop.locator('.cd-heading').boundingBox(),await page.locator('.save-pill').boundingBox()];
+   assert.ok(sheetBox.height<=70,'one line tall: '+sheetBox.height);
+   assert.ok(pill.y>=sheetBox.y&&pill.x>=title.x+title.width,'the pill stands beside the heading');
+   assert.ok(Math.abs(pill.y+pill.height/2-title.y-title.height/2)<2,'on one line with it');
+   // A tap on the heading opens it, as the handle does.
+   await pop.locator('.cd-pop-titles').click();await until(async()=>await pop.getAttribute('data-snap')==='low','a tap on the heading opens the options');
+   await still(pop);
+  }
   assert.equal(await page.locator('.cd-composer').isVisible(),false,'no message box until something is picked');
   // Picking a component shows its options.
   await openPart('Your Messages');
@@ -128,7 +138,7 @@ try{
   await until(async()=>await fill.locator('.cd-row').count()===1);
   assert.equal(await fill.locator('.cd-row').count(),1);
   await page.keyboard.press('Escape');await shut();
-  assert.equal(await pop.locator('.cd-pop-titles').textContent(),'Whole chat','Escape goes back to the whole chat');
+  assert.equal(await pop.locator('.cd-pop-titles').textContent(),'Chat configurations','Escape goes back to the whole chat');
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
 

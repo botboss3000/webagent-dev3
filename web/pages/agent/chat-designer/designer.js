@@ -1706,7 +1706,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         const bar = BAR_NAMES[componentOf(part)];
         const name = control ? CONTROL_TITLES[control] || titleOf(control)
           : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
-        const title = whole ? 'Whole chat' : name;
+        const title = whole ? 'Chat configurations' : name;
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
         panel.dataset.mode = hasContent(api.current?.part) ? api.mode : '';
@@ -1719,6 +1719,8 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
           head.append(back);
         }
         head.append(titles);
+        // Closed, the heading is all there is of the sheet: a tap anywhere on it opens the options.
+        head.addEventListener('click', event => { if (sheet() && folded && !dragMoved && !event.target.closest('button')) snap(lowHeight()); });
         if (api.current) drawComposer(part, sub, name);
         const modes = hasContent(api.current?.part) && part !== 'sessions' && !control ? modeSwitch(MODE_NAMES[api.current.part]) : null;
         const grip = node('button', 'cd-grip');
@@ -1864,7 +1866,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       api.close();
     });
     let settleTimer = 0;
-    const FOLDED = 48; // the handle and the title
+    const FOLDED = 68; // the handle (22) and the heading's line (40), with 6 under it
     let folded = phone(); // the sheet closed to its title, as a phone's starts
     const attach = () => { if (!askBox.isConnected) { side.append(panel); document.body.append(askBox); dragOn(panel); } };
     // The card's own options; in the Widget layout also its window's.
@@ -1879,8 +1881,10 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     }).observe(body);
     let sheetHeight = 0; // the height the person last swiped the sheet to; 0 is the low height
     let dragMoved = false;
-    // Closed, the sheet shows its handle and title, with the save pill under them.
-    const foldedHeight = () => FOLDED + pill.room();
+    // Closed, the sheet shows its handle and heading, with the save pill on the heading's line.
+    const foldedHeight = () => FOLDED + (parseFloat(getComputedStyle(panel).paddingBottom) || 0);
+    // The heading ends where the pill starts, also while the pill widens for Save.
+    new ResizeObserver(() => panel.style.setProperty('--pill-width', pill.element.offsetWidth + 'px')).observe(pill.element);
     const lowHeight = () => Math.max(260, Math.round(window.innerHeight * 0.36));
     // Open to the top, it still leaves the message box in view above it.
     const highHeight = () => Math.max(lowHeight(), window.innerHeight - 24 - (askBox.hidden ? 0 : askBox.offsetHeight + 8));
@@ -1968,9 +1972,10 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     function place() {
       panel.classList.toggle('is-sheet', sheet());
       if (sheet()) {
-        // The save pill floats over the sheet's foot; the last options scroll clear of it.
+        // The save pill floats over the sheet's foot; the last options scroll clear of it. Closed, it
+        // stands on the heading's line and leaves the heading 72 px at least.
         const {left, right} = column();
-        pill.raise(true, right);
+        pill.raise(true, right, folded ? Math.max(160, window.innerWidth - left - right - 32 - 84) : 0);
         panel.style.setProperty('--pill-room', pill.room() + 'px');
         panel.style.setProperty('--sheet-left', left + 'px');
         panel.style.setProperty('--sheet-right', right + 'px');
