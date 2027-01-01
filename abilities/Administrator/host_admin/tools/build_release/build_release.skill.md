@@ -34,7 +34,8 @@ Once your release is live, its result names the hints you have not answered (`le
 
 ## Checks, in order
 
-`expected_inputs_sha256` is the `workspace_inputs_sha256` of your latest write; edit nothing
+`expected_inputs_sha256` is the `workspace_inputs_sha256` of your latest write. A check that
+still waits runs on your newest draft and keeps its place, so go on editing and don't order it again; edit nothing
 while a check runs. For Rust: `crate` after each round of edits, then `check`
 (`feature_profile` default; also live/core when shared host code or optional crates change),
 `test` with `test_filter` for changed modules (`tools::` runs every test below it) and new tests, then `fmt` and `clippy`. `fmt` with `fmt_write: true`
